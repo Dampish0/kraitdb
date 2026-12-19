@@ -1,0 +1,15 @@
+"""Krait: a PostgreSQL-compatible database written in Rattle."""
+
+module(
+    name = "kraitdb",
+    version = "0.0.0",
+)
+
+# Rattle isn't in a registry, and its checkout links to sibling folders (../antt, ../x86-model),
+# so it can't be fetched by Bazel. TOOLCHAIN.md says how to set up this checkout beside kraitdb,
+# pinned to commit 3237c1496bb7566637d2bacf51c67d8c984d4e56.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

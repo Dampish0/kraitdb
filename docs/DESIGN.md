@@ -1,0 +1,303 @@
+# Krait design
+
+Status: draft, 2026-12-19
+Toolchain: Rattle at upstream commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, compiler SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`
+
+## 1. What Krait is
+
+Krait is a relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle). Applications should be able to point an existing PostgreSQL driver, ORM or `psql` at Krait and keep working, within a documented subset of SQL.
+
+Krait is not a fork, a port or a wrapper of PostgreSQL. It shares no code with it. Compatibility is defined at the edges: the wire protocol, the SQL dialect, the type system and the system catalogs that drivers query.
+
+### Goals
+
+1. **Compatible where users can see it.** The frontend/backend protocol v3, PostgreSQL's SQL syntax and semantics for the supported subset, PostgreSQL's type OIDs and error codes (SQLSTATE), and enough of `pg_catalog` and `information_schema` for common drivers to connect and introspect.
+2. **Speed.** Beat PostgreSQL on throughput and tail latency for OLTP on the same hardware. `pgbench` is the headline benchmark because it runs unmodified against anything that speaks the protocol.
+3. **Concurrency.** Scale with cores: no global locks on the hot path, no process per connection, and thousands of idle connections without a pooler.
+4. **Availability.** Fast crash recovery, streaming replication to hot standbys, and later automatic failover.
+5. **Correctness you can check.** Use Rattle's proofs where bugs cost the most: crash recovery, MVCC visibility, page and log formats, index invariants.
+
+### Non-goals (for now)
+
+- Bit-for-bit compatibility with PostgreSQL's on-disk format, its extensions (PostGIS, etc.), PL/pgSQL, or its C extension API.
+- Platforms other than x86-64 Linux, since Rattle supports only that.
+- Distributed transactions or sharding across nodes. Krait is a single primary with replicas.
+- Being a drop-in for every PostgreSQL feature. The supported subset is listed in `docs/COMPATIBILITY.md` and tracked by tests.
+
+## 2. Constraints from Rattle
+
+These shape the design more than any preference does. Each is from upstream's docs or source at the pinned commit.
+
+| Constraint | Consequence for Krait |
+|---|---|
+| x86-64 Linux only, AVX2 required | The only target. Development on Windows/macOS happens in WSL or a container. |
+| No `mmap` system call | The buffer pool manages memory explicitly with `pread`/`pwrite`. That is the right design for a database anyway. |
+| No `io_uring` | Asynchronous network I/O uses `epoll` (whose signatures exist). Disk I/O goes through a pool of I/O threads using `pread64`/`pwrite64`/`fdatasync`. Revisit if upstream adds `io_uring`. |
+| `open` refuses `O_DIRECT` | The first version uses the OS page cache plus `fdatasync`. Whether a raw `openat` can bypass this is an open question (§15). |
+| A panic aborts the whole process (no unwinding) | One bad query must not kill every session. Hot paths aim for proven panic-freedom, allocation in query execution uses `try_` methods so out-of-memory becomes an SQL error, and recursion is bounded (§9). |
+| Cannot start a process | No `fork`-per-connection like PostgreSQL. Krait is one process with threads. |
+| Stack overflow kills the process | The parser, planner and expression evaluator use explicit stacks or depth limits instead of unbounded recursion. |
+| No package ecosystem, no procedural macros, no build scripts | Krait writes its own SQL parser, hashing, crypto for authentication, and test harness. Every dependency is either Rattle's std or code in this repo. |
+| Calling C voids the proofs (`proved = False`) | No OpenSSL, no libpq. TLS is deferred (§7.4). |
+| Holding a leveled `Mutex` forbids system calls | Never hold a page latch across I/O. This is standard practice, and Rattle enforces it. |
+| Proofs about `main` only. No liveness or timing proofs | Verification covers safety and functional properties, not "never stalls". |
+| Bazel only, ~45 min to rebuild the compiler | Krait is a Bazel module that depends on upstream's rules. The compiler is pinned and never rebuilt by us. |
+| Generic types can abort at run time if too large or too deeply nested (default limit 128) | Keep generic nesting shallow in executor and storage types. Add a CI check. |
+
+## 3. Architecture overview
+
+```
+           clients (psql, JDBC, libpq, asyncpg, pgx, ...)
+                         │  PostgreSQL protocol v3 over TCP
+┌────────────────────────▼─────────────────────────────────────┐
+│ kraitd (one process)                                         │
+│                                                              │
+│  net reactor (epoll, one per core) ── session state machines │
+│                         │                                    │
+│  SQL front end:  lexer → parser → binder (catalog) → planner │
+│                         │                                    │
+│  executor: vectorized operators, batches of rows             │
+│                         │                                    │
+│  transactions: MVCC snapshots, row locks, SSI                │
+│                         │                                    │
+│  access methods: heap tables, B+tree indexes                 │
+│                         │                                    │
+│  buffer pool: page table, eviction, optimistic latches       │
+│        │                                   │                 │
+│  WAL writer (group commit)          I/O threads (pread/pwrite)│
+└────────┼───────────────────────────────────┼─────────────────┘
+         │                                   │
+      wal/ segments                    data files
+         │
+   WAL sender ──► replicas (hot standby)
+```
+
+### Threads
+
+- **Reactor threads**, one per core (configurable): each owns an `epoll` instance and runs sessions as state machines. A session is pinned to one reactor while it is idle, so the idle cost is a few KB and a registration.
+- **Worker threads**, one per core: run query execution. A reactor hands a session to a worker when a statement arrives, and the worker gives it back when the statement completes or blocks on a lock or I/O.
+- **I/O threads**: a small pool that performs blocking `pread`/`pwrite`/`fdatasync` for the buffer pool.
+- **WAL writer**: one thread that batches commit records and calls `fdatasync` (group commit).
+- **Background**: checkpointer, garbage collector for old row versions, and WAL sender(s) for replication.
+
+Version 1 may start with a simpler thread-per-connection model on std's blocking sockets (milestone M1). The session code is written as a state machine from the start so that moving it onto the reactor is a scheduling change, not a rewrite.
+
+## 4. Storage
+
+### 4.1 Files
+
+```
+$KRAIT_DATA/
+  krait.conf
+  catalog/          system tables, stored as ordinary tables
+  base/<db>/<rel>   one file per table or index, extended in 1 MiB chunks with fallocate
+  wal/              write-ahead log segments, 64 MiB each
+  krait.pid
+```
+
+### 4.2 Pages
+
+- Fixed 8 KiB pages (PostgreSQL's size, which keeps `pg_relation_size` and planner intuitions familiar).
+- Every page has a header with the LSN of its last change, a checksum (CRC32C), a page type and a free-space pointer.
+- Encoding and decoding of every page type is a pure function. Proving that decode(encode(p)) = p is an early verification target (§11).
+
+### 4.3 Buffer pool
+
+- A fixed-size pool of page frames allocated at startup.
+- The page table maps (file, page number) to a frame through a concurrent hash table, partitioned to avoid a global lock.
+- Eviction uses CLOCK (second chance) first, with room for something smarter later.
+- **Latches use optimistic versioned locks** (LeanStore-style): readers read without locking, then validate a version counter, and writers take an exclusive latch. This avoids cache-line ping-pong on hot inner B-tree pages.
+- A dirty page can be written only after the WAL is durable up to that page's LSN (the WAL rule).
+- I/O is never performed while holding a latch: the frame is marked "in I/O", the latch released, and waiters park on the frame.
+
+### 4.4 Tables
+
+Tables are heaps of slotted pages, as in PostgreSQL, addressed by a tuple ID (page, slot). Row versions are handled by the MVCC scheme in §5, which differs from PostgreSQL's.
+
+### 4.5 Indexes
+
+- B+trees with variable-length keys, prefix truncation in inner nodes, and leaf sibling links for range scans.
+- Concurrency through optimistic lock coupling on top of the latches in §4.3.
+- Unique and non-unique indexes, multi-column keys, `ASC`/`DESC`, and `NULLS FIRST`/`LAST`.
+- Later: hash indexes, and partial and expression indexes.
+
+## 5. Transactions and MVCC
+
+### 5.1 Semantics (what users see)
+
+Same as PostgreSQL:
+
+| Isolation level | Krait implementation |
+|---|---|
+| `READ UNCOMMITTED` | Treated as `READ COMMITTED`, as PostgreSQL does |
+| `READ COMMITTED` (default) | New snapshot per statement |
+| `REPEATABLE READ` | One snapshot per transaction (snapshot isolation) |
+| `SERIALIZABLE` | Serializable snapshot isolation (SSI): track read/write dependencies and abort with SQLSTATE `40001` on a dangerous structure |
+
+Row-level locks (`SELECT ... FOR UPDATE/SHARE`), `SAVEPOINT`/`ROLLBACK TO`, and deadlock detection with SQLSTATE `40P01` all behave as in PostgreSQL. Transaction deadlocks come from what users write and can't be ruled out by proofs. Krait detects them with a wait-for graph.
+
+### 5.2 Implementation (how it differs from PostgreSQL)
+
+PostgreSQL keeps every row version in the heap and relies on `VACUUM` to remove dead ones, which causes bloat and unpredictable latency. Krait instead:
+
+- **Updates in place, with an undo chain.** The heap holds the newest version of each row. Before overwriting, the old version is copied into an **undo log**, and the row header points to it. Readers with older snapshots follow the chain.
+- **Each row header holds** the creating transaction ID, a pointer into undo, and lock bits.
+- **Commit timestamps.** Transaction IDs are 64-bit (no wraparound freezing). A commit table maps a transaction to its commit sequence number, and a snapshot is a single sequence number plus the set of in-progress transactions.
+- **Garbage collection** removes undo records older than the oldest active snapshot. Undo lives in its own files, so cleanup never rewrites table pages and there is no `VACUUM`.
+- **Visibility** is one pure function, `visible(row_version, snapshot) -> bool`. It is the second verification target: proving it matches the isolation levels' definitions (§11).
+
+`VACUUM` and `ANALYZE` are accepted as commands for compatibility: `VACUUM` triggers garbage collection and `ANALYZE` collects planner statistics.
+
+## 6. Write-ahead log and recovery
+
+- **ARIES-style logging**: redo is physiological (per page, logical within the page), and undo is logical (per row).
+- Every log record has an LSN, a length, a type, a CRC32C, and a back-pointer to the previous record of its transaction.
+- **Group commit**: commits enqueue their commit record and wait. The WAL writer batches whatever is queued, writes it and calls `fdatasync` once, then wakes every waiter. `synchronous_commit = off` is supported with PostgreSQL's meaning.
+- **Fuzzy checkpoints** record the dirty page table and active transactions without stopping writes.
+- **Recovery** runs analysis, then redo from the checkpoint, then undo of uncommitted transactions. Redo is parallelized by page.
+- **Torn writes**: every page has a checksum. The first change to a page after a checkpoint logs a full page image, as PostgreSQL's `full_page_writes` does.
+- **Recovery time is a goal in itself**: a crash should cost seconds, not minutes, because a panic takes the whole server down (§2).
+
+## 7. Front end
+
+### 7.1 Wire protocol
+
+Protocol v3, as specified in PostgreSQL's documentation:
+
+- Startup, parameter status, `BackendKeyData`, `ReadyForQuery` with transaction status.
+- **Simple query** (`Query`): multiple statements per message.
+- **Extended query** (`Parse`/`Bind`/`Describe`/`Execute`/`Sync`/`Close`), with named and unnamed prepared statements and portals. Most drivers depend on this.
+- Text and binary formats for the supported types.
+- `CancelRequest` on a separate connection, matched by process ID and secret key.
+- `COPY FROM STDIN` / `COPY TO STDOUT` (text and CSV) for bulk loading. `pgbench -i` needs it.
+- Errors and notices carry SQLSTATE, severity, message, detail, hint and position, with PostgreSQL's codes.
+- Every message decoder is total: a malformed message closes that connection with an error and never panics. This is proved, not just tested (§11).
+
+### 7.2 Authentication
+
+- `trust` and `password` (cleartext) first, configured through a `krait_hba.conf` like PostgreSQL's `pg_hba.conf`.
+- `SCRAM-SHA-256` next, since it is the default in modern PostgreSQL clients. SHA-256, HMAC and PBKDF2 are implemented in Krait and checked against the RFC test vectors. Later they can be proved against a specification.
+
+### 7.3 SQL
+
+- **Parser**: hand-written, recursive descent with precedence climbing for expressions and an explicit depth limit. It produces an AST that mirrors PostgreSQL's grammar for the supported subset. Error positions are reported in the PostgreSQL format.
+- **Binder**: resolves names against the catalog with PostgreSQL's `search_path` rules and does type inference and implicit casts following PostgreSQL's operator and function resolution rules.
+- **Planner**:
+  1. Rule-based first: predicate pushdown, index selection on sargable predicates, join ordering by heuristics.
+  2. Cost-based later: statistics from `ANALYZE` (histograms, most-common values, n-distinct), and dynamic programming for join order up to N tables, greedy beyond.
+- `EXPLAIN` and `EXPLAIN ANALYZE` output looks like PostgreSQL's text format so that existing habits and tools transfer.
+
+### 7.4 TLS
+
+There is no TLS library to call without voiding proofs. The plan, in order:
+
+1. Reply `N` to `SSLRequest` (TLS not available). Clients with `sslmode=prefer`, the libpq default, continue in plaintext.
+2. Document running a TLS-terminating proxy (stunnel, HAProxy) in front of Krait.
+3. Later, a native TLS 1.3 implementation in Rattle. This is a large project in its own right and a natural verification target.
+
+## 8. Execution
+
+- **Vectorized, batch-at-a-time operators**: each `next()` returns a batch of up to 1,024 rows in columnar vectors with a selection mask. This costs little to design in now and is expensive to retrofit later, and it is where Rattle's `Simd<T, N>` pays off (filters, hashing, aggregation).
+- **Operators**: sequential and index scans, filter, projection, nested-loop / hash / merge join, hash and sorted aggregation, sort (external when it exceeds `work_mem`), limit, set operations, window functions (later).
+- **Expressions** are compiled into a flat program of vector operations, not interpreted node by node.
+- **Memory**: each query gets an arena with a byte budget (`work_mem`). Exceeding it spills or fails with SQLSTATE `53200`, and never aborts the process.
+
+## 9. Failure isolation
+
+Since a panic or stack overflow kills every session (§2):
+
+1. **Proved absence of panics** in the protocol decoder, the executor's inner loops, the buffer pool and the WAL. Rattle's `#[total]` and contracts make this a compile-time property, not a hope.
+2. **Bounded recursion**: depth limits in the parser, binder, planner and expression compiler, checked against a conservative estimate of the thread's stack.
+3. **Fallible allocation** (`try_` methods) everywhere a query can allocate in proportion to its input.
+4. **Fast restart**: a supervisor (systemd, or the container runtime) restarts `kraitd`. Recovery time is a tracked metric. Replicas take over if the primary keeps failing (§10).
+
+## 10. Availability and replication
+
+- **Physical streaming replication**: replicas connect with the replication protocol, receive WAL as it is written, and replay it continuously. Replicas serve read-only queries (hot standby).
+- **Synchronous replication** as an option: a commit waits until N replicas have flushed its WAL (`synchronous_standby_names`).
+- **Failover**:
+  1. Manual promotion first (`SELECT pg_promote()` / a `krait promote` command).
+  2. Automatic failover later, via a small consensus group (Raft) among the nodes that elects the primary and fences the old one. Rattle can't yet prove things about distributed systems, so this part relies on testing (including Jepsen-style fault injection).
+- **Backups**: base backup plus WAL archive for point-in-time recovery.
+
+## 11. Verification strategy
+
+Rattle lets each crate choose how much to prove. Krait uses tiers:
+
+| Tier | Meaning | Where |
+|---|---|---|
+| 0, unproved | `rattle build --unproved`. No guarantees, fastest iteration | Prototypes and spikes only. Never in a release. |
+| 1, memory safe | Proved free of undefined behavior. The Rust dialect often gets this without hand-written proofs | Every crate in a release |
+| 2, panic-free | Tier 1, plus proved not to panic on any input | Protocol decoders, page and record codecs, executor kernels, buffer pool |
+| 3, functionally correct | Contracts against a specification | See targets below |
+
+Tier 3 targets, roughly in order of value per unit of effort:
+
+1. **Codecs**: page layout, WAL records and wire messages round-trip: decode(encode(x)) = x, and decode rejects every invalid input.
+2. **MVCC visibility** matches a formal definition of each isolation level's snapshot.
+3. **B+tree invariants**: keys stay sorted, fill bounds hold and sibling links stay consistent after every insert, delete, split and merge.
+4. **Latch ordering**: Rattle's `Mutex<T, Leveled>` proves the absence of latch deadlocks. Inner-page latches get levels by tree depth, so top-down coupling satisfies the order.
+5. **Crash recovery**: after any crash at any point, recovery yields exactly the committed transactions. This needs a model of disk writes and `fdatasync` that Rattle's logic does not have yet. It is a research-grade goal, listed so the code is structured to allow it (pure redo/undo functions over page images).
+
+Tests still matter as much as proofs: proofs cover what we specify, and tests catch specifications that are wrong.
+
+## 12. Testing
+
+- **sqllogictest**: Krait runs a sqllogictest harness, starting with the public corpus filtered to supported features, and compares results with a real PostgreSQL.
+- **PostgreSQL regression tests**: a curated subset adapted for Krait.
+- **Driver matrix**: connection and basic-use tests with `psql`, libpq, JDBC, psycopg, asyncpg, pgx and node-postgres.
+- **Crash testing**: a loop that runs a workload, kills `kraitd` with `SIGKILL` at random points, restarts, and checks invariants (no lost commits, no visible uncommitted data, indexes match tables).
+- **Fuzzing**: protocol messages and SQL text. Rattle has no fuzzing tooling yet, so Krait includes a simple mutation fuzzer.
+- **Benchmarks**: `pgbench` (TPC-B-like), sysbench OLTP, and a TPC-C-like workload, always compared against PostgreSQL on the same machine and recorded in `bench/results/`.
+
+## 13. Repository layout
+
+```
+kraitdb/
+  MODULE.bazel            depends on rattle's rules, pinned to the commit above
+  .bazelrc
+  TOOLCHAIN.md            how to get the pinned compiler and check its hash
+  docs/
+    DESIGN.md             this file
+    COMPATIBILITY.md      supported SQL, types and protocol features
+  crates/
+    wire/                 protocol v3 messages, codecs, session state machine
+    auth/                 hba rules, password, SCRAM-SHA-256, SHA-256/HMAC/PBKDF2
+    sql/                  lexer, parser, AST
+    catalog/              system tables, pg_catalog / information_schema views
+    plan/                 binder, logical and physical planning, EXPLAIN
+    exec/                 vectorized operators and expression programs
+    txn/                  transaction manager, snapshots, lock manager, SSI
+    storage/              page formats, buffer pool, heap, B+tree
+    wal/                  log records, WAL writer, checkpoints, recovery
+    repl/                 WAL sender/receiver, promotion
+    runtime/              epoll reactor, worker pool, I/O threads
+    kraitd/               the server binary
+  tests/
+    slt/                  sqllogictest files
+    drivers/              driver matrix
+    crash/                kill-and-recover harness
+  bench/
+```
+
+## 14. Milestones
+
+| Milestone | Scope | Done when |
+|---|---|---|
+| **M0: skeleton** | Bazel module, pinned toolchain, CI, `kraitd` accepts a TCP connection | CI builds and proves an empty server |
+| **M1: talks like PostgreSQL** | Startup, `trust` auth, simple query, `CREATE TABLE`/`INSERT`/`SELECT` with `WHERE` over in-memory tables, basic types (`int4`, `int8`, `text`, `bool`, `float8`), `pg_catalog` stubs | `psql` connects and runs basic queries |
+| **M2: durable** | Pages, buffer pool, heap, WAL, recovery, single writer | Survives the kill-and-recover loop |
+| **M3: concurrent** | MVCC, isolation levels, row locks, B+tree indexes, extended query protocol, joins, aggregates, `ORDER BY`, `COPY` | `pgbench -i` and `pgbench` run unmodified |
+| **M4: fast** | Epoll reactor, vectorized executor, group commit, cost-based planner, SCRAM | Beats PostgreSQL on `pgbench` on the same machine, published with method |
+| **M5: available** | Streaming replication, hot standby, promotion, base backup | Replica takes over with no lost synchronously committed transactions |
+| **M6: proven core** | Tier 3 targets 1–4 | Proofs checked in CI on every change |
+
+## 15. Open questions
+
+1. **Bypassing the page cache**: can a raw `openat` with `O_DIRECT` be declared, given that std's `open` refuses the flag? If not, Krait relies on the page cache plus `fdatasync`, and double buffering costs memory.
+2. **Socket options**: confirm that `TCP_NODELAY` and `SO_REUSEPORT` are reachable (the std tests exercise some options).
+3. **Proof cost at scale**: how long proving takes for crates of Krait's size, and where AnTT's step limit forces splitting functions or crates.
+4. **Generic code speed**: Rattle may compile a generic function once and pass sizes at run time. Measure whether hot generic code in the executor gets specialized at `-O3`, and use concrete types where it doesn't.
+5. **Upstream status**: Rattle is a research preview that is not maintained. Krait pins one commit. Moving to a newer one is a deliberate project with a full proof re-check.
+6. **CI capacity**: whether free GitHub runners (16 GB) can check the proofs within time limits as Krait grows, or a self-hosted runner is needed.
+7. **License**: Apache-2.0, matching Rattle, unless there is a reason to choose otherwise.
