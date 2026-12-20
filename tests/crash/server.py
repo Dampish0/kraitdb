@@ -154,6 +154,12 @@ def restart(root):
                     begin new.n:=increment(new.n); return new; end $$;
                     create trigger bump before insert on counters for each row execute function bump()""")
         query(c, "begin; drop function bump() cascade; rollback")
+        query(c, "create schema old_catalog; create table old_catalog.docs(id int primary key); "
+                 "comment on table old_catalog.docs is 'saved'; alter schema old_catalog rename to library")
+        probe = ("select 'library.docs'::regclass::oid, 'library.docs_pkey'::regclass::oid, "
+                 "'library'::regnamespace::oid, obj_description('library.docs'::regclass,'pg_class')")
+        identities = query(c, probe).rows
+        assert identities[0][-1] == "saved"
         check_protocol(c)
         query(c, r"""create table typed_restart(k text[] primary key, v numeric(8,2)[],
                     s varchar(3)[], n inet unique, r int4multirange, b bytea, x real, i smallint);
@@ -188,6 +194,7 @@ def restart(root):
         error(c, "update typed_restart set s='{abcd}'", "22001")
         query(c, "update typed_restart set v='{3.456}'")
         assert query(c, "select v from typed_restart").rows == [["{3.46}"]]
+        assert query(c, probe).rows == identities
         # The startup schema for Parse must come from the recovered catalog.
         assert list(transcript(c, [parse("select label from items"), sync])) == ["1", "Z 49"]
         error(c, "insert into items(id,label) values(1,'x')", "23505")
@@ -294,6 +301,8 @@ def received_tag(c):
 
 
 def verify(c, committed, pending, audit=False):
+    assert query(c, "select count(*) from pg_namespace where nspname='abandoned'").rows == [["0"]]
+    assert query(c, "select * from durable.marker").rows == [["1"]]
     assert query(c, "select * from typed").rows == [
         ["123456789012345678901234567890123456789.460", "2024-01-01 00:00:00+00", '{"a": 2}']]
     actual = query(c, "select i from ledger order by i").rows
@@ -323,7 +332,9 @@ def crash(root, n, audit=False):
     copies = before_sync = sync_races = 0
     acks = 0
     with server(root), connect() as c:
-        query(c, """create table ledger(i int primary key);
+        query(c, """create schema durable; create table durable.marker(i int);
+                    insert into durable.marker values(1);
+                    create table ledger(i int primary key);
                     create table typed(n numeric(44,3), z timestamptz, j jsonb);
                     insert into typed values (123456789012345678901234567890123456789.4599,
                                               '2024-01-01 02:00:00+02','{"a":2}');
@@ -378,7 +389,7 @@ def crash(root, n, audit=False):
                     interrupt_copy(proc, c)
                     copies += 1
                 else:
-                    query(c, "create table transient(i int); insert into transient values(1)", "T")
+                    query(c, "create schema abandoned; create table abandoned.docs(x int); create table transient(i int); insert into transient values(1)", "T")
                     operations = ["alter table payload add extra int default 7",
                                   "update payload set v=repeat('z',800)", "truncate payload"]
                     mid[mode] += interrupt(proc, c, operations[mode])

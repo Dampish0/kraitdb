@@ -1,0 +1,2088 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='bool';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 16 | bool | 1 | t | b | B | c | p
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='bool';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: bool | boolean | boolean[] | t
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_bool';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1000 | _bool | -1 | f | b | A | boolean
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_bool';
+--
+columns: typname (name 19) | typname (name 19)
+row: _bool | bool
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='bool';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: bool | pg_catalog | , | t
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT to_regtype('pg_catalog.bool')::oid,to_regtype('pg_catalog.bool')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 16 | boolean
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT to_regtype('_bool')::oid,to_regtype('_bool')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1000 | boolean[]
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT format_type('bool'::regtype,-1);
+--
+columns: format_type (text 25)
+row: boolean
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='bytea';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 17 | bytea | -1 | f | b | U | i | x
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='bytea';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: bytea | bytea | bytea[] | t
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_bytea';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1001 | _bytea | -1 | f | b | A | bytea
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_bytea';
+--
+columns: typname (name 19) | typname (name 19)
+row: _bytea | bytea
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='bytea';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: bytea | pg_catalog | , | t
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT to_regtype('pg_catalog.bytea')::oid,to_regtype('pg_catalog.bytea')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 17 | bytea
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT to_regtype('_bytea')::oid,to_regtype('_bytea')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1001 | bytea[]
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT format_type('bytea'::regtype,-1);
+--
+columns: format_type (text 25)
+row: bytea
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='char';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 18 | char | 1 | t | b | Z | c | p
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='char';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: char | "\"char\"" | "\"char\"[]" | t
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_char';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1002 | _char | -1 | f | b | A | "\"char\""
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_char';
+--
+columns: typname (name 19) | typname (name 19)
+row: _char | char
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='char';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: char | pg_catalog | , | t
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT to_regtype('pg_catalog.char')::oid,to_regtype('pg_catalog.char')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 18 | "\"char\""
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT to_regtype('_char')::oid,to_regtype('_char')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1002 | "\"char\"[]"
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT format_type('char'::regtype,-1);
+--
+columns: format_type (text 25)
+row: bpchar
+tag: SELECT 1
+
+=== #25 (line 29)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='name';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 19 | name | 64 | f | b | S | c | p
+tag: SELECT 1
+
+=== #26 (line 30)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='name';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: name | name | name[] | t
+tag: SELECT 1
+
+=== #27 (line 31)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_name';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1003 | _name | -1 | f | b | A | name
+tag: SELECT 1
+
+=== #28 (line 32)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_name';
+--
+columns: typname (name 19) | typname (name 19)
+row: _name | name
+tag: SELECT 1
+
+=== #29 (line 33)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='name';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: name | pg_catalog | , | t
+tag: SELECT 1
+
+=== #30 (line 34)
+SELECT to_regtype('pg_catalog.name')::oid,to_regtype('pg_catalog.name')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 19 | name
+tag: SELECT 1
+
+=== #31 (line 35)
+SELECT to_regtype('_name')::oid,to_regtype('_name')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1003 | name[]
+tag: SELECT 1
+
+=== #32 (line 36)
+SELECT format_type('name'::regtype,-1);
+--
+columns: format_type (text 25)
+row: name
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='int8';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 20 | int8 | 8 | t | b | N | d | p
+tag: SELECT 1
+
+=== #34 (line 39)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='int8';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: int8 | bigint | bigint[] | t
+tag: SELECT 1
+
+=== #35 (line 40)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_int8';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1016 | _int8 | -1 | f | b | A | bigint
+tag: SELECT 1
+
+=== #36 (line 41)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_int8';
+--
+columns: typname (name 19) | typname (name 19)
+row: _int8 | int8
+tag: SELECT 1
+
+=== #37 (line 42)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='int8';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: int8 | pg_catalog | , | t
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT to_regtype('pg_catalog.int8')::oid,to_regtype('pg_catalog.int8')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 20 | bigint
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT to_regtype('_int8')::oid,to_regtype('_int8')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1016 | bigint[]
+tag: SELECT 1
+
+=== #40 (line 45)
+SELECT format_type('int8'::regtype,-1);
+--
+columns: format_type (text 25)
+row: bigint
+tag: SELECT 1
+
+=== #41 (line 47)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='int2';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 21 | int2 | 2 | t | b | N | s | p
+tag: SELECT 1
+
+=== #42 (line 48)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='int2';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: int2 | smallint | smallint[] | t
+tag: SELECT 1
+
+=== #43 (line 49)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_int2';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1005 | _int2 | -1 | f | b | A | smallint
+tag: SELECT 1
+
+=== #44 (line 50)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_int2';
+--
+columns: typname (name 19) | typname (name 19)
+row: _int2 | int2
+tag: SELECT 1
+
+=== #45 (line 51)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='int2';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: int2 | pg_catalog | , | t
+tag: SELECT 1
+
+=== #46 (line 52)
+SELECT to_regtype('pg_catalog.int2')::oid,to_regtype('pg_catalog.int2')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 21 | smallint
+tag: SELECT 1
+
+=== #47 (line 53)
+SELECT to_regtype('_int2')::oid,to_regtype('_int2')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1005 | smallint[]
+tag: SELECT 1
+
+=== #48 (line 54)
+SELECT format_type('int2'::regtype,-1);
+--
+columns: format_type (text 25)
+row: smallint
+tag: SELECT 1
+
+=== #49 (line 56)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='int4';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 23 | int4 | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #50 (line 57)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='int4';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: int4 | integer | integer[] | t
+tag: SELECT 1
+
+=== #51 (line 58)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_int4';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1007 | _int4 | -1 | f | b | A | integer
+tag: SELECT 1
+
+=== #52 (line 59)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_int4';
+--
+columns: typname (name 19) | typname (name 19)
+row: _int4 | int4
+tag: SELECT 1
+
+=== #53 (line 60)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='int4';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: int4 | pg_catalog | , | t
+tag: SELECT 1
+
+=== #54 (line 61)
+SELECT to_regtype('pg_catalog.int4')::oid,to_regtype('pg_catalog.int4')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 23 | integer
+tag: SELECT 1
+
+=== #55 (line 62)
+SELECT to_regtype('_int4')::oid,to_regtype('_int4')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1007 | integer[]
+tag: SELECT 1
+
+=== #56 (line 63)
+SELECT format_type('int4'::regtype,-1);
+--
+columns: format_type (text 25)
+row: integer
+tag: SELECT 1
+
+=== #57 (line 65)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='text';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 25 | text | -1 | f | b | S | i | x
+tag: SELECT 1
+
+=== #58 (line 66)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='text';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: text | text | text[] | t
+tag: SELECT 1
+
+=== #59 (line 67)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_text';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1009 | _text | -1 | f | b | A | text
+tag: SELECT 1
+
+=== #60 (line 68)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_text';
+--
+columns: typname (name 19) | typname (name 19)
+row: _text | text
+tag: SELECT 1
+
+=== #61 (line 69)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='text';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: text | pg_catalog | , | t
+tag: SELECT 1
+
+=== #62 (line 70)
+SELECT to_regtype('pg_catalog.text')::oid,to_regtype('pg_catalog.text')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 25 | text
+tag: SELECT 1
+
+=== #63 (line 71)
+SELECT to_regtype('_text')::oid,to_regtype('_text')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1009 | text[]
+tag: SELECT 1
+
+=== #64 (line 72)
+SELECT format_type('text'::regtype,-1);
+--
+columns: format_type (text 25)
+row: text
+tag: SELECT 1
+
+=== #65 (line 74)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='oid';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 26 | oid | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #66 (line 75)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='oid';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: oid | oid | oid[] | t
+tag: SELECT 1
+
+=== #67 (line 76)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_oid';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1028 | _oid | -1 | f | b | A | oid
+tag: SELECT 1
+
+=== #68 (line 77)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_oid';
+--
+columns: typname (name 19) | typname (name 19)
+row: _oid | oid
+tag: SELECT 1
+
+=== #69 (line 78)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='oid';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: oid | pg_catalog | , | t
+tag: SELECT 1
+
+=== #70 (line 79)
+SELECT to_regtype('pg_catalog.oid')::oid,to_regtype('pg_catalog.oid')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 26 | oid
+tag: SELECT 1
+
+=== #71 (line 80)
+SELECT to_regtype('_oid')::oid,to_regtype('_oid')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1028 | oid[]
+tag: SELECT 1
+
+=== #72 (line 81)
+SELECT format_type('oid'::regtype,-1);
+--
+columns: format_type (text 25)
+row: oid
+tag: SELECT 1
+
+=== #73 (line 83)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='float4';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 700 | float4 | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #74 (line 84)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='float4';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: float4 | real | real[] | t
+tag: SELECT 1
+
+=== #75 (line 85)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_float4';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1021 | _float4 | -1 | f | b | A | real
+tag: SELECT 1
+
+=== #76 (line 86)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_float4';
+--
+columns: typname (name 19) | typname (name 19)
+row: _float4 | float4
+tag: SELECT 1
+
+=== #77 (line 87)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='float4';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: float4 | pg_catalog | , | t
+tag: SELECT 1
+
+=== #78 (line 88)
+SELECT to_regtype('pg_catalog.float4')::oid,to_regtype('pg_catalog.float4')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 700 | real
+tag: SELECT 1
+
+=== #79 (line 89)
+SELECT to_regtype('_float4')::oid,to_regtype('_float4')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1021 | real[]
+tag: SELECT 1
+
+=== #80 (line 90)
+SELECT format_type('float4'::regtype,-1);
+--
+columns: format_type (text 25)
+row: real
+tag: SELECT 1
+
+=== #81 (line 92)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='float8';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 701 | float8 | 8 | t | b | N | d | p
+tag: SELECT 1
+
+=== #82 (line 93)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='float8';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: float8 | double precision | double precision[] | t
+tag: SELECT 1
+
+=== #83 (line 94)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_float8';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1022 | _float8 | -1 | f | b | A | double precision
+tag: SELECT 1
+
+=== #84 (line 95)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_float8';
+--
+columns: typname (name 19) | typname (name 19)
+row: _float8 | float8
+tag: SELECT 1
+
+=== #85 (line 96)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='float8';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: float8 | pg_catalog | , | t
+tag: SELECT 1
+
+=== #86 (line 97)
+SELECT to_regtype('pg_catalog.float8')::oid,to_regtype('pg_catalog.float8')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 701 | double precision
+tag: SELECT 1
+
+=== #87 (line 98)
+SELECT to_regtype('_float8')::oid,to_regtype('_float8')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1022 | double precision[]
+tag: SELECT 1
+
+=== #88 (line 99)
+SELECT format_type('float8'::regtype,-1);
+--
+columns: format_type (text 25)
+row: double precision
+tag: SELECT 1
+
+=== #89 (line 101)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='numeric';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1700 | numeric | -1 | f | b | N | i | m
+tag: SELECT 1
+
+=== #90 (line 102)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='numeric';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: numeric | numeric | numeric[] | t
+tag: SELECT 1
+
+=== #91 (line 103)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_numeric';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1231 | _numeric | -1 | f | b | A | numeric
+tag: SELECT 1
+
+=== #92 (line 104)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_numeric';
+--
+columns: typname (name 19) | typname (name 19)
+row: _numeric | numeric
+tag: SELECT 1
+
+=== #93 (line 105)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='numeric';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: numeric | pg_catalog | , | t
+tag: SELECT 1
+
+=== #94 (line 106)
+SELECT to_regtype('pg_catalog.numeric')::oid,to_regtype('pg_catalog.numeric')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1700 | numeric
+tag: SELECT 1
+
+=== #95 (line 107)
+SELECT to_regtype('_numeric')::oid,to_regtype('_numeric')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1231 | numeric[]
+tag: SELECT 1
+
+=== #96 (line 108)
+SELECT format_type('numeric'::regtype,-1);
+--
+columns: format_type (text 25)
+row: numeric
+tag: SELECT 1
+
+=== #97 (line 110)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='bpchar';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1042 | bpchar | -1 | f | b | S | i | x
+tag: SELECT 1
+
+=== #98 (line 111)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='bpchar';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: bpchar | character | character[] | t
+tag: SELECT 1
+
+=== #99 (line 112)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_bpchar';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1014 | _bpchar | -1 | f | b | A | character
+tag: SELECT 1
+
+=== #100 (line 113)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_bpchar';
+--
+columns: typname (name 19) | typname (name 19)
+row: _bpchar | bpchar
+tag: SELECT 1
+
+=== #101 (line 114)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='bpchar';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: bpchar | pg_catalog | , | t
+tag: SELECT 1
+
+=== #102 (line 115)
+SELECT to_regtype('pg_catalog.bpchar')::oid,to_regtype('pg_catalog.bpchar')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1042 | character
+tag: SELECT 1
+
+=== #103 (line 116)
+SELECT to_regtype('_bpchar')::oid,to_regtype('_bpchar')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1014 | character[]
+tag: SELECT 1
+
+=== #104 (line 117)
+SELECT format_type('bpchar'::regtype,-1);
+--
+columns: format_type (text 25)
+row: bpchar
+tag: SELECT 1
+
+=== #105 (line 119)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='varchar';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1043 | varchar | -1 | f | b | S | i | x
+tag: SELECT 1
+
+=== #106 (line 120)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='varchar';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: varchar | character varying | character varying[] | t
+tag: SELECT 1
+
+=== #107 (line 121)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_varchar';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1015 | _varchar | -1 | f | b | A | character varying
+tag: SELECT 1
+
+=== #108 (line 122)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_varchar';
+--
+columns: typname (name 19) | typname (name 19)
+row: _varchar | varchar
+tag: SELECT 1
+
+=== #109 (line 123)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='varchar';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: varchar | pg_catalog | , | t
+tag: SELECT 1
+
+=== #110 (line 124)
+SELECT to_regtype('pg_catalog.varchar')::oid,to_regtype('pg_catalog.varchar')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1043 | character varying
+tag: SELECT 1
+
+=== #111 (line 125)
+SELECT to_regtype('_varchar')::oid,to_regtype('_varchar')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1015 | character varying[]
+tag: SELECT 1
+
+=== #112 (line 126)
+SELECT format_type('varchar'::regtype,-1);
+--
+columns: format_type (text 25)
+row: character varying
+tag: SELECT 1
+
+=== #113 (line 128)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='date';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1082 | date | 4 | t | b | D | i | p
+tag: SELECT 1
+
+=== #114 (line 129)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='date';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: date | date | date[] | t
+tag: SELECT 1
+
+=== #115 (line 130)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_date';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1182 | _date | -1 | f | b | A | date
+tag: SELECT 1
+
+=== #116 (line 131)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_date';
+--
+columns: typname (name 19) | typname (name 19)
+row: _date | date
+tag: SELECT 1
+
+=== #117 (line 132)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='date';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: date | pg_catalog | , | t
+tag: SELECT 1
+
+=== #118 (line 133)
+SELECT to_regtype('pg_catalog.date')::oid,to_regtype('pg_catalog.date')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1082 | date
+tag: SELECT 1
+
+=== #119 (line 134)
+SELECT to_regtype('_date')::oid,to_regtype('_date')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1182 | date[]
+tag: SELECT 1
+
+=== #120 (line 135)
+SELECT format_type('date'::regtype,-1);
+--
+columns: format_type (text 25)
+row: date
+tag: SELECT 1
+
+=== #121 (line 137)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='time';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1083 | time | 8 | t | b | D | d | p
+tag: SELECT 1
+
+=== #122 (line 138)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='time';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: time | time without time zone | time without time zone[] | t
+tag: SELECT 1
+
+=== #123 (line 139)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_time';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1183 | _time | -1 | f | b | A | time without time zone
+tag: SELECT 1
+
+=== #124 (line 140)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_time';
+--
+columns: typname (name 19) | typname (name 19)
+row: _time | time
+tag: SELECT 1
+
+=== #125 (line 141)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='time';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: time | pg_catalog | , | t
+tag: SELECT 1
+
+=== #126 (line 142)
+SELECT to_regtype('pg_catalog.time')::oid,to_regtype('pg_catalog.time')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1083 | time without time zone
+tag: SELECT 1
+
+=== #127 (line 143)
+SELECT to_regtype('_time')::oid,to_regtype('_time')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1183 | time without time zone[]
+tag: SELECT 1
+
+=== #128 (line 144)
+SELECT format_type('time'::regtype,-1);
+--
+columns: format_type (text 25)
+row: time without time zone
+tag: SELECT 1
+
+=== #129 (line 146)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='timetz';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1266 | timetz | 12 | f | b | D | d | p
+tag: SELECT 1
+
+=== #130 (line 147)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='timetz';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: timetz | time with time zone | time with time zone[] | t
+tag: SELECT 1
+
+=== #131 (line 148)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_timetz';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1270 | _timetz | -1 | f | b | A | time with time zone
+tag: SELECT 1
+
+=== #132 (line 149)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_timetz';
+--
+columns: typname (name 19) | typname (name 19)
+row: _timetz | timetz
+tag: SELECT 1
+
+=== #133 (line 150)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='timetz';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: timetz | pg_catalog | , | t
+tag: SELECT 1
+
+=== #134 (line 151)
+SELECT to_regtype('pg_catalog.timetz')::oid,to_regtype('pg_catalog.timetz')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1266 | time with time zone
+tag: SELECT 1
+
+=== #135 (line 152)
+SELECT to_regtype('_timetz')::oid,to_regtype('_timetz')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1270 | time with time zone[]
+tag: SELECT 1
+
+=== #136 (line 153)
+SELECT format_type('timetz'::regtype,-1);
+--
+columns: format_type (text 25)
+row: time with time zone
+tag: SELECT 1
+
+=== #137 (line 155)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='timestamp';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1114 | timestamp | 8 | t | b | D | d | p
+tag: SELECT 1
+
+=== #138 (line 156)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='timestamp';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: timestamp | timestamp without time zone | timestamp without time zone[] | t
+tag: SELECT 1
+
+=== #139 (line 157)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_timestamp';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1115 | _timestamp | -1 | f | b | A | timestamp without time zone
+tag: SELECT 1
+
+=== #140 (line 158)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_timestamp';
+--
+columns: typname (name 19) | typname (name 19)
+row: _timestamp | timestamp
+tag: SELECT 1
+
+=== #141 (line 159)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='timestamp';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: timestamp | pg_catalog | , | t
+tag: SELECT 1
+
+=== #142 (line 160)
+SELECT to_regtype('pg_catalog.timestamp')::oid,to_regtype('pg_catalog.timestamp')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1114 | timestamp without time zone
+tag: SELECT 1
+
+=== #143 (line 161)
+SELECT to_regtype('_timestamp')::oid,to_regtype('_timestamp')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1115 | timestamp without time zone[]
+tag: SELECT 1
+
+=== #144 (line 162)
+SELECT format_type('timestamp'::regtype,-1);
+--
+columns: format_type (text 25)
+row: timestamp without time zone
+tag: SELECT 1
+
+=== #145 (line 164)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='timestamptz';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1184 | timestamptz | 8 | t | b | D | d | p
+tag: SELECT 1
+
+=== #146 (line 165)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='timestamptz';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: timestamptz | timestamp with time zone | timestamp with time zone[] | t
+tag: SELECT 1
+
+=== #147 (line 166)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_timestamptz';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1185 | _timestamptz | -1 | f | b | A | timestamp with time zone
+tag: SELECT 1
+
+=== #148 (line 167)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_timestamptz';
+--
+columns: typname (name 19) | typname (name 19)
+row: _timestamptz | timestamptz
+tag: SELECT 1
+
+=== #149 (line 168)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='timestamptz';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: timestamptz | pg_catalog | , | t
+tag: SELECT 1
+
+=== #150 (line 169)
+SELECT to_regtype('pg_catalog.timestamptz')::oid,to_regtype('pg_catalog.timestamptz')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1184 | timestamp with time zone
+tag: SELECT 1
+
+=== #151 (line 170)
+SELECT to_regtype('_timestamptz')::oid,to_regtype('_timestamptz')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1185 | timestamp with time zone[]
+tag: SELECT 1
+
+=== #152 (line 171)
+SELECT format_type('timestamptz'::regtype,-1);
+--
+columns: format_type (text 25)
+row: timestamp with time zone
+tag: SELECT 1
+
+=== #153 (line 173)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='interval';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 1186 | interval | 16 | f | b | T | d | p
+tag: SELECT 1
+
+=== #154 (line 174)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='interval';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: interval | interval | interval[] | t
+tag: SELECT 1
+
+=== #155 (line 175)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_interval';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1187 | _interval | -1 | f | b | A | interval
+tag: SELECT 1
+
+=== #156 (line 176)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_interval';
+--
+columns: typname (name 19) | typname (name 19)
+row: _interval | interval
+tag: SELECT 1
+
+=== #157 (line 177)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='interval';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: interval | pg_catalog | , | t
+tag: SELECT 1
+
+=== #158 (line 178)
+SELECT to_regtype('pg_catalog.interval')::oid,to_regtype('pg_catalog.interval')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1186 | interval
+tag: SELECT 1
+
+=== #159 (line 179)
+SELECT to_regtype('_interval')::oid,to_regtype('_interval')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1187 | interval[]
+tag: SELECT 1
+
+=== #160 (line 180)
+SELECT format_type('interval'::regtype,-1);
+--
+columns: format_type (text 25)
+row: interval
+tag: SELECT 1
+
+=== #161 (line 182)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='json';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 114 | json | -1 | f | b | U | i | x
+tag: SELECT 1
+
+=== #162 (line 183)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='json';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: json | json | json[] | t
+tag: SELECT 1
+
+=== #163 (line 184)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_json';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 199 | _json | -1 | f | b | A | json
+tag: SELECT 1
+
+=== #164 (line 185)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_json';
+--
+columns: typname (name 19) | typname (name 19)
+row: _json | json
+tag: SELECT 1
+
+=== #165 (line 186)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='json';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: json | pg_catalog | , | t
+tag: SELECT 1
+
+=== #166 (line 187)
+SELECT to_regtype('pg_catalog.json')::oid,to_regtype('pg_catalog.json')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 114 | json
+tag: SELECT 1
+
+=== #167 (line 188)
+SELECT to_regtype('_json')::oid,to_regtype('_json')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 199 | json[]
+tag: SELECT 1
+
+=== #168 (line 189)
+SELECT format_type('json'::regtype,-1);
+--
+columns: format_type (text 25)
+row: json
+tag: SELECT 1
+
+=== #169 (line 191)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='jsonb';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3802 | jsonb | -1 | f | b | U | i | x
+tag: SELECT 1
+
+=== #170 (line 192)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='jsonb';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: jsonb | jsonb | jsonb[] | t
+tag: SELECT 1
+
+=== #171 (line 193)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_jsonb';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3807 | _jsonb | -1 | f | b | A | jsonb
+tag: SELECT 1
+
+=== #172 (line 194)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_jsonb';
+--
+columns: typname (name 19) | typname (name 19)
+row: _jsonb | jsonb
+tag: SELECT 1
+
+=== #173 (line 195)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='jsonb';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: jsonb | pg_catalog | , | t
+tag: SELECT 1
+
+=== #174 (line 196)
+SELECT to_regtype('pg_catalog.jsonb')::oid,to_regtype('pg_catalog.jsonb')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3802 | jsonb
+tag: SELECT 1
+
+=== #175 (line 197)
+SELECT to_regtype('_jsonb')::oid,to_regtype('_jsonb')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3807 | jsonb[]
+tag: SELECT 1
+
+=== #176 (line 198)
+SELECT format_type('jsonb'::regtype,-1);
+--
+columns: format_type (text 25)
+row: jsonb
+tag: SELECT 1
+
+=== #177 (line 200)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='jsonpath';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 4072 | jsonpath | -1 | f | b | U | i | x
+tag: SELECT 1
+
+=== #178 (line 201)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='jsonpath';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: jsonpath | jsonpath | jsonpath[] | t
+tag: SELECT 1
+
+=== #179 (line 202)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_jsonpath';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 4073 | _jsonpath | -1 | f | b | A | jsonpath
+tag: SELECT 1
+
+=== #180 (line 203)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_jsonpath';
+--
+columns: typname (name 19) | typname (name 19)
+row: _jsonpath | jsonpath
+tag: SELECT 1
+
+=== #181 (line 204)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='jsonpath';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: jsonpath | pg_catalog | , | t
+tag: SELECT 1
+
+=== #182 (line 205)
+SELECT to_regtype('pg_catalog.jsonpath')::oid,to_regtype('pg_catalog.jsonpath')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 4072 | jsonpath
+tag: SELECT 1
+
+=== #183 (line 206)
+SELECT to_regtype('_jsonpath')::oid,to_regtype('_jsonpath')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 4073 | jsonpath[]
+tag: SELECT 1
+
+=== #184 (line 207)
+SELECT format_type('jsonpath'::regtype,-1);
+--
+columns: format_type (text 25)
+row: jsonpath
+tag: SELECT 1
+
+=== #185 (line 209)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='uuid';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 2950 | uuid | 16 | f | b | U | c | p
+tag: SELECT 1
+
+=== #186 (line 210)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='uuid';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: uuid | uuid | uuid[] | t
+tag: SELECT 1
+
+=== #187 (line 211)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_uuid';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 2951 | _uuid | -1 | f | b | A | uuid
+tag: SELECT 1
+
+=== #188 (line 212)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_uuid';
+--
+columns: typname (name 19) | typname (name 19)
+row: _uuid | uuid
+tag: SELECT 1
+
+=== #189 (line 213)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='uuid';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: uuid | pg_catalog | , | t
+tag: SELECT 1
+
+=== #190 (line 214)
+SELECT to_regtype('pg_catalog.uuid')::oid,to_regtype('pg_catalog.uuid')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 2950 | uuid
+tag: SELECT 1
+
+=== #191 (line 215)
+SELECT to_regtype('_uuid')::oid,to_regtype('_uuid')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 2951 | uuid[]
+tag: SELECT 1
+
+=== #192 (line 216)
+SELECT format_type('uuid'::regtype,-1);
+--
+columns: format_type (text 25)
+row: uuid
+tag: SELECT 1
+
+=== #193 (line 218)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='inet';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 869 | inet | -1 | f | b | I | i | m
+tag: SELECT 1
+
+=== #194 (line 219)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='inet';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: inet | inet | inet[] | t
+tag: SELECT 1
+
+=== #195 (line 220)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_inet';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1041 | _inet | -1 | f | b | A | inet
+tag: SELECT 1
+
+=== #196 (line 221)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_inet';
+--
+columns: typname (name 19) | typname (name 19)
+row: _inet | inet
+tag: SELECT 1
+
+=== #197 (line 222)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='inet';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: inet | pg_catalog | , | t
+tag: SELECT 1
+
+=== #198 (line 223)
+SELECT to_regtype('pg_catalog.inet')::oid,to_regtype('pg_catalog.inet')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 869 | inet
+tag: SELECT 1
+
+=== #199 (line 224)
+SELECT to_regtype('_inet')::oid,to_regtype('_inet')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1041 | inet[]
+tag: SELECT 1
+
+=== #200 (line 225)
+SELECT format_type('inet'::regtype,-1);
+--
+columns: format_type (text 25)
+row: inet
+tag: SELECT 1
+
+=== #201 (line 227)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='cidr';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 650 | cidr | -1 | f | b | I | i | m
+tag: SELECT 1
+
+=== #202 (line 228)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='cidr';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: cidr | cidr | cidr[] | t
+tag: SELECT 1
+
+=== #203 (line 229)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_cidr';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 651 | _cidr | -1 | f | b | A | cidr
+tag: SELECT 1
+
+=== #204 (line 230)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_cidr';
+--
+columns: typname (name 19) | typname (name 19)
+row: _cidr | cidr
+tag: SELECT 1
+
+=== #205 (line 231)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='cidr';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: cidr | pg_catalog | , | t
+tag: SELECT 1
+
+=== #206 (line 232)
+SELECT to_regtype('pg_catalog.cidr')::oid,to_regtype('pg_catalog.cidr')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 650 | cidr
+tag: SELECT 1
+
+=== #207 (line 233)
+SELECT to_regtype('_cidr')::oid,to_regtype('_cidr')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 651 | cidr[]
+tag: SELECT 1
+
+=== #208 (line 234)
+SELECT format_type('cidr'::regtype,-1);
+--
+columns: format_type (text 25)
+row: cidr
+tag: SELECT 1
+
+=== #209 (line 236)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='regclass';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 2205 | regclass | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #210 (line 237)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='regclass';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: regclass | regclass | regclass[] | t
+tag: SELECT 1
+
+=== #211 (line 238)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_regclass';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 2210 | _regclass | -1 | f | b | A | regclass
+tag: SELECT 1
+
+=== #212 (line 239)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_regclass';
+--
+columns: typname (name 19) | typname (name 19)
+row: _regclass | regclass
+tag: SELECT 1
+
+=== #213 (line 240)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='regclass';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: regclass | pg_catalog | , | t
+tag: SELECT 1
+
+=== #214 (line 241)
+SELECT to_regtype('pg_catalog.regclass')::oid,to_regtype('pg_catalog.regclass')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 2205 | regclass
+tag: SELECT 1
+
+=== #215 (line 242)
+SELECT to_regtype('_regclass')::oid,to_regtype('_regclass')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 2210 | regclass[]
+tag: SELECT 1
+
+=== #216 (line 243)
+SELECT format_type('regclass'::regtype,-1);
+--
+columns: format_type (text 25)
+row: regclass
+tag: SELECT 1
+
+=== #217 (line 245)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='regtype';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 2206 | regtype | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #218 (line 246)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='regtype';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: regtype | regtype | regtype[] | t
+tag: SELECT 1
+
+=== #219 (line 247)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_regtype';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 2211 | _regtype | -1 | f | b | A | regtype
+tag: SELECT 1
+
+=== #220 (line 248)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_regtype';
+--
+columns: typname (name 19) | typname (name 19)
+row: _regtype | regtype
+tag: SELECT 1
+
+=== #221 (line 249)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='regtype';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: regtype | pg_catalog | , | t
+tag: SELECT 1
+
+=== #222 (line 250)
+SELECT to_regtype('pg_catalog.regtype')::oid,to_regtype('pg_catalog.regtype')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 2206 | regtype
+tag: SELECT 1
+
+=== #223 (line 251)
+SELECT to_regtype('_regtype')::oid,to_regtype('_regtype')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 2211 | regtype[]
+tag: SELECT 1
+
+=== #224 (line 252)
+SELECT format_type('regtype'::regtype,-1);
+--
+columns: format_type (text 25)
+row: regtype
+tag: SELECT 1
+
+=== #225 (line 254)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='regnamespace';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 4089 | regnamespace | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #226 (line 255)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='regnamespace';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: regnamespace | regnamespace | regnamespace[] | t
+tag: SELECT 1
+
+=== #227 (line 256)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_regnamespace';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 4090 | _regnamespace | -1 | f | b | A | regnamespace
+tag: SELECT 1
+
+=== #228 (line 257)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_regnamespace';
+--
+columns: typname (name 19) | typname (name 19)
+row: _regnamespace | regnamespace
+tag: SELECT 1
+
+=== #229 (line 258)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='regnamespace';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: regnamespace | pg_catalog | , | t
+tag: SELECT 1
+
+=== #230 (line 259)
+SELECT to_regtype('pg_catalog.regnamespace')::oid,to_regtype('pg_catalog.regnamespace')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 4089 | regnamespace
+tag: SELECT 1
+
+=== #231 (line 260)
+SELECT to_regtype('_regnamespace')::oid,to_regtype('_regnamespace')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 4090 | regnamespace[]
+tag: SELECT 1
+
+=== #232 (line 261)
+SELECT format_type('regnamespace'::regtype,-1);
+--
+columns: format_type (text 25)
+row: regnamespace
+tag: SELECT 1
+
+=== #233 (line 263)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='regproc';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 24 | regproc | 4 | t | b | N | i | p
+tag: SELECT 1
+
+=== #234 (line 264)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='regproc';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: regproc | regproc | regproc[] | t
+tag: SELECT 1
+
+=== #235 (line 265)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_regproc';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 1008 | _regproc | -1 | f | b | A | regproc
+tag: SELECT 1
+
+=== #236 (line 266)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_regproc';
+--
+columns: typname (name 19) | typname (name 19)
+row: _regproc | regproc
+tag: SELECT 1
+
+=== #237 (line 267)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='regproc';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: regproc | pg_catalog | , | t
+tag: SELECT 1
+
+=== #238 (line 268)
+SELECT to_regtype('pg_catalog.regproc')::oid,to_regtype('pg_catalog.regproc')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 24 | regproc
+tag: SELECT 1
+
+=== #239 (line 269)
+SELECT to_regtype('_regproc')::oid,to_regtype('_regproc')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 1008 | regproc[]
+tag: SELECT 1
+
+=== #240 (line 270)
+SELECT format_type('regproc'::regtype,-1);
+--
+columns: format_type (text 25)
+row: regproc
+tag: SELECT 1
+
+=== #241 (line 272)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='int4range';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3904 | int4range | -1 | f | r | R | i | x
+tag: SELECT 1
+
+=== #242 (line 273)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='int4range';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: int4range | int4range | int4range[] | t
+tag: SELECT 1
+
+=== #243 (line 274)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_int4range';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3905 | _int4range | -1 | f | b | A | int4range
+tag: SELECT 1
+
+=== #244 (line 275)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_int4range';
+--
+columns: typname (name 19) | typname (name 19)
+row: _int4range | int4range
+tag: SELECT 1
+
+=== #245 (line 276)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='int4range';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: int4range | pg_catalog | , | t
+tag: SELECT 1
+
+=== #246 (line 277)
+SELECT to_regtype('pg_catalog.int4range')::oid,to_regtype('pg_catalog.int4range')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3904 | int4range
+tag: SELECT 1
+
+=== #247 (line 278)
+SELECT to_regtype('_int4range')::oid,to_regtype('_int4range')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3905 | int4range[]
+tag: SELECT 1
+
+=== #248 (line 279)
+SELECT format_type('int4range'::regtype,-1);
+--
+columns: format_type (text 25)
+row: int4range
+tag: SELECT 1
+
+=== #249 (line 281)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='int8range';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3926 | int8range | -1 | f | r | R | d | x
+tag: SELECT 1
+
+=== #250 (line 282)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='int8range';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: int8range | int8range | int8range[] | t
+tag: SELECT 1
+
+=== #251 (line 283)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_int8range';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3927 | _int8range | -1 | f | b | A | int8range
+tag: SELECT 1
+
+=== #252 (line 284)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_int8range';
+--
+columns: typname (name 19) | typname (name 19)
+row: _int8range | int8range
+tag: SELECT 1
+
+=== #253 (line 285)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='int8range';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: int8range | pg_catalog | , | t
+tag: SELECT 1
+
+=== #254 (line 286)
+SELECT to_regtype('pg_catalog.int8range')::oid,to_regtype('pg_catalog.int8range')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3926 | int8range
+tag: SELECT 1
+
+=== #255 (line 287)
+SELECT to_regtype('_int8range')::oid,to_regtype('_int8range')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3927 | int8range[]
+tag: SELECT 1
+
+=== #256 (line 288)
+SELECT format_type('int8range'::regtype,-1);
+--
+columns: format_type (text 25)
+row: int8range
+tag: SELECT 1
+
+=== #257 (line 290)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='daterange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3912 | daterange | -1 | f | r | R | i | x
+tag: SELECT 1
+
+=== #258 (line 291)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='daterange';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: daterange | daterange | daterange[] | t
+tag: SELECT 1
+
+=== #259 (line 292)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_daterange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3913 | _daterange | -1 | f | b | A | daterange
+tag: SELECT 1
+
+=== #260 (line 293)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_daterange';
+--
+columns: typname (name 19) | typname (name 19)
+row: _daterange | daterange
+tag: SELECT 1
+
+=== #261 (line 294)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='daterange';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: daterange | pg_catalog | , | t
+tag: SELECT 1
+
+=== #262 (line 295)
+SELECT to_regtype('pg_catalog.daterange')::oid,to_regtype('pg_catalog.daterange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3912 | daterange
+tag: SELECT 1
+
+=== #263 (line 296)
+SELECT to_regtype('_daterange')::oid,to_regtype('_daterange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3913 | daterange[]
+tag: SELECT 1
+
+=== #264 (line 297)
+SELECT format_type('daterange'::regtype,-1);
+--
+columns: format_type (text 25)
+row: daterange
+tag: SELECT 1
+
+=== #265 (line 299)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='numrange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3906 | numrange | -1 | f | r | R | i | x
+tag: SELECT 1
+
+=== #266 (line 300)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='numrange';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: numrange | numrange | numrange[] | t
+tag: SELECT 1
+
+=== #267 (line 301)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_numrange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3907 | _numrange | -1 | f | b | A | numrange
+tag: SELECT 1
+
+=== #268 (line 302)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_numrange';
+--
+columns: typname (name 19) | typname (name 19)
+row: _numrange | numrange
+tag: SELECT 1
+
+=== #269 (line 303)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='numrange';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: numrange | pg_catalog | , | t
+tag: SELECT 1
+
+=== #270 (line 304)
+SELECT to_regtype('pg_catalog.numrange')::oid,to_regtype('pg_catalog.numrange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3906 | numrange
+tag: SELECT 1
+
+=== #271 (line 305)
+SELECT to_regtype('_numrange')::oid,to_regtype('_numrange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3907 | numrange[]
+tag: SELECT 1
+
+=== #272 (line 306)
+SELECT format_type('numrange'::regtype,-1);
+--
+columns: format_type (text 25)
+row: numrange
+tag: SELECT 1
+
+=== #273 (line 308)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='tsrange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3908 | tsrange | -1 | f | r | R | d | x
+tag: SELECT 1
+
+=== #274 (line 309)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='tsrange';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: tsrange | tsrange | tsrange[] | t
+tag: SELECT 1
+
+=== #275 (line 310)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_tsrange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3909 | _tsrange | -1 | f | b | A | tsrange
+tag: SELECT 1
+
+=== #276 (line 311)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_tsrange';
+--
+columns: typname (name 19) | typname (name 19)
+row: _tsrange | tsrange
+tag: SELECT 1
+
+=== #277 (line 312)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='tsrange';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: tsrange | pg_catalog | , | t
+tag: SELECT 1
+
+=== #278 (line 313)
+SELECT to_regtype('pg_catalog.tsrange')::oid,to_regtype('pg_catalog.tsrange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3908 | tsrange
+tag: SELECT 1
+
+=== #279 (line 314)
+SELECT to_regtype('_tsrange')::oid,to_regtype('_tsrange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3909 | tsrange[]
+tag: SELECT 1
+
+=== #280 (line 315)
+SELECT format_type('tsrange'::regtype,-1);
+--
+columns: format_type (text 25)
+row: tsrange
+tag: SELECT 1
+
+=== #281 (line 317)
+SELECT t.oid,t.typname,t.typlen,t.typbyval,t.typtype,t.typcategory,t.typalign,t.typstorage FROM pg_type t WHERE t.typname='tstzrange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typalign (char 18) | typstorage (char 18)
+row: 3910 | tstzrange | -1 | f | r | R | d | x
+tag: SELECT 1
+
+=== #282 (line 318)
+SELECT t.typname,format_type(t.oid,NULL),t.typarray::regtype::text,pg_type_is_visible(t.oid) FROM pg_type t WHERE t.typname='tstzrange';
+--
+columns: typname (name 19) | format_type (text 25) | typarray (text 25) | pg_type_is_visible (bool 16)
+row: tstzrange | tstzrange | tstzrange[] | t
+tag: SELECT 1
+
+=== #283 (line 319)
+SELECT a.oid,a.typname,a.typlen,a.typbyval,a.typtype,a.typcategory,a.typelem::regtype::text FROM pg_type a WHERE a.typname='_tstzrange';
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typtype (char 18) | typcategory (char 18) | typelem (text 25)
+row: 3911 | _tstzrange | -1 | f | b | A | tstzrange
+tag: SELECT 1
+
+=== #284 (line 320)
+SELECT a.typname,e.typname FROM pg_type a JOIN pg_type e ON a.typelem=e.oid WHERE a.typname='_tstzrange';
+--
+columns: typname (name 19) | typname (name 19)
+row: _tstzrange | tstzrange
+tag: SELECT 1
+
+=== #285 (line 321)
+SELECT t.typname,n.nspname,t.typdelim,t.typisdefined FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='tstzrange';
+--
+columns: typname (name 19) | nspname (name 19) | typdelim (char 18) | typisdefined (bool 16)
+row: tstzrange | pg_catalog | , | t
+tag: SELECT 1
+
+=== #286 (line 322)
+SELECT to_regtype('pg_catalog.tstzrange')::oid,to_regtype('pg_catalog.tstzrange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3910 | tstzrange
+tag: SELECT 1
+
+=== #287 (line 323)
+SELECT to_regtype('_tstzrange')::oid,to_regtype('_tstzrange')::text;
+--
+columns: to_regtype (oid 26) | to_regtype (text 25)
+row: 3911 | tstzrange[]
+tag: SELECT 1
+
+=== #288 (line 324)
+SELECT format_type('tstzrange'::regtype,-1);
+--
+columns: format_type (text 25)
+row: tstzrange
+tag: SELECT 1
+
+=== #289 (line 325)
+SELECT format_type(1042,5),format_type(1043,5),format_type(1700,65542);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(1) | character varying(1) | numeric(1,2)
+tag: SELECT 1
+
+=== #290 (line 326)
+SELECT format_type(1042,6),format_type(1043,6),format_type(1700,131078);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(2) | character varying(2) | numeric(2,2)
+tag: SELECT 1
+
+=== #291 (line 327)
+SELECT format_type(1042,12),format_type(1043,12),format_type(1700,524294);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(8) | character varying(8) | numeric(8,2)
+tag: SELECT 1
+
+=== #292 (line 328)
+SELECT format_type(1042,20),format_type(1043,20),format_type(1700,1048582);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(16) | character varying(16) | numeric(16,2)
+tag: SELECT 1
+
+=== #293 (line 329)
+SELECT format_type(1042,28),format_type(1043,28),format_type(1700,1572870);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(24) | character varying(24) | numeric(24,2)
+tag: SELECT 1
+
+=== #294 (line 330)
+SELECT format_type(1042,36),format_type(1043,36),format_type(1700,2097158);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(32) | character varying(32) | numeric(32,2)
+tag: SELECT 1
+
+=== #295 (line 331)
+SELECT format_type(1042,67),format_type(1043,67),format_type(1700,4128774);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(63) | character varying(63) | numeric(63,2)
+tag: SELECT 1
+
+=== #296 (line 332)
+SELECT format_type(1042,104),format_type(1043,104),format_type(1700,6553606);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(100) | character varying(100) | numeric(100,2)
+tag: SELECT 1
+
+=== #297 (line 333)
+SELECT format_type(1042,259),format_type(1043,259),format_type(1700,16711686);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(255) | character varying(255) | numeric(255,2)
+tag: SELECT 1
+
+=== #298 (line 334)
+SELECT format_type(1042,1028),format_type(1043,1028),format_type(1700,67108870);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: character(1024) | character varying(1024) | numeric(1024,2)
+tag: SELECT 1

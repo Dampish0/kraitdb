@@ -7,7 +7,7 @@ The array element adapter in `types/src/arrays.rs` uses scalar text and binary c
 `send_with` and `recv_with` accept the runtime scalar OID and its codec. SQL constructors,
 subscripts, slice assignment, ANY/ALL, aggregates and table functions share the shape checks below.
 Column typmods apply to each element. The B-tree compares elements first, then rank, lengths
-and lower bounds. Catalog v4 upgrades earlier text array indexes on open.
+and lower bounds. Catalog v5 upgrades earlier text array indexes on open.
 
 The standalone `array` crate imports only `sqlbase::SqlError`.
 Use `Option<Array<T>>` for a nullable column. A missing element is an `Option<T>` inside the flat row-major
@@ -31,7 +31,7 @@ a little-endian u32 byte count, then the payload below.
 | 28 | Other arrays in PostgreSQL binary form with a scalar OID in the header |
 | 29 | Little-endian u32 range or multirange OID followed by PostgreSQL binary form |
 
-Catalog v4 keeps the v3 layout. A column's OID distinguishes a scalar from an
+The types branch's v4 kept the v3 layout. Catalog v5 adds declared rank and the [namespace trailer](catalog.md#persistence-and-visibility). A column's OID distinguishes a scalar from an
 array and the existing typmod field stores the element modifier for numeric,
 varchar and character arrays. V1, both v2 layouts and v3 are readable.
 Only text array indexes need replacement because earlier keys lacked shape bytes.

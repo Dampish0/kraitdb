@@ -97,6 +97,7 @@ impl Table {
             .ok_or_else(|| SqlError::new("42704",
                 format!("constraint \"{}\" of relation \"{}\" does not exist", name, self.name)))?;
         let index = self.indexes.remove(i);
+        self.comments.remove(&(index.oid,0));
         if index.owner == Owner::Primary {
             self.primary_key.clear();
             self.key_name = None;
@@ -117,8 +118,10 @@ fn generated(table: &str, columns: &str, suffix: &str) -> String {
 }
 
 impl Engine {
-    pub fn relation_exists(&self, name: &str) -> bool {
-        self.tables.contains_key(name) || self.tables.values().any(|t| t.indexes.iter().any(|x| x.spec.name == name))
+    pub fn relation_exists(&self, schema: u32, name: &str) -> bool {
+        let key = namespace::key(schema,name);
+        self.tables.contains_key(&key) || self.virtuals.contains_key(&key) ||
+            self.tables.values().any(|t| t.schema == schema && t.indexes.iter().any(|x| x.spec.name == name))
     }
 
     /// V3 text array keys stopped after the last element. V4 includes
@@ -128,7 +131,7 @@ impl Engine {
             i.spec.columns.iter().any(|c| c.ty == Type::Array(25)))) { return Ok(()); }
         let records = self.tx()?.catalog_scan()?;
         for (oid,bytes) in records {
-            if bytes.first() != Some(&3) && bytes.first() != Some(&2) { continue; }
+            if !crate::definition::legacy_keys(oid,&bytes)? { continue; }
             let mut table = self.tables.values().find(|t| t.oid == oid).cloned().ok_or_else(invalid)?;
             let mut changed = false;
             for (i,index) in table.indexes.clone().into_iter().enumerate() {
@@ -138,12 +141,15 @@ impl Engine {
                 let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                 let tree = tx.build_index(index.spec.clone(),&rows)?;
                 tx.drop_relation(index.oid)?;
+                if let Some(comment) = table.comments.remove(&(index.oid,0)) {
+                    table.comments.insert((tree,0),comment);
+                }
                 table.indexes.get_mut(i).ok_or_else(invalid)?.oid = tree;
                 changed = true;
             }
             if changed {
                 table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-                self.tables.insert(table.name.clone(),table);
+                self.tables.insert(table.key(),table);
             }
         }
         Ok(())
@@ -183,7 +189,7 @@ impl Engine {
             columns.push(btree::Column { ty: c.ty, desc, nulls_first });
             if owner != Owner::Primary { labels.push(c.name.clone()); }
         }
-        let taken = |n: &str| n == table.name || self.relation_exists(n) || table.indexes.iter().any(|x| x.spec.name == n);
+        let taken = |n: &str| n == table.name || self.relation_exists(table.schema,n) || table.indexes.iter().any(|x| x.spec.name == n);
         let name = match name {
             Some(n) if taken(&n) => return Err(SqlError::new("42P07", format!("relation \"{}\" already exists", n))),
             Some(n) => n,
@@ -215,7 +221,7 @@ impl Engine {
         let mut table = self.ddl_table(&s.table)?.clone();
         let result = QueryResult::command("CREATE INDEX".to_string());
         if let Some(name) = &s.name {
-            if s.if_not_exists && self.relation_exists(name) {
+            if s.if_not_exists && self.relation_exists(table.schema,name) {
                 return Ok(result.with_notice("NOTICE", SqlError::new("42P07",
                     format!("relation \"{}\" already exists, skipping", name))));
             }
@@ -228,19 +234,21 @@ impl Engine {
         }
         self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None)?;
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-        self.tables.insert(table.name.clone(), table);
+        self.tables.insert(table.key(), table);
         Ok(result)
     }
 
     pub fn drop_index(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
         let mut result = QueryResult::command("DROP INDEX".to_string());
         for id in &s.names {
-            check_relation_schema(id)?;
+            let schema = self.resolve_schema(id);
+            namespace::allow(schema)?;
             let name = &id.name;
-            if self.tables.contains_key(name) {
+            if self.tables.contains_key(&namespace::key(schema,name)) {
                 return Err(SqlError::new("42809", format!("\"{}\" is not an index", name)));
             }
             let found = self.tables.values_mut().find_map(|t| {
+                if t.schema != schema { return None; }
                 let i = t.indexes.iter().position(|x| &x.spec.name == name)?;
                 Some((t, i))
             });
@@ -250,7 +258,9 @@ impl Engine {
                         "cannot drop index {} because constraint {} on table {} requires it", name, name, table.name)));
                 }
                 let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
-                tx.drop_relation(table.indexes.remove(i).oid)?;
+                let oid = table.indexes.remove(i).oid;
+                table.comments.remove(&(oid,0));
+                tx.drop_relation(oid)?;
                 table.save(tx)?;
             } else if s.if_exists {
                 result = result.with_notice("NOTICE", SqlError::new("00000", format!("index \"{}\" does not exist, skipping", name)));

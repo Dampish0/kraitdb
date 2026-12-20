@@ -1,6 +1,7 @@
 //! Session settings travel with the connection across writer reservations.
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
 
 pub fn micros() -> Result<i64,SqlError> {
     let bad = || SqlError::new("58030", "could not read system clock".to_string());
@@ -16,7 +17,11 @@ impl Engine {
 
 #[derive(Clone)]
 pub struct Settings {
-    values: BTreeMap<String,String>,
+    pub user: String,
+    pub database: String,
+    pub pid: u32,
+    pub port: i32,
+    pub(crate) values: Arc<BTreeMap<String,String>>,
     application: String,
     pub zone: types::Zone,
     timeout: i64,
@@ -25,10 +30,16 @@ pub struct Settings {
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);12] = [
+const DEFAULTS: [(&str,&str);27] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
+    ("lock_timeout","0"), ("idle_in_transaction_session_timeout","0"), ("transaction_timeout","0"),
+    ("row_security","on"), ("synchronize_seqscans","on"), ("check_function_bodies","on"),
+    ("xmloption","content"), ("client_min_messages","notice"), ("default_tablespace",""),
+    ("default_table_access_method","heap"),
+    ("server_version","17.11"), ("server_version_num","170011"), ("server_encoding","UTF8"),
+    ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
     ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
 ];
 
@@ -37,7 +48,16 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { values, application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+        Self { user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+    }
+
+    /// Protocol frames, transaction rollback and Parse take frequent
+    /// snapshots. Copy the map only when a setting actually changes.
+    fn change(&mut self, key: &str, value: &str) {
+        if self.values.get(key).map(|s| s.as_str()) == Some(value) { return; }
+        let mut next = (*self.values).clone();
+        next.insert(key.to_string(),value.to_string());
+        self.values = Arc::new(next);
     }
 
     /// Recovery forces the current transaction read-only, even if a
@@ -45,9 +65,9 @@ impl Settings {
     pub fn begin(&mut self, standby: bool) {
         self.standby = standby;
         self.queried = false;
-        self.values.insert("in_hot_standby".to_string(), if standby { "on" } else { "off" }.to_string());
+        self.change("in_hot_standby",if standby { "on" } else { "off" });
         let read_only = standby || self.values.get("default_transaction_read_only").map_or(false, |v| v == "on");
-        self.values.insert("transaction_read_only".to_string(), if read_only { "on" } else { "off" }.to_string());
+        self.change("transaction_read_only",if read_only { "on" } else { "off" });
     }
 
     pub fn read_only(&self) -> bool {
@@ -92,9 +112,13 @@ impl Settings {
     pub(crate) fn run(&mut self, command: &str, name: &str, input: Option<&str>) -> Result<QueryResult,SqlError> {
         if command == "reset" && name == "all" {
             let mut reset = Self::new(&self.application);
+            reset.user = self.user.clone();
+            reset.database = self.database.clone();
+            reset.pid = self.pid;
+            reset.port = self.port;
             reset.begin(self.standby);
             reset.queried = self.queried;
-            if self.read_only() { reset.values.insert("transaction_read_only".to_string(), "on".to_string()); }
+            if self.read_only() { reset.change("transaction_read_only","on"); }
             *self = reset;
             return Ok(QueryResult::command("RESET".to_string()));
         }
@@ -142,6 +166,12 @@ impl Settings {
                 else { format!("{}ms",ms) }
             }
             "extra_float_digits" if matches!(raw.parse::<i32>(),Ok(-15..=3)) => raw.to_string(),
+            "lock_timeout"|"idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
+            "synchronize_seqscans"|"row_security"|"check_function_bodies" if matches!(lower.as_str(),"off"|"false"|"on"|"true") => lower,
+            "xmloption" if lower=="content" => lower,
+            "default_table_access_method" if lower=="heap" => lower,
+            "default_tablespace" if raw.is_empty() => String::new(),
+            "client_min_messages" if matches!(lower.as_str(),"notice"|"warning"|"error") => lower,
             "application_name" | "search_path" => raw.to_string(),
             _ => return Err(bad()),
         };
@@ -153,7 +183,7 @@ impl Settings {
                 return Err(SqlError::new("25001", "transaction read-write mode must be set before any query".to_string()));
             }
         }
-        self.values.insert(key.to_string(),value);
+        self.change(key,&value);
         Ok(QueryResult::command(command.to_ascii_uppercase()))
     }
 }

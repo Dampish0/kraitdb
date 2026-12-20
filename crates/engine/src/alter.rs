@@ -28,18 +28,19 @@ pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
 impl Engine {
     /// Utility statements report missing relations without a query cursor.
     pub(super) fn ddl_table(&self, name: &QualifiedName) -> Result<&Table, SqlError> {
-        self.lookup(name).map_err(|mut e| { e.position = None; e })
+        self.writable(name).map_err(|mut e| { e.position = None; e })
     }
 
     pub(super) fn truncate(&mut self, names: &[QualifiedName]) -> Result<QueryResult, SqlError> {
         let mut events = Vec::new();
         for name in names {
             self.ddl_table(name)?;
-            events.push(self.events(&name.name, "TRUNCATE", &[], &[])?);
+            events.push(self.events(name, "TRUNCATE", &[], &[])?);
         }
         for name in names {
+            let key = self.ddl_table(name)?.key();
             let cancel = self.cancel.clone();
-            let (table, tx, settings) = self.writer(&name.name)?;
+            let (table, tx, settings) = self.writer(&key)?;
             for (tid, row) in table.scan(tx, cancel.as_deref())? {
                 params::check_cancel(cancel.as_deref())?;
                 table.delete(tx, settings, tid, &row)?;
@@ -51,7 +52,20 @@ impl Engine {
 
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
+        let old_key = table.key();
         match action {
+            Alter::SetSchema(dest) => {
+                let id = self.required_schema(dest)?;
+                namespace::allow(id)?;
+                if table.schema != id {
+                    for n in std::iter::once(&table.name).chain(table.indexes.iter().map(|x| &x.spec.name)) {
+                        if self.relation_exists(id,n) {
+                            return Err(SqlError::new("42P07",format!("relation \"{}\" already exists in schema \"{}\"",n,dest)));
+                        }
+                    }
+                    table.schema = id;
+                }
+            }
             Alter::PrimaryKey { name, columns, position } => {
                 table.add_key(name.clone(), columns, *position)?;
                 self.primary(&mut table)?;
@@ -65,7 +79,7 @@ impl Engine {
                 }
                 let (ty, max_length) = resolve_type(&c.type_name)?;
                 let column = ColumnDef {
-                    name: c.name.name.clone(), ty, max_length, not_null: c.not_null, default: c.default.clone(),
+                    dimensions: c.type_name.dimensions, name: c.name.name.clone(), ty, max_length, not_null: c.not_null, default: c.default.clone(),
                 };
                 validate_default(&column)?;
                 let default = bind_default(&column)?;
@@ -95,6 +109,7 @@ impl Engine {
                 let index = table.required_column(&old.name)?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) {
+                        table.comments.remove(&(x.oid,0));
                         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.drop_relation(x.oid)?;
                     } else {
                         for i in &mut x.keys { if *i > index { *i -= 1; } }
@@ -109,6 +124,10 @@ impl Engine {
                         if *i > index { *i -= 1; }
                     }
                 }
+                for ((oid,num),v) in std::mem::take(&mut table.comments) {
+                    if oid != table.oid || num <= index { table.comments.insert((oid,num),v); }
+                    else if num > index.saturating_add(1) { table.comments.insert((oid,num.saturating_sub(1)),v); }
+                }
                 if index < table.columns.len() { table.columns.remove(index); }
                 let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
                 for (tid, mut row) in rows {
@@ -119,7 +138,8 @@ impl Engine {
             }
         }
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-        self.tables.insert(name.name.clone(), table);
+        self.tables.remove(&old_key);
+        self.tables.insert(table.key(), table);
         Ok(QueryResult::command(String::from("ALTER TABLE")))
     }
 }

@@ -5,6 +5,12 @@ pub enum Statement {
     /// Routine and trigger utilities keep their source for the durable catalog.
     Routine(String),
     Call(Expr),
+    LockShare(Vec<QualifiedName>),
+    Owner(QualifiedName, bool, String),
+    CreateSchema(String, bool, Option<String>),
+    DropSchema(Vec<String>, bool, bool),
+    RenameSchema(String, String),
+    Comment(String, QualifiedName, Option<String>, Option<String>),
     Select(Select),
     Insert(Insert),
     Update(Update),
@@ -31,6 +37,7 @@ pub enum Statement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
+    SetSchema(String),
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident> },
     DropConstraint(Ident),
@@ -58,6 +65,7 @@ pub struct QualifiedName {
 /// synonyms of the same spelling family normalized (`char varying` → `character varying`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeName {
+    pub dimensions: u16,
     pub name: String,
     pub modifiers: Vec<i64>,
     pub position: usize,
@@ -195,6 +203,7 @@ pub struct Compound {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cte {
+    pub recursive: bool,
     pub name: Ident,
     pub columns: Vec<Ident>,
     pub query: Box<Select>,

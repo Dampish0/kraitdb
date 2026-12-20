@@ -1,0 +1,11 @@
+CREATE SCHEMA warehouse;
+CREATE TABLE public.goods (id integer PRIMARY KEY, code varchar(18) UNIQUE NOT NULL, label text DEFAULT 'widget', enabled boolean DEFAULT true);
+CREATE FUNCTION public.price_plus(n integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS 'select n+1';
+CREATE FUNCTION warehouse.stamp_goods() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.enabled := true; RETURN NEW; END$$;
+CREATE TRIGGER stamp_goods BEFORE INSERT ON public.goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods();
+CREATE INDEX goods_label ON public.goods (label);
+COMMENT ON TABLE public.goods IS 'Product directory';
+COMMENT ON COLUMN public.goods.label IS 'Display name';
+CREATE TABLE warehouse.stock (sku integer PRIMARY KEY, quantity integer NOT NULL DEFAULT 0, tags integer[], span int4range, address inet, token uuid);
+INSERT INTO public.goods VALUES (1,'A','one',true),(2,'B',NULL,false);
+INSERT INTO warehouse.stock VALUES (1,12,'{2,3,NULL}','[1,8)','192.0.2.1','01234567-89ab-cdef-0123-456789abcdef'),(2,0,'{}','empty','::1',NULL);

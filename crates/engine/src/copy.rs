@@ -11,7 +11,7 @@ pub struct CopyTarget {
 
 impl Engine {
     pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
-        let table = self.lookup(name)?;
+        let table = self.writable(name)?;
         let mut slots = Vec::new();
         if let Some(list) = list {
             for id in list {
@@ -32,7 +32,7 @@ impl Engine {
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
         let mark = self.tx()?.mark();
         self.dirty = true;
-        let events = self.events(&name.name, "INSERT", &[], &[])?;
+        let events = self.events(name, "INSERT", &[], &[])?;
         Ok(CopyTarget { mark, events, defaults, columns, slots })
     }
 

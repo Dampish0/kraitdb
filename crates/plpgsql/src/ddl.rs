@@ -11,6 +11,7 @@ pub enum Utility {
     Trigger(Trigger),
     DropTrigger(bool, String, String),
     Enable(String, String, bool),
+    Owner(bool,String,Vec<Argument>,String),
 }
 
 #[derive(Clone)]
@@ -23,6 +24,9 @@ pub struct Argument {
 
 #[derive(Default, Clone)]
 pub struct Routine {
+    pub schema: u32,
+    pub table_result: bool,
+    pub sql_body: bool,
     pub name: String,
     pub args: Vec<Argument>,
     pub outputs: Vec<(String, Type)>,
@@ -39,6 +43,8 @@ pub struct Routine {
 
 #[derive(Clone, Default)]
 pub struct Trigger {
+    pub table_oid: u32,
+    pub function_oid: u32,
     pub name: String,
     pub table: String,
     pub before: bool,
@@ -56,8 +62,7 @@ impl Cursor<'_> {
     fn object(&mut self) -> Result<String> {
         let n = self.id()?;
         if !self.eat(".") { return Ok(n); }
-        if n != "public" { return Err(err("3F000", &format!("schema \"{}\" does not exist", n))); }
-        self.id()
+        Ok(format!("{}\0{}",n,self.id()?))
     }
 
     fn ty(&mut self) -> Result<Type> {
@@ -124,6 +129,7 @@ impl Cursor<'_> {
         if self.eat("returns") {
             f.set = self.eat("setof");
             if self.eat("table") {
+                f.table_result = true;
                 f.set = true;
                 for a in self.arguments()? { f.outputs.push((a.name, a.ty)); }
             } else if self.eat("trigger") { f.trigger = true; }
@@ -151,11 +157,13 @@ impl Cursor<'_> {
                 "not" => { self.bump(); self.need("leakproof")?; }
                 "leakproof" => self.bump(),
                 "return" => {
+                    f.sql_body = true;
                     if f.language.is_empty() { f.language = "sql".to_string(); }
                     self.bump();
                     f.body = format!("SELECT {}", self.expr(&[])?);
                 }
                 "begin" => {
+                    f.sql_body = true;
                     if f.language.is_empty() { f.language = "sql".to_string(); }
                     self.bump(); self.need("atomic")?;
                     let start = self.i;
@@ -232,13 +240,23 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
         if lang != "plpgsql" { return Err(err("0A000", "only plpgsql supports inline code execution")); }
         Utility::Do(body)
     } else if p.eat("alter") {
-        p.need("table")?;
-        p.eat("only");
-        let table = p.object()?;
-        let enable = p.eat("enable");
-        if !enable { p.need("disable")?; }
-        p.need("trigger")?;
-        Utility::Enable(table, p.id()?, enable)
+        if matches!(p.word(0),"function"|"procedure") {
+            let procedure = p.eat("procedure");
+            if !procedure { p.need("function")?; }
+            let name = p.object()?;
+            let args = p.arguments()?;
+            p.need("owner")?;
+            p.need("to")?;
+            Utility::Owner(procedure,name,args,p.id()?)
+        } else {
+            p.need("table")?;
+            p.eat("only");
+            let table = p.object()?;
+            let enable = p.eat("enable");
+            if !enable { p.need("disable")?; }
+            p.need("trigger")?;
+            Utility::Enable(table, p.id()?, enable)
+        }
     } else {
         let create = p.eat("create");
         if !create { p.need("drop")?; }

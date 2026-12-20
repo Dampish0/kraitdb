@@ -42,6 +42,9 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Call(name,args) => {
             let mut values = Vec::new();
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
+            if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
+                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| e.or_at(b.pos));
+            }
             crate::scalar::apply(engine.engine,name,&values,b.ty)
         }
         Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),

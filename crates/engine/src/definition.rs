@@ -8,7 +8,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
 use crate::index::{Index, Owner};
-const VERSION: u8 = 4;
+use crate::namespace::{Namespace, Spaces, key};
+const VERSION: u8 = 5;
+const SCHEMA: u8 = 83;
+
+impl Namespace {
+    pub fn save(&self, tx: &mut Txn, oid: u32) -> Result<(), SqlError> {
+        let mut w = Writer(vec![SCHEMA]);
+        w.text(&self.name)?;
+        w.text(&self.owner)?;
+        w.text(&self.comment)?;
+        tx.catalog_put(oid,&w.0)
+    }
+}
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
@@ -19,25 +31,44 @@ fn large() -> SqlError {
     SqlError::new("54000", "table definition too large".to_string())
 }
 
-pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(BTreeMap<String, Table>, super::functions_user::Catalog), SqlError> {
+pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(BTreeMap<String, Table>, Spaces, super::functions_user::Catalog), SqlError> {
     let mut objects = super::functions_user::Catalog::default();
+    let mut spaces = crate::namespace::builtins();
     let mut tables = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
-        if objects.load(oid, &bytes)? { continue; }
+        if objects.load(oid, &bytes)? { if !seen.insert(oid) { return Err(invalid()); } continue; }
+        if bytes.first() == Some(&SCHEMA) {
+            if oid != 2200 && oid < 16384 { return Err(invalid()); }
+            let mut reader = Reader(&bytes);
+            reader.byte()?;
+            let space = Namespace { name: reader.text()?, owner: reader.text()?, comment: reader.text()? };
+            if !reader.0.is_empty() || !seen.insert(oid) { return Err(invalid()); }
+            if space.name.is_empty() {
+                if oid != 2200 { return Err(invalid()); }
+                spaces.remove(&oid);
+            } else { spaces.insert(oid,space); }
+            continue;
+        }
         let table = Reader(&bytes).table(oid)?;
-        if !names.insert(table.name.clone()) { return Err(invalid()); }
+        if !names.insert(table.key()) { return Err(invalid()); }
         for index in &table.indexes {
-            if !seen.insert(index.oid) || !names.insert(index.spec.name.clone()) { return Err(invalid()); }
+            if !seen.insert(index.oid) || !names.insert(key(table.schema,&index.spec.name)) { return Err(invalid()); }
             tx.open_index(index.oid, index.spec.clone())?;
         }
-        if !seen.insert(oid) || tables.insert(table.name.clone(), table).is_some() {
+        if !seen.insert(oid) || tables.insert(table.key(), table).is_some() {
             return Err(invalid());
         }
     }
-    Ok((tables, objects))
+    let mut unique = BTreeSet::new();
+    if spaces.values().any(|s| !unique.insert(s.name.clone())) ||
+        tables.values().any(|t| t.schema == 11 || t.schema == 13317 || t.schema == 99 || !spaces.contains_key(&t.schema)) {
+        return Err(invalid());
+    }
+    objects.link(&tables,&spaces)?;
+    Ok((tables,spaces,objects))
 }
 
 impl Table {
@@ -49,6 +80,7 @@ impl Table {
         for c in &self.columns {
             w.text(&c.name)?;
             w.short(c.ty.oid() as usize)?;
+            w.short(usize::from(c.dimensions))?;
             w.0.extend_from_slice(&c.typmod().to_le_bytes());
             w.flag(c.not_null);
             w.optional(c.default.as_ref(), sql::MAX_HEIGHT)?;
@@ -69,6 +101,14 @@ impl Table {
                 w.flag(col.desc);
                 w.flag(col.nulls_first);
             }
+        }
+        w.0.extend_from_slice(&self.schema.to_le_bytes());
+        w.text(&self.owner)?;
+        w.short(self.comments.len())?;
+        for ((oid,n),comment) in &self.comments {
+            w.0.extend_from_slice(&oid.to_le_bytes());
+            w.short(*n)?;
+            w.text(comment)?;
         }
         tx.catalog_put(self.oid, &w.0)
     }
@@ -193,6 +233,14 @@ impl Writer {
     }
 }
 
+pub(super) fn legacy_keys(oid:u32, bytes:&[u8]) -> Result<bool,SqlError> {
+    match bytes.first() {
+        Some(2|3) => Ok(true),
+        Some(4) => Reader(bytes).decode(oid).map(|p| p.1),
+        _ => Ok(false),
+    }
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -222,8 +270,12 @@ impl<'a> Reader<'a> {
     }
 
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
+        self.decode(oid).map(|p| p.0)
+    }
+
+    fn decode(&mut self, oid: u32) -> Result<(Table,bool), SqlError> {
         let version = self.byte()?;
-        if !matches!(version, 1 | 2 | 3 | VERSION) { return Err(invalid()); }
+        if !matches!(version, 1 | 2 | 3 | 4 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -240,6 +292,8 @@ impl<'a> Reader<'a> {
                 oid if version >= 2 => Type::extended(oid as u32).ok_or_else(invalid)?,
                 _ => return Err(invalid()),
             };
+            let dimensions = if version >= 5 { u16::try_from(self.short()?).map_err(|_| invalid())? }
+                else { u16::from(ty.element().is_some()) };
             let mut buf = [0; 4];
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
@@ -256,7 +310,7 @@ impl<'a> Reader<'a> {
             };
             let not_null = self.flag()?;
             let default = if self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
-            let c = ColumnDef { name, ty, max_length, not_null, default };
+            let c = ColumnDef { dimensions, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -304,8 +358,23 @@ impl<'a> Reader<'a> {
             }
             if primary == primary_key.is_empty() { return Err(invalid()); }
         }
+        let mut schema = 2200;
+        let mut owner = "krait".to_string();
+        let mut comments = BTreeMap::new();
+        // Both v4 writers ended the same index list. Only w7-catalog
+        // appended a namespace trailer. In v5 this trailer is mandatory.
+        let old_keys = version < 4 || (version == 4 && !self.0.is_empty());
+        if version >= 5 || (version == 4 && !self.0.is_empty()) {
+            schema = self.word()?;
+            owner = self.text()?;
+            for _ in 0..self.short()? {
+                let relation = self.word()?;
+                let ordinal = self.short()?;
+                if comments.insert((relation,ordinal),self.text()?).is_some() { return Err(invalid()); }
+            }
+        }
         if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok(Table { oid, name, columns, key_name, primary_key, indexes })
+        Ok((Table { schema, owner, comments, oid, name, columns, key_name, primary_key, indexes },old_keys))
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {
@@ -379,7 +448,7 @@ impl<'a> Reader<'a> {
                     buf.copy_from_slice(self.take(8)?);
                     modifiers.push(i64::from_le_bytes(buf));
                 }
-                let type_name = TypeName { name, modifiers, position: 0 };
+                let type_name = TypeName { dimensions: u16::from(name.ends_with("[]")), name, modifiers, position: 0 };
                 Cast { type_name, operand: self.boxed(d)? }
             }
             13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)? },
@@ -415,9 +484,9 @@ mod tests {
         let store = store::Store::open(dir, store::Options::default())?;
         let mut tx = store.begin()?;
         let oid = tx.create_relation()?;
-        let (ty,raw) = if version == 4 { (Type::Numeric.array(),"{1.00}") }
+        let (ty,raw) = if version == 4 && numeric { (Type::Numeric.array(),"{1.00}") }
             else if numeric { (Type::Numeric,"1.00") }
-            else if version == 3 && !routines { (Type::Array(25),"{one,NULL}") }
+            else if version >= 3 && !routines { (Type::Array(25),"{one,NULL}") }
             else { (Type::Int4,"1") };
         let row = vec![types::parse_text(ty,raw)?];
         let tid = tx.insert(oid, &row)?;
@@ -440,6 +509,19 @@ mod tests {
             w.0.extend_from_slice(&oid.to_le_bytes());
             w.0.extend_from_slice(&tree.to_le_bytes());
             w.0.extend_from_slice(&[1, 1, 1, 0, 0, 0, 0, 0]);
+        }
+        if version==4 && !numeric && !routines {
+            // The namespace tag shares the heap with the competing v4 layout.
+            let schema = tx.create_relation()?;
+            let mut space = Writer(vec![83]);
+            for value in ["archive","krait","prior"] { space.text(value)?; }
+            tx.catalog_put(schema,&space.0)?;
+            w.0.extend_from_slice(&schema.to_le_bytes());
+            w.text("owner")?;
+            w.short(1)?;
+            w.0.extend_from_slice(&oid.to_le_bytes());
+            w.short(0)?;
+            w.text("legacy")?;
         }
         tx.catalog_put(oid, &w.0)?;
         if routines {
@@ -466,26 +548,41 @@ mod tests {
             ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
             ("plpgsql", 2, true, false), ("pl-v3", 3, true, false), ("types-v4", 4, true, true),
             ("trunk", 3, true, true), ("text-array", 3, true, false),
+            ("w8",4,true,false), ("catalog",4,true,false),
         ] {
             let dir = format!("{}/upgrade-{}", root, name);
-            let routines = matches!(name, "plpgsql" | "pl-v3");
+            let routines = matches!(name, "plpgsql" | "pl-v3" | "w8");
             let tree = legacy(&dir, version, indexed, numeric, routines).unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
-            let table = db.tables.get("t").unwrap();
+            if name=="catalog" {
+                db.execute(sql::parse("set search_path=archive").unwrap().first().unwrap()).unwrap();
+            }
+            let table = db.tables.values().next().unwrap();
+            if name=="catalog" {
+                assert!(table.owner=="owner" && table.comments.get(&(table.oid,0)).map(String::as_str)==Some("legacy"));
+                assert!(db.space_name(table.schema)=="archive");
+            }
             let pk = table.indexes.first().unwrap().oid;
-            let array = name == "text-array";
+            let array = name == "text-array" || name=="catalog";
             assert!(!indexed || (pk != tree) == array);
             let sql = "create index second on t(x desc)";
             db.execute(sql::parse(sql).unwrap().first().unwrap()).unwrap();
             db.close().unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
-            let table = db.tables.get("t").unwrap();
+            if name=="catalog" {
+                db.execute(sql::parse("set search_path=archive").unwrap().first().unwrap()).unwrap();
+            }
+            let table = db.tables.values().next().unwrap();
+            if name=="catalog" {
+                assert!(table.owner=="owner" && table.comments.get(&(table.oid,0)).map(String::as_str)==Some("legacy"));
+                assert!(db.space_name(table.schema)=="archive");
+            }
             assert!(table.indexes.len() == 2 && table.indexes.first().unwrap().oid == pk);
             let select = sql::parse(if array { "select x from t where x = '{one,NULL}'" }
-                else if version == 4 { "select x from t where x = '{1}'" }
+                else if version == 4 && numeric { "select x from t where x = '{1}'" }
                 else { "select x from t where x = 1" }).unwrap();
             let result = db.execute(select.first().unwrap()).unwrap();
-            assert!(result.rows == vec![vec![Some(if array { "{one,NULL}" } else if version == 4 { "{1.00}" } else if numeric { "1.00" } else { "1" }.to_string())]]);
+            assert!(result.rows == vec![vec![Some(if array { "{one,NULL}" } else if version == 4 && numeric { "{1.00}" } else if numeric { "1.00" } else { "1" }.to_string())]]);
             if routines {
                 let insert = sql::parse("insert into t values(3) returning x").unwrap();
                 let result = db.execute(insert.first().unwrap()).unwrap();
@@ -493,7 +590,7 @@ mod tests {
             }
             let insert = if routines { "insert into t values(0)" }
                 else if array { "insert into t values('{one,NULL}')" }
-                else if version == 4 { "insert into t values('{1.004}')" }
+                else if version == 4 && numeric { "insert into t values('{1.004}')" }
                 else if numeric { "insert into t values(1.004)" } else { "insert into t values(1)" };
             let error = db.execute(sql::parse(insert).unwrap().first().unwrap()).unwrap_err();
             assert!(error.code == "23505");

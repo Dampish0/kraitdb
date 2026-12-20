@@ -84,6 +84,7 @@ impl Engine {
         Schema(Engine {
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)),
+            spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,
             tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, admin: false, batch: RefCell::new(None), explicit: false,
             runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),
             stale: false, dirty: false, params: None, cancel: None,
@@ -169,15 +170,15 @@ impl Engine {
             }
             Statement::Insert(s) => {
                 self.bind_insert(s)?;
-                return Ok(self.returning(&s.table.name, &s.returning)?.map(|p| self.result_columns(&p)));
+                return Ok(self.returning(&s.table, &s.returning)?.map(|p| self.result_columns(&p)));
             }
             Statement::Delete(s) => {
                 self.bind_delete(s)?;
-                return Ok(self.returning(&s.table.name.name, &s.returning)?.map(|p| self.result_columns(&p)));
+                return Ok(self.returning(&s.table.name, &s.returning)?.map(|p| self.result_columns(&p)));
             }
             Statement::Update(s) => {
                 self.bind_update(s)?;
-                return Ok(self.returning(&s.table.name.name, &s.returning)?.map(|p| self.result_columns(&p)));
+                return Ok(self.returning(&s.table.name, &s.returning)?.map(|p| self.result_columns(&p)));
             }
             _ => {}
         }

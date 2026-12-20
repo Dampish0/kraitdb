@@ -2,7 +2,7 @@
 
 ## Defining routines
 
-Use CREATE [OR REPLACE] FUNCTION or PROCEDURE in public. SQL bodies
+Use CREATE [OR REPLACE] FUNCTION or PROCEDURE with an optional schema qualifier. SQL bodies
 accept a quoted statement list, RETURN expression or BEGIN ATOMIC ... END.
 SQL functions use the last statement's result. PL/pgSQL bodies use a
 quoted block. DO accepts an anonymous PL/pgSQL block.
@@ -35,7 +35,7 @@ and lower bounds. The signature used by DROP includes the array type.
 Overloads use input types. The binder ranks compatible candidates by exact
 matches, preferred types and the string category for unknown literals.
 Ties report 42725. Resolution covers Krait's scalar types and omits
-polymorphic types, named call notation and PostgreSQL's full search path.
+polymorphic argument types and named call notation.
 Use explicit casts to disambiguate. DROP FUNCTION checks trigger
 dependencies and supports CASCADE. Replacement preserves the routine OID
 and requires a compatible result.
@@ -68,7 +68,7 @@ The plpgsql crate parses the control structure with the SQL lexer.
 The engine implements plpgsql::Spi. It binds scalars and record fields
 to typed parameters. Expressions run as SELECTs. Dynamic statements
 receive only USING values. A per-session cache holds up to 512 static
-plans keyed by catalog generation, SQL text and variable names and types.
+plans keyed by catalog generation, effective search path, SQL text and variable names and types.
 Record shapes participate in the key. DDL and undo invalidate plans.
 SQL-language bodies and dynamic EXECUTE are planned at invocation.
 
@@ -96,13 +96,12 @@ levels, including the root block and its leaf statement. Nested SQL,
 PL/pgSQL, DO, dynamic queries and trigger cascades share a native stack
 budget. Excess depth reports 54001.
 
-Catalog values use a kind byte (241 for a routine, 242 for an enabled
-trigger, 243 for a disabled trigger), version 1 and UTF-8 definition SQL.
-Recovery reparses the source. The store allocates permanent OIDs without
-creating heap files. Table definitions use v4, including array element
-modifiers. Recovery accepts v1, both v2 layouts, v3 and v4. Routine and
-trigger records can coexist with any of these table versions.
-The store's single-record size limit applies to the whole definition.
+The [catalog format](catalog.md#persistence-and-visibility) identifies
+routines by namespace and input signature. Trigger references use stable
+table and routine OIDs. A qualified declaration such as
+`v sales.invoice.total%TYPE` resolves when the block runs. Static plans
+include the caller's effective path so the next call after SET search_path
+binds against the new path.
 
 ## Stack budget
 

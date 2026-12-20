@@ -1,0 +1,108 @@
+       List of relations
+ Schema | Name  | Type  | Owner 
+--------+-------+-------+-------
+ public | goods | table | krait
+(1 row)
+
+       List of relations
+ Schema | Name  | Type  | Owner 
+--------+-------+-------+-------
+ public | goods | table | krait
+(1 row)
+
+                                    List of relations
+ Schema | Name  | Type  | Owner | Persistence | Access method | Size  |    Description    
+--------+-------+-------+-------+-------------+---------------+-------+-------------------
+ public | goods | table | krait | permanent   | heap          | 16 kB | Product directory
+(1 row)
+
+                          Table "public.goods"
+ Column  |         Type          | Collation | Nullable |    Default     
+---------+-----------------------+-----------+----------+----------------
+ id      | integer               |           | not null | 
+ code    | character varying(18) |           | not null | 
+ label   | text                  |           |          | 'widget'::text
+ enabled | boolean               |           |          | true
+Indexes:
+    "goods_pkey" PRIMARY KEY, btree (id)
+    "goods_code_key" UNIQUE CONSTRAINT, btree (code)
+    "goods_label" btree (label)
+Triggers:
+    stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
+
+                                                      Table "public.goods"
+ Column  |         Type          | Collation | Nullable |    Default     | Storage  | Compression | Stats target | Description  
+---------+-----------------------+-----------+----------+----------------+----------+-------------+--------------+--------------
+ id      | integer               |           | not null |                | plain    |             |              | 
+ code    | character varying(18) |           | not null |                | extended |             |              | 
+ label   | text                  |           |          | 'widget'::text | extended |             |              | Display name
+ enabled | boolean               |           |          | true           | plain    |             |              | 
+Indexes:
+    "goods_pkey" PRIMARY KEY, btree (id)
+    "goods_code_key" UNIQUE CONSTRAINT, btree (code)
+    "goods_label" btree (label)
+Triggers:
+    stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
+Access method: heap
+
+                List of relations
+ Schema |      Name      | Type  | Owner | Table 
+--------+----------------+-------+-------+-------
+ public | goods_code_key | index | krait | goods
+ public | goods_label    | index | krait | goods
+ public | goods_pkey     | index | krait | goods
+(3 rows)
+
+        List of schemas
+   Name    |       Owner       
+-----------+-------------------
+ public    | pg_database_owner
+ warehouse | krait
+(2 rows)
+
+                             List of roles
+ Role name |                         Attributes                         
+-----------+------------------------------------------------------------
+ krait     | Superuser, Create role, Create DB, Replication, Bypass RLS
+
+                                             List of databases
+   Name    | Owner | Encoding | Locale Provider | Collate | Ctype | Locale | ICU Rules | Access privileges 
+-----------+-------+----------+-----------------+---------+-------+--------+-----------+-------------------
+ krait     | krait | UTF8     | libc            | C       | C     |        |           | 
+ postgres  | krait | UTF8     | libc            | C       | C     |        |           | 
+ template0 | krait | UTF8     | libc            | C       | C     |        |           | =c/krait         +
+           |       |          |                 |         |       |        |           | krait=CTc/krait
+ template1 | krait | UTF8     | libc            | C       | C     |        |           | =c/krait         +
+           |       |          |                 |         |       |        |           | krait=CTc/krait
+(4 rows)
+
+     List of data types
+ Schema | Name | Description 
+--------+------+-------------
+(0 rows)
+
+                          List of functions
+ Schema |    Name    | Result data type | Argument data types | Type 
+--------+------------+------------------+---------------------+------
+ public | price_plus | integer          | n integer           | func
+(1 row)
+
+                            List of functions
+  Schema   |    Name     | Result data type | Argument data types | Type 
+-----------+-------------+------------------+---------------------+------
+ warehouse | stamp_goods | trigger          |                     | func
+(1 row)
+
+                Table "warehouse.stock"
+  Column  |   Type    | Collation | Nullable | Default 
+----------+-----------+-----------+----------+---------
+ sku      | integer   |           | not null | 
+ quantity | integer   |           | not null | 0
+ tags     | integer[] |           |          | 
+ span     | int4range |           |          | 
+ address  | inet      |           |          | 
+ token    | uuid      |           |          | 
+Indexes:
+    "stock_pkey" PRIMARY KEY, btree (sku)
+
+Expanded display is on.

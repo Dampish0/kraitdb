@@ -21,7 +21,7 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     let mut b = Binder::query(db,Some(scope),"functions in FROM");
     let mut values = Vec::new();
     for a in args { values.push(b.bind(a)?); }
-    if db.objects.functions.values().any(|f| f.name == *name) {
+    if db.user_call(name,&values) {
         let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
         let mut columns = db.function_columns(&call,alias)?;
         if ord {
@@ -46,6 +46,8 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
         ("generate_subscripts",2 | 3) if first.element().is_some() =>
             (vec![first,Int4,Bool],vec![(alias,Int4)]),
         ("string_to_table",2 | 3) => (vec![Text;n],vec![(alias,Text)]),
+        ("pg_partition_ancestors",1) => (vec![Int8],vec![(alias,Int8)]),
+        ("pg_options_to_table",1) => (vec![Array(25)],vec![("option_name",Text),("option_value",Text)]),
         ("regexp_matches" | "regexp_split_to_table",2..=3) =>
             (vec![Text;n],vec![(alias,if name == "regexp_matches" { Array(25) } else { Text })]),
         ("jsonb_each" | "jsonb_each_text" | "json_each" | "json_each_text",1) =>
@@ -101,11 +103,18 @@ impl Function {
         let name = self.name.as_str();
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let rows: Vec<Row> = match (name,args.as_slice()) {
+            // PostgreSQL returns no ancestors for a non-partitioned table.
+            ("pg_partition_ancestors",_) => Vec::new(),
             ("generate_series",_) => series(db,&args)?,
             ("unnest",_) => crate::arrays::unnest(&args)?,
             ("generate_subscripts",[Array(_,a),Int4(d),..]) => a.generate_subscripts(*d,
                 args.get(2) == Some(&Bool(true))).map(|x| vec![Int4(x)]).collect(),
             ("string_to_table",_) => crate::arrays::unnest(&[crate::arrays::apply("string_to_array",&args,Type::Array(25))?])?,
+            ("pg_options_to_table",[Array(_,a)]) => a.unnest().filter_map(|s| {
+                let value = types::format_text(s.as_ref()?)?;
+                let (k,v) = value.split_once('=')?;
+                Some(vec![Text(k.to_string()),Text(v.to_string())])
+            }).collect(),
             ("json_each",[Json(j)]) => j.each()?.into_iter().map(|(k,v)| vec![Text(k),Json(v)]).collect(),
             ("jsonb_each",[Jsonb(j)]) => j.each()?.iter().map(|(k,v)| vec![Text(k.clone()),Jsonb(v.clone())]).collect(),
             ("json_each_text",[Json(j)]) => j.each_text()?.into_iter().map(|(k,v)| vec![Text(k),text(v)]).collect(),

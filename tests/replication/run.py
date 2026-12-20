@@ -255,6 +255,16 @@ def converge():
                 for n in range(9, 15):
                     mix(p, n)
                 query(p, "create unique index ext_i on ext(i); insert into after_backup values(42)")
+                query(p, "create schema archive; create table archive.items(i int primary key); "
+                         "create function archive.inc() returns trigger language plpgsql as $$"
+                         "begin new.i:=new.i+1; return new; end $$; "
+                         "create trigger inc before insert on archive.items for each row execute function archive.inc(); "
+                         "insert into archive.items values(86); alter schema archive rename to history")
+                caught_up(p, r)
+                assert scalar(r, "i from history.items") == "87"
+                assert scalar(r, "tgfoid from pg_trigger where tgrelid='history.items'::regclass") == scalar(p, "'history.inc'::regproc::oid")
+                assert scalar(r, "'history.items'::regclass::oid") == scalar(p, "'history.items'::regclass::oid")
+                error(r, "drop schema history cascade", "25006")
                 caught_up(p, r)
                 assert dump(r) == dump(p)
                 assert scalar(r, "audited()") == "6"

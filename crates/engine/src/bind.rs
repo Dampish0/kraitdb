@@ -310,7 +310,7 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
         },
         ExprKind::Column { name, .. } => (Some(name.clone()), 2),
         ExprKind::Function { name, .. } if matches!(name.as_str(), "similar" | "!similar") => (None,0),
-        ExprKind::Function { name, .. } => (Some(name.clone()), 2),
+        ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or(name.as_str(),|p| p.1).to_string()), 2),
         ExprKind::Cast { operand, type_name } => {
             let (inner, strength) = figure_name(operand);
             if strength >= 2 {
@@ -322,7 +322,13 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             };
             (Some(name), 1)
         }
-        ExprKind::Case { .. } => (Some(String::from("case")), 1),
+        ExprKind::Case { else_result,.. } => {
+            if let Some(e) = else_result {
+                let (name,strength) = figure_name(e);
+                if strength == 2 { return (name,strength); }
+            }
+            (Some(String::from("case")),1)
+        }
         _ => (None, 0),
     }
 }
@@ -616,6 +622,10 @@ impl<'a> Binder<'a> {
                             crate::parameter_type(oid)?, None, at, pos);
                     }
                 }
+                if let Some((ty,_)) = crate::builtin::cast_alias(&type_name.name) {
+                    let arg = self.bind(operand)?;
+                    return Ok(Bound::new(Kind::Call(format!("cast_{}",type_name.name),vec![arg]),ty,pos));
+                }
                 let (ty, max_length) = resolve_type(type_name)?;
                 if let (Some(t),ExprKind::Function { name,args,.. }) = (ty.element(),&operand.kind) {
                     if name == "array" {
@@ -624,6 +634,20 @@ impl<'a> Binder<'a> {
                     }
                 }
                 let b = self.bind(operand)?;
+                if ty == Type::Text {
+                    if let Kind::Column(i) = &b.kind {
+                        let wire = self.scope.and_then(|s| s.columns.get(*i)).and_then(|c| c.origin)
+                            .and_then(|(id,n)| crate::system::wire(id,n));
+                        if matches!(wire,Some((22|30,_))) {
+                            return Ok(Bound::new(Kind::Call("vector_text".to_string(),vec![b]),ty,pos));
+                        }
+                    }
+                    if let Some((oid,_)) = crate::builtin::wire(&b) {
+                        if matches!(oid,24|2205|2206|4089) {
+                            return Ok(Bound::new(Kind::Call(format!("regout_{}",oid),vec![b]),ty,pos));
+                        }
+                    }
+                }
                 self.cast(b, ty, max_length, at, pos)
             }
             ExprKind::Function { name, args, star, distinct } => self.function(name, args, *star, *distinct, at, pos),
@@ -681,6 +705,22 @@ impl<'a> Binder<'a> {
                 })
             }
         };
+        if name == "tableoid" {
+            let mut found = None;
+            for c in &scope.columns {
+                if table.map_or(false, |t| t != c.table) { continue; }
+                if let Some((oid,1)) = c.origin {
+                    if found.is_some() {
+                        return Err(SqlError::at("42702","column reference \"tableoid\" is ambiguous".to_string(),at));
+                    }
+                    found = Some(oid);
+                }
+            }
+            if let Some(oid) = found {
+                let v = Bound::new(Kind::Const(Value::Int8(i64::from(oid))),Type::Int8,at);
+                return Ok(Bound::new(Kind::Call("cast_oid".to_string(),vec![v]),Type::Int8,at));
+            }
+        }
         match scope.find(table, name, at)? {
             Some(index) => self.column_at(index, at),
             None => Err(SqlError::at(
@@ -1051,9 +1091,19 @@ impl<'a> Binder<'a> {
             }
         }
         self.in_aggregate = was_in_aggregate;
+        // The name type exposes zero-based byte subscripts (pg_dump).
+        if name=="#geti" && bound.len()==2 {
+            if let Some(Kind::Column(i)) = bound.first().map(|b| &b.kind) {
+                let wire = self.scope.and_then(|s| s.columns.get(*i)).and_then(|c| c.origin)
+                    .and_then(|(id,n)| crate::system::wire(id,n));
+                if matches!(wire,Some((19,_))) {
+                    return Ok(Bound::new(Kind::Call("catalog_byte".to_string(),bound),Type::Text,pos));
+                }
+            }
+        }
         if !star && !aggregate {
             if let Some(db) = self.engine {
-                if db.objects.functions.values().any(|f| f.name == name) {
+                if db.user_call(name,&bound) {
                     return db.bind_user(self, name, args, bound, at, false);
                 }
             }
@@ -1099,6 +1149,9 @@ impl<'a> Binder<'a> {
         }
         if let Some((params,ty)) = crate::extras::signature(name,&bound) {
             return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);
+        }
+        if let Some(ty) = crate::builtin::signature(name,bound.len()) {
+            return Ok(Bound::new(Kind::Call(name.to_string(),bound),ty,pos));
         }
         match (name, bound.len()) {
             ("lower", 1) | ("upper", 1) | ("length", 1) => {

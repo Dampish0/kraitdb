@@ -189,7 +189,9 @@ impl Source {
             Source::Table(name) => {
                 let mut rows = Vec::new();
                 let db = engine.engine;
-                for (_, row) in db.lookup(name)?.scan(&db.tx()?, db.cancel.as_deref())? {
+                let table = db.lookup(name)?;
+                if table.oid < 16384 { return db.system_rows(table); }
+                for (_, row) in table.scan(&db.tx()?, db.cancel.as_deref())? {
                     db.check_cancel()?;
                     rows.push(row);
                 }
@@ -460,7 +462,9 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
     scope.ctes = env.ctes.clone();
     let mut inputs = Vec::new();
     for item in from {
-        let (mut local, first) = Source::bind(engine, &item.first, &scope)?;
+        let mut available = scope.clone();
+        if item.first.function.is_some() { available.enclose(outer,None); }
+        let (mut local, first) = Source::bind(engine, &item.first, &available)?;
         local.ctes = env.ctes.clone();
         local.hidden.extend(scope.names.keys().cloned());
         let mut steps = Vec::new();
@@ -481,7 +485,9 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
         if let Source::Function(f) = &input.first {
             let mut product = Vec::new();
             for a in &rows {
-                let mut part = f.rows(engine,a)?;
+                let mut args = a.clone();
+                args.extend_from_slice(outer);
+                let mut part = f.rows(engine,&args)?;
                 for step in &input.steps {
                     part = step.join(engine, outer, &part)?;
                 }
