@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
 use crate::index::{Index, Owner};
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
@@ -221,7 +221,7 @@ impl<'a> Reader<'a> {
 
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
         let version = self.byte()?;
-        if !matches!(version, 1 | 2 | VERSION) { return Err(invalid()); }
+        if !matches!(version, 1 | 2 | 3 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -242,13 +242,13 @@ impl<'a> Reader<'a> {
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
-                n if n >= 4 && ty == Type::Numeric => {
+                n if n >= 4 && ty.element().unwrap_or(ty) == Type::Numeric => {
                     let raw = (n - 4) as usize;
                     let (p, s) = crate::bind::precision(raw);
                     if !(1..=1000).contains(&p) || s.abs() > 1000 || raw & 0xf800 != 0 { return Err(invalid()); }
                     Some(raw)
                 }
-                n if n >= 5 && n <= 10485764 && matches!(ty, Type::Bpchar | Type::Varchar) =>
+                n if n >= 5 && n <= 10485764 && matches!(ty.element().unwrap_or(ty), Type::Bpchar | Type::Varchar) =>
                     Some((n - 4) as usize),
                 _ => return Err(invalid()),
             };
@@ -270,7 +270,7 @@ impl<'a> Reader<'a> {
         let mut primary = false;
         // Types-v2 ends after the primary ordinals. Index-v2 always
         // writes a count, even for an empty list. V3 requires that count.
-        if version == VERSION || (version == 2 && !self.0.is_empty()) {
+        if version >= 3 || (version == 2 && !self.0.is_empty()) {
             for _ in 0..self.short()? {
                 if self.byte()? != INDEX_VERSION { return Err(invalid()); }
                 let index_name = self.text()?;
@@ -413,8 +413,10 @@ mod tests {
         let store = store::Store::open(dir, store::Options::default())?;
         let mut tx = store.begin()?;
         let oid = tx.create_relation()?;
-        let ty = if numeric { Type::Numeric } else { Type::Int4 };
-        let row = vec![types::parse_text(ty, if numeric { "1.00" } else { "1" })?];
+        let (ty,raw) = if numeric { (Type::Numeric,"1.00") }
+            else if version == 3 { (Type::Array(25),"{one,NULL}") }
+            else { (Type::Int4,"1") };
+        let row = vec![types::parse_text(ty,raw)?];
         let tid = tx.insert(oid, &row)?;
         let mut w = Writer(vec![version]);
         w.text("t")?;
@@ -447,23 +449,26 @@ mod tests {
         let root = std::env::var("TEST_TMPDIR").unwrap();
         for (name, version, indexed, numeric) in [
             ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
+            ("trunk", 3, true, true), ("text-array", 3, true, false),
         ] {
             let dir = format!("{}/upgrade-{}", root, name);
             let tree = legacy(&dir, version, indexed, numeric).unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
             let table = db.tables.get("t").unwrap();
             let pk = table.indexes.first().unwrap().oid;
-            assert!(!indexed || pk == tree);
+            let array = name == "text-array";
+            assert!(!indexed || (pk != tree) == array);
             let sql = "create index second on t(x desc)";
             db.execute(sql::parse(sql).unwrap().first().unwrap()).unwrap();
             db.close().unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
             let table = db.tables.get("t").unwrap();
             assert!(table.indexes.len() == 2 && table.indexes.first().unwrap().oid == pk);
-            let select = sql::parse("select x from t where x = 1").unwrap();
+            let select = sql::parse(if array { "select x from t where x = '{one,NULL}'" }
+                else { "select x from t where x = 1" }).unwrap();
             let result = db.execute(select.first().unwrap()).unwrap();
-            assert!(result.rows == vec![vec![Some(if numeric { "1.00" } else { "1" }.to_string())]]);
-            let insert = if numeric { "insert into t values(1.004)" } else { "insert into t values(1)" };
+            assert!(result.rows == vec![vec![Some(if array { "{one,NULL}" } else if numeric { "1.00" } else { "1" }.to_string())]]);
+            let insert = if array { "insert into t values('{one,NULL}')" } else if numeric { "insert into t values(1.004)" } else { "insert into t values(1)" };
             let error = db.execute(sql::parse(insert).unwrap().first().unwrap()).unwrap_err();
             assert!(error.code == "23505");
             db.close().unwrap();

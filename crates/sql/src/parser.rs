@@ -332,13 +332,13 @@ impl<'a> Parser<'a> {
                 _ => (text, self.type_modifiers()?),
             }
         };
-        if name == "text" && self.eat(&TokenKind::LBracket) {
+        let mut array = self.eat_kw("array");
+        while self.eat(&TokenKind::LBracket) {
+            if matches!(self.peek().kind,TokenKind::Number(_)) { self.bump(); }
             self.expect(&TokenKind::RBracket)?;
-            return Ok(TypeName { name: "text[]".to_string(), modifiers, position });
+            array = true;
         }
-        if self.is(&TokenKind::LBracket) || self.is_kw("array") {
-            return Err(unsupported("arrays", self.start()));
-        }
+        let name = if array { format!("{}[]",name) } else { name };
         Ok(TypeName { name, modifiers, position })
     }
 
@@ -443,7 +443,12 @@ impl<'a> Parser<'a> {
             let all = self.is_kw("all");
             self.bump();
             self.expect(&TokenKind::LParen)?;
-            if !self.query_start() { return Err(unsupported("array comparisons", self.start())); }
+            if !self.query_start() {
+                let rhs = self.expr()?;
+                self.expect(&TokenKind::RParen)?;
+                let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
+                return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false },position);
+            }
             let query = self.subquery()?;
             return self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position);
         }
@@ -597,6 +602,42 @@ impl<'a> Parser<'a> {
         self.node(ExprKind::Unary { op, operand: Box::new(operand) }, position)
     }
 
+    fn array_items(&mut self, position: usize) -> Result<Expr,SqlError> {
+        self.expect(&TokenKind::LBracket)?;
+        self.enter()?;
+        let mut args = Vec::new();
+        if !self.eat(&TokenKind::RBracket) {
+            loop {
+                let at = self.start();
+                args.push(if self.is(&TokenKind::LBracket) { self.array_items(at)? } else { self.expr()? });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RBracket)?;
+        }
+        self.leave();
+        self.node(ExprKind::Function { name:"array".to_string(),args,star:false,distinct:false },position)
+    }
+
+    /// Keep omitted bounds distinct from expressions evaluating to NULL.
+    /// i is an index, b both bounds, l/r one bound and a the whole axis.
+    fn subscripts(&mut self, base: Expr, prefix: &str) -> Result<(String,Vec<Expr>),SqlError> {
+        let mut name = prefix.to_string();
+        let mut args = vec![base];
+        while self.eat(&TokenKind::LBracket) {
+            let left = !self.is(&TokenKind::Colon);
+            if left { args.push(self.expr()?); }
+            if self.eat(&TokenKind::Colon) {
+                let right = !self.is(&TokenKind::RBracket);
+                if right { args.push(self.expr()?); }
+                name.push(match (left,right) {
+                    (true,true) => 'b', (true,false) => 'l', (false,true) => 'r', _ => 'a',
+                });
+            } else { name.push('i'); }
+            self.expect(&TokenKind::RBracket)?;
+        }
+        Ok((name,args))
+    }
+
     fn postfix(&mut self) -> Result<Expr, SqlError> {
         let mut expr = self.primary()?;
         loop {
@@ -605,7 +646,9 @@ impl<'a> Parser<'a> {
                 let type_name = self.type_name()?;
                 expr = self.node(ExprKind::Cast { operand: Box::new(expr), type_name }, position)?;
             } else if self.is(&TokenKind::LBracket) {
-                return Err(unsupported("array subscripts", self.start()));
+                let at = self.start();
+                let (name,args) = self.subscripts(expr,"#get")?;
+                expr = self.node(ExprKind::Function { name,args,star:false,distinct:false },at)?;
             } else if self.is_kw("collate") {
                 return Err(unsupported("COLLATE", self.start()));
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
@@ -632,6 +675,13 @@ impl<'a> Parser<'a> {
             args.push(self.node(ExprKind::String(field), at)?);
             self.expect_kw("from")?;
             args.push(self.expr()?);
+        } else if name == "overlay" {
+            args.push(self.expr()?);
+            self.expect_kw("placing")?;
+            args.push(self.expr()?);
+            self.expect_kw("from")?;
+            args.push(self.expr()?);
+            if self.eat_kw("for") { args.push(self.expr()?); }
         } else if name == "position" {
             let needle = self.other_expr()?;
             self.expect_kw("in")?;
@@ -691,7 +741,7 @@ impl<'a> Parser<'a> {
             self.expect(&TokenKind::RParen)?;
             return self.node(ExprKind::Function { name, args, star: false, distinct: false },position);
         }
-        if matches!(name.as_str(), "extract" | "substring" | "trim" | "position") {
+        if matches!(name.as_str(), "extract" | "substring" | "trim" | "position" | "overlay") {
             return self.special_call(&name, position);
         }
         let mut args = Vec::new();
@@ -827,15 +877,11 @@ impl<'a> Parser<'a> {
                 }
                 "array" => {
                     self.bump();
-                    self.expect(&TokenKind::LBracket)?;
-                    let mut args = Vec::new();
-                    if !self.eat(&TokenKind::RBracket) {
-                        args.push(self.expr()?);
-                        while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
-                        self.expect(&TokenKind::RBracket)?;
+                    if self.eat(&TokenKind::LParen) {
+                        let query = self.subquery()?;
+                        return self.node(ExprKind::ArrayQuery(query),position);
                     }
-                    return self.node(ExprKind::Function { name: "array".to_string(), args,
-                        star: false, distinct: false }, position);
+                    return self.array_items(position);
                 }
                 "row" if self.peek_n(1).kind == TokenKind::LParen => return Err(unsupported("row constructors", position)),
                 "current_date" | "current_time" | "current_timestamp" | "localtime" | "localtimestamp" => {
@@ -861,7 +907,7 @@ impl<'a> Parser<'a> {
             if is_reserved(&text) {
                 return Err(self.unexpected());
             }
-            if matches!(self.peek_n(1).kind, TokenKind::String(_)) {
+            if matches!(self.peek_n(1).kind, TokenKind::String(_)) || (self.peek_n(1).kind == TokenKind::LBracket && self.peek_n(2).kind == TokenKind::RBracket) {
                 if let Some(e) = self.typed_literal()? {
                     return Ok(e);
                 }
@@ -1399,7 +1445,7 @@ impl<'a> Parser<'a> {
             if let [SelectItem::Expr { expr, alias }] = items.as_mut_slice() {
                 if let ExprKind::Function { name, .. } = &expr.kind {
                     if matches!(name.as_str(), "regexp_matches" | "regexp_split_to_table" |
-                        "jsonb_path_query" | "generate_series" | "unnest" | "json_object_keys" |
+                        "jsonb_path_query" | "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
                         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
                         "jsonb_array_elements" | "jsonb_array_elements_text") {
                         let position = expr.position;
@@ -1631,14 +1677,20 @@ impl<'a> Parser<'a> {
                 return Err(unsupported("multiple-column assignment", self.start()));
             }
             let column = self.col_id()?;
-            if self.is(&TokenKind::Dot) || self.is(&TokenKind::LBracket) {
-                return Err(unsupported("assigning to fields or array elements", self.start()));
-            }
+            let target = if self.is(&TokenKind::LBracket) {
+                let base = self.node(ExprKind::Column { table:None,name:column.name.clone() },column.position)?;
+                Some(self.subscripts(base,"#set")?)
+            } else { None };
+            if self.is(&TokenKind::Dot) { return Err(unsupported("assigning to fields",self.start())); }
             if !self.is_op("=") {
                 return Err(self.unexpected());
             }
             self.bump();
             let value = self.value_or_default()?;
+            let value = if let Some((name,mut args)) = target {
+                args.push(value);
+                self.node(ExprKind::Function { name,args,star:false,distinct:false },column.position)?
+            } else { value };
             assignments.push(Assignment { column, value });
             if !self.eat(&TokenKind::Comma) {
                 break;

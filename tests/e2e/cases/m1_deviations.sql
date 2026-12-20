@@ -14,13 +14,13 @@ BEGIN TRANSACTION;
 SELECT 'in a transaction' AS state;
 COMMIT;
 
--- Types that are not supported yet give 0A000 instead of a silent substitute.
--- expect: ERROR 0A000
+-- Formerly unsupported scalar types now use their own OIDs.
 CREATE TABLE dev_t (x real);
--- expect: ERROR 0A000
+DROP TABLE dev_t;
 CREATE TABLE dev_t (x float4);
--- expect: ERROR 0A000
+DROP TABLE dev_t;
 CREATE TABLE dev_t (x smallint);
+DROP TABLE dev_t;
 CREATE TABLE dev_t (x numeric);
 DROP TABLE dev_t;
 CREATE TABLE dev_t (x numeric(10, 2));
@@ -29,9 +29,7 @@ CREATE TABLE dev_t (x date);
 DROP TABLE dev_t;
 CREATE TABLE dev_t (x timestamp);
 DROP TABLE dev_t;
--- expect: ERROR 0A000
 SELECT '1.5'::real;
--- expect: ERROR 0A000
 SELECT CAST(1 AS smallint);
 SELECT 1::numeric;
 SELECT '2026-12-20'::date;

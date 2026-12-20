@@ -3,6 +3,11 @@
 //! Every function here may get user input, so none of them panics: a bad input gives a `SqlError`.
 
 mod payload;
+pub mod spans;
+pub mod arrays;
+pub use builtins::uuid::Uuid;
+pub use net::{Inet, Kind as NetKind, MacAddr, MacAddr8};
+pub use array::Array;
 mod ops;
 mod text;
 
@@ -19,122 +24,153 @@ pub use text::{format_in, format_text, parse_in, parse_text};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Bool,
-    Int4,
+    Bytea,
     Int8,
-    Float8,
+    Int2,
+    Int4,
     Text,
-    Varchar,
+    Json,
+    Cidr,
+    Float4,
+    Float8,
+    Macaddr8,
+    Macaddr,
+    Inet,
     Bpchar,
-    Numeric,
+    Varchar,
     Date,
     Time,
     Timestamp,
     Timestamptz,
-    Timetz,
     Interval,
-    Json,
+    Timetz,
+    Numeric,
+    Uuid,
     Jsonb,
+    Int4Range,
+    NumRange,
+    TsRange,
+    TstzRange,
+    DateRange,
+    Int8Range,
     JsonPath,
-    TextArray,
-    /// The type of a string literal until its context gives it one, as in PostgreSQL.
+    Int4Multi,
+    NumMulti,
+    TsMulti,
+    TstzMulti,
+    DateMulti,
+    Int8Multi,
+    /// Scalar OID, independent of rank. Nested array OIDs are never accepted.
+    Array(u32),
     Unknown,
 }
 
+// Scalar and array metadata from pg_type. Keep the two OIDs together so
+// catalog, parameters, COPY and result descriptors cannot drift apart.
+type Meta = (u32, u32, i16, &'static str, &'static str, &'static str, &'static str);
+
 impl Type {
-    /// The type's OID in PostgreSQL's `pg_type`, which clients see in a `RowDescription`.
-    pub fn oid(self) -> u32 {
+    fn meta(self) -> Meta {
         match self {
-            Type::Date => 1082,
-            Type::Time => 1083,
-            Type::Timetz => 1266,
-            Type::Timestamp => 1114,
-            Type::Timestamptz => 1184,
-            Type::Interval => 1186,
-            Type::Json => 114,
-            Type::Jsonb => 3802,
-            Type::JsonPath => 4072,
-            Type::TextArray => 1009,
-            Type::Bool => 16,
-            Type::Int8 => 20,
-            Type::Int4 => 23,
-            Type::Text => 25,
-            Type::Float8 => 701,
-            Type::Unknown => 705,
-            Type::Bpchar => 1042,
-            Type::Varchar => 1043,
-            Type::Numeric => 1700,
+            Type::Bool => (16, 1000, 1, "bool", "boolean", "_bool", "boolean[]"),
+            Type::Bytea => (17, 1001, -1, "bytea", "bytea", "_bytea", "bytea[]"),
+            Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
+            Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
+            Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
+            Type::Text => (25, 1009, -1, "text", "text", "_text", "text[]"),
+            Type::Json => (114, 199, -1, "json", "json", "_json", "json[]"),
+            Type::Cidr => (650, 651, -1, "cidr", "cidr", "_cidr", "cidr[]"),
+            Type::Float4 => (700, 1021, 4, "float4", "real", "_float4", "real[]"),
+            Type::Float8 => (701, 1022, 8, "float8", "double precision", "_float8", "double precision[]"),
+            Type::Macaddr8 => (774, 775, 8, "macaddr8", "macaddr8", "_macaddr8", "macaddr8[]"),
+            Type::Macaddr => (829, 1040, 6, "macaddr", "macaddr", "_macaddr", "macaddr[]"),
+            Type::Inet => (869, 1041, -1, "inet", "inet", "_inet", "inet[]"),
+            Type::Bpchar => (1042, 1014, -1, "bpchar", "character", "_bpchar", "character[]"),
+            Type::Varchar => (1043, 1015, -1, "varchar", "character varying", "_varchar", "character varying[]"),
+            Type::Date => (1082, 1182, 4, "date", "date", "_date", "date[]"),
+            Type::Time => (1083, 1183, 8, "time", "time without time zone", "_time", "time without time zone[]"),
+            Type::Timestamp => (1114, 1115, 8, "timestamp", "timestamp without time zone", "_timestamp", "timestamp without time zone[]"),
+            Type::Timestamptz => (1184, 1185, 8, "timestamptz", "timestamp with time zone", "_timestamptz", "timestamp with time zone[]"),
+            Type::Interval => (1186, 1187, 16, "interval", "interval", "_interval", "interval[]"),
+            Type::Timetz => (1266, 1270, 12, "timetz", "time with time zone", "_timetz", "time with time zone[]"),
+            Type::Numeric => (1700, 1231, -1, "numeric", "numeric", "_numeric", "numeric[]"),
+            Type::Uuid => (2950, 2951, 16, "uuid", "uuid", "_uuid", "uuid[]"),
+            Type::Jsonb => (3802, 3807, -1, "jsonb", "jsonb", "_jsonb", "jsonb[]"),
+            Type::Int4Range => (3904, 3905, -1, "int4range", "int4range", "_int4range", "int4range[]"),
+            Type::NumRange => (3906, 3907, -1, "numrange", "numrange", "_numrange", "numrange[]"),
+            Type::TsRange => (3908, 3909, -1, "tsrange", "tsrange", "_tsrange", "tsrange[]"),
+            Type::TstzRange => (3910, 3911, -1, "tstzrange", "tstzrange", "_tstzrange", "tstzrange[]"),
+            Type::DateRange => (3912, 3913, -1, "daterange", "daterange", "_daterange", "daterange[]"),
+            Type::Int8Range => (3926, 3927, -1, "int8range", "int8range", "_int8range", "int8range[]"),
+            Type::JsonPath => (4072, 4073, -1, "jsonpath", "jsonpath", "_jsonpath", "jsonpath[]"),
+            Type::Int4Multi => (4451, 6150, -1, "int4multirange", "int4multirange", "_int4multirange", "int4multirange[]"),
+            Type::NumMulti => (4532, 6151, -1, "nummultirange", "nummultirange", "_nummultirange", "nummultirange[]"),
+            Type::TsMulti => (4533, 6152, -1, "tsmultirange", "tsmultirange", "_tsmultirange", "tsmultirange[]"),
+            Type::TstzMulti => (4534, 6153, -1, "tstzmultirange", "tstzmultirange", "_tstzmultirange", "tstzmultirange[]"),
+            Type::DateMulti => (4535, 6155, -1, "datemultirange", "datemultirange", "_datemultirange", "datemultirange[]"),
+            Type::Int8Multi => (4536, 6157, -1, "int8multirange", "int8multirange", "_int8multirange", "int8multirange[]"),
+            Type::Array(oid) => {
+                if let Some(t) = Self::scalar(oid) {
+                    let m = t.meta();
+                    return (m.1, 0, -1, m.5, m.6, "", "");
+                }
+                (0, 0, -1, "", "", "", "")
+            }
+            Type::Unknown => (705, 0, -2, "unknown", "unknown", "", ""),
         }
     }
 
-    /// The type's storage size in `pg_type.typlen`: -1 for variable length, -2 for C strings.
-    pub fn size(self) -> i16 {
-        match self {
-            Type::Date => 4,
-            Type::Time => 8,
-            Type::Timetz => 12,
-            Type::Timestamp => 8,
-            Type::Timestamptz => 8,
-            Type::Interval => 16,
-            Type::Json => -1,
-            Type::Jsonb => -1,
-            Type::JsonPath => -1,
-            Type::TextArray => -1,
-            Type::Bool => 1,
-            Type::Int4 => 4,
-            Type::Int8 | Type::Float8 => 8,
-            Type::Text | Type::Varchar | Type::Bpchar | Type::Numeric => -1,
-            Type::Unknown => -2,
-        }
+    pub fn oid(self) -> u32 { self.meta().0 }
+    pub fn size(self) -> i16 { self.meta().2 }
+    pub fn internal_name(self) -> &'static str { self.meta().3 }
+    pub fn name(self) -> &'static str { self.meta().4 }
+    pub fn element(self) -> Option<Type> {
+        match self { Type::Array(oid) => Self::scalar(oid), _ => None }
     }
-
-    /// The name that PostgreSQL's error messages use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Type::Date => "date",
-            Type::Time => "time without time zone",
-            Type::Timetz => "time with time zone",
-            Type::Timestamp => "timestamp without time zone",
-            Type::Timestamptz => "timestamp with time zone",
-            Type::Interval => "interval",
-            Type::Json => "json",
-            Type::Jsonb => "jsonb",
-            Type::JsonPath => "jsonpath",
-            Type::TextArray => "text[]",
-            Type::Bool => "boolean",
-            Type::Int4 => "integer",
-            Type::Int8 => "bigint",
-            Type::Float8 => "double precision",
-            Type::Text => "text",
-            Type::Bpchar => "character",
-            Type::Varchar => "character varying",
-            Type::Numeric => "numeric",
-            Type::Unknown => "unknown",
-        }
+    pub fn array(self) -> Type {
+        match self { Type::Array(_) => self, Type::Unknown => Type::Array(25), t => Type::Array(t.oid()) }
     }
-
-    /// The type's name in `pg_type`, which PostgreSQL uses for a cast's column name (`int4`).
-    pub fn internal_name(self) -> &'static str {
-        match self {
-            Type::Date => "date",
-            Type::Time => "time",
-            Type::Timetz => "timetz",
-            Type::Timestamp => "timestamp",
-            Type::Timestamptz => "timestamptz",
-            Type::Interval => "interval",
-            Type::Json => "json",
-            Type::Jsonb => "jsonb",
-            Type::JsonPath => "jsonpath",
-            Type::TextArray => "_text",
-            Type::Bool => "bool",
-            Type::Int4 => "int4",
-            Type::Int8 => "int8",
-            Type::Float8 => "float8",
-            Type::Text => "text",
-            Type::Bpchar => "bpchar",
-            Type::Varchar => "varchar",
-            Type::Numeric => "numeric",
-            Type::Unknown => "unknown",
-        }
+    pub fn scalar(oid: u32) -> Option<Type> {
+        Some(match oid {
+            16 => Type::Bool,
+            17 => Type::Bytea,
+            20 => Type::Int8,
+            21 => Type::Int2,
+            23 => Type::Int4,
+            25 => Type::Text,
+            114 => Type::Json,
+            650 => Type::Cidr,
+            700 => Type::Float4,
+            701 => Type::Float8,
+            774 => Type::Macaddr8,
+            829 => Type::Macaddr,
+            869 => Type::Inet,
+            1042 => Type::Bpchar,
+            1043 => Type::Varchar,
+            1082 => Type::Date,
+            1083 => Type::Time,
+            1114 => Type::Timestamp,
+            1184 => Type::Timestamptz,
+            1186 => Type::Interval,
+            1266 => Type::Timetz,
+            1700 => Type::Numeric,
+            2950 => Type::Uuid,
+            3802 => Type::Jsonb,
+            3904 => Type::Int4Range,
+            3906 => Type::NumRange,
+            3908 => Type::TsRange,
+            3910 => Type::TstzRange,
+            3912 => Type::DateRange,
+            3926 => Type::Int8Range,
+            4072 => Type::JsonPath,
+            4451 => Type::Int4Multi,
+            4532 => Type::NumMulti,
+            4533 => Type::TsMulti,
+            4534 => Type::TstzMulti,
+            4535 => Type::DateMulti,
+            4536 => Type::Int8Multi,
+            _ => return None,
+        })
     }
 
     pub fn temporal(self) -> Option<TimeKind> {
@@ -150,18 +186,45 @@ impl Type {
 
     pub fn extended(oid: u32) -> Option<Type> {
         match oid {
-            1700 => Some(Type::Numeric),
-            1082 => Some(Type::Date),
-            1083 => Some(Type::Time),
-            1266 => Some(Type::Timetz),
-            1114 => Some(Type::Timestamp),
-            1184 => Some(Type::Timestamptz),
-            1186 => Some(Type::Interval),
-            114 => Some(Type::Json),
-            3802 => Some(Type::Jsonb),
-            4072 => Some(Type::JsonPath),
-            1009 => Some(Type::TextArray),
-            _ => None,
+            16 | 20 | 23 | 25 | 701 | 1042 | 1043 => None,
+            1000 => Some(Type::Array(16)),
+            1001 => Some(Type::Array(17)),
+            1016 => Some(Type::Array(20)),
+            1005 => Some(Type::Array(21)),
+            1007 => Some(Type::Array(23)),
+            1009 => Some(Type::Array(25)),
+            199 => Some(Type::Array(114)),
+            651 => Some(Type::Array(650)),
+            1021 => Some(Type::Array(700)),
+            1022 => Some(Type::Array(701)),
+            775 => Some(Type::Array(774)),
+            1040 => Some(Type::Array(829)),
+            1041 => Some(Type::Array(869)),
+            1014 => Some(Type::Array(1042)),
+            1015 => Some(Type::Array(1043)),
+            1182 => Some(Type::Array(1082)),
+            1183 => Some(Type::Array(1083)),
+            1115 => Some(Type::Array(1114)),
+            1185 => Some(Type::Array(1184)),
+            1187 => Some(Type::Array(1186)),
+            1270 => Some(Type::Array(1266)),
+            1231 => Some(Type::Array(1700)),
+            2951 => Some(Type::Array(2950)),
+            3807 => Some(Type::Array(3802)),
+            3905 => Some(Type::Array(3904)),
+            3907 => Some(Type::Array(3906)),
+            3909 => Some(Type::Array(3908)),
+            3911 => Some(Type::Array(3910)),
+            3913 => Some(Type::Array(3912)),
+            3927 => Some(Type::Array(3926)),
+            4073 => Some(Type::Array(4072)),
+            6150 => Some(Type::Array(4451)),
+            6151 => Some(Type::Array(4532)),
+            6152 => Some(Type::Array(4533)),
+            6153 => Some(Type::Array(4534)),
+            6155 => Some(Type::Array(4535)),
+            6157 => Some(Type::Array(4536)),
+            _ => Self::scalar(oid),
         }
     }
 
@@ -172,7 +235,7 @@ impl Type {
 
     /// Whether the type is a number.
     pub fn is_numeric(self) -> bool {
-        matches!(self, Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric)
+        matches!(self, Type::Int2 | Type::Int4 | Type::Int8 | Type::Float4 | Type::Float8 | Type::Numeric)
     }
 }
 
@@ -188,7 +251,9 @@ pub struct ColumnType {
 ///
 /// `Ok(None)` means that no such type exists, and an error means that Krait doesn't support it yet.
 pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
-    let ty = match name {
+    let scalar = name.trim_end_matches("[]");
+    let array = scalar != name || scalar.starts_with('_');
+    let ty = match scalar.strip_prefix('_').unwrap_or(scalar) {
         "boolean" | "bool" => Type::Bool,
         "integer" | "int" | "int4" => Type::Int4,
         "bigint" | "int8" => Type::Int8,
@@ -206,15 +271,33 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "json" => Type::Json,
         "jsonb" => Type::Jsonb,
         "jsonpath" => Type::JsonPath,
-        "text[]" | "_text" => Type::TextArray,
-        "smallint" | "int2" | "real" | "float4" | "bytea" | "uuid"
-        | "serial" | "bigserial" | "smallserial" | "money" | "bit" | "bit varying" | "varbit"
-        | "inet" | "cidr" | "macaddr" | "xml" | "point" | "oid" | "name" => {
+        "smallint" | "int2" => Type::Int2,
+        "real" | "float4" => Type::Float4,
+        "bytea" => Type::Bytea,
+        "cidr" => Type::Cidr,
+        "macaddr8" => Type::Macaddr8,
+        "macaddr" => Type::Macaddr,
+        "inet" => Type::Inet,
+        "uuid" => Type::Uuid,
+        "int4range" => Type::Int4Range,
+        "numrange" => Type::NumRange,
+        "tsrange" => Type::TsRange,
+        "tstzrange" => Type::TstzRange,
+        "daterange" => Type::DateRange,
+        "int8range" => Type::Int8Range,
+        "int4multirange" => Type::Int4Multi,
+        "nummultirange" => Type::NumMulti,
+        "tsmultirange" => Type::TsMulti,
+        "tstzmultirange" => Type::TstzMulti,
+        "datemultirange" => Type::DateMulti,
+        "int8multirange" => Type::Int8Multi,
+        "serial" | "bigserial" | "smallserial" | "money" | "bit" | "bit varying" | "varbit"
+        | "xml" | "point" | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
         _ => return Ok(None),
     };
-    Ok(Some(ty))
+    Ok(Some(if array { ty.array() } else { ty }))
 }
 
 /// A SQL value.
@@ -235,7 +318,16 @@ pub enum Value {
     Json(Json),
     Jsonb(Jsonb),
     JsonPath(JsonPath),
-    TextArray(Vec<Option<String>>),
+    Int2(i16),
+    Float4(f32),
+    Bytea(Vec<u8>),
+    Uuid(Uuid),
+    Inet(Inet),
+    Cidr(Inet),
+    Macaddr(MacAddr),
+    Macaddr8(MacAddr8),
+    Range(Type, Box<spans::Span>),
+    Array(Type, Box<Array<Value>>),
 }
 
 impl Value {

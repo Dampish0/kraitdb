@@ -33,6 +33,9 @@ pub(crate) enum Func {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AggFunc {
     Avg,
+    Collect,
+    Ranges(&'static str),
+    Bits(&'static str),
     Stats(numeric::Aggregate),
     JsonArray(bool),
     JsonObject(bool),
@@ -75,6 +78,7 @@ pub(crate) enum Kind {
     NumericLiteral(String),
     Column(usize),
     Agg(usize),
+    ArrayQuery(Box<crate::query::Plan>),
     Scalar(Box<crate::query::Plan>),
     Exists(Box<crate::query::Plan>),
     Quantified { left: Box<Bound>, op: CmpOp, ty: Type, all: bool, plan: Box<crate::query::Plan> },
@@ -116,7 +120,7 @@ impl Bound {
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
         match &self.kind {
-            Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | Column(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
             Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
@@ -152,8 +156,11 @@ pub(crate) enum Coercion {
 
 pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
+    if let (Some(a),Some(b)) = (from.element(),to.element()) { return implicit_cast(a,b); }
     matches!(
         (from, to),
+        (Int2,Int4 | Int8 | Numeric | Float4 | Float8) | (Int4 | Int8 | Numeric,Float4) |
+        (Float4,Float8) | (Cidr,Inet) | (Macaddr,Macaddr8) | (Macaddr8,Macaddr) |
         (Int4, Int8) | (Int4, Float8) | (Int4, Numeric) | (Int8, Float8) | (Int8, Numeric) | (Numeric, Float8)
             | (Date, Timestamp | Timestamptz) | (Timestamp, Timestamptz)
             | (Varchar, Text) | (Text, Varchar) | (Bpchar, Text | Varchar) | (Text | Varchar, Bpchar)
@@ -162,6 +169,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
 
 fn assignment_cast(from: Type, to: Type) -> bool {
     use Type::*;
+    if from.is_numeric() && to.is_numeric() || from == Inet && to == Cidr { return true; }
     // Any type converts to a string type in an assignment, through its text form.
     matches!((from, to), (Int8, Int4) | (Float8, Int4) | (Float8, Int8) | (Float8, Numeric) | (Numeric, Int4) | (Numeric, Int8))
         || matches!((from,to), (Timestamp | Timestamptz, Date | Time | Timestamp) | (Time, Interval | Timetz) | (Timetz,Time) | (Timestamptz,Timetz)
@@ -171,10 +179,12 @@ fn assignment_cast(from: Type, to: Type) -> bool {
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar | Bpchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int4 | Int8 | Float8))
+    matches!(from, Text | Varchar | Bpchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
 fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
+    if let (Some(a),Some(b)) = (from.element(),to.element()) { return cast_allowed(a,b,coercion); }
+    if coercion == Coercion::Explicit && from.family().map(|f| f.1) == Some(to) { return true; }
     match coercion {
         Coercion::Implicit => implicit_cast(from, to),
         Coercion::Assignment => implicit_cast(from, to) || assignment_cast(from, to),
@@ -222,7 +232,8 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
         }
         Err(e) => return Err(e.or_at(position)),
     };
-    if ty == Type::Numeric && !type_name.modifiers.is_empty() {
+    let scalar = ty.element().unwrap_or(ty);
+    if scalar == Type::Numeric && !type_name.modifiers.is_empty() {
         let (p,s) = match type_name.modifiers.as_slice() {
             [p] => (*p, 0),
             [p,s] => (*p,*s),
@@ -236,12 +247,12 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
         }
         return Ok((ty, Some(((p << 16) | (s & 2047)) as usize)));
     }
-    if matches!(ty, Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval)
+    if matches!(scalar, Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval)
         && matches!(type_name.modifiers.as_slice(), [n] if *n >= 0) { return Ok((ty, None)); }
-    if matches!(ty, Type::Varchar | Type::Bpchar) {
-        let label = if ty == Type::Bpchar { "char" } else { "varchar" };
+    if matches!(scalar, Type::Varchar | Type::Bpchar) {
+        let label = if scalar == Type::Bpchar { "char" } else { "varchar" };
         return match type_name.modifiers.as_slice() {
-            [] if type_name.name == "character" => Ok((ty, Some(1))),
+            [] if type_name.name.trim_end_matches("[]") == "character" => Ok((ty, Some(1))),
             [] => Ok((ty, None)),
             [n] => {
                 if *n < 1 {
@@ -282,6 +293,10 @@ fn typmod_of(max_length: Option<usize>) -> i32 {
 fn figure_name(expr: &Expr) -> (Option<String>, u8) {
     match &expr.kind {
         ExprKind::Exists(_) => (Some(String::from("exists")), 2),
+        ExprKind::ArrayQuery(_) => (Some("array".to_string()),2),
+        ExprKind::Function { name,args,.. } if name.starts_with("#get") =>
+            args.first().map(figure_name).unwrap_or((None,0)),
+        ExprKind::Function { name,.. } if name.starts_with("#any") || name.starts_with("#all") => (None,0),
         ExprKind::Scalar(q) => match q.items.first() {
             Some(sql::SelectItem::Expr { expr, alias }) => (Some(alias.clone().unwrap_or_else(|| column_name(expr))), 2),
             _ => (None, 0),
@@ -295,7 +310,7 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
                 return (inner, strength);
             }
             let name = match lookup_type(&type_name.name) {
-                Ok(Some(ty)) => String::from(ty.internal_name()),
+                Ok(Some(ty)) => String::from(ty.element().unwrap_or(ty).internal_name()),
                 _ => type_name.name.clone(),
             };
             (Some(name), 1)
@@ -345,16 +360,19 @@ fn numeric_rank(ty: Type) -> u8 {
         Type::Int4 => 1,
         Type::Int8 => 2,
         Type::Numeric => 3,
-        Type::Float8 => 4,
+        Type::Float4 => 4,
+        Type::Float8 => 5,
         _ => 0,
     }
 }
 
 /// The type two branches of a `CASE` or arguments of `COALESCE` share, if any.
-fn unify(a: Type, b: Type) -> Option<Type> {
+pub(super) fn unify(a: Type, b: Type) -> Option<Type> {
     if a == b {
         return Some(a);
     }
+    if let (Some(x),Some(y)) = (a.element(),b.element()) { return unify(x,y).map(Type::array); }
+    if matches!((a,b),(Type::Inet,Type::Cidr) | (Type::Cidr,Type::Inet)) { return Some(Type::Inet); }
     if a.temporal().is_some() && b.temporal().is_some() {
         if implicit_cast(a,b) { return Some(b); }
         if implicit_cast(b,a) { return Some(a); }
@@ -397,6 +415,14 @@ impl<'a> Binder<'a> {
         let at = e.position;
         let pos = leftmost(e);
         match &e.kind {
+            ExprKind::ArrayQuery(q) => {
+                let plan = self.subplan(q,at)?;
+                let ty = match plan.targets.as_slice() {
+                    [t] => t.bound.ty.array(),
+                    _ => return Err(SqlError::at("42601","subquery must return only one column".to_string(),at)),
+                };
+                Ok(Bound::new(Kind::ArrayQuery(plan),ty,pos))
+            }
             ExprKind::Scalar(q) => {
                 let plan = self.subplan(q, at)?;
                 let target = match plan.targets.first() {
@@ -469,6 +495,13 @@ impl<'a> Binder<'a> {
                         let ty = b.ty;
                         Ok(Bound::new(Kind::Neg(Box::new(b)), ty, pos))
                     }
+                    UnaryOp::Other(symbol) if symbol == "~" && matches!(b.ty,Type::Int2 | Type::Int4 | Type::Int8 |
+                        Type::Inet | Type::Cidr | Type::Macaddr | Type::Macaddr8) => {
+                        let ty = if b.ty == Type::Cidr { Type::Inet } else { b.ty };
+                        crate::scalar::bind(self,"#ext~",vec![b],vec![ty],ty,at)
+                    }
+                    UnaryOp::Other(symbol) if symbol == "@" && b.ty.is_numeric() =>
+                        Ok(Bound::new(Kind::Func(Func::Abs,vec![b.clone()]),b.ty,pos)),
                     UnaryOp::Other(symbol) => Err(SqlError::at(
                         codes::UNDEFINED_FUNCTION,
                         format!("operator does not exist: {} {}", symbol, b.ty.name()),
@@ -577,6 +610,12 @@ impl<'a> Binder<'a> {
                     }
                 }
                 let (ty, max_length) = resolve_type(type_name)?;
+                if let (Some(t),ExprKind::Function { name,args,.. }) = (ty.element(),&operand.kind) {
+                    if name == "array" {
+                        let value = self.array_expr(args,Some(t),pos)?;
+                        return self.cast(value,ty,max_length,at,pos);
+                    }
+                }
                 let b = self.bind(operand)?;
                 self.cast(b, ty, max_length, at, pos)
             }
@@ -683,7 +722,7 @@ impl<'a> Binder<'a> {
     ) -> Result<Option<Bound>, SqlError> {
         let mut b = b;
         let typmod = typmod_of(max_length);
-        let truncate = if coercion == Coercion::Explicit && matches!(to, Type::Varchar | Type::Bpchar | Type::Numeric) { max_length } else { None };
+        let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric) { max_length } else { None };
         if b.ty == Type::Unknown {
             if let (Kind::Param(n), Some(engine)) = (&b.kind, self.engine) {
                 engine.infer(*n, to.oid(), b.pos)?;
@@ -691,7 +730,7 @@ impl<'a> Binder<'a> {
             }
             if let Kind::Const(value) = &b.kind {
                 let value = match value {
-                    Value::Text(s) if to.temporal().is_some() || to == Type::Timetz => {
+                    Value::Text(s) if to.temporal().is_some() || to == Type::Timetz || to.element().is_some() || to.family().is_some() => {
                         // A DEFAULT is rebound without an engine. Defer local
                         // time interpretation until its transaction is known.
                         if self.engine.is_none() {
@@ -705,6 +744,7 @@ impl<'a> Binder<'a> {
                     other => other.clone(),
                 };
                 let value = match (value, truncate) {
+                    (Value::Array(t,a),Some(n)) => crate::arrays::typmod(t,&a,n,true)?,
                     (Value::Number(x), Some(n)) => {
                         let (p,s) = precision(n);
                         Value::Number(x.coerce(p,s)?)
@@ -717,8 +757,8 @@ impl<'a> Binder<'a> {
             }
         }
         if let Kind::NumericLiteral(text) = &b.kind {
-            if to == Type::Float8 {
-                let value = parse_text(Type::Float8, text)?;
+            if matches!(to,Type::Float4 | Type::Float8) {
+                let value = parse_text(to, text)?;
                 return Ok(Some(Bound { kind: Kind::Const(value), ty: to, typmod, pos }));
             }
         }
@@ -786,6 +826,15 @@ impl<'a> Binder<'a> {
             BinaryOp::GtEq => cmp(CmpOp::GtEq),
             _ => None,
         };
+        if let Some((params,ty)) = crate::extras::operator(op.symbol(),l.ty,r.ty) {
+            let name = match (op.symbol(),params.as_slice()) {
+                ("||",[Type::Array(_),Type::Array(_)]) => "array_cat",
+                ("||",[Type::Array(_),_]) => "array_append",
+                ("||",[_,Type::Array(_)]) => "array_prepend",
+                _ => op.symbol(),
+            };
+            return crate::scalar::bind(self,&format!("#ext{}",name),vec![l,r],params,ty,at);
+        }
         if let Some((params,ty)) = crate::scalar::operator(op.symbol(),l.ty,r.ty) {
             return crate::scalar::bind(self,op.symbol(),vec![l,r],params,ty,at);
         }
@@ -874,15 +923,13 @@ impl<'a> Binder<'a> {
     ) -> Result<Bound, SqlError> {
         let (l, r) = self.unknowns_as_numbers(symbol, l, r, at)?;
         use Type::*;
-        let result = match (l.ty, r.ty) {
-            (Int4, Int4) => Int4,
-            (Int4, Int8) | (Int8, Int4) | (Int8, Int8) => Int8,
-            (Float8, Int4) | (Float8, Int8) | (Float8, Float8) | (Float8, Numeric) | (Int4, Float8) | (Int8, Float8)
-            | (Numeric, Float8) => Float8,
-            (Numeric, Int4) | (Numeric, Int8) | (Numeric, Numeric) | (Int4, Numeric) | (Int8, Numeric) => Numeric,
-            _ => return Err(not_exist_operator(l.ty, symbol, r.ty, at)),
+        let result = match (l.ty,r.ty) {
+            (Float4,Float4) => Float4,
+            (Float4,t) | (t,Float4) if t.is_numeric() => Float8,
+            (a,b) if a.is_numeric() && b.is_numeric() => unify(a,b).unwrap_or(a),
+            _ => return Err(not_exist_operator(l.ty,symbol,r.ty,at)),
         };
-        if op == ArithmeticOp::Mod && result == Float8 {
+        if op == ArithmeticOp::Mod && matches!(result,Float4 | Float8) {
             return Err(not_exist_operator(l.ty, symbol, r.ty, at));
         }
         let l = self.coerce_implicit(l, result)?;
@@ -909,11 +956,13 @@ impl<'a> Binder<'a> {
             }
             (Bpchar, Bpchar) => Ok((l, r)),
             (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
-            (a,b) if a == b && (a.temporal().is_some() || matches!(a, Bool | Jsonb | TextArray | Timetz)) => Ok((l,r)),
+            (a,b) if a == b => Ok((l,r)),
+            (Cidr,Inet) => Ok((self.coerce_implicit(l,Inet)?,r)),
+            (Inet,Cidr) => Ok((l,self.coerce_implicit(r,Inet)?)),
             (a,b) if a.temporal().is_some() && implicit_cast(a,b) => Ok((self.coerce_implicit(l,b)?,r)),
             (a,b) if b.temporal().is_some() && implicit_cast(b,a) => Ok((l,self.coerce_implicit(r,a)?)),
             (a, b) if a.is_numeric() && b.is_numeric() => {
-                let target = if a == Float8 || b == Float8 {
+                let target = if matches!(a,Float4 | Float8) || matches!(b,Float4 | Float8) {
                     Float8
                 } else if a == Numeric || b == Numeric {
                     Numeric
@@ -934,8 +983,38 @@ impl<'a> Binder<'a> {
         Ok(Bound::new(Kind::Cmp(op, Box::new(l), Box::new(r)), Type::Bool, pos))
     }
 
+    fn array_expr(&mut self, args: &[Expr], target: Option<Type>, at: usize) -> Result<Bound,SqlError> {
+        if args.is_empty() && target.is_none() {
+            return Err(SqlError::at("42P18","cannot determine type of empty array".to_string(),at));
+        }
+        let mut values = Vec::new();
+        for arg in args {
+            if let ExprKind::Function { name,args,.. } = &arg.kind {
+                if name == "array" {
+                    values.push(self.array_expr(args,target,arg.position)?);
+                    continue;
+                }
+            }
+            values.push(self.bind(arg)?);
+        }
+        let nested = values.iter().any(|b| b.ty.element().is_some());
+        let ty = match target {
+            None => common_type(&values,"ARRAY")?,
+            Some(t) if nested => t.array(),
+            Some(t) => t,
+        };
+        let mut items = Vec::new();
+        for v in values {
+            items.push(if target.is_some() { self.cast(v,ty,None,at,at)? } else { self.coerce_implicit(v,ty)? });
+        }
+        let name = if nested { "#matrix" } else { "array" };
+        Ok(Bound::new(Kind::Call(name.to_string(),items),ty.array(),at))
+    }
+
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
+        if name == "array" { return self.array_expr(args,None,at); }
+        let aggregate = matches!(name, "array_agg" | "range_agg" | "range_intersect_agg" |
+            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg");
         if aggregate && self.in_aggregate {
@@ -968,11 +1047,12 @@ impl<'a> Binder<'a> {
                 separator = bound.pop();
             }
             if name == "string_agg" {
-                if bound.len() != 2 || !bound.iter().all(|a| a.ty.is_text()) {
+                if bound.len() != 2 || !bound.iter().all(|a| a.ty.is_text() || a.ty == Type::Bytea) {
                     return Err(not_exist_function(name, &bound, at));
                 }
                 if let Some(sep) = bound.pop() {
-                    separator = Some(self.coerce_implicit(sep, Type::Text)?);
+                    let ty = if bound.first().map(|a| a.ty) == Some(Type::Bytea) { Type::Bytea } else { Type::Text };
+                    separator = Some(self.coerce_implicit(sep, ty)?);
                 }
             }
             let (func, arg, ty) = self.aggregate_signature(name, star, bound, at)?;
@@ -995,6 +1075,9 @@ impl<'a> Binder<'a> {
         }
         if distinct {
             return Err(SqlError::at("42809", format!("DISTINCT specified, but {} is not an aggregate function", name), at));
+        }
+        if let Some((params,ty)) = crate::extras::signature(name,&bound) {
+            return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);
         }
         match (name, bound.len()) {
             ("lower", 1) | ("upper", 1) | ("length", 1) => {
@@ -1113,6 +1196,22 @@ impl<'a> Binder<'a> {
                 Ok((f,Some(arg),if b { Jsonb } else { Json }))
             }
             "count" => Ok((AggFunc::Count, Some(arg), Int8)),
+            "array_agg" if arg.ty != Unknown => {
+                let ty = arg.ty.array();
+                Ok((AggFunc::Collect,Some(arg),ty))
+            }
+            "range_agg" | "range_intersect_agg" if arg.ty.family().is_some() => {
+                let ty = arg.ty;
+                let (op,out) = if name == "range_agg" { ("range_agg",ty.family().map_or(ty,|f| f.1)) }
+                    else { ("range_intersect_agg",ty) };
+                Ok((AggFunc::Ranges(op),Some(arg),out))
+            }
+            "bit_and" | "bit_or" | "bit_xor" if matches!(arg.ty,Int2 | Int4 | Int8) => {
+                let ty = arg.ty;
+                let op = match name { "bit_and" => "&", "bit_or" => "|", _ => "#" };
+                Ok((AggFunc::Bits(op),Some(arg),ty))
+            }
+            "string_agg" if arg.ty == Bytea => Ok((AggFunc::StringAgg,Some(arg),Bytea)),
             "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
             "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
                 let func = if name == "bool_and" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
@@ -1120,7 +1219,8 @@ impl<'a> Binder<'a> {
             }
             "sum" | "avg" => {
                 let ty = match arg.ty {
-                    Int4 => Int8,
+                    Int2 | Int4 => Int8,
+                    Float4 => Float4,
                     Int8 | Numeric => Numeric,
                     Float8 => Float8,
                     Unknown => {
@@ -1133,7 +1233,7 @@ impl<'a> Binder<'a> {
                     _ => return Err(not_exist_function(name, &[arg], at)),
                 };
                 if name == "avg" {
-                    Ok((AggFunc::Avg, Some(arg), if ty == Float8 { Float8 } else { Numeric }))
+                    Ok((AggFunc::Avg, Some(arg), if matches!(ty,Float4 | Float8) { Float8 } else { Numeric }))
                 } else {
                     Ok((AggFunc::Sum, Some(arg), ty))
                 }
@@ -1141,7 +1241,8 @@ impl<'a> Binder<'a> {
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Date | Timestamp | Timestamptz | Interval | Time => arg,
+                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Date | Timestamp | Timestamptz | Interval | Time => arg,
+                    Cidr => self.coerce_implicit(arg,Inet)?,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),
                 };

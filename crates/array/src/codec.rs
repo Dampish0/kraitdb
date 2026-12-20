@@ -157,10 +157,15 @@ impl<T: Element> Array<T> {
     }
 
     pub fn send(&self) -> Result<Vec<u8>> {
+        self.send_with(T::OID, |x| Ok(x.send()))
+    }
+
+    /// The SQL engine resolves a scalar OID at bind time.
+    pub fn send_with(&self, oid: u32, encode: impl Fn(&T) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         out.extend_from_slice(&(self.dims.len() as i32).to_be_bytes());
         out.extend_from_slice(&(self.data.iter().any(Option::is_none) as i32).to_be_bytes());
-        out.extend_from_slice(&T::OID.to_be_bytes());
+        out.extend_from_slice(&oid.to_be_bytes());
         for &(len, lo) in &self.dims {
             out.extend_from_slice(&len.to_be_bytes());
             out.extend_from_slice(&lo.to_be_bytes());
@@ -168,7 +173,7 @@ impl<T: Element> Array<T> {
         for item in &self.data {
             if out.len() > MAX - 4 { return Err(size()); }
             if let Some(x) = item {
-                let bytes = x.send();
+                let bytes = encode(x)?;
                 if bytes.len() > MAX - 4 - out.len() { return Err(size()); }
                 out.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
                 out.extend_from_slice(&bytes);
@@ -178,11 +183,15 @@ impl<T: Element> Array<T> {
     }
 
     /// Validate dimensions and minimum payload before allocating any element storage.
-    pub fn recv(mut input: &[u8]) -> Result<Self> {
+    pub fn recv(input: &[u8]) -> Result<Self> {
+        Self::recv_with(input, T::OID, T::recv)
+    }
+
+    pub fn recv_with(mut input: &[u8], oid: u32, decode: impl Fn(&[u8]) -> Result<T>) -> Result<Self> {
         if input.len() > MAX { return Err(size()); }
         let rank = word(&mut input)?;
         if rank > 6 { return Err(depth()); }
-        if rank < 0 || !matches!(word(&mut input)?, 0 | 1) || word(&mut input)? as u32 != T::OID {
+        if rank < 0 || !matches!(word(&mut input)?, 0 | 1) || word(&mut input)? as u32 != oid {
             return Err(binary());
         }
         let mut dims = Vec::new();
@@ -196,7 +205,7 @@ impl<T: Element> Array<T> {
             let v = match len {
                 -1 => None,
                 v if v < 0 => return Err(binary()),
-                _ => Some(T::recv(take(&mut input, len as usize)?)?),
+                _ => Some(decode(take(&mut input, len as usize)?)?),
             };
             budget = budget.checked_sub(storage(&v)).ok_or_else(size)?;
             data.push(v);

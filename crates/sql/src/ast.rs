@@ -320,6 +320,7 @@ pub enum ExprKind {
     IsDistinctFrom { left: Box<Expr>, right: Box<Expr>, negated: bool },
     Between { operand: Box<Expr>, low: Box<Expr>, high: Box<Expr>, negated: bool, symmetric: bool },
     Scalar(Box<Select>),
+    ArrayQuery(Box<Select>),
     Exists(Box<Select>),
     Quantified { operand: Box<Expr>, op: BinaryOp, all: bool, query: Box<Select> },
     InList { operand: Box<Expr>, list: Vec<Expr>, negated: bool },
@@ -344,7 +345,7 @@ impl ExprKind {
         }
         match self {
             ExprKind::Param(_) | ExprKind::Null | ExprKind::Bool(_) | ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Default => 0,
-            ExprKind::Column { .. } | ExprKind::Scalar(_) | ExprKind::Exists(_) => 0,
+            ExprKind::Column { .. } | ExprKind::ArrayQuery(_) | ExprKind::Scalar(_) | ExprKind::Exists(_) => 0,
             ExprKind::Quantified { operand, .. } => h(operand),
             ExprKind::Unary { operand, .. } => h(operand),
             ExprKind::Binary { left, right, .. } => h(left).max(h(right)),

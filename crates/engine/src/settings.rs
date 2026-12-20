@@ -72,7 +72,11 @@ impl Settings {
             let style = self.values.get("IntervalStyle").map_or("postgres",|s| s.as_str());
             return Some(t.format_style(self.zone,style));
         }
-        types::format_text(v)
+        if let Value::Float4(f) = v {
+            let digits = self.values.get("extra_float_digits").and_then(|s| s.parse().ok()).unwrap_or(1);
+            return Some(builtins::numbers::real_out(*f,digits));
+        }
+        types::format_in(v,self.zone)
     }
 
     pub fn changes(&self, old: &Self) -> Vec<(&'static str, String)> {

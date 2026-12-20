@@ -44,12 +44,27 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
                     types::Type::Json => 15,
                     types::Type::Jsonb => 16,
                     types::Type::JsonPath => 17,
-                    types::Type::TextArray => 18,
+                    types::Type::Array(25) => 18,
                     types::Type::Timetz => 19,
+                    types::Type::Int2 => 20,
+                    types::Type::Float4 => 21,
+                    types::Type::Bytea => 22,
+                    types::Type::Uuid => 23,
+                    types::Type::Inet => 24,
+                    types::Type::Cidr => 25,
+                    types::Type::Macaddr => 26,
+                    types::Type::Macaddr8 => 27,
+                    types::Type::Array(_) => 28,
+                    t if t.family().is_some() => 29,
                     _ => return Err(corrupt()),
                 };
                 let bytes = match other {
                     Value::Jsonb(j) => j.encode()?,
+                    Value::Range(t,_) => {
+                        let mut b = t.oid().to_le_bytes().to_vec();
+                        b.extend_from_slice(&types::send(other)?);
+                        b
+                    }
                     _ => types::send(other)?,
                 };
                 out.push(tag);
@@ -125,9 +140,10 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
                 let s = format!("{}e-{}", i128::from_le_bytes(raw), scale);
                 Value::Number(Numeric::parse(&s).map_err(|_| corrupt())?)
             }
-            tag @ 9..=19 => {
+            tag @ 9..=27 => {
                 use types::Type::*;
-                let ty = [Numeric, Date, Time, Timestamp, Timestamptz, Interval, Json, Jsonb, JsonPath, TextArray, Timetz]
+                let ty = [Numeric, Date, Time, Timestamp, Timestamptz, Interval, Json, Jsonb, JsonPath, Array(25), Timetz,
+                    Int2, Float4, Bytea, Uuid, Inet, Cidr, Macaddr, Macaddr8]
                     .get((tag - 9) as usize).copied().ok_or_else(corrupt)?;
                 let n = input.word()? as usize;
                 let b = input.take(n)?;
@@ -136,6 +152,17 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
                 } else {
                     types::receive(ty, b).map_err(|_| corrupt())?
                 }
+            }
+            tag @ (28 | 29) => {
+                let n = input.word()? as usize;
+                let mut b = Input(input.take(n)?);
+                let ty = if tag == 29 {
+                    types::Type::scalar(b.word()?).filter(|t| t.family().is_some()).ok_or_else(corrupt)?
+                } else {
+                    let oid = u32::from_be_bytes(b.0.get(8..12).ok_or_else(corrupt)?.try_into().map_err(|_| corrupt())?);
+                    types::Type::scalar(oid).ok_or_else(corrupt)?.array()
+                };
+                types::receive(ty,b.0).map_err(|_| corrupt())?
             }
             _ => return Err(corrupt()),
         };

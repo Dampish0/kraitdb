@@ -8,7 +8,7 @@ These tests run SQL against a live server over the PostgreSQL wire protocol and 
 | `run.py` | The runner: `--record` writes `cases/NAME.out`, and `--check` diffs against those files. |
 | `cases/*.sql` | The test cases, grouped by topic and covering the SQL subset in `docs/milestones/`. |
 | `cases/*.out` | The expected output, recorded from PostgreSQL 17. Don't edit these by hand. |
-| `protocol.py` | Compares 48 extended protocol and COPY transcripts with PostgreSQL 17. |
+| `protocol.py` | Compares 81 extended protocol and COPY transcripts with PostgreSQL 17. |
 | `reference.sh` | Starts and stops the reference PostgreSQL in Docker. |
 
 ## Check Krait

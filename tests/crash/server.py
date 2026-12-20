@@ -152,6 +152,14 @@ def restart(root):
                    truncate emptied; create table gone(i int); drop table gone""")
         query(c, "begin; truncate items; drop table items; rollback")
         check_protocol(c)
+        query(c, r"""create table typed_restart(k text[] primary key, v numeric(8,2)[],
+                    s varchar(3)[], n inet unique, r int4multirange, b bytea, x real, i smallint);
+                    insert into typed_restart values ('[0:1]={a,NULL}','{2.345}','{abc}',
+                    '10.0.0.1/24','{[1,3),[3,5)}','\x00ff',1.25,7)""")
+        typed = "select * from typed_restart where k='[0:1]={a,NULL}'"
+        persisted = query(c, typed).rows
+        assert persisted == [["[0:1]={a,NULL}", "{2.35}", "{abc}", "10.0.0.1/24",
+                              "{[1,5)}", r"\x00ff", "1.25", "7"]]
         before = snapshot(c)
         query(c, "begin; delete from items where id=1", "T")
         error(c, "insert into items(id,label) values(2,'z')", "23505", "E")
@@ -171,6 +179,10 @@ def restart(root):
         check_big(c)
     with server(root, signal.SIGINT), connect() as c:
         assert snapshot(c) == before
+        assert query(c, typed).rows == persisted
+        error(c, "update typed_restart set s='{abcd}'", "22001")
+        query(c, "update typed_restart set v='{3.456}'")
+        assert query(c, "select v from typed_restart").rows == [["{3.46}"]]
         # The startup schema for Parse must come from the recovered catalog.
         assert list(transcript(c, [parse("select label from items"), sync])) == ["1", "Z 49"]
         error(c, "insert into items(id,label) values(1,'x')", "23505")

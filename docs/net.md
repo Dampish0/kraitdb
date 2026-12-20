@@ -3,6 +3,13 @@
 `//crates/net` implements PostgreSQL 17 network values independently of SQL.
 The caller supplies the SQL type and propagates NULLs.
 
+## SQL integration
+
+The engine exposes all four address types as columns, parameters and array elements.
+SQL comparisons and index scans share the family-specific order. The binder resolves
+CIDR to inet for arithmetic and predicates and retains CIDR for network constructors.
+The explicit text cast and normal type output use separate formatters.
+
 ## IP addresses
 
 Use `Inet::parse(Kind::Inet, input)` or `Inet::parse(Kind::Cidr, input)`.

@@ -16,6 +16,13 @@ The temporal wrappers accept a `datetime::Temporal` via `new`, check its
 kind and expose it via `value()`. Datetime syntax and fixed-offset time
 zones follow the datetime crate.
 
+## SQL integration
+
+`types/src/spans.rs` stores a range as zero or one normalized components. Its SQL type chooses
+the wire codec and preserves errors for noncontiguous results. The engine resolves constructors,
+predicates, arithmetic, `range_agg`, `range_intersect_agg` and multirange `unnest` by subtype.
+The B-tree and grouping keys use each range family's canonical key.
+
 ## Construction and codecs
 
 - Use `Range::<T>::new(lo, hi)` for the two-argument constructor and

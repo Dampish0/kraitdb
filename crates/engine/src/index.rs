@@ -121,6 +121,33 @@ impl Engine {
         self.tables.contains_key(name) || self.tables.values().any(|t| t.indexes.iter().any(|x| x.spec.name == name))
     }
 
+    /// V3 text array keys stopped after the last element. V4 includes
+    /// dimension tie breakers. Replace affected trees atomically on open.
+    pub(super) fn upgrade_arrays(&mut self) -> Result<(), SqlError> {
+        if !self.tables.values().any(|t| t.indexes.iter().any(|i|
+            i.spec.columns.iter().any(|c| c.ty == Type::Array(25)))) { return Ok(()); }
+        for (oid,bytes) in self.tx()?.catalog_scan()? {
+            if bytes.first() != Some(&3) && bytes.first() != Some(&2) { continue; }
+            let mut table = self.tables.values().find(|t| t.oid == oid).cloned().ok_or_else(invalid)?;
+            let mut changed = false;
+            for (i,index) in table.indexes.clone().into_iter().enumerate() {
+                if !index.spec.columns.iter().any(|c| c.ty == Type::Array(25)) { continue; }
+                let entries = index.entries(&table,self.tx()?,&self.settings,None)?;
+                let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)| (key,tid)).collect();
+                let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+                let tree = tx.build_index(index.spec.clone(),&rows)?;
+                tx.drop_relation(index.oid)?;
+                table.indexes.get_mut(i).ok_or_else(invalid)?.oid = tree;
+                changed = true;
+            }
+            if changed {
+                table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
+                self.tables.insert(table.name.clone(),table);
+            }
+        }
+        Ok(())
+    }
+
     pub fn primary(&mut self, table: &mut Table) -> Result<(), SqlError> {
         let keys = table.primary_key.iter().map(|&i| (i, false, false)).collect();
         self.build(table, table.key_name.clone(), keys, true, Owner::Primary)

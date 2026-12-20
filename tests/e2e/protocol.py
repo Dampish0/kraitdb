@@ -40,6 +40,22 @@ portal = b'D', b'P\0'
 done = b'c', b''
 
 
+WIRE_TYPES = ['int2', 'float4', 'bytea', 'uuid', 'inet', 'cidr', 'macaddr', 'macaddr8',
+ 'int4[]', 'text[]', 'numeric[]', 'date[]', 'jsonb[]', 'int4range',
+ 'int4multirange', 'int8range', 'int8multirange', 'numrange', 'nummultirange',
+ 'daterange', 'datemultirange', 'tsrange', 'tsmultirange', 'tstzrange',
+ 'tstzmultirange']
+WIRE_VALUES = ['13', 'NaN', '\\x00ff', '12345678-9abc-4def-9123-456789abcdef',
+ '2001:db8::1/64', '2001:db8::/32', '08:00:2b:01:02:04',
+ '08:00:2b:01:02:03:04:06', '{1,NULL}', '{a,b,NULL}', '{1.0,3}', '{2000-01-02}',
+ '{1,3}', '[-1,4)', '{[-1,4)}', '[3000000000,4000000000)',
+ '{[3000000000,4000000000)}', '[-1.10,2.3)', '{[-1.10,2.3)}',
+ '[2000-01-01,2000-01-05)', '{[2000-01-01,2000-01-05)}',
+ '[2000-01-01 01:00,2000-01-02 02:00)', '{[2000-01-01 01:00,2000-01-02 02:00)}',
+ '[2000-01-01 01:00+02,2000-01-02 02:00+02)',
+ '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}']
+
+
 def cases():
     yield 'table', simple('create table proto_data(a int primary key,b text)')
     yield 'describe explain', parse('explain (costs off) select * from proto_data where a=1'), \
@@ -92,6 +108,38 @@ def cases():
     yield 'types csv', simple('copy proto_types from stdin csv'), (b'd', b'2.5,2001-01-01,"{""b"":2}"\n'), done
     yield 'types csv out', simple('copy (select * from proto_types order by n) to stdout csv')
     yield 'types text out', simple('copy (select * from proto_types order by n) to stdout')
+    # Nonempty typed endpoints and array headers exercise nested framing.
+    payloads = [(21, pack('!h', -17)), (700, pack('!f', 1.25)), (17, b'\0\xff'),
+                (2950, bytes(range(16))), (869, bytes([2,24,0,4,10,1,2,3])),
+                (650, bytes([2,8,1,4,10,0,0,0])), (829, bytes(range(6))),
+                (774, bytes(range(8)))]
+    for single, multi, lo, hi in [
+            (3904,4451,pack('!i',1),pack('!i',4)),
+            (3926,4536,pack('!q',1),pack('!q',4)),
+            (3906,4532,pack('!5H',1,0,0,0,1),pack('!5H',1,0,0,0,4)),
+            (3912,4535,pack('!i',1),pack('!i',4)),
+            (3908,4533,pack('!q',1),pack('!q',4)),
+            (3910,4534,pack('!q',1),pack('!q',4))]:
+        part = b'\2' + pack('!i', len(lo)) + lo + pack('!i', len(hi)) + hi
+        payloads.extend([(single,part), (multi,pack('!ii',1,len(part)) + part)])
+    arrays = [1005,1021,1001,2951,1041,651,1040,775,3905,6150,3927,6157,
+              3907,6151,3913,6155,3909,6152,3911,6153]
+    vectors = [(arr, pack('!8i',2,1,oid,1,0,2,-1,len(v)) + v + pack('!i',-1))
+               for arr,(oid,v) in zip(arrays,payloads)]
+    for label, group in [('scalar',payloads), ('array',vectors)]:
+        projection = 'select ' + ','.join('$%d' % i for i in range(1,len(group)+1))
+        yield 'binary ' + label, parse(projection, types=[o for o,v in group]), describe, \
+            bind([v for o,v in group], formats=[1], results=[1]), portal, execute(), sync
+    yield 'array inferred', parse('select $1::int2[], $2::numeric(8,2)[], 2 = any($3)'), describe, \
+        bind([b'{1,NULL}',b'{1.235}',b'{2,3}'], results=[1]), portal, execute(), sync
+    yield 'array null', parse('select $1::int4[], $2::inet'), describe, \
+        bind([None,None], formats=[1], results=[1]), portal, execute(), sync
+    yield 'wire copy table', simple('create table wire_copy(' + ','.join(
+        'v%d %s' % (i,t) for i,t in enumerate(WIRE_TYPES)) + ')')
+    yield 'wire copy input', simple('copy wire_copy from stdin'), \
+        (b'd', ('\t'.join(WIRE_VALUES).replace('\\','\\\\') + '\n').encode()), done
+    yield 'wire copy output', simple('copy wire_copy to stdout')
+    yield 'wire copy drop', simple('drop table wire_copy')
     yield 'status set', simple("set timezone='UTC+03'; set intervalstyle='iso_8601'")
     yield 'styled binary', parse('select $1::timetz, $2::interval, $3::timestamptz'), describe, \
         bind([pack('!qi', 12000000, -7200), binary_values[5], binary_values[4]], formats=[1], results=[1]), portal, execute(), sync

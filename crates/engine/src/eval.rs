@@ -55,6 +55,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 engine.engine.settings.format(&v).map(Value::Text).unwrap_or(Value::Null)
             } else { types::cast_in(&v, operand.ty, b.ty, engine.engine.clock()?)? };
             Ok(match (v, truncate) {
+                (Value::Array(t,a),Some(n)) => crate::arrays::typmod(t,&a,*n,true)?,
                 (Value::Number(x), Some(n)) => {
                     let (p,s) = crate::bind::precision(*n);
                     Value::Number(x.coerce(p,s)?)
@@ -82,6 +83,12 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let lv = eval(engine, l, row, aggregates)?;
             let rv = eval(engine, r, row, aggregates)?;
             Ok(three_valued(compare(&lv, &rv)?.map(|o| matches_order(*op, o))))
+        }
+        Kind::ArrayQuery(plan) => {
+            let values: Vec<_> = plan.execute(engine,row)?.into_iter()
+                .map(|r| r.into_iter().next().unwrap_or(Value::Null)).collect();
+            let nested = plan.targets.first().map_or(false,|t| t.bound.ty.element().is_some());
+            crate::arrays::construct(b.ty,&values,nested)
         }
         Kind::Scalar(plan) => {
             let result = plan.execute(engine, row)?;
@@ -308,6 +315,8 @@ fn function(func: Func, mut values: Vec<Value>, settings: &crate::Settings) -> R
             .checked_abs()
             .map(Value::Int8)
             .ok_or_else(|| SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("bigint out of range"))),
+        (Func::Abs, Value::Int2(x)) => builtins::numbers::int2("abs",x,0).map(Value::Int2),
+        (Func::Abs, Value::Float4(x)) => Ok(Value::Float4(x.abs())),
         (Func::Abs, Value::Float8(f)) => Ok(Value::Float8(f.abs())),
         (Func::Abs, Value::Number(d)) => Ok(Value::Number(d.abs())),
         _ => Ok(Value::Null),
@@ -331,7 +340,7 @@ impl AggState {
             Some(arg) => eval(engine, arg, row, &[])?,
             None => Value::Null,
         };
-        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::JsonArray(_) | AggFunc::JsonObject(_)) {
+        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::JsonArray(_) | AggFunc::JsonObject(_)) {
             return Ok(());
         }
         let sep = match &spec.separator {
@@ -346,6 +355,12 @@ impl AggState {
         }
         let zone = engine.engine.settings.zone;
         match &mut self.value {
+            Accumulator::Collect(_,a,nested) => {
+                if *nested {
+                    return a.push_array(match &value { Value::Array(_,v) => Some(v.as_ref()), _ => None });
+                }
+                return a.push(types::arrays::item(value));
+            }
             Accumulator::Array(a,_) => return a.add(crate::scalar::input(&value,&types::format_in(&value,zone).unwrap_or_default())),
             Accumulator::Object(a,b) => {
                 let k = types::format_in(&value,zone).unwrap_or_default();
@@ -373,6 +388,10 @@ impl AggState {
 }
 
 enum Accumulator {
+    Collect(Type,array::ArrayAgg<Value>,bool),
+    Ranges(Type,&'static str,Vec<Value>),
+    Fold(&'static str,Value),
+    Bytes(Option<Vec<u8>>),
     Strings(Option<String>),
     Count(i64),
     SumInt(Option<i64>),
@@ -386,16 +405,22 @@ enum Accumulator {
 impl Accumulator {
     pub fn new(spec: &AggSpec) -> Accumulator {
         match spec.func {
+            AggFunc::Collect => Accumulator::Collect(spec.ty,array::ArrayAgg::new(),
+                spec.arg.as_ref().map_or(false,|a| a.ty.element().is_some())),
+            AggFunc::Ranges(name) => Accumulator::Ranges(spec.ty,name,Vec::new()),
+            AggFunc::Bits(op) => Accumulator::Fold(op,Value::Null),
             AggFunc::CountStar | AggFunc::Count => Accumulator::Count(0),
             AggFunc::Stats(op) => Accumulator::Numbers(numeric::Accumulator::new(op)),
             AggFunc::JsonArray(b) => Accumulator::Array(json::ArrayAgg::default(),b),
             AggFunc::JsonObject(b) => Accumulator::Object(json::ObjectAgg::default(),b),
             AggFunc::Sum | AggFunc::Avg => match spec.ty {
                 Type::Int8 => Accumulator::SumInt(None),
+                Type::Float4 => Accumulator::Fold("+",Value::Null),
                 Type::Float8 => Accumulator::SumFloat(None),
                 _ => Accumulator::Numbers(numeric::Accumulator::new(
                     if spec.func == AggFunc::Avg { numeric::Aggregate::Avg } else { numeric::Aggregate::Sum })),
             },
+            AggFunc::StringAgg if spec.ty == Type::Bytea => Accumulator::Bytes(None),
             AggFunc::StringAgg => Accumulator::Strings(None),
             AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr => Accumulator::Extreme(Value::Null),
         }
@@ -416,6 +441,7 @@ impl Accumulator {
             Accumulator::Count(n) => *n = n.saturating_add(1),
             Accumulator::SumInt(sum) => {
                 let x = match value {
+                    Value::Int2(x) => x as i64,
                     Value::Int4(x) => x as i64,
                     Value::Int8(x) => x,
                     _ => return Ok(()),
@@ -435,6 +461,7 @@ impl Accumulator {
                 *sum = next;
             }
             Accumulator::Numbers(a) => match value {
+                Value::Int2(x) => a.add_i64(x as i64)?,
                 Value::Int4(x) => a.add_i64(x as i64)?,
                 Value::Int8(x) => a.add_i64(x)?,
                 Value::Number(x) => a.add(&x)?,
@@ -443,6 +470,7 @@ impl Accumulator {
             Accumulator::Array(..) | Accumulator::Object(..) => {}
             Accumulator::SumFloat(sum) => {
                 let x = match value {
+                    Value::Float4(x) => x as f64,
                     Value::Float8(x) => x,
                     _ => return Ok(()),
                 };
@@ -457,6 +485,21 @@ impl Accumulator {
                     }
                 };
                 *sum = Some(next);
+            }
+            Accumulator::Collect(..) => {}
+            Accumulator::Ranges(_,_,items) => items.push(value),
+            Accumulator::Fold(op,v) => {
+                *v = if v.is_null() { value } else if *op == "+" {
+                    arithmetic(types::ArithmeticOp::Add,v,&value)?
+                } else { crate::extras::bits(op,v,&value)? };
+            }
+            Accumulator::Bytes(buf) => {
+                if let Value::Bytea(bytes) = value {
+                    if let Some(out) = buf {
+                        if let Value::Bytea(delim) = sep { out.extend_from_slice(&delim); }
+                        out.extend_from_slice(&bytes);
+                    } else { *buf = Some(bytes); }
+                }
             }
             Accumulator::Strings(buf) => {
                 if let Value::Text(s) = value {
@@ -485,6 +528,13 @@ impl Accumulator {
 
     pub fn finish(self) -> Result<Value,SqlError> {
         Ok(match self {
+            Accumulator::Collect(ty,a,_) => match a.finish() {
+                Some(x) => Value::Array(ty.element().ok_or_else(crate::scalar::bad)?,Box::new(x)),
+                None => Value::Null,
+            },
+            Accumulator::Bytes(b) => b.map(Value::Bytea).unwrap_or(Value::Null),
+            Accumulator::Ranges(t,op,items) => types::spans::call(t,op,&items)?,
+            Accumulator::Fold(_,v) => v,
             Accumulator::Count(n) => Value::Int8(n),
             Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
             Accumulator::Numbers(s) => s.finish()?.map(Value::Number).unwrap_or(Value::Null),

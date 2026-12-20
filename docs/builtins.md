@@ -1,6 +1,12 @@
-# Standalone scalar functions
+# Scalar functions
 
-Only `types::SqlError` crosses the crate boundary. No SQL parser, Value, catalog or session state is involved.
+## SQL integration
+
+The engine binds int2, float4, bytea and uuid with their native widths and OIDs. It uses this crate for arithmetic, integer bitwise operations, text, bytea, UUID and math functions. Bytea output uses hex. Bit strings (bit and varbit) have no standalone value implementation.
+
+## Library boundary
+
+Only `sqlbase::SqlError` crosses the crate boundary. No SQL parser, Value, catalog or session state is involved.
 The engine binds overloads, enforces typmods, propagates SQL NULL for strict functions and passes
 `extra_float_digits` and the selected bytea output mode. All signatures below use
 `type Result<T> = std::result::Result<T, SqlError>`. Public module names precede each group.

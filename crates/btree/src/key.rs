@@ -89,7 +89,7 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
             }
             (Type::Text | Type::Varchar, Value::Text(s)) | (Type::Bpchar, Value::Bpchar(s)) => {
                 let text = if col.ty == Type::Bpchar { s.trim_end_matches(' ') } else { s.as_str() };
-                string_key(&mut out, text);
+                bytes_key(&mut out, text.as_bytes());
             }
             (Type::Numeric, Value::Number(n)) => out.extend_from_slice(&n.key()),
             (ty, Value::Temporal(t)) if ty == types::type_of(value) => out.extend_from_slice(&t.key()),
@@ -99,17 +99,32 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
                 out.extend_from_slice(&(west ^ i32::MIN).to_be_bytes());
             }
             (Type::Jsonb, Value::Jsonb(j)) => out.extend_from_slice(&j.key()),
-            (Type::TextArray, Value::TextArray(items)) => {
-                // Shorter prefixes first, then text elements, then NULL elements.
-                for item in items {
-                    if let Some(s) = item {
-                        out.push(1);
-                        string_key(&mut out, s);
-                    } else {
-                        out.push(2);
-                    }
+            (Type::Int2,Value::Int2(x)) => out.extend_from_slice(&(*x ^ i16::MIN).to_be_bytes()),
+            (Type::Float4,Value::Float4(v)) => {
+                let sign = 1u32 << 31;
+                let bits = if v.is_nan() { u32::MAX } else if *v == 0.0 { sign }
+                    else if *v < 0.0 { !v.to_bits() } else { v.to_bits() ^ sign };
+                out.extend_from_slice(&bits.to_be_bytes());
+            }
+            (Type::Bytea,Value::Bytea(b)) => bytes_key(&mut out,b),
+            (Type::Uuid,Value::Uuid(v)) => out.extend_from_slice(&v.key()),
+            (Type::Inet,Value::Inet(v)) | (Type::Cidr,Value::Cidr(v)) => out.extend_from_slice(&v.key()),
+            (Type::Macaddr,Value::Macaddr(v)) => out.extend_from_slice(&v.key()),
+            (Type::Macaddr8,Value::Macaddr8(v)) => out.extend_from_slice(&v.key()),
+            (ty,Value::Range(t,v)) if ty == *t => out.extend_from_slice(&v.key(t.multi())),
+            (ty,Value::Array(t,a)) if ty.element() == Some(*t) => {
+                // Scalar keys are prefix-free. The end marker sorts before
+                // either scalar marker, then rank, lengths and lower bounds.
+                let col = Column::new(*t,false);
+                for v in a.unnest() {
+                    if let Some(x) = v {
+                        out.extend_from_slice(&encode(&[col],std::slice::from_ref(x))?);
+                    } else { out.push(2); }
                 }
                 out.push(0);
+                out.push(a.shape().len() as u8);
+                for (n,_) in a.shape() { out.extend_from_slice(&n.to_be_bytes()); }
+                for (_,lo) in a.shape() { out.extend_from_slice(&(*lo ^ i32::MIN).to_be_bytes()); }
             }
             _ => return Err(SqlError::new("42804", "wrong index key type".to_string())),
         }
@@ -123,8 +138,8 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
 }
 
 /// Escape embedded zeros so a terminator sorts before any continuation.
-fn string_key(out: &mut Vec<u8>, text: &str) {
-    for b in text.bytes() {
+fn bytes_key(out: &mut Vec<u8>, text: &[u8]) {
+    for &b in text {
         out.push(b);
         if b == 0 { out.push(255); }
     }

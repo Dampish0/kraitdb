@@ -105,6 +105,50 @@ impl<T: Element> Array<T> {
         Err(error("2202E", "array subscript out of range"))
     }
 
+    /// Assign a rectangular slice in row-major order. Only a vector
+    /// can grow. Unspecified trailing dimensions span their full axes.
+    pub fn assign_slice(&self, ranges: &[(Option<i32>,Option<i32>)], source: &Self) -> Result<Self> {
+        let outside = || error("2202E","array subscript out of range");
+        let empty = self.data.is_empty();
+        let rank = if empty { ranges.len() } else { self.dims.len() };
+        if rank > 6 || ranges.len() > rank { return Err(wrong()); }
+        let mut dims = Vec::new();
+        let mut region = Vec::new();
+        for i in 0..rank {
+            let axis = i as i32 + 1;
+            let (start,end) = ranges.get(i).copied().unwrap_or((None,None));
+            let lo = start.or(self.lower(axis)).ok_or_else(outside)?;
+            let hi = end.or(self.upper(axis)).ok_or_else(outside)?;
+            if hi < lo { return Err(outside()); }
+            let old = self.lower(axis).unwrap_or(lo);
+            let last = self.upper(axis).unwrap_or(hi);
+            if rank > 1 && (lo < old || hi > last) { return Err(outside()); }
+            let base = lo.min(old);
+            let len = hi.max(last).checked_sub(base).and_then(|n| n.checked_add(1)).ok_or_else(size)?;
+            dims.push((len,base));
+            region.push((lo,hi));
+        }
+        let n = count::<T>(&dims)?;
+        let mut out = Vec::new();
+        let mut input = source.unnest();
+        for i in 0..n {
+            let mut k = i;
+            let mut inside = true;
+            let mut subs = Vec::new();
+            for (&(len,base),&(lo,hi)) in dims.iter().zip(&region).rev() {
+                let sub = base + (k % len as usize) as i32;
+                k /= len as usize;
+                inside &= sub >= lo && sub <= hi;
+                subs.push(sub);
+            }
+            subs.reverse();
+            out.push(if inside {
+                input.next().ok_or_else(|| error("2202E","source array too small"))?.clone()
+            } else { self.get(&subs).cloned() });
+        }
+        Self::new(dims,out)
+    }
+
     fn push(&self, x: Option<T>, first: bool) -> Result<Self> {
         if self.dims.len() > 1 {
             return Err(error("22000", "argument must be empty or one-dimensional array"));

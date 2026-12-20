@@ -3,7 +3,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "types",
     visibility = ["//visibility:public"],
-    deps = ["//crates/types/sqlbase", "//crates/numeric", "//crates/datetime", "//crates/json", "@rattle//library/std"],
+    deps = ["//crates/array", "//crates/builtins", "//crates/net", "//crates/range",
+        "//crates/types/sqlbase", "//crates/numeric", "//crates/datetime", "//crates/json", "@rattle//library/std"],
 )
 
 rattle_test(
