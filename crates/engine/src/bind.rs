@@ -65,6 +65,7 @@ pub(crate) struct Bound {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Kind {
     Const(Value),
+    Param(usize),
     /// A numeric literal as written. Kept as text so that a cast to `double precision` is exact,
     /// as PostgreSQL's numeric-to-float8 cast also goes through text.
     NumericLiteral(String),
@@ -110,7 +111,7 @@ impl Bound {
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
         match &self.kind {
-            Const(_) | NumericLiteral(_) | Agg(_) | Column(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | Column(_) | Scalar(_) | Exists(_) => Vec::new(),
             Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
@@ -397,6 +398,10 @@ impl<'a> Binder<'a> {
                 let kind = Kind::Quantified { left: Box::new(left), op, ty: right.ty, all: *all, plan };
                 Ok(Bound::new(kind, Type::Bool, pos))
             }
+            ExprKind::Param(n) => match self.engine {
+                Some(engine) => engine.parameter(*n, pos),
+                None => Err(crate::params::missing(*n, pos)),
+            },
             ExprKind::Null => Ok(Bound::new(Kind::Const(Value::Null), Type::Unknown, pos)),
             ExprKind::Bool(b) => Ok(Bound::new(Kind::Const(Value::Bool(*b)), Type::Bool, pos)),
             ExprKind::Number(text) => Ok(number_literal(text, pos)),
@@ -529,6 +534,14 @@ impl<'a> Binder<'a> {
                 ))
             }
             ExprKind::Cast { operand, type_name } => {
+                if let (ExprKind::Param(n), Some(engine)) = (&operand.kind, self.engine) {
+                    if let Some(oid) = crate::params::wire_alias(&type_name.name) {
+                        let b = engine.parameter(*n, pos)?;
+                        if b.ty == Type::Unknown { engine.infer(*n, oid, pos)?; }
+                        return self.cast(Bound { ty: engine.parameter(*n, pos)?.ty, ..b },
+                            crate::parameter_type(oid)?, None, at, pos);
+                    }
+                }
                 let (ty, max_length) = resolve_type(type_name)?;
                 let b = self.bind(operand)?;
                 self.cast(b, ty, max_length, at, pos)
@@ -634,9 +647,14 @@ impl<'a> Binder<'a> {
         coercion: Coercion,
         pos: usize,
     ) -> Result<Option<Bound>, SqlError> {
+        let mut b = b;
         let typmod = typmod_of(max_length);
         let truncate = if coercion == Coercion::Explicit && matches!(to, Type::Varchar | Type::Bpchar) { max_length } else { None };
         if b.ty == Type::Unknown {
+            if let (Kind::Param(n), Some(engine)) = (&b.kind, self.engine) {
+                engine.infer(*n, to.oid(), b.pos)?;
+                b.ty = to;
+            }
             if let Kind::Const(value) = &b.kind {
                 let value = match value {
                     Value::Text(s) => parse_text(to, s).map_err(|e| e.or_at(b.pos))?,

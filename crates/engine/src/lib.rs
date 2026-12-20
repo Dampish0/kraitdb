@@ -4,6 +4,10 @@
 mod definition;
 use store::{Options, Store, Txn};
 mod bind;
+mod params;
+mod copy;
+pub use params::{parameter_type, parameter_oid, Description, Schema};
+pub use copy::CopyTarget;
 mod catalog;
 mod eval;
 mod query;
@@ -84,6 +88,8 @@ pub struct Engine {
     /// Rebuild the derived catalog before another statement after undo.
     stale: bool,
     dirty: bool,
+    params: Option<params::Parameters>,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 fn no_transaction() -> SqlError {
@@ -275,9 +281,9 @@ impl Engine {
     pub fn open(dir: &str, options: Options) -> Result<Engine, SqlError> {
         let store = Store::open(dir, options)?;
         let mut tx = store.begin()?;
-        let tables = definition::load(&tx)?;
+        let tables = definition::load(&tx, None)?;
         tx.commit()?;
-        Ok(Engine { tables, store: Some(store), batch: None, explicit: false, stale: false, dirty: false })
+        Ok(Engine { tables, store: Some(store), batch: None, explicit: false, stale: false, dirty: false, params: None, cancel: None })
     }
 
     pub fn close(&mut self) -> Result<(), SqlError> {
@@ -308,13 +314,13 @@ impl Engine {
             self.batch = Some(store.begin()?);
         }
         if self.stale {
-            self.tables = definition::load(self.tx()?)?;
+            self.tables = definition::load(self.tx()?, self.cancel.as_deref())?;
             self.stale = false;
         }
         Ok(())
     }
 
-    /// No success tag may escape before the synchronous commit barrier.
+    /// Final success waits for the synchronous commit barrier.
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
         self.explicit = false;
         if let Some(mut tx) = self.batch.take() {
@@ -375,6 +381,8 @@ impl Engine {
                 if let Some(name) = table { self.ddl_table(name)?; }
                 Ok(QueryResult::command(String::from(if *vacuum { "VACUUM" } else { "ANALYZE" })))
             }
+            Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
+                Err(SqlError::new("0A000", String::from("statement needs a session"))),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
             Statement::Begin => {
@@ -402,7 +410,7 @@ impl Engine {
         }
     }
 
-    fn insert(&mut self, s: &Insert) -> Result<QueryResult, SqlError> {
+    fn bind_insert(&self, s: &Insert) -> Result<Vec<Vec<Bound>>, SqlError> {
         let table = self.lookup(&s.table)?;
         // The columns given values, in the order the values come.
         let mut targets: Vec<usize> = Vec::new();
@@ -507,23 +515,32 @@ impl Engine {
             }
         }
 
+        Ok(bound_rows)
+    }
+
+    fn insert(&mut self, s: &Insert) -> Result<QueryResult, SqlError> {
+        let bound_rows = self.bind_insert(s)?;
+        let table = self.lookup(&s.table)?;
         let mut pending = Vec::new();
         for bound in &bound_rows {
+            self.check_cancel()?;
             let mut row = Vec::new();
             for b in bound { row.push(eval(&Execution::new(self), b, &[], &[])?); }
             pending.push(row);
         }
         let name = table.name.clone();
+        let cancel = self.cancel.clone();
         let (table, tx) = self.writer(&name)?;
         let count = pending.len();
         for row in pending {
+            params::check_cancel(cancel.as_deref())?;
             let row = check_row(table, row)?;
             table.insert(tx, row)?;
         }
         Ok(QueryResult::command(format!("INSERT 0 {}", count)))
     }
 
-    fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
+    fn bind_update(&self, s: &Update) -> Result<(Option<Bound>, Vec<(usize, Bound)>), SqlError> {
         let table = self.lookup(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
@@ -572,11 +589,18 @@ impl Engine {
             }
         }
 
+        Ok((filter, assignments))
+    }
+
+    fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
+        let (filter, assignments) = self.bind_update(s)?;
+        let table = self.lookup(&s.table.name)?;
         let name = table.name.clone();
         // Evaluate subqueries against the pre-statement heap, even when
         // they refer back to the target of this UPDATE.
         let mut pending = Vec::new();
-        for (tid, old) in table.scan(self.tx()?)? {
+        for (tid, old) in table.scan(self.tx()?, self.cancel.as_deref())? {
+            self.check_cancel()?;
             if let Some(f) = &filter {
                 if !is_true(&eval(&Execution::new(self), f, &old, &[])?) { continue; }
             }
@@ -588,14 +612,16 @@ impl Engine {
             pending.push((tid, old, check_row(table, row)?));
         }
         let count = pending.len();
+        let cancel = self.cancel.clone();
         let (table, tx) = self.writer(&name)?;
         for (tid, old, row) in pending {
+            params::check_cancel(cancel.as_deref())?;
             table.update(tx, tid, &old, &row)?;
         }
         Ok(QueryResult::command(format!("UPDATE {}", count)))
     }
 
-    fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
+    fn bind_delete(&self, s: &Delete) -> Result<Option<Bound>, SqlError> {
         let table = self.lookup(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
@@ -606,8 +632,15 @@ impl Engine {
             }
             None => None,
         };
+        Ok(filter)
+    }
+
+    fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
+        let filter = self.bind_delete(s)?;
+        let table = self.lookup(&s.table.name)?;
         let mut pending = Vec::new();
-        for (tid, row) in table.scan(self.tx()?)? {
+        for (tid, row) in table.scan(self.tx()?, self.cancel.as_deref())? {
+            self.check_cancel()?;
             if let Some(f) = &filter {
                 if !is_true(&eval(&Execution::new(self), f, &row, &[])?) { continue; }
             }
@@ -615,8 +648,12 @@ impl Engine {
         }
         let name = table.name.clone();
         let count = pending.len();
+        let cancel = self.cancel.clone();
         let (table, tx) = self.writer(&name)?;
-        for (tid, row) in pending { table.delete(tx, tid, &row)?; }
+        for (tid, row) in pending {
+            params::check_cancel(cancel.as_deref())?;
+            table.delete(tx, tid, &row)?;
+        }
         Ok(QueryResult::command(format!("DELETE {}", count)))
     }
 

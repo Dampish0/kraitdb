@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 E2E = ROOT / "tests/e2e"
 sys.path.insert(0, str(E2E))
 import pgclient
+from protocol import bind, done, execute, parse, sync, transcript
 
-PORT = 47361
+PORT = int(os.environ.get("KRAIT_PORT", "47361"))
 ADDR = f"0.0.0.0:{PORT}"
 CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd.verdict"), "--listen", ADDR,
        "--buffers", "2", "--data"]
@@ -84,6 +85,40 @@ def snapshot(conn):
     return result.column_info, result.rows
 
 
+def check_protocol(c):
+    # A committed snapshot remains readable during someone else's DDL.
+    query(c, "create table shapes(x int); insert into shapes values (1),(2)")
+    query(c, "prepare star as select * from shapes")
+    with connect() as writer:
+        query(writer, "begin; alter table shapes add y text", "T")
+        assert list(transcript(c, [parse("select * from shapes", "old"), sync])) == ["1", "Z 49"]
+        assert list(transcript(writer, [parse("select y from shapes"), sync])) == ["1", "Z 54"]
+        query(writer, "rollback")
+        assert query(c, "execute star").rows == [["1"], ["2"]]
+        query(writer, "alter table shapes add y text")
+    error(c, "execute star", "0A000")
+    result = list(transcript(c, [bind(stmt="old"), execute(), sync]))
+    assert "'C': '0A000'" in result[0] and result[-1] == "Z 49", result
+    query(c, "drop table shapes")
+    error(c, "execute star", "42P01")
+
+    # A suspended portal lives across Sync only in an explicit block.
+    assert list(transcript(c, [parse("begin"), bind(), execute(), sync]))[-1] == "Z 54"
+    result = list(transcript(c, [parse("select id from items"), bind(portal="p"), execute("p", 1), sync]))
+    assert result[-2:] == ["s", "Z 54"], result
+    query(c, "commit")
+    result = list(transcript(c, [execute("p"), sync]))
+    assert "'C': '34000'" in result[0] and result[-1] == "Z 49", result
+
+    # A duplicate in the second record must undo both the first record
+    # and the preceding write. Verify the empty heap again after restart.
+    result = list(transcript(c, [parse("insert into emptied values(1)"), bind(), execute(),
+                                 parse("copy emptied from stdin"), bind(), execute(),
+                                 (b"d", b"2\n2\n"), done, sync]))
+    assert "'C': '23505'" in result[-2] and result[-1] == "Z 49", result
+    assert query(c, "select * from emptied").rows == []
+
+
 def restart(root):
     # Refusal must precede even creation of a lock file or base directory.
     other = root / "other"
@@ -103,6 +138,7 @@ def restart(root):
                    create table emptied(i int primary key); insert into emptied values(1);
                    truncate emptied; create table gone(i int); drop table gone""")
         query(c, "begin; truncate items; drop table items; rollback")
+        check_protocol(c)
         before = snapshot(c)
         query(c, "begin; delete from items where id=1", "T")
         error(c, "insert into items(id,label) values(2,'z')", "23505", "E")
@@ -122,6 +158,8 @@ def restart(root):
         check_big(c)
     with server(root, signal.SIGINT), connect() as c:
         assert snapshot(c) == before
+        # The startup schema for Parse must come from the recovered catalog.
+        assert list(transcript(c, [parse("select label from items"), sync])) == ["1", "Z 49"]
         error(c, "insert into items(id,label) values(1,'x')", "23505")
         error(c, "insert into items(id) values(3)", "23502")
         error(c, "insert into items(id,label) values(3,'abcd')", "22001")
@@ -142,6 +180,60 @@ def written(proc):
                     if line.startswith("wchar:")))
 
 
+def extended(c, value):
+    """Flush both provisional tags without ending the implicit transaction."""
+    for sql, tag in [("insert into ledger values($1)", "INSERT 0 1"),
+                     ("update total set n=n+$1", "UPDATE 1")]:
+        for message in (parse(sql), bind([str(value).encode()]), execute(), (b"H", b"")):
+            c._send(*message)
+        for expected in "12C":
+            kind, body = c._read_message()
+            assert kind == expected, kind
+        assert body.cstring() == tag
+
+
+def ready(c):
+    # All expected CommandComplete messages have already been read.
+    kind, body = c._read_message()
+    assert kind == "Z" and body.body == b"I", kind
+    return True
+
+
+def race(proc, c, implicit):
+    if implicit:
+        c._send(*sync)
+    else:
+        c._send(b"Q", b"COMMIT\0")
+    time.sleep(random.uniform(0, .002))
+    proc.kill()
+    assert proc.wait(30) == -signal.SIGKILL
+    try:
+        if not implicit:
+            kind, body = c._read_message()
+            assert kind == "C" and body.cstring() == "COMMIT", kind
+        return ready(c)
+    except pgclient.ProtocolError:
+        # Without ReadyForQuery the outcome is unknown until recovery.
+        return False
+
+
+def interrupt_copy(proc, c):
+    for message in (parse("copy payload from stdin"), bind(), execute()):
+        c._send(*message)
+    for expected in "12G":
+        kind, _ = c._read_message()
+        assert kind == expected, kind
+    # Positive proof of store writes before SIGKILL. Never send CopyDone.
+    threshold = written(proc) + random.randint(1, 32000)
+    c._send(b"d", b"".join(f"{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, 97)))
+    deadline = time.monotonic() + 30
+    while written(proc) < threshold:
+        assert time.monotonic() < deadline and not select.select([c.sock], [], [], .001)[0]
+    proc.kill()
+    assert proc.wait(30) == -signal.SIGKILL
+    assert received_tag(c) is None
+
+
 def interrupt(proc, c, statement):
     # Wait until the writer has actually issued writes, then kill it at a
     # random point in the page work. Do not send COMMIT for these attempts.
@@ -159,8 +251,8 @@ def interrupt(proc, c, statement):
 
 
 def received_tag(c):
-    # Drain even after SIGKILL. A CommandComplete already in the kernel
-    # counts as acknowledged even when ReadyForQuery never arrived.
+    # Drain after SIGKILL to distinguish an interrupted operation from
+    # one that completed within a still uncommitted transaction.
     try:
         kind, body = c._read_message()
     except pgclient.ProtocolError:
@@ -186,6 +278,7 @@ def crash(root, n):
     committed = []
     pending = None
     mid = [0, 0, 0]
+    copies = before_sync = sync_races = 0
     acks = 0
     with server(root), connect() as c:
         query(c, """create table ledger(i int primary key);
@@ -199,28 +292,39 @@ def crash(root, n):
                 verify(c, committed, pending)
                 pending = None
                 # Both the ledger and its independent checksum must survive.
-                query(c, f"begin; insert into ledger values({2*i}); update total set n=n+{2*i}", "T")
-                assert query(c, "commit").tag == "COMMIT"
+                if i % 2:
+                    extended(c, 2*i)
+                    c._send(*sync)
+                    assert ready(c)
+                else:
+                    query(c, f"begin; insert into ledger values({2*i}); update total set n=n+{2*i}", "T")
+                    assert query(c, "commit").tag == "COMMIT"
                 print(2*i, file=log, flush=True)
                 committed.append(2*i)
                 acks += 1
                 query(c, f"begin; insert into ledger values(-{i}); delete from total; rollback")
-                query(c, f"begin; insert into ledger values({2*i+1}); update total set n=n+{2*i+1}", "T")
-                mode = i % 4
-                if mode == 3:
-                    # Only this one COMMIT may be durable without an ACK.
-                    c._send(b"Q", b"COMMIT\0")
-                    time.sleep(random.uniform(0, .002))
-                    proc.kill()
-                    assert proc.wait(30) == -signal.SIGKILL
-                    tag = received_tag(c)
-                    if tag is None:
-                        pending = 2*i+1
-                    else:
-                        assert tag == "COMMIT"
+                mode = i % 7
+                if mode <= 3:
+                    query(c, f"begin; insert into ledger values({2*i+1}); update total set n=n+{2*i+1}", "T")
+                elif mode in (4, 5):
+                    extended(c, 2*i+1)
+                if mode in (3, 4):
+                    sync_races += int(mode == 4)
+                    if race(proc, c, mode == 4):
                         print(2*i+1, file=log, flush=True)
                         committed.append(2*i+1)
                         acks += 1
+                    else:
+                        pending = 2*i+1
+                elif mode == 5:
+                    # Even after both CommandComplete replies, without Sync
+                    # neither the ledger entry nor its checksum may survive.
+                    proc.kill()
+                    assert proc.wait(30) == -signal.SIGKILL
+                    before_sync += 1
+                elif mode == 6:
+                    interrupt_copy(proc, c)
+                    copies += 1
                 else:
                     query(c, "create table transient(i int); insert into transient values(1)", "T")
                     operations = ["alter table payload add extra int default 7",
@@ -232,7 +336,8 @@ def crash(root, n):
             verify(c, committed, pending)
             error(c, "insert into ledger values(2)", "23505")
     if n >= 100:
-        assert all(mid), mid
+        assert all(mid) and copies and before_sync and sync_races, mid
+    print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies)
     print(n, "kills passed,", acks, "ACKs,", len(committed) - acks, "unacknowledged commits")
 
 

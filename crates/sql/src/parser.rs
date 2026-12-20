@@ -735,7 +735,9 @@ impl<'a> Parser<'a> {
                 return self.node(ExprKind::String(s), position);
             }
             TokenKind::Param(n) => {
-                return Err(SqlError::at(codes::UNDEFINED_PARAMETER, format!("there is no parameter ${}", n), position));
+                self.bump();
+                let index = n.parse::<usize>().map_err(|_| SqlError::at("22023", String::from("parameter number too large"), position))?;
+                return self.node(ExprKind::Param(index), position);
             }
             TokenKind::LParen => {
                 self.bump();
@@ -857,6 +859,38 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
+            "copy" => self.copy_statement(),
+            "prepare" => {
+                self.bump();
+                let name = self.col_id()?.name;
+                let mut types = Vec::new();
+                if self.eat(&TokenKind::LParen) {
+                    types.push(self.type_name()?);
+                    while self.eat(&TokenKind::Comma) { types.push(self.type_name()?); }
+                    self.expect(&TokenKind::RParen)?;
+                }
+                self.expect_kw("as")?;
+                if !matches!(self.keyword(), Some("select" | "with" | "insert" | "delete" | "update" | "table")) {
+                    return Err(self.unexpected());
+                }
+                Ok(Statement::Prepare(name, types, Box::new(self.statement()?)))
+            }
+            "execute" => {
+                self.bump();
+                let name = self.col_id()?.name;
+                let mut args = Vec::new();
+                if self.eat(&TokenKind::LParen) {
+                    args.push(self.expr()?);
+                    while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
+                    self.expect(&TokenKind::RParen)?;
+                }
+                Ok(Statement::Execute(name, args))
+            }
+            "deallocate" => {
+                self.bump();
+                self.eat_kw("prepare");
+                Ok(Statement::Deallocate(if self.eat_kw("all") { None } else { Some(self.col_id()?.name) }))
+            }
             "select" => self.select().map(Statement::Select),
             "table" => {
                 self.bump();
@@ -1029,6 +1063,119 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         Ok(TableRef { name, alias, columns, derived })
+    }
+
+    fn copy_value(&mut self) -> Result<String, SqlError> {
+        self.eat_kw("as");
+        let value = match self.peek().kind.clone() {
+            TokenKind::String(s) | TokenKind::Word { text: s, .. } | TokenKind::Number(s) => s,
+            _ => return Err(self.unexpected()),
+        };
+        self.bump();
+        Ok(value)
+    }
+
+    fn copy_byte(&mut self, option: &str) -> Result<u8, SqlError> {
+        match self.copy_value()?.as_bytes() {
+            [byte] => Ok(*byte),
+            _ => Err(SqlError::new("0A000", format!("COPY {} must be a single one-byte character", option))),
+        }
+    }
+
+    fn copy_statement(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let source = if self.eat(&TokenKind::LParen) {
+            CopySource::Query(self.subquery()?)
+        } else {
+            let table = self.qualified_name()?;
+            let columns = if self.is(&TokenKind::LParen) { Some(self.name_list()?) } else { None };
+            CopySource::Table(table, columns)
+        };
+        let input = self.eat_kw("from");
+        if !input { self.expect_kw("to")?; }
+        if input && matches!(source, CopySource::Query(_)) { return Err(self.unexpected()); }
+        if matches!(self.peek().kind, TokenKind::String(_)) || self.is_kw("program") {
+            return Err(unsupported("server-side COPY", self.start()));
+        }
+        self.expect_kw(if input { "stdin" } else { "stdout" })?;
+        self.eat_kw("with");
+        let modern = self.eat(&TokenKind::LParen);
+        let mut csv = false;
+        let mut header = false;
+        let mut delimiter = None;
+        let mut quote = None;
+        let mut escape = None;
+        let mut null = None;
+        let mut force = None;
+        let mut seen = std::collections::BTreeSet::new();
+        while modern || !(self.at_eof() || self.is(&TokenKind::Semicolon)) {
+            let at = self.start();
+            let option = self.keyword().ok_or_else(|| self.unexpected())?.to_string();
+            self.bump();
+            if !seen.insert(option.clone()) {
+                return Err(SqlError::at("42601", String::from("conflicting or redundant options"), at));
+            }
+            match option.as_str() {
+                "csv" if !modern => csv = true,
+                "format" => match self.copy_value()?.to_ascii_lowercase().as_str() {
+                    "csv" => csv = true,
+                    "text" => csv = false,
+                    _ => return Err(unsupported("COPY format", at)),
+                },
+                "delimiter" => delimiter = Some(self.copy_byte("delimiter")?),
+                "null" => null = Some(self.copy_value()?),
+                "quote" => quote = Some(self.copy_byte("quote")?),
+                "escape" => escape = Some(self.copy_byte("escape")?),
+                "header" | "freeze" => {
+                    let enabled = if modern && !self.is(&TokenKind::Comma) && !self.is(&TokenKind::RParen) {
+                        match self.copy_value()?.to_ascii_lowercase().as_str() {
+                            "true" | "on" | "yes" | "1" => true,
+                            "false" | "off" | "no" | "0" => false,
+                            _ => return Err(SqlError::at("22P02", format!("invalid value for {}", option.to_ascii_uppercase()), at)),
+                        }
+                    } else { true };
+                    if option == "header" {
+                        header = enabled;
+                    } else if enabled && !input {
+                        return Err(SqlError::new("0A000", String::from("COPY FREEZE is only available using COPY FROM")));
+                    }
+                    // M1 stores no MVCC tuple headers, so all loaded rows
+                    // already have the same lifetime as frozen rows.
+                }
+                "force_quote" | "force" => {
+                    if option == "force" { self.expect_kw("quote")?; }
+                    force = Some(if self.is_op("*") { self.bump(); Vec::new() }
+                        else if modern { self.name_list()? }
+                        else {
+                            let mut names = vec![self.col_id()?];
+                            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?); }
+                            names
+                        });
+                }
+                _ => return Err(SqlError::at("42601", format!("option \"{}\" not recognized", option), at)),
+            }
+            if modern && !self.eat(&TokenKind::Comma) { self.expect(&TokenKind::RParen)?; break; }
+        }
+        if !csv && (quote.is_some() || escape.is_some() || force.is_some()) {
+            return Err(SqlError::new("0A000", String::from("COPY option available only in CSV mode")));
+        }
+        if input && force.is_some() {
+            return Err(SqlError::new("0A000", String::from("COPY force quote only available using COPY TO")));
+        }
+        let delimiter = delimiter.unwrap_or(if csv { b',' } else { b'\t' });
+        let quote = quote.unwrap_or(b'"');
+        let escape = escape.unwrap_or(quote);
+        let null = null.unwrap_or_else(|| String::from(if csv { "" } else { "\\N" }));
+        if matches!(delimiter, b'\n' | b'\r') || (!csv && b"\\.abcdefghijklmnopqrstuvwxyz0123456789".contains(&delimiter)) {
+            return Err(SqlError::new("0A000", String::from("COPY delimiter cannot be used")));
+        }
+        if csv && delimiter == quote {
+            return Err(SqlError::new("0A000", String::from("COPY delimiter and quote must be different")));
+        }
+        if null.bytes().any(|b| b == delimiter || b == b'\n' || b == b'\r' || (csv && b == quote)) {
+            return Err(SqlError::new("0A000", String::from("invalid COPY null representation")));
+        }
+        Ok(Statement::Copy(CopyStatement { source, input, csv, header, delimiter, quote, escape, null, force }))
     }
 
     fn name_list(&mut self) -> Result<Vec<Ident>, SqlError> {
@@ -1729,6 +1876,7 @@ mod tests {
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Number(n) => n.clone(),
             ExprKind::String(s) => format!("'{}'", s),
+            ExprKind::Param(n) => format!("${}", n),
             ExprKind::Default => String::from("DEFAULT"),
             ExprKind::Column { table: Some(t), name } => format!("{}.{}", t, name),
             ExprKind::Column { table: None, name } => name.clone(),
@@ -1889,7 +2037,7 @@ mod tests {
         let e = err("CREATE TABLE t (select int)");
         assert!(e.message == "syntax error at or near \"select\"");
         assert!(err("INSERT INTO t VALUES (1), (1, 2)").message == "VALUES lists must all be the same length");
-        assert!(err("SELECT $1").code == "42P02");
+        assert!(parse("SELECT $1").is_ok());
         assert!(err("SELECT * FROM a, LATERAL b").code == "0A000");
         assert!(err("SELECT DISTINCT ON () a FROM t").code == "42601");
         assert!(err("SELECT a FROM t GROUP BY GROUPING SETS ((a))").code == "0A000");

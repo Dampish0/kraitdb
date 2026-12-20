@@ -177,7 +177,15 @@ impl Source {
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
         match self {
             Source::Cte(id) => engine.cte(*id),
-            Source::Table(name) => Ok(engine.engine.lookup(name)?.scan(engine.engine.tx()?)?.into_iter().map(|(_, row)| row).collect()),
+            Source::Table(name) => {
+                let mut rows = Vec::new();
+                let db = engine.engine;
+                for (_, row) in db.lookup(name)?.scan(db.tx()?, db.cancel.as_deref())? {
+                    db.check_cancel()?;
+                    rows.push(row);
+                }
+                Ok(rows)
+            }
             Source::Derived(plan) => plan.execute(engine, &[]),
         }
     }
@@ -284,6 +292,7 @@ impl Step {
         for a in left {
             let mut found = false;
             for (b, hit) in right.iter().zip(matched.iter_mut()) {
+                engine.engine.check_cancel()?;
                 let mut row = a.clone();
                 row.extend_from_slice(b);
                 if let Some(row) = self.combine(engine, outer, row, false)? {
@@ -362,6 +371,7 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
             let mut product = Vec::new();
             for a in &rows {
                 for b in &part {
+                    engine.engine.check_cancel()?;
                     let mut row = a.clone();
                     row.extend_from_slice(b);
                     product.push(row);

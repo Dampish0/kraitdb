@@ -11,6 +11,10 @@ pub enum Statement {
     Alter(QualifiedName, Alter),
     Truncate(Vec<QualifiedName>),
     Maintenance { vacuum: bool, table: Option<QualifiedName> },
+    Prepare(String, Vec<TypeName>, Box<Statement>),
+    Execute(String, Vec<Expr>),
+    Deallocate(Option<String>),
+    Copy(CopyStatement),
     Begin,
     Commit,
     Rollback,
@@ -273,6 +277,7 @@ pub struct WhenClause {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
+    Param(usize),
     Null,
     Bool(bool),
     /// A numeric literal as written; a leading `-` is folded in, as PostgreSQL does, so that
@@ -313,7 +318,7 @@ impl ExprKind {
             }
         }
         match self {
-            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Default => 0,
+            ExprKind::Param(_) | ExprKind::Null | ExprKind::Bool(_) | ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Default => 0,
             ExprKind::Column { .. } | ExprKind::Scalar(_) | ExprKind::Exists(_) => 0,
             ExprKind::Quantified { operand, .. } => h(operand),
             ExprKind::Unary { operand, .. } => h(operand),
@@ -331,4 +336,25 @@ impl ExprKind {
                 .fold(opt(operand).max(opt(else_result)), usize::max),
         }
     }
+}
+
+/// COPY retains identifiers for column lookup and diagnostics. None for a
+/// force list means no forced quoting, an empty list means all columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyStatement {
+    pub source: CopySource,
+    pub input: bool,
+    pub csv: bool,
+    pub header: bool,
+    pub delimiter: u8,
+    pub quote: u8,
+    pub escape: u8,
+    pub null: String,
+    pub force: Option<Vec<Ident>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CopySource {
+    Table(QualifiedName, Option<Vec<Ident>>),
+    Query(Box<Select>),
 }

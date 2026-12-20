@@ -1,6 +1,7 @@
 //! Table definitions and primary keys are caches. Only the store owns rows.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
 
 use sql::Expr;
 use store::{Tid, Txn};
@@ -53,8 +54,8 @@ pub(crate) struct Table {
 
 impl Table {
     /// Snapshot the original TIDs before any update can move a tuple.
-    pub fn scan(&self, tx: &Txn) -> Result<Vec<(Tid, Row)>, SqlError> {
-        tx.scan(self.oid)
+    pub fn scan(&self, tx: &Txn, cancel: Option<&AtomicBool>) -> Result<Vec<(Tid, Row)>, SqlError> {
+        tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
     fn remember(&mut self, row: &[Value]) -> Result<(), SqlError> {
@@ -130,9 +131,10 @@ impl Table {
     }
 
     /// Recovery and rollback both restore the heap before rebuilding this cache.
-    pub fn rebuild_keys(&mut self, tx: &Txn) -> Result<(), SqlError> {
+    pub fn rebuild_keys(&mut self, tx: &Txn, cancel: Option<&AtomicBool>) -> Result<(), SqlError> {
         self.keys.clear();
-        for (_, row) in self.scan(tx)? {
+        for (_, row) in self.scan(tx, cancel)? {
+            crate::params::check_cancel(cancel)?;
             if row.len() != self.columns.len() || self.columns.iter().zip(&row).any(|(c, v)| {
                 if v.is_null() { return c.not_null; }
                 !matches!((c.ty, v),

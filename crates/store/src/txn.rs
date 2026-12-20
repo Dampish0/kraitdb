@@ -147,10 +147,18 @@ impl Txn {
 
     /// Materialize the statement's input in TID order before updating it.
     pub fn scan(&self, rel: u32) -> Result<Vec<(Tid, Vec<Value>)>, SqlError> {
+        self.scan_checked(rel, || Ok(()))
+    }
+
+    /// Check for cancellation during materialization, before decoding and
+    /// allocating each row. The callback must not reenter the store.
+    pub fn scan_checked<F>(&self, rel: u32, mut check: F) -> Result<Vec<(Tid, Vec<Value>)>, SqlError>
+    where F: FnMut() -> Result<(), SqlError> {
         let db = self.shared()?;
         let s = db.lock()?;
         let mut rows = Vec::new();
         heap(&s, user(rel)?)?.scan(|tid, bytes| {
+            check()?;
             rows.push((tid, decode_row(bytes)?));
             Ok(())
         })?;

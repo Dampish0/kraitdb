@@ -6,13 +6,10 @@
 -- setup
 DROP TABLE IF EXISTS dev_t;
 
--- M2 supports explicit blocks and reports their ReadyForQuery state.
--- Outside a block ROLLBACK still emits WARNING 25P01.
--- Check both spellings of BEGIN against the reference.
+-- BEGIN now starts a transaction. A standalone ROLLBACK still warns.
 BEGIN;
 COMMIT;
 ROLLBACK;
-
 BEGIN TRANSACTION;
 SELECT 'in a transaction' AS state;
 COMMIT;

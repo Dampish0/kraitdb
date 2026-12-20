@@ -17,12 +17,12 @@ fn large() -> SqlError {
     SqlError::new("54000", "table definition too large".to_string())
 }
 
-pub(super) fn load(tx: &Txn) -> Result<BTreeMap<String, Table>, SqlError> {
+pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<BTreeMap<String, Table>, SqlError> {
     let mut tables = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         let mut table = Reader(&bytes).table(oid)?;
-        table.rebuild_keys(tx)?;
+        table.rebuild_keys(tx, cancel)?;
         if !seen.insert(oid) || tables.insert(table.name.clone(), table).is_some() {
             return Err(invalid());
         }

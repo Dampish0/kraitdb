@@ -34,8 +34,12 @@ impl Engine {
     pub(super) fn truncate(&mut self, names: &[QualifiedName]) -> Result<QueryResult, SqlError> {
         for name in names {
             self.ddl_table(name)?;
+            let cancel = self.cancel.clone();
             let (table, tx) = self.writer(&name.name)?;
-            for (tid, row) in table.scan(tx)? { table.delete(tx, tid, &row)?; }
+            for (tid, row) in table.scan(tx, cancel.as_deref())? {
+                params::check_cancel(cancel.as_deref())?;
+                table.delete(tx, tid, &row)?;
+            }
         }
         Ok(QueryResult::command(String::from("TRUNCATE TABLE")))
     }
@@ -43,7 +47,7 @@ impl Engine {
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
         match action {
-            Alter::PrimaryKey { name, columns, position } => table.add_key(self.tx()?, name.clone(), columns, *position)?,
+            Alter::PrimaryKey { name, columns, position } => table.add_key(self, name.clone(), columns, *position)?,
             Alter::Add(c) => {
                 table.check_new_name(&c.name.name)?;
                 if table.columns.len() >= MAX_COLUMNS {
@@ -56,14 +60,15 @@ impl Engine {
                 validate_default(&column)?;
                 let default = bind_default(&column)?;
                 table.columns.push(column);
-                for (tid, mut row) in table.scan(self.tx()?)? {
+                for (tid, mut row) in table.scan(self.tx()?, self.cancel.as_deref())? {
+                    self.check_cancel()?;
                     let value = eval(&Execution::new(self), &default, &[], &[])?;
                     if value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
                     row.push(value);
                     let row = check_row(&table, row)?;
                     table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
                 }
-                if c.primary_key { table.add_key(self.tx()?, None, &[c.name.clone()], c.name.position)?; }
+                if c.primary_key { table.add_key(self, None, &[c.name.clone()], c.name.position)?; }
             }
             Alter::Rename(old, new) => {
                 let i = table.column_index(&old.name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
@@ -82,7 +87,8 @@ impl Engine {
                     }
                 }
                 if index < table.columns.len() { table.columns.remove(index); }
-                for (tid, mut row) in table.scan(self.tx()?)? {
+                for (tid, mut row) in table.scan(self.tx()?, self.cancel.as_deref())? {
+                    self.check_cancel()?;
                     if index < row.len() { row.remove(index); }
                     table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
                 }
@@ -113,7 +119,7 @@ impl Table {
         SqlError::new(codes::NOT_NULL_VIOLATION, format!("column \"{}\" of relation \"{}\" contains null values", name, self.name))
     }
 
-    fn add_key(&mut self, tx: &Txn, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
+    fn add_key(&mut self, engine: &Engine, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
         if !self.primary_key.is_empty() {
             return Err(SqlError::new(codes::INVALID_TABLE_DEFINITION,
                 format!("multiple primary keys for table \"{}\" are not allowed", self.name)));
@@ -129,7 +135,8 @@ impl Table {
             if let Some(col) = self.columns.get_mut(i) { col.not_null = true; }
         }
         let mut keys = BTreeSet::new();
-        for (_, row) in self.scan(tx)? {
+        for (_, row) in self.scan(engine.tx()?, engine.cancel.as_deref())? {
+            engine.check_cancel()?;
             for (&i, col) in self.primary_key.iter().zip(columns.iter()) {
                 if row.get(i).map_or(true, Value::is_null) { return Err(self.contains_null(&col.name)); }
             }

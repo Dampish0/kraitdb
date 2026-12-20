@@ -8,6 +8,7 @@ These tests run SQL against a live server over the PostgreSQL wire protocol and 
 | `run.py` | The runner: `--record` writes `cases/NAME.out`, and `--check` diffs against those files. |
 | `cases/*.sql` | The test cases, grouped by topic and covering the SQL subset in `docs/milestones/`. |
 | `cases/*.out` | The expected output, recorded from PostgreSQL 17. Don't edit these by hand. |
+| `protocol.py` | Compares 36 extended protocol and COPY transcripts with PostgreSQL 17. |
 | `reference.sh` | Starts and stops the reference PostgreSQL in Docker. |
 
 ## Check Krait
@@ -23,9 +24,12 @@ Krait runs inside WSL. A Windows-side Python reaches a WSL-side listener on `127
 ```sh
 # from krait/tests/e2e, with kraitd listening on PORT inside WSL
 python run.py --check --server 127.0.0.1:PORT                 # every case
+python -B protocol.py --port PORT                           # or set KRAIT_PORT
 python run.py --check --server 127.0.0.1:PORT where_null casts # some cases
 python run.py --check --server 127.0.0.1:PORT --loose          # errors: SQLSTATE only
 ```
+
+The transcript test drops and recreates proto_data on the running server. See [client checks](../clients/README.md) for the durable server setup, psql and pgbench.
 
 On Windows, use `python` (Python 3.13 at `C:\Python313`) or `py`. The WSL distro has `python3` too. It can't see Windows paths, though, so copy this folder into WSL first if you want to run the tests from there.
 

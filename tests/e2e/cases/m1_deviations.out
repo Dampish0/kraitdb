@@ -7,30 +7,30 @@ DROP TABLE IF EXISTS dev_t;
 --
 (setup: output not checked)
 
-=== #2 (line 12)
+=== #2 (line 10)
 BEGIN;
 --
 tag: BEGIN
 transaction status: T
 
-=== #3 (line 13)
+=== #3 (line 11)
 COMMIT;
 --
 tag: COMMIT
 
-=== #4 (line 14)
+=== #4 (line 12)
 ROLLBACK;
 --
 notice: WARNING 25P01 there is no transaction in progress
 tag: ROLLBACK
 
-=== #5 (line 16)
+=== #5 (line 13)
 BEGIN TRANSACTION;
 --
 tag: BEGIN
 transaction status: T
 
-=== #6 (line 17)
+=== #6 (line 14)
 SELECT 'in a transaction' AS state;
 --
 columns: state (text 25)
@@ -38,126 +38,126 @@ row: in a transaction
 tag: SELECT 1
 transaction status: T
 
-=== #7 (line 18)
+=== #7 (line 15)
 COMMIT;
 --
 tag: COMMIT
 
-=== #8 (line 22)
+=== #8 (line 19)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x real);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #9 (line 24)
+=== #9 (line 21)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x float4);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #10 (line 26)
+=== #10 (line 23)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x smallint);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #11 (line 28)
+=== #11 (line 25)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x numeric);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #12 (line 30)
+=== #12 (line 27)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x numeric(10, 2));
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #13 (line 32)
+=== #13 (line 29)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x date);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #14 (line 34)
+=== #14 (line 31)
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x timestamp);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #15 (line 36)
+=== #15 (line 33)
 -- expect: ERROR 0A000
 SELECT '1.5'::real;
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #16 (line 38)
+=== #16 (line 35)
 -- expect: ERROR 0A000
 SELECT CAST(1 AS smallint);
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #17 (line 40)
+=== #17 (line 37)
 -- expect: ERROR 0A000
 SELECT 1::numeric;
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #18 (line 42)
+=== #18 (line 39)
 -- expect: ERROR 0A000
 SELECT '2026-12-20'::date;
 --
 ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
 
-=== #19 (line 44)
+=== #19 (line 41)
 SELECT * FROM dev_t;
 --
 ERROR 42P01 relation "dev_t" does not exist [position 15]
 
-=== #20 (line 47)
+=== #20 (line 44)
 CREATE TABLE dev_t (i int, f float8);
 --
 tag: CREATE TABLE
 
-=== #21 (line 48)
+=== #21 (line 45)
 INSERT INTO dev_t VALUES (1, 1.5), (2, 2.5);
 --
 tag: INSERT 0 2
 
-=== #22 (line 49)
+=== #22 (line 46)
 SELECT avg(i) FROM dev_t;
 --
 columns: avg (numeric 1700)
 row: 1.5000000000000000
 tag: SELECT 1
 
-=== #23 (line 50)
+=== #23 (line 47)
 SELECT avg(f) FROM dev_t;
 --
 columns: avg (float8 701)
 row: 2
 tag: SELECT 1
 
-=== #24 (line 52)
+=== #24 (line 49)
 SELECT sum(i::int8) FROM dev_t;
 --
 columns: sum (numeric 1700)
 row: 3
 tag: SELECT 1
 
-=== #25 (line 57)
+=== #25 (line 54)
 -- expect: ERROR 54001
 SELECT ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
 --
 ERROR 54001 (M1 deviation: only the SQLSTATE is checked)
 
-=== #26 (line 59)
+=== #26 (line 56)
 -- expect: ERROR 54001
 SELECT 1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
 --
 ERROR 54001 (M1 deviation: only the SQLSTATE is checked)
 
-=== #27 (line 61)
+=== #27 (line 58)
 DROP TABLE dev_t;
 --
 tag: DROP TABLE
