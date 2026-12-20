@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "array",
+    large = True,
+    visibility = ["//visibility:public"],
+    deps = ["//crates/types", "@rattle//library/std"],
+)
+
+rattle_test(
+    name = "array_test",
+    size = "small",
+    large = True,
+    crate = ":array",
+)
