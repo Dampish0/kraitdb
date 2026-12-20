@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "btree",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/storage",
+        "//crates/types",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "btree_test",
+    size = "medium",
+    crate = ":btree",
+)
