@@ -223,6 +223,10 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
 }
 
 fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry) -> io::Result<()> {
+    // Send each protocol reply as soon as it is written. Without this,
+    // Nagle holds the tail of the login reply for the client's delayed
+    // ACK, adding about 40 ms to every connection.
+    stream.set_nodelay(true)?;
     let deadline = login::Deadline::new(policy.timeout)?;
     stream.set_write_timeout(Some(policy.timeout))?;
     let mut negotiated = 0u8;
