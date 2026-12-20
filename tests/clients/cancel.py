@@ -41,6 +41,10 @@ with pgclient.connect(*addr, timeout=30) as c:
         assert error and error['C'] == '57014' and error['M'] == 'canceling statement due to user request', error
         cancel(c, c.backend_key)
         assert c.query('select 42')[0].rows == [['42']]
-        print('cancel and reuse passed')
+        assert c.query("set statement_timeout='5ms'")[0].tag == 'SET'
+        error = c.query("select count(*) from generate_series(1,1000000) as g")[0].error
+        assert error and error['C'] == '57014' and error['M'] == 'canceling statement due to statement timeout', error
+        assert c.query('reset statement_timeout')[0].tag == 'RESET'
+        print('cancel, timeout and reuse passed')
     finally:
         c.query('drop table proto_cancel')

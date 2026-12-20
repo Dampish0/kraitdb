@@ -2,6 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 use crate::index::Index;
+use crate::Settings;
 use sql::Expr;
 use store::{Tid, Txn};
 use types::SqlError;
@@ -12,7 +13,7 @@ use types::{format_text, Type, Value};
 pub(crate) struct ColumnDef {
     pub name: String,
     pub ty: Type,
-    /// The `n` of `varchar(n)`.
+    /// Character count or packed numeric precision and scale, before VARHDRSZ.
     pub max_length: Option<usize>,
     pub not_null: bool,
     /// The `DEFAULT` expression, bound again each time it's used.
@@ -31,6 +32,10 @@ impl ColumnDef {
     /// The type as PostgreSQL's messages spell it: `character varying(3)`.
     pub fn type_display(&self) -> String {
         match self.max_length {
+            Some(n) if self.ty == Type::Numeric => {
+                let (p,s) = crate::bind::precision(n);
+                format!("numeric({},{})",p,s)
+            }
             Some(n) => format!("{}({})", self.ty.name(), n),
             None => String::from(self.ty.name()),
         }
@@ -56,29 +61,29 @@ impl Table {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
-    pub fn insert(&self, tx: &mut Txn, row: Row) -> Result<(), SqlError> {
+    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row) -> Result<(), SqlError> {
         let tid = tx.insert(self.oid, &row)?;
-        self.edit_indexes(tx, tid, &row, true)
+        self.edit_indexes(tx, tid, &row, true, settings)
     }
 
-    pub fn update(&self, tx: &mut Txn, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
-        self.edit_indexes(tx, tid, old, false)?;
+    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
+        self.edit_indexes(tx, tid, old, false, settings)?;
         let new_tid = tx.update(self.oid, tid, row)?;
-        self.edit_indexes(tx, new_tid, row, true)
+        self.edit_indexes(tx, new_tid, row, true, settings)
     }
 
     /// Adding or dropping a column preserves surviving keys but may move a tuple.
-    pub fn rewrite(&self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
+    pub fn rewrite(&self, tx: &mut Txn, settings: &Settings, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
         let new_tid = tx.update(self.oid, tid, row)?;
         if new_tid != tid {
-            self.edit_indexes(tx, tid, row, false)?;
-            self.edit_indexes(tx, new_tid, row, true)?;
+            self.edit_indexes(tx, tid, row, false, settings)?;
+            self.edit_indexes(tx, new_tid, row, true, settings)?;
         }
         Ok(())
     }
 
-    pub fn delete(&self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
-        self.edit_indexes(tx, tid, row, false)?;
+    pub fn delete(&self, tx: &mut Txn, settings: &Settings, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
+        self.edit_indexes(tx, tid, row, false, settings)?;
         tx.delete(self.oid, tid)
     }
 
@@ -132,16 +137,14 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
             out.extend_from_slice(&(s.len() as u64).to_be_bytes());
             out.extend_from_slice(s.as_bytes());
         }
-        Value::Numeric(d) => {
-            out.push(5);
-            let mut mantissa = d.mantissa;
-            let mut scale = d.scale;
-            while scale > 0 && mantissa % 10 == 0 {
-                mantissa /= 10;
-                scale -= 1;
-            }
-            out.extend_from_slice(&mantissa.to_be_bytes());
-            out.extend_from_slice(&scale.to_be_bytes());
+        Value::Number(d) => { out.push(5); out.extend_from_slice(&d.key()); }
+        Value::Temporal(t) => { out.push(7); out.extend_from_slice(&t.key()); }
+        Value::Jsonb(j) => { out.push(8); out.extend_from_slice(&j.key()); }
+        other => {
+            out.push(9);
+            let text = format_text(other).unwrap_or_default();
+            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
         }
     }
 }

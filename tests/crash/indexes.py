@@ -17,10 +17,27 @@ def fuzz(root, n):
     rng = random.Random(73129)
     with server(root), connect() as c:
         for i in range(n):
-            data = ",".join(f"({j},{rng.choice(['null', *range(-4, 5)])},{rng.randint(-10, 10)})"
-                            for j in range(rng.randint(10, 80)))
+            # Each typed leading key also exercises ties with different spellings.
+            ty = ("int", "numeric", "timestamptz", "interval")[i % 4]
+
+            def literal(v):
+                if ty == "numeric":
+                    if v in (-4, 3, 4):
+                        return {-4: "'-Infinity'", 3: "'Infinity'", 4: "'NaN'"}[v]
+                    return f"{v}.{'0' * rng.randint(1, 5)}"
+                if ty == "timestamptz":
+                    h = rng.choice([0, 3, 8])
+                    return f"'2024-01-{v+13:02} {h:02}:00+{h:02}'"
+                if ty == "interval":
+                    return rng.choice([f"'{v} days'", f"'{v*24} hours'"])
+                return str(v)
+
+            def value():
+                return "null" if rng.randrange(10) == 0 else literal(rng.randint(-4, 4))
+
+            data = ",".join(f"({j},{value()},{value()})" for j in range(rng.randint(10, 80)))
             for t in ("indexed", "plain"):
-                query(c, f"create table {t}(id int, a int, b int); insert into {t} values " + data)
+                query(c, f"create table {t}(id int, a {ty}, b {ty}); insert into {t} values " + data)
             col = rng.choice(["a", "b"])
             other = "a" if col == "b" else "b"
             desc, first = rng.randrange(2), rng.randrange(2)
@@ -32,7 +49,7 @@ def fuzz(root, n):
 
             query(c, "create index on indexed (" + ordering(False) + ")")
             for _ in range(12):
-                a, b = sorted(rng.sample(range(-12, 12), 2))
+                a, b = map(literal, sorted(rng.sample(range(-6, 7), 2)))
                 op = rng.choice(["=", "<", ">", "<=", ">="])
                 test = rng.choice([f"{col} {op} {a}", f"{a} {op} {col}",
                                    f"{col} between {a} and {b}", f"{col} in ({b},{a},{b})",

@@ -1,0 +1,295 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS ix_types;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE ix_types (n numeric PRIMARY KEY, z timestamptz UNIQUE, d interval UNIQUE, j jsonb UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO ix_types VALUES (1.0, '2000-01-01 01:00+01', '1 day', '{"x":1.0}');
+--
+tag: INSERT 0 1
+
+=== #4 (line 5)
+INSERT INTO ix_types (n) VALUES (1.00);
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_pkey" [DETAIL: Key (n)=(1.00) already exists.]
+
+=== #5 (line 6)
+INSERT INTO ix_types (n,z) VALUES (2,'1999-12-31 16:00-08');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_z_key" [DETAIL: Key (z)=(2000-01-01 00:00:00+00) already exists.]
+
+=== #6 (line 7)
+INSERT INTO ix_types (n,d) VALUES (2,'24 hours');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_d_key" [DETAIL: Key (d)=(24:00:00) already exists.]
+
+=== #7 (line 8)
+SET timezone='UTC+03';
+--
+tag: SET
+
+=== #8 (line 9)
+INSERT INTO ix_types (n,z) VALUES (2,'1999-12-31 21:00');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_z_key" [DETAIL: Key (z)=(1999-12-31 21:00:00-03) already exists.]
+
+=== #9 (line 10)
+RESET timezone;
+--
+tag: RESET
+
+=== #10 (line 11)
+SET intervalstyle='iso_8601';
+--
+tag: SET
+
+=== #11 (line 12)
+INSERT INTO ix_types (n,d) VALUES (2,'24 hours');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_d_key" [DETAIL: Key (d)=(PT24H) already exists.]
+
+=== #12 (line 13)
+RESET intervalstyle;
+--
+tag: RESET
+
+=== #13 (line 14)
+INSERT INTO ix_types (n,j) VALUES (2,'{"x":1.00}');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_j_key" [DETAIL: Key (j)=({"x": 1.00}) already exists.]
+
+=== #14 (line 15)
+INSERT INTO ix_types VALUES ('-Infinity','-infinity','-2 days','[]'), (-3.25,'1999-01-01','-1 hour','null'), (0,'1999-04-04','00:00','"a"'), ('Infinity','infinity','1 mon','true'), ('NaN','2025-01-01','2 days','[1]');
+--
+tag: INSERT 0 5
+
+=== #15 (line 16)
+INSERT INTO ix_types (n) VALUES ('NaN');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_pkey" [DETAIL: Key (n)=(NaN) already exists.]
+
+=== #16 (line 17)
+INSERT INTO ix_types (n,d) VALUES (4,'30 days');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_d_key" [DETAIL: Key (d)=(30 days) already exists.]
+
+=== #17 (line 18)
+SELECT n FROM ix_types WHERE n = 1.00;
+--
+columns: n (numeric 1700)
+row: 1.0
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT n FROM ix_types WHERE z = '2000-01-01 00:00+00';
+--
+columns: n (numeric 1700)
+row: 1.0
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT n FROM ix_types WHERE d = '24 hours';
+--
+columns: n (numeric 1700)
+row: 1.0
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT n FROM ix_types WHERE j = '{"x":1}';
+--
+columns: n (numeric 1700)
+row: 1.0
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT n FROM ix_types WHERE n >= '-Infinity' ORDER BY n LIMIT 6;
+--
+columns: n (numeric 1700)
+row: -Infinity
+row: -3.25
+row: 0
+row: 1.0
+row: Infinity
+row: NaN
+tag: SELECT 6
+
+=== #22 (line 23)
+SELECT z FROM ix_types WHERE z < 'infinity' ORDER BY z DESC LIMIT 4;
+--
+columns: z (timestamptz 1184)
+row: 2025-01-01 00:00:00+00
+row: 2000-01-01 00:00:00+00
+row: 1999-04-04 00:00:00+00
+row: 1999-01-01 00:00:00+00
+tag: SELECT 4
+
+=== #23 (line 24)
+SELECT d FROM ix_types WHERE d >= '0 days' ORDER BY d LIMIT 3;
+--
+columns: d (? 1186)
+row: 00:00:00
+row: 1 day
+row: 2 days
+tag: SELECT 3
+
+=== #24 (line 25)
+SELECT j FROM ix_types ORDER BY j LIMIT 6;
+--
+columns: j (? 3802)
+row: []
+row: null
+row: "\"a\""
+row: true
+row: [1]
+row: "{\"x\": 1.0}"
+tag: SELECT 6
+
+=== #25 (line 26)
+CREATE INDEX ix_json_desc ON ix_types (j DESC, n);
+--
+tag: CREATE INDEX
+
+=== #26 (line 27)
+SELECT n,j FROM ix_types WHERE j > 'null' ORDER BY j DESC,n LIMIT 3;
+--
+columns: n (numeric 1700) | j (? 3802)
+row: 1.0 | "{\"x\": 1.0}"
+row: NaN | [1]
+row: Infinity | true
+tag: SELECT 3
+
+=== #27 (line 28)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #28 (line 29)
+UPDATE ix_types SET d='3 days',z='2030-01-01',j='[1,2]' WHERE n=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #29 (line 30)
+DELETE FROM ix_types WHERE d='72 hours';
+--
+tag: DELETE 1
+transaction status: T
+
+=== #30 (line 31)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #31 (line 32)
+SELECT n,d FROM ix_types WHERE z='2000-01-01';
+--
+columns: n (numeric 1700) | d (? 1186)
+row: 1.0 | 1 day
+tag: SELECT 1
+
+=== #32 (line 33)
+DROP TABLE ix_types;
+--
+tag: DROP TABLE
+
+=== #33 (line 34)
+CREATE TABLE ix_types (n numeric(7,2) UNIQUE, a text[], t time, dt date, ts timestamp, tz timetz);
+--
+tag: CREATE TABLE
+
+=== #34 (line 35)
+INSERT INTO ix_types VALUES (1.235,'{a,NULL}','13:00','2020-01-01','2001-01-01','12:00+02'), (2,'{a,z}','12:00','2000-01-01','infinity','11:00+01'), (3,'{a}','11:00','infinity','-infinity','10:00+02');
+--
+tag: INSERT 0 3
+
+=== #35 (line 36)
+INSERT INTO ix_types (n) SELECT 1.244;
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_n_key" [DETAIL: Key (n)=(1.24) already exists.]
+
+=== #36 (line 37)
+UPDATE ix_types SET n=1.236 WHERE n=2;
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_types_n_key" [DETAIL: Key (n)=(1.24) already exists.]
+
+=== #37 (line 38)
+CREATE UNIQUE INDEX ix_a ON ix_types(a);
+--
+tag: CREATE INDEX
+
+=== #38 (line 39)
+CREATE INDEX ix_t ON ix_types(t);
+--
+tag: CREATE INDEX
+
+=== #39 (line 40)
+CREATE INDEX ix_dt ON ix_types(dt);
+--
+tag: CREATE INDEX
+
+=== #40 (line 41)
+CREATE INDEX ix_ts ON ix_types(ts);
+--
+tag: CREATE INDEX
+
+=== #41 (line 42)
+CREATE INDEX ix_tz ON ix_types(tz);
+--
+tag: CREATE INDEX
+
+=== #42 (line 43)
+SELECT n,a FROM ix_types ORDER BY a LIMIT 3;
+--
+columns: n (numeric 1700) | a (? 1009)
+row: 3.00 | {a}
+row: 2.00 | {a,z}
+row: 1.24 | {a,NULL}
+tag: SELECT 3
+
+=== #43 (line 44)
+SELECT n FROM ix_types WHERE t >= '12:00' ORDER BY t LIMIT 2;
+--
+columns: n (numeric 1700)
+row: 2.00
+row: 1.24
+tag: SELECT 2
+
+=== #44 (line 45)
+SELECT dt FROM ix_types ORDER BY dt DESC LIMIT 2;
+--
+columns: dt (date 1082)
+row: infinity
+row: 2020-01-01
+tag: SELECT 2
+
+=== #45 (line 46)
+SELECT ts FROM ix_types ORDER BY ts LIMIT 2;
+--
+columns: ts (timestamp 1114)
+row: -infinity
+row: 2001-01-01 00:00:00
+tag: SELECT 2
+
+=== #46 (line 47)
+SELECT tz FROM ix_types ORDER BY tz LIMIT 3;
+--
+columns: tz (? 1266)
+row: 10:00:00+02
+row: 12:00:00+02
+row: 11:00:00+01
+tag: SELECT 3
+
+=== #47 (line 48)
+DROP TABLE ix_types;
+--
+tag: DROP TABLE

@@ -73,6 +73,42 @@ def cases():
             pack('!d', -3.25), b'hi', b'yo', b'a ', b'id', pack('!I', 4000000000)]
     sql = 'select ' + ','.join('$%d' % i for i in range(1,12)) + ', -0.00001200'
     yield 'binary', parse(sql, types=types), describe, bind(vals, formats=[1], results=[1]), portal, execute(), sync
+    extended = (1700, 1082, 1083, 1114, 1184, 1186, 114, 3802, 4072, 1009)
+    text_values = [b'-123.4500', b'2000-01-02', b'00:00:01', b'2000-01-01 00:00:02',
+                   b'2000-01-01 00:00:03+00', b'1 mon 2 days 3 seconds', b'{"b":1}',
+                   b'{"b":1}', b'$.b', b'{a,NULL,"c d"}']
+    binary_values = [pack('!6H', 2, 0, 0x4000, 4, 123, 4500), pack('!i', 1),
+                     pack('!q', 1000000), pack('!q', 2000000), pack('!q', 3000000),
+                     pack('!qii', 3000000, 2, 1), b'{"b":1}', b'\1{"b":1}', b'\1$.b',
+                     pack('!6i', 1, 1, 25, 3, 1, 1) + b'a' + pack('!ii', -1, 3) + b'c d']
+    projection = 'select ' + ','.join('$%d' % i for i in range(1, len(extended)+1))
+    for fmt, values in enumerate((text_values, binary_values)):
+        yield 'new types %d' % fmt, parse(projection, types=extended), describe, \
+            bind(values, formats=[fmt], results=[1]), portal, execute(), sync
+    yield 'typmod', parse('select $1::numeric(8,3),$2::timestamp'), describe, \
+        bind([b'1.2345', b'2000-01-01'], results=[1]), portal, execute(), sync
+    yield 'types table', simple('create table proto_types(n numeric(6,2),z timestamptz,j jsonb)')
+    yield 'types text', simple('copy proto_types from stdin'), (b'd', b'1.235\t2000-01-01 01:00+01\t{"a":1}\n'), done
+    yield 'types csv', simple('copy proto_types from stdin csv'), (b'd', b'2.5,2001-01-01,"{""b"":2}"\n'), done
+    yield 'types csv out', simple('copy (select * from proto_types order by n) to stdout csv')
+    yield 'types text out', simple('copy (select * from proto_types order by n) to stdout')
+    yield 'status set', simple("set timezone='UTC+03'; set intervalstyle='iso_8601'")
+    yield 'styled binary', parse('select $1::timetz, $2::interval, $3::timestamptz'), describe, \
+        bind([pack('!qi', 12000000, -7200), binary_values[5], binary_values[4]], formats=[1], results=[1]), portal, execute(), sync
+    yield 'status reset', simple("reset timezone; reset intervalstyle")
+    yield 'types cleanup', simple('drop table proto_types')
+    yield 'typed index', simple('create table proto_ix(n numeric(8,2) primary key,d date,t time,'
+                                   'ts timestamp,z timestamptz,i interval,j json,b jsonb,p jsonpath,a text[],tz timetz)')
+    yield 'typed pipeline', parse('insert into proto_ix values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', 'alltypes'), \
+        bind(binary_values + [pack('!qi', 12000000, -7200)], stmt='alltypes', formats=[1]), execute(), \
+        parse('copy proto_ix from stdin'), bind(), execute(), \
+        (b'd', b'1.245\t2001-01-01\t12:00\t2002-01-01\t2003-01-01+00\t24 hours\t{}\t[1]\t$.a\t{x,NULL}\t12:00+02\n'), done, sync
+    yield 'typed portal', parse('select * from proto_ix where n >= $1 order by n limit 2'), describe, \
+        bind([b'-123.45'], portal='typed', results=[1]), execute('typed', 1), execute('typed'), sync
+    yield 'typed output', simple('copy (select * from proto_ix order by n) to stdout')
+    yield 'typed drop', simple('drop table proto_ix')
+    yield 'read only status', simple('set default_transaction_read_only=on')
+    yield 'read only reset', simple('reset default_transaction_read_only')
     yield 'mixed', parse('select $1::int, $2::text'), bind([pack('!i', 5), b'x'], formats=[1,0], results=[1,0]), portal, execute(), sync
     yield 'copy text', simple('copy proto_data from stdin'), (b'd', b'3\t\\1'), (b'd', b'01\\x42\\t\\\\\n4\t\\N\n'), done
     yield 'text out', simple('copy proto_data (b,a) to stdout')

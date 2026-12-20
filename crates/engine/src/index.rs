@@ -22,9 +22,9 @@ impl Index {
         self.keys.iter().map(|&i| row.get(i).cloned().ok_or_else(invalid)).collect()
     }
 
-    fn duplicate(&self, table: &Table, key: &[Value], building: bool) -> SqlError {
+    fn duplicate(&self, table: &Table, key: &[Value], settings: &Settings, building: bool) -> SqlError {
         let names: Vec<_> = self.keys.iter().filter_map(|&i| table.columns.get(i).map(|c| c.name.clone())).collect();
-        let values: Vec<_> = key.iter().map(display).collect();
+        let values: Vec<_> = key.iter().map(|v| settings.format(v).unwrap_or_default()).collect();
         let message = if building {
             format!("could not create unique index \"{}\"", self.spec.name)
         } else {
@@ -36,7 +36,7 @@ impl Index {
     }
 
     /// Keep only sort bytes, projected keys and row locators during construction.
-    fn entries(&self, table: &Table, tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
+    fn entries(&self, table: &Table, tx: &Txn, settings: &Settings, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
         let mut entries = Vec::new();
         tx.visit(table.oid, |tid, row| {
             params::check_cancel(cancel)?;
@@ -49,7 +49,7 @@ impl Index {
         if self.spec.unique {
             for (prev, next) in entries.iter().zip(entries.iter().skip(1)) {
                 if prev.0 == next.0 && !next.2.iter().any(Value::is_null) {
-                    return Err(self.duplicate(table, &next.2, true));
+                    return Err(self.duplicate(table, &prev.2, settings, true));
                 }
             }
         }
@@ -69,7 +69,7 @@ impl Index {
     /// Opt-in startup audit compares exact (encoded key,TID) pairs, including NULLs.
     pub fn check(&self, table: &Table, tx: &Txn) -> Result<(), SqlError> {
         tx.check_index(self.oid)?;
-        let mut entries = self.entries(table, tx, None)?.into_iter();
+        let mut entries = self.entries(table, tx, &Settings::new(""), None)?.into_iter();
         tx.range(self.oid, btree::Bound::Unbounded, btree::Bound::Unbounded, btree::Direction::Forward, |k, t| {
             let (key, tid, _) = entries.next().ok_or_else(invalid)?;
             if k != key || t != tid { return Err(invalid()); }
@@ -81,11 +81,11 @@ impl Index {
 }
 
 impl Table {
-    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool) -> Result<(), SqlError> {
+    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, settings: &Settings) -> Result<(), SqlError> {
         for index in &self.indexes {
             let key = index.key(row)?;
             if !tx.index_edit(index.oid, &key, tid, insert)? {
-                if insert { return Err(index.duplicate(self, &key, false)); }
+                if insert { return Err(index.duplicate(self, &key, settings, false)); }
                 return Err(invalid());
             }
         }
@@ -147,6 +147,10 @@ impl Engine {
         let mut labels = Vec::new();
         for (i, desc, nulls_first) in order {
             let c = table.columns.get(i).ok_or_else(invalid)?;
+            if matches!(c.ty, Type::Json | Type::JsonPath) {
+                return Err(SqlError::new("42704", format!(
+                    "data type {} has no default operator class for access method \"btree\"", c.ty.name())));
+            }
             keys.push(i);
             columns.push(btree::Column { ty: c.ty, desc, nulls_first });
             if owner != Owner::Primary { labels.push(c.name.clone()); }
@@ -170,7 +174,7 @@ impl Engine {
         if owner == Owner::Primary { table.key_name = Some(name.clone()); }
         let spec = btree::Spec { name, unique, columns };
         let mut index = Index { spec, oid: 0, owner, keys };
-        let entries = index.entries(table, self.tx()?, self.cancel.as_deref())?;
+        let entries = index.entries(table, self.tx()?, &self.settings, self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
         let cancel = self.cancel.clone();
         index.oid = self.batch.as_mut().ok_or_else(no_transaction)?.build_index_checked(

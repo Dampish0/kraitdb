@@ -17,10 +17,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::sync::{Mutex, MutexGuard};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use store::Store;
-use types::{SqlError, Value};
+use sqlbase::SqlError;
+use types::Value;
 
 /// kraitd holds its normal reservation only for these operations, never
 /// across a network read or write.
@@ -133,14 +133,15 @@ impl Node {
     }
 
     /// Only actual flush reports count. Polling also bounds the time to
-    /// notice a CancelRequest when no sender is connected.
-    pub fn wait(&self, end: u64, cancel: &AtomicBool) -> Result<bool, SqlError> {
+    /// notice a CancelRequest or timeout with no sender connected.
+    pub fn wait<F>(&self, end: u64, canceled: F) -> Result<bool, SqlError>
+    where F: Fn() -> Result<bool, SqlError> {
         if self.required == 0 { return Ok(true); }
         loop {
             if self.lock()?.peers.values().filter(|p| p.flush >= end).count() >= self.required {
                 return Ok(true);
             }
-            if cancel.load(Ordering::Relaxed) { return Ok(false); }
+            if canceled()? { return Ok(false); }
             std::thread::sleep(Duration::from_micros(250));
         }
     }

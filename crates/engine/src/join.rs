@@ -144,6 +144,7 @@ impl Scope {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
+    Function(srf::Function),
     Cte(usize),
     Table(QualifiedName),
     Derived(Box<query::Plan>),
@@ -151,6 +152,13 @@ enum Source {
 
 impl Source {
     fn bind(engine: &Engine, r: &TableRef, hidden: &Scope) -> Result<(Scope, Source), SqlError> {
+        if let Some((expr,ord)) = &r.function {
+            let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+            let (f,columns) = srf::bind(engine,hidden,expr,*ord,&name)?;
+            let mut scope = Scope::default();
+            scope.add(name,r,columns)?;
+            return Ok((scope,Source::Function(f)));
+        }
         if let Some(s) = &r.derived {
             let plan = engine.plan(s, None, Some(hidden))?;
             let name = r.alias.clone().unwrap_or_default();
@@ -176,6 +184,7 @@ impl Source {
 
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
         match self {
+            Source::Function(f) => f.rows(engine,&[]),
             Source::Cte(id) => engine.cte(*id),
             Source::Table(name) => {
                 let mut rows = Vec::new();
@@ -294,6 +303,15 @@ impl Step {
     }
 
     fn join(&self, engine: &Execution, outer: &[Value], left: &[Row]) -> Result<Vec<Row>, SqlError> {
+        // A lateral function sees each left row before the join filter runs.
+        if let Source::Function(f) = &self.right {
+            let mut joined = Vec::new();
+            for row in left {
+                let right = f.rows(engine, row)?;
+                joined.extend(self.execute(engine, outer, &[row.clone()], &right)?);
+            }
+            return Ok(joined);
+        }
         let (table, index, slot) = match self.probe(engine.engine)? {
             Some(p) => p,
             None => return self.execute(engine, outer, left, &self.right.rows(engine)?),
@@ -396,6 +414,7 @@ impl Input {
         let label = |source: &Source| match source {
             Source::Table(t) => format!("Seq Scan on {}", t.name),
             Source::Cte(_) => "CTE Scan".to_string(),
+            Source::Function(_) => "Function Scan".to_string(),
             Source::Derived(_) => "Subquery Scan".to_string(),
         };
         for step in self.steps.iter().rev() {
@@ -457,6 +476,23 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
 pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Result<Vec<Row>, SqlError> {
     let mut rows = vec![Vec::new()];
     for (i, input) in inputs.iter().enumerate() {
+        // Functions on the right of a comma can reference earlier inputs.
+        if let Source::Function(f) = &input.first {
+            let mut product = Vec::new();
+            for a in &rows {
+                let mut part = f.rows(engine,a)?;
+                for step in &input.steps {
+                    part = step.join(engine, outer, &part)?;
+                }
+                for b in part {
+                    let mut row = a.clone();
+                    row.extend(b);
+                    product.push(row);
+                }
+            }
+            rows = product;
+            continue;
+        }
         let mut part = input.first.rows(engine)?;
         for step in &input.steps {
             part = step.join(engine, outer, &part)?;

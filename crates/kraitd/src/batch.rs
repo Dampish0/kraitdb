@@ -75,23 +75,31 @@ impl repl::Host for Shared {
 /// I includes an implicit transaction until Query completion or Sync.
 /// E is local to the session. A failed block releases the writer immediately.
 pub struct Batch<'a> {
+    pub settings: engine::Settings,
+    saved: Option<engine::Settings>,
     shared: &'a Shared,
     pub status: u8,
     admin: bool,
     pub canceled_wait: bool,
     active: bool,
+    refresh: bool,
     ddl: bool,
     pub cancel: Arc<AtomicBool>,
 }
 
 impl<'a> Batch<'a> {
     pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>, admin: bool) -> Batch<'a> {
-        Batch { shared, admin, canceled_wait: false, status: b'I', active: false, ddl: false, cancel }
+        Batch { settings: engine::Settings::new(""), saved: None, refresh: true,
+            shared, admin, canceled_wait: false, status: b'I', active: false, ddl: false, cancel }
     }
 
     pub fn standby(&self) -> bool { self.shared.node.standby() }
 
     pub fn check_cancel(&self) -> Result<(), SqlError> {
+        if self.settings.expired()? {
+            self.cancel.store(true, Ordering::Relaxed);
+            return Err(SqlError::new("57014", "canceling statement due to statement timeout".to_string()));
+        }
         if self.cancel.load(Ordering::Relaxed) {
             return Err(SqlError::new("57014", String::from("canceling statement due to user request")));
         }
@@ -104,7 +112,7 @@ impl<'a> Batch<'a> {
         if self.active {
             self.shared.lock().engine.describe(stmt, types)
         } else {
-            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe(stmt, types)
+            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe_in(stmt, types, &self.settings)
         }
     }
 
@@ -114,6 +122,8 @@ impl<'a> Batch<'a> {
             while writer.reserved {
                 writer = self.shared.available.wait(writer).unwrap_or_else(|e| e.into_inner());
             }
+            self.settings.begin(self.standby());
+            self.saved = Some(self.settings.clone());
             writer.reserved = true;
             self.active = true;
             writer.engine.set_admin(self.admin);
@@ -121,6 +131,7 @@ impl<'a> Batch<'a> {
             writer.engine.begin_batch()?;
         }
         self.check_cancel()?;
+        if std::mem::take(&mut self.refresh) { writer.engine.settings = self.settings.clone(); }
         Ok(writer)
     }
 
@@ -130,6 +141,7 @@ impl<'a> Batch<'a> {
     }
 
     pub fn note_statement(&mut self, stmt: &Statement) {
+        self.refresh = true;
         self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_));
     }
@@ -142,6 +154,9 @@ impl<'a> Batch<'a> {
         let mut writer = self.shared.lock();
         let before = writer.engine.store().and_then(|store| store.position());
         let result = writer.engine.end_batch(commit);
+        if let Some(saved) = self.saved.take() {
+            if !commit || result.is_err() { self.settings = saved; }
+        }
         writer.engine.set_cancel(None);
         if commit && ddl && result.is_ok() {
             *self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
@@ -153,7 +168,9 @@ impl<'a> Batch<'a> {
         // Keep the sender, backups and other transactions moving while we
         // wait. Read-only transactions append no decision and never wait.
         let end = published?;
-        if commit && end > before? && !self.shared.node.wait(end, &self.cancel)? {
+        if commit && end > before? && !self.shared.node.wait(end, || {
+            Ok(self.cancel.load(Ordering::Relaxed) || self.settings.expired()?)
+        })? {
             self.cancel.store(false, Ordering::Relaxed);
             self.canceled_wait = true;
         }

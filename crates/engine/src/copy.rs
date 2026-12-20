@@ -50,8 +50,8 @@ impl Engine {
         for (&i, value) in target.slots.iter().zip(values) {
             if let Some(slot) = row.get_mut(i) { *slot = value; }
         }
-        let (table, tx) = self.writer(&target.table)?;
-        table.insert(tx, check_row(table, row)?)
+        let (table, tx, settings) = self.writer(&target.table)?;
+        table.insert(tx, settings, check_row(table, row)?)
     }
 
     /// Convert table COPY TO to a projection, preserving order and column names.
@@ -60,7 +60,7 @@ impl Engine {
             sql::CopySource::Query(q) => self.select(q),
             sql::CopySource::Table(name, list) => {
                 let mut query = Select::default();
-                let first = sql::TableRef { name: name.clone(), alias: None, columns: Vec::new(), derived: None };
+                let first = sql::TableRef { function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None };
                 query.from.push(sql::FromItem { first, joins: Vec::new() });
                 if let Some(list) = list {
                     let mut seen = BTreeSet::new();

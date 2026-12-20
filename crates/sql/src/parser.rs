@@ -332,6 +332,10 @@ impl<'a> Parser<'a> {
                 _ => (text, self.type_modifiers()?),
             }
         };
+        if name == "text" && self.eat(&TokenKind::LBracket) {
+            self.expect(&TokenKind::RBracket)?;
+            return Ok(TypeName { name: "text[]".to_string(), modifiers, position });
+        }
         if self.is(&TokenKind::LBracket) || self.is_kw("array") {
             return Err(unsupported("arrays", self.start()));
         }
@@ -498,7 +502,14 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::RParen)?;
                 ExprKind::InList { operand, list, negated }
             }
-            Some("similar") => return Err(unsupported("SIMILAR TO", position)),
+            Some("similar") => {
+                self.bump();
+                self.expect_kw("to")?;
+                let mut args = vec![*operand, self.other_expr()?];
+                if self.eat_kw("escape") { args.push(self.other_expr()?); }
+                let name = String::from(if negated { "!similar" } else { "similar" });
+                ExprKind::Function { name, args, star: false, distinct: false }
+            }
             _ => return Ok(*operand),
         };
         self.node(kind, position)
@@ -598,7 +609,12 @@ impl<'a> Parser<'a> {
             } else if self.is_kw("collate") {
                 return Err(unsupported("COLLATE", self.start()));
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
-                return Err(unsupported("AT TIME ZONE", self.start()));
+                let position = self.bump().start;
+                self.bump();
+                self.expect_kw("zone")?;
+                let zone = self.primary()?;
+                expr = self.node(ExprKind::Function { name: "timezone".to_string(),
+                    args: vec![zone, expr], star: false, distinct: false }, position)?;
             } else {
                 return Ok(expr);
             }
@@ -610,7 +626,13 @@ impl<'a> Parser<'a> {
     fn special_call(&mut self, name: &str, position: usize) -> Result<Expr, SqlError> {
         let mut args = Vec::new();
         let mut function = name;
-        if name == "position" {
+        if name == "extract" {
+            let at = self.start();
+            let field = self.copy_value()?;
+            args.push(self.node(ExprKind::String(field), at)?);
+            self.expect_kw("from")?;
+            args.push(self.expr()?);
+        } else if name == "position" {
             let needle = self.other_expr()?;
             self.expect_kw("in")?;
             args.push(self.expr()?);
@@ -628,8 +650,12 @@ impl<'a> Parser<'a> {
             }
             while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
         } else {
-            args.push(self.expr()?);
-            if self.eat_kw("from") {
+            args.push(if name == "substring" { self.other_expr()? } else { self.expr()? });
+            if self.eat_kw("similar") {
+                args.push(self.expr()?);
+                self.expect_kw("escape")?;
+                args.push(self.expr()?);
+            } else if self.eat_kw("from") {
                 args.push(self.expr()?);
                 if self.eat_kw("for") { args.push(self.expr()?); }
             } else if self.eat_kw("for") {
@@ -648,7 +674,24 @@ impl<'a> Parser<'a> {
 
     fn function_call(&mut self, name: String, position: usize) -> Result<Expr, SqlError> {
         self.expect(&TokenKind::LParen)?;
-        if matches!(name.as_str(), "substring" | "trim" | "position") {
+        if name == "make_interval" && matches!(self.peek_n(1).kind,TokenKind::Op(ref s) if s == "=>") {
+            let mut args = vec![self.node(ExprKind::Number("0".to_string()), position)?; 7];
+            let mut seen = Vec::new();
+            loop {
+                let key = self.label()?;
+                let fields = ["years","months","weeks","days","hours","mins","secs"];
+                let i = fields.iter().position(|v| *v == key).ok_or_else(|| self.unexpected())?;
+                if seen.contains(&i) || !self.is_op("=>") { return Err(self.unexpected()); }
+                seen.push(i);
+                self.bump();
+                let arg = self.expr()?;
+                *args.get_mut(i).ok_or_else(|| self.unexpected())? = arg;
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+            return self.node(ExprKind::Function { name, args, star: false, distinct: false },position);
+        }
+        if matches!(name.as_str(), "extract" | "substring" | "trim" | "position") {
             return self.special_call(&name, position);
         }
         let mut args = Vec::new();
@@ -782,10 +825,24 @@ impl<'a> Parser<'a> {
                     let q = self.subquery()?;
                     return self.node(ExprKind::Exists(q), position);
                 }
-                "array" => return Err(unsupported("arrays", position)),
+                "array" => {
+                    self.bump();
+                    self.expect(&TokenKind::LBracket)?;
+                    let mut args = Vec::new();
+                    if !self.eat(&TokenKind::RBracket) {
+                        args.push(self.expr()?);
+                        while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
+                        self.expect(&TokenKind::RBracket)?;
+                    }
+                    return self.node(ExprKind::Function { name: "array".to_string(), args,
+                        star: false, distinct: false }, position);
+                }
                 "row" if self.peek_n(1).kind == TokenKind::LParen => return Err(unsupported("row constructors", position)),
                 "current_date" | "current_time" | "current_timestamp" | "localtime" | "localtimestamp" => {
-                    return Err(unsupported("date and time functions", position))
+                    self.bump();
+                    self.type_modifiers()?;
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(),
+                        star: false, distinct: false }, position);
                 }
                 "current_user" | "session_user" | "user" | "current_role" | "current_catalog" | "system_user" => {
                     return Err(unsupported(&text.to_ascii_uppercase(), position))
@@ -859,6 +916,28 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
+            "set" | "show" | "reset" => {
+                self.bump();
+                if word == "set" { self.eat_kw("session"); }
+                let zone = self.is_kw("time") && self.is_kw_n(1, "zone");
+                let name = if zone { self.bump(); self.bump(); String::from("timezone") }
+                    else { self.label()?.to_ascii_lowercase() };
+                let value = if word != "set" { None } else {
+                    if self.is_op("=") { self.bump(); }
+                    else if !zone { self.expect_kw("to")?; }
+                    if self.eat_kw("default") { None } else {
+                        let sign = if self.is_op("-") { self.bump(); "-" }
+                            else if self.is_op("+") { self.bump(); "+" } else { "" };
+                        let mut v = format!("{}{}", sign, self.copy_value()?);
+                        while self.eat(&TokenKind::Comma) {
+                            v.push_str(", ");
+                            v.push_str(&self.copy_value()?);
+                        }
+                        Some(v)
+                    }
+                };
+                Ok(Statement::Setting { command: word, name, value })
+            }
             "copy" => self.copy_statement(),
             "prepare" => {
                 self.bump();
@@ -901,7 +980,7 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { name, derived: None, alias: None, columns: Vec::new() },
+                        first: TableRef { function: None, name, derived: None, alias: None, columns: Vec::new() },
                         joins: Vec::new(),
                     }],
                     filter: None,
@@ -958,12 +1037,18 @@ impl<'a> Parser<'a> {
                 } else if !self.eat_kw("work") {
                     self.eat_kw("transaction");
                 }
-                let mut write = false;
+                let mut begin = Statement::Begin;
                 while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
-                    write |= self.is_kw("read") && self.keyword_n(1) == Some("write");
+                    if self.is_kw("read") {
+                        match self.keyword_n(1) {
+                            Some("write") => begin = Statement::BeginReadWrite,
+                            Some("only") => begin = Statement::BeginReadOnly,
+                            _ => {}
+                        }
+                    }
                     self.bump();
                 }
-                Ok(if write { Statement::BeginReadWrite } else { Statement::Begin })
+                Ok(begin)
             }
             "commit" | "end" => {
                 self.bump();
@@ -1042,7 +1127,8 @@ impl<'a> Parser<'a> {
     /// `DELETE` a bare alias can't be `set`, which would start the next clause.
     fn table_ref(&mut self, dml: bool) -> Result<TableRef, SqlError> {
         if self.is_kw("lateral") {
-            return Err(unsupported("LATERAL", self.start()));
+            if dml || self.peek_n(2).kind != TokenKind::LParen { return Err(unsupported("LATERAL", self.start())); }
+            self.bump();
         }
         let position = self.start();
         let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
@@ -1054,9 +1140,12 @@ impl<'a> Parser<'a> {
         } else {
             self.qualified_name()?
         };
-        if self.is(&TokenKind::LParen) {
-            return Err(unsupported("functions in FROM", self.start()));
-        }
+        let function = if !dml && self.is(&TokenKind::LParen) {
+            let call = self.function_call(name.name.clone(), position)?;
+            let ord = self.eat_kw("with");
+            if ord { self.expect_kw("ordinality")?; }
+            Some((call, ord))
+        } else { None };
         let alias = if self.eat_kw("as") {
             Some(self.col_id()?.name)
         } else {
@@ -1075,7 +1164,7 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
-        Ok(TableRef { name, alias, columns, derived })
+        Ok(TableRef { name, alias, columns, derived, function })
     }
 
     fn copy_value(&mut self) -> Result<String, SqlError> {
@@ -1304,6 +1393,30 @@ impl<'a> Parser<'a> {
         }
         let having = if self.eat_kw("having") { Some(self.expr()?) } else { None };
         if self.is_kw("window") { return Err(unsupported("WINDOW", self.start())); }
+        // A single set-returning target can use the same correlated source
+        // as FROM. Multiple SRFs require lockstep expansion and NULL padding.
+        if group_by.is_empty() && having.is_none() {
+            if let [SelectItem::Expr { expr, alias }] = items.as_mut_slice() {
+                if let ExprKind::Function { name, .. } = &expr.kind {
+                    if matches!(name.as_str(), "regexp_matches" | "regexp_split_to_table" |
+                        "jsonb_path_query" | "generate_series" | "unnest" | "json_object_keys" |
+                        "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
+                        "jsonb_array_elements" | "jsonb_array_elements_text") {
+                        let position = expr.position;
+                        let label = name.clone();
+                        let source = QualifiedName { schema: None, name: label.clone(), position };
+                        let table = String::from("*FUNCTION*");
+                        let col = Ident { name: label.clone(), position };
+                        let kind = ExprKind::Column { table: Some(table.clone()), name: label.clone() };
+                        let call = std::mem::replace(expr,self.node(kind,position)?);
+                        let first = TableRef { name: source, alias: Some(table), columns: vec![col],
+                            derived: None, function: Some((call,false)) };
+                        from.push(FromItem { first, joins: Vec::new() });
+                        if alias.is_none() { *alias = Some(label); }
+                    }
+                }
+            }
+        }
         Ok(Select { distinct, items, from, filter, group_by, having, ..Select::default() })
     }
 
@@ -2096,7 +2209,8 @@ mod tests {
         assert!(err("SELECT * FROM a, LATERAL b").code == "0A000");
         assert!(err("SELECT DISTINCT ON () a FROM t").code == "42601");
         assert!(err("SELECT a FROM t GROUP BY GROUPING SETS ((a))").code == "0A000");
-        assert!(err("SET x = 1").message == "SET is not supported yet");
+        assert!(parse("SET x = 1").is_ok());
+        assert!(err("SET x =").code == "42601");
         assert!(matches!(one("CREATE INDEX i ON t (a)"), Statement::CreateIndex(_)));
         assert!(err("CREATE INDEX i ON t (a NULLS)").code == "42601");
         assert!(err("SELECT * FROM t LIMIT 1, 2").message == "LIMIT #,# syntax is not supported");

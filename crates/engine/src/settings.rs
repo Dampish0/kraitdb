@@ -1,0 +1,155 @@
+//! Session settings travel with the connection across writer reservations.
+use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn micros() -> Result<i64,SqlError> {
+    let bad = || SqlError::new("58030", "could not read system clock".to_string());
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| bad())?;
+    i64::try_from(d.as_micros()).ok().and_then(|n| n.checked_sub(946684800000000)).ok_or_else(bad)
+}
+
+impl Engine {
+    pub fn clock(&self) -> Result<types::Clock,SqlError> {
+        types::Clock::new(self.settings.zone, if self.tx_start == 0 { micros()? } else { self.tx_start })
+    }
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    values: BTreeMap<String,String>,
+    application: String,
+    pub zone: types::Zone,
+    timeout: i64,
+    deadline: Option<i64>,
+    standby: bool,
+    queried: bool,
+}
+
+const DEFAULTS: [(&str,&str);12] = [
+    ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
+    ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
+    ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
+    ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
+];
+
+impl Settings {
+    pub fn new(application: &str) -> Self {
+        let mut values = BTreeMap::new();
+        for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
+        values.insert("application_name".to_string(),application.to_string());
+        Self { values, application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+    }
+
+    /// Recovery forces the current transaction read-only, even if a
+    /// session overrides its default. Recheck the role after promotion.
+    pub fn begin(&mut self, standby: bool) {
+        self.standby = standby;
+        self.queried = false;
+        self.values.insert("in_hot_standby".to_string(), if standby { "on" } else { "off" }.to_string());
+        let read_only = standby || self.values.get("default_transaction_read_only").map_or(false, |v| v == "on");
+        self.values.insert("transaction_read_only".to_string(), if read_only { "on" } else { "off" }.to_string());
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.standby || self.values.get("transaction_read_only").map_or(false, |v| v == "on")
+    }
+
+    pub fn note_query(&mut self) { self.queried = true; }
+
+    pub fn start(&mut self) -> Result<(),SqlError> {
+        self.deadline = if self.timeout > 0 { micros()?.checked_add(self.timeout) } else { None };
+        Ok(())
+    }
+
+    pub fn expired(&self) -> Result<bool,SqlError> {
+        match self.deadline { Some(end) => Ok(micros()? >= end), None => Ok(false) }
+    }
+
+    pub fn clock(&self) -> Result<types::Clock,SqlError> { types::Clock::new(self.zone, micros()?) }
+
+    pub fn format(&self, v: &Value) -> Option<String> {
+        if let Value::Temporal(t) = v {
+            let style = self.values.get("IntervalStyle").map_or("postgres",|s| s.as_str());
+            return Some(t.format_style(self.zone,style));
+        }
+        types::format_text(v)
+    }
+
+    pub fn changes(&self, old: &Self) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        for (name,_) in DEFAULTS.iter().take(8) {
+            if self.values.get(*name) != old.values.get(*name) {
+                if let Some(v) = self.values.get(*name) { out.push((*name,v.clone())); }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn run(&mut self, command: &str, name: &str, input: Option<&str>) -> Result<QueryResult,SqlError> {
+        if command == "reset" && name == "all" {
+            let mut reset = Self::new(&self.application);
+            reset.begin(self.standby);
+            reset.queried = self.queried;
+            if self.read_only() { reset.values.insert("transaction_read_only".to_string(), "on".to_string()); }
+            *self = reset;
+            return Ok(QueryResult::command("RESET".to_string()));
+        }
+        let (key,default) = DEFAULTS.iter().copied().find(|(k,_)| k.eq_ignore_ascii_case(name))
+            .ok_or_else(|| SqlError::new("42704", format!("unrecognized configuration parameter \"{}\"", name)))?;
+        if command == "show" {
+            let mut r = QueryResult::command("SHOW".to_string());
+            r.columns = Some(vec![Column { name: key.to_string(), type_oid: 25, type_size: -1,
+                type_modifier: -1, table_oid: 0, column_number: 0 }]);
+            r.rows.push(vec![self.values.get(key).cloned()]);
+            return Ok(r);
+        }
+        let raw = input.unwrap_or(if key == "application_name" { &self.application } else { default });
+        let bad = || SqlError::new("22023", format!("invalid value for parameter \"{}\": \"{}\"", key,raw));
+        let lower = raw.to_ascii_lowercase();
+        let value = match key {
+            "TimeZone" => {
+                self.zone = types::Zone::parse(raw).map_err(|_| bad())?;
+                raw.to_string()
+            }
+            "DateStyle" => {
+                for part in lower.split(',') {
+                    if !matches!(part.trim(),"iso"|"sql"|"postgres"|"german"|"mdy"|"dmy"|"ymd") { return Err(bad()); }
+                }
+                default.to_string()
+            }
+            "IntervalStyle" if matches!(lower.as_str(),"postgres"|"iso_8601"|"sql_standard"|"postgres_verbose") => lower,
+            "client_encoding" if matches!(lower.as_str(),"utf8"|"utf-8"|"unicode") => "UTF8".to_string(),
+            "in_hot_standby" => return Err(SqlError::new("55P02",
+                "parameter \"in_hot_standby\" cannot be changed".to_string())),
+            "transaction_read_only" | "default_transaction_read_only" | "standard_conforming_strings" => match lower.as_str() {
+                "on"|"true"|"1"|"yes" => "on".to_string(),
+                "off"|"false"|"0"|"no" => "off".to_string(),
+                _ => return Err(bad()),
+            },
+            "statement_timeout" => {
+                let n = lower.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let unit = lower.get(n.len()..).ok_or_else(bad)?;
+                let factor = match unit { ""|"ms" => 1, "s" => 1000, "min" => 60000, "h" => 3600000, _ => return Err(bad()) };
+                let ms = n.trim().parse::<i32>().ok().and_then(|x| x.checked_mul(factor)).filter(|x| *x >= 0).ok_or_else(bad)?;
+                self.timeout = ms as i64 * 1000;
+                if ms == 0 { "0".to_string() }
+                else if ms % 60000 == 0 { format!("{}min",ms/60000) }
+                else if ms % 1000 == 0 { format!("{}s",ms/1000) }
+                else { format!("{}ms",ms) }
+            }
+            "extra_float_digits" if matches!(raw.parse::<i32>(),Ok(-15..=3)) => raw.to_string(),
+            "application_name" | "search_path" => raw.to_string(),
+            _ => return Err(bad()),
+        };
+        if key == "transaction_read_only" && value == "off" && self.read_only() {
+            if self.standby {
+                return Err(SqlError::new("0A000", "cannot set transaction read-write mode during recovery".to_string()));
+            }
+            if self.queried {
+                return Err(SqlError::new("25001", "transaction read-write mode must be set before any query".to_string()));
+            }
+        }
+        self.values.insert(key.to_string(),value);
+        Ok(QueryResult::command(command.to_ascii_uppercase()))
+    }
+}

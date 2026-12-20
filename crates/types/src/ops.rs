@@ -2,8 +2,8 @@
 
 use std::cmp::Ordering;
 
-use crate::text::{format_text, parse_text};
-use crate::{codes, Decimal, SqlError, Type, Value};
+use crate::text::parse_text;
+use crate::{codes, Numeric, SqlError, Type, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArithmeticOp {
@@ -46,7 +46,7 @@ fn mismatch(op: &str, a: &Value, b: &Value) -> SqlError {
 }
 
 /// The type of a non-null value, as seen by error messages.
-fn type_of(value: &Value) -> Type {
+pub fn type_of(value: &Value) -> Type {
     match value {
         Value::Bpchar(_) => Type::Bpchar,
         Value::Null | Value::Text(_) => Type::Text,
@@ -54,7 +54,19 @@ fn type_of(value: &Value) -> Type {
         Value::Int4(_) => Type::Int4,
         Value::Int8(_) => Type::Int8,
         Value::Float8(_) => Type::Float8,
-        Value::Numeric(_) => Type::Numeric,
+        Value::Number(_) => Type::Numeric,
+        Value::Json(_) => Type::Json,
+        Value::Jsonb(_) => Type::Jsonb,
+        Value::JsonPath(_) => Type::JsonPath,
+        Value::TextArray(_) => Type::TextArray,
+        Value::Timetz(..) => Type::Timetz,
+        Value::Temporal(t) => match t.kind() {
+            crate::TimeKind::Date => Type::Date,
+            crate::TimeKind::Time => Type::Time,
+            crate::TimeKind::Timestamp => Type::Timestamp,
+            crate::TimeKind::Timestamptz => Type::Timestamptz,
+            crate::TimeKind::Interval => Type::Interval,
+        },
     }
 }
 
@@ -128,12 +140,12 @@ pub fn arithmetic(op: ArithmeticOp, a: &Value, b: &Value) -> Result<Value, SqlEr
             Some(n) => Ok(Value::Int8(n)),
             None => Err(int8_out_of_range()),
         },
-        (Value::Numeric(x), Value::Numeric(y)) => match op {
-            ArithmeticOp::Add => x.add(y).map(Value::Numeric),
-            ArithmeticOp::Sub => x.sub(y).map(Value::Numeric),
-            ArithmeticOp::Mul => x.mul(y).map(Value::Numeric),
-            ArithmeticOp::Div => x.div(y).map(Value::Numeric),
-            ArithmeticOp::Mod => x.modulo(y).map(Value::Numeric),
+        (Value::Number(x), Value::Number(y)) => match op {
+            ArithmeticOp::Add => x.add(y).map(Value::Number),
+            ArithmeticOp::Sub => x.sub(y).map(Value::Number),
+            ArithmeticOp::Mul => x.mul(y).map(Value::Number),
+            ArithmeticOp::Div => x.div(y).map(Value::Number),
+            ArithmeticOp::Mod => x.modulo(y).map(Value::Number),
         },
         (Value::Float8(x), Value::Float8(y)) => float_op(op, *x, *y).map(Value::Float8),
         _ => Err(mismatch(op.symbol(), a, b)),
@@ -146,7 +158,8 @@ pub fn negate(value: &Value) -> Result<Value, SqlError> {
         Value::Null => Ok(Value::Null),
         Value::Int4(n) => n.checked_neg().map(Value::Int4).ok_or_else(int4_out_of_range),
         Value::Int8(n) => n.checked_neg().map(Value::Int8).ok_or_else(int8_out_of_range),
-        Value::Numeric(d) => d.neg().map(Value::Numeric),
+        Value::Number(d) => Ok(Value::Number(d.neg())),
+        Value::Temporal(t) => t.negate().map(Value::Temporal),
         Value::Float8(f) => Ok(Value::Float8(-*f)),
         _ => Err(SqlError::new(
             codes::UNDEFINED_FUNCTION,
@@ -169,17 +182,17 @@ fn as_f64(value: &Value) -> Option<f64> {
     match value {
         Value::Int4(n) => Some(*n as f64),
         Value::Int8(n) => Some(*n as f64),
-        Value::Numeric(d) => Some(d.to_f64()),
+        Value::Number(d) => d.to_f64().ok(),
         Value::Float8(f) => Some(*f),
         _ => None,
     }
 }
 
-fn as_decimal(value: &Value) -> Option<Decimal> {
+fn as_decimal(value: &Value) -> Option<Numeric> {
     match value {
-        Value::Int4(n) => Some(Decimal::from_i64(*n as i64)),
-        Value::Int8(n) => Some(Decimal::from_i64(*n)),
-        Value::Numeric(d) => Some(*d),
+        Value::Int4(n) => Some(Numeric::from_i64(*n as i64)),
+        Value::Int8(n) => Some(Numeric::from_i64(*n)),
+        Value::Number(d) => Some(d.clone()),
         _ => None,
     }
 }
@@ -192,12 +205,29 @@ fn as_i64(value: &Value) -> Option<i64> {
     }
 }
 
+/// PostgreSQL breaks ties in UTC time by seconds west of Greenwich.
+pub fn timetz_key(t: &crate::Temporal, zone: &crate::Zone) -> (i128, i32) {
+    let us = i64::from_be_bytes(t.send().try_into().unwrap_or([0;8]));
+    (us as i128 - zone.seconds() as i128 * 1000000, -zone.seconds())
+}
+
 /// Compares two values. `Ok(None)` if either is `NULL`.
 ///
 /// Text compares by bytes, which is PostgreSQL's order under the "C" collation.
 pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
     let ordering = match (a, b) {
         (Value::Null, _) | (_, Value::Null) => return Ok(None),
+        (Value::Timetz(x,z),Value::Timetz(y,w)) => timetz_key(x,z).cmp(&timetz_key(y,w)),
+        (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
+        (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
+        (Value::TextArray(x), Value::TextArray(y)) => {
+            // PostgreSQL sorts NULL elements after non-NULLs.
+            let elements = x.iter().zip(y).map(|(a,b)| match (a,b) {
+                (Some(l),Some(r)) => l.cmp(r),
+                _ => a.is_none().cmp(&b.is_none()),
+            });
+            elements.into_iter().find(|c| *c != Ordering::Equal).unwrap_or_else(|| x.len().cmp(&y.len()))
+        }
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bpchar(x), Value::Bpchar(y)) => x.trim_end_matches(' ').cmp(y.trim_end_matches(' ')),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
@@ -205,8 +235,8 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
             (Some(x), Some(y)) => compare_floats(x, y),
             _ => return Err(mismatch("=", a, b)),
         },
-        (Value::Numeric(_), _) | (_, Value::Numeric(_)) => match (as_decimal(a), as_decimal(b)) {
-            (Some(x), Some(y)) => x.compare(&y),
+        (Value::Number(_), _) | (_, Value::Number(_)) => match (as_decimal(a), as_decimal(b)) {
+            (Some(x), Some(y)) => x.cmp(&y),
             _ => return Err(mismatch("=", a, b)),
         },
         _ => match (as_i64(a), as_i64(b)) {
@@ -233,17 +263,21 @@ fn cannot_cast(from: Type, to: Type) -> SqlError {
 
 /// Converts a value of type `from` to type `to`, as an explicit `CAST` does.
 pub fn cast(value: &Value, from: Type, to: Type) -> Result<Value, SqlError> {
+    cast_in(value, from, to, crate::Clock::new(crate::Zone::UTC, 0)?)
+}
+
+pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Result<Value, SqlError> {
     if value.is_null() {
         return Ok(Value::Null);
     }
     if from != to {
         if let Value::Bpchar(s) = value {
-            return parse_text(to, s.trim_end_matches(' '));
+            return crate::parse_in(to, s.trim_end_matches(' '), clock);
         }
         if to == Type::Bpchar {
             return Ok(Value::Bpchar(match value {
                 Value::Bool(b) => String::from(if *b { "true" } else { "false" }),
-                other => format_text(other).unwrap_or_default(),
+                other => crate::format_in(other, clock.zone).unwrap_or_default(),
             }));
         }
     }
@@ -251,24 +285,35 @@ pub fn cast(value: &Value, from: Type, to: Type) -> Result<Value, SqlError> {
         return Ok(value.clone());
     }
     if let Value::Text(s) = value {
-        return parse_text(to, s);
+        return crate::parse_in(to, s, clock);
     }
     if to.is_text() {
         return Ok(Value::Text(match value {
             Value::Bool(b) => String::from(if *b { "true" } else { "false" }),
-            other => format_text(other).unwrap_or_default(),
+            other => crate::format_in(other, clock.zone).unwrap_or_default(),
         }));
     }
     match (value, to) {
         (Value::Int4(n), Type::Int8) => Ok(Value::Int8(*n as i64)),
-        (Value::Int4(n), Type::Numeric) => Ok(Value::Numeric(Decimal::from_i64(*n as i64))),
-        (Value::Int8(n), Type::Numeric) => Ok(Value::Numeric(Decimal::from_i64(*n))),
-        (Value::Float8(f), Type::Numeric) => Decimal::from_f64(*f).map(Value::Numeric),
-        (Value::Numeric(d), Type::Int4) => match d.to_i64_rounded() {
-            Some(n) if n >= i32::MIN as i64 && n <= i32::MAX as i64 => Ok(Value::Int4(n as i32)),
-            _ => Err(int4_out_of_range()),
+        (Value::Int4(n), Type::Numeric) => Ok(Value::Number(Numeric::from_i64(*n as i64))),
+        (Value::Int8(n), Type::Numeric) => Ok(Value::Number(Numeric::from_i64(*n))),
+        (Value::Float8(f), Type::Numeric) => Numeric::from_f64(*f).map(Value::Number),
+        (Value::Number(d), Type::Int4) => d.to_i32().map(Value::Int4),
+        (Value::Number(d), Type::Int8) => d.to_i64().map(Value::Int8),
+        (Value::Number(d), Type::Float8) => d.to_f64().map(Value::Float8),
+        (Value::Timetz(t,_), Type::Time) => Ok(Value::Temporal(*t)),
+        (Value::Temporal(t), Type::Timetz) => Ok(t.cast(crate::TimeKind::Time,clock.zone)?
+            .map(|v| Value::Timetz(v,clock.zone)).unwrap_or(Value::Null)),
+        (Value::Temporal(t), _) => Ok(t.cast(to.temporal().ok_or_else(|| cannot_cast(from, to))?, clock.zone)?
+            .map(Value::Temporal).unwrap_or(Value::Null)),
+        (Value::Json(j), Type::Jsonb) => json::Jsonb::parse(j.as_str()).map(Value::Jsonb),
+        (Value::Jsonb(j), Type::Json) => json::Json::parse(&j.to_string()).map(Value::Json),
+        (Value::Jsonb(j), _) => match j.kind() {
+            "null" => Ok(Value::Null),
+            "boolean" if to == Type::Bool => parse_text(to, &j.to_string()),
+            "number" if to.is_numeric() => cast(&parse_text(Type::Numeric, &j.to_string())?, Type::Numeric, to),
+            k => Err(SqlError::new("22023", format!("cannot cast jsonb {} to type {}", k, to.name()))),
         },
-        (Value::Numeric(d), Type::Int8) => d.to_i64_rounded().map(Value::Int8).ok_or_else(int8_out_of_range),
         (Value::Int8(n), Type::Int4) => {
             if *n < i32::MIN as i64 || *n > i32::MAX as i64 {
                 Err(int4_out_of_range())
@@ -276,7 +321,7 @@ pub fn cast(value: &Value, from: Type, to: Type) -> Result<Value, SqlError> {
                 Ok(Value::Int4(*n as i32))
             }
         }
-        (Value::Int4(_), Type::Float8) | (Value::Int8(_), Type::Float8) | (Value::Numeric(_), Type::Float8) => {
+        (Value::Int4(_), Type::Float8) | (Value::Int8(_), Type::Float8) => {
             Ok(Value::Float8(as_f64(value).unwrap_or(0.0)))
         }
         (Value::Float8(f), Type::Int4) => {

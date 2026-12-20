@@ -1,0 +1,177 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS ro_test;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE ro_test(i int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+SHOW default_transaction_read_only;
+--
+columns: default_transaction_read_only (text 25)
+row: off
+tag: SHOW
+
+=== #4 (line 5)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: off
+tag: SHOW
+
+=== #5 (line 6)
+SET default_transaction_read_only=on;
+--
+tag: SET
+
+=== #6 (line 7)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+
+=== #7 (line 8)
+INSERT INTO ro_test VALUES (1);
+--
+ERROR 25006 cannot execute INSERT in a read-only transaction
+
+=== #8 (line 9)
+CREATE INDEX ro_idx ON ro_test(i);
+--
+ERROR 25006 cannot execute CREATE INDEX in a read-only transaction
+
+=== #9 (line 10)
+BEGIN READ WRITE;
+--
+tag: BEGIN
+transaction status: T
+
+=== #10 (line 11)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: off
+tag: SHOW
+transaction status: T
+
+=== #11 (line 12)
+INSERT INTO ro_test VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #12 (line 13)
+COMMIT;
+--
+tag: COMMIT
+
+=== #13 (line 14)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #14 (line 15)
+SET default_transaction_read_only=off;
+--
+tag: SET
+transaction status: T
+
+=== #15 (line 16)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #16 (line 17)
+SELECT * FROM ro_test;
+--
+columns: i (int4 23)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #17 (line 18)
+SET transaction_read_only=off;
+--
+ERROR 25001 transaction read-write mode must be set before any query
+transaction status: E
+
+=== #18 (line 19)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #19 (line 20)
+SHOW default_transaction_read_only;
+--
+columns: default_transaction_read_only (text 25)
+row: on
+tag: SHOW
+
+=== #20 (line 21)
+RESET default_transaction_read_only;
+--
+tag: RESET
+
+=== #21 (line 22)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #22 (line 23)
+DELETE FROM ro_test;
+--
+ERROR 25006 cannot execute DELETE in a read-only transaction
+transaction status: E
+
+=== #23 (line 24)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #24 (line 25)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 26)
+SET transaction_read_only=on;
+--
+tag: SET
+transaction status: T
+
+=== #26 (line 27)
+UPDATE ro_test SET i=3;
+--
+ERROR 25006 cannot execute UPDATE in a read-only transaction
+transaction status: E
+
+=== #27 (line 28)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #28 (line 29)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: off
+tag: SHOW
+
+=== #29 (line 30)
+DROP TABLE ro_test;
+--
+tag: DROP TABLE

@@ -306,7 +306,7 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                 let flag = Arc::new(AtomicBool::new(false));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, (secret, Arc::clone(&flag)));
                 let result = welcome(stream, pid, secret, user, application, engine.node.standby())
-                    .and_then(|_| protocol::messages(stream, engine, flag, admin));
+                    .and_then(|_| protocol::messages(stream, engine, flag, admin, application));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
                 return result;
             }
@@ -319,7 +319,7 @@ fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, applicatio
     wire::put_authentication_ok(&mut out);
     for (name, value) in session::parameter_status(user, application) {
         let setting = match name {
-            "in_hot_standby" | "default_transaction_read_only" if standby => "on",
+            "in_hot_standby" if standby => "on",
             "is_superuser" if user != "postgres" => "off",
             _ => value,
         };

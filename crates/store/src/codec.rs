@@ -1,7 +1,7 @@
 //! Version one rows are self-describing. Preserve float bits and decimal
 //! scale exactly, including values that compare equal as SQL keys.
 use crate::corrupt;
-use types::{Decimal, SqlError, Value};
+use types::{Numeric, SqlError, Value};
 
 fn large() -> SqlError {
     SqlError::new("54000", "row field or column count exceeds format limit".to_string())
@@ -32,10 +32,29 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(s.as_bytes());
             }
-            Value::Numeric(d) => {
-                out.push(7);
-                out.extend_from_slice(&d.mantissa.to_le_bytes());
-                out.extend_from_slice(&d.scale.to_le_bytes());
+            // New tags share a length prefix. Tag 7 remains the legacy decimal.
+            other => {
+                let tag = match types::type_of(other) {
+                    types::Type::Numeric => 9,
+                    types::Type::Date => 10,
+                    types::Type::Time => 11,
+                    types::Type::Timestamp => 12,
+                    types::Type::Timestamptz => 13,
+                    types::Type::Interval => 14,
+                    types::Type::Json => 15,
+                    types::Type::Jsonb => 16,
+                    types::Type::JsonPath => 17,
+                    types::Type::TextArray => 18,
+                    types::Type::Timetz => 19,
+                    _ => return Err(corrupt()),
+                };
+                let bytes = match other {
+                    Value::Jsonb(j) => j.encode()?,
+                    _ => types::send(other)?,
+                };
+                out.push(tag);
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
             }
         }
     }
@@ -101,7 +120,22 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
             7 => {
                 let mut raw = [0; 16];
                 raw.copy_from_slice(input.take(16)?);
-                Value::Numeric(Decimal { mantissa: i128::from_le_bytes(raw), scale: input.word()? })
+                let scale = input.word()?;
+                if scale > 30 { return Err(corrupt()); }
+                let s = format!("{}e-{}", i128::from_le_bytes(raw), scale);
+                Value::Number(Numeric::parse(&s).map_err(|_| corrupt())?)
+            }
+            tag @ 9..=19 => {
+                use types::Type::*;
+                let ty = [Numeric, Date, Time, Timestamp, Timestamptz, Interval, Json, Jsonb, JsonPath, TextArray, Timetz]
+                    .get((tag - 9) as usize).copied().ok_or_else(corrupt)?;
+                let n = input.word()? as usize;
+                let b = input.take(n)?;
+                if ty == Jsonb {
+                    Value::Jsonb(types::Jsonb::decode(b).map_err(|_| corrupt())?)
+                } else {
+                    types::receive(ty, b).map_err(|_| corrupt())?
+                }
             }
             _ => return Err(corrupt()),
         };
@@ -111,4 +145,18 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
         return Err(corrupt());
     }
     Ok(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_one_decimal() {
+        let mut b = vec![1,1,0,0,0,7];
+        b.extend_from_slice(&(-12340i128).to_le_bytes());
+        b.extend_from_slice(&3u32.to_le_bytes());
+        let row = decode_row(&b).unwrap_or_default();
+        assert!(row.first().and_then(types::format_text).as_deref() == Some("-12.340"));
+    }
 }

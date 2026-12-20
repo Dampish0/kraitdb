@@ -1,0 +1,72 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_regex;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_regex(s text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_regex VALUES ('abc123abc'),('xy42');
+--
+tag: INSERT 0 2
+
+=== #4 (line 6)
+UPDATE m_regex SET s=regexp_replace(s,'[0-9]','0','g');
+--
+tag: UPDATE 2
+
+=== #5 (line 7)
+SELECT s,regexp_match(s,'([a-z]+)([0-9]+)'),regexp_split_to_array(s,'0+'),regexp_count(s,'0'),regexp_instr(s,'0'),regexp_like(s,'a'),regexp_substr(s,'0+'),substring(s FROM '([a-z]+)') FROM m_regex ORDER BY s;
+--
+columns: s (text 25) | regexp_match (? 1009) | regexp_split_to_array (? 1009) | regexp_count (int4 23) | regexp_instr (int4 23) | regexp_like (bool 16) | regexp_substr (text 25) | substring (text 25)
+row: abc000abc | {abc,000} | {abc,abc} | 3 | 4 | t | 000 | abc
+row: xy00 | {xy,00} | "{xy,\"\"}" | 2 | 3 | f | 00 | xy
+tag: SELECT 2
+
+=== #6 (line 8)
+SELECT regexp_match('abcd','(abc)(e)?'),regexp_split_to_array('a,b,c d',',');
+--
+columns: regexp_match (? 1009) | regexp_split_to_array (? 1009)
+row: {abc,NULL} | "{a,b,\"c d\"}"
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT * FROM regexp_matches('a1b2','([a-z])([0-9])','g') WITH ORDINALITY AS m(v,i) ORDER BY i;
+--
+columns: v (? 1009) | i (int8 20)
+row: {a,1} | 1
+row: {b,2} | 2
+tag: SELECT 2
+
+=== #8 (line 10)
+SELECT * FROM regexp_split_to_table('aa bb',' ') AS s ORDER BY s;
+--
+columns: s (text 25)
+row: aa
+row: bb
+tag: SELECT 2
+
+=== #9 (line 11)
+SELECT regexp_count('abc','a',0);
+--
+ERROR 22023 invalid value for parameter "start": 0
+
+=== #10 (line 12)
+SELECT regexp_matches('a1b2','([a-z])([0-9])','g');
+--
+columns: regexp_matches (? 1009)
+row: {a,1}
+row: {b,2}
+tag: SELECT 2
+
+=== #11 (line 13)
+DROP TABLE m_regex;
+--
+tag: DROP TABLE

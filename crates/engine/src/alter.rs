@@ -35,10 +35,10 @@ impl Engine {
         for name in names {
             self.ddl_table(name)?;
             let cancel = self.cancel.clone();
-            let (table, tx) = self.writer(&name.name)?;
+            let (table, tx, settings) = self.writer(&name.name)?;
             for (tid, row) in table.scan(tx, cancel.as_deref())? {
                 params::check_cancel(cancel.as_deref())?;
-                table.delete(tx, tid, &row)?;
+                table.delete(tx, settings, tid, &row)?;
             }
         }
         Ok(QueryResult::command(String::from("TRUNCATE TABLE")))
@@ -71,7 +71,7 @@ impl Engine {
                     if value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
                     row.push(value);
                     let row = check_row(&table, row)?;
-                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
+                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
                 }
                 if c.primary_key {
                     table.add_key(c.key_name.clone(), &[c.name.clone()], c.name.position)?;
@@ -107,7 +107,7 @@ impl Engine {
                 for (tid, mut row) in table.scan(self.tx()?, self.cancel.as_deref())? {
                     self.check_cancel()?;
                     if index < row.len() { row.remove(index); }
-                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
+                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
                 }
             }
         }

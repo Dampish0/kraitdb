@@ -1,0 +1,61 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_builder;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_builder(id int,b jsonb);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_builder VALUES (1,jsonb_build_object('a',1,'b',NULL)),(2,jsonb_build_array(1,true,NULL,'x'));
+--
+tag: INSERT 0 2
+
+=== #4 (line 6)
+UPDATE m_builder SET b=jsonb_strip_nulls(b);
+--
+tag: UPDATE 2
+
+=== #5 (line 7)
+SELECT jsonb_typeof(b),jsonb_pretty(b),jsonb_set(b,'{a}','2') FROM m_builder WHERE id=1 ORDER BY b;
+--
+columns: jsonb_typeof (text 25) | jsonb_pretty (text 25) | jsonb_set (? 3802)
+row: object | "{\n    \"a\": 1\n}" | "{\"a\": 2}"
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT jsonb_insert(b,'{0}','5'),jsonb_array_length(b) FROM m_builder WHERE id=2;
+--
+columns: jsonb_insert (? 3802) | jsonb_array_length (int4 23)
+row: "[5, 1, true, null, \"x\"]" | 4
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT json_agg(b),jsonb_agg(b),json_object_agg(id,b),jsonb_object_agg(id,b) FROM m_builder;
+--
+columns: json_agg (? 114) | jsonb_agg (? 3802) | json_object_agg (? 114) | jsonb_object_agg (? 3802)
+row: "[{\"a\": 1}, [1, true, null, \"x\"]]" | "[{\"a\": 1}, [1, true, null, \"x\"]]" | "{ \"1\" : {\"a\": 1}, \"2\" : [1, true, null, \"x\"] }" | "{\"1\": {\"a\": 1}, \"2\": [1, true, null, \"x\"]}"
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT json_build_array(1,'x',NULL),json_build_object('a',true),jsonb_object('{a,b}'),to_jsonb(42);
+--
+columns: json_build_array (? 114) | json_build_object (? 114) | jsonb_object (? 3802) | to_jsonb (? 3802)
+row: "[1, \"x\", null]" | "{\"a\" : true}" | "{\"a\": \"b\"}" | 42
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT jsonb_array_length('{}');
+--
+ERROR 22023 cannot get array length of a non-array
+
+=== #10 (line 12)
+DROP TABLE m_builder;
+--
+tag: DROP TABLE

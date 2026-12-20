@@ -1,84 +1,28 @@
 //! PostgreSQL's text formats: how each type is printed in a result and parsed from a string.
 
-use crate::{codes, Decimal, SqlError, Type, Value};
+use crate::{Clock, Zone, format_float8, codes, Numeric, SqlError, Type, Value};
 
 /// A value's text form, as a `DataRow` carries it, or `None` for `NULL`.
 pub fn format_text(value: &Value) -> Option<String> {
+    format_in(value, Zone::UTC)
+}
+
+pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
     match value {
+        Value::Timetz(t,z) => Some(format!("{}{}",t.format(*z),z.text())),
+        Value::Temporal(t) => Some(t.format(zone)),
+        Value::Json(j) => Some(j.as_str().to_string()),
+        Value::Jsonb(j) => Some(j.to_string()),
+        Value::JsonPath(p) => Some(p.to_string()),
+        Value::TextArray(a) => Some(crate::payload::array_output(a)),
         Value::Null => None,
         Value::Bool(b) => Some(String::from(if *b { "t" } else { "f" })),
         Value::Int4(n) => Some(n.to_string()),
         Value::Int8(n) => Some(n.to_string()),
-        Value::Numeric(d) => Some(d.to_string()),
+        Value::Number(d) => Some(d.to_string()),
         Value::Float8(f) => Some(format_float8(*f)),
         Value::Text(s) | Value::Bpchar(s) => Some(s.clone()),
     }
-}
-
-/// A `double precision` in PostgreSQL's output format: the shortest digits that read back as the
-/// same number, in positional notation when the decimal exponent is from -4 to 14, and otherwise
-/// in scientific notation with a sign and at least two exponent digits (`1e+100`, `1e-05`).
-pub fn format_float8(f: f64) -> String {
-    if f.is_nan() {
-        return String::from("NaN");
-    }
-    if f.is_infinite() {
-        return String::from(if f > 0.0 { "Infinity" } else { "-Infinity" });
-    }
-    let mut out = String::new();
-    if f.is_sign_negative() {
-        out.push('-');
-    }
-    // `{:e}` gives the shortest digits that round-trip, like `1.2345e-7`.
-    let scientific = format!("{:e}", f.abs());
-    let (mantissa, exponent_text) = match scientific.split_once('e') {
-        Some(parts) => parts,
-        None => return scientific,
-    };
-    let exponent: i32 = match exponent_text.parse() {
-        Ok(e) => e,
-        Err(_) => return scientific,
-    };
-    let digits: Vec<char> = mantissa.chars().filter(|c| *c != '.').collect();
-
-    if exponent >= -4 && exponent < 15 {
-        if exponent >= 0 {
-            let whole = (exponent as usize) + 1;
-            for i in 0..whole {
-                out.push(if i < digits.len() { digits[i] } else { '0' });
-            }
-            if digits.len() > whole {
-                out.push('.');
-                for c in &digits[whole..] {
-                    out.push(*c);
-                }
-            }
-        } else {
-            out.push_str("0.");
-            for _ in 0..((-exponent - 1) as usize) {
-                out.push('0');
-            }
-            for c in &digits {
-                out.push(*c);
-            }
-        }
-    } else {
-        out.push(digits[0]);
-        if digits.len() > 1 {
-            out.push('.');
-            for c in &digits[1..] {
-                out.push(*c);
-            }
-        }
-        out.push('e');
-        out.push(if exponent < 0 { '-' } else { '+' });
-        let magnitude = exponent.unsigned_abs();
-        if magnitude < 10 {
-            out.push('0');
-        }
-        out.push_str(&magnitude.to_string());
-    }
-    out
 }
 
 fn invalid(ty: Type, input: &str) -> SqlError {
@@ -216,6 +160,10 @@ fn parse_bool(input: &str) -> Result<bool, SqlError> {
 
 /// Parses a string into a value of the type, as PostgreSQL's input functions do.
 pub fn parse_text(ty: Type, input: &str) -> Result<Value, SqlError> {
+    parse_in(ty, input, Clock::new(Zone::UTC, 0)?)
+}
+
+pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> {
     match ty {
         Type::Bool => parse_bool(input).map(Value::Bool),
         Type::Int4 => {
@@ -226,7 +174,21 @@ pub fn parse_text(ty: Type, input: &str) -> Result<Value, SqlError> {
             Ok(Value::Int4(n as i32))
         }
         Type::Int8 => parse_integer(input, Type::Int8).map(Value::Int8),
-        Type::Numeric => Decimal::parse(input).map(Value::Numeric),
+        Type::Timetz => {
+            let t = clock.parse(crate::TimeKind::Time,input)?;
+            let z = match input.rfind(|c| c == '+' || c == '-').and_then(|i| input.get(i..)) {
+                Some(offset) => Zone::parse_iso(offset)?,
+                None => clock.zone,
+            };
+            Ok(Value::Timetz(t,z))
+        }
+        Type::Json => json::Json::parse(input).map(Value::Json),
+        Type::Jsonb => json::Jsonb::parse(input).map(Value::Jsonb),
+        Type::JsonPath => json::JsonPath::parse(input).map(Value::JsonPath),
+        Type::TextArray => crate::payload::array_input(input),
+        Type::Numeric => Numeric::parse(input).map(Value::Number),
+        Type::Date | Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval =>
+            clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),
         Type::Float8 => parse_float8(input).map(Value::Float8),
         Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
         Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),

@@ -1,6 +1,6 @@
 //! Prefix-free columns. The NULL marker is independent of payload inversion.
 
-use types::{Decimal, SqlError, Type, Value};
+use types::{SqlError, Type, Value};
 use crate::{invalid, Tid};
 use crate::node::MAX_KEY;
 
@@ -89,15 +89,28 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
             }
             (Type::Text | Type::Varchar, Value::Text(s)) | (Type::Bpchar, Value::Bpchar(s)) => {
                 let text = if col.ty == Type::Bpchar { s.trim_end_matches(' ') } else { s.as_str() };
-                for b in text.bytes() {
-                    out.push(b);
-                    if b == 0 {
-                        out.push(255);
+                string_key(&mut out, text);
+            }
+            (Type::Numeric, Value::Number(n)) => out.extend_from_slice(&n.key()),
+            (ty, Value::Temporal(t)) if ty == types::type_of(value) => out.extend_from_slice(&t.key()),
+            (Type::Timetz, Value::Timetz(t, zone)) => {
+                let (utc, west) = types::timetz_key(t, zone);
+                out.extend_from_slice(&(utc ^ i128::MIN).to_be_bytes());
+                out.extend_from_slice(&(west ^ i32::MIN).to_be_bytes());
+            }
+            (Type::Jsonb, Value::Jsonb(j)) => out.extend_from_slice(&j.key()),
+            (Type::TextArray, Value::TextArray(items)) => {
+                // Shorter prefixes first, then text elements, then NULL elements.
+                for item in items {
+                    if let Some(s) = item {
+                        out.push(1);
+                        string_key(&mut out, s);
+                    } else {
+                        out.push(2);
                     }
                 }
-                out.extend_from_slice(&[0, 0]);
+                out.push(0);
             }
-            (Type::Numeric, Value::Numeric(n)) => decimal(&mut out, *n),
             _ => return Err(SqlError::new("42804", "wrong index key type".to_string())),
         }
         if col.desc {
@@ -109,27 +122,13 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
     Ok(out)
 }
 
-/// Compare by sign, decimal point position and 39 zero-padded digits.
-/// Formatting the signed integer handles even i128::MIN without negation.
-fn decimal(out: &mut Vec<u8>, n: Decimal) {
-    if n.mantissa == 0 {
-        out.push(1);
-        return;
+/// Escape embedded zeros so a terminator sorts before any continuation.
+fn string_key(out: &mut Vec<u8>, text: &str) {
+    for b in text.bytes() {
+        out.push(b);
+        if b == 0 { out.push(255); }
     }
-    let text = n.mantissa.to_string();
-    let digits = text.strip_prefix('-').unwrap_or(text.as_str());
-    let mask = if n.mantissa < 0 { 255 } else { 0 };
-    out.push(if mask == 0 { 2 } else { 0 });
-    let exp = digits.len() as i64 - n.scale as i64;
-    for b in ((exp as u64) ^ (1u64 << 63)).to_be_bytes() {
-        out.push(b ^ mask);
-    }
-    for b in digits.bytes() {
-        out.push(b ^ mask);
-    }
-    for _ in digits.len()..39 {
-        out.push(b'0' ^ mask);
-    }
+    out.extend_from_slice(&[0, 0]);
 }
 
 pub(crate) fn physical(mut key: Vec<u8>, tid: Tid) -> Vec<u8> {

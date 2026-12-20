@@ -1,5 +1,5 @@
 //! PostgreSQL scalar semantics independent of the expression and storage layers.
-use types::SqlError;
+use sqlbase::SqlError;
 
 pub mod numbers;
 pub mod math;

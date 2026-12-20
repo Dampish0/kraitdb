@@ -3,7 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "wire",
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = ["//crates/types", "@rattle//library/std"],
 )
 
 rattle_test(

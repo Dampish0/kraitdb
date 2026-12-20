@@ -104,11 +104,7 @@ fn compare(c: Column, a: &Value, b: &Value) -> Ordering {
             else if x > y { Ordering::Greater }
             else { Ordering::Equal }
         }
-        (Value::Numeric(x), Value::Numeric(y)) => {
-            let l = x.mantissa * 10i128.pow(y.scale);
-            let r = y.mantissa * 10i128.pow(x.scale);
-            l.cmp(&r)
-        }
+        (Value::Number(x), Value::Number(y)) => x.cmp(y),
         _ => panic!("unmatched types"),
     };
     if c.desc { ord.reverse() } else { ord }

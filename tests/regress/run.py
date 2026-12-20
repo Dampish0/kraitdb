@@ -5,6 +5,7 @@ import argparse
 from collections import Counter, defaultdict
 from contextlib import closing, nullcontext
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -129,7 +130,9 @@ class ManagedKrait:
         self.stop()
         self.process = subprocess.Popen(self.wsl, stdin=subprocess.PIPE, stdout=sys.stderr)
         self.process.stdin.write(
-            b"cd ~/src/kraitdb-regress/bazel-bin/crates/kraitd || exit 1\n"
+            # KRAIT_BUILD_DIR names the WSL build copy whose binary is measured.
+            b"cd %s/bazel-bin/crates/kraitd || exit 1\n"
+            % os.environ.get("KRAIT_BUILD_DIR", "~/src/kraitdb-regress").encode() +
             b"exec -a kraitd.verdict ./kraitd --listen 0.0.0.0:47351 --data /tmp/krait-regress-data\n")
         self.process.stdin.close()
         for _ in range(50):

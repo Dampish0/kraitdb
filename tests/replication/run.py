@@ -163,8 +163,13 @@ def wire():
                 cancel.sendall(struct.pack("!IIII", 16, 80877102, p.backend_pid, p.backend_key))
             resp = future.result(5)
             assert resp[-1].tag == "CREATE TABLE" and "already committed locally" in resp.notices[0]["D"]
+            query(p, "set statement_timeout='250ms'")
+            resp = p.query("insert into blocked values(7)")
+            assert resp[-1].tag == "INSERT 0 1" and "already committed locally" in resp.notices[0]["D"]
+            assert scalar(observer, "i from blocked") == "7"
+            query(p, "reset statement_timeout")
             future = pool.submit(query, p, "insert into blocked values(42)")
-            wait(lambda: scalar(observer, "count(*) from blocked") == "1")
+            wait(lambda: scalar(observer, "count(*) from blocked") == "2")
             assert not future.done()
             b.backup()
             b.start(0)
@@ -175,7 +180,7 @@ def wire():
             second.backup()
             second.start(0)
             future.result(10)
-        print("HBA, IDENTIFY_SYSTEM, CopyBoth, malformed feedback, sync block and cancel passed")
+        print("HBA, IDENTIFY_SYSTEM, CopyBoth, malformed feedback, sync block, cancel and timeout passed")
 
 
 def apply(c, sql):
@@ -183,7 +188,17 @@ def apply(c, sql):
     assert messages[-1] == "Z 49" and not any(m.startswith("E ") for m in messages), messages
 
 
+TYPED = """create table typed(n numeric(12,2) primary key, z timestamptz, d interval, j jsonb);
+           create index typed_z on typed(z); create index typed_j on typed(j)"""
+
+
+def typed(n):
+    return (f"insert into typed values({n}.125,'2020-01-02 01:00+01','{n} days',"
+            f"""'{{"key":{n}}}')""")
+
+
 def mix(c, n):
+    query(c, typed(n))
     query(c, f"begin; insert into tx values({n}, 'before'); update tx set val='after' where i={n}; commit")
     query(c, f"begin; delete from tx; insert into tx values(-1, 'undo'); rollback")
     apply(c, f"insert into ext values({n})")
@@ -196,13 +211,14 @@ def mix(c, n):
 
 def dump(c):
     return [query(c, f"select * from {t} order by 1").rows
-            for t in ("tx", "ext", "cp", "accounts", "pad", "after_backup")]
+            for t in ("tx", "ext", "cp", "accounts", "pad", "after_backup", "typed")]
 
 
 def converge():
     with cluster() as (a, b, _):
         a.start()
         with connect(0) as p:
+            query(p, TYPED)
             query(p, """create table tx(i int primary key, val text);
                     create table ext(i int); create table cp(i int, val text);
                     create table accounts(i int primary key, v int);
@@ -232,6 +248,13 @@ def converge():
                 assert dump(r) == dump(p)
                 assert scalar(r, "pg_is_in_recovery()") == "t"
                 assert scalar(r, "pg_last_xact_replay_timestamp()")
+                assert r.parameters["in_hot_standby"] == "on"
+                assert query(r, "show transaction_read_only").rows == [["on"]]
+                query(r, "set timezone='UTC+03'")
+                assert r.parameters["TimeZone"] == "UTC+03"
+                assert scalar(r, "now() is not null") == "t"
+                query(r, "reset timezone")
+                error(r, "set transaction_read_only=off", "0A000")
                 assert "krait" in scalar(p, "krait_replication_status()")
                 for sql in ("insert into ext values(9)", "update ext set i=2", "delete from ext",
                             "drop table tx", "create index nope on ext(i)", "copy ext from stdin",
@@ -273,7 +296,7 @@ def converge():
             b.start(0)
             with connect(1) as r:
                 assert dump(r) == dump(p)
-        print("online backup, 6 ordered dumps, DDL, COPY, extended, read-only, 2400 invariant reads passed")
+        print("online backup, 7 ordered dumps, DDL, COPY, extended, read-only, 2400 invariant reads passed")
 
 
 def restarts():
@@ -336,6 +359,7 @@ def failover():
             a.start()
             with connect(0) as p:
                 query(p, "create table t(i int primary key, v int); create index tv on t(v)")
+                query(p, TYPED)
             b.backup()
             c.backup()
             a.stop()
@@ -355,7 +379,7 @@ def failover():
                         while True:
                             query(w, f"begin; insert into t values(-{i},0); rollback")
                             outstanding[:] = [i]
-                            query(w, f"begin; insert into t values({i},{i})", "T")
+                            query(w, f"begin; insert into t values({i},{i}); {typed(i)}", "T")
                             if i == after:
                                 ready.set()
                             query(w, "commit")
@@ -383,6 +407,10 @@ def failover():
                     promoted.append((clock() - start) * 1000)
                 actual = [int(x) for x, in query(r, "select i from t order by i").rows]
                 assert actual in ([0] + ack, [0] + ack + outstanding), (iteration, ack, actual)
+                assert query(r, "select n,z,d,j from typed order by n").rows == [
+                    [f"{i}.13", "2020-01-02 00:00:00+00", f"{i} day" + ("s" if i != 1 else ""), f'{{"key": {i}}}']
+                    for i in actual[1:]]
+                assert r.parameters["in_hot_standby"] == "off"
                 total += len(ack)
                 races += len(actual) - 1 - len(ack)
             b.stop(True)
@@ -392,6 +420,7 @@ def failover():
                 query(p, "insert into t values(999999,42)")
                 caught_up(p, r)
                 assert query(p, "select * from t order by i").rows == query(r, "select * from t order by i").rows
+                assert query(p, "select * from typed order by n").rows == query(r, "select * from typed order by n").rows
             c.stop()
             c.start(1)  # index audit after the fork
             if iteration == 0:

@@ -16,6 +16,10 @@ mod eval;
 mod query;
 mod alter;
 mod functions;
+mod scalar;
+mod settings;
+mod srf;
+pub use settings::{Settings, micros};
 mod md5;
 mod join;
 use query::Execution;
@@ -67,6 +71,9 @@ pub struct QueryResult {
     pub columns: Option<Vec<Column>>,
     /// Each value in text format; `None` is SQL `NULL`.
     pub rows: Vec<Vec<Option<String>>>,
+    /// Retain the source for binary portals so formatting settings cannot
+    /// alter a timestamp, interval or JSON payload.
+    pub typed_rows: Vec<Vec<Value>>,
     /// The `CommandComplete` tag, such as `SELECT 3` or `INSERT 0 1`.
     pub tag: String,
     pub notices: Vec<Notice>,
@@ -74,7 +81,7 @@ pub struct QueryResult {
 
 impl QueryResult {
     fn command(tag: String) -> QueryResult {
-        QueryResult { columns: None, rows: Vec::new(), tag, notices: Vec::new() }
+        QueryResult { columns: None, rows: Vec::new(), typed_rows: Vec::new(), tag, notices: Vec::new() }
     }
 
     fn with_notice(mut self, severity: &'static str, error: SqlError) -> QueryResult {
@@ -84,6 +91,10 @@ impl QueryResult {
 }
 
 pub struct Engine {
+    pub settings: Settings,
+    patterns: std::sync::Mutex<regex::Cache>,
+    tx_start: i64,
+    stmt_start: i64,
     tables: BTreeMap<String, Table>,
     store: Option<Store>,
     replication: Option<std::sync::Arc<repl::Node>>,
@@ -243,6 +254,10 @@ fn default_binder() -> Binder<'static> {
 fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
     for (i, column) in table.columns.iter().enumerate() {
         if let (Some(n), Some(v)) = (column.max_length, row.get_mut(i)) {
+            if let Value::Number(x) = v {
+                let (p,s) = bind::precision(n);
+                *x = x.coerce(p,s)?;
+            }
             if let Value::Bpchar(s) = v { *v = types::bpchar(s, n, false)?; }
         }
         if let (Some(n), Some(Value::Text(s))) = (column.max_length, row.get_mut(i)) {
@@ -275,8 +290,8 @@ fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
     Ok(row)
 }
 
-fn format_row(values: &[Value]) -> Vec<Option<String>> {
-    values.iter().map(format_text).collect()
+fn format_row(values: &[Value], settings: &Settings) -> Vec<Option<String>> {
+    values.iter().map(|v| settings.format(v)).collect()
 }
 
 impl Engine {
@@ -288,8 +303,9 @@ impl Engine {
     pub fn from_store(store: Store, replication: Option<std::sync::Arc<repl::Node>>) -> Result<Engine, SqlError> {
         let tx = store.begin()?;
         let tables = definition::load(&tx, None)?;
-        let mut engine = Engine { tables, replication, admin: false, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
-        // Upgrade M2 primary keys once. A version-two definition always
+        let mut engine = Engine { settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), tables, replication, admin: false, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+        // Upgrade M2 and types-v2 primary keys once. A v3 definition always
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
         for mut table in legacy {
@@ -332,11 +348,11 @@ impl Engine {
         self.batch.as_ref().ok_or_else(no_transaction)
     }
 
-    fn writer(&mut self, name: &str) -> Result<(&mut Table, &mut Txn), SqlError> {
+    fn writer(&mut self, name: &str) -> Result<(&mut Table, &mut Txn, &Settings), SqlError> {
         let t = self.tables.get_mut(name).ok_or_else(|| {
             SqlError::new(codes::INTERNAL_ERROR, "table disappeared".to_string())
         })?;
-        Ok((t, self.batch.as_mut().ok_or_else(no_transaction)?))
+        Ok((t, self.batch.as_mut().ok_or_else(no_transaction)?, &self.settings))
     }
 
     pub fn in_block(&self) -> bool {
@@ -347,6 +363,8 @@ impl Engine {
     pub fn begin_batch(&mut self) -> Result<(), SqlError> {
         if self.batch.is_none() {
             let store = self.store.as_ref().ok_or_else(|| SqlError::new("57P01", "server is shutting down".to_string()))?;
+            self.tx_start = micros()?;
+            self.settings.begin(self.replication.as_ref().map_or(false, |node| node.standby()));
             self.batch = Some(store.begin()?);
         }
         if self.stale {
@@ -378,6 +396,8 @@ impl Engine {
     /// A mark covers heap, registry and catalog edits together. After rollback
     /// the next statement sees the restored table and index definitions.
     pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        self.stmt_start = micros()?;
+        self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
         let standalone = self.batch.is_none();
         self.begin_batch()?;
         let mark = self.tx()?.mark();
@@ -391,9 +411,12 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadWrite);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
         self.dirty |= writes;
-        let result = self.run(statement);
+        let result = self.run(statement).and_then(|result| {
+            self.check_cancel()?;
+            Ok(result)
+        });
         if result.is_err() {
             self.stale |= writes;
             if let Err(e) = self.batch.as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
@@ -406,9 +429,10 @@ impl Engine {
     }
 
     fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        if self.replication.as_ref().map_or(false, |node| node.standby()) {
+        let standby = self.replication.as_ref().map_or(false, |node| node.standby());
+        if self.settings.read_only() || standby {
             let name = match statement {
-                Statement::BeginReadWrite => return Err(SqlError::new("0A000",
+                Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
                     "cannot set transaction read-write mode during recovery".to_string())),
                 Statement::Insert(_) => "INSERT",
                 Statement::Update(_) => "UPDATE",
@@ -419,14 +443,19 @@ impl Engine {
                 Statement::DropIndex(_) => "DROP INDEX",
                 Statement::Alter(..) => "ALTER TABLE",
                 Statement::Truncate(_) => "TRUNCATE TABLE",
-                Statement::Maintenance { vacuum, .. } => if *vacuum { "VACUUM" } else { "ANALYZE" },
+                Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
                 _ => "",
             };
             if !name.is_empty() {
                 return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
             }
         }
+        if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
+            | Statement::Update(_) | Statement::Delete(_)) {
+            self.settings.note_query();
+        }
         match statement {
+            Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
             Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),
@@ -444,11 +473,15 @@ impl Engine {
             Statement::DropIndex(s) => self.drop_index(s),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
-            Statement::Begin | Statement::BeginReadWrite => {
+            Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => {
                 let result = QueryResult::command("BEGIN".to_string());
                 if self.explicit {
                     return Ok(result.with_notice("WARNING",
                         SqlError::new("25001", "there is already a transaction in progress".to_string())));
+                }
+                if !matches!(statement, Statement::Begin) {
+                    let mode = if matches!(statement, Statement::BeginReadOnly) { "on" } else { "off" };
+                    self.settings.run("set", "transaction_read_only", Some(mode))?;
                 }
                 self.explicit = true;
                 Ok(result)
@@ -618,12 +651,12 @@ impl Engine {
         };
         let name = s.table.name.clone();
         let cancel = self.cancel.clone();
-        let (table, tx) = self.writer(&name)?;
+        let (table, tx, settings) = self.writer(&name)?;
         let count = pending.len();
         for row in pending {
             params::check_cancel(cancel.as_deref())?;
             let row = check_row(table, row)?;
-            table.insert(tx, row)?;
+            table.insert(tx, settings, row)?;
         }
         Ok(QueryResult::command(format!("INSERT 0 {}", count)))
     }
@@ -703,10 +736,10 @@ impl Engine {
         })?;
         let count = pending.len();
         let cancel = self.cancel.clone();
-        let (table, tx) = self.writer(&name)?;
+        let (table, tx, settings) = self.writer(&name)?;
         for (tid, old, row) in pending {
             params::check_cancel(cancel.as_deref())?;
-            table.update(tx, tid, &old, &row)?;
+            table.update(tx, settings, tid, &old, &row)?;
         }
         Ok(QueryResult::command(format!("UPDATE {}", count)))
     }
@@ -741,10 +774,10 @@ impl Engine {
         let name = table.name.clone();
         let count = pending.len();
         let cancel = self.cancel.clone();
-        let (table, tx) = self.writer(&name)?;
+        let (table, tx, settings) = self.writer(&name)?;
         for (tid, row) in pending {
             params::check_cancel(cancel.as_deref())?;
-            table.delete(tx, tid, &row)?;
+            table.delete(tx, settings, tid, &row)?;
         }
         Ok(QueryResult::command(format!("DELETE {}", count)))
     }

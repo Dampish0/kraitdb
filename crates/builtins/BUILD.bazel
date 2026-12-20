@@ -4,7 +4,7 @@ rattle_library(
     name = "builtins",
     large = True,
     visibility = ["//visibility:public"],
-    deps = ["//crates/types", "@rattle//library/std"],
+    deps = ["//crates/types/sqlbase", "@rattle//library/std"],
 )
 
 rattle_test(

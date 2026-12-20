@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
 use crate::index::{Index, Owner};
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
@@ -221,7 +221,7 @@ impl<'a> Reader<'a> {
 
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
         let version = self.byte()?;
-        if version != 1 && version != VERSION { return Err(invalid()); }
+        if !matches!(version, 1 | 2 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -235,12 +235,19 @@ impl<'a> Reader<'a> {
             let ty = match self.short()? {
                 16 => Type::Bool, 20 => Type::Int8, 23 => Type::Int4, 25 => Type::Text,
                 701 => Type::Float8, 1042 => Type::Bpchar, 1043 => Type::Varchar,
+                oid if version >= 2 => Type::extended(oid as u32).ok_or_else(invalid)?,
                 _ => return Err(invalid()),
             };
             let mut buf = [0; 4];
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
+                n if n >= 4 && ty == Type::Numeric => {
+                    let raw = (n - 4) as usize;
+                    let (p, s) = crate::bind::precision(raw);
+                    if !(1..=1000).contains(&p) || s.abs() > 1000 || raw & 0xf800 != 0 { return Err(invalid()); }
+                    Some(raw)
+                }
                 n if n >= 5 && n <= 10485764 && matches!(ty, Type::Bpchar | Type::Varchar) =>
                     Some((n - 4) as usize),
                 _ => return Err(invalid()),
@@ -261,7 +268,9 @@ impl<'a> Reader<'a> {
         }
         let mut indexes = Vec::new();
         let mut primary = false;
-        if version == VERSION {
+        // Types-v2 ends after the primary ordinals. Index-v2 always
+        // writes a count, even for an empty list. V3 requires that count.
+        if version == VERSION || (version == 2 && !self.0.is_empty()) {
             for _ in 0..self.short()? {
                 if self.byte()? != INDEX_VERSION { return Err(invalid()); }
                 let index_name = self.text()?;
@@ -324,6 +333,8 @@ impl<'a> Reader<'a> {
             "<" => Ok(Lt), "<=" => Ok(LtEq), ">" => Ok(Gt), ">=" => Ok(GtEq),
             "+" => Ok(Add), "-" => Ok(Sub), "*" => Ok(Mul), "/" => Ok(Div),
             "%" => Ok(Mod), "^" => Ok(Pow), "||" => Ok(Concat),
+            s @ ("->" | "->>" | "#>" | "#>>" | "@>" | "<@" | "?" | "?|" | "?&" |
+                "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*") => Ok(Other(s.to_string())),
             _ => Err(invalid()),
         }
     }
@@ -382,5 +393,80 @@ impl<'a> Reader<'a> {
         };
         let height = kind.child_height().checked_add(1).ok_or_else(invalid)?;
         Ok(Expr { kind, height, position: 0 })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_one_catalog() {
+        // t(x int4), no default or primary key.
+        let b = [1,1,0,b't',0,0,1,0,1,0,b'x',23,0,255,255,255,255,0,0,0,0];
+        assert!(Reader(&b).table(100).is_ok());
+    }
+
+    /// Encode the common legacy prefix independently of the current
+    /// writer, including a real heap row and, for index-v2, its tree.
+    fn legacy(dir: &str, version: u8, indexed: bool, numeric: bool) -> Result<u32, SqlError> {
+        let store = store::Store::open(dir, store::Options::default())?;
+        let mut tx = store.begin()?;
+        let oid = tx.create_relation()?;
+        let ty = if numeric { Type::Numeric } else { Type::Int4 };
+        let row = vec![types::parse_text(ty, if numeric { "1.00" } else { "1" })?];
+        let tid = tx.insert(oid, &row)?;
+        let mut w = Writer(vec![version]);
+        w.text("t")?;
+        w.text("pk")?;
+        w.short(1)?;
+        w.text("x")?;
+        w.short(ty.oid() as usize)?;
+        let typmod: i32 = if numeric { (8 << 16) + 2 + 4 } else { -1 };
+        w.0.extend_from_slice(&typmod.to_le_bytes());
+        w.0.extend_from_slice(&[1, 0, 1, 0, 0, 0]); // NOT NULL, no default, PK (x)
+        let mut tree = 0;
+        if indexed {
+            let spec = btree::Spec { name: "pk".to_string(), unique: true,
+                columns: vec![btree::Column::new(ty, false)] };
+            tree = tx.build_index(spec, &[(row, tid)])?;
+            w.0.extend_from_slice(&[1, 0, 1]);
+            w.text("pk")?;
+            w.0.extend_from_slice(&oid.to_le_bytes());
+            w.0.extend_from_slice(&tree.to_le_bytes());
+            w.0.extend_from_slice(&[1, 1, 1, 0, 0, 0, 0, 0]);
+        }
+        tx.catalog_put(oid, &w.0)?;
+        tx.commit()?;
+        store.close()?;
+        Ok(tree)
+    }
+
+    #[test]
+    fn upgrade_catalogs() {
+        let root = std::env::var("TEST_TMPDIR").unwrap();
+        for (name, version, indexed, numeric) in [
+            ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
+        ] {
+            let dir = format!("{}/upgrade-{}", root, name);
+            let tree = legacy(&dir, version, indexed, numeric).unwrap();
+            let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
+            let table = db.tables.get("t").unwrap();
+            let pk = table.indexes.first().unwrap().oid;
+            assert!(!indexed || pk == tree);
+            let sql = "create index second on t(x desc)";
+            db.execute(sql::parse(sql).unwrap().first().unwrap()).unwrap();
+            db.close().unwrap();
+            let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
+            let table = db.tables.get("t").unwrap();
+            assert!(table.indexes.len() == 2 && table.indexes.first().unwrap().oid == pk);
+            let select = sql::parse("select x from t where x = 1").unwrap();
+            let result = db.execute(select.first().unwrap()).unwrap();
+            assert!(result.rows == vec![vec![Some(if numeric { "1.00" } else { "1" }.to_string())]]);
+            let insert = if numeric { "insert into t values(1.004)" } else { "insert into t values(1)" };
+            let error = db.execute(sql::parse(insert).unwrap().first().unwrap()).unwrap_err();
+            assert!(error.code == "23505");
+            db.close().unwrap();
+        }
     }
 }

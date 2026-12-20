@@ -104,14 +104,17 @@ fn describe(out: &mut Vec<u8>, columns: &Option<Vec<Column>>, formats: &[i16]) {
     }
 }
 
-fn parameter(oid: u32, bytes: &[u8], format: i16) -> Result<Value, Failure> {
+fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
+    if format == 1 {
+        if let Some(ty) = types::Type::extended(oid) { return Ok(types::receive(ty, bytes)?); }
+    }
     let text = match format {
         0 => wire::binary::text(bytes)?,
         1 => wire::binary::receive(oid, bytes)?,
         _ => return Err(SqlError::new("22023", format!("unsupported format code: {}", format)).into()),
     };
     let ty = engine::parameter_type(oid)?;
-    let mut value = types::parse_text(ty, &text)?;
+    let mut value = types::parse_in(ty, &text, clock)?;
     match &mut value {
         Value::Int4(n) if oid == 21 && i16::try_from(*n).is_err() =>
             return Err(SqlError::new("22003", format!("value \"{}\" is out of range for type smallint", text)).into()),
@@ -130,7 +133,7 @@ fn parameter(oid: u32, bytes: &[u8], format: i16) -> Result<Value, Failure> {
     Ok(value)
 }
 
-fn row(out: &mut Vec<u8>, result: &QueryResult, values: &[Option<String>], formats: &[i16]) -> Response {
+fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<String>], formats: &[i16]) -> Response {
     if formats.is_empty() || formats == [0] {
         let fields: Vec<Option<&[u8]>> = values.iter().map(|v| v.as_ref().map(|s| s.as_bytes())).collect();
         wire::put_data_row(out, &fields);
@@ -141,7 +144,12 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, values: &[Option<String>], forma
         let oid = result.columns.as_ref().and_then(|cols| cols.get(i)).map_or(0, |c| c.type_oid);
         encoded.push(match v {
             None => None,
-            Some(s) if wire::format_at(formats, i) == 1 => Some(wire::binary::send(oid, s)?),
+            Some(s) if wire::format_at(formats, i) == 1 => {
+                match result.typed_rows.get(index).and_then(|r| r.get(i)) {
+                    Some(v) if types::Type::extended(oid).is_some() => Some(types::send(v)?),
+                    _ => Some(wire::binary::send(oid,s)?),
+                }
+            }
             Some(s) => Some(s.as_bytes().to_vec()),
         });
     }
@@ -225,7 +233,7 @@ impl<'a> Session<'a> {
         for (i, (&oid, bytes)) in oids.iter().zip(&b.values).enumerate() {
             values.push(match bytes {
                 None => Value::Null,
-                Some(bytes) => parameter(oid, bytes, wire::format_at(&b.formats, i))?,
+                Some(bytes) => parameter(oid, bytes, wire::format_at(&b.formats, i), self.batch.settings.clock()?)?,
             });
         }
         self.portals.insert(b.portal, Portal { columns, prepared: Arc::clone(p), formats: b.results, values, next: 0, result: None });
@@ -236,6 +244,7 @@ impl<'a> Session<'a> {
     fn run(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, stmt: &Statement,
            params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
         self.check(stmt)?;
+        self.batch.settings.start()?;
         let tag = match stmt {
             Statement::Commit | Statement::Rollback => {
                 if self.batch.status == b'I' {
@@ -270,18 +279,20 @@ impl<'a> Session<'a> {
                         .with_detail(format!("Expected {} parameters but got {}.", oids.len(), args.len())).into());
                 }
                 let inner = p.statement.as_ref().ok_or_else(|| absent(id))?;
-                if matches!(inner, Statement::Begin | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
+                if matches!(inner, Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
                     return Err(SqlError::new("0A000", String::from("cannot EXECUTE transaction control")).into());
                 }
                 self.batch.note_statement(inner);
                 let mut writer = self.batch.acquire()?;
                 let values = writer.engine.arguments(args, oids)?;
                 let result = writer.engine.execute_params(inner, oids, values)?;
+                self.batch.settings = writer.engine.settings.clone();
                 p.check_columns(&result.columns)?;
                 return Ok(result);
             }
             Statement::Copy(spec) => {
-                if spec.input && self.batch.standby() {
+                self.batch.note_statement(stmt);
+                if spec.input && self.batch.acquire()?.engine.settings.read_only() {
                     return Err(SqlError::new("25006", "cannot execute COPY FROM in a read-only transaction".to_string()).into());
                 }
                 let mut context = None;
@@ -297,6 +308,7 @@ impl<'a> Session<'a> {
                     Some((oids, values)) => writer.engine.execute_params(stmt, oids, values)?,
                     None => writer.engine.execute(stmt)?,
                 };
+                self.batch.settings = writer.engine.settings.clone();
                 if writer.engine.in_block() { self.batch.status = b'T'; }
                 return Ok(result);
             }
@@ -316,7 +328,7 @@ impl<'a> Session<'a> {
         let mut count = 0usize;
         for values in result.rows.iter().skip(*next).take(max) {
             self.batch.check_cancel()?;
-            row(out, result, values, formats)?;
+            row(out, result, next.saturating_add(count), values, formats)?;
             flush_large(stream, out)?;
             count = count.saturating_add(1);
         }
@@ -326,7 +338,7 @@ impl<'a> Session<'a> {
         *next = next.saturating_add(count);
         if count == max {
             wire::put_empty(out, b's');
-        } else if !simple && result.tag.starts_with("SELECT ") {
+        } else if !simple && result.columns.is_some() && result.tag.starts_with("SELECT ") {
             wire::put_command_complete(out, &format!("SELECT {}", count));
         } else {
             wire::put_command_complete(out, &result.tag);
@@ -419,6 +431,7 @@ impl<'a> Session<'a> {
 
     fn exchange(&mut self, stream: &mut TcpStream) -> Response {
         let mut out = Vec::new();
+        let mut reported = self.batch.settings.clone();
         loop {
             let (tag, body) = frame(stream)?;
             if self.skip && tag != b'S' && tag != b'X' { continue; }
@@ -433,7 +446,15 @@ impl<'a> Session<'a> {
             let failed = match result {
                 Ok(()) => false,
                 Err(Failure::Sql(error)) => {
-                    let error = self.finish(false, &mut out).err().unwrap_or(error);
+                    let mut error = error;
+                    if error.code == "57014" && self.batch.settings.expired().unwrap_or(false) {
+                        error.message = "canceling statement due to statement timeout".to_string();
+                    }
+                    let mut error = self.finish(false, &mut out).err().unwrap_or(error);
+                    if let Some((detail,context)) = error.detail.as_deref().and_then(|d| d.split_once("\nCONTEXT:  ")) {
+                        self.context = Some(context.to_string());
+                        error.detail = Some(detail.to_string());
+                    }
                     if self.batch.status == b'T' { self.batch.status = b'E'; }
                     wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &error, &self.text), self.context.as_deref());
                     self.skip = tag != b'Q' && tag != b'S';
@@ -441,6 +462,10 @@ impl<'a> Session<'a> {
                 }
                 Err(other) => return Err(other),
             };
+            for (name, value) in self.batch.settings.changes(&reported) {
+                wire::put_parameter_status(&mut out, name, &value);
+            }
+            reported = self.batch.settings.clone();
             if tag == b'Q' || tag == b'S' {
                 wire::put_ready_for_query(&mut out, self.batch.status);
             }
@@ -453,14 +478,16 @@ impl<'a> Session<'a> {
 }
 
 fn command(tag: String) -> QueryResult {
-    QueryResult { tag, rows: Vec::new(), columns: None, notices: Vec::new() }
+    QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool) -> io::Result<()> {
+pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, application: &str) -> io::Result<()> {
     let mut session = Session {
         batch: batch::Batch::new(shared, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };
+    session.batch.settings = engine::Settings::new(application);
+    session.batch.settings.begin(shared.node.standby());
     // Batch::drop aborts on Terminate, EOF and short writes, even in COPY.
     match session.exchange(stream) {
         Err(Failure::Connection(error)) => Err(error),

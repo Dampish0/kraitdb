@@ -42,8 +42,7 @@ pub fn parameter_type(oid: u32) -> Result<Type, SqlError> {
         700 | 701 => Type::Float8,
         1042 => Type::Bpchar,
         1043 => Type::Varchar,
-        1700 => Type::Numeric,
-        _ => return Err(SqlError::new("42704", format!("type with OID {} does not exist", oid))),
+        _ => Type::extended(oid).ok_or_else(|| SqlError::new("42704", format!("type with OID {} does not exist", oid)))?,
     })
 }
 
@@ -69,6 +68,13 @@ impl Parameters {
 pub struct Schema(Engine);
 
 impl Schema {
+    /// Resolve zone-sensitive literals under the caller's settings even
+    /// when Parse uses a catalog snapshot shared across connections.
+    pub fn describe_in(&mut self, stmt: &Statement, declared: &[u32], settings: &Settings) -> Result<Description,SqlError> {
+        self.0.settings = settings.clone();
+        self.describe(stmt,declared)
+    }
+
     pub fn describe(&mut self, stmt: &Statement, declared: &[u32]) -> Result<Description, SqlError> {
         self.0.describe(stmt, declared)
     }
@@ -78,6 +84,8 @@ impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
         Schema(Engine {
+            settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+            patterns: Mutex::new(regex::Cache::new(32)),
             tables: self.tables.clone(), store: None, replication: None, admin: false, batch: None, explicit: false,
             stale: false, dirty: false, params: None, cancel: None,
         })
@@ -86,6 +94,10 @@ impl Engine {
     pub fn set_cancel(&mut self, flag: Option<Arc<AtomicBool>>) { self.cancel = flag; }
 
     pub fn check_cancel(&self) -> Result<(), SqlError> {
+        if self.settings.expired()? {
+            if let Some(flag) = &self.cancel { flag.store(true, std::sync::atomic::Ordering::Relaxed); }
+            return Err(SqlError::new("57014", "canceling statement due to statement timeout".to_string()));
+        }
         check_cancel(self.cancel.as_deref())
     }
 
@@ -147,6 +159,8 @@ impl Engine {
 
     fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
         match statement {
+            Statement::Setting { command, name, .. } if command == "show" =>
+                return Ok(self.settings.clone().run(command,name,None)?.columns),
             Statement::Select(s) => return Ok(Some(self.result_columns(&self.plan(s, None, None)?))),
             Statement::Explain(inner) => {
                 self.analyze(inner)?;

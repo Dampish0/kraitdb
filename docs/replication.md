@@ -47,8 +47,8 @@ few replicas the wait is indefinite, including when there are none.
 Use independent trusted standbys. Connections count individually. A client
 with replication privileges can lie about durability.
 
-CancelRequest releases the wait with a warning and a successful local
-commit tag. That transaction may be missing after failover. As with the
+CancelRequest or statement_timeout releases the wait with a warning and a
+successful local commit tag. That transaction may be missing after failover. As with the
 [extended protocol](protocol.md), provisional tags before Sync are not
 commit acknowledgments. A disconnect can leave the outcome unknown.
 
@@ -161,8 +161,12 @@ checkpoint advances local control only after data sync. A reader holds
 the reservation across its entire batch or explicit transaction. Thus
 no reader sees a torn page or half a transfer. Long readers delay replay.
 DDL, DML, COPY FROM and sequence mutations fail with 25006. BEGIN READ WRITE
-fails with 0A000. Startup reports hot standby and read-only flags. SET and
-SHOW are unavailable on this branch. Reconnect for fresh startup flags.
+fails with 0A000. SHOW transaction_read_only reports on
+during recovery even if default_transaction_read_only is off. SET, SHOW
+and RESET work on standbys. ParameterStatus reports in_hot_standby at
+startup and updates it on the next transaction after promotion.
+On a primary, SET default_transaction_read_only = on makes subsequent
+transactions read-only unless explicitly started READ WRITE.
 
 ### Online backup format
 

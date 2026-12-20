@@ -472,6 +472,9 @@ impl Engine {
         let mut sort = Vec::new();
         for item in &s.order_by {
             let bound = resolve_key(&mut binder, &item.expr, &targets)?;
+            if matches!(bound.ty,Type::Json | Type::JsonPath) {
+                return Err(SqlError::at("42883",format!("could not identify an ordering operator for type {}",bound.ty.name()),item.expr.position));
+            }
             if set.is_some() && !matches!(bound.kind, Kind::Column(_)) {
                 return Err(SqlError::at(codes::FEATURE_NOT_SUPPORTED,
                     String::from("invalid UNION/INTERSECT/EXCEPT ORDER BY clause"), leftmost(&item.expr)));
@@ -524,10 +527,13 @@ impl Engine {
     pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
         let plan = self.plan(s, None, None)?;
         let values = plan.execute(&Execution::new(self), &[])?;
-        let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| format_row(r)).collect();
+        let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| format_row(r, &self.settings)).collect();
         let columns = self.result_columns(&plan);
         let tag = format!("SELECT {}", rows.len());
-        Ok(QueryResult { columns: Some(columns), rows, tag, notices: Vec::new() })
+        let typed_rows = if self.params.is_some() && columns.iter().any(|c| Type::extended(c.type_oid).is_some()) {
+            values
+        } else { Vec::new() };
+        Ok(QueryResult { columns: Some(columns), rows, typed_rows, tag, notices: Vec::new() })
     }
 }
 
@@ -581,7 +587,7 @@ impl SetPlan {
         let mut rows = plan.execute(engine, outer)?;
         for row in &mut rows {
             for ((v, target), &ty) in row.iter_mut().zip(plan.targets.iter()).zip(self.types.iter()) {
-                if target.bound.ty != ty { *v = types::cast(v, target.bound.ty, ty)?; }
+                if target.bound.ty != ty { *v = types::cast_in(v, target.bound.ty, ty, engine.engine.clock()?)?; }
             }
         }
         Ok(rows)

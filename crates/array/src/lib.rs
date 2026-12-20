@@ -1,6 +1,6 @@
 //! Row-major PostgreSQL arrays. All constructors check the shape before it becomes observable.
 use std::cmp::Ordering;
-use types::SqlError;
+use sqlbase::SqlError;
 
 mod codec;
 mod elements;

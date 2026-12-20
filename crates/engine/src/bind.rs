@@ -33,6 +33,9 @@ pub(crate) enum Func {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AggFunc {
     Avg,
+    Stats(numeric::Aggregate),
+    JsonArray(bool),
+    JsonObject(bool),
     BoolAnd,
     BoolOr,
     StringAgg,
@@ -98,6 +101,7 @@ pub(crate) enum Kind {
     /// `nullif(a, b)`: `test` is the bound `a = b`, and `value` is `a`.
     NullIf { test: Box<Bound>, value: Box<Bound> },
     Func(Func, Vec<Bound>),
+    Call(String, Vec<Bound>),
 }
 
 /// Positions are diagnostic metadata. GROUP BY compares expression structure.
@@ -117,7 +121,7 @@ impl Bound {
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
             | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } => vec![a, b],
-            Func(_, args) | Coalesce(args) | InList { tests: args, .. }
+            Call(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
             | Extreme { args, .. } => args.iter().collect(),
             Like { operand, pattern, escape, .. } => {
                 let mut v: Vec<&Bound> = vec![operand, pattern];
@@ -151,6 +155,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
     matches!(
         (from, to),
         (Int4, Int8) | (Int4, Float8) | (Int4, Numeric) | (Int8, Float8) | (Int8, Numeric) | (Numeric, Float8)
+            | (Date, Timestamp | Timestamptz) | (Timestamp, Timestamptz)
             | (Varchar, Text) | (Text, Varchar) | (Bpchar, Text | Varchar) | (Text | Varchar, Bpchar)
     )
 }
@@ -159,12 +164,14 @@ fn assignment_cast(from: Type, to: Type) -> bool {
     use Type::*;
     // Any type converts to a string type in an assignment, through its text form.
     matches!((from, to), (Int8, Int4) | (Float8, Int4) | (Float8, Int8) | (Float8, Numeric) | (Numeric, Int4) | (Numeric, Int8))
+        || matches!((from,to), (Timestamp | Timestamptz, Date | Time | Timestamp) | (Time, Interval | Timetz) | (Timetz,Time) | (Timestamptz,Timetz)
+            | (Interval, Time) | (Json, Jsonb) | (Jsonb, Json))
         || matches!(to, Text | Varchar | Bpchar)
 }
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar | Bpchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4))
+    matches!(from, Text | Varchar | Bpchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int4 | Int8 | Float8))
 }
 
 fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
@@ -215,6 +222,22 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
         }
         Err(e) => return Err(e.or_at(position)),
     };
+    if ty == Type::Numeric && !type_name.modifiers.is_empty() {
+        let (p,s) = match type_name.modifiers.as_slice() {
+            [p] => (*p, 0),
+            [p,s] => (*p,*s),
+            _ => return Err(SqlError::at("42601", "invalid NUMERIC type modifier".to_string(), position)),
+        };
+        if !(1..=1000).contains(&p) {
+            return Err(SqlError::at("22023", format!("NUMERIC precision {} must be between 1 and 1000", p), position));
+        }
+        if !(-1000..=1000).contains(&s) {
+            return Err(SqlError::at("22023", format!("NUMERIC scale {} must be between -1000 and 1000", s), position));
+        }
+        return Ok((ty, Some(((p << 16) | (s & 2047)) as usize)));
+    }
+    if matches!(ty, Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval)
+        && matches!(type_name.modifiers.as_slice(), [n] if *n >= 0) { return Ok((ty, None)); }
     if matches!(ty, Type::Varchar | Type::Bpchar) {
         let label = if ty == Type::Bpchar { "char" } else { "varchar" };
         return match type_name.modifiers.as_slice() {
@@ -242,6 +265,11 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
     Ok((ty, None))
 }
 
+/// PostgreSQL stores the signed scale in the low eleven bits.
+pub(crate) fn precision(raw: usize) -> (i32,i32) {
+    ((raw >> 16) as i32, ((raw as i32 & 2047) ^ 1024) - 1024)
+}
+
 fn typmod_of(max_length: Option<usize>) -> i32 {
     match max_length {
         Some(n) => i32::try_from(n).ok().and_then(|n| n.checked_add(4)).unwrap_or(-1),
@@ -259,6 +287,7 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             _ => (None, 0),
         },
         ExprKind::Column { name, .. } => (Some(name.clone()), 2),
+        ExprKind::Function { name, .. } if matches!(name.as_str(), "similar" | "!similar") => (None,0),
         ExprKind::Function { name, .. } => (Some(name.clone()), 2),
         ExprKind::Cast { operand, type_name } => {
             let (inner, strength) = figure_name(operand);
@@ -325,6 +354,10 @@ fn numeric_rank(ty: Type) -> u8 {
 fn unify(a: Type, b: Type) -> Option<Type> {
     if a == b {
         return Some(a);
+    }
+    if a.temporal().is_some() && b.temporal().is_some() {
+        if implicit_cast(a,b) { return Some(b); }
+        if implicit_cast(b,a) { return Some(a); }
     }
     if a.is_numeric() && b.is_numeric() {
         return Some(if numeric_rank(a) >= numeric_rank(b) { a } else { b });
@@ -423,7 +456,7 @@ impl<'a> Binder<'a> {
                     UnaryOp::Minus | UnaryOp::Plus => {
                         let symbol = if *op == UnaryOp::Minus { "-" } else { "+" };
                         let b = if b.ty == Type::Unknown { self.coerce_implicit(b, Type::Float8)? } else { b };
-                        if !b.ty.is_numeric() {
+                        if !b.ty.is_numeric() && b.ty != Type::Interval {
                             return Err(SqlError::at(
                                 codes::UNDEFINED_FUNCTION,
                                 format!("operator does not exist: {} {}", symbol, b.ty.name()),
@@ -650,7 +683,7 @@ impl<'a> Binder<'a> {
     ) -> Result<Option<Bound>, SqlError> {
         let mut b = b;
         let typmod = typmod_of(max_length);
-        let truncate = if coercion == Coercion::Explicit && matches!(to, Type::Varchar | Type::Bpchar) { max_length } else { None };
+        let truncate = if coercion == Coercion::Explicit && matches!(to, Type::Varchar | Type::Bpchar | Type::Numeric) { max_length } else { None };
         if b.ty == Type::Unknown {
             if let (Kind::Param(n), Some(engine)) = (&b.kind, self.engine) {
                 engine.infer(*n, to.oid(), b.pos)?;
@@ -658,10 +691,24 @@ impl<'a> Binder<'a> {
             }
             if let Kind::Const(value) = &b.kind {
                 let value = match value {
+                    Value::Text(s) if to.temporal().is_some() || to == Type::Timetz => {
+                        // A DEFAULT is rebound without an engine. Defer local
+                        // time interpretation until its transaction is known.
+                        if self.engine.is_none() {
+                            types::parse_text(to,s).map_err(|e| e.or_at(b.pos))?;
+                            return Ok(Some(Bound { kind: Kind::Cast { operand: Box::new(b), truncate }, ty: to, typmod, pos }));
+                        }
+                        let clock = self.engine.ok_or_else(crate::no_transaction)?.clock()?;
+                        types::parse_in(to, s, clock).map_err(|e| e.or_at(b.pos))?
+                    }
                     Value::Text(s) => parse_text(to, s).map_err(|e| e.or_at(b.pos))?,
                     other => other.clone(),
                 };
                 let value = match (value, truncate) {
+                    (Value::Number(x), Some(n)) => {
+                        let (p,s) = precision(n);
+                        Value::Number(x.coerce(p,s)?)
+                    }
                     (Value::Bpchar(s), Some(n)) => types::bpchar(&s, n, true)?,
                     (Value::Text(s), Some(n)) => Value::Text(s.chars().take(n).collect()),
                     (v, _) => v,
@@ -739,6 +786,9 @@ impl<'a> Binder<'a> {
             BinaryOp::GtEq => cmp(CmpOp::GtEq),
             _ => None,
         };
+        if let Some((params,ty)) = crate::scalar::operator(op.symbol(),l.ty,r.ty) {
+            return crate::scalar::bind(self,op.symbol(),vec![l,r],params,ty,at);
+        }
         if let Some(c) = comparison {
             return self.compare(c, op.symbol(), l, r, at);
         }
@@ -765,11 +815,7 @@ impl<'a> Binder<'a> {
                     return Err(not_exist_operator(l.ty, "^", r.ty, at));
                 }
                 if (l.ty == Type::Numeric || r.ty == Type::Numeric) && l.ty != Type::Float8 && r.ty != Type::Float8 {
-                    return Err(SqlError::at(
-                        codes::FEATURE_NOT_SUPPORTED,
-                        String::from("exponentiation of numeric values is not supported yet"),
-                        at,
-                    ));
+                    return crate::functions::bind(self, "power", vec![l,r], at);
                 }
                 let l = self.coerce_implicit(l, Type::Float8)?;
                 let r = self.coerce_implicit(r, Type::Float8)?;
@@ -847,6 +893,9 @@ impl<'a> Binder<'a> {
     /// Resolves the operand types of a comparison, PostgreSQL's way.
     fn comparison_operands(&mut self, l: Bound, r: Bound, symbol: &str, at: usize) -> Result<(Bound, Bound), SqlError> {
         use Type::*;
+        if matches!(l.ty, Json | JsonPath) || matches!(r.ty, Json | JsonPath) {
+            return Err(not_exist_operator(l.ty,symbol,r.ty,at));
+        }
         match (l.ty, r.ty) {
             (Unknown, Unknown) => {
                 let l = self.coerce_implicit(l, Text)?;
@@ -860,7 +909,9 @@ impl<'a> Binder<'a> {
             }
             (Bpchar, Bpchar) => Ok((l, r)),
             (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
-            (Bool, Bool) => Ok((l, r)),
+            (a,b) if a == b && (a.temporal().is_some() || matches!(a, Bool | Jsonb | TextArray | Timetz)) => Ok((l,r)),
+            (a,b) if a.temporal().is_some() && implicit_cast(a,b) => Ok((self.coerce_implicit(l,b)?,r)),
+            (a,b) if b.temporal().is_some() && implicit_cast(b,a) => Ok((l,self.coerce_implicit(r,a)?)),
             (a, b) if a.is_numeric() && b.is_numeric() => {
                 let target = if a == Float8 || b == Float8 {
                     Float8
@@ -884,7 +935,9 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and");
+        let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
+            | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
+            | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg");
         if aggregate && self.in_aggregate {
             return Err(SqlError::at(
                 codes::GROUPING_ERROR,
@@ -910,6 +963,10 @@ impl<'a> Binder<'a> {
         }
         if aggregate {
             let mut separator = None;
+            if matches!(name, "json_object_agg" | "jsonb_object_agg") {
+                if bound.len() != 2 { return Err(not_exist_function(name, &bound, at)); }
+                separator = bound.pop();
+            }
             if name == "string_agg" {
                 if bound.len() != 2 || !bound.iter().all(|a| a.ty.is_text()) {
                     return Err(not_exist_function(name, &bound, at));
@@ -1041,6 +1098,20 @@ impl<'a> Binder<'a> {
         };
         use Type::*;
         match name {
+            "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
+                if matches!(arg.ty, Int4 | Int8 | Numeric) => {
+                    use numeric::Aggregate::*;
+                    let op = match name {
+                        "stddev_pop" => StddevPop, "stddev" | "stddev_samp" => StddevSamp,
+                        "var_pop" => VarPop, _ => VarSamp,
+                    };
+                    Ok((AggFunc::Stats(op),Some(arg),Numeric))
+                }
+            "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg" => {
+                let b = name.starts_with("jsonb");
+                let f = if name.contains("object") { AggFunc::JsonObject(b) } else { AggFunc::JsonArray(b) };
+                Ok((f,Some(arg),if b { Jsonb } else { Json }))
+            }
             "count" => Ok((AggFunc::Count, Some(arg), Int8)),
             "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
             "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
@@ -1070,7 +1141,7 @@ impl<'a> Binder<'a> {
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int4 | Int8 | Float8 | Numeric | Text | Bpchar => arg,
+                    Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Date | Timestamp | Timestamptz | Interval | Time => arg,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),
                 };
