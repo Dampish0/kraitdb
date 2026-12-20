@@ -1,11 +1,32 @@
-//! Hashes for PostgreSQL verifiers. Both hashes work modulo 2^32, even in checked builds.
+//! Primitives shared by PostgreSQL authentication and TLS.
+mod hash;
+mod aead;
+mod aes;
+mod chacha;
+mod field;
+mod fe;
+mod der;
+mod keys;
+pub use keys::{PrivateKey, certificate_der, certificates_pem};
+mod p256;
+pub use p256::{p256_ecdh, p256_public, ecdsa_sign, ecdsa_verify};
+mod curve25519;
+pub use curve25519::{x25519, x25519_public, ed25519_sign, ed25519_verify, ed25519_public};
+#[cfg(test)]
+mod vectors;
+pub use aead::Aead;
+pub use hash::{Hash, Transcript, sha256, hmac, pbkdf2};
 
 use std::fs::File;
 use std::io::{self, Read};
 
 /// Never substitute a timestamp or a counter for a missing random source.
 pub fn random(bytes: &mut [u8]) -> io::Result<()> {
-    File::open("/dev/urandom")?.read_exact(bytes)
+    let result = File::open("/dev/urandom").and_then(|mut file| file.read_exact(bytes));
+    if result.is_err() {
+        wipe(bytes);
+    }
+    result
 }
 
 /// Length is public. Accumulate every difference before deciding equality.
@@ -20,17 +41,32 @@ pub fn equal(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// SHA-256 and MD5 share the padding rule except for the length's byte order.
-fn padded(input: &[u8], little: bool) -> Vec<u8> {
-    let bits = (input.len() as u64).wrapping_mul(8);
-    let mut data = input.to_vec();
-    data.push(0x80);
-    while data.len() % 64 != 56 {
-        data.push(0);
+
+/// Callers keep ownership of input buffers and must clear their own copies.
+pub fn wipe(bytes: &mut [u8]) {
+    bytes.fill(0);
+    std::hint::black_box(bytes);
+}
+
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
     }
-    let suffix = if little { bits.to_le_bytes() } else { bits.to_be_bytes() };
-    data.extend_from_slice(&suffix);
-    data
+
+    /// Generates a 32-byte seed. P-256 callers must validate the scalar.
+    pub fn generate() -> io::Result<Secret> {
+        let mut bytes = vec![0u8; 32];
+        random(&mut bytes)?;
+        Ok(Secret(bytes))
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
 }
 
 fn words(block: &[u8], little: bool) -> [u32; 16] {
@@ -45,93 +81,6 @@ fn words(block: &[u8], little: bool) -> [u32; 16] {
     out
 }
 
-const SHA_K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-];
-
-fn sha_block(state: &mut [u32; 8], block: &[u8]) {
-    let mut w = [0u32; 64];
-    for (dst, src) in w.iter_mut().zip(words(block, false)) {
-        *dst = src;
-    }
-    // Generate the 48 remaining words from the preceding window of 16.
-    for i in 0usize..48 {
-        let x = w.get(i + 1).copied().unwrap_or(0);
-        let y = w.get(i + 14).copied().unwrap_or(0);
-        let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
-        let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
-        let sum = w.get(i).copied().unwrap_or(0).wrapping_add(s0)
-            .wrapping_add(w.get(i + 9).copied().unwrap_or(0)).wrapping_add(s1);
-        if let Some(slot) = w.get_mut(i + 16) {
-            *slot = sum;
-        }
-    }
-    let mut work = *state;
-    for (k, word) in SHA_K.iter().zip(w.iter()) {
-        let [a, b, c, d, e, f, g, h] = work;
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let choose = (e & f) ^ (!e & g);
-        let t1 = h.wrapping_add(s1).wrapping_add(choose).wrapping_add(*k).wrapping_add(*word);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let majority = (a & b) ^ (a & c) ^ (b & c);
-        let t2 = s0.wrapping_add(majority);
-        work = [t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g];
-    }
-    for (dst, value) in state.iter_mut().zip(work) {
-        *dst = dst.wrapping_add(value);
-    }
-}
-
-pub fn sha256(input: &[u8]) -> Vec<u8> {
-    let mut state = [
-        0x6a09e667u32, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ];
-    for block in padded(input, false).chunks_exact(64) {
-        sha_block(&mut state, block);
-    }
-    let mut digest = Vec::new();
-    for word in state {
-        digest.extend_from_slice(&word.to_be_bytes());
-    }
-    digest
-}
-
-pub fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut key = if key.len() > 64 { sha256(key) } else { key.to_vec() };
-    key.resize(64, 0);
-    let mut inner = Vec::new();
-    let mut outer = Vec::new();
-    for byte in key {
-        inner.push(byte ^ 0x36);
-        outer.push(byte ^ 0x5c);
-    }
-    inner.extend_from_slice(data);
-    outer.extend_from_slice(&sha256(&inner));
-    sha256(&outer)
-}
-
-/// SCRAM's Hi() needs exactly one 32-byte block. Callers validate iterations >= 1.
-pub fn pbkdf2(password: &[u8], salt: &[u8], iterations: u32) -> Vec<u8> {
-    let mut first = salt.to_vec();
-    first.extend_from_slice(&1u32.to_be_bytes());
-    let mut u = hmac(password, &first);
-    let mut output = u.clone();
-    for _ in 1..iterations {
-        u = hmac(password, &u);
-        for (dst, byte) in output.iter_mut().zip(u.iter()) {
-            *dst ^= *byte;
-        }
-    }
-    output
-}
 
 const MD5_K: [u32; 64] = [
     0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
@@ -147,7 +96,7 @@ const MD5_K: [u32; 64] = [
 const ROTATIONS: [u32; 16] = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
 
 fn md5_block(state: &mut [u32; 4], block: &[u8]) {
-    let m = words(block, true);
+    let mut m = words(block, true);
     let mut work = *state;
     for (i, k) in MD5_K.iter().enumerate() {
         let [a, b, c, d] = work;
@@ -165,13 +114,17 @@ fn md5_block(state: &mut [u32; 4], block: &[u8]) {
     for (dst, value) in state.iter_mut().zip(work) {
         *dst = dst.wrapping_add(value);
     }
+    m.fill(0);
+    work.fill(0);
+    std::hint::black_box((&m, &work));
 }
 
 fn hex(bytes: &[u8]) -> String {
     let mut text = String::new();
     for byte in bytes {
         for digit in [*byte >> 4, *byte & 15] {
-            text.push((if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) }) as char);
+            let letter = 0u8.wrapping_sub(9u8.wrapping_sub(digit) >> 7);
+            text.push((b'0' + digit + (letter & 39)) as char);
         }
     }
     text
@@ -180,14 +133,30 @@ fn hex(bytes: &[u8]) -> String {
 /// PostgreSQL uses lowercase hex in both stages of its legacy MD5 challenge.
 pub fn md5(input: &[u8]) -> String {
     let mut state = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
-    for block in padded(input, true).chunks_exact(64) {
+    let mut blocks = input.chunks_exact(64);
+    for block in blocks.by_ref() {
         md5_block(&mut state, block);
     }
-    let mut digest = Vec::new();
+    let mut tail = Vec::with_capacity(128);
+    tail.extend_from_slice(blocks.remainder());
+    tail.push(0x80);
+    while tail.len() % 64 != 56 {
+        tail.push(0);
+    }
+    tail.extend_from_slice(&((input.len() as u64) << 3).to_le_bytes());
+    for block in tail.chunks_exact(64) {
+        md5_block(&mut state, block);
+    }
+    wipe(&mut tail);
+    let mut digest = Vec::with_capacity(16);
     for word in state {
         digest.extend_from_slice(&word.to_le_bytes());
     }
-    hex(&digest)
+    let out = hex(&digest);
+    wipe(&mut digest);
+    state.fill(0);
+    std::hint::black_box(&state);
+    out
 }
 
 #[cfg(test)]
