@@ -2,6 +2,9 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod definition;
+mod index;
+mod access;
+mod explain;
 use store::{Options, Store, Txn};
 mod bind;
 mod catalog;
@@ -258,14 +261,6 @@ fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
     Ok(row)
 }
 
-fn duplicate_key(table: &Table, row: &[Value]) -> SqlError {
-    SqlError::new(
-        codes::UNIQUE_VIOLATION,
-        format!("duplicate key value violates unique constraint \"{}\"", table.primary_key_name()),
-    )
-    .with_detail(table.duplicate_detail(row))
-}
-
 fn format_row(values: &[Value]) -> Vec<Option<String>> {
     values.iter().map(format_text).collect()
 }
@@ -274,10 +269,24 @@ impl Engine {
     /// Store::open completes recovery before we inspect any definitions or keys.
     pub fn open(dir: &str, options: Options) -> Result<Engine, SqlError> {
         let store = Store::open(dir, options)?;
-        let mut tx = store.begin()?;
+        let tx = store.begin()?;
         let tables = definition::load(&tx)?;
-        tx.commit()?;
-        Ok(Engine { tables, store: Some(store), batch: None, explicit: false, stale: false, dirty: false })
+        let mut engine = Engine { tables, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false };
+        // Upgrade M2 primary keys once. A version-two definition always
+        // specifies its backing tree, so normal startup reads no heap rows.
+        let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
+        for mut table in legacy {
+            engine.primary(&mut table)?;
+            table.save(engine.batch.as_mut().ok_or_else(no_transaction)?)?;
+            engine.tables.insert(table.name.clone(), table);
+        }
+        if std::env::var("KRAIT_CHECK_INDEX").is_ok() {
+            for table in engine.tables.values() {
+                for index in &table.indexes { index.check(table, engine.tx()?)?; }
+            }
+        }
+        engine.end_batch(true)?;
+        Ok(engine)
     }
 
     pub fn close(&mut self) -> Result<(), SqlError> {
@@ -334,7 +343,7 @@ impl Engine {
     }
 
     /// A mark covers heap, registry and catalog edits together. After rollback
-    /// the next statement sees the restored definitions and uniqueness sets.
+    /// the next statement sees the restored table and index definitions.
     pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
         let standalone = self.batch.is_none();
         self.begin_batch()?;
@@ -349,7 +358,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::Maintenance { .. } | Statement::Begin);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin);
         self.dirty |= writes;
         let result = self.run(statement);
         if result.is_err() {
@@ -375,6 +384,9 @@ impl Engine {
                 if let Some(name) = table { self.ddl_table(name)?; }
                 Ok(QueryResult::command(String::from(if *vacuum { "VACUUM" } else { "ANALYZE" })))
             }
+            Statement::Explain(inner) => self.explain(inner),
+            Statement::CreateIndex(s) => self.create_index(s),
+            Statement::DropIndex(s) => self.drop_index(s),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
             Statement::Begin => {
@@ -576,9 +588,10 @@ impl Engine {
         // Evaluate subqueries against the pre-statement heap, even when
         // they refer back to the target of this UPDATE.
         let mut pending = Vec::new();
-        for (tid, old) in table.scan(self.tx()?)? {
+        let plan = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
+        plan.scan(self.tx()?, table, |tid, old| {
             if let Some(f) = &filter {
-                if !is_true(&eval(&Execution::new(self), f, &old, &[])?) { continue; }
+                if !is_true(&eval(&Execution::new(self), f, &old, &[])?) { return Ok(true); }
             }
             let mut row = old.clone();
             for (index, b) in &assignments {
@@ -586,7 +599,8 @@ impl Engine {
                 if let Some(slot) = row.get_mut(*index) { *slot = value; }
             }
             pending.push((tid, old, check_row(table, row)?));
-        }
+            Ok(true)
+        })?;
         let count = pending.len();
         let (table, tx) = self.writer(&name)?;
         for (tid, old, row) in pending {
@@ -607,12 +621,14 @@ impl Engine {
             None => None,
         };
         let mut pending = Vec::new();
-        for (tid, row) in table.scan(self.tx()?)? {
+        let plan = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
+        plan.scan(self.tx()?, table, |tid, row| {
             if let Some(f) = &filter {
-                if !is_true(&eval(&Execution::new(self), f, &row, &[])?) { continue; }
+                if !is_true(&eval(&Execution::new(self), f, &row, &[])?) { return Ok(true); }
             }
             pending.push((tid, row));
-        }
+            Ok(true)
+        })?;
         let name = table.name.clone();
         let count = pending.len();
         let (table, tx) = self.writer(&name)?;
@@ -631,7 +647,7 @@ impl Engine {
             }
         }
         let name = s.name.name.clone();
-        let exists = self.tables.contains_key(&name);
+        let exists = self.relation_exists(&name);
         if exists && s.if_not_exists {
             return Ok(QueryResult::command(String::from("CREATE TABLE")).with_notice(
                 "NOTICE",
@@ -711,8 +727,14 @@ impl Engine {
 
         let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
         let oid = tx.create_relation()?;
-        let table = Table { key_name: None, name: name.clone(), oid, columns, primary_key, keys: BTreeSet::new() };
-        table.save(tx)?;
+        let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
+        let mut table = Table { key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        if !table.primary_key.is_empty() { self.primary(&mut table)?; }
+        for c in &s.columns {
+            if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
+        }
+        for (constraint, ids) in &s.unique { self.unique(&mut table, constraint.clone(), ids)?; }
+        table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(name, table);
         Ok(QueryResult::command(String::from("CREATE TABLE")))
     }
@@ -738,8 +760,12 @@ impl Engine {
             match self.tables.remove(&name.name) {
                 Some(table) => {
                     let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+                    for index in table.indexes { tx.drop_relation(index.oid)?; }
                     tx.catalog_delete(table.oid)?;
                     tx.drop_relation(table.oid)?;
+                }
+                None if self.relation_exists(&name.name) => {
+                    return Err(SqlError::new("42809", format!("\"{}\" is not a table", name.name)));
                 }
                 None => {
                     if s.if_exists {
@@ -951,6 +977,28 @@ mod tests {
             == vec![vec![s("A Bc"),s("--a"),s("a "),s("y"),None]]);
         assert!(code(&mut e, "SELECT substr('x',1,-1)") == "22011");
         assert!(code(&mut e, "SELECT split_part('a',',',0)") == "22023");
+    }
+
+    #[test]
+    fn indexed_join_and_target_plans() {
+        let mut e = database("paths");
+        assert!(run(&mut e, "CREATE TABLE a(i int); CREATE TABLE b(i int PRIMARY KEY,j int);
+            INSERT INTO a VALUES (1),(NULL),(4); INSERT INTO b VALUES(1,8),(2,9)").is_ok());
+        let plan = rows(&mut e, "EXPLAIN SELECT * FROM a JOIN b ON a.i=b.i");
+        assert!(plan.contains(&vec![s("  ->  Index Scan using b_pkey on b")]));
+        assert!(rows(&mut e, "SELECT j FROM a LEFT JOIN b USING(i) ORDER BY j")
+            == vec![vec![s("8")], vec![None], vec![None]]);
+        assert!(rows(&mut e, "EXPLAIN UPDATE b SET i=i+10 WHERE i>=1")
+            .contains(&vec![s("  ->  Index Scan using b_pkey on b")]));
+        assert!(rows(&mut e, "EXPLAIN DELETE FROM b WHERE i=1")
+            .contains(&vec![s("        Index Cond: (i = 1)")]));
+        assert!(rows(&mut e, "EXPLAIN SELECT i FROM b ORDER BY i DESC LIMIT 1")
+            .contains(&vec![s("  ->  Index Scan Backward using b_pkey on b")]));
+        assert!(run(&mut e, "UPDATE b SET i=i+10 WHERE i>=1").is_ok());
+        assert!(rows(&mut e, "SELECT i FROM b WHERE i IN (NULL,11,11,12) ORDER BY i")
+            == vec![vec![s("11")], vec![s("12")]]);
+        assert!(rows(&mut e, "SELECT i FROM b WHERE i>=1 AND EXISTS (SELECT j FROM b x WHERE x.i=11) ORDER BY i LIMIT 1")
+            == vec![vec![s("11")]]);
     }
 
     #[test]

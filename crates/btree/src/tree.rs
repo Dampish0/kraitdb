@@ -62,6 +62,11 @@ impl Btree {
         Ok(tree)
     }
 
+    /// The store logs ordering metadata so restart undo needs no engine catalog.
+    pub fn specification(&self) -> &Spec {
+        &self.spec
+    }
+
     /// Mirror BufferPool::set_redo_lsn at startup and each checkpoint.
     pub fn set_redo_lsn(&self, lsn: u64) -> Result<(), SqlError> {
         *self.structure.write().map_err(|_| internal())? = lsn;

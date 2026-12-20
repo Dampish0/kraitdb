@@ -37,6 +37,15 @@ impl Btree {
     pub fn range<F>(&self, lower: Bound<'_>, upper: Bound<'_>, direction: Direction, visit: F)
         -> Result<(), SqlError>
     where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
+        let _lock = self.structure.read().map_err(|_| internal())?;
+        self.range_isolated(lower, upper, direction, visit)
+    }
+
+    /// The caller holds the store writer reservation throughout this scan.
+    /// No structural writer can race, and a subquery can read this tree again.
+    pub fn range_isolated<F>(&self, lower: Bound<'_>, upper: Bound<'_>, direction: Direction, visit: F)
+        -> Result<(), SqlError>
+    where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
         let cols = &self.spec.columns;
         let lo = match lower {
             Bound::Unbounded => Vec::new(),
@@ -51,7 +60,6 @@ impl Btree {
             Bound::Included(v) => after(encode(cols, v)?),
             Bound::Excluded(v) => Some(encode(cols, v)?),
         };
-        let _lock = self.structure.read().map_err(|_| internal())?;
         self.scan(&self.meta()?, &lo, hi.as_deref(), direction, visit)
     }
 

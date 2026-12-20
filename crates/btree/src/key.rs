@@ -42,7 +42,7 @@ impl Spec {
         Ok(bytes)
     }
 
-    pub(crate) fn key(&self, values: &[Value]) -> Result<Vec<u8>, SqlError> {
+    pub fn key(&self, values: &[Value]) -> Result<Vec<u8>, SqlError> {
         if values.len() != self.columns.len() {
             return Err(invalid("wrong number of index columns"));
         }
@@ -87,8 +87,9 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
                     else if *v < 0.0 { !v.to_bits() } else { v.to_bits() ^ sign };
                 out.extend_from_slice(&bits.to_be_bytes());
             }
-            (Type::Text | Type::Varchar, Value::Text(s)) => {
-                for b in s.bytes() {
+            (Type::Text | Type::Varchar, Value::Text(s)) | (Type::Bpchar, Value::Bpchar(s)) => {
+                let text = if col.ty == Type::Bpchar { s.trim_end_matches(' ') } else { s.as_str() };
+                for b in text.bytes() {
                     out.push(b);
                     if b == 0 {
                         out.push(255);

@@ -1,0 +1,111 @@
+//! Text plans share access-path selection with execution. No cost estimates.
+use super::*;
+use bind::CmpOp;
+
+pub fn node(lines: &mut Vec<String>, depth: usize, label: &str) {
+    if depth == 0 { lines.push(label.to_string()); }
+    else { lines.push(format!("{}->  {}", " ".repeat(depth.saturating_sub(4)), label)); }
+}
+
+fn expression(table: &Table, b: &Bound, depth: usize) -> String {
+    if depth == 0 { return "...".to_string(); }
+    let child = |c: &Bound| expression(table, c, depth - 1);
+    match &b.kind {
+        Kind::Column(i) => table.columns.get(*i).map(|c| c.name.clone()).unwrap_or_default(),
+        Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) =>
+            format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
+        Kind::Const(Value::Null) => "NULL".to_string(),
+        Kind::Const(v) => display(v),
+        Kind::NumericLiteral(n) => n.clone(),
+        Kind::Cast { operand, .. } => format!("({})::{}", child(operand), b.ty.name()),
+        Kind::Neg(a) => format!("-{}", child(a)),
+        Kind::Arith(op, a, c) => format!("({} {} {})", child(a), op.symbol(), child(c)),
+        Kind::Cmp(op, a, c) => {
+            let sign = match op {
+                CmpOp::Eq => "=", CmpOp::NotEq => "<>", CmpOp::Lt => "<",
+                CmpOp::Gt => ">", CmpOp::LtEq => "<=", CmpOp::GtEq => ">=",
+            };
+            format!("({} {} {})", child(a), sign, child(c))
+        }
+        Kind::IsNull { operand, negated } =>
+            format!("({} IS {}NULL)", child(operand), if *negated { "NOT " } else { "" }),
+        Kind::InList { tests, negated } => {
+            let parts: Vec<_> = tests.iter().map(|test| child(test)).collect();
+            format!("{}({})", if *negated { "NOT " } else { "" }, parts.join(" OR "))
+        }
+        Kind::And(a, c) => format!("({} AND {})", child(a), child(c)),
+        Kind::Or(a, c) => format!("({} OR {})", child(a), child(c)),
+        Kind::Not(a) => format!("(NOT {})", child(a)),
+        _ => "(expression)".to_string(),
+    }
+}
+
+pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
+    filter: Option<&Bound>) {
+    let label = match path.index {
+        Some(i) => format!("Index Scan{} using {} on {}", if path.backward { " Backward" } else { "" },
+            i.spec.name, table.name),
+        None => format!("Seq Scan on {}", table.name),
+    };
+    node(lines, depth, &label);
+    for (used, name) in [(true, "Index Cond"), (false, "Filter")] {
+        let mut parts = Vec::new();
+        for (i, b) in access::terms(filter).into_iter().enumerate() {
+            if path.used.contains(&i) == used { parts.push(expression(table, b, sql::MAX_HEIGHT)); }
+        }
+        if !parts.is_empty() {
+            let mut clause = parts.join(" AND ");
+            if parts.len() > 1 { clause = format!("({})", clause); }
+            lines.push(format!("{}  {}: {}", " ".repeat(depth), name, clause));
+        }
+    }
+}
+
+pub fn sort(lines: &mut Vec<String>, depth: usize, table: &Table, keys: &[SortKey]) {
+    node(lines, depth, "Sort");
+    let mut labels = Vec::new();
+    for k in keys {
+        let mut label = expression(table, &k.bound, sql::MAX_HEIGHT);
+        if k.descending { label.push_str(" DESC"); }
+        if k.descending != k.nulls_first {
+            label.push_str(if k.nulls_first { " NULLS FIRST" } else { " NULLS LAST" });
+        }
+        labels.push(label);
+    }
+    lines.push(format!("{}  Sort Key: {}", " ".repeat(depth), labels.join(", ")));
+}
+
+impl Engine {
+    fn explain_target(&self, lines: &mut Vec<String>, command: &str, target: &sql::TableRef,
+        filter: Option<&sql::Expr>) -> Result<(), SqlError> {
+        let table = self.lookup(&target.name)?;
+        let scope = Scope::table(table, target)?;
+        let mut binder = Binder::query(self, Some(&scope), "WHERE");
+        let filter = match filter {
+            Some(e) => {
+                let b = binder.bind(e)?;
+                Some(binder.require_bool(b, "WHERE")?)
+            }
+            None => None,
+        };
+        node(lines, 0, &format!("{} on {}", command, table.name));
+        let path = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
+        scan(lines, 6, table, &path, filter.as_ref());
+        Ok(())
+    }
+
+    pub fn explain(&self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        let mut lines = Vec::new();
+        match statement {
+            Statement::Select(s) => self.plan(s, None, None)?.explain(self, &mut lines)?,
+            Statement::Update(s) => self.explain_target(&mut lines, "Update", &s.table, s.filter.as_ref())?,
+            Statement::Delete(s) => self.explain_target(&mut lines, "Delete", &s.table, s.filter.as_ref())?,
+            _ => return Err(SqlError::new("0A000", "unsupported EXPLAIN statement".to_string())),
+        }
+        let mut result = QueryResult::command("EXPLAIN".to_string());
+        result.columns = Some(vec![Column { name: "QUERY PLAN".to_string(), type_oid: Type::Text.oid(),
+            type_size: -1, type_modifier: -1, table_oid: 0, column_number: 0 }]);
+        result.rows = lines.into_iter().map(|line| vec![Some(line)]).collect();
+        Ok(result)
+    }
+}

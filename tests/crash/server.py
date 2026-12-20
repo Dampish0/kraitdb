@@ -19,7 +19,7 @@ E2E = ROOT / "tests/e2e"
 sys.path.insert(0, str(E2E))
 import pgclient
 
-PORT = 47361
+PORT = int(os.environ.get("KRAIT_PORT", "47361"))
 ADDR = f"0.0.0.0:{PORT}"
 CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd.verdict"), "--listen", ADDR,
        "--buffers", "2", "--data"]

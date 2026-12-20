@@ -1,6 +1,7 @@
 //! Durable, single-writer transactions over Krait heaps. One Store per
 //! cluster. A Txn owns its writer reservation and can live in an engine batch.
 mod codec;
+mod index;
 mod recovery;
 mod txn;
 
@@ -60,6 +61,8 @@ impl WalFlush for Barrier {
 }
 
 struct State {
+    trees: BTreeMap<u32, Arc<btree::Btree>>,
+    horizon: u64,
     heaps: BTreeMap<u32, Arc<Heap>>,
     next_rel: u32,
     next_xid: u64,
@@ -104,6 +107,8 @@ impl Shared {
     fn snapshot(&self, s: &mut State) -> Result<(u64, Kind), SqlError> {
         let at = self.wal.end_lsn()?;
         self.pool.set_redo_lsn(at);
+        s.horizon = at;
+        for tree in s.trees.values() { tree.set_redo_lsn(at)?; }
         if s.active.is_none() {
             self.pool.flush_all()?;
             for &rel in s.heaps.keys() {
@@ -204,7 +209,7 @@ impl Store {
         let report = wal::recover_with_segment_size(dir, options.segment_size, &mut handler)?;
         handler.flush()?;
         let next_rel = report.next_rel.max(handler.next_rel);
-        drop(handler);
+        let inverses = handler.inverses;
         let wal = Arc::new(Wal::with_segment_size(dir, options.segment_size)?);
         let pool = Arc::new(BufferPool::new(files.clone(), options.frames, Arc::new(Barrier(wal.clone())))?);
         pool.set_redo_lsn(report.end_lsn);
@@ -225,14 +230,18 @@ impl Store {
         for rel in present {
             files.drop_relation(rel)?;
         }
-        let state = State { heaps, next_rel, next_xid: report.next_xid, active: None,
+        let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, next_rel, next_xid: report.next_xid, active: None,
             failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new() };
         let store = Store { inner: Arc::new(Shared {
             dir: dir.to_string(), options, pool, wal, state: Mutex::new(state),
             available: Condvar::new(), checkpointer: Mutex::new(()),
         }) };
         store.inner.sync_base()?;
-        if report.redone != 0 || report.replayed_clrs != 0 || report.in_flight != 0 || control.is_none() {
+        // Never admit a new writer until every deferred pair has been installed
+        // and a checkpoint has retired its replay record.
+        let deferred = !inverses.is_empty();
+        if deferred { index::restore(&store.inner, inverses)?; }
+        if deferred || report.redone != 0 || report.replayed_clrs != 0 || report.in_flight != 0 || control.is_none() {
             store.checkpoint()?;
         } else if let Some(mut c) = control {
             if c.clean_shutdown {

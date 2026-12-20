@@ -77,12 +77,13 @@ pub(crate) struct Restart<'a> {
     files: &'a DataFiles,
     present: &'a BTreeSet<u32>,
     last: Option<(u32, u32, Box<Page>)>,
+    pub inverses: Vec<Vec<u8>>,
     pub next_rel: u32,
 }
 
 impl<'a> Restart<'a> {
     pub fn new(files: &'a DataFiles, present: &'a BTreeSet<u32>) -> Restart<'a> {
-        Restart { files, present, last: None, next_rel: FIRST_REL }
+        Restart { files, present, last: None, inverses: Vec::new(), next_rel: FIRST_REL }
     }
 
     pub fn flush(&mut self) -> Result<(), SqlError> {
@@ -97,10 +98,10 @@ impl<'a> Restart<'a> {
             self.flush()?;
             let pages = self.files.num_pages(rel)?;
             if n >= pages {
-                if !image || n != pages {
-                    return Err(corrupt());
-                }
-                self.files.extend(rel)?;
+                if !image { return Err(corrupt()); }
+                // Builds reserve block zero and publish it last. Splits can
+                // also leave unreachable, unwritten allocations behind.
+                for _ in pages..=n { self.files.extend(rel)?; }
             }
             let p = match self.files.read_page(rel, n) {
                 Err(e) if image && e.code == "XX001" => Box::new([0; PAGE_SIZE]),
@@ -117,6 +118,16 @@ impl RecoveryHandler for Restart<'_> {
     fn redo(&mut self, lsn: u64, record: &Record) -> Result<(), SqlError> {
         match &record.kind {
             Kind::PageRedo { rel, page_no, payload } if self.present.contains(rel) => {
+                if let Some((&43, bytes)) = payload.split_first() {
+                    if crate::index::relation(bytes)? != *rel { return Err(corrupt()); }
+                    self.inverses.push(bytes.to_vec());
+                    return Ok(());
+                }
+                if matches!(payload.first(), Some(32..=42)) {
+                    let op = btree::BtreeOp::decode(payload)?;
+                    let p = self.page(*rel, *page_no, op.is_image())?;
+                    return btree::apply(p, &op, lsn);
+                }
                 let op = PageOp::decode(payload)?;
                 let p = self.page(*rel, *page_no, matches!(&op, PageOp::FullImage(_)))?;
                 apply(p, &op, lsn)?;
@@ -134,6 +145,15 @@ impl RecoveryHandler for Restart<'_> {
     }
 
     fn compensation_redo(&mut self, record: &Record) -> Result<Option<Kind>, SqlError> {
+        if let Kind::Logical { payload } = &record.kind {
+            if matches!(payload.first(), Some(3 | 4)) {
+                let rel = crate::index::relation(payload)?;
+                self.inverses.push(payload.clone());
+                let mut redo = vec![43];
+                redo.extend_from_slice(payload);
+                return Ok(Some(Kind::PageRedo { rel, page_no: 0, payload: redo }));
+            }
+        }
         let b = Before::decode(record)?;
         // A logical-only prefix may name an unwritten reservation. Every
         // changed page has a covering image since the retained undo boundary.
@@ -152,6 +172,9 @@ impl RecoveryHandler for Restart<'_> {
     }
 
     fn compensate(&mut self, clr: u64, _: u64, record: &Record) -> Result<(), SqlError> {
+        if let Kind::Logical { payload } = &record.kind {
+            if matches!(payload.first(), Some(3 | 4)) { return Ok(()); }
+        }
         let b = Before::decode(record)?;
         if self.present.contains(&b.rel) && b.tid.0 < self.files.num_pages(b.rel)? {
             let p = self.page(b.rel, b.tid.0, false)?;

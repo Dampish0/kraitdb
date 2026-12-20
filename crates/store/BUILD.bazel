@@ -4,6 +4,7 @@ rattle_library(
     name = "store",
     visibility = ["//visibility:public"],
     deps = [
+        "//crates/btree",
         "//crates/storage",
         "//crates/types",
         "//crates/wal",

@@ -7,7 +7,9 @@ use sql::{BinaryOp, Expr, ExprKind, TypeName, UnaryOp, WhenClause};
 use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
-const VERSION: u8 = 1;
+use crate::index::{Index, Owner};
+const VERSION: u8 = 2;
+const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in Krait catalog".to_string())
@@ -20,9 +22,14 @@ fn large() -> SqlError {
 pub(super) fn load(tx: &Txn) -> Result<BTreeMap<String, Table>, SqlError> {
     let mut tables = BTreeMap::new();
     let mut seen = BTreeSet::new();
+    let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
-        let mut table = Reader(&bytes).table(oid)?;
-        table.rebuild_keys(tx)?;
+        let table = Reader(&bytes).table(oid)?;
+        if !names.insert(table.name.clone()) { return Err(invalid()); }
+        for index in &table.indexes {
+            if !seen.insert(index.oid) || !names.insert(index.spec.name.clone()) { return Err(invalid()); }
+            tx.open_index(index.oid, index.spec.clone())?;
+        }
         if !seen.insert(oid) || tables.insert(table.name.clone(), table).is_some() {
             return Err(invalid());
         }
@@ -45,6 +52,21 @@ impl Table {
         }
         w.short(self.primary_key.len())?;
         for &i in &self.primary_key { w.short(i)?; }
+        w.short(self.indexes.len())?;
+        for index in &self.indexes {
+            w.0.push(INDEX_VERSION);
+            w.text(&index.spec.name)?;
+            w.0.extend_from_slice(&self.oid.to_le_bytes());
+            w.0.extend_from_slice(&index.oid.to_le_bytes());
+            w.flag(index.spec.unique);
+            w.0.push(match index.owner { Owner::None => 0, Owner::Primary => 1, Owner::Unique => 2 });
+            w.short(index.keys.len())?;
+            for (&i, col) in index.keys.iter().zip(&index.spec.columns) {
+                w.short(i)?;
+                w.flag(col.desc);
+                w.flag(col.nulls_first);
+            }
+        }
         tx.catalog_put(self.oid, &w.0)
     }
 }
@@ -197,7 +219,8 @@ impl<'a> Reader<'a> {
     }
 
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
-        if self.byte()? != VERSION { return Err(invalid()); }
+        let version = self.byte()?;
+        if version != 1 && version != VERSION { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -235,8 +258,48 @@ impl<'a> Reader<'a> {
             }
             primary_key.push(i);
         }
+        let mut indexes = Vec::new();
+        let mut primary = false;
+        if version == VERSION {
+            for _ in 0..self.short()? {
+                if self.byte()? != INDEX_VERSION { return Err(invalid()); }
+                let index_name = self.text()?;
+                if index_name.is_empty() || self.word()? != oid { return Err(invalid()); }
+                let rel = self.word()?;
+                let unique = self.flag()?;
+                let owner = match self.byte()? {
+                    0 => Owner::None,
+                    1 if unique && !primary => Owner::Primary,
+                    2 if unique => Owner::Unique,
+                    _ => return Err(invalid()),
+                };
+                let mut keys = Vec::new();
+                let mut order = Vec::new();
+                let width = self.short()?;
+                if width == 0 || width > 32 { return Err(invalid()); }
+                for _ in 0..width {
+                    let i = self.short()?;
+                    keys.push(i);
+                    order.push(btree::Column { ty: columns.get(i).ok_or_else(invalid)?.ty,
+                        desc: self.flag()?, nulls_first: self.flag()? });
+                }
+                if owner == Owner::Primary {
+                    primary = true;
+                    if keys != primary_key || key_name.as_ref() != Some(&index_name) { return Err(invalid()); }
+                }
+                let spec = btree::Spec { name: index_name, unique, columns: order };
+                indexes.push(Index { oid: rel, keys, spec, owner });
+            }
+            if primary == primary_key.is_empty() { return Err(invalid()); }
+        }
         if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok(Table { oid, name, columns, key_name, primary_key, keys: BTreeSet::new() })
+        Ok(Table { oid, name, columns, key_name, primary_key, indexes })
+    }
+
+    fn word(&mut self) -> Result<u32, SqlError> {
+        let mut buf = [0; 4];
+        buf.copy_from_slice(self.take(4)?);
+        Ok(u32::from_le_bytes(buf))
     }
 
     fn boxed(&mut self, depth: usize) -> Result<Box<Expr>, SqlError> {

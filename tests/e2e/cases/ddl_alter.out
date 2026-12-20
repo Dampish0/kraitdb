@@ -154,7 +154,7 @@ tag: INSERT 0 3
 === #27 (line 28)
 ALTER TABLE da_b ADD PRIMARY KEY (i);
 --
-ERROR 23505 could not create unique index "da_b_pkey"
+ERROR 23505 could not create unique index "da_b_pkey" [DETAIL: Key (i)=(1) is duplicated.]
 
 === #28 (line 29)
 DELETE FROM da_b WHERE i IS NULL;
@@ -164,7 +164,7 @@ tag: DELETE 1
 === #29 (line 30)
 ALTER TABLE da_b ADD PRIMARY KEY (i);
 --
-ERROR 23505 could not create unique index "da_b_pkey"
+ERROR 23505 could not create unique index "da_b_pkey" [DETAIL: Key (i)=(1) is duplicated.]
 
 === #30 (line 31)
 ALTER TABLE da_b ADD PRIMARY KEY (bad);
@@ -184,7 +184,7 @@ tag: ALTER TABLE
 === #33 (line 34)
 INSERT INTO da_b VALUES (1,1);
 --
-ERROR 23505 duplicate key value violates unique constraint "da_pk"
+ERROR 23505 duplicate key value violates unique constraint "da_pk" [DETAIL: Key (i, j)=(1, 1) already exists.]
 
 === #34 (line 35)
 VACUUM;

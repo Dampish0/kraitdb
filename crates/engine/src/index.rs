@@ -1,0 +1,227 @@
+//! Constraint ownership, relation naming and transactional index maintenance.
+use super::*;
+use store::Tid;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Owner { None, Primary, Unique }
+
+#[derive(Clone)]
+pub(super) struct Index {
+    pub oid: u32,
+    pub keys: Vec<usize>,
+    pub spec: btree::Spec,
+    pub owner: Owner,
+}
+
+fn invalid() -> SqlError {
+    SqlError::new("XX001", "index does not match heap".to_string())
+}
+
+impl Index {
+    fn key(&self, row: &[Value]) -> Result<Row, SqlError> {
+        self.keys.iter().map(|&i| row.get(i).cloned().ok_or_else(invalid)).collect()
+    }
+
+    fn duplicate(&self, table: &Table, key: &[Value], building: bool) -> SqlError {
+        let names: Vec<_> = self.keys.iter().filter_map(|&i| table.columns.get(i).map(|c| c.name.clone())).collect();
+        let values: Vec<_> = key.iter().map(display).collect();
+        let message = if building {
+            format!("could not create unique index \"{}\"", self.spec.name)
+        } else {
+            format!("duplicate key value violates unique constraint \"{}\"", self.spec.name)
+        };
+        let reason = if building { "is duplicated" } else { "already exists" };
+        SqlError::new("23505", message)
+            .with_detail(format!("Key ({})=({}) {}.", names.join(", "), values.join(", "), reason))
+    }
+
+    /// Keep only sort bytes, projected keys and row locators during construction.
+    fn entries(&self, table: &Table, tx: &Txn) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
+        let mut entries = Vec::new();
+        tx.visit(table.oid, |tid, row| {
+            let key = self.key(&row)?;
+            entries.push((self.spec.key(&key)?, tid, key));
+            Ok(true)
+        })?;
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        if self.spec.unique {
+            for (prev, next) in entries.iter().zip(entries.iter().skip(1)) {
+                if prev.0 == next.0 && !next.2.iter().any(Value::is_null) {
+                    return Err(self.duplicate(table, &next.2, true));
+                }
+            }
+        }
+        // An index build can report a duplicate before ALTER validates NOT NULL.
+        if self.owner == Owner::Primary {
+            for (_, _, key) in &entries {
+                for (value, &i) in key.iter().zip(&self.keys) {
+                    if value.is_null() {
+                        return Err(table.contains_null(&table.columns.get(i).ok_or_else(invalid)?.name));
+                    }
+                }
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Opt-in startup audit compares exact (encoded key,TID) pairs, including NULLs.
+    pub fn check(&self, table: &Table, tx: &Txn) -> Result<(), SqlError> {
+        tx.check_index(self.oid)?;
+        let mut entries = self.entries(table, tx)?.into_iter();
+        tx.range(self.oid, btree::Bound::Unbounded, btree::Bound::Unbounded, btree::Direction::Forward, |k, t| {
+            let (key, tid, _) = entries.next().ok_or_else(invalid)?;
+            if k != key || t != tid { return Err(invalid()); }
+            Ok(true)
+        })?;
+        if entries.next().is_some() { return Err(invalid()); }
+        Ok(())
+    }
+}
+
+impl Table {
+    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool) -> Result<(), SqlError> {
+        for index in &self.indexes {
+            let key = index.key(row)?;
+            if !tx.index_edit(index.oid, &key, tid, insert)? {
+                if insert { return Err(index.duplicate(self, &key, false)); }
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn drop_constraint(&mut self, tx: &mut Txn, name: &str) -> Result<(), SqlError> {
+        let i = self.indexes.iter().position(|x| x.owner != Owner::None && x.spec.name == name)
+            .ok_or_else(|| SqlError::new("42704",
+                format!("constraint \"{}\" of relation \"{}\" does not exist", name, self.name)))?;
+        let index = self.indexes.remove(i);
+        if index.owner == Owner::Primary {
+            self.primary_key.clear();
+            self.key_name = None;
+        }
+        tx.drop_relation(index.oid)
+    }
+}
+
+/// Reserve space for the suffix and clip both identifiers at UTF-8 boundaries.
+fn generated(table: &str, columns: &str, suffix: &str) -> String {
+    let mut a = table.to_string();
+    let mut b = columns.to_string();
+    let extra = suffix.len().saturating_add(if b.is_empty() { 1 } else { 2 });
+    while a.len().saturating_add(b.len()).saturating_add(extra) > 63 {
+        if a.len() > b.len() { a.pop(); } else { b.pop(); }
+    }
+    if b.is_empty() { format!("{}_{}", a, suffix) } else { format!("{}_{}_{}", a, b, suffix) }
+}
+
+impl Engine {
+    pub fn relation_exists(&self, name: &str) -> bool {
+        self.tables.contains_key(name) || self.tables.values().any(|t| t.indexes.iter().any(|x| x.spec.name == name))
+    }
+
+    pub fn primary(&mut self, table: &mut Table) -> Result<(), SqlError> {
+        let keys = table.primary_key.iter().map(|&i| (i, false, false)).collect();
+        self.build(table, table.key_name.clone(), keys, true, Owner::Primary)
+    }
+
+    pub fn unique(&mut self, table: &mut Table, name: Option<String>, ids: &[sql::Ident]) -> Result<(), SqlError> {
+        let mut keys = Vec::new();
+        for id in ids {
+            let i = table.column_index(&id.name).ok_or_else(|| SqlError::at("42703",
+                format!("column \"{}\" named in key does not exist", id.name), id.position))?;
+            if keys.contains(&(i, false, false)) {
+                return Err(SqlError::at("42701", format!("column \"{}\" appears twice in unique constraint", id.name), id.position));
+            }
+            keys.push((i, false, false));
+        }
+        self.build(table, name, keys, true, Owner::Unique)
+    }
+
+    fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
+        unique: bool, owner: Owner) -> Result<(), SqlError> {
+        if order.len() > 32 { return Err(SqlError::new("54011", "cannot use more than 32 columns in an index".to_string())); }
+        let mut keys = Vec::new();
+        let mut columns = Vec::new();
+        let mut labels = Vec::new();
+        for (i, desc, nulls_first) in order {
+            let c = table.columns.get(i).ok_or_else(invalid)?;
+            keys.push(i);
+            columns.push(btree::Column { ty: c.ty, desc, nulls_first });
+            if owner != Owner::Primary { labels.push(c.name.clone()); }
+        }
+        let taken = |n: &str| n == table.name || self.relation_exists(n) || table.indexes.iter().any(|x| x.spec.name == n);
+        let name = match name {
+            Some(n) if taken(&n) => return Err(SqlError::new("42P07", format!("relation \"{}\" already exists", n))),
+            Some(n) => n,
+            None => {
+                let base = match owner { Owner::Primary => "pkey", Owner::Unique => "key", Owner::None => "idx" };
+                let label = labels.join("_");
+                let mut n = generated(&table.name, &label, base);
+                let mut serial = 0u32;
+                while taken(&n) {
+                    serial = serial.checked_add(1).ok_or_else(invalid)?;
+                    n = generated(&table.name, &label, &format!("{}{}", base, serial));
+                }
+                n
+            }
+        };
+        if owner == Owner::Primary { table.key_name = Some(name.clone()); }
+        let spec = btree::Spec { name, unique, columns };
+        let mut index = Index { spec, oid: 0, owner, keys };
+        let entries = index.entries(table, self.tx()?)?;
+        let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
+        index.oid = self.batch.as_mut().ok_or_else(no_transaction)?.build_index(index.spec.clone(), &rows)?;
+        table.indexes.push(index);
+        Ok(())
+    }
+
+    pub fn create_index(&mut self, s: &sql::CreateIndex) -> Result<QueryResult, SqlError> {
+        let mut table = self.ddl_table(&s.table)?.clone();
+        let result = QueryResult::command("CREATE INDEX".to_string());
+        if let Some(name) = &s.name {
+            if s.if_not_exists && self.relation_exists(name) {
+                return Ok(result.with_notice("NOTICE", SqlError::new("42P07",
+                    format!("relation \"{}\" already exists, skipping", name))));
+            }
+        }
+        let mut keys = Vec::new();
+        for (id, desc, first) in &s.columns {
+            let i = table.column_index(&id.name).ok_or_else(|| SqlError::new("42703",
+                format!("column \"{}\" does not exist", id.name)))?;
+            keys.push((i, *desc, *first));
+        }
+        self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None)?;
+        table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
+        self.tables.insert(table.name.clone(), table);
+        Ok(result)
+    }
+
+    pub fn drop_index(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
+        let mut result = QueryResult::command("DROP INDEX".to_string());
+        for id in &s.names {
+            check_relation_schema(id)?;
+            let name = &id.name;
+            if self.tables.contains_key(name) {
+                return Err(SqlError::new("42809", format!("\"{}\" is not an index", name)));
+            }
+            let found = self.tables.values_mut().find_map(|t| {
+                let i = t.indexes.iter().position(|x| &x.spec.name == name)?;
+                Some((t, i))
+            });
+            if let Some((table, i)) = found {
+                if table.indexes.get(i).ok_or_else(invalid)?.owner != Owner::None {
+                    return Err(SqlError::new("2BP01", format!(
+                        "cannot drop index {} because constraint {} on table {} requires it", name, name, table.name)));
+                }
+                let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+                tx.drop_relation(table.indexes.remove(i).oid)?;
+                table.save(tx)?;
+            } else if s.if_exists {
+                result = result.with_notice("NOTICE", SqlError::new("00000", format!("index \"{}\" does not exist, skipping", name)));
+            } else {
+                return Err(SqlError::new("42704", format!("index \"{}\" does not exist", name)));
+            }
+        }
+        Ok(result)
+    }
+}
