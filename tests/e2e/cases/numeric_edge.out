@@ -1,0 +1,468 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS num_f;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+-- setup
+DROP TABLE IF EXISTS num_i;
+--
+(setup: output not checked)
+
+=== #3 (line 10)
+SELECT 2147483647 AS max4, -2147483647 - 1 AS min4;
+--
+columns: max4 (int4 23) | min4 (int4 23)
+row: 2147483647 | -2147483648
+tag: SELECT 1
+
+=== #4 (line 11)
+SELECT 2147483647 + 1;
+--
+ERROR 22003 integer out of range
+
+=== #5 (line 12)
+SELECT -2147483648 - 1;
+--
+ERROR 22003 integer out of range
+
+=== #6 (line 13)
+SELECT 46341 * 46341;
+--
+ERROR 22003 integer out of range
+
+=== #7 (line 14)
+SELECT 46340 * 46340;
+--
+columns: ?column? (int4 23)
+row: 2147395600
+tag: SELECT 1
+
+=== #8 (line 15)
+SELECT -2147483648 * -1;
+--
+ERROR 22003 integer out of range
+
+=== #9 (line 16)
+SELECT -2147483648 / -1;
+--
+ERROR 22003 integer out of range
+
+=== #10 (line 17)
+SELECT -2147483648 % -1;
+--
+columns: ?column? (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #11 (line 18)
+SELECT -(-2147483647 - 1);
+--
+ERROR 22003 integer out of range
+
+=== #12 (line 20)
+SELECT 9223372036854775807 AS max8, -9223372036854775807 - 1 AS min8;
+--
+columns: max8 (int8 20) | min8 (int8 20)
+row: 9223372036854775807 | -9223372036854775808
+tag: SELECT 1
+
+=== #13 (line 21)
+SELECT 9223372036854775807 + 1;
+--
+ERROR 22003 bigint out of range
+
+=== #14 (line 22)
+SELECT -9223372036854775808 - 1;
+--
+ERROR 22003 bigint out of range
+
+=== #15 (line 23)
+SELECT 4294967296 * 4294967296;
+--
+ERROR 22003 bigint out of range
+
+=== #16 (line 24)
+SELECT 3037000499 * 3037000499;
+--
+columns: ?column? (int8 20)
+row: 9223372030926249001
+tag: SELECT 1
+
+=== #17 (line 25)
+SELECT -9223372036854775808 / -1;
+--
+ERROR 22003 bigint out of range
+
+=== #18 (line 26)
+SELECT -9223372036854775808 % -1;
+--
+columns: ?column? (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #19 (line 27)
+SELECT -9223372036854775808 * -1;
+--
+ERROR 22003 bigint out of range
+
+=== #20 (line 28)
+SELECT 2147483647 * 2147483647::int8;
+--
+columns: ?column? (int8 20)
+row: 4611686014132420609
+tag: SELECT 1
+
+=== #21 (line 30)
+SELECT 2147483647 + 1::int8, 2147483647::int8 + 2147483647;
+--
+columns: ?column? (int8 20) | ?column? (int8 20)
+row: 2147483648 | 4294967294
+tag: SELECT 1
+
+=== #22 (line 33)
+SELECT 1 / 0;
+--
+ERROR 22012 division by zero
+
+=== #23 (line 34)
+SELECT 0 / 0;
+--
+ERROR 22012 division by zero
+
+=== #24 (line 35)
+SELECT 1 % 0;
+--
+ERROR 22012 division by zero
+
+=== #25 (line 36)
+SELECT 1::int8 / 0;
+--
+ERROR 22012 division by zero
+
+=== #26 (line 37)
+SELECT 1::int8 % 0::int8;
+--
+ERROR 22012 division by zero
+
+=== #27 (line 38)
+SELECT 1.5::float8 / 0;
+--
+ERROR 22012 division by zero
+
+=== #28 (line 39)
+SELECT 0::float8 / 0::float8;
+--
+ERROR 22012 division by zero
+
+=== #29 (line 40)
+SELECT 'Infinity'::float8 / 0;
+--
+ERROR 22012 division by zero
+
+=== #30 (line 41)
+SELECT 'NaN'::float8 / 0;
+--
+columns: ?column? (float8 701)
+row: NaN
+tag: SELECT 1
+
+=== #31 (line 42)
+SELECT 1 / 0::float8;
+--
+ERROR 22012 division by zero
+
+=== #32 (line 45)
+SELECT 1e308::float8 * 10;
+--
+ERROR 22003 value out of range: overflow
+
+=== #33 (line 46)
+SELECT -1e308::float8 * 10;
+--
+ERROR 22003 value out of range: overflow
+
+=== #34 (line 47)
+SELECT 1e308::float8 + 1e308::float8;
+--
+ERROR 22003 value out of range: overflow
+
+=== #35 (line 48)
+SELECT 1e-308::float8 * 1e-308::float8;
+--
+ERROR 22003 value out of range: underflow
+
+=== #36 (line 49)
+SELECT 1e-300::float8 / 1e300::float8;
+--
+ERROR 22003 value out of range: underflow
+
+=== #37 (line 50)
+SELECT 'Infinity'::float8 + 1, 'Infinity'::float8 * -2, 'Infinity'::float8 - 'Infinity'::float8, 0 * 'Infinity'::float8, 1 / 'Infinity'::float8, -1 / 'Infinity'::float8;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: Infinity | -Infinity | NaN | NaN | 0 | -0
+tag: SELECT 1
+
+=== #38 (line 51)
+SELECT 'NaN'::float8 + 1, 'NaN'::float8 * 0, -'NaN'::float8, abs('NaN'::float8);
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | abs (float8 701)
+row: NaN | NaN | NaN | NaN
+tag: SELECT 1
+
+=== #39 (line 54)
+SELECT 'NaN'::float8 = 'NaN'::float8, 'NaN'::float8 > 'Infinity'::float8, 'NaN'::float8 <> 1, 'NaN'::float8 < 1;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f
+tag: SELECT 1
+
+=== #40 (line 55)
+SELECT '-0'::float8 = 0, '-0'::float8 < 0, 0 * -1::float8, -0::float8, -(0::float8), '-0'::float8 + 0, '-0'::float8 * '-0'::float8;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: t | f | -0 | -0 | -0 | 0 | 0
+tag: SELECT 1
+
+=== #41 (line 56)
+SELECT 'Infinity'::float8 = 'Infinity'::float8, '-Infinity'::float8 < -1e308::float8;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #42 (line 59)
+SELECT 1e100::float8, 1e-100::float8, 1e15::float8, 1e16::float8, 123456789012345::float8, 1234567890123456::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 1e+100 | 1e-100 | 1e+15 | 1e+16 | 123456789012345 | 1.234567890123456e+15
+tag: SELECT 1
+
+=== #43 (line 60)
+SELECT 0.1::float8, 0.1::float8 + 0.2::float8, 1::float8 / 3, 2::float8 / 3, 100::float8, 1.0::float8;
+--
+columns: float8 (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 0.1 | 0.30000000000000004 | 0.3333333333333333 | 0.6666666666666666 | 100 | 1
+tag: SELECT 1
+
+=== #44 (line 61)
+SELECT 0.0001::float8, 0.00001::float8, 0.000123::float8, 123.456::float8, -1.5e-10::float8, '12345678901234567890'::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | ?column? (float8 701) | float8 (float8 701)
+row: 0.0001 | 1e-05 | 0.000123 | 123.456 | -1.5e-10 | 1.2345678901234567e+19
+tag: SELECT 1
+
+=== #45 (line 62)
+SELECT 9223372036854775807::float8, 2147483647::float8, 4.35::float8, 1.005::float8, 3.14159265358979::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 9.223372036854776e+18 | 2147483647 | 4.35 | 1.005 | 3.14159265358979
+tag: SELECT 1
+
+=== #46 (line 63)
+SELECT 5e-324::float8, 2.2250738585072014e-308::float8, 1.7976931348623157e308::float8, 1e22::float8, 1e21::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 5e-324 | 2.2250738585072014e-308 | 1.7976931348623157e+308 | 1e+22 | 1e+21
+tag: SELECT 1
+
+=== #47 (line 64)
+SELECT 1e14::float8, 99999999999999.9::float8, 999999999999999::float8, 0.1e-3::float8, 1.5e300::float8 * 1e5::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | ?column? (float8 701)
+row: 100000000000000 | 99999999999999.9 | 999999999999999 | 0.0001 | 1.5000000000000001e+305
+tag: SELECT 1
+
+=== #48 (line 67)
+CREATE TABLE num_f (id int, f float8);
+--
+tag: CREATE TABLE
+
+=== #49 (line 68)
+INSERT INTO num_f VALUES (1, '1e100'), (2, '-0'), (3, 'NaN'), (4, 'Infinity'), (5, '-Infinity'),
+    (6, '0.1'), (7, '123456789012345678'), (8, '1.5e-10'), (9, '5e-324'), (10, '-1.7976931348623157e308'),
+    (11, '0'), (12, '1e15'), (13, '-12.5'), (14, '0.30000000000000004'), (15, '1e-5');
+--
+tag: INSERT 0 15
+
+=== #50 (line 71)
+SELECT id, f, -f, f::text FROM num_f ORDER BY id;
+--
+columns: id (int4 23) | f (float8 701) | ?column? (float8 701) | f (text 25)
+row: 1 | 1e+100 | -1e+100 | 1e+100
+row: 2 | -0 | 0 | -0
+row: 3 | NaN | NaN | NaN
+row: 4 | Infinity | -Infinity | Infinity
+row: 5 | -Infinity | Infinity | -Infinity
+row: 6 | 0.1 | -0.1 | 0.1
+row: 7 | 1.2345678901234568e+17 | -1.2345678901234568e+17 | 1.2345678901234568e+17
+row: 8 | 1.5e-10 | -1.5e-10 | 1.5e-10
+row: 9 | 5e-324 | -5e-324 | 5e-324
+row: 10 | -1.7976931348623157e+308 | 1.7976931348623157e+308 | -1.7976931348623157e+308
+row: 11 | 0 | -0 | 0
+row: 12 | 1e+15 | -1e+15 | 1e+15
+row: 13 | -12.5 | 12.5 | -12.5
+row: 14 | 0.30000000000000004 | -0.30000000000000004 | 0.30000000000000004
+row: 15 | 1e-05 | -1e-05 | 1e-05
+tag: SELECT 15
+
+=== #51 (line 73)
+SELECT id, f * 2 FROM num_f ORDER BY id;
+--
+ERROR 22003 value out of range: overflow
+
+=== #52 (line 74)
+SELECT id, f * 2 FROM num_f WHERE id <> 10 ORDER BY id;
+--
+columns: id (int4 23) | ?column? (float8 701)
+row: 1 | 2e+100
+row: 2 | -0
+row: 3 | NaN
+row: 4 | Infinity
+row: 5 | -Infinity
+row: 6 | 0.2
+row: 7 | 2.4691357802469136e+17
+row: 8 | 3e-10
+row: 9 | 1e-323
+row: 11 | 0
+row: 12 | 2e+15
+row: 13 | -25
+row: 14 | 0.6000000000000001
+row: 15 | 2e-05
+tag: SELECT 14
+
+=== #53 (line 75)
+SELECT id, f FROM num_f ORDER BY f, id;
+--
+columns: id (int4 23) | f (float8 701)
+row: 5 | -Infinity
+row: 10 | -1.7976931348623157e+308
+row: 13 | -12.5
+row: 2 | -0
+row: 11 | 0
+row: 9 | 5e-324
+row: 8 | 1.5e-10
+row: 15 | 1e-05
+row: 6 | 0.1
+row: 14 | 0.30000000000000004
+row: 12 | 1e+15
+row: 7 | 1.2345678901234568e+17
+row: 1 | 1e+100
+row: 4 | Infinity
+row: 3 | NaN
+tag: SELECT 15
+
+=== #54 (line 76)
+SELECT count(*), min(f), max(f) FROM num_f;
+--
+columns: count (int8 20) | min (float8 701) | max (float8 701)
+row: 15 | -Infinity | NaN
+tag: SELECT 1
+
+=== #55 (line 77)
+SELECT sum(f) FROM num_f WHERE id = 6 OR id = 14;
+--
+columns: sum (float8 701)
+row: 0.4
+tag: SELECT 1
+
+=== #56 (line 78)
+SELECT id FROM num_f WHERE f = 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 11
+tag: SELECT 2
+
+=== #57 (line 79)
+SELECT id FROM num_f WHERE f > 1e300 ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+tag: SELECT 2
+
+=== #58 (line 82)
+CREATE TABLE num_i (a int, b bigint);
+--
+tag: CREATE TABLE
+
+=== #59 (line 83)
+INSERT INTO num_i VALUES (2147483647, 9223372036854775807), (-2147483648, -9223372036854775808);
+--
+tag: INSERT 0 2
+
+=== #60 (line 84)
+SELECT a + 0, b + 0, -a::int8, a::int8 * 2 FROM num_i ORDER BY a;
+--
+columns: ?column? (int4 23) | ?column? (int8 20) | ?column? (int8 20) | ?column? (int8 20)
+row: -2147483648 | -9223372036854775808 | 2147483648 | -4294967296
+row: 2147483647 | 9223372036854775807 | -2147483647 | 4294967294
+tag: SELECT 2
+
+=== #61 (line 85)
+SELECT a + 1 FROM num_i WHERE a > 0;
+--
+ERROR 22003 integer out of range
+
+=== #62 (line 86)
+SELECT -a FROM num_i WHERE a < 0;
+--
+ERROR 22003 integer out of range
+
+=== #63 (line 87)
+SELECT abs(a) FROM num_i WHERE a < 0;
+--
+ERROR 22003 integer out of range
+
+=== #64 (line 88)
+SELECT b - 1 FROM num_i WHERE b < 0;
+--
+ERROR 22003 bigint out of range
+
+=== #65 (line 89)
+SELECT b / -1 FROM num_i WHERE b < 0;
+--
+ERROR 22003 bigint out of range
+
+=== #66 (line 90)
+SELECT sum(a), sum(b) FROM num_i;
+--
+columns: sum (int8 20) | sum (numeric 1700)
+row: -1 | -1
+tag: SELECT 1
+
+=== #67 (line 91)
+INSERT INTO num_i (a) VALUES (2147483648);
+--
+ERROR 22003 integer out of range
+
+=== #68 (line 92)
+INSERT INTO num_i (a) VALUES (-2147483649);
+--
+ERROR 22003 integer out of range
+
+=== #69 (line 93)
+INSERT INTO num_i (b) VALUES ('9223372036854775808');
+--
+ERROR 22003 value "9223372036854775808" is out of range for type bigint [position 31]
+
+=== #70 (line 94)
+UPDATE num_i SET a = a + 1;
+--
+ERROR 22003 integer out of range
+
+=== #71 (line 96)
+DROP TABLE num_f;
+--
+tag: DROP TABLE
+
+=== #72 (line 97)
+DROP TABLE num_i;
+--
+tag: DROP TABLE

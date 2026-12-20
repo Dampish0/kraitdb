@@ -1,0 +1,239 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP TABLE IF EXISTS ud_t;
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+CREATE TABLE ud_t (id int, a int, b int, s text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 7)
+INSERT INTO ud_t VALUES (1, 10, 100, 'x'), (2, 20, 200, 'y'), (3, 30, 300, NULL), (4, NULL, 400, 'z');
+--
+tag: INSERT 0 4
+
+=== #4 (line 9)
+UPDATE ud_t SET a = a + 1 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #5 (line 10)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 1 | 11 | 100 | x
+row: 2 | 20 | 200 | y
+row: 3 | 30 | 300 | NULL
+row: 4 | NULL | 400 | z
+tag: SELECT 4
+
+=== #6 (line 11)
+UPDATE ud_t SET s = 'none' WHERE s IS NULL;
+--
+tag: UPDATE 1
+
+=== #7 (line 12)
+UPDATE ud_t SET s = 'never' WHERE false;
+--
+tag: UPDATE 0
+
+=== #8 (line 13)
+UPDATE ud_t SET a = 0 WHERE a = NULL;
+--
+tag: UPDATE 0
+
+=== #9 (line 14)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 1 | 11 | 100 | x
+row: 2 | 20 | 200 | y
+row: 3 | 30 | 300 | none
+row: 4 | NULL | 400 | z
+tag: SELECT 4
+
+=== #10 (line 16)
+UPDATE ud_t SET a = b, b = a;
+--
+tag: UPDATE 4
+
+=== #11 (line 17)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 1 | 100 | 11 | x
+row: 2 | 200 | 20 | y
+row: 3 | 300 | 30 | none
+row: 4 | 400 | NULL | z
+tag: SELECT 4
+
+=== #12 (line 19)
+UPDATE ud_t SET a = id * 2, s = upper(s) || '!', b = NULL WHERE id >= 3;
+--
+tag: UPDATE 2
+
+=== #13 (line 20)
+UPDATE ud_t SET b = '7' WHERE id = 4;
+--
+tag: UPDATE 1
+
+=== #14 (line 21)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 1 | 100 | 11 | x
+row: 2 | 200 | 20 | y
+row: 3 | 6 | NULL | NONE!
+row: 4 | 8 | 7 | Z!
+tag: SELECT 4
+
+=== #15 (line 23)
+UPDATE ud_t SET id = id + 100;
+--
+tag: UPDATE 4
+
+=== #16 (line 24)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 101 | 100 | 11 | x
+row: 102 | 200 | 20 | y
+row: 103 | 6 | NULL | NONE!
+row: 104 | 8 | 7 | Z!
+tag: SELECT 4
+
+=== #17 (line 27)
+UPDATE ud_t SET a = 'x';
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 21]
+
+=== #18 (line 28)
+UPDATE ud_t SET a = true;
+--
+ERROR 42804 column "a" is of type integer but expression is of type boolean [position 21]
+
+=== #19 (line 29)
+UPDATE ud_t SET a = 1 / (id - 101);
+--
+ERROR 22012 division by zero
+
+=== #20 (line 30)
+UPDATE ud_t SET a = 2147483647 + id;
+--
+ERROR 22003 integer out of range
+
+=== #21 (line 31)
+UPDATE ud_t SET nope = 1;
+--
+ERROR 42703 column "nope" of relation "ud_t" does not exist [position 17]
+
+=== #22 (line 32)
+UPDATE ud_t SET a = nope;
+--
+ERROR 42703 column "nope" does not exist [position 21]
+
+=== #23 (line 33)
+UPDATE ud_t SET a = 1, a = 2;
+--
+ERROR 42601 multiple assignments to same column "a"
+
+=== #24 (line 34)
+UPDATE ud_t SET a = 1 WHERE 1;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type integer [position 29]
+
+=== #25 (line 35)
+UPDATE ud_nope SET a = 1;
+--
+ERROR 42P01 relation "ud_nope" does not exist [position 8]
+
+=== #26 (line 36)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 101 | 100 | 11 | x
+row: 102 | 200 | 20 | y
+row: 103 | 6 | NULL | NONE!
+row: 104 | 8 | 7 | Z!
+tag: SELECT 4
+
+=== #27 (line 38)
+DELETE FROM ud_t WHERE id = 101;
+--
+tag: DELETE 1
+
+=== #28 (line 39)
+DELETE FROM ud_t WHERE id = 101;
+--
+tag: DELETE 0
+
+=== #29 (line 40)
+DELETE FROM ud_t WHERE s = 'Z!';
+--
+tag: DELETE 1
+
+=== #30 (line 41)
+SELECT * FROM ud_t ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 102 | 200 | 20 | y
+row: 103 | 6 | NULL | NONE!
+tag: SELECT 2
+
+=== #31 (line 42)
+DELETE FROM ud_t WHERE NULL;
+--
+tag: DELETE 0
+
+=== #32 (line 43)
+DELETE FROM ud_t WHERE nope = 1;
+--
+ERROR 42703 column "nope" does not exist [position 24]
+
+=== #33 (line 44)
+DELETE FROM ud_t WHERE 1 / (id - 102) = 1;
+--
+ERROR 22012 division by zero
+
+=== #34 (line 45)
+DELETE FROM ud_nope;
+--
+ERROR 42P01 relation "ud_nope" does not exist [position 13]
+
+=== #35 (line 46)
+DELETE FROM ud_t;
+--
+tag: DELETE 2
+
+=== #36 (line 47)
+SELECT * FROM ud_t;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+tag: SELECT 0
+
+=== #37 (line 48)
+DELETE FROM ud_t;
+--
+tag: DELETE 0
+
+=== #38 (line 49)
+INSERT INTO ud_t VALUES (1, 1, 1, 'again');
+--
+tag: INSERT 0 1
+
+=== #39 (line 50)
+SELECT * FROM ud_t;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | s (text 25)
+row: 1 | 1 | 1 | again
+tag: SELECT 1
+
+=== #40 (line 52)
+DROP TABLE ud_t;
+--
+tag: DROP TABLE

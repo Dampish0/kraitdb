@@ -3,7 +3,7 @@
 A relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with formal verification.
 
 > [!WARNING]
-> Krait is at milestone M0: it accepts PostgreSQL connections and can't run a query yet. Don't store data in it.
+> Krait is at milestone M1: it runs basic SQL on tables that live in memory and vanish when the server stops. Don't store data in it.
 
 ## Goals
 
@@ -22,14 +22,14 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | Milestone | Scope | State |
 |---|---|---|
 | M0: skeleton | Bazel module, pinned toolchain, `kraitd` accepts connections | ✅ |
-| M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | next |
-| M2: durable | Pages, buffer pool, WAL, crash recovery | |
+| M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
+| M2: durable | Pages, buffer pool, WAL, crash recovery | next |
 | M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | M5: available | Replication, hot standby, promotion | |
 | M6: proven core | Functional proofs of the core | |
 
-What M0 does today: `kraitd` listens for PostgreSQL clients, declines TLS (`N` to `SSLRequest`), and answers a startup with a proper `FATAL` error (SQLSTATE `0A000`). A malformed or oversized startup packet closes that connection and nothing else. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+What M1 does today: `psql` and other clients connect to `kraitd` (trust authentication, no TLS) and use the simple query protocol. `CREATE TABLE` and `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and `SELECT` with `WHERE`, `ORDER BY`, `LIMIT`/`OFFSET` and aggregates work on `boolean`, `integer`, `bigint`, `double precision`, `text` and `varchar(n)` columns, with `NOT NULL` and `PRIMARY KEY`. Results, column types, command tags, error codes, messages and positions match PostgreSQL 17 on the 680 statements in [`tests/e2e`](tests/e2e), which were recorded from a real PostgreSQL. [M1's plan](docs/milestones/M1.md) lists the subset and the deliberate differences. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
 
 ## Building
 
@@ -48,17 +48,23 @@ The first build checks the standard library's proofs, which takes several minute
 
 ```sh
 bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432
-psql -h 127.0.0.1 -U postgres
-# expected: psql: error: ... FATAL:  krait 0.0.0 accepts connections but can't run queries yet
+psql -h 127.0.0.1 -U postgres -c "SELECT version()"
 ```
+
+The end-to-end tests compare a running `kraitd` with PostgreSQL 17. See [tests/e2e](tests/e2e/README.md).
 
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `crates/wire` | The PostgreSQL protocol's messages |
+| `crates/types` | SQL types and values: text input and output, casts, comparison, checked arithmetic |
+| `crates/sql` | The lexer, the parser and the syntax tree |
+| `crates/engine` | The catalog, binding and type resolution, evaluation, and execution on in-memory tables |
 | `crates/kraitd` | The server |
+| `tests/e2e` | End-to-end tests whose expected output is recorded from PostgreSQL 17 |
 | `docs/DESIGN.md` | Architecture, constraints, milestones, open questions |
+| `docs/milestones/` | Each milestone's plan and progress log |
 | `tools/setup-toolchain.sh` | Pins and checks the Rattle toolchain |
 
 ## License

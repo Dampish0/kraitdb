@@ -1,0 +1,324 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS con_nn;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+-- setup
+DROP TABLE IF EXISTS con_pk;
+--
+(setup: output not checked)
+
+=== #3 (line 9)
+-- setup
+DROP TABLE IF EXISTS con_tpk;
+--
+(setup: output not checked)
+
+=== #4 (line 11)
+-- setup
+DROP TABLE IF EXISTS con_vc;
+--
+(setup: output not checked)
+
+=== #5 (line 13)
+-- setup
+DROP TABLE IF EXISTS con_two;
+--
+(setup: output not checked)
+
+=== #6 (line 15)
+CREATE TABLE con_nn (id int NOT NULL, note text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 16)
+INSERT INTO con_nn VALUES (1, 'a');
+--
+tag: INSERT 0 1
+
+=== #8 (line 17)
+INSERT INTO con_nn VALUES (NULL, 'b');
+--
+ERROR 23502 null value in column "id" of relation "con_nn" violates not-null constraint
+
+=== #9 (line 18)
+INSERT INTO con_nn (note) VALUES ('c');
+--
+ERROR 23502 null value in column "id" of relation "con_nn" violates not-null constraint
+
+=== #10 (line 19)
+INSERT INTO con_nn VALUES (2, 'd'), (NULL, 'e');
+--
+ERROR 23502 null value in column "id" of relation "con_nn" violates not-null constraint
+
+=== #11 (line 20)
+UPDATE con_nn SET id = NULL WHERE id = 1;
+--
+ERROR 23502 null value in column "id" of relation "con_nn" violates not-null constraint
+
+=== #12 (line 21)
+UPDATE con_nn SET id = NULL WHERE false;
+--
+tag: UPDATE 0
+
+=== #13 (line 22)
+INSERT INTO con_nn VALUES (1, NULL);
+--
+tag: INSERT 0 1
+
+=== #14 (line 23)
+SELECT * FROM con_nn ORDER BY id, note;
+--
+columns: id (int4 23) | note (text 25)
+row: 1 | a
+row: 1 | NULL
+tag: SELECT 2
+
+=== #15 (line 25)
+CREATE TABLE con_pk (id int PRIMARY KEY, name text NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #16 (line 26)
+INSERT INTO con_pk VALUES (1, 'one'), (2, 'two');
+--
+tag: INSERT 0 2
+
+=== #17 (line 27)
+INSERT INTO con_pk VALUES (1, 'uno');
+--
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+
+=== #18 (line 28)
+INSERT INTO con_pk VALUES (NULL, 'null');
+--
+ERROR 23502 null value in column "id" of relation "con_pk" violates not-null constraint
+
+=== #19 (line 29)
+INSERT INTO con_pk VALUES (3, NULL);
+--
+ERROR 23502 null value in column "name" of relation "con_pk" violates not-null constraint
+
+=== #20 (line 31)
+INSERT INTO con_pk VALUES (3, 'three'), (4, 'four'), (3, 'tres');
+--
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+
+=== #21 (line 33)
+UPDATE con_pk SET id = 2 WHERE id = 1;
+--
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+
+=== #22 (line 34)
+UPDATE con_pk SET id = 5;
+--
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+
+=== #23 (line 36)
+UPDATE con_pk SET id = 10 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #24 (line 37)
+INSERT INTO con_pk VALUES (1, 'one again');
+--
+tag: INSERT 0 1
+
+=== #25 (line 39)
+DELETE FROM con_pk WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #26 (line 40)
+INSERT INTO con_pk VALUES (2, 'two again');
+--
+tag: INSERT 0 1
+
+=== #27 (line 42)
+INSERT INTO con_pk VALUES ('02', 'dup');
+--
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+
+=== #28 (line 43)
+SELECT * FROM con_pk ORDER BY id;
+--
+columns: id (int4 23) | name (text 25)
+row: 1 | one again
+row: 2 | two again
+row: 10 | one
+tag: SELECT 3
+
+=== #29 (line 44)
+SELECT * FROM con_pk WHERE id = 10;
+--
+columns: id (int4 23) | name (text 25)
+row: 10 | one
+tag: SELECT 1
+
+=== #30 (line 47)
+CREATE TABLE con_tpk (k text PRIMARY KEY, v int);
+--
+tag: CREATE TABLE
+
+=== #31 (line 48)
+INSERT INTO con_tpk VALUES ('a', 1), ('A', 2), ('a ', 3), ('', 4);
+--
+tag: INSERT 0 4
+
+=== #32 (line 49)
+INSERT INTO con_tpk VALUES ('a', 5);
+--
+ERROR 23505 duplicate key value violates unique constraint "con_tpk_pkey"
+
+=== #33 (line 50)
+INSERT INTO con_tpk VALUES ('', 6);
+--
+ERROR 23505 duplicate key value violates unique constraint "con_tpk_pkey"
+
+=== #34 (line 51)
+SELECT * FROM con_tpk ORDER BY k;
+--
+columns: k (text 25) | v (int4 23)
+row: "" | 4
+row: A | 2
+row: a | 1
+row: "a " | 3
+tag: SELECT 4
+
+=== #35 (line 54)
+CREATE TABLE con_two (a int PRIMARY KEY, b int PRIMARY KEY);
+--
+ERROR 42P16 multiple primary keys for table "con_two" are not allowed [position 48]
+
+=== #36 (line 55)
+SELECT * FROM con_two;
+--
+ERROR 42P01 relation "con_two" does not exist [position 15]
+
+=== #37 (line 57)
+CREATE TABLE con_two (a int PRIMARY KEY NOT NULL, b int NOT NULL PRIMARY KEY);
+--
+ERROR 42P16 multiple primary keys for table "con_two" are not allowed [position 66]
+
+=== #38 (line 58)
+CREATE TABLE con_two (a int NOT NULL PRIMARY KEY, b int);
+--
+tag: CREATE TABLE
+
+=== #39 (line 59)
+INSERT INTO con_two VALUES (1, NULL);
+--
+tag: INSERT 0 1
+
+=== #40 (line 60)
+SELECT * FROM con_two;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #41 (line 61)
+DROP TABLE con_two;
+--
+tag: DROP TABLE
+
+=== #42 (line 64)
+CREATE TABLE con_vc (id int, v varchar(3), w varchar);
+--
+tag: CREATE TABLE
+
+=== #43 (line 65)
+INSERT INTO con_vc VALUES (1, 'abc', 'unlimited length text here');
+--
+tag: INSERT 0 1
+
+=== #44 (line 66)
+INSERT INTO con_vc VALUES (2, 'héé', NULL);
+--
+tag: INSERT 0 1
+
+=== #45 (line 67)
+INSERT INTO con_vc VALUES (3, 'abcd', NULL);
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #46 (line 68)
+INSERT INTO con_vc VALUES (4, '✓✓✓✓', NULL);
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #47 (line 70)
+INSERT INTO con_vc VALUES (5, 'ab    ', NULL);
+--
+tag: INSERT 0 1
+
+=== #48 (line 71)
+INSERT INTO con_vc VALUES (6, 'abc ', NULL);
+--
+tag: INSERT 0 1
+
+=== #49 (line 72)
+INSERT INTO con_vc VALUES (7, 12, NULL);
+--
+tag: INSERT 0 1
+
+=== #50 (line 73)
+INSERT INTO con_vc VALUES (8, 1234, NULL);
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #51 (line 74)
+INSERT INTO con_vc VALUES (9, 'a' || 'bcd', NULL);
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #52 (line 75)
+UPDATE con_vc SET v = 'wxyz' WHERE id = 1;
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #53 (line 76)
+UPDATE con_vc SET v = v || 'z' WHERE id = 1;
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #54 (line 77)
+UPDATE con_vc SET v = 'xy' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #55 (line 78)
+SELECT id, v, length(v), w FROM con_vc ORDER BY id;
+--
+columns: id (int4 23) | v (varchar 1043) | length (int4 23) | w (varchar 1043)
+row: 1 | xy | 2 | unlimited length text here
+row: 2 | héé | 3 | NULL
+row: 5 | "ab " | 3 | NULL
+row: 6 | abc | 3 | NULL
+row: 7 | 12 | 2 | NULL
+tag: SELECT 5
+
+=== #56 (line 80)
+DROP TABLE con_nn;
+--
+tag: DROP TABLE
+
+=== #57 (line 81)
+DROP TABLE con_pk;
+--
+tag: DROP TABLE
+
+=== #58 (line 82)
+DROP TABLE con_tpk;
+--
+tag: DROP TABLE
+
+=== #59 (line 83)
+DROP TABLE con_vc;
+--
+tag: DROP TABLE

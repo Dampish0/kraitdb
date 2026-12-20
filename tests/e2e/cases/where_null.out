@@ -1,0 +1,320 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP TABLE IF EXISTS wh_t;
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+-- setup
+DROP TABLE IF EXISTS wh_b;
+--
+(setup: output not checked)
+
+=== #3 (line 8)
+CREATE TABLE wh_t (id int, v int, s text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 9)
+INSERT INTO wh_t VALUES (1, 10, 'a'), (2, 20, 'b'), (3, NULL, 'c'), (4, 40, NULL), (5, NULL, NULL);
+--
+tag: INSERT 0 5
+
+=== #5 (line 11)
+SELECT id FROM wh_t WHERE v = 10 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #6 (line 12)
+SELECT id FROM wh_t WHERE v <> 10 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #7 (line 13)
+SELECT id FROM wh_t WHERE v != 10 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #8 (line 14)
+SELECT id FROM wh_t WHERE v > 10 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #9 (line 15)
+SELECT id FROM wh_t WHERE v >= 20 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #10 (line 16)
+SELECT id FROM wh_t WHERE v < 40 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #11 (line 17)
+SELECT id FROM wh_t WHERE v <= 20 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #12 (line 18)
+SELECT id FROM wh_t WHERE v = NULL ORDER BY id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #13 (line 19)
+SELECT id FROM wh_t WHERE v IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 5
+tag: SELECT 2
+
+=== #14 (line 20)
+SELECT id FROM wh_t WHERE v IS NOT NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 4
+tag: SELECT 3
+
+=== #15 (line 21)
+SELECT id FROM wh_t WHERE NOT (v = 10) ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #16 (line 22)
+SELECT id FROM wh_t WHERE v = 10 OR s = 'c' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #17 (line 23)
+SELECT id FROM wh_t WHERE v > 5 AND s IS NOT NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #18 (line 24)
+SELECT id FROM wh_t WHERE v IS NULL OR s IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+row: 5
+tag: SELECT 3
+
+=== #19 (line 25)
+SELECT id FROM wh_t WHERE NULL ORDER BY id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #20 (line 26)
+SELECT id FROM wh_t WHERE true ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: SELECT 5
+
+=== #21 (line 27)
+SELECT id FROM wh_t WHERE false ORDER BY id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #22 (line 28)
+SELECT id FROM wh_t WHERE s = 'b' ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #23 (line 29)
+SELECT id FROM wh_t WHERE s > 'a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #24 (line 30)
+SELECT id FROM wh_t WHERE id = '3' ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #25 (line 31)
+SELECT id FROM wh_t WHERE '2' < id ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+row: 5
+tag: SELECT 3
+
+=== #26 (line 32)
+SELECT id FROM wh_t WHERE v + id > 20 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #27 (line 33)
+SELECT id FROM wh_t WHERE wh_t.v = 20 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #28 (line 34)
+SELECT id FROM wh_t WHERE (v = 10) = true ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #29 (line 35)
+SELECT id FROM wh_t WHERE (v = 10) IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 5
+tag: SELECT 2
+
+=== #30 (line 38)
+CREATE TABLE wh_b (a bool, b bool);
+--
+tag: CREATE TABLE
+
+=== #31 (line 39)
+INSERT INTO wh_b VALUES (true, true), (true, false), (true, NULL),
+    (false, true), (false, false), (false, NULL),
+    (NULL, true), (NULL, false), (NULL, NULL);
+--
+tag: INSERT 0 9
+
+=== #32 (line 42)
+SELECT a, b, a AND b AS "and", a OR b AS "or", NOT a AS "not", a = b AS eq, a <> b AS ne,
+       a < b AS lt, a IS NULL AS isnull, (a AND b) IS NOT NULL AS known
+FROM wh_b ORDER BY a, b;
+--
+columns: a (bool 16) | b (bool 16) | and (bool 16) | or (bool 16) | not (bool 16) | eq (bool 16) | ne (bool 16) | lt (bool 16) | isnull (bool 16) | known (bool 16)
+row: f | f | f | f | t | t | f | f | f | t
+row: f | t | f | t | t | f | t | t | f | t
+row: f | NULL | f | NULL | t | NULL | NULL | NULL | f | t
+row: t | f | f | t | f | f | t | f | f | t
+row: t | t | t | t | f | t | f | f | f | t
+row: t | NULL | NULL | t | f | NULL | NULL | NULL | f | f
+row: NULL | f | f | NULL | NULL | NULL | NULL | NULL | t | t
+row: NULL | t | NULL | t | NULL | NULL | NULL | NULL | t | f
+row: NULL | NULL | NULL | NULL | NULL | NULL | NULL | NULL | t | f
+tag: SELECT 9
+
+=== #33 (line 47)
+SELECT NULL = NULL, NULL <> 1, NULL AND false, NULL AND true, NULL OR true, NULL OR false, NOT NULL;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: NULL | NULL | f | NULL | t | NULL | NULL
+tag: SELECT 1
+
+=== #34 (line 48)
+SELECT NULL IS NULL, NULL IS NOT NULL, 1 IS NULL, 1 + NULL, 'a' || NULL, -NULL::int;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (int4 23) | ?column? (text 25) | ?column? (int4 23)
+row: t | f | f | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #35 (line 49)
+SELECT (NULL::int = 1) IS NULL, NULL::bool IS NULL;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #36 (line 52)
+SELECT id FROM wh_t WHERE 1;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type integer [position 27]
+
+=== #37 (line 53)
+SELECT id FROM wh_t WHERE v;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type integer [position 27]
+
+=== #38 (line 54)
+SELECT id FROM wh_t WHERE s;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type text [position 27]
+
+=== #39 (line 55)
+SELECT id FROM wh_t WHERE 'true' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: SELECT 5
+
+=== #40 (line 56)
+SELECT id FROM wh_t WHERE 'nope';
+--
+ERROR 22P02 invalid input syntax for type boolean: "nope" [position 27]
+
+=== #41 (line 57)
+SELECT id FROM wh_t WHERE NULL::int;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type integer [position 27]
+
+=== #42 (line 58)
+SELECT id FROM wh_t WHERE id = 'x';
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 32]
+
+=== #43 (line 60)
+DROP TABLE wh_t;
+--
+tag: DROP TABLE
+
+=== #44 (line 61)
+DROP TABLE wh_b;
+--
+tag: DROP TABLE

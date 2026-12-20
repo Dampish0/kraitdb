@@ -1,0 +1,1657 @@
+//! A recursive-descent parser for the SQL that M1 supports, with PostgreSQL's operator
+//! precedence and keyword rules.
+//!
+//! Recursion is bounded twice: `MAX_NESTING` limits how deeply the parser itself recurses (each
+//! level is about fourteen stack frames), and `MAX_HEIGHT` limits the height of the trees it
+//! builds, since long operator chains like `1+1+...` are parsed by loops but evaluated and
+//! dropped recursively.
+
+use crate::ast::*;
+use crate::lexer::{tokenize, Token, TokenKind};
+use types::{codes, SqlError};
+
+/// How deeply parentheses, function calls, `CASE`, `NOT` and unary operators may nest.
+pub const MAX_NESTING: usize = 200;
+/// The tallest expression tree the parser builds.
+pub const MAX_HEIGHT: usize = 1000;
+
+/// PostgreSQL's reserved keywords, which can't be column, table or function names unquoted.
+fn is_reserved(w: &str) -> bool {
+    matches!(
+        w,
+        "all" | "analyse" | "analyze" | "and" | "any" | "array" | "as" | "asc" | "asymmetric" | "both" | "case"
+            | "cast" | "check" | "collate" | "column" | "constraint" | "create" | "current_catalog" | "current_date"
+            | "current_role" | "current_time" | "current_timestamp" | "current_user" | "default" | "deferrable"
+            | "desc" | "distinct" | "do" | "else" | "end" | "except" | "false" | "fetch" | "for" | "foreign"
+            | "from" | "grant" | "group" | "having" | "in" | "initially" | "intersect" | "into" | "lateral"
+            | "leading" | "limit" | "localtime" | "localtimestamp" | "not" | "null" | "offset" | "on" | "only"
+            | "or" | "order" | "placing" | "primary" | "references" | "returning" | "select" | "session_user"
+            | "some" | "symmetric" | "system_user" | "table" | "then" | "to" | "trailing" | "true" | "union"
+            | "unique" | "user" | "using" | "variadic" | "when" | "where" | "window" | "with"
+    )
+}
+
+/// Keywords that can name functions and types but not columns or tables.
+fn is_type_func_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "authorization" | "binary" | "collation" | "concurrently" | "cross" | "current_schema" | "freeze" | "full"
+            | "ilike" | "inner" | "is" | "isnull" | "join" | "left" | "like" | "natural" | "notnull" | "outer"
+            | "overlaps" | "right" | "similar" | "tablesample" | "verbose"
+    )
+}
+
+/// Words that may not be a column alias without `AS`.
+fn is_bare_label_excluded(w: &str) -> bool {
+    is_reserved(w)
+        || is_type_func_keyword(w)
+        || matches!(w, "over" | "filter" | "within" | "varying" | "without" | "day" | "hour" | "minute" | "month" | "second" | "year")
+}
+
+/// Statements that PostgreSQL has and Krait doesn't yet.
+fn is_unsupported_statement(w: &str) -> bool {
+    matches!(
+        w,
+        "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "close" | "cluster" | "comment" | "copy"
+            | "deallocate" | "declare" | "discard" | "do" | "execute" | "explain" | "fetch" | "grant" | "import"
+            | "listen" | "load" | "lock" | "merge" | "move" | "notify" | "prepare" | "reassign" | "refresh"
+            | "reindex" | "release" | "reset" | "revoke" | "savepoint" | "security" | "set" | "show" | "truncate"
+            | "unlisten" | "vacuum"
+    )
+}
+
+fn unsupported(what: &str, position: usize) -> SqlError {
+    SqlError::at(codes::FEATURE_NOT_SUPPORTED, format!("{} is not supported yet", what), position)
+}
+
+fn too_deep(position: usize) -> SqlError {
+    SqlError::at(codes::STATEMENT_TOO_COMPLEX, String::from("stack depth limit exceeded"), position)
+}
+
+struct Parser<'a> {
+    src: &'a str,
+    tokens: Vec<Token>,
+    pos: usize,
+    depth: usize,
+    eof: Token,
+}
+
+impl<'a> Parser<'a> {
+    // ---- Token helpers ----
+
+    fn peek(&self) -> &Token {
+        self.tokens.get(self.pos).unwrap_or(&self.eof)
+    }
+
+    fn peek_n(&self, n: usize) -> &Token {
+        self.tokens.get(self.pos.saturating_add(n)).unwrap_or(&self.eof)
+    }
+
+    fn bump(&mut self) -> Token {
+        let token = self.peek().clone();
+        if self.pos < self.tokens.len() {
+            self.pos += 1;
+        }
+        token
+    }
+
+    fn start(&self) -> usize {
+        self.peek().start
+    }
+
+    fn at_eof(&self) -> bool {
+        self.peek().kind == TokenKind::Eof
+    }
+
+    /// The current token's text if it's an unquoted word.
+    fn keyword_n(&self, n: usize) -> Option<&str> {
+        match &self.peek_n(n).kind {
+            TokenKind::Word { text, quoted: false } => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    fn keyword(&self) -> Option<&str> {
+        self.keyword_n(0)
+    }
+
+    fn is_kw(&self, kw: &str) -> bool {
+        self.keyword() == Some(kw)
+    }
+
+    fn is_kw_n(&self, n: usize, kw: &str) -> bool {
+        self.keyword_n(n) == Some(kw)
+    }
+
+    fn eat_kw(&mut self, kw: &str) -> bool {
+        if self.is_kw(kw) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_kw(&mut self, kw: &str) -> Result<(), SqlError> {
+        if self.eat_kw(kw) { Ok(()) } else { Err(self.unexpected()) }
+    }
+
+    fn is(&self, kind: &TokenKind) -> bool {
+        &self.peek().kind == kind
+    }
+
+    fn eat(&mut self, kind: &TokenKind) -> bool {
+        if self.is(kind) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, kind: &TokenKind) -> Result<(), SqlError> {
+        if self.eat(kind) { Ok(()) } else { Err(self.unexpected()) }
+    }
+
+    fn op(&self) -> Option<&str> {
+        match &self.peek().kind {
+            TokenKind::Op(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn is_op(&self, op: &str) -> bool {
+        self.op() == Some(op)
+    }
+
+    fn unexpected(&self) -> SqlError {
+        let token = self.peek();
+        if token.kind == TokenKind::Eof {
+            return SqlError::at(codes::SYNTAX_ERROR, String::from("syntax error at end of input"), self.src.len());
+        }
+        let near = self.src.get(token.start..token.end).unwrap_or("");
+        SqlError::at(codes::SYNTAX_ERROR, format!("syntax error at or near \"{}\"", near), token.start)
+    }
+
+    fn enter(&mut self) -> Result<(), SqlError> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING { Err(too_deep(self.start())) } else { Ok(()) }
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    fn node(&self, kind: ExprKind, position: usize) -> Result<Expr, SqlError> {
+        let height = kind.child_height() + 1;
+        if height > MAX_HEIGHT {
+            return Err(too_deep(position));
+        }
+        Ok(Expr { kind, position, height })
+    }
+
+    // ---- Names ----
+
+    /// A column, table or alias name: an identifier or a keyword that isn't reserved.
+    fn col_id(&mut self) -> Result<Ident, SqlError> {
+        let token = self.peek().clone();
+        match token.kind {
+            TokenKind::Word { text, quoted } if quoted || !(is_reserved(&text) || is_type_func_keyword(&text)) => {
+                self.bump();
+                Ok(Ident { name: text, position: token.start })
+            }
+            _ => Err(self.unexpected()),
+        }
+    }
+
+    /// Any word, as after `AS` or a dot.
+    fn label(&mut self) -> Result<String, SqlError> {
+        match self.peek().kind.clone() {
+            TokenKind::Word { text, .. } => {
+                self.bump();
+                Ok(text)
+            }
+            _ => Err(self.unexpected()),
+        }
+    }
+
+    fn qualified_name(&mut self) -> Result<QualifiedName, SqlError> {
+        let first = self.col_id()?;
+        if !self.eat(&TokenKind::Dot) {
+            return Ok(QualifiedName { schema: None, name: first.name, position: first.position });
+        }
+        let second = self.label()?;
+        if self.is(&TokenKind::Dot) {
+            return Err(SqlError::at(
+                codes::FEATURE_NOT_SUPPORTED,
+                String::from("cross-database references are not implemented"),
+                first.position,
+            ));
+        }
+        Ok(QualifiedName { schema: Some(first.name), name: second, position: first.position })
+    }
+
+    fn type_modifiers(&mut self) -> Result<Vec<i64>, SqlError> {
+        let mut modifiers = Vec::new();
+        if !self.eat(&TokenKind::LParen) {
+            return Ok(modifiers);
+        }
+        loop {
+            let negative = self.is_op("-");
+            if negative {
+                self.bump();
+            }
+            let value = match &self.peek().kind {
+                TokenKind::Number(n) => n.parse::<i64>().ok(),
+                _ => None,
+            };
+            match value {
+                Some(v) => {
+                    self.bump();
+                    modifiers.push(if negative { -v } else { v });
+                }
+                None => return Err(self.unexpected()),
+            }
+            if self.eat(&TokenKind::Comma) {
+                continue;
+            }
+            self.expect(&TokenKind::RParen)?;
+            return Ok(modifiers);
+        }
+    }
+
+    fn type_name(&mut self) -> Result<TypeName, SqlError> {
+        let position = self.start();
+        let (text, quoted) = match self.peek().kind.clone() {
+            TokenKind::Word { text, quoted } => (text, quoted),
+            _ => return Err(self.unexpected()),
+        };
+        self.bump();
+        if !quoted && text == "pg_catalog" && self.eat(&TokenKind::Dot) {
+            return self.type_name().map(|t| TypeName { position, ..t });
+        }
+        let (name, modifiers) = if quoted {
+            (text, self.type_modifiers()?)
+        } else {
+            match text.as_str() {
+                "double" => {
+                    self.expect_kw("precision")?;
+                    (String::from("double precision"), Vec::new())
+                }
+                "character" | "char" => {
+                    let name = if self.eat_kw("varying") { "character varying" } else { "character" };
+                    (String::from(name), self.type_modifiers()?)
+                }
+                "national" => return Err(unsupported("type national character", position)),
+                "bit" => {
+                    let name = if self.eat_kw("varying") { "bit varying" } else { "bit" };
+                    (String::from(name), self.type_modifiers()?)
+                }
+                "timestamp" | "time" => {
+                    let modifiers = self.type_modifiers()?;
+                    let mut name = text.clone();
+                    if self.eat_kw("with") {
+                        self.expect_kw("time")?;
+                        self.expect_kw("zone")?;
+                        name.push_str("tz");
+                    } else if self.eat_kw("without") {
+                        self.expect_kw("time")?;
+                        self.expect_kw("zone")?;
+                    }
+                    (name, modifiers)
+                }
+                "float" => {
+                    let modifiers = self.type_modifiers()?;
+                    let name = match modifiers.first() {
+                        None => "double precision",
+                        Some(p) if *p < 1 => {
+                            return Err(SqlError::at(
+                                codes::INVALID_PARAMETER_VALUE,
+                                String::from("precision for type float must be at least 1 bit"),
+                                position,
+                            ))
+                        }
+                        Some(p) if *p <= 24 => "real",
+                        Some(p) if *p <= 53 => "double precision",
+                        Some(_) => {
+                            return Err(SqlError::at(
+                                codes::INVALID_PARAMETER_VALUE,
+                                String::from("precision for type float must be less than 54 bits"),
+                                position,
+                            ))
+                        }
+                    };
+                    (String::from(name), Vec::new())
+                }
+                "dec" => (String::from("decimal"), self.type_modifiers()?),
+                _ => (text, self.type_modifiers()?),
+            }
+        };
+        if self.is(&TokenKind::LBracket) || self.is_kw("array") {
+            return Err(unsupported("arrays", self.start()));
+        }
+        Ok(TypeName { name, modifiers, position })
+    }
+
+    // ---- Expressions ----
+
+    fn expr(&mut self) -> Result<Expr, SqlError> {
+        self.enter()?;
+        let result = self.or_expr();
+        self.leave();
+        result
+    }
+
+    fn binary(&self, op: BinaryOp, left: Expr, right: Expr, position: usize) -> Result<Expr, SqlError> {
+        self.node(ExprKind::Binary { op, left: Box::new(left), right: Box::new(right) }, position)
+    }
+
+    fn or_expr(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.and_expr()?;
+        while self.is_kw("or") {
+            let position = self.bump().start;
+            let right = self.and_expr()?;
+            left = self.binary(BinaryOp::Or, left, right, position)?;
+        }
+        Ok(left)
+    }
+
+    fn and_expr(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.not_expr()?;
+        while self.is_kw("and") {
+            let position = self.bump().start;
+            let right = self.not_expr()?;
+            left = self.binary(BinaryOp::And, left, right, position)?;
+        }
+        Ok(left)
+    }
+
+    fn not_expr(&mut self) -> Result<Expr, SqlError> {
+        if self.is_kw("not") {
+            let position = self.bump().start;
+            self.enter()?;
+            let operand = self.not_expr();
+            self.leave();
+            return self.node(ExprKind::Unary { op: UnaryOp::Not, operand: Box::new(operand?) }, position);
+        }
+        self.is_expr()
+    }
+
+    fn is_expr(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.comparison()?;
+        loop {
+            let position = self.start();
+            if self.eat_kw("is") {
+                let negated = self.eat_kw("not");
+                let operand = Box::new(left);
+                let kind = if self.eat_kw("null") {
+                    ExprKind::IsNull { operand, negated }
+                } else if self.eat_kw("true") {
+                    ExprKind::IsBool { operand, value: Some(true), negated }
+                } else if self.eat_kw("false") {
+                    ExprKind::IsBool { operand, value: Some(false), negated }
+                } else if self.eat_kw("unknown") {
+                    ExprKind::IsBool { operand, value: None, negated }
+                } else if self.eat_kw("distinct") {
+                    self.expect_kw("from")?;
+                    let right = self.comparison()?;
+                    ExprKind::IsDistinctFrom { left: operand, right: Box::new(right), negated }
+                } else {
+                    return Err(self.unexpected());
+                };
+                left = self.node(kind, position)?;
+            } else if self.eat_kw("isnull") {
+                left = self.node(ExprKind::IsNull { operand: Box::new(left), negated: false }, position)?;
+            } else if self.eat_kw("notnull") {
+                left = self.node(ExprKind::IsNull { operand: Box::new(left), negated: true }, position)?;
+            } else {
+                return Ok(left);
+            }
+        }
+    }
+
+    fn comparison_op(&self) -> Option<BinaryOp> {
+        match self.op()? {
+            "=" => Some(BinaryOp::Eq),
+            "<>" => Some(BinaryOp::NotEq),
+            "<" => Some(BinaryOp::Lt),
+            "<=" => Some(BinaryOp::LtEq),
+            ">" => Some(BinaryOp::Gt),
+            ">=" => Some(BinaryOp::GtEq),
+            _ => None,
+        }
+    }
+
+    /// Comparisons don't associate: `a < b < c` is a syntax error, as in PostgreSQL.
+    fn comparison(&mut self) -> Result<Expr, SqlError> {
+        let left = self.like_expr()?;
+        let op = match self.comparison_op() {
+            Some(op) => op,
+            None => return Ok(left),
+        };
+        let position = self.bump().start;
+        let right = self.like_expr()?;
+        if self.comparison_op().is_some() {
+            return Err(self.unexpected());
+        }
+        self.binary(op, left, right, position)
+    }
+
+    fn like_expr(&mut self) -> Result<Expr, SqlError> {
+        let left = self.other_expr()?;
+        let negated = self.is_kw("not")
+            && matches!(self.keyword_n(1), Some("like") | Some("ilike") | Some("between") | Some("in") | Some("similar"));
+        if negated {
+            self.bump();
+        }
+        let position = self.start();
+        let operand = Box::new(left);
+        let kind = match self.keyword() {
+            Some("like") | Some("ilike") => {
+                let case_insensitive = self.is_kw("ilike");
+                self.bump();
+                let pattern = Box::new(self.other_expr()?);
+                let escape = if self.eat_kw("escape") { Some(Box::new(self.other_expr()?)) } else { None };
+                ExprKind::Like { operand, pattern, escape, negated, case_insensitive }
+            }
+            Some("between") => {
+                self.bump();
+                let symmetric = if self.eat_kw("symmetric") {
+                    true
+                } else {
+                    self.eat_kw("asymmetric");
+                    false
+                };
+                let low = Box::new(self.other_expr()?);
+                self.expect_kw("and")?;
+                let high = Box::new(self.other_expr()?);
+                ExprKind::Between { operand, low, high, negated, symmetric }
+            }
+            Some("in") => {
+                self.bump();
+                self.expect(&TokenKind::LParen)?;
+                if matches!(self.keyword(), Some("select") | Some("with") | Some("values")) {
+                    return Err(unsupported("subqueries", self.start()));
+                }
+                let mut list = Vec::new();
+                loop {
+                    list.push(self.expr()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                ExprKind::InList { operand, list, negated }
+            }
+            Some("similar") => return Err(unsupported("SIMILAR TO", position)),
+            _ => return Ok(*operand),
+        };
+        self.node(kind, position)
+    }
+
+    fn other_expr(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.additive()?;
+        loop {
+            let op = match self.op() {
+                Some(s) if !matches!(s, "+" | "-" | "*" | "/" | "%" | "^" | "=" | "<>" | "<" | ">" | "<=" | ">=") => {
+                    String::from(s)
+                }
+                _ => return Ok(left),
+            };
+            let position = self.bump().start;
+            let right = self.additive()?;
+            let op = if op == "||" { BinaryOp::Concat } else { BinaryOp::Other(op) };
+            left = self.binary(op, left, right, position)?;
+        }
+    }
+
+    fn additive(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.multiplicative()?;
+        loop {
+            let op = match self.op() {
+                Some("+") => BinaryOp::Add,
+                Some("-") => BinaryOp::Sub,
+                _ => return Ok(left),
+            };
+            let position = self.bump().start;
+            let right = self.multiplicative()?;
+            left = self.binary(op, left, right, position)?;
+        }
+    }
+
+    fn multiplicative(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.power()?;
+        loop {
+            let op = match self.op() {
+                Some("*") => BinaryOp::Mul,
+                Some("/") => BinaryOp::Div,
+                Some("%") => BinaryOp::Mod,
+                _ => return Ok(left),
+            };
+            let position = self.bump().start;
+            let right = self.power()?;
+            left = self.binary(op, left, right, position)?;
+        }
+    }
+
+    fn power(&mut self) -> Result<Expr, SqlError> {
+        let mut left = self.unary()?;
+        while self.is_op("^") {
+            let position = self.bump().start;
+            let right = self.unary()?;
+            left = self.binary(BinaryOp::Pow, left, right, position)?;
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> Result<Expr, SqlError> {
+        let op = match self.op() {
+            Some("-") => UnaryOp::Minus,
+            Some("+") => UnaryOp::Plus,
+            Some(s) if s.starts_with(|c: char| matches!(c, '~' | '@' | '!' | '#' | '&' | '|' | '`' | '?')) => {
+                UnaryOp::Other(String::from(s))
+            }
+            _ => return self.postfix(),
+        };
+        let position = self.bump().start;
+        self.enter()?;
+        let operand = self.unary();
+        self.leave();
+        let operand = operand?;
+        // PostgreSQL folds a minus into a numeric literal, so `-2147483648` is an integer.
+        if op == UnaryOp::Minus {
+            if let ExprKind::Number(n) = &operand.kind {
+                let folded = match n.strip_prefix('-') {
+                    Some(rest) => String::from(rest),
+                    None => format!("-{}", n),
+                };
+                return self.node(ExprKind::Number(folded), position);
+            }
+        }
+        self.node(ExprKind::Unary { op, operand: Box::new(operand) }, position)
+    }
+
+    fn postfix(&mut self) -> Result<Expr, SqlError> {
+        let mut expr = self.primary()?;
+        loop {
+            if self.is(&TokenKind::DoubleColon) {
+                let position = self.bump().start;
+                let type_name = self.type_name()?;
+                expr = self.node(ExprKind::Cast { operand: Box::new(expr), type_name }, position)?;
+            } else if self.is(&TokenKind::LBracket) {
+                return Err(unsupported("array subscripts", self.start()));
+            } else if self.is_kw("collate") {
+                return Err(unsupported("COLLATE", self.start()));
+            } else if self.is_kw("at") && self.is_kw_n(1, "time") {
+                return Err(unsupported("AT TIME ZONE", self.start()));
+            } else {
+                return Ok(expr);
+            }
+        }
+    }
+
+    fn function_call(&mut self, name: String, position: usize) -> Result<Expr, SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut args = Vec::new();
+        let mut star = false;
+        if self.is_op("*") {
+            self.bump();
+            star = true;
+            self.expect(&TokenKind::RParen)?;
+        } else if !self.eat(&TokenKind::RParen) {
+            if self.is_kw("distinct") {
+                return Err(unsupported("DISTINCT in function calls", self.start()));
+            }
+            self.eat_kw("all");
+            loop {
+                args.push(self.expr()?);
+                if self.eat(&TokenKind::Comma) {
+                    continue;
+                }
+                if self.is_kw("order") {
+                    return Err(unsupported("ORDER BY in function calls", self.start()));
+                }
+                self.expect(&TokenKind::RParen)?;
+                break;
+            }
+        }
+        if matches!(self.keyword(), Some("filter") | Some("over") | Some("within")) {
+            return Err(unsupported("window functions and aggregate options", self.start()));
+        }
+        self.node(ExprKind::Function { name, args, star }, position)
+    }
+
+    fn case_expr(&mut self) -> Result<Expr, SqlError> {
+        let position = self.bump().start;
+        let operand = if self.is_kw("when") { None } else { Some(Box::new(self.expr()?)) };
+        let mut whens = Vec::new();
+        while self.eat_kw("when") {
+            let condition = self.expr()?;
+            self.expect_kw("then")?;
+            let result = self.expr()?;
+            whens.push(WhenClause { condition, result });
+        }
+        if whens.is_empty() {
+            return Err(self.unexpected());
+        }
+        let else_result = if self.eat_kw("else") { Some(Box::new(self.expr()?)) } else { None };
+        self.expect_kw("end")?;
+        self.node(ExprKind::Case { operand, whens, else_result }, position)
+    }
+
+    /// A typed literal such as `integer '5'` or `double precision '1.5'`, if one starts here.
+    fn typed_literal(&mut self) -> Result<Option<Expr>, SqlError> {
+        let save = self.pos;
+        let position = self.start();
+        let type_name = match self.type_name() {
+            Ok(t) => t,
+            Err(_) => {
+                self.pos = save;
+                return Ok(None);
+            }
+        };
+        let string = match self.peek().kind.clone() {
+            TokenKind::String(s) => s,
+            _ => {
+                self.pos = save;
+                return Ok(None);
+            }
+        };
+        let string_position = self.bump().start;
+        let operand = self.node(ExprKind::String(string), string_position)?;
+        self.node(ExprKind::Cast { operand: Box::new(operand), type_name }, position).map(Some)
+    }
+
+    fn primary(&mut self) -> Result<Expr, SqlError> {
+        let token = self.peek().clone();
+        let position = token.start;
+        let (text, quoted) = match token.kind {
+            TokenKind::Number(n) => {
+                self.bump();
+                return self.node(ExprKind::Number(n), position);
+            }
+            TokenKind::String(s) => {
+                self.bump();
+                return self.node(ExprKind::String(s), position);
+            }
+            TokenKind::Param(n) => {
+                return Err(SqlError::at(codes::UNDEFINED_PARAMETER, format!("there is no parameter ${}", n), position));
+            }
+            TokenKind::LParen => {
+                self.bump();
+                if matches!(self.keyword(), Some("select") | Some("with") | Some("values")) {
+                    return Err(unsupported("subqueries", self.start()));
+                }
+                let inner = self.expr()?;
+                if self.is(&TokenKind::Comma) {
+                    return Err(unsupported("row constructors", position));
+                }
+                self.expect(&TokenKind::RParen)?;
+                return Ok(inner);
+            }
+            TokenKind::Word { text, quoted } => (text, quoted),
+            _ => return Err(self.unexpected()),
+        };
+
+        if !quoted {
+            match text.as_str() {
+                "null" => {
+                    self.bump();
+                    return self.node(ExprKind::Null, position);
+                }
+                "true" | "false" => {
+                    self.bump();
+                    return self.node(ExprKind::Bool(text == "true"), position);
+                }
+                "case" => return self.case_expr(),
+                "cast" => {
+                    self.bump();
+                    self.expect(&TokenKind::LParen)?;
+                    let operand = self.expr()?;
+                    self.expect_kw("as")?;
+                    let type_name = self.type_name()?;
+                    self.expect(&TokenKind::RParen)?;
+                    return self.node(ExprKind::Cast { operand: Box::new(operand), type_name }, position);
+                }
+                "exists" => return Err(unsupported("EXISTS", position)),
+                "array" => return Err(unsupported("arrays", position)),
+                "row" if self.peek_n(1).kind == TokenKind::LParen => return Err(unsupported("row constructors", position)),
+                "current_date" | "current_time" | "current_timestamp" | "localtime" | "localtimestamp" => {
+                    return Err(unsupported("date and time functions", position))
+                }
+                "current_user" | "session_user" | "user" | "current_role" | "current_catalog" | "system_user" => {
+                    return Err(unsupported(&text.to_ascii_uppercase(), position))
+                }
+                "coalesce" | "nullif" | "greatest" | "least" if self.peek_n(1).kind == TokenKind::LParen => {
+                    self.bump();
+                    return self.function_call(text, position);
+                }
+                "double" | "character" | "char" | "timestamp" | "time" | "national" | "bit" | "interval" => {
+                    if let Some(e) = self.typed_literal()? {
+                        return Ok(e);
+                    }
+                }
+                _ => {}
+            }
+            if is_reserved(&text) {
+                return Err(self.unexpected());
+            }
+            if matches!(self.peek_n(1).kind, TokenKind::String(_)) {
+                if let Some(e) = self.typed_literal()? {
+                    return Ok(e);
+                }
+            }
+        }
+
+        // A function call, possibly qualified with `pg_catalog.`.
+        if self.peek_n(1).kind == TokenKind::LParen {
+            self.bump();
+            return self.function_call(text, position);
+        }
+        if self.peek_n(1).kind == TokenKind::Dot && self.peek_n(3).kind == TokenKind::LParen {
+            if text != "pg_catalog" {
+                return Err(SqlError::at(
+                    codes::INVALID_SCHEMA_NAME,
+                    format!("schema \"{}\" does not exist", text),
+                    position,
+                ));
+            }
+            self.bump();
+            self.bump();
+            let name = self.label()?;
+            return self.function_call(name, position);
+        }
+
+        // A column reference.
+        if !quoted && is_type_func_keyword(&text) {
+            return Err(self.unexpected());
+        }
+        self.bump();
+        if !self.eat(&TokenKind::Dot) {
+            return self.node(ExprKind::Column { table: None, name: text }, position);
+        }
+        let name = self.label()?;
+        if self.is(&TokenKind::Dot) {
+            return Err(unsupported("column references with more than two parts", position));
+        }
+        self.node(ExprKind::Column { table: Some(text), name }, position)
+    }
+
+    // ---- Statements ----
+
+    fn statement(&mut self) -> Result<Statement, SqlError> {
+        let position = self.start();
+        let word = match self.keyword() {
+            Some(w) => String::from(w),
+            None => {
+                if self.is(&TokenKind::LParen) {
+                    return Err(unsupported("parenthesized queries", position));
+                }
+                return Err(self.unexpected());
+            }
+        };
+        match word.as_str() {
+            "select" => self.select().map(Statement::Select),
+            "table" => {
+                self.bump();
+                let name = self.qualified_name()?;
+                Ok(Statement::Select(Select {
+                    items: vec![SelectItem::Wildcard { position }],
+                    from: Some(TableRef { name, alias: None }),
+                    filter: None,
+                    order_by: Vec::new(),
+                    limit: None,
+                    offset: None,
+                }))
+            }
+            "insert" => self.insert().map(Statement::Insert),
+            "update" => self.update().map(Statement::Update),
+            "delete" => self.delete().map(Statement::Delete),
+            "create" => self.create(),
+            "drop" => self.drop().map(Statement::DropTable),
+            "begin" | "start" => {
+                self.bump();
+                if word == "start" {
+                    self.expect_kw("transaction")?;
+                } else if !self.eat_kw("work") {
+                    self.eat_kw("transaction");
+                }
+                self.skip_to_statement_end();
+                Ok(Statement::Begin)
+            }
+            "commit" | "end" => {
+                self.bump();
+                if !self.eat_kw("work") {
+                    self.eat_kw("transaction");
+                }
+                if self.is_kw("and") {
+                    return Err(unsupported("COMMIT AND CHAIN", self.start()));
+                }
+                Ok(Statement::Commit)
+            }
+            "rollback" | "abort" => {
+                self.bump();
+                if !self.eat_kw("work") {
+                    self.eat_kw("transaction");
+                }
+                if self.is_kw("to") {
+                    return Err(unsupported("savepoints", self.start()));
+                }
+                if self.is_kw("and") {
+                    return Err(unsupported("ROLLBACK AND CHAIN", self.start()));
+                }
+                Ok(Statement::Rollback)
+            }
+            "values" => Err(unsupported("VALUES as a statement", position)),
+            "with" => Err(unsupported("WITH", position)),
+            w if is_unsupported_statement(w) => Err(unsupported(&w.to_ascii_uppercase(), position)),
+            _ => Err(self.unexpected()),
+        }
+    }
+
+    fn skip_to_statement_end(&mut self) {
+        while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
+            self.bump();
+        }
+    }
+
+    fn at_targets_end(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::Semicolon | TokenKind::Eof | TokenKind::RParen => true,
+            TokenKind::Word { text, quoted: false } => matches!(
+                text.as_str(),
+                "from" | "where" | "group" | "having" | "order" | "limit" | "offset" | "fetch" | "into" | "union"
+                    | "intersect" | "except" | "window" | "for"
+            ),
+            _ => false,
+        }
+    }
+
+    fn target(&mut self) -> Result<SelectItem, SqlError> {
+        let position = self.start();
+        if self.is_op("*") {
+            self.bump();
+            return Ok(SelectItem::Wildcard { position });
+        }
+        if let TokenKind::Word { text, quoted } = self.peek().kind.clone() {
+            let wildcard = self.peek_n(1).kind == TokenKind::Dot
+                && self.peek_n(2).kind == TokenKind::Op(String::from("*"));
+            if wildcard && (quoted || !is_reserved(&text)) {
+                self.bump();
+                self.bump();
+                self.bump();
+                return Ok(SelectItem::TableWildcard { table: text, position });
+            }
+        }
+        let expr = self.expr()?;
+        let alias = if self.eat_kw("as") {
+            Some(self.label()?)
+        } else {
+            match self.peek().kind.clone() {
+                TokenKind::Word { text, quoted } if quoted || !is_bare_label_excluded(&text) => {
+                    self.bump();
+                    Some(text)
+                }
+                _ => None,
+            }
+        };
+        Ok(SelectItem::Expr { expr, alias })
+    }
+
+    /// A table in `FROM`, `UPDATE` or `DELETE`, with an optional alias. In `UPDATE` and
+    /// `DELETE` a bare alias can't be `set`, which would start the next clause.
+    fn table_ref(&mut self, dml: bool) -> Result<TableRef, SqlError> {
+        if self.is(&TokenKind::LParen) {
+            return Err(unsupported("subqueries in FROM", self.start()));
+        }
+        if self.is_kw("only") {
+            return Err(unsupported("ONLY", self.start()));
+        }
+        let name = self.qualified_name()?;
+        if self.is(&TokenKind::LParen) {
+            return Err(unsupported("functions in FROM", self.start()));
+        }
+        let alias = if self.eat_kw("as") {
+            Some(self.col_id()?.name)
+        } else {
+            match self.peek().kind.clone() {
+                TokenKind::Word { text, quoted }
+                    if quoted || !(is_reserved(&text) || is_type_func_keyword(&text) || (dml && text == "set")) =>
+                {
+                    self.bump();
+                    Some(text)
+                }
+                _ => None,
+            }
+        };
+        if self.is(&TokenKind::LParen) {
+            return Err(unsupported("column aliases in FROM", self.start()));
+        }
+        Ok(TableRef { name, alias })
+    }
+
+    fn select(&mut self) -> Result<Select, SqlError> {
+        self.bump();
+        if self.is_kw("distinct") {
+            return Err(unsupported("SELECT DISTINCT", self.start()));
+        }
+        self.eat_kw("all");
+        let mut items = Vec::new();
+        if !self.at_targets_end() {
+            loop {
+                items.push(self.target()?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        if self.is_kw("into") {
+            return Err(unsupported("SELECT INTO", self.start()));
+        }
+        let from = if self.eat_kw("from") {
+            let table = self.table_ref(false)?;
+            if self.is(&TokenKind::Comma) {
+                return Err(unsupported("selecting from more than one table", self.start()));
+            }
+            if matches!(
+                self.keyword(),
+                Some("join") | Some("inner") | Some("left") | Some("right") | Some("full") | Some("cross") | Some("natural")
+            ) {
+                return Err(unsupported("JOIN", self.start()));
+            }
+            Some(table)
+        } else {
+            None
+        };
+        let filter = if self.eat_kw("where") { Some(self.expr()?) } else { None };
+        match self.keyword() {
+            Some("group") => return Err(unsupported("GROUP BY", self.start())),
+            Some("having") => return Err(unsupported("HAVING", self.start())),
+            Some("window") => return Err(unsupported("WINDOW", self.start())),
+            Some(w @ ("union" | "intersect" | "except")) => {
+                return Err(unsupported(&w.to_ascii_uppercase(), self.start()))
+            }
+            _ => {}
+        }
+        let mut order_by = Vec::new();
+        if self.eat_kw("order") {
+            self.expect_kw("by")?;
+            loop {
+                let expr = self.expr()?;
+                let descending = if self.eat_kw("desc") {
+                    true
+                } else {
+                    self.eat_kw("asc");
+                    false
+                };
+                if self.is_kw("using") {
+                    return Err(unsupported("ORDER BY ... USING", self.start()));
+                }
+                let nulls_first = if self.eat_kw("nulls") {
+                    if self.eat_kw("first") {
+                        Some(true)
+                    } else {
+                        self.expect_kw("last")?;
+                        Some(false)
+                    }
+                } else {
+                    None
+                };
+                order_by.push(OrderItem { expr, descending, nulls_first });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        let mut limit: Option<Option<Expr>> = None;
+        let mut offset: Option<Expr> = None;
+        loop {
+            let position = self.start();
+            if self.eat_kw("limit") {
+                if limit.is_some() {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("multiple LIMIT clauses not allowed"), position));
+                }
+                limit = Some(if self.eat_kw("all") { None } else { Some(self.expr()?) });
+                if self.is(&TokenKind::Comma) {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("LIMIT #,# syntax is not supported"), position));
+                }
+            } else if self.eat_kw("offset") {
+                if offset.is_some() {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("multiple OFFSET clauses not allowed"), position));
+                }
+                offset = Some(self.expr()?);
+                if !self.eat_kw("rows") {
+                    self.eat_kw("row");
+                }
+            } else if self.eat_kw("fetch") {
+                if limit.is_some() {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("multiple LIMIT clauses not allowed"), position));
+                }
+                if !self.eat_kw("first") {
+                    self.expect_kw("next")?;
+                }
+                let count = if self.is_kw("row") || self.is_kw("rows") {
+                    self.node(ExprKind::Number(String::from("1")), self.start())?
+                } else {
+                    self.unary()?
+                };
+                if !self.eat_kw("rows") {
+                    self.expect_kw("row")?;
+                }
+                if self.is_kw("with") {
+                    return Err(unsupported("FETCH ... WITH TIES", self.start()));
+                }
+                self.expect_kw("only")?;
+                limit = Some(Some(count));
+            } else {
+                break;
+            }
+        }
+        if self.is_kw("for") {
+            return Err(unsupported("row locking clauses", self.start()));
+        }
+        Ok(Select { items, from, filter, order_by, limit: limit.unwrap_or(None), offset })
+    }
+
+    fn value_or_default(&mut self) -> Result<Expr, SqlError> {
+        if self.is_kw("default") {
+            let position = self.bump().start;
+            return self.node(ExprKind::Default, position);
+        }
+        self.expr()
+    }
+
+    fn insert(&mut self) -> Result<Insert, SqlError> {
+        self.bump();
+        self.expect_kw("into")?;
+        let table = self.qualified_name()?;
+        if self.eat_kw("as") {
+            self.col_id()?;
+        }
+        let mut columns = None;
+        if self.is(&TokenKind::LParen) {
+            if matches!(self.keyword_n(1), Some("select") | Some("with") | Some("values")) {
+                return Err(unsupported("INSERT ... SELECT", self.start()));
+            }
+            self.bump();
+            let mut list = Vec::new();
+            loop {
+                list.push(self.col_id()?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RParen)?;
+            columns = Some(list);
+        }
+        let source = if self.eat_kw("default") {
+            self.expect_kw("values")?;
+            InsertSource::DefaultValues
+        } else if self.eat_kw("values") {
+            let mut rows: Vec<Vec<Expr>> = Vec::new();
+            loop {
+                self.expect(&TokenKind::LParen)?;
+                let mut row = Vec::new();
+                loop {
+                    row.push(self.value_or_default()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                if let Some(first) = rows.first() {
+                    if first.len() != row.len() {
+                        let position = row.first().map_or(self.start(), |e| e.position);
+                        return Err(SqlError::at(
+                            codes::SYNTAX_ERROR,
+                            String::from("VALUES lists must all be the same length"),
+                            position,
+                        ));
+                    }
+                }
+                rows.push(row);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            InsertSource::Values(rows)
+        } else if matches!(self.keyword(), Some("select") | Some("with") | Some("table")) || self.is(&TokenKind::LParen) {
+            return Err(unsupported("INSERT ... SELECT", self.start()));
+        } else {
+            return Err(self.unexpected());
+        };
+        match self.keyword() {
+            Some("on") => return Err(unsupported("ON CONFLICT", self.start())),
+            Some("returning") => return Err(unsupported("RETURNING", self.start())),
+            _ => {}
+        }
+        Ok(Insert { table, columns, source })
+    }
+
+    fn update(&mut self) -> Result<Update, SqlError> {
+        self.bump();
+        let table = self.table_ref(true)?;
+        self.expect_kw("set")?;
+        let mut assignments = Vec::new();
+        loop {
+            if self.is(&TokenKind::LParen) {
+                return Err(unsupported("multiple-column assignment", self.start()));
+            }
+            let column = self.col_id()?;
+            if self.is(&TokenKind::Dot) || self.is(&TokenKind::LBracket) {
+                return Err(unsupported("assigning to fields or array elements", self.start()));
+            }
+            if !self.is_op("=") {
+                return Err(self.unexpected());
+            }
+            self.bump();
+            let value = self.value_or_default()?;
+            assignments.push(Assignment { column, value });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        if self.is_kw("from") {
+            return Err(unsupported("UPDATE ... FROM", self.start()));
+        }
+        let filter = self.where_clause()?;
+        if self.is_kw("returning") {
+            return Err(unsupported("RETURNING", self.start()));
+        }
+        Ok(Update { table, assignments, filter })
+    }
+
+    fn where_clause(&mut self) -> Result<Option<Expr>, SqlError> {
+        if !self.is_kw("where") {
+            return Ok(None);
+        }
+        if self.is_kw_n(1, "current") && self.is_kw_n(2, "of") {
+            return Err(unsupported("WHERE CURRENT OF", self.start()));
+        }
+        self.bump();
+        Ok(Some(self.expr()?))
+    }
+
+    fn delete(&mut self) -> Result<Delete, SqlError> {
+        self.bump();
+        self.expect_kw("from")?;
+        let table = self.table_ref(true)?;
+        if self.is_kw("using") {
+            return Err(unsupported("DELETE ... USING", self.start()));
+        }
+        let filter = self.where_clause()?;
+        if self.is_kw("returning") {
+            return Err(unsupported("RETURNING", self.start()));
+        }
+        Ok(Delete { table, filter })
+    }
+
+    fn create(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let position = self.start();
+        if self.is_kw("or") {
+            return Err(unsupported("CREATE OR REPLACE", position));
+        }
+        match self.keyword() {
+            Some("table") => self.create_table().map(Statement::CreateTable),
+            Some("temp") | Some("temporary") | Some("unlogged") | Some("global") | Some("local") => {
+                Err(unsupported("temporary and unlogged tables", position))
+            }
+            Some(w) => Err(unsupported(&format!("CREATE {}", w.to_ascii_uppercase()), position)),
+            None => Err(self.unexpected()),
+        }
+    }
+
+    fn create_table(&mut self) -> Result<CreateTable, SqlError> {
+        self.bump();
+        let if_not_exists = if self.eat_kw("if") {
+            self.expect_kw("not")?;
+            self.expect_kw("exists")?;
+            true
+        } else {
+            false
+        };
+        let name = self.qualified_name()?;
+        match self.keyword() {
+            Some("as") => return Err(unsupported("CREATE TABLE AS", self.start())),
+            Some("of") | Some("partition") => return Err(unsupported("typed and partition tables", self.start())),
+            _ => {}
+        }
+        self.expect(&TokenKind::LParen)?;
+        // `CREATE TABLE t (a, b)` is the start of `CREATE TABLE t (a, b) AS SELECT ...`, whose
+        // column list has names only, so PostgreSQL reports the token after the list.
+        let bare_name = !self.is(&TokenKind::RParen)
+            && !self.is_kw("primary")
+            && !self.is_kw("constraint")
+            && matches!(self.peek_n(1).kind, TokenKind::Comma | TokenKind::RParen);
+        if bare_name {
+            loop {
+                self.col_id()?;
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RParen)?;
+            if self.is_kw("as") {
+                return Err(unsupported("CREATE TABLE AS", self.start()));
+            }
+            return Err(self.unexpected());
+        }
+        let mut columns = Vec::new();
+        let mut primary_key: Option<Vec<Ident>> = None;
+        if !self.eat(&TokenKind::RParen) {
+            loop {
+                self.table_element(&name, &mut columns, &mut primary_key)?;
+                if self.eat(&TokenKind::Comma) {
+                    continue;
+                }
+                self.expect(&TokenKind::RParen)?;
+                break;
+            }
+        }
+        if let Some(w) = self.keyword() {
+            if matches!(w, "inherits" | "partition" | "using" | "with" | "without" | "on" | "tablespace") {
+                return Err(unsupported("CREATE TABLE options", self.start()));
+            }
+        }
+        Ok(CreateTable { name, if_not_exists, columns, primary_key })
+    }
+
+    fn table_element(
+        &mut self,
+        table: &QualifiedName,
+        columns: &mut Vec<ColumnDef>,
+        primary_key: &mut Option<Vec<Ident>>,
+    ) -> Result<(), SqlError> {
+        let position = self.start();
+        let named = self.eat_kw("constraint");
+        if named {
+            self.col_id()?;
+        }
+        let pk_taken = primary_key.is_some() || columns.iter().any(|c| c.primary_key);
+        match self.keyword() {
+            Some("primary") => {
+                self.bump();
+                self.expect_kw("key")?;
+                self.expect(&TokenKind::LParen)?;
+                let mut list = Vec::new();
+                loop {
+                    list.push(self.col_id()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                if pk_taken {
+                    return Err(SqlError::at(
+                        codes::INVALID_TABLE_DEFINITION,
+                        format!("multiple primary keys for table \"{}\" are not allowed", table.name),
+                        position,
+                    ));
+                }
+                *primary_key = Some(list);
+                Ok(())
+            }
+            Some(w @ ("unique" | "check" | "foreign" | "exclude")) => {
+                Err(unsupported(&format!("{} constraints", w.to_ascii_uppercase()), position))
+            }
+            Some("like") => Err(unsupported("CREATE TABLE ... LIKE", position)),
+            _ if named => Err(self.unexpected()),
+            _ => {
+                let column = self.column_def(table, pk_taken)?;
+                columns.push(column);
+                Ok(())
+            }
+        }
+    }
+
+    /// A column definition. `pk_taken` says an earlier element already declared the primary key.
+    fn column_def(&mut self, table: &QualifiedName, pk_taken: bool) -> Result<ColumnDef, SqlError> {
+        let name = self.col_id()?;
+        let type_name = self.type_name()?;
+        let mut not_null = false;
+        let mut explicit_null = false;
+        let mut primary_key = false;
+        let mut default: Option<Expr> = None;
+        loop {
+            let position = self.start();
+            let named = self.eat_kw("constraint");
+            if named {
+                self.col_id()?;
+            }
+            match self.keyword() {
+                Some("not") => {
+                    self.bump();
+                    self.expect_kw("null")?;
+                    not_null = true;
+                }
+                Some("null") => {
+                    self.bump();
+                    explicit_null = true;
+                }
+                Some("primary") => {
+                    self.bump();
+                    self.expect_kw("key")?;
+                    if primary_key || pk_taken {
+                        return Err(SqlError::at(
+                            codes::INVALID_TABLE_DEFINITION,
+                            format!("multiple primary keys for table \"{}\" are not allowed", table.name),
+                            position,
+                        ));
+                    }
+                    primary_key = true;
+                }
+                Some("default") => {
+                    self.bump();
+                    if default.is_some() {
+                        return Err(SqlError::at(
+                            codes::SYNTAX_ERROR,
+                            format!(
+                                "multiple default values specified for column \"{}\" of table \"{}\"",
+                                name.name, table.name
+                            ),
+                            position,
+                        ));
+                    }
+                    // PostgreSQL takes a `b_expr` here, which stops before `IS`, `NOT`, `AND` and `OR`.
+                    self.enter()?;
+                    let value = self.comparison();
+                    self.leave();
+                    default = Some(value?);
+                }
+                Some(w @ ("unique" | "check" | "references" | "generated" | "collate")) => {
+                    return Err(unsupported(&format!("{} on a column", w.to_ascii_uppercase()), position));
+                }
+                _ if named => return Err(self.unexpected()),
+                _ => break,
+            }
+            if not_null && explicit_null {
+                return Err(SqlError::at(
+                    codes::SYNTAX_ERROR,
+                    format!("conflicting NULL/NOT NULL declarations for column \"{}\" of table \"{}\"", name.name, table.name),
+                    position,
+                ));
+            }
+        }
+        Ok(ColumnDef { name, type_name, not_null, primary_key, default })
+    }
+
+    fn drop(&mut self) -> Result<DropTable, SqlError> {
+        self.bump();
+        let position = self.start();
+        if !self.eat_kw("table") {
+            return match self.keyword() {
+                Some(w) => Err(unsupported(&format!("DROP {}", w.to_ascii_uppercase()), position)),
+                None => Err(self.unexpected()),
+            };
+        }
+        let if_exists = if self.eat_kw("if") {
+            self.expect_kw("exists")?;
+            true
+        } else {
+            false
+        };
+        let mut names = Vec::new();
+        loop {
+            names.push(self.qualified_name()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let cascade = if self.eat_kw("cascade") {
+            true
+        } else {
+            self.eat_kw("restrict");
+            false
+        };
+        Ok(DropTable { names, if_exists, cascade })
+    }
+}
+
+/// Parses a query string into statements. Empty statements (`;;`) are skipped, so an empty
+/// query gives an empty list. As in PostgreSQL, a syntax error anywhere fails the whole string.
+pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
+    let tokens = tokenize(src)?;
+    let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, eof };
+    let mut statements = Vec::new();
+    loop {
+        while parser.eat(&TokenKind::Semicolon) {}
+        if parser.at_eof() {
+            return Ok(statements);
+        }
+        statements.push(parser.statement()?);
+        if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
+            return Err(parser.unexpected());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(src: &str) -> Statement {
+        match parse(src) {
+            Ok(mut v) if v.len() == 1 => match v.pop() {
+                Some(s) => s,
+                None => Statement::Begin,
+            },
+            _ => {
+                assert!(false);
+                Statement::Begin
+            }
+        }
+    }
+
+    fn expr(src: &str) -> Expr {
+        match one(&format!("SELECT {}", src)) {
+            Statement::Select(mut s) => match s.items.pop() {
+                Some(SelectItem::Expr { expr, .. }) => expr,
+                _ => Expr { kind: ExprKind::Null, position: 0, height: 0 },
+            },
+            _ => Expr { kind: ExprKind::Null, position: 0, height: 0 },
+        }
+    }
+
+    /// Renders an expression with full parentheses, to check precedence.
+    fn show(e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Null => String::from("NULL"),
+            ExprKind::Bool(b) => b.to_string(),
+            ExprKind::Number(n) => n.clone(),
+            ExprKind::String(s) => format!("'{}'", s),
+            ExprKind::Default => String::from("DEFAULT"),
+            ExprKind::Column { table: Some(t), name } => format!("{}.{}", t, name),
+            ExprKind::Column { table: None, name } => name.clone(),
+            ExprKind::Unary { op, operand } => {
+                let o = match op {
+                    UnaryOp::Not => String::from("NOT "),
+                    UnaryOp::Minus => String::from("-"),
+                    UnaryOp::Plus => String::from("+"),
+                    UnaryOp::Other(s) => s.clone(),
+                };
+                format!("({}{})", o, show(operand))
+            }
+            ExprKind::Binary { op, left, right } => format!("({} {} {})", show(left), op.symbol(), show(right)),
+            ExprKind::IsNull { operand, negated } => {
+                format!("({} IS {}NULL)", show(operand), if *negated { "NOT " } else { "" })
+            }
+            ExprKind::Cast { operand, type_name } => format!("({}::{})", show(operand), type_name.name),
+            ExprKind::Function { name, args, star } => {
+                let a: Vec<String> = args.iter().map(show).collect();
+                format!("{}({}{})", name, if *star { "*" } else { "" }, a.join(", "))
+            }
+            ExprKind::Between { operand, low, high, negated, .. } => format!(
+                "({} {}BETWEEN {} AND {})",
+                show(operand),
+                if *negated { "NOT " } else { "" },
+                show(low),
+                show(high)
+            ),
+            ExprKind::InList { operand, list, negated } => {
+                let a: Vec<String> = list.iter().map(show).collect();
+                format!("({} {}IN ({}))", show(operand), if *negated { "NOT " } else { "" }, a.join(", "))
+            }
+            ExprKind::Like { operand, pattern, negated, .. } => {
+                format!("({} {}LIKE {})", show(operand), if *negated { "NOT " } else { "" }, show(pattern))
+            }
+            other => format!("{:?}", other),
+        }
+    }
+
+    fn err(src: &str) -> SqlError {
+        match parse(src) {
+            Err(e) => e,
+            Ok(_) => {
+                assert!(false);
+                SqlError::new("", String::new())
+            }
+        }
+    }
+
+    #[test]
+    fn follows_postgres_precedence() {
+        assert!(show(&expr("1 + 2 * 3")) == "(1 + (2 * 3))");
+        assert!(show(&expr("1 - 2 - 3")) == "((1 - 2) - 3)");
+        assert!(show(&expr("-2 ^ 2")) == "(-2 ^ 2)");
+        assert!(show(&expr("- x ^ 2")) == "((-x) ^ 2)");
+        assert!(show(&expr("a OR b AND NOT c = d")) == "(a OR (b AND (NOT (c = d))))");
+        assert!(show(&expr("a || b = c")) == "((a || b) = c)");
+        assert!(show(&expr("a + 1 IS NOT NULL")) == "((a + 1) IS NOT NULL)");
+        assert!(show(&expr("x::int + 1")) == "((x::int) + 1)");
+        assert!(show(&expr("-1::int")) == "(-(1::int))");
+        assert!(show(&expr("- -5")) == "5");
+        assert!(show(&expr("x NOT BETWEEN 1 AND 2 + 3")) == "(x NOT BETWEEN 1 AND (2 + 3))");
+        assert!(show(&expr("x NOT IN (1, 2)")) == "(x NOT IN (1, 2))");
+        assert!(show(&expr("name LIKE 'a%' AND t.b")) == "((name LIKE 'a%') AND t.b)");
+        assert!(show(&expr("count(*)")) == "count(*)");
+        assert!(show(&expr("pg_catalog.lower('A')")) == "lower('A')");
+        assert!(show(&expr("CAST(1.5 AS double precision)")) == "(1.5::double precision)");
+        assert!(show(&expr("integer '5'")) == "('5'::integer)");
+        assert!(show(&expr("coalesce(a, 1)")) == "coalesce(a, 1)");
+    }
+
+    #[test]
+    fn parses_select() {
+        let s = match one("SELECT a, t.*, b + 1 AS c, d e FROM public.t AS x WHERE a > 1 ORDER BY a DESC NULLS LAST, 2 LIMIT 5 OFFSET 2") {
+            Statement::Select(s) => s,
+            _ => return assert!(false),
+        };
+        assert!(s.items.len() == 4);
+        assert!(matches!(&s.items[1], SelectItem::TableWildcard { table, .. } if table == "t"));
+        assert!(matches!(&s.items[2], SelectItem::Expr { alias: Some(a), .. } if a == "c"));
+        assert!(matches!(&s.items[3], SelectItem::Expr { alias: Some(a), .. } if a == "e"));
+        let from = match &s.from {
+            Some(f) => f.clone(),
+            None => return assert!(false),
+        };
+        assert!(from.name.schema.as_deref() == Some("public") && from.name.name == "t");
+        assert!(from.alias.as_deref() == Some("x"));
+        assert!(s.order_by.len() == 2 && s.order_by[0].descending && s.order_by[0].nulls_first == Some(false));
+        assert!(s.limit.is_some() && s.offset.is_some());
+
+        let s = match one("SELECT") {
+            Statement::Select(s) => s,
+            _ => return assert!(false),
+        };
+        assert!(s.items.is_empty());
+        let s = match one("SELECT * FROM t FETCH FIRST 3 ROWS ONLY") {
+            Statement::Select(s) => s,
+            _ => return assert!(false),
+        };
+        assert!(matches!(s.limit, Some(Expr { kind: ExprKind::Number(ref n), .. }) if n == "3"));
+    }
+
+    #[test]
+    fn parses_ddl_and_dml() {
+        let c = match one("CREATE TABLE IF NOT EXISTS t (id int, name varchar(20) NOT NULL DEFAULT 'x', v double precision, PRIMARY KEY (id))") {
+            Statement::CreateTable(c) => c,
+            _ => return assert!(false),
+        };
+        assert!(c.if_not_exists && c.columns.len() == 3);
+        assert!(!c.columns[0].primary_key);
+        let inline = match one("CREATE TABLE t (id int PRIMARY KEY)") {
+            Statement::CreateTable(c) => c,
+            _ => return assert!(false),
+        };
+        assert!(inline.columns[0].primary_key && inline.primary_key.is_none());
+        assert!(c.columns[1].type_name.name == "varchar" && c.columns[1].type_name.modifiers == vec![20]);
+        assert!(c.columns[1].not_null && c.columns[1].default.is_some());
+        assert!(c.columns[2].type_name.name == "double precision");
+        assert!(c.primary_key.as_ref().map_or(0, |p| p.len()) == 1);
+
+        let i = match one("INSERT INTO t (a, b) VALUES (1, DEFAULT), (-2, 'x')") {
+            Statement::Insert(i) => i,
+            _ => return assert!(false),
+        };
+        assert!(i.columns.as_ref().map_or(0, |c| c.len()) == 2);
+        assert!(matches!(&i.source, InsertSource::Values(rows) if rows.len() == 2 && rows[0][1].kind == ExprKind::Default));
+
+        let u = match one("UPDATE t SET a = a + 1, b = DEFAULT WHERE a < 3") {
+            Statement::Update(u) => u,
+            _ => return assert!(false),
+        };
+        assert!(u.assignments.len() == 2 && u.filter.is_some() && u.table.alias.is_none());
+        let d = match one("DELETE FROM t x WHERE x.a = 1") {
+            Statement::Delete(d) => d,
+            _ => return assert!(false),
+        };
+        assert!(d.table.alias.as_deref() == Some("x"));
+        assert!(matches!(one("DROP TABLE IF EXISTS a, b CASCADE"), Statement::DropTable(d) if d.names.len() == 2 && d.if_exists && d.cascade));
+        assert!(one("BEGIN ISOLATION LEVEL SERIALIZABLE") == Statement::Begin);
+        assert!(one("end") == Statement::Commit);
+        assert!(one("ROLLBACK WORK") == Statement::Rollback);
+        assert!(matches!(parse(" ; ;"), Ok(ref v) if v.is_empty()));
+        assert!(matches!(parse("SELECT 1; SELECT 2;"), Ok(ref v) if v.len() == 2));
+    }
+
+    #[test]
+    fn reports_syntax_errors_like_postgres() {
+        let e = err("SELECT 1 +");
+        assert!(e.code == "42601" && e.message == "syntax error at end of input" && e.position == Some(10));
+        let e = err("SELECT * FORM t");
+        assert!(e.message == "syntax error at or near \"t\"" || e.message == "syntax error at or near \"FORM\"");
+        let e = err("SELEC 1");
+        assert!(e.message == "syntax error at or near \"SELEC\"" && e.position == Some(0));
+        let e = err("SELECT 1; SELECT (");
+        assert!(e.message == "syntax error at end of input" && e.position == Some(18));
+        let e = err("SELECT a < b < c");
+        assert!(e.code == "42601" && e.position == Some(13));
+        let e = err("CREATE TABLE t (select int)");
+        assert!(e.message == "syntax error at or near \"select\"");
+        assert!(err("INSERT INTO t VALUES (1), (1, 2)").message == "VALUES lists must all be the same length");
+        assert!(err("SELECT $1").code == "42P02");
+        assert!(err("SELECT * FROM a JOIN b ON true").code == "0A000");
+        assert!(err("SELECT DISTINCT a FROM t").code == "0A000");
+        assert!(err("SELECT a FROM t GROUP BY a").code == "0A000");
+        assert!(err("SET x = 1").message == "SET is not supported yet");
+        assert!(err("CREATE INDEX i ON t (a)").message == "CREATE INDEX is not supported yet");
+        assert!(err("SELECT * FROM t LIMIT 1, 2").message == "LIMIT #,# syntax is not supported");
+        assert!(err("CREATE TABLE t (a int PRIMARY KEY, PRIMARY KEY (a), PRIMARY KEY (a))").code == "42P16");
+        assert!(err("CREATE TABLE t (a int NULL NOT NULL)").code == "42601");
+        let e = err("CREATE TABLE t (a int PRIMARY KEY, b int NOT NULL PRIMARY KEY)");
+        assert!(e.code == "42P16" && e.position == Some(50));
+        let e = err("CREATE TABLE t (a);");
+        assert!(e.message == "syntax error at or near \";\"" && e.position == Some(18));
+        assert!(err("CREATE TABLE t (a, b) AS SELECT 1, 2").code == "0A000");
+        assert!(err("CREATE TABLE t (a, b int)").message == "syntax error at or near \"int\"");
+        assert!(err("SELECT 'abc;").message == "unterminated quoted string at or near \"'abc;\"");
+    }
+
+    #[test]
+    fn limits_nesting() {
+        let deep = format!("SELECT {}1{}", "(".repeat(MAX_NESTING - 1), ")".repeat(MAX_NESTING - 1));
+        assert!(parse(&deep).is_ok());
+        let too_deep = format!("SELECT {}1{}", "(".repeat(MAX_NESTING + 1), ")".repeat(MAX_NESTING + 1));
+        assert!(matches!(parse(&too_deep), Err(ref e) if e.code == "54001"));
+        let nots = format!("SELECT {}true", "NOT ".repeat(MAX_NESTING + 1));
+        assert!(matches!(parse(&nots), Err(ref e) if e.code == "54001"));
+        let long_chain = format!("SELECT 1{}", " + 1".repeat(MAX_HEIGHT + 5));
+        assert!(matches!(parse(&long_chain), Err(ref e) if e.code == "54001"));
+        let ok_chain = format!("SELECT 1{}", " + 1".repeat(MAX_HEIGHT / 2));
+        assert!(parse(&ok_chain).is_ok());
+        let wide = format!("SELECT 1 IN ({}1)", "1, ".repeat(5000));
+        assert!(parse(&wide).is_ok());
+    }
+}

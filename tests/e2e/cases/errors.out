@@ -1,0 +1,439 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 6)
+-- setup
+DROP TABLE IF EXISTS err_t;
+--
+(setup: output not checked)
+
+=== #2 (line 8)
+CREATE TABLE err_t (id int PRIMARY KEY, name text NOT NULL, x int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 9)
+INSERT INTO err_t VALUES (1, 'a', NULL);
+--
+tag: INSERT 0 1
+
+=== #4 (line 12)
+SELEC 1;
+--
+ERROR 42601 syntax error at or near "SELEC" [position 1]
+
+=== #5 (line 13)
+SELECT 1 +;
+--
+ERROR 42601 syntax error at or near ";" [position 11]
+
+=== #6 (line 14)
+SELECT (1;
+--
+ERROR 42601 syntax error at or near ";" [position 10]
+
+=== #7 (line 15)
+SELECT 1);
+--
+ERROR 42601 syntax error at or near ")" [position 9]
+
+=== #8 (line 16)
+SELECT * FORM err_t;
+--
+ERROR 42601 syntax error at or near "FORM" [position 10]
+
+=== #9 (line 17)
+SELECT id name FROM err_t WHERE;
+--
+ERROR 42601 syntax error at or near ";" [position 32]
+
+=== #10 (line 18)
+SELECT 'unterminated;
+--
+ERROR 42601 unterminated quoted string at or near "'unterminated;" [position 8]
+
+=== #11 (line 19)
+SELECT "unterminated;
+--
+ERROR 42601 unterminated quoted identifier at or near ""unterminated;" [position 8]
+
+=== #12 (line 20)
+SELECT 1 /* unterminated comment;
+--
+ERROR 42601 unterminated /* comment at or near "/* unterminated comment;" [position 10]
+
+=== #13 (line 21)
+SELECT "";
+--
+ERROR 42601 zero-length delimited identifier at or near """" [position 8]
+
+=== #14 (line 22)
+CREATE TABLE err_x (a);
+--
+ERROR 42601 syntax error at or near ";" [position 23]
+
+=== #15 (line 23)
+CREATE TABLE err_x (a int,);
+--
+ERROR 42601 syntax error at or near ")" [position 27]
+
+=== #16 (line 24)
+CREATE TABLE err_x;
+--
+ERROR 42601 syntax error at or near ";" [position 19]
+
+=== #17 (line 25)
+INSERT INTO err_t VALUES;
+--
+ERROR 42601 syntax error at or near ";" [position 25]
+
+=== #18 (line 26)
+INSERT INTO err_t VALUES 1;
+--
+ERROR 42601 syntax error at or near "1" [position 26]
+
+=== #19 (line 27)
+UPDATE err_t SET;
+--
+ERROR 42601 syntax error at or near ";" [position 17]
+
+=== #20 (line 28)
+DELETE err_t;
+--
+ERROR 42601 syntax error at or near "err_t" [position 8]
+
+=== #21 (line 29)
+DROP TABLE;
+--
+ERROR 42601 syntax error at or near ";" [position 11]
+
+=== #22 (line 30)
+SELECT 1 2;
+--
+ERROR 42601 syntax error at or near "2" [position 10]
+
+=== #23 (line 31)
+SELECT , 1;
+--
+ERROR 42601 syntax error at or near "," [position 8]
+
+=== #24 (line 32)
+SELECT 1 AS;
+--
+ERROR 42601 syntax error at or near ";" [position 12]
+
+=== #25 (line 33)
+SELECT * FROM;
+--
+ERROR 42601 syntax error at or near ";" [position 14]
+
+=== #26 (line 34)
+SELECT id FROM err_t ORDER id;
+--
+ERROR 42601 syntax error at or near "id" [position 28]
+
+=== #27 (line 35)
+SELECT id FROM err_t LIMIT;
+--
+ERROR 42601 syntax error at or near ";" [position 27]
+
+=== #28 (line 36)
+CREATE TABLE err_x (select int);
+--
+ERROR 42601 syntax error at or near "select" [position 21]
+
+=== #29 (line 38)
+SELECT 'héllo wörld' AS s FROM;
+--
+ERROR 42601 syntax error at or near ";" [position 31]
+
+=== #30 (line 39)
+SELECT 1 AS ok;
+--
+columns: ok (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #31 (line 42)
+SELECT * FROM err_nope;
+--
+ERROR 42P01 relation "err_nope" does not exist [position 15]
+
+=== #32 (line 43)
+SELECT err_nope.id FROM err_t;
+--
+ERROR 42P01 missing FROM-clause entry for table "err_nope" [position 8]
+
+=== #33 (line 44)
+INSERT INTO err_nope VALUES (1);
+--
+ERROR 42P01 relation "err_nope" does not exist [position 13]
+
+=== #34 (line 45)
+UPDATE err_nope SET a = 1;
+--
+ERROR 42P01 relation "err_nope" does not exist [position 8]
+
+=== #35 (line 46)
+DELETE FROM err_nope;
+--
+ERROR 42P01 relation "err_nope" does not exist [position 13]
+
+=== #36 (line 47)
+DROP TABLE err_nope;
+--
+ERROR 42P01 table "err_nope" does not exist
+
+=== #37 (line 48)
+SELECT * FROM "ERR_T";
+--
+ERROR 42P01 relation "ERR_T" does not exist [position 15]
+
+=== #38 (line 51)
+CREATE TABLE err_t (a int);
+--
+ERROR 42P07 relation "err_t" already exists
+
+=== #39 (line 52)
+CREATE TABLE ERR_T (a int);
+--
+ERROR 42P07 relation "err_t" already exists
+
+=== #40 (line 55)
+SELECT nope FROM err_t;
+--
+ERROR 42703 column "nope" does not exist [position 8]
+
+=== #41 (line 56)
+SELECT err_t.nope FROM err_t;
+--
+ERROR 42703 column err_t.nope does not exist [position 8]
+
+=== #42 (line 57)
+SELECT id FROM err_t WHERE nope = 1;
+--
+ERROR 42703 column "nope" does not exist [position 28]
+
+=== #43 (line 58)
+SELECT nope;
+--
+ERROR 42703 column "nope" does not exist [position 8]
+
+=== #44 (line 59)
+SELECT "ID" FROM err_t;
+--
+ERROR 42703 column "ID" does not exist [position 8]
+
+=== #45 (line 60)
+SELECT id FROM err_t ORDER BY nope;
+--
+ERROR 42703 column "nope" does not exist [position 31]
+
+=== #46 (line 61)
+INSERT INTO err_t (nope) VALUES (1);
+--
+ERROR 42703 column "nope" of relation "err_t" does not exist [position 20]
+
+=== #47 (line 62)
+UPDATE err_t SET nope = 1;
+--
+ERROR 42703 column "nope" of relation "err_t" does not exist [position 18]
+
+=== #48 (line 63)
+UPDATE err_t SET x = nope;
+--
+ERROR 42703 column "nope" does not exist [position 22]
+
+=== #49 (line 64)
+DELETE FROM err_t WHERE nope IS NULL;
+--
+ERROR 42703 column "nope" does not exist [position 25]
+
+=== #50 (line 67)
+SELECT id AS k, x AS k FROM err_t ORDER BY k;
+--
+ERROR 42702 ORDER BY "k" is ambiguous [position 44]
+
+=== #51 (line 68)
+SELECT 1 AS a, 2 AS a ORDER BY a;
+--
+ERROR 42702 ORDER BY "a" is ambiguous [position 32]
+
+=== #52 (line 71)
+SELECT id FROM err_t WHERE id;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type integer [position 28]
+
+=== #53 (line 72)
+SELECT id FROM err_t WHERE name;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type text [position 28]
+
+=== #54 (line 73)
+INSERT INTO err_t VALUES (true, 'b', NULL);
+--
+ERROR 42804 column "id" is of type integer but expression is of type boolean [position 27]
+
+=== #55 (line 74)
+INSERT INTO err_t VALUES (2, 'b', 'x'::text);
+--
+ERROR 42804 column "x" is of type integer but expression is of type text [position 35]
+
+=== #56 (line 75)
+UPDATE err_t SET x = false;
+--
+ERROR 42804 column "x" is of type integer but expression is of type boolean [position 22]
+
+=== #57 (line 76)
+UPDATE err_t SET x = 1 WHERE 5;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type integer [position 30]
+
+=== #58 (line 77)
+DELETE FROM err_t WHERE 'x'::text;
+--
+ERROR 42804 argument of WHERE must be type boolean, not type text [position 25]
+
+=== #59 (line 80)
+SELECT nofunc();
+--
+ERROR 42883 function nofunc() does not exist [position 8]
+
+=== #60 (line 81)
+SELECT nofunc(id) FROM err_t;
+--
+ERROR 42883 function nofunc(integer) does not exist [position 8]
+
+=== #61 (line 82)
+SELECT upper(1);
+--
+ERROR 42883 function upper(integer) does not exist [position 8]
+
+=== #62 (line 83)
+SELECT 1 || 2;
+--
+ERROR 42883 operator does not exist: integer || integer [position 10]
+
+=== #63 (line 84)
+SELECT 'a'::text - 'b'::text;
+--
+ERROR 42883 operator does not exist: text - text [position 18]
+
+=== #64 (line 85)
+SELECT true * false;
+--
+ERROR 42883 operator does not exist: boolean * boolean [position 13]
+
+=== #65 (line 86)
+SELECT -true;
+--
+ERROR 42883 operator does not exist: - boolean [position 8]
+
+=== #66 (line 89)
+SELECT 'x'::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 8]
+
+=== #67 (line 90)
+SELECT 'x'::int8;
+--
+ERROR 22P02 invalid input syntax for type bigint: "x" [position 8]
+
+=== #68 (line 91)
+SELECT 'x'::float8;
+--
+ERROR 22P02 invalid input syntax for type double precision: "x" [position 8]
+
+=== #69 (line 92)
+SELECT 'x'::bool;
+--
+ERROR 22P02 invalid input syntax for type boolean: "x" [position 8]
+
+=== #70 (line 93)
+SELECT id FROM err_t WHERE id = 'one';
+--
+ERROR 22P02 invalid input syntax for type integer: "one" [position 33]
+
+=== #71 (line 94)
+INSERT INTO err_t VALUES ('two', 'b', NULL);
+--
+ERROR 22P02 invalid input syntax for type integer: "two" [position 27]
+
+=== #72 (line 95)
+SELECT 'abc'::text::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "abc"
+
+=== #73 (line 98)
+SELECT 2147483647 + 1;
+--
+ERROR 22003 integer out of range
+
+=== #74 (line 99)
+SELECT '3000000000'::int;
+--
+ERROR 22003 value "3000000000" is out of range for type integer [position 8]
+
+=== #75 (line 100)
+SELECT 9223372036854775807 + 1;
+--
+ERROR 22003 bigint out of range
+
+=== #76 (line 101)
+SELECT '1e999'::float8;
+--
+ERROR 22003 "1e999" is out of range for type double precision [position 8]
+
+=== #77 (line 104)
+SELECT 1 / 0;
+--
+ERROR 22012 division by zero
+
+=== #78 (line 105)
+SELECT 1 % 0;
+--
+ERROR 22012 division by zero
+
+=== #79 (line 107)
+SELECT id / (x - x) FROM err_t;
+--
+columns: ?column? (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #80 (line 108)
+SELECT 1 / (id - 1) FROM err_t;
+--
+ERROR 22012 division by zero
+
+=== #81 (line 111)
+INSERT INTO err_t VALUES (2, NULL, NULL);
+--
+ERROR 23502 null value in column "name" of relation "err_t" violates not-null constraint
+
+=== #82 (line 112)
+INSERT INTO err_t VALUES (NULL, 'b', NULL);
+--
+ERROR 23502 null value in column "id" of relation "err_t" violates not-null constraint
+
+=== #83 (line 113)
+INSERT INTO err_t VALUES (1, 'dup', NULL);
+--
+ERROR 23505 duplicate key value violates unique constraint "err_t_pkey"
+
+=== #84 (line 114)
+UPDATE err_t SET name = NULL;
+--
+ERROR 23502 null value in column "name" of relation "err_t" violates not-null constraint
+
+=== #85 (line 117)
+SELECT * FROM err_t ORDER BY id;
+--
+columns: id (int4 23) | name (text 25) | x (int4 23)
+row: 1 | a | NULL
+tag: SELECT 1
+
+=== #86 (line 119)
+DROP TABLE err_t;
+--
+tag: DROP TABLE
