@@ -53,7 +53,9 @@ def main():
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--scratch", type=Path, default=Path(tempfile.gettempdir()))
-    ap.add_argument("--base-port", type=int, default=47600)
+    # Stay below the Linux ephemeral range (32768-60999): client connections from
+    # parallel workers can otherwise take a port just before a server binds it.
+    ap.add_argument("--base-port", type=int, default=20000)
     ap.add_argument("--only", nargs="*", help="restrict to these mode labels")
     ap.add_argument("--max-failures", type=int, default=20,
                     help="stop all workers after this many failed runs")
