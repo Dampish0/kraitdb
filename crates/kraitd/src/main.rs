@@ -1,6 +1,7 @@
 //! kraitd, the Krait server. Each connection owns a session and shares the M1 engine.
 
 mod session;
+mod login;
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -15,14 +16,69 @@ use wire::{Frontend, Startup};
 const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
+fn usage() -> ! {
+    eprintln!("usage: kraitd [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("       kraitd --make-verifier USER");
+    std::process::exit(2);
+}
+
+fn make_verifier(user: &str) -> Result<String, String> {
+    let mut password = Vec::new();
+    let limit = wire::auth::MAX_PASSWORD_LENGTH;
+    let mut input = io::stdin().take(limit.saturating_add(2) as u64);
+    io::BufRead::read_until(&mut io::BufReader::new(&mut input), b'\n', &mut password)
+        .map_err(|_| "could not read password".to_string())?;
+    if password.last() == Some(&b'\n') {
+        password.pop();
+        if password.last() == Some(&b'\r') {
+            password.pop();
+        }
+    }
+    if password.len() >= limit {
+        return Err("password too long".to_string());
+    }
+    auth::make_verifier(user, &password)
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    let listen = match (args.next(), args.next(), args.next()) {
-        (None, None, None) => String::from(DEFAULT_LISTEN),
-        (Some(flag), Some(address), None) if flag == "--listen" => address,
-        _ => {
-            eprintln!("usage: kraitd [--listen ADDRESS:PORT]");
-            std::process::exit(2);
+    let mut listen = None;
+    let mut hba = None;
+    let mut users = None;
+    let mut timeout = None;
+    while let Some(flag) = args.next() {
+        let value = match args.next() {
+            Some(value) => value,
+            None => usage(),
+        };
+        match flag.as_str() {
+            "--listen" if listen.is_none() => listen = Some(value),
+            "--hba" if hba.is_none() => hba = Some(value),
+            "--users" if users.is_none() => users = Some(value),
+            "--authentication-timeout" if timeout.is_none() => match value.parse::<u64>() {
+                Ok(n) if n > 0 && n <= 600 => timeout = Some(n),
+                _ => usage(),
+            },
+            "--make-verifier" if listen.is_none() && hba.is_none() && users.is_none()
+                && timeout.is_none() && args.next().is_none() => {
+                match make_verifier(&value) {
+                    Ok(record) => println!("{}", record),
+                    Err(error) => {
+                        eprintln!("kraitd: {}", error);
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
+            _ => usage(),
+        }
+    }
+    let listen = listen.unwrap_or_else(|| String::from(DEFAULT_LISTEN));
+    let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
+        Ok(policy) => Arc::new(policy),
+        Err(error) => {
+            eprintln!("kraitd: {}", error);
+            std::process::exit(1);
         }
     };
     let listener = match TcpListener::bind(listen.as_str()) {
@@ -42,9 +98,10 @@ fn main() {
                 let pid = next_pid;
                 next_pid = next_pid.wrapping_add(1).max(1);
                 let shared = Arc::clone(&engine);
+                let policy = Arc::clone(&policy);
                 let started = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
                     // A disconnect or a failed write ends just this session.
-                    let _ = serve(&mut stream, pid, &shared);
+                    let _ = serve(&mut stream, pid, &shared, &policy);
                 });
                 if let Err(error) = started {
                     eprintln!("kraitd: can't start session: {}", error);
@@ -59,18 +116,27 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
 }
 
-fn serve(stream: &mut TcpStream, pid: u32, engine: &Mutex<Engine>) -> io::Result<()> {
+fn serve(stream: &mut TcpStream, pid: u32, engine: &Mutex<Engine>, policy: &login::Policy) -> io::Result<()> {
+    let deadline = login::Deadline::new(policy.timeout)?;
+    stream.set_write_timeout(Some(policy.timeout))?;
+    let mut negotiated = 0u8;
     loop {
         let mut header = [0u8; 4];
-        stream.read_exact(&mut header)?;
+        deadline.read(stream, &mut header)?;
         let length = match wire::startup_length(header).and_then(|n| n.checked_sub(4)) {
             Some(length) => length,
             None => return Ok(()),
         };
         let mut body = vec![0u8; length as usize];
-        stream.read_exact(&mut body)?;
+        deadline.read(stream, &mut body)?;
         match wire::classify(&body) {
-            Some(Startup::SslRequest) | Some(Startup::GssEncRequest) => stream.write_all(b"N")?,
+            Some(Startup::SslRequest) | Some(Startup::GssEncRequest) => {
+                if negotiated >= 2 {
+                    return fatal(stream, "08P01", "too many encryption requests");
+                }
+                negotiated += 1;
+                stream.write_all(b"N")?;
+            }
             Some(Startup::Cancel) | None => return Ok(()),
             Some(Startup::Unsupported(_)) => {
                 return fatal(stream, "0A000", "unsupported frontend protocol: Krait speaks protocol 3.0");
@@ -95,8 +161,11 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Mutex<Engine>) -> io::Result
                         _ => {}
                     }
                 }
-                // All database names refer to the same M1 catalog.
-                let _database = database.unwrap_or(user);
+                let database = database.filter(|name| !name.is_empty()).unwrap_or(user);
+                if !login::authenticate(stream, &deadline, policy, user, database)? {
+                    return Ok(());
+                }
+                deadline.clear(stream)?;
                 welcome(stream, pid, user, application)?;
                 break;
             }

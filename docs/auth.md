@@ -1,0 +1,58 @@
+# Authentication in kraitd
+
+**Without `--hba FILE`, kraitd warns at startup and trusts every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
+
+Krait currently speaks plaintext TCP. Use loopback or a protected transport. SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Authentication controls admission only. Every database name still refers to the same in-memory catalog, and there are no per-role SQL privileges.
+
+## Start with SCRAM
+
+Run these commands in Bash from the repository root with a built server. Choose a new users file for the first run. The password prompt disables echo and the file receives only a verifier.
+
+```bash
+umask 077
+bin=bazel-bin/crates/kraitd/kraitd.verdict
+read -r -s -p 'Password for alice: ' password
+printf '\n'
+printf '%s\n' "$password" | "$bin" --make-verifier alice >> krait_users.conf
+unset password
+cat > krait_hba.conf <<'EOF'
+# TYPE  DATABASE  USER   ADDRESS       METHOD
+host    demo      alice  127.0.0.1/32  scram-sha-256
+host    demo      alice  ::1/128       scram-sha-256
+EOF
+"$bin" --listen 127.0.0.1:5432 --hba krait_hba.conf --users krait_users.conf
+```
+
+Connect from a second terminal with `psql -h 127.0.0.1 -U alice -d demo -W -c 'SELECT 1'`. The example listener accepts IPv4. The second rule also permits a loopback connection if you bind an IPv6 listener.
+
+Both files are read once before binding. Restart to pick up edits. Unreadable files, invalid records and duplicate usernames stop startup. Record errors include a path and line number. Keep both files under administrator control and protect verifiers like passwords.
+
+## Access rules
+
+Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRESS METHOD`. A `local DATABASE USER METHOD` record omits the address.
+
+- `host` and `hostnossl` match TCP. Krait parses `hostssl` and `local` but has neither TLS nor Unix sockets, so they never match.
+- Database and user fields accept literal case-sensitive names, `all` and comma lists. Database also accepts `sameuser`, meaning the requested database equals the startup username. An omitted or empty database defaults to that username.
+- Address accepts `all` or an IPv4 or IPv6 CIDR, including the prefix length. Families match separately. Krait uses the TCP peer, which may be a proxy.
+- Use double quotes around individual names with spaces, commas or `#`. Double a quote inside a quoted name. Quoted keywords such as `"all"` match literally. Outside quotes, `#` starts a comment. A final backslash joins the following physical line before comment processing.
+- Use unquoted type, address and method fields. The supported subset omits include files, role membership, regular expressions, special replication or group selectors, DNS names, separate netmasks and method options. Use only the keywords listed above. Other plain names are literal.
+
+| Method | Effect |
+|---|---|
+| `trust` | Accept any matching name, including names absent from the users file. |
+| `reject` | Deny with `FATAL 28000`. No matching rule also gives `28000` with a separate diagnostic. |
+| `scram-sha-256` | Require a SCRAM verifier. Preferred method. |
+| `md5` | Challenge an MD5 verifier with a random four-byte salt. Automatically use SCRAM for a SCRAM verifier. |
+| `password` | Send a cleartext password request and check against either verifier type. Anyone observing the connection can read the password. |
+
+Failed authentication never falls through to another rule. Wrong passwords, unknown users and incompatible verifiers give `FATAL 28P01` for a completed exchange. Absent or unusable SCRAM credentials get a mock exchange with a per-user salt stable until restart. Missing users under `md5` also negotiate SCRAM. Mixed verifier types and nondefault iteration counts can therefore be visible during negotiation. Use consistent SCRAM settings for all users.
+
+## Users and limits
+
+The UTF-8 users file replaces the role catalog for now. Each nonblank, noncomment line contains a username and one verifier separated by whitespace. A leading `#` starts a whole-line comment. Usernames cannot start with `#` or contain whitespace or control characters. To rotate a password, replace the existing line. SQL role management is unavailable.
+
+- `--make-verifier USER` reads one line from stdin, removes LF or CRLF and prints the complete record. Use 1–999 password bytes without NUL. The generator uses a fresh 16-byte salt and 4096 PBKDF2-HMAC-SHA-256 iterations. Random challenges and salts require `/dev/urandom`. Failure to obtain randomness fails closed.
+- The SCRAM field is PostgreSQL's `SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>`. You can copy a PostgreSQL `pg_authid.rolpassword` into the second field. Use standard padded base64, a nonempty salt of at most 1024 encoded characters and two 32-byte keys. Krait accepts 1–1,000,000 iterations to bound work for cleartext verification.
+- Printable ASCII is unchanged by SASLprep. Krait also uses raw bytes for ASCII controls and non-ASCII passwords. It performs no Unicode mapping, normalization or prohibition checks. A client or imported verifier that applies SASLprep may therefore disagree for non-ASCII input.
+- The legacy MD5 field is `md5` followed by lowercase hexadecimal MD5 of the password bytes followed by the username bytes. A renamed user needs a new MD5 verifier.
+- `--authentication-timeout SECONDS` sets one budget for startup and login, from 1 to 600 seconds, default 60. A stalled connection is closed. Each frontend password or SASL response body is capped at 1000 bytes. Invalid authentication framing and malformed SCRAM messages give `08P01`.
