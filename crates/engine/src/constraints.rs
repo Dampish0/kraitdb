@@ -1,0 +1,379 @@
+//! CHECK runs on the proposed tuple. Foreign keys run on the completed
+//! statement, so rows of one INSERT may reference one another.
+use super::*;
+use sql::{Action, Constraint};
+use store::Tid;
+
+#[derive(Clone)]
+pub(super) struct Rule {
+    pub name: String,
+    pub valid: bool,
+    pub test: Test,
+}
+
+#[derive(Clone)]
+pub(super) enum Test {
+    Check(sql::Expr),
+    Foreign(Foreign),
+}
+
+#[derive(Clone)]
+pub(super) struct Foreign {
+    pub parent: String,
+    pub columns: Vec<String>,
+    pub keys: Vec<String>,
+    pub full: bool,
+    pub delete: Action,
+    pub update: Action,
+}
+
+fn names(table: &Table, slots: &[usize]) -> Result<Vec<String>,SqlError> {
+    slots.iter().map(|&i| table.columns.get(i).map(|c| c.name.clone()).ok_or_else(no_transaction)).collect()
+}
+
+fn slots(table: &Table, names: &[String]) -> Result<Vec<usize>,SqlError> {
+    names.iter().map(|c| table.required_column(c)).collect()
+}
+
+fn project(table: &Table, names: &[String], row: &[Value]) -> Result<Row,SqlError> {
+    slots(table,names)?.iter().map(|&i| row.get(i).cloned().ok_or_else(no_transaction)).collect()
+}
+
+fn prefix(index: &index::Index, key: &[usize]) -> bool {
+    index.keys.len() >= key.len() && index.keys.iter().take(key.len()).all(|i| key.contains(i))
+}
+
+fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
+    for (x,y) in a.iter().zip(b) {
+        if types::compare(x,y)? != Some(Ordering::Equal) { return Ok(false); }
+    }
+    Ok(a.len() == b.len())
+}
+
+fn check(table: &Table, expr: &sql::Expr) -> Result<Bound,SqlError> {
+    let name = QualifiedName { name:table.name.clone(),schema:None,position:0 };
+    let r = sql::TableRef { name, alias:None, function:None, derived:None, columns:Vec::new() };
+    let scope = Scope::table(table,&r)?;
+    let mut binder = Binder::new(Some(&scope),"check constraint");
+    let b = binder.bind(expr)?;
+    binder.require_bool(b,"CHECK")
+}
+
+fn references(expr: &Bound) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    let mut stack = vec![expr];
+    while let Some(b) = stack.pop() {
+        if let Kind::Column(i) = b.kind { found.insert(i); }
+        stack.extend(b.children());
+    }
+    found
+}
+
+fn missing(name: &str, table: &Table) -> SqlError {
+    SqlError::new("42704",format!("constraint \"{}\" of relation \"{}\" does not exist",name,table.name))
+}
+
+impl Engine {
+    pub(super) fn add_rule(&self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {
+        let (given,base,suffix,test) = match spec {
+            Constraint::Check(name,expr) => {
+                let cols = references(&check(t,expr)?);
+                let label = if cols.len() == 1 {
+                    cols.iter().next().and_then(|i| t.columns.get(*i)).map(|c| c.name.clone()).unwrap_or_default()
+                } else { String::new() };
+                (name,label,"check",Test::Check(expr.clone()))
+            }
+            Constraint::Foreign { name,columns,parent,keys,full,delete,update } => {
+                check_relation_schema(parent)?;
+                let p = if parent.name == t.name { &*t } else { self.ddl_table(parent)? };
+                let cols: Vec<_> = columns.iter().map(|c| c.name.clone()).collect();
+                let mut labels: Vec<_> = keys.iter().map(|c| c.name.clone()).collect();
+                if labels.is_empty() {
+                    if p.primary_key.is_empty() {
+                        return Err(SqlError::new("42830",format!("there is no primary key for referenced table \"{}\"",p.name)));
+                    }
+                    labels = names(p,&p.primary_key)?;
+                }
+                let child = slots(t,&cols)?;
+                let target = slots(p,&labels)?;
+                if !p.indexes.iter().any(|x| x.spec.unique && x.keys.len() == target.len() && prefix(x,&target)) {
+                    return Err(SqlError::new("42830",format!("there is no unique constraint matching given keys for referenced table \"{}\"",p.name)));
+                }
+                if cols.len() != labels.len() {
+                    return Err(SqlError::new("42830","number of referencing and referenced columns for foreign key disagree".to_string()));
+                }
+                for (&a,&b) in child.iter().zip(&target) {
+                    let x = t.columns.get(a).ok_or_else(no_transaction)?.ty;
+                    let y = p.columns.get(b).ok_or_else(no_transaction)?.ty;
+                    if x != y && !(x.is_text() && y.is_text()) && !matches!((x,y),(Type::Int4,Type::Int8)|(Type::Int8,Type::Int4)) {
+                        return Err(SqlError::new("42804","foreign key constraint cannot be implemented".to_string()));
+                    }
+                }
+                if let Action::SetNull(ids) | Action::SetDefault(ids) = delete {
+                    for id in ids {
+                        t.required_column(&id.name)?;
+                        if !cols.contains(&id.name) { return Err(SqlError::new("42830",format!(
+                            "column \"{}\" referenced in ON DELETE SET action must be part of foreign key",id.name))); }
+                    }
+                }
+                (name,cols.join("_"),"fkey",Test::Foreign(Foreign { parent:p.name.clone(),columns:cols,keys:labels,
+                    full:*full,delete:delete.clone(),update:update.clone() }))
+            }
+        };
+        let taken = |n: &str| t.rules.iter().any(|r| r.name == n) ||
+            t.indexes.iter().any(|x| x.owner != index::Owner::None && x.spec.name == n);
+        let mut name = given.clone().unwrap_or_else(|| index::generated(&t.name,&base,suffix));
+        if given.is_some() && taken(&name) {
+            return Err(SqlError::new("42710",format!("constraint \"{}\" for relation \"{}\" already exists",name,t.name)));
+        }
+        let mut n = 1usize;
+        while taken(&name) {
+            name = index::generated(&t.name,&base,&format!("{}{}",suffix,n));
+            n = n.checked_add(1).ok_or_else(no_transaction)?;
+        }
+        t.rules.push(Rule { name:name.clone(),test,valid:false });
+        t.rules.sort_by(|a,b| a.name.cmp(&b.name));
+        if !invalid { self.validate_rule(t,&name)?; }
+        Ok(())
+    }
+
+    pub(super) fn validate_rule(&self, t: &mut Table, name: &str) -> Result<(),SqlError> {
+        let i = t.rules.iter().position(|r| r.name == name).ok_or_else(|| missing(name,t))?;
+        let rule = t.rules.get(i).ok_or_else(no_transaction)?;
+        if rule.valid { return Ok(()); }
+        for (_,row) in t.scan(&self.tx()?,self.cancel.as_deref())? {
+            self.check_cancel()?;
+            match &rule.test {
+                Test::Check(expr) => {
+                    if matches!(eval(&Execution::new(self),&check(t,expr)?,&row,&[])?,Value::Bool(false)) {
+                        return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name)));
+                    }
+                }
+                Test::Foreign(f) => self.check_foreign(t,&row,f,name)?,
+            }
+        }
+        t.rules.get_mut(i).ok_or_else(no_transaction)?.valid = true;
+        Ok(())
+    }
+
+    pub(super) fn checks(&self, t: &Table, row: &[Value]) -> Result<(),SqlError> {
+        for rule in &t.rules {
+            if let Test::Check(expr) = &rule.test {
+                if matches!(eval(&Execution::new(self),&check(t,expr)?,row,&[])?,Value::Bool(false)) {
+                    let values: Vec<_> = row.iter().map(|v| self.settings.format(v).unwrap_or_else(|| "null".to_string())).collect();
+                    return Err(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
+                        .with_detail(format!("Failing row contains ({}).",values.join(", "))));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Probe an equality prefix in index order, even when REFERENCES
+    /// lists the columns in a different order from the unique constraint.
+    fn matches_key(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
+        -> Result<Vec<(Tid,Row)>,SqlError> {
+        let key = slots(t,columns)?;
+        let tx = self.tx()?;
+        let mut rows = Vec::new();
+        if let Some(ix) = t.indexes.iter().find(|x| prefix(x,&key) && (!parent || x.spec.unique && x.keys.len() == key.len())) {
+            let mut probe = Vec::new();
+            for &slot in ix.keys.iter().take(key.len()) {
+                let n = key.iter().position(|i| *i == slot).ok_or_else(no_transaction)?;
+                let ty = t.columns.get(slot).ok_or_else(no_transaction)?.ty;
+                let v = values.get(n).ok_or_else(no_transaction)?;
+                let Some(v) = access::compatible(v.clone(),ty) else { return Ok(rows); };
+                probe.push(v);
+            }
+            tx.range(ix.oid,btree::Bound::Included(&probe),btree::Bound::Included(&probe),btree::Direction::Forward,|_,tid| {
+                self.check_cancel()?;
+                rows.push((tid,tx.get(t.oid,tid)?.ok_or_else(no_transaction)?));
+                Ok(!parent)
+            })?;
+        } else {
+            if parent { return Err(SqlError::new("42830","missing referenced index".to_string())); }
+            tx.visit(t.oid,|tid,row| {
+                self.check_cancel()?;
+                if same(&project(t,columns,&row)?,values)? { rows.push((tid,row)); }
+                Ok(true)
+            })?;
+        }
+        Ok(rows)
+    }
+
+    fn key_text(&self, names: &[String], row: &[Value]) -> String {
+        let vals: Vec<_> = row.iter().map(|v| self.settings.format(v).unwrap_or_default()).collect();
+        format!("Key ({})=({})",names.join(", "),vals.join(", "))
+    }
+
+    fn check_foreign(&self, t: &Table, row: &[Value], f: &Foreign, name: &str) -> Result<(),SqlError> {
+        let key = project(t,&f.columns,row)?;
+        let violation = || SqlError::new("23503",format!(
+            "insert or update on table \"{}\" violates foreign key constraint \"{}\"",t.name,name));
+        if key.iter().any(Value::is_null) {
+            if f.full && !key.iter().all(Value::is_null) {
+                return Err(violation().with_detail("MATCH FULL does not allow mixing of null and nonnull key values.".to_string()));
+            }
+            return Ok(());
+        }
+        let parent = if f.parent == t.name { t } else { self.trigger_table(&f.parent)? };
+        if self.matches_key(parent,&f.keys,&key,true)?.is_empty() {
+            return Err(violation().with_detail(format!("{} is not present in table \"{}\".",self.key_text(&f.columns,&key),f.parent)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn incoming(&self, name: &str) -> Vec<(String,String,Foreign)> {
+        let mut result = Vec::new();
+        for table in self.tables.values() {
+            for rule in &table.rules {
+                if let Test::Foreign(f) = &rule.test {
+                    if f.parent == name { result.push((table.name.clone(),rule.name.clone(),f.clone())); }
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) fn foreign_changes(&mut self, name: &str, edits: &[(Option<Tid>,Option<Row>)]) -> Result<(),SqlError> {
+        if edits.is_empty() { return Ok(()); }
+        let marker = 0u8;
+        let saved = self.stack;
+        self.stack = saved.enter(&marker)?;
+        let result = self.apply_changes(name,edits);
+        self.stack = saved;
+        result
+    }
+
+    fn apply_changes(&mut self, name: &str, edits: &[(Option<Tid>,Option<Row>)]) -> Result<(),SqlError> {
+        let t = self.trigger_table(name)?.clone();
+        let incoming = self.incoming(name);
+        for (tid,old) in edits {
+            let new = match tid { Some(id) => self.tx()?.get(t.oid,*id)?, None => None };
+            if let Some(prev) = old {
+                for (child,rule,f) in &incoming {
+                    let key = project(&t,&f.keys,prev)?;
+                    if key.iter().any(Value::is_null) { continue; }
+                    let mut replacement = None;
+                    if let Some(row) = &new {
+                        let after = project(&t,&f.keys,row)?;
+                        if same(&key,&after)? { continue; }
+                        replacement = Some(after);
+                    }
+                    let action = if new.is_some() { &f.update } else { &f.delete };
+                    if matches!(action,Action::NoAction) && !self.matches_key(&t,&f.keys,&key,true)?.is_empty() { continue; }
+                    let c = self.trigger_table(child)?.clone();
+                    let matches = self.matches_key(&c,&f.columns,&key,false)?;
+                    if matches.is_empty() { continue; }
+                    let violation = SqlError::new("23503",format!(
+                        "update or delete on table \"{}\" violates foreign key constraint \"{}\" on table \"{}\"",name,rule,child))
+                        .with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,&key),child));
+                    if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
+                    let delete = matches!(action,Action::Cascade) && new.is_none();
+                    let columns = match action {
+                        Action::SetNull(ids) | Action::SetDefault(ids) if !ids.is_empty() => ids.iter().map(|i| i.name.clone()).collect(),
+                        _ => f.columns.clone(),
+                    };
+                    let mut events = self.events(child,if delete { "DELETE" } else { "UPDATE" },&columns)?;
+                    for (id,row) in matches {
+                        let mut next = row.clone();
+                        if !delete {
+                            for (n,i) in slots(&c,&columns)?.into_iter().enumerate() {
+                                let col = c.columns.get(i).ok_or_else(no_transaction)?;
+                                let value = match action {
+                                    Action::SetDefault(_) => eval(&Execution::new(self),&bind_default(col)?,&[],&[])?,
+                                    Action::Cascade => {
+                                        let v = replacement.as_ref().and_then(|r| r.get(n)).ok_or_else(no_transaction)?;
+                                        let k = f.keys.get(n).ok_or_else(no_transaction)?;
+                                        let ty = t.columns.get(t.required_column(k)?).ok_or_else(no_transaction)?.ty;
+                                        types::cast_in(v,ty,col.ty,self.clock()?)?
+                                    }
+                                    _ => Value::Null,
+                                };
+                                *next.get_mut(i).ok_or_else(no_transaction)? = value;
+                            }
+                        }
+                        events.write(self,Some(id),Some(row),if delete { None } else { Some(next) })?;
+                    }
+                    events.fire(self)?;
+                    if !self.matches_key(&c,&f.columns,&key,false)?.is_empty() &&
+                        self.matches_key(&t,&f.keys,&key,true)?.is_empty() { return Err(violation); }
+                }
+            }
+            if let Some(row) = new {
+                for rule in &t.rules {
+                    if let Test::Foreign(f) = &rule.test {
+                        if let Some(prev) = old {
+                            if same(&project(&t,&f.columns,prev)?,&project(&t,&f.columns,&row)?)? { continue; }
+                        }
+                        self.check_foreign(&t,&row,f,&rule.name)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn guard_index(&self, name: &str) -> Result<(),SqlError> {
+        for t in self.tables.values() {
+            if let Some(x) = t.indexes.iter().find(|x| x.spec.name == name && x.spec.unique) {
+                for (_,_,f) in self.incoming(&t.name) {
+                    if x.keys.len() == f.keys.len() && prefix(x,&slots(t,&f.keys)?) {
+                        return Err(SqlError::new("2BP01",format!("cannot drop index {} because other objects depend on it",name)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn guard_column(&self, t: &Table, col: &str) -> Result<(),SqlError> {
+        let slot = t.required_column(col)?;
+        let blocked = || SqlError::new("2BP01",format!("cannot change column {} because other objects depend on it",col));
+        for r in &t.rules {
+            match &r.test {
+                Test::Check(e) if references(&check(t,e)?).contains(&slot) => return Err(blocked()),
+                Test::Foreign(f) if f.columns.iter().any(|c| c == col) => return Err(blocked()),
+                _ => {}
+            }
+        }
+        if self.incoming(&t.name).iter().any(|(_,_,f)| f.keys.iter().any(|c| c == col)) { return Err(blocked()); }
+        Ok(())
+    }
+
+    pub(super) fn drop_dependencies(&mut self, s: &DropTable, result: &mut QueryResult) -> Result<(),SqlError> {
+        for name in &s.names {
+            for (child,rule,_) in self.incoming(&name.name) {
+                if s.names.iter().any(|n| n.name == child) { continue; }
+                let detail = format!("constraint {} on table {} depends on table {}",rule,child,name.name);
+                if !s.cascade {
+                    return Err(SqlError::new("2BP01",format!("cannot drop table {} because other objects depend on it",name.name))
+                        .with_detail(detail));
+                }
+                result.notices.push(Notice { severity:"NOTICE",error:SqlError::new("00000",
+                    format!("drop cascades to constraint {} on table {}",rule,child)) });
+                let t = self.tables.get_mut(&child).ok_or_else(no_transaction)?;
+                t.rules.retain(|r| r.name != rule);
+                t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn truncate_tables(&self, names: &[QualifiedName], cascade: bool) -> Result<Vec<QualifiedName>,SqlError> {
+        let mut all = names.to_vec();
+        let mut i = 0usize;
+        while let Some(table) = all.get(i).cloned() {
+            for (child,_,_) in self.incoming(&table.name) {
+                if all.iter().any(|n| n.name == child) { continue; }
+                if !cascade {
+                    return Err(SqlError::new("0A000","cannot truncate a table referenced in a foreign key constraint".to_string())
+                        .with_detail(format!("Table \"{}\" references \"{}\".",child,table.name)));
+                }
+                all.push(QualifiedName { name:child, schema:None, position:0 });
+            }
+            i = i.saturating_add(1);
+        }
+        Ok(all)
+    }
+}

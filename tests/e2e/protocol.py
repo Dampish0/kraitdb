@@ -146,6 +146,26 @@ def cases():
     yield 'drop index', parse('drop index proto_b'), describe, bind(), portal, execute(), sync
     yield 'after drop', bind([b'two'], 'seek'), execute(), sync
     yield 'remove probe', simple('delete from proto_data where a=9')
+    yield 'insert returning', parse("insert into proto_data values($1,$2) returning a,b"), \
+        describe, bind([b'99',b'trial'], results=[1]), portal, execute(), sync
+    yield 'update conflict returning', parse("insert into proto_data values($1,$2) on conflict(a) "
+        "do update set b=excluded.b where proto_data.a=$3 returning a,upper(b)"), \
+        describe, bind([b'99',b'changed',b'99']), portal, execute(), sync
+    yield 'nothing returning', parse("insert into proto_data values($1,$2) on conflict do nothing returning *"), \
+        describe, bind([b'99',b'absent']), portal, execute(), sync
+    yield 'update returning', parse("update proto_data set b=$1 where a=$2 returning a,b"), \
+        describe, bind([b'again',b'99']), portal, execute(), sync
+    yield 'delete returning', parse("delete from proto_data where a=$1 returning *"), \
+        describe, bind([b'99']), portal, execute(), sync
+    # Extended diagnostics retain DETAIL, including the failing row/key.
+    yield 'constraint setup', simple("create table proto_child(id int not null, p int references proto_data, check(id>0))")
+    yield 'check detail', parse("insert into proto_child values(-1,1) returning id"), bind(), execute(), sync
+    yield 'not null detail', parse("insert into proto_child values(null,1)"), bind(), execute(), sync
+    yield 'missing parent detail', parse("insert into proto_child values(1,99)"), bind(), execute(), sync
+    yield 'savepoint', simple("begin; savepoint s; insert into proto_child values(1,1)")
+    yield 'referenced parent detail', parse("delete from proto_data where a=1 returning a"), bind(), execute(), sync
+    yield 'rollback to', parse("rollback to s"), bind(), execute(), sync
+    yield 'constraint cleanup', simple("commit; drop table proto_child")
     yield 'disconnect during copy', None
     yield 'routine setup', simple("create function proto_inc(x int) returns int language sql return x+1; "
                                   "create function proto_change() returns trigger language plpgsql as $$ "

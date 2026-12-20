@@ -42,6 +42,9 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Call(name,args) => {
             let mut values = Vec::new();
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
+            if matches!(name.as_str(), "nextval" | "setval" | "currval" | "lastval" | "pg_get_serial_sequence") {
+                return engine.engine.counter(name,&values,args.first().map_or(b.pos, |a| a.pos));
+            }
             crate::scalar::apply(engine.engine,name,&values,b.ty)
         }
         Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
@@ -256,9 +259,6 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 return Ok(Value::Null);
             }
             if let Func::Replication(name) = func {
-                if engine.engine.settings.read_only() && matches!(*name, "nextval" | "setval") {
-                    return Err(SqlError::new("25006", format!("cannot execute {}() in a read-only transaction", name)));
-                }
                 let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
                 return node.function(engine.engine.store()?, engine.engine.admin, name, &values);
             }

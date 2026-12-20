@@ -182,7 +182,7 @@ impl<'a> Session<'a> {
     }
 
     fn check(&self, stmt: &Statement) -> Result<(), SqlError> {
-        if self.batch.status == b'E' && !matches!(stmt, Statement::Commit | Statement::Rollback) {
+        if self.batch.status == b'E' && !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)) {
             return Err(SqlError::new("25P02", String::from("current transaction is aborted, commands ignored until end of transaction block")));
         }
         Ok(())
@@ -450,7 +450,9 @@ impl<'a> Session<'a> {
                     if error.code == "57014" && self.batch.settings.expired().unwrap_or(false) {
                         error.message = "canceling statement due to statement timeout".to_string();
                     }
-                    let mut error = self.finish(false, &mut out).err().unwrap_or(error);
+                    let mut error = if self.batch.recoverable() { error } else {
+                        self.finish(false, &mut out).err().unwrap_or(error)
+                    };
                     if let Some((detail,context)) = error.detail.as_deref().and_then(|d| d.split_once("\nCONTEXT:  ")) {
                         self.context = Some(context.to_string());
                         error.detail = Some(detail.to_string());

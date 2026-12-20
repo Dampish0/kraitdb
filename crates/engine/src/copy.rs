@@ -32,7 +32,7 @@ impl Engine {
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
         let mark = self.tx()?.mark();
         self.dirty = true;
-        let events = self.events(&name.name, "INSERT", &[], &[])?;
+        let events = self.events(&name.name, "INSERT", &[])?;
         Ok(CopyTarget { mark, events, defaults, columns, slots })
     }
 

@@ -18,7 +18,7 @@ fn invalid() -> SqlError {
 }
 
 impl Index {
-    fn key(&self, row: &[Value]) -> Result<Row, SqlError> {
+    pub(super) fn key(&self, row: &[Value]) -> Result<Row, SqlError> {
         self.keys.iter().map(|&i| row.get(i).cloned().ok_or_else(invalid)).collect()
     }
 
@@ -106,7 +106,7 @@ impl Table {
 }
 
 /// Reserve space for the suffix and clip both identifiers at UTF-8 boundaries.
-fn generated(table: &str, columns: &str, suffix: &str) -> String {
+pub(super) fn generated(table: &str, columns: &str, suffix: &str) -> String {
     let mut a = table.to_string();
     let mut b = columns.to_string();
     let extra = suffix.len().saturating_add(if b.is_empty() { 1 } else { 2 });
@@ -118,7 +118,7 @@ fn generated(table: &str, columns: &str, suffix: &str) -> String {
 
 impl Engine {
     pub fn relation_exists(&self, name: &str) -> bool {
-        self.tables.contains_key(name) || self.tables.values().any(|t| t.indexes.iter().any(|x| x.spec.name == name))
+        self.objects.sequences.contains_key(name) || self.tables.contains_key(name) || self.tables.values().any(|t| t.indexes.iter().any(|x| x.spec.name == name))
     }
 
     pub fn primary(&mut self, table: &mut Table) -> Result<(), SqlError> {
@@ -212,6 +212,7 @@ impl Engine {
             if self.tables.contains_key(name) {
                 return Err(SqlError::new("42809", format!("\"{}\" is not an index", name)));
             }
+            self.guard_index(name)?;
             let found = self.tables.values_mut().find_map(|t| {
                 let i = t.indexes.iter().position(|x| &x.spec.name == name)?;
                 Some((t, i))

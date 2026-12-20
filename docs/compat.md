@@ -1,5 +1,33 @@
 # PostgreSQL 17 compatibility
 
+## Generated keys, constraints and DML
+
+The proved [DML build](dml.md) matched **2,833 of 3,919** statements
+against the PostgreSQL 17 transcripts. The same run on its base
+(`fcee942`) matched 2,655. All prior matches were retained.
+The 178 gains cover sequences and identity (65), ON CONFLICT (42),
+savepoints (42), foreign keys (13), CHECK (12), ALTER TABLE (2) and
+joined writes (2). RETURNING already matched all 39 statements at the
+base revision. New cases cover joined and upsert projections.
+
+| File | Matches | Remaining differences |
+|---|---:|---|
+| ddl/sequence | 65/65 | |
+| queries/insert_conflict | 45/45 | |
+| queries/returning | 39/39 | |
+| session/savepoints | 58/60 | Both 23505 errors include key DETAIL omitted by the older recording |
+| queries/update | 51/53 | One 23505 DETAIL and tuple assignment |
+| queries/delete | 52/52 | |
+| ddl/constraints | 39/65 | UNIQUE diagnostics, NULLS NOT DISTINCT and EXCLUDE |
+
+PostgreSQL 17.11 and durable Krait both passed all 2,500 statements and
+90 protocol transcripts. These include cached sequences, joined RETURNING
+projections and DETAIL checks for foreign keys, CHECK and NOT NULL.
+See [DML limits and recovery](dml.md) for the single-writer model, cached
+sequences and immediate constraints.
+
+## Historical baseline
+
 **Krait matched 1,922 of 3,919 statements (49.04%)** at `5d7f4fda8769eb48d267615855d0dc987e24000b`.
 PostgreSQL 17.11 matched all 3,919 on replay. All 68 files completed on both servers without a timeout or disconnect.
 

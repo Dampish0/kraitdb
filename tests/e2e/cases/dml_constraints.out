@@ -1,0 +1,1164 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE dc (i int PRIMARY KEY, n int NOT NULL CHECK (n>0), v int, CHECK(v IS NULL OR v>n));
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+INSERT INTO dc VALUES (1,NULL,3);
+--
+ERROR 23502 null value in column "n" of relation "dc" violates not-null constraint
+
+=== #3 (line 3)
+INSERT INTO dc VALUES (1,-1,3);
+--
+ERROR 23514 new row for relation "dc" violates check constraint "dc_n_check"
+
+=== #4 (line 4)
+INSERT INTO dc VALUES (1,1,1);
+--
+ERROR 23514 new row for relation "dc" violates check constraint "dc_check"
+
+=== #5 (line 5)
+INSERT INTO dc VALUES (1,1,NULL);
+--
+tag: INSERT 0 1
+
+=== #6 (line 6)
+ALTER TABLE dc ADD CONSTRAINT high CHECK(n>4);
+--
+ERROR 23514 check constraint "high" of relation "dc" is violated by some row
+
+=== #7 (line 7)
+ALTER TABLE dc ADD CONSTRAINT high CHECK(n>4) NOT VALID;
+--
+tag: ALTER TABLE
+
+=== #8 (line 8)
+ALTER TABLE dc VALIDATE CONSTRAINT high;
+--
+ERROR 23514 check constraint "high" of relation "dc" is violated by some row
+
+=== #9 (line 9)
+INSERT INTO dc VALUES (2,1,NULL);
+--
+ERROR 23514 new row for relation "dc" violates check constraint "high"
+
+=== #10 (line 10)
+UPDATE dc SET n=5;
+--
+tag: UPDATE 1
+
+=== #11 (line 11)
+ALTER TABLE dc VALIDATE CONSTRAINT high;
+--
+tag: ALTER TABLE
+
+=== #12 (line 12)
+ALTER TABLE dc DROP CONSTRAINT high;
+--
+tag: ALTER TABLE
+
+=== #13 (line 13)
+UPDATE dc SET n=1;
+--
+tag: UPDATE 1
+
+=== #14 (line 14)
+ALTER TABLE dc ALTER COLUMN v SET NOT NULL;
+--
+ERROR 23502 column "v" of relation "dc" contains null values
+
+=== #15 (line 15)
+UPDATE dc SET v=3;
+--
+tag: UPDATE 1
+
+=== #16 (line 16)
+ALTER TABLE dc ALTER COLUMN v SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #17 (line 17)
+UPDATE dc SET v=NULL;
+--
+ERROR 23502 null value in column "v" of relation "dc" violates not-null constraint
+
+=== #18 (line 18)
+ALTER TABLE dc ALTER v DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #19 (line 19)
+ALTER TABLE dc ADD CONSTRAINT limited CHECK (v<10);
+--
+tag: ALTER TABLE
+
+=== #20 (line 20)
+UPDATE dc SET v=10;
+--
+ERROR 23514 new row for relation "dc" violates check constraint "limited"
+
+=== #21 (line 21)
+ALTER TABLE dc DROP CONSTRAINT limited;
+--
+tag: ALTER TABLE
+
+=== #22 (line 22)
+DROP TABLE dc;
+--
+tag: DROP TABLE
+
+=== #23 (line 23)
+CREATE TABLE dc_p (a int,b int, PRIMARY KEY(a,b));
+--
+tag: CREATE TABLE
+
+=== #24 (line 24)
+CREATE TABLE dc (a int,b int);
+--
+tag: CREATE TABLE
+
+=== #25 (line 25)
+ALTER TABLE dc ADD FOREIGN KEY (a) REFERENCES dc_p(a);
+--
+ERROR 42830 there is no unique constraint matching given keys for referenced table "dc_p"
+
+=== #26 (line 26)
+INSERT INTO dc VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #27 (line 27)
+ALTER TABLE dc ADD FOREIGN KEY(a,b) REFERENCES dc_p;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_a_b_fkey"
+
+=== #28 (line 28)
+ALTER TABLE dc ADD CONSTRAINT fk FOREIGN KEY(a,b) REFERENCES dc_p MATCH FULL NOT VALID;
+--
+tag: ALTER TABLE
+
+=== #29 (line 29)
+ALTER TABLE dc VALIDATE CONSTRAINT fk;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "fk"
+
+=== #30 (line 30)
+INSERT INTO dc VALUES (NULL,2);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "fk"
+
+=== #31 (line 31)
+INSERT INTO dc VALUES (1,NULL);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "fk"
+
+=== #32 (line 32)
+INSERT INTO dc VALUES (NULL,NULL);
+--
+tag: INSERT 0 1
+
+=== #33 (line 33)
+INSERT INTO dc_p VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #34 (line 34)
+ALTER TABLE dc VALIDATE CONSTRAINT fk;
+--
+tag: ALTER TABLE
+
+=== #35 (line 35)
+DROP TABLE dc_p;
+--
+ERROR 2BP01 cannot drop table dc_p because other objects depend on it
+
+=== #36 (line 36)
+DROP TABLE dc_p CASCADE;
+--
+notice: NOTICE 00000 drop cascades to constraint fk on table dc
+tag: DROP TABLE
+
+=== #37 (line 37)
+INSERT INTO dc VALUES (1,NULL);
+--
+tag: INSERT 0 1
+
+=== #38 (line 38)
+DROP TABLE dc;
+--
+tag: DROP TABLE
+
+=== #39 (line 39)
+CREATE TABLE dc (id int PRIMARY KEY, p int REFERENCES dc ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #40 (line 40)
+INSERT INTO dc VALUES(2,1),(1,NULL),(3,2);
+--
+tag: INSERT 0 3
+
+=== #41 (line 41)
+DELETE FROM dc WHERE id=1;
+--
+tag: DELETE 1
+
+=== #42 (line 42)
+SELECT * FROM dc;
+--
+columns: id (int4 23) | p (int4 23)
+tag: SELECT 0
+
+=== #43 (line 43)
+DROP TABLE dc;
+--
+tag: DROP TABLE
+
+=== #44 (line 45)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #45 (line 46)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #46 (line 47)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE NO ACTION ON UPDATE NO ACTION NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #47 (line 49)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #48 (line 50)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #49 (line 51)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #50 (line 52)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #51 (line 53)
+DELETE FROM dc_p WHERE i=2;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #52 (line 54)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #53 (line 55)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #54 (line 56)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 1
+row: 2
+tag: SELECT 3
+
+=== #55 (line 57)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #56 (line 59)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #57 (line 60)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #58 (line 61)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE NO ACTION ON UPDATE NO ACTION NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #59 (line 62)
+CREATE INDEX dc_idx ON dc(p);
+--
+tag: CREATE INDEX
+
+=== #60 (line 63)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #61 (line 64)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #62 (line 65)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #63 (line 66)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #64 (line 67)
+DELETE FROM dc_p WHERE i=2;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #65 (line 68)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #66 (line 69)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #67 (line 70)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 1
+row: 2
+tag: SELECT 3
+
+=== #68 (line 71)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #69 (line 73)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #70 (line 74)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #71 (line 75)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE RESTRICT ON UPDATE RESTRICT NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #72 (line 77)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #73 (line 78)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #74 (line 79)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #75 (line 80)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #76 (line 81)
+DELETE FROM dc_p WHERE i=2;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #77 (line 82)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #78 (line 83)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #79 (line 84)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 1
+row: 2
+tag: SELECT 3
+
+=== #80 (line 85)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #81 (line 87)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #82 (line 88)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #83 (line 89)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE RESTRICT ON UPDATE RESTRICT NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #84 (line 90)
+CREATE INDEX dc_idx ON dc(p);
+--
+tag: CREATE INDEX
+
+=== #85 (line 91)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #86 (line 92)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #87 (line 93)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #88 (line 94)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #89 (line 95)
+DELETE FROM dc_p WHERE i=2;
+--
+ERROR 23503 update or delete on table "dc_p" violates foreign key constraint "dc_p_fkey" on table "dc"
+
+=== #90 (line 96)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 1
+tag: SELECT 4
+
+=== #91 (line 97)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #92 (line 98)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 1
+row: 2
+tag: SELECT 3
+
+=== #93 (line 99)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #94 (line 101)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #95 (line 102)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #96 (line 103)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE CASCADE ON UPDATE CASCADE NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #97 (line 105)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #98 (line 106)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #99 (line 107)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+tag: UPDATE 1
+
+=== #100 (line 108)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 10
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 10
+tag: SELECT 4
+
+=== #101 (line 109)
+DELETE FROM dc_p WHERE i=2;
+--
+tag: DELETE 1
+
+=== #102 (line 110)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 10
+row: 3 | NULL
+row: 4 | 10
+tag: SELECT 3
+
+=== #103 (line 111)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #104 (line 112)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 10
+tag: SELECT 2
+
+=== #105 (line 113)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #106 (line 115)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #107 (line 116)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #108 (line 117)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE CASCADE ON UPDATE CASCADE NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #109 (line 118)
+CREATE INDEX dc_idx ON dc(p);
+--
+tag: CREATE INDEX
+
+=== #110 (line 119)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #111 (line 120)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #112 (line 121)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+tag: UPDATE 1
+
+=== #113 (line 122)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 10
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 10
+tag: SELECT 4
+
+=== #114 (line 123)
+DELETE FROM dc_p WHERE i=2;
+--
+tag: DELETE 1
+
+=== #115 (line 124)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 10
+row: 3 | NULL
+row: 4 | 10
+tag: SELECT 3
+
+=== #116 (line 125)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #117 (line 126)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 10
+tag: SELECT 2
+
+=== #118 (line 127)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #119 (line 129)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #120 (line 130)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #121 (line 131)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE SET NULL ON UPDATE SET NULL NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #122 (line 133)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #123 (line 134)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #124 (line 135)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+tag: UPDATE 1
+
+=== #125 (line 136)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | NULL
+row: 2 | 2
+row: 3 | NULL
+row: 4 | NULL
+tag: SELECT 4
+
+=== #126 (line 137)
+DELETE FROM dc_p WHERE i=2;
+--
+tag: DELETE 1
+
+=== #127 (line 138)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+tag: SELECT 4
+
+=== #128 (line 139)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #129 (line 140)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 10
+tag: SELECT 2
+
+=== #130 (line 141)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #131 (line 143)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #132 (line 144)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #133 (line 145)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE SET NULL ON UPDATE SET NULL NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #134 (line 146)
+CREATE INDEX dc_idx ON dc(p);
+--
+tag: CREATE INDEX
+
+=== #135 (line 147)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #136 (line 148)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #137 (line 149)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+tag: UPDATE 1
+
+=== #138 (line 150)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | NULL
+row: 2 | 2
+row: 3 | NULL
+row: 4 | NULL
+tag: SELECT 4
+
+=== #139 (line 151)
+DELETE FROM dc_p WHERE i=2;
+--
+tag: DELETE 1
+
+=== #140 (line 152)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+tag: SELECT 4
+
+=== #141 (line 153)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #142 (line 154)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 10
+tag: SELECT 2
+
+=== #143 (line 155)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #144 (line 157)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #145 (line 158)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #146 (line 159)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE SET DEFAULT ON UPDATE SET DEFAULT NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #147 (line 161)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #148 (line 162)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #149 (line 163)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+tag: UPDATE 1
+
+=== #150 (line 164)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 0
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 0
+tag: SELECT 4
+
+=== #151 (line 165)
+DELETE FROM dc_p WHERE i=2;
+--
+tag: DELETE 1
+
+=== #152 (line 166)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 0
+row: 2 | 0
+row: 3 | NULL
+row: 4 | 0
+tag: SELECT 4
+
+=== #153 (line 167)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #154 (line 168)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 10
+tag: SELECT 2
+
+=== #155 (line 169)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #156 (line 171)
+CREATE TABLE dc_p (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #157 (line 172)
+INSERT INTO dc_p VALUES(0),(1),(2);
+--
+tag: INSERT 0 3
+
+=== #158 (line 173)
+CREATE TABLE dc (id int PRIMARY KEY,p int DEFAULT 0 REFERENCES dc_p ON DELETE SET DEFAULT ON UPDATE SET DEFAULT NOT DEFERRABLE);
+--
+tag: CREATE TABLE
+
+=== #159 (line 174)
+CREATE INDEX dc_idx ON dc(p);
+--
+tag: CREATE INDEX
+
+=== #160 (line 175)
+INSERT INTO dc VALUES (1,1),(2,2),(3,NULL),(4,1);
+--
+tag: INSERT 0 4
+
+=== #161 (line 176)
+INSERT INTO dc VALUES (5,100);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #162 (line 177)
+UPDATE dc_p SET i=10 WHERE i=1;
+--
+tag: UPDATE 1
+
+=== #163 (line 178)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 0
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 0
+tag: SELECT 4
+
+=== #164 (line 179)
+DELETE FROM dc_p WHERE i=2;
+--
+tag: DELETE 1
+
+=== #165 (line 180)
+SELECT * FROM dc ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 0
+row: 2 | 0
+row: 3 | NULL
+row: 4 | 0
+tag: SELECT 4
+
+=== #166 (line 181)
+UPDATE dc SET p=20 WHERE id=3;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #167 (line 182)
+SELECT * FROM dc_p ORDER BY i;
+--
+columns: i (int4 23)
+row: 0
+row: 10
+tag: SELECT 2
+
+=== #168 (line 183)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #169 (line 185)
+CREATE TABLE dc_p (a int, b int, UNIQUE(b,a));
+--
+tag: CREATE TABLE
+
+=== #170 (line 186)
+CREATE TABLE dc (a int,b int DEFAULT 0,FOREIGN KEY(a,b) REFERENCES dc_p(a,b) MATCH SIMPLE ON DELETE SET NULL (b) ON UPDATE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #171 (line 187)
+CREATE INDEX dc_idx ON dc(a,b);
+--
+tag: CREATE INDEX
+
+=== #172 (line 188)
+INSERT INTO dc_p VALUES (1,0),(1,2);
+--
+tag: INSERT 0 2
+
+=== #173 (line 189)
+INSERT INTO dc VALUES (1,2),(NULL,2),(1,NULL);
+--
+tag: INSERT 0 3
+
+=== #174 (line 190)
+INSERT INTO dc VALUES (1,3);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_a_b_fkey"
+
+=== #175 (line 191)
+UPDATE dc_p SET b=4 WHERE b=2;
+--
+tag: UPDATE 1
+
+=== #176 (line 192)
+SELECT * FROM dc ORDER BY a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 4
+row: 1 | NULL
+row: NULL | 2
+tag: SELECT 3
+
+=== #177 (line 193)
+DELETE FROM dc_p WHERE b=4;
+--
+tag: DELETE 1
+
+=== #178 (line 194)
+SELECT * FROM dc ORDER BY a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | NULL
+row: 1 | NULL
+row: NULL | 2
+tag: SELECT 3
+
+=== #179 (line 195)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #180 (line 197)
+CREATE TABLE dc_p (a int, b int, UNIQUE(b,a));
+--
+tag: CREATE TABLE
+
+=== #181 (line 198)
+CREATE TABLE dc (a int,b int DEFAULT 0,FOREIGN KEY(a,b) REFERENCES dc_p(a,b) MATCH SIMPLE ON DELETE SET DEFAULT (b) ON UPDATE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #182 (line 199)
+CREATE INDEX dc_idx ON dc(a,b);
+--
+tag: CREATE INDEX
+
+=== #183 (line 200)
+INSERT INTO dc_p VALUES (1,0),(1,2);
+--
+tag: INSERT 0 2
+
+=== #184 (line 201)
+INSERT INTO dc VALUES (1,2),(NULL,2),(1,NULL);
+--
+tag: INSERT 0 3
+
+=== #185 (line 202)
+INSERT INTO dc VALUES (1,3);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_a_b_fkey"
+
+=== #186 (line 203)
+UPDATE dc_p SET b=4 WHERE b=2;
+--
+tag: UPDATE 1
+
+=== #187 (line 204)
+SELECT * FROM dc ORDER BY a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 4
+row: 1 | NULL
+row: NULL | 2
+tag: SELECT 3
+
+=== #188 (line 205)
+DELETE FROM dc_p WHERE b=4;
+--
+tag: DELETE 1
+
+=== #189 (line 206)
+SELECT * FROM dc ORDER BY a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 0
+row: 1 | NULL
+row: NULL | 2
+tag: SELECT 3
+
+=== #190 (line 207)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE
+
+=== #191 (line 209)
+CREATE TABLE dc_p (a int, b int, UNIQUE(b,a));
+--
+tag: CREATE TABLE
+
+=== #192 (line 210)
+CREATE TABLE dc (a int,b int DEFAULT 0,FOREIGN KEY(a,b) REFERENCES dc_p(a,b) MATCH SIMPLE ON DELETE CASCADE ON UPDATE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #193 (line 211)
+CREATE INDEX dc_idx ON dc(a,b);
+--
+tag: CREATE INDEX
+
+=== #194 (line 212)
+INSERT INTO dc_p VALUES (1,0),(1,2);
+--
+tag: INSERT 0 2
+
+=== #195 (line 213)
+INSERT INTO dc VALUES (1,2),(NULL,2),(1,NULL);
+--
+tag: INSERT 0 3
+
+=== #196 (line 214)
+INSERT INTO dc VALUES (1,3);
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_a_b_fkey"
+
+=== #197 (line 215)
+UPDATE dc_p SET b=4 WHERE b=2;
+--
+tag: UPDATE 1
+
+=== #198 (line 216)
+SELECT * FROM dc ORDER BY a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 4
+row: 1 | NULL
+row: NULL | 2
+tag: SELECT 3
+
+=== #199 (line 217)
+DELETE FROM dc_p WHERE b=4;
+--
+tag: DELETE 1
+
+=== #200 (line 218)
+SELECT * FROM dc ORDER BY a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | NULL
+row: NULL | 2
+tag: SELECT 2
+
+=== #201 (line 219)
+DROP TABLE dc,dc_p;
+--
+tag: DROP TABLE

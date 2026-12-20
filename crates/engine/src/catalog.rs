@@ -11,6 +11,8 @@ use types::{format_text, Type, Value};
 /// A column as `CREATE TABLE` defined it.
 #[derive(Debug, Clone)]
 pub(crate) struct ColumnDef {
+    pub identity: Option<bool>,
+    pub small: bool,
     pub name: String,
     pub ty: Type,
     /// Character count or packed numeric precision and scale, before VARHDRSZ.
@@ -46,6 +48,7 @@ pub(crate) type Row = Vec<Value>;
 
 #[derive(Clone)]
 pub(crate) struct Table {
+    pub rules: Vec<crate::constraints::Rule>,
     pub key_name: Option<String>,
     pub name: String,
     pub oid: u32,
@@ -61,15 +64,17 @@ impl Table {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
-    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row) -> Result<(), SqlError> {
+    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row) -> Result<Tid, SqlError> {
         let tid = tx.insert(self.oid, &row)?;
-        self.edit_indexes(tx, tid, &row, true, settings)
+        self.edit_indexes(tx, tid, &row, true, settings)?;
+        Ok(tid)
     }
 
-    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
+    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value]) -> Result<Tid, SqlError> {
         self.edit_indexes(tx, tid, old, false, settings)?;
         let new_tid = tx.update(self.oid, tid, row)?;
-        self.edit_indexes(tx, new_tid, row, true, settings)
+        self.edit_indexes(tx, new_tid, row, true, settings)?;
+        Ok(new_tid)
     }
 
     /// Adding or dropping a column preserves surviving keys but may move a tuple.

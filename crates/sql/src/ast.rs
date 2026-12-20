@@ -15,7 +15,12 @@ pub enum Statement {
     CreateTable(CreateTable),
     DropTable(DropTable),
     Alter(QualifiedName, Alter),
-    Truncate(Vec<QualifiedName>),
+    Truncate(Vec<QualifiedName>, bool, bool),
+    Savepoint(String),
+    Release(String),
+    RollbackTo(String),
+    Sequence { name: QualifiedName, alter: bool, missing_ok: bool, options: SequenceOptions },
+    DropSequence(DropTable),
     Maintenance { vacuum: bool, table: Option<QualifiedName> },
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
@@ -34,6 +39,10 @@ pub enum Alter {
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident> },
     DropConstraint(Ident),
+    Constraint(Constraint, bool),
+    Validate(Ident),
+    Identity(Ident, IdentityChange),
+    NotNull(Ident, bool),
     Add(ColumnDef),
     Drop(Ident),
     Rename(Ident, Ident),
@@ -64,7 +73,44 @@ pub struct TypeName {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum IdentityChange {
+    Add(bool, SequenceOptions),
+    Set(bool),
+    Drop(bool),
+    Restart(Option<i64>),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SequenceOptions {
+    pub ty: Option<String>,
+    pub start: Option<i64>,
+    pub restart: Option<Option<i64>>,
+    pub increment: Option<i64>,
+    pub min: Option<Option<i64>>,
+    pub max: Option<Option<i64>>,
+    pub cycle: Option<bool>,
+    pub cache: Option<i64>,
+    pub owner: Option<Option<(QualifiedName, String)>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    NoAction, Restrict, Cascade, SetNull(Vec<Ident>), SetDefault(Vec<Ident>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Constraint {
+    Check(Option<String>, Expr),
+    Foreign {
+        name: Option<String>, columns: Vec<Ident>, parent: QualifiedName, keys: Vec<Ident>,
+        full: bool, delete: Action, update: Action,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColumnDef {
+    pub constraints: Vec<Constraint>,
+    pub identity: Option<(bool, SequenceOptions)>,
     pub name: Ident,
     pub type_name: TypeName,
     pub not_null: bool,
@@ -77,6 +123,7 @@ pub struct ColumnDef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateTable {
+    pub constraints: Vec<Constraint>,
     pub name: QualifiedName,
     pub if_not_exists: bool,
     pub fillfactor: Option<i64>,
@@ -112,7 +159,19 @@ pub enum InsertSource {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Conflict {
+    pub columns: Vec<Ident>,
+    pub constraint: Option<Ident>,
+    pub assignments: Vec<Assignment>,
+    pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Insert {
+    pub alias: Option<String>,
+    pub conflict: Option<Conflict>,
+    /// True for OVERRIDING SYSTEM VALUE, false for USER.
+    pub overriding: Option<bool>,
     pub returning: Vec<SelectItem>,
     pub table: QualifiedName,
     pub columns: Option<Vec<Ident>>,
@@ -225,6 +284,7 @@ pub struct Assignment {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Update {
+    pub from: Vec<FromItem>,
     pub returning: Vec<SelectItem>,
     pub table: TableRef,
     pub assignments: Vec<Assignment>,
@@ -233,6 +293,7 @@ pub struct Update {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Delete {
+    pub from: Vec<FromItem>,
     pub returning: Vec<SelectItem>,
     pub table: TableRef,
     pub filter: Option<Expr>,

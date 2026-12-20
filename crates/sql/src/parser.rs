@@ -1026,7 +1026,11 @@ impl<'a> Parser<'a> {
                 self.eat_kw("table");
                 let mut names = vec![self.qualified_name()?];
                 while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
-                Ok(Statement::Truncate(names))
+                let restart = self.eat_kw("restart");
+                if restart || self.eat_kw("continue") { self.expect_kw("identity")?; }
+                let cascade = self.eat_kw("cascade");
+                if !cascade { self.eat_kw("restrict"); }
+                Ok(Statement::Truncate(names, restart, cascade))
             }
             "vacuum" | "analyze" | "analyse" => {
                 self.bump();
@@ -1085,13 +1089,23 @@ impl<'a> Parser<'a> {
                 }
                 Ok(Statement::Commit)
             }
+            "savepoint" => {
+                self.bump();
+                Ok(Statement::Savepoint(self.col_id()?.name))
+            }
+            "release" => {
+                self.bump();
+                self.eat_kw("savepoint");
+                Ok(Statement::Release(self.col_id()?.name))
+            }
             "rollback" | "abort" => {
                 self.bump();
                 if !self.eat_kw("work") {
                     self.eat_kw("transaction");
                 }
-                if self.is_kw("to") {
-                    return Err(unsupported("savepoints", self.start()));
+                if self.eat_kw("to") {
+                    self.eat_kw("savepoint");
+                    return Ok(Statement::RollbackTo(self.col_id()?.name));
                 }
                 if self.is_kw("and") {
                     return Err(unsupported("ROLLBACK AND CHAIN", self.start()));
@@ -1584,9 +1598,7 @@ impl<'a> Parser<'a> {
         self.bump();
         self.expect_kw("into")?;
         let table = self.qualified_name()?;
-        if self.eat_kw("as") {
-            self.col_id()?;
-        }
+        let alias = if self.eat_kw("as") { Some(self.col_id()?.name) } else { None };
         let mut columns = None;
         if self.is(&TokenKind::LParen) && !matches!(self.keyword_n(1), Some("select" | "with" | "values")) {
             self.bump();
@@ -1600,6 +1612,12 @@ impl<'a> Parser<'a> {
             self.expect(&TokenKind::RParen)?;
             columns = Some(list);
         }
+        let overriding = if self.eat_kw("overriding") {
+            let system = self.eat_kw("system");
+            if !system { self.expect_kw("user")?; }
+            self.expect_kw("value")?;
+            Some(system)
+        } else { None };
         let source = if self.eat_kw("default") {
             self.expect_kw("values")?;
             InsertSource::DefaultValues
@@ -1638,11 +1656,31 @@ impl<'a> Parser<'a> {
         } else {
             return Err(self.unexpected());
         };
-        match self.keyword() {
-            Some("on") => return Err(unsupported("ON CONFLICT", self.start())),
-            _ => {}
-        }
-        Ok(Insert { returning: self.returning()?, table, columns, source })
+        let at = self.start();
+        let conflict = if self.eat_kw("on") {
+            self.expect_kw("conflict")?;
+            let mut keys = Vec::new();
+            let mut constraint = None;
+            if self.is(&TokenKind::LParen) { keys = self.name_list()?; }
+            else if self.eat_kw("on") {
+                self.expect_kw("constraint")?;
+                constraint = Some(self.col_id()?);
+            }
+            self.expect_kw("do")?;
+            let mut assignments = Vec::new();
+            let mut filter = None;
+            if !self.eat_kw("nothing") {
+                self.expect_kw("update")?;
+                if keys.is_empty() && constraint.is_none() {
+                    return Err(SqlError::at("42601",
+                        "ON CONFLICT DO UPDATE requires inference specification or constraint name".to_string(), at));
+                }
+                assignments = self.assignments()?;
+                filter = self.where_clause()?;
+            }
+            Some(Conflict { columns: keys, constraint, assignments, filter })
+        } else { None };
+        Ok(Insert { alias, conflict, overriding, returning: self.returning()?, table, columns, source })
     }
 
     fn returning(&mut self) -> Result<Vec<SelectItem>, SqlError> {
@@ -1659,6 +1697,24 @@ impl<'a> Parser<'a> {
     fn update(&mut self) -> Result<Update, SqlError> {
         self.bump();
         let table = self.table_ref(true)?;
+        let assignments = self.assignments()?;
+        let from = self.dml_source("from")?;
+        let filter = self.where_clause()?;
+        Ok(Update { from, returning: self.returning()?, table, assignments, filter })
+    }
+
+    fn dml_source(&mut self, keyword: &str) -> Result<Vec<FromItem>, SqlError> {
+        let mut items = Vec::new();
+        if self.eat_kw(keyword) {
+            loop {
+                items.push(self.from_item()?);
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        Ok(items)
+    }
+
+    fn assignments(&mut self) -> Result<Vec<Assignment>, SqlError> {
         self.expect_kw("set")?;
         let mut assignments = Vec::new();
         loop {
@@ -1679,11 +1735,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        if self.is_kw("from") {
-            return Err(unsupported("UPDATE ... FROM", self.start()));
-        }
-        let filter = self.where_clause()?;
-        Ok(Update { returning: self.returning()?, table, assignments, filter })
+        Ok(assignments)
     }
 
     fn where_clause(&mut self) -> Result<Option<Expr>, SqlError> {
@@ -1701,11 +1753,141 @@ impl<'a> Parser<'a> {
         self.bump();
         self.expect_kw("from")?;
         let table = self.table_ref(true)?;
-        if self.is_kw("using") {
-            return Err(unsupported("DELETE ... USING", self.start()));
-        }
+        let from = self.dml_source("using")?;
         let filter = self.where_clause()?;
-        Ok(Delete { returning: self.returning()?, table, filter })
+        Ok(Delete { from, returning: self.returning()?, table, filter })
+    }
+
+    fn signed(&mut self) -> Result<i64, SqlError> {
+        let neg = self.is_op("-");
+        if neg || self.is_op("+") { self.bump(); }
+        let TokenKind::Number(n) = self.peek().kind.clone() else { return Err(self.unexpected()); };
+        self.bump();
+        let value = if neg { format!("-{}", n) } else { n };
+        value.parse().map_err(|_| SqlError::new("22003", format!("value \"{}\" is out of range for type bigint",value)))
+    }
+
+    fn restart_value(&mut self) -> Result<Option<i64>, SqlError> {
+        if self.eat_kw("with") || self.is_op("-") || self.is_op("+") || matches!(self.peek().kind, TokenKind::Number(_)) {
+            return Ok(Some(self.signed()?));
+        }
+        Ok(None)
+    }
+
+    fn sequence(&mut self, alter: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let missing_ok = self.eat_kw("if");
+        if missing_ok {
+            if !alter { self.expect_kw("not")?; }
+            self.expect_kw("exists")?;
+        }
+        let name = self.qualified_name()?;
+        Ok(Statement::Sequence { name, alter, missing_ok, options: self.sequence_options()? })
+    }
+
+    fn sequence_options(&mut self) -> Result<SequenceOptions, SqlError> {
+        let mut o = SequenceOptions::default();
+        loop {
+            let at = self.start();
+            let no = self.eat_kw("no");
+            let duplicate = if self.eat_kw("minvalue") {
+                o.min.replace(if no { None } else { Some(self.signed()?) }).is_some()
+            } else if self.eat_kw("maxvalue") {
+                o.max.replace(if no { None } else { Some(self.signed()?) }).is_some()
+            } else if self.eat_kw("cycle") {
+                o.cycle.replace(!no).is_some()
+            } else if no { return Err(self.unexpected()); }
+            else if self.eat_kw("as") { o.ty.replace(self.type_name()?.name).is_some() }
+            else if self.eat_kw("start") {
+                self.eat_kw("with");
+                o.start.replace(self.signed()?).is_some()
+            } else if self.eat_kw("increment") {
+                self.eat_kw("by");
+                o.increment.replace(self.signed()?).is_some()
+            } else if self.eat_kw("restart") { o.restart.replace(self.restart_value()?).is_some() }
+            else if self.eat_kw("cache") { o.cache.replace(self.signed()?).is_some() }
+            else if self.eat_kw("owned") {
+                self.expect_kw("by")?;
+                let owner = if self.eat_kw("none") { None } else {
+                    let first = self.col_id()?;
+                    self.expect(&TokenKind::Dot)?;
+                    let second = self.col_id()?.name;
+                    let (schema, name, col) = if self.eat(&TokenKind::Dot) {
+                        (Some(first.name), second, self.col_id()?.name)
+                    } else { (None, first.name, second) };
+                    Some((QualifiedName { schema, name, position: first.position }, col))
+                };
+                o.owner.replace(owner).is_some()
+            } else { break; };
+            if duplicate { return Err(SqlError::at("42601", "conflicting or redundant options".to_string(), at)); }
+        }
+        Ok(o)
+    }
+
+    fn generated(&mut self) -> Result<bool, SqlError> {
+        self.expect_kw("generated")?;
+        if self.eat_kw("always") { return Ok(true); }
+        self.expect_kw("by")?;
+        self.expect_kw("default")?;
+        Ok(false)
+    }
+
+    fn identity(&mut self) -> Result<(bool, SequenceOptions), SqlError> {
+        let always = self.generated()?;
+        self.expect_kw("as")?;
+        if !self.eat_kw("identity") { return Err(unsupported("generated columns", self.start())); }
+        let options = if self.eat(&TokenKind::LParen) {
+            let opts = self.sequence_options()?;
+            self.expect(&TokenKind::RParen)?;
+            opts
+        } else { SequenceOptions::default() };
+        Ok((always, options))
+    }
+
+    fn action(&mut self, delete: bool) -> Result<Action, SqlError> {
+        if self.eat_kw("cascade") { return Ok(Action::Cascade); }
+        if self.eat_kw("restrict") { return Ok(Action::Restrict); }
+        if self.eat_kw("no") {
+            self.expect_kw("action")?;
+            return Ok(Action::NoAction);
+        }
+        self.expect_kw("set")?;
+        let null = self.eat_kw("null");
+        if !null { self.expect_kw("default")?; }
+        let cols = if delete && self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+        Ok(if null { Action::SetNull(cols) } else { Action::SetDefault(cols) })
+    }
+
+    fn constraint(&mut self, name: Option<String>, column: Option<Ident>) -> Result<Constraint, SqlError> {
+        if self.eat_kw("check") {
+            self.expect(&TokenKind::LParen)?;
+            let expr = self.expr()?;
+            self.expect(&TokenKind::RParen)?;
+            return Ok(Constraint::Check(name, expr));
+        }
+        let columns = if let Some(id) = column { vec![id] } else {
+            self.expect_kw("foreign")?;
+            self.expect_kw("key")?;
+            self.name_list()?
+        };
+        self.expect_kw("references")?;
+        let parent = self.qualified_name()?;
+        let keys = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+        let mut full = false;
+        if self.eat_kw("match") {
+            full = self.eat_kw("full");
+            if !full { self.expect_kw("simple")?; }
+        }
+        let mut delete = Action::NoAction;
+        let mut update = Action::NoAction;
+        while self.eat_kw("on") {
+            if self.eat_kw("delete") { delete = self.action(true)?; }
+            else { self.expect_kw("update")?; update = self.action(false)?; }
+        }
+        if self.is_kw("not") && self.is_kw_n(1, "deferrable") { self.bump(); self.bump(); }
+        if self.is_kw("deferrable") { return Err(unsupported("deferrable constraints", self.start())); }
+        if self.eat_kw("initially") { self.expect_kw("immediate")?; }
+        Ok(Constraint::Foreign { name, columns, parent, keys, full, delete, update })
     }
 
     fn create(&mut self) -> Result<Statement, SqlError> {
@@ -1715,6 +1897,7 @@ impl<'a> Parser<'a> {
             return Err(unsupported("CREATE OR REPLACE", position));
         }
         match self.keyword() {
+            Some("sequence") => self.sequence(false),
             Some("unique" | "index") => {
                 let unique = self.eat_kw("unique");
                 self.expect_kw("index")?;
@@ -1750,6 +1933,7 @@ impl<'a> Parser<'a> {
 
     fn alter(&mut self) -> Result<Statement, SqlError> {
         let at = self.bump().start;
+        if self.is_kw("sequence") { return self.sequence(true); }
         if !self.eat_kw("table") { return Err(unsupported("ALTER", at)); }
         let table = self.qualified_name()?;
         let action = if self.eat_kw("add") {
@@ -1760,6 +1944,11 @@ impl<'a> Parser<'a> {
                 Alter::PrimaryKey { name, columns: self.name_list()?, position }
             } else if self.eat_kw("unique") {
                 Alter::Unique { name, columns: self.name_list()? }
+            } else if self.is_kw("check") || self.is_kw("foreign") {
+                let rule = self.constraint(name, None)?;
+                let invalid = self.eat_kw("not");
+                if invalid { self.expect_kw("valid")?; }
+                Alter::Constraint(rule, invalid)
             } else if name.is_some() {
                 return Err(unsupported("ALTER TABLE ADD CONSTRAINT", position));
             } else {
@@ -1769,6 +1958,32 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw("drop") {
             if self.eat_kw("constraint") { Alter::DropConstraint(self.col_id()?) }
             else { self.eat_kw("column"); Alter::Drop(self.col_id()?) }
+        } else if self.eat_kw("validate") {
+            self.expect_kw("constraint")?;
+            Alter::Validate(self.col_id()?)
+        } else if self.eat_kw("alter") {
+            self.eat_kw("column");
+            let id = self.col_id()?;
+            if self.eat_kw("add") {
+                let (always, opts) = self.identity()?;
+                Alter::Identity(id, IdentityChange::Add(always, opts))
+            } else if self.eat_kw("restart") {
+                Alter::Identity(id, IdentityChange::Restart(self.restart_value()?))
+            } else {
+                let set = self.eat_kw("set");
+                if !set { self.expect_kw("drop")?; }
+                if self.eat_kw("not") {
+                    self.expect_kw("null")?;
+                    Alter::NotNull(id, set)
+                } else if set {
+                    Alter::Identity(id, IdentityChange::Set(self.generated()?))
+                } else {
+                    self.expect_kw("identity")?;
+                    let missing = self.eat_kw("if");
+                    if missing { self.expect_kw("exists")?; }
+                    Alter::Identity(id, IdentityChange::Drop(missing))
+                }
+            }
         } else if self.eat_kw("rename") {
             self.eat_kw("column");
             let old = self.col_id()?;
@@ -1818,10 +2033,11 @@ impl<'a> Parser<'a> {
         let mut columns = Vec::new();
         let mut primary_key: Option<Vec<Ident>> = None;
         let mut key_name = None;
+        let mut constraints = Vec::new();
         let mut unique = Vec::new();
         if !self.eat(&TokenKind::RParen) {
             loop {
-                self.table_element(&name, &mut columns, &mut primary_key, &mut key_name, &mut unique)?;
+                self.table_element(&name, &mut columns, &mut primary_key, &mut key_name, &mut unique, &mut constraints)?;
                 if self.eat(&TokenKind::Comma) {
                     continue;
                 }
@@ -1850,7 +2066,7 @@ impl<'a> Parser<'a> {
                 return Err(unsupported("CREATE TABLE options", self.start()));
             }
         }
-        Ok(CreateTable { name, if_not_exists, columns, primary_key, key_name, unique, fillfactor })
+        Ok(CreateTable { constraints, name, if_not_exists, columns, primary_key, key_name, unique, fillfactor })
     }
 
     fn table_element(
@@ -1860,6 +2076,7 @@ impl<'a> Parser<'a> {
         primary_key: &mut Option<Vec<Ident>>,
         key_name: &mut Option<String>,
         unique: &mut Vec<(Option<String>, Vec<Ident>)>,
+        constraints: &mut Vec<Constraint>,
     ) -> Result<(), SqlError> {
         let position = self.start();
         let named = self.eat_kw("constraint");
@@ -1894,7 +2111,11 @@ impl<'a> Parser<'a> {
                 unique.push((constraint, self.name_list()?));
                 Ok(())
             }
-            Some(w @ ("check" | "foreign" | "exclude")) => {
+            Some("check" | "foreign") => {
+                constraints.push(self.constraint(constraint, None)?);
+                Ok(())
+            }
+            Some(w @ "exclude") => {
                 Err(unsupported(&format!("{} constraints", w.to_ascii_uppercase()), position))
             }
             Some("like") => Err(unsupported("CREATE TABLE ... LIKE", position)),
@@ -1912,6 +2133,8 @@ impl<'a> Parser<'a> {
         let name = self.col_id()?;
         let type_name = self.type_name()?;
         let mut not_null = false;
+        let mut identity = None;
+        let mut constraints = Vec::new();
         let mut explicit_null = false;
         let mut primary_key = false;
         let mut key_name = None;
@@ -1968,7 +2191,12 @@ impl<'a> Parser<'a> {
                     self.leave();
                     default = Some(value?);
                 }
-                Some(w @ ("check" | "references" | "generated" | "collate")) => {
+                Some("check" | "references") => constraints.push(self.constraint(constraint, Some(name.clone()))?),
+                Some("generated") => {
+                    identity = Some(self.identity()?);
+                    not_null = true;
+                }
+                Some(w @ "collate") => {
                     return Err(unsupported(&format!("{} on a column", w.to_ascii_uppercase()), position));
                 }
                 _ if named => return Err(self.unexpected()),
@@ -1982,14 +2210,15 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
-        Ok(ColumnDef { name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
+        Ok(ColumnDef { constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
     }
 
     fn drop(&mut self) -> Result<Statement, SqlError> {
         self.bump();
         let position = self.start();
         let index = self.eat_kw("index");
-        if !index && !self.eat_kw("table") {
+        let sequence = !index && self.eat_kw("sequence");
+        if !index && !sequence && !self.eat_kw("table") {
             return match self.keyword() {
                 Some(w) => Err(unsupported(&format!("DROP {}", w.to_ascii_uppercase()), position)),
                 None => Err(self.unexpected()),
@@ -2015,7 +2244,7 @@ impl<'a> Parser<'a> {
             false
         };
         let drop = DropTable { names, if_exists, cascade };
-        Ok(if index { Statement::DropIndex(drop) } else { Statement::DropTable(drop) })
+        Ok(if sequence { Statement::DropSequence(drop) } else if index { Statement::DropIndex(drop) } else { Statement::DropTable(drop) })
     }
 }
 

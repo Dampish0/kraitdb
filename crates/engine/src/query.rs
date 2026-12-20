@@ -532,7 +532,11 @@ impl Engine {
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
         plan.targets.iter().map(|t| {
-            let (type_oid, type_size) = self.result_type(&t.bound);
+            let small = t.origin.and_then(|(oid, n)| {
+                let i = usize::try_from(n).ok()?.checked_sub(1)?;
+                self.tables.values().find(|table| table.oid == oid)?.columns.get(i)
+            }).map_or(false, |c| c.small);
+            let (type_oid, type_size) = if small { (21,2) } else { self.result_type(&t.bound) };
             Column {
                 name: t.name.clone(), type_oid, type_size,
                 type_modifier: t.bound.typmod,

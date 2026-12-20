@@ -1047,10 +1047,22 @@ impl<'a> Binder<'a> {
                 let ty = arg.ty;
                 Ok(Bound::new(Kind::Func(Func::Abs, vec![arg]), ty, pos))
             }
+            ("nextval" | "currval", 1) | ("lastval", 0) | ("setval", 2 | 3) | ("pg_get_serial_sequence", 2) => {
+                let mut args = Vec::new();
+                for (i,b) in bound.into_iter().enumerate() {
+                    let ty = match (name,i) {
+                        ("setval",1) => Type::Int8,
+                        ("setval",2) => Type::Bool,
+                        _ => Type::Text,
+                    };
+                    args.push(self.coerce_implicit(b,ty)?);
+                }
+                let ty = if name == "pg_get_serial_sequence" { Type::Text } else { Type::Int8 };
+                Ok(Bound::new(Kind::Call(name.to_string(), args), ty, pos))
+            }
             ("pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
                 | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "krait_replication_status", 0)
-            | ("pg_create_physical_replication_slot" | "pg_drop_replication_slot" | "nextval", 1)
-            | ("setval", 2 | 3) => {
+            | ("pg_create_physical_replication_slot" | "pg_drop_replication_slot", 1) => {
                 let (func, ty) = match name {
                     "pg_is_in_recovery" => ("pg_is_in_recovery", Type::Bool),
                     "pg_promote" => ("pg_promote", Type::Bool),
@@ -1060,8 +1072,6 @@ impl<'a> Binder<'a> {
                     "pg_current_wal_lsn" => ("pg_current_wal_lsn", Type::Text),
                     "pg_create_physical_replication_slot" => ("pg_create_physical_replication_slot", Type::Text),
                     "pg_drop_replication_slot" => ("pg_drop_replication_slot", Type::Text),
-                    "nextval" => ("nextval", Type::Int8),
-                    "setval" => ("setval", Type::Int8),
                     _ => ("krait_replication_status", Type::Text),
                 };
                 if bound.len() == 1 {

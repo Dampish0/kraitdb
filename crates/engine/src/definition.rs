@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
 use crate::index::{Index, Owner};
-const VERSION: u8 = 3;
+use crate::constraints::{Rule, Test};
+use sql::Action;
+const VERSION: u8 = 4;
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
@@ -26,6 +28,12 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
+        if let [244, 1, data @ ..] = bytes.as_slice() {
+            let seq = crate::sequence::Sequence::decode(oid,data)?;
+            if !names.insert(seq.name.clone()) { return Err(invalid()); }
+            objects.sequences.insert(seq.name.clone(), seq);
+            continue;
+        }
         if objects.load(oid, &bytes)? { continue; }
         let table = Reader(&bytes).table(oid)?;
         if !names.insert(table.name.clone()) { return Err(invalid()); }
@@ -51,6 +59,8 @@ impl Table {
             w.short(c.ty.oid() as usize)?;
             w.0.extend_from_slice(&c.typmod().to_le_bytes());
             w.flag(c.not_null);
+            w.flag(c.small);
+            w.0.push(match c.identity { None => 0, Some(false) => 1, Some(true) => 2 });
             w.optional(c.default.as_ref(), sql::MAX_HEIGHT)?;
         }
         w.short(self.primary_key.len())?;
@@ -70,6 +80,23 @@ impl Table {
                 w.flag(col.nulls_first);
             }
         }
+        w.short(self.rules.len())?;
+        for rule in &self.rules {
+            w.text(&rule.name)?;
+            w.flag(rule.valid);
+            match &rule.test {
+                Test::Check(expr) => { w.0.push(0); w.expr(expr,sql::MAX_HEIGHT)?; }
+                Test::Foreign(f) => {
+                    w.0.push(1);
+                    w.text(&f.parent)?;
+                    w.flag(f.full);
+                    w.short(f.columns.len())?;
+                    for (c,k) in f.columns.iter().zip(&f.keys) { w.text(c)?; w.text(k)?; }
+                    w.action(&f.delete)?;
+                    w.action(&f.update)?;
+                }
+            }
+        }
         tx.catalog_put(self.oid, &w.0)
     }
 }
@@ -77,6 +104,18 @@ impl Table {
 struct Writer(Vec<u8>);
 
 impl Writer {
+    fn action(&mut self, action: &Action) -> Result<(), SqlError> {
+        self.0.push(match action {
+            Action::NoAction => 0, Action::Restrict => 1, Action::Cascade => 2,
+            Action::SetNull(_) => 3, Action::SetDefault(_) => 4,
+        });
+        if let Action::SetNull(cols) | Action::SetDefault(cols) = action {
+            self.short(cols.len())?;
+            for id in cols { self.text(&id.name)?; }
+        }
+        Ok(())
+    }
+
     fn flag(&mut self, value: bool) {
         self.0.push(u8::from(value));
     }
@@ -186,7 +225,11 @@ impl Writer {
                 }
                 self.optional(else_result.as_deref(), d)?;
             }
-            // The default binder disallows columns, subqueries and DEFAULT.
+            Column { table, name } => {
+                self.0.push(15);
+                self.text(table.as_deref().unwrap_or(""))?;
+                self.text(name)?;
+            }
             _ => return Err(invalid()),
         }
         Ok(())
@@ -221,9 +264,21 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| invalid())
     }
 
+    fn action(&mut self) -> Result<Action, SqlError> {
+        Ok(match self.byte()? {
+            0 => Action::NoAction, 1 => Action::Restrict, 2 => Action::Cascade,
+            tag @ (3 | 4) => {
+                let mut ids = Vec::new();
+                for _ in 0..self.short()? { ids.push(sql::Ident { name:self.text()?, position:0 }); }
+                if tag == 3 { Action::SetNull(ids) } else { Action::SetDefault(ids) }
+            }
+            _ => return Err(invalid()),
+        })
+    }
+
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
         let version = self.byte()?;
-        if !matches!(version, 1 | 2 | VERSION) { return Err(invalid()); }
+        if !matches!(version, 1 | 2 | 3 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -255,8 +310,12 @@ impl<'a> Reader<'a> {
                 _ => return Err(invalid()),
             };
             let not_null = self.flag()?;
+            let small = version >= 4 && self.flag()?;
+            let identity = if version < 4 { None } else {
+                match self.byte()? { 0 => None, 1 => Some(false), 2 => Some(true), _ => return Err(invalid()) }
+            };
             let default = if self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
-            let c = ColumnDef { name, ty, max_length, not_null, default };
+            let c = ColumnDef { identity, small, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -272,7 +331,7 @@ impl<'a> Reader<'a> {
         let mut primary = false;
         // Types-v2 ends after the primary ordinals. Index-v2 always
         // writes a count, even for an empty list. V3 requires that count.
-        if version == VERSION || (version == 2 && !self.0.is_empty()) {
+        if version >= 3 || (version == 2 && !self.0.is_empty()) {
             for _ in 0..self.short()? {
                 if self.byte()? != INDEX_VERSION { return Err(invalid()); }
                 let index_name = self.text()?;
@@ -304,8 +363,34 @@ impl<'a> Reader<'a> {
             }
             if primary == primary_key.is_empty() { return Err(invalid()); }
         }
+        let mut rules = Vec::new();
+        if version >= 4 {
+            for _ in 0..self.short()? {
+                let name = self.text()?;
+                let valid = self.flag()?;
+                let test = match self.byte()? {
+                    0 => Test::Check(self.expr(sql::MAX_HEIGHT)?),
+                    1 => {
+                        let parent = self.text()?;
+                        let full = self.flag()?;
+                        let mut columns = Vec::new();
+                        let mut keys = Vec::new();
+                        let width = self.short()?;
+                        if width == 0 || width > 32 { return Err(invalid()); }
+                        for _ in 0..width {
+                            columns.push(self.text()?);
+                            keys.push(self.text()?);
+                        }
+                        Test::Foreign(crate::constraints::Foreign { parent, columns, keys, full,
+                            delete:self.action()?, update:self.action()? })
+                    }
+                    _ => return Err(invalid()),
+                };
+                rules.push(Rule { name, valid, test });
+            }
+        }
         if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok(Table { oid, name, columns, key_name, primary_key, indexes })
+        Ok(Table { rules, oid, name, columns, key_name, primary_key, indexes })
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {
@@ -381,6 +466,10 @@ impl<'a> Reader<'a> {
                 }
                 let type_name = TypeName { name, modifiers, position: 0 };
                 Cast { type_name, operand: self.boxed(d)? }
+            }
+            15 => {
+                let table = self.text()?;
+                Column { table: if table.is_empty() { None } else { Some(table) }, name:self.text()? }
             }
             13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)? },
             14 => {
@@ -471,6 +560,11 @@ mod tests {
             assert!(!indexed || pk == tree);
             let sql = "create index second on t(x desc)";
             db.execute(sql::parse(sql).unwrap().first().unwrap()).unwrap();
+            if version == 3 {
+                for stmt in sql::parse("alter table t add constraint positive check (x>0); create sequence upgraded; select nextval('upgraded')").unwrap() {
+                    db.execute(&stmt).unwrap();
+                }
+            }
             db.close().unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
             let table = db.tables.get("t").unwrap();
@@ -478,6 +572,12 @@ mod tests {
             let select = sql::parse("select x from t where x = 1").unwrap();
             let result = db.execute(select.first().unwrap()).unwrap();
             assert!(result.rows == vec![vec![Some(if numeric { "1.00" } else { "1" }.to_string())]]);
+            if version == 3 {
+                let statements = sql::parse("select nextval('upgraded'); insert into t values(-1)").unwrap();
+                let mut stmts = statements.iter();
+                assert!(db.execute(stmts.next().unwrap()).unwrap().rows == vec![vec![Some("2".to_string())]]);
+                assert!(db.execute(stmts.next().unwrap()).unwrap_err().code == "23514");
+            }
             if name == "plpgsql" {
                 let insert = sql::parse("insert into t values(3) returning x").unwrap();
                 let result = db.execute(insert.first().unwrap()).unwrap();

@@ -16,6 +16,8 @@ impl Engine {
 
 #[derive(Clone)]
 pub struct Settings {
+    /// Clones across savepoints and nested calls share session-local values.
+    pub(super) counters: std::sync::Arc<std::sync::Mutex<sequence::Session>>,
     values: BTreeMap<String,String>,
     application: String,
     pub zone: types::Zone,
@@ -37,7 +39,7 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { values, application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+        Self { counters: std::sync::Arc::new(std::sync::Mutex::new(sequence::Session::default())), values, application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
     }
 
     /// Recovery forces the current transaction read-only, even if a
@@ -90,6 +92,7 @@ impl Settings {
             let mut reset = Self::new(&self.application);
             reset.begin(self.standby);
             reset.queried = self.queried;
+            reset.counters = self.counters.clone();
             if self.read_only() { reset.values.insert("transaction_read_only".to_string(), "on".to_string()); }
             *self = reset;
             return Ok(QueryResult::command("RESET".to_string()));

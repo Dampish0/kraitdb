@@ -64,7 +64,7 @@ impl Scope {
     }
 
     /// Append the namespace of an independent input and adjust its slot numbers.
-    fn append(&mut self, rhs: Scope) -> Result<(), SqlError> {
+    pub(super) fn append(&mut self, rhs: Scope) -> Result<(), SqlError> {
         let offset = self.columns.len();
         let shift = |i: usize| i.saturating_add(offset);
         for (name, slots) in rhs.names {

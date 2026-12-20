@@ -8,7 +8,7 @@ These tests run SQL against a live server over the PostgreSQL wire protocol and 
 | `run.py` | The runner: `--record` writes `cases/NAME.out`, and `--check` diffs against those files. |
 | `cases/*.sql` | The test cases, grouped by topic and covering the SQL subset in `docs/milestones/`. |
 | `cases/*.out` | The expected output, recorded from PostgreSQL 17. Don't edit these by hand. |
-| `protocol.py` | Compares 48 extended protocol and COPY transcripts with PostgreSQL 17. |
+| `protocol.py` | Compares 90 extended protocol and COPY transcripts with PostgreSQL 17. |
 | `reference.sh` | Starts and stops the reference PostgreSQL in Docker. |
 
 ## Check Krait
@@ -16,7 +16,7 @@ These tests run SQL against a live server over the PostgreSQL wire protocol and 
 Start the durable server in WSL with a fresh test directory. The cases create and drop tables. Keep the directory separate from application data.
 
 ```sh
-bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:47361 --data ./e2e-data
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:47361 --data ./e2e-data
 ```
 
 Krait runs inside WSL. A Windows-side Python reaches a WSL-side listener on `127.0.0.1` through WSL's localhost forwarding. This was tested on 2026-12-20 under the default NAT networking: it works for listeners bound to `127.0.0.1` and to `0.0.0.0`. Use `127.0.0.1` rather than `localhost`, which may resolve to `::1`.

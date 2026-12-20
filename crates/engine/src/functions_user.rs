@@ -28,7 +28,7 @@ impl Default for CallStack {
 impl CallStack {
     /// Compare addresses only. The caller owns a local for the duration
     /// of the invocation. No pointer is stored or dereferenced.
-    fn enter(self, marker: &u8) -> Result<Self,SqlError> {
+    pub(super) fn enter(self, marker: &u8) -> Result<Self,SqlError> {
         let here = std::ptr::from_ref(marker).addr();
         let base = self.base.unwrap_or(here);
         let used = base.abs_diff(here);
@@ -48,6 +48,7 @@ impl Engine {
 
 #[derive(Clone, Default)]
 pub(super) struct Catalog {
+    pub sequences: BTreeMap<String, sequence::Sequence>,
     pub functions: BTreeMap<u32, Arc<Routine>>,
     programs: BTreeMap<u32, Arc<plpgsql::Program>>,
     pub triggers: BTreeMap<u32, (Trigger, String)>,
@@ -548,6 +549,7 @@ impl Engine {
     fn spi_statement(&mut self, stmt: &Statement) -> Result<Rows, SqlError> {
         match stmt {
             Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
+            Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
             Statement::Commit | Statement::Rollback | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
                 return Err(SqlError::new("0A000", "transaction control in procedures is not supported".to_string())),
             _ => {}
