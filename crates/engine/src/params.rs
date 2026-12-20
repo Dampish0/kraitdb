@@ -58,14 +58,14 @@ pub(super) fn check_cancel(flag: Option<&AtomicBool>) -> Result<(), SqlError> {
 }
 
 impl Parameters {
-    fn new(oids: Vec<u32>, values: Vec<Value>) -> Parameters {
+    pub(super) fn new(oids: Vec<u32>, values: Vec<Value>) -> Parameters {
         Parameters { oids: Mutex::new(oids), values }
     }
 }
 
 /// Only relation definitions are needed for Parse. A client can prepare
 /// synchronously while another connection has an open write transaction.
-pub struct Schema(Engine);
+pub struct Schema(pub(super) Engine);
 
 impl Schema {
     /// Resolve zone-sensitive literals under the caller's settings even
@@ -86,7 +86,8 @@ impl Engine {
         Schema(Engine {
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)),
-            tables: self.tables.clone(), store: None, replication: None, admin: false, batch: None, explicit: false,
+            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, admin: false, batch: RefCell::new(None), explicit: false,
+            runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),
             stale: false, dirty: false, params: None, cancel: None,
         })
     }
@@ -102,6 +103,9 @@ impl Engine {
     }
 
     pub(super) fn result_type(&self, b: &Bound) -> (u32, i16) {
+        if let Kind::User(oid, _) = b.kind {
+            if self.objects.functions.get(&oid).map_or(false, |f| f.outputs.is_empty()) { return (2278, 4); }
+        }
         if let Kind::Param(n) = b.kind {
             if let Some(p) = &self.params {
                 let oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
@@ -161,14 +165,24 @@ impl Engine {
         match statement {
             Statement::Setting { command, name, .. } if command == "show" =>
                 return Ok(self.settings.clone().run(command,name,None)?.columns),
+            Statement::Call(expr) => return self.call_columns(expr),
             Statement::Select(s) => return Ok(Some(self.result_columns(&self.plan(s, None, None)?))),
             Statement::Explain(inner) => {
                 self.analyze(inner)?;
                 return Ok(Some(explain::columns()));
             }
-            Statement::Insert(s) => { self.bind_insert(s)?; }
-            Statement::Delete(s) => { self.bind_delete(s)?; }
-            Statement::Update(s) => { self.bind_update(s)?; }
+            Statement::Insert(s) => {
+                self.bind_insert(s)?;
+                return Ok(self.returning(&s.table.name, &s.returning)?.map(|p| self.result_columns(&p)));
+            }
+            Statement::Delete(s) => {
+                self.bind_delete(s)?;
+                return Ok(self.returning(&s.table.name.name, &s.returning)?.map(|p| self.result_columns(&p)));
+            }
+            Statement::Update(s) => {
+                self.bind_update(s)?;
+                return Ok(self.returning(&s.table.name.name, &s.returning)?.map(|p| self.result_columns(&p)));
+            }
             _ => {}
         }
         Ok(None)

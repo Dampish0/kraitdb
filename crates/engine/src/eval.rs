@@ -44,6 +44,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
             crate::scalar::apply(engine.engine,name,&values,b.ty)
         }
+        Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
         Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
         Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Numeric::parse(text).map(Value::Number),
@@ -244,6 +245,15 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let mut values = Vec::new();
             for arg in args {
                 values.push(eval(engine, arg, row, aggregates)?);
+            }
+            if let Func::LocalElement(start, len, low) = *func {
+                if let Some(Value::Int4(i)) = values.first() {
+                    let offset = i.checked_sub(low).and_then(|n| usize::try_from(n).ok());
+                    if let Some(n) = offset.filter(|n| *n < len).and_then(|n| start.checked_add(n)) {
+                        return engine.engine.parameter_value(n,b.pos);
+                    }
+                }
+                return Ok(Value::Null);
             }
             if let Func::Replication(name) = func {
                 if engine.engine.settings.read_only() && matches!(*name, "nextval" | "setval") {

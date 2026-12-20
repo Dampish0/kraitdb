@@ -7,6 +7,7 @@ rattle_library(
     deps = [
         "//crates/btree",
         "//crates/repl",
+        "//crates/plpgsql",
         "//crates/sql",
         "//crates/store",
         "//crates/types",

@@ -1,0 +1,144 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE FUNCTION pd_pl(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN IF n=0 THEN RETURN 0; END IF; RETURN pd_pl(n-1)+1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #2 (line 2)
+SELECT pd_pl(900);
+--
+columns: pd_pl (int4 23)
+row: 900
+tag: SELECT 1
+
+=== #3 (line 3)
+SELECT pd_pl(-1);
+--
+ERROR 54001 stack depth limit exceeded
+
+=== #4 (line 4)
+SELECT pd_pl(1);
+--
+columns: pd_pl (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #5 (line 5)
+CREATE FUNCTION pd_sql(n int) RETURNS int LANGUAGE sql AS $$ SELECT CASE WHEN n=0 THEN 0 ELSE pd_sql(n-1)+1 END $$;
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 6)
+SELECT pd_sql(900);
+--
+columns: pd_sql (int4 23)
+row: 900
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT pd_sql(-1);
+--
+ERROR 54001 stack depth limit exceeded
+
+=== #8 (line 8)
+SELECT pd_sql(1);
+--
+columns: pd_sql (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #9 (line 9)
+CREATE FUNCTION pd_fib(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN IF n<=1 THEN RETURN n; END IF; RETURN pd_fib(n-1)+pd_fib(n-2); END $$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 10)
+SELECT pd_fib(15);
+--
+columns: pd_fib (int4 23)
+row: 610
+tag: SELECT 1
+
+=== #11 (line 11)
+CREATE FUNCTION pd_dynamic(n int) RETURNS int LANGUAGE plpgsql AS $$ DECLARE x int; BEGIN EXECUTE 'SELECT pd_mixed($1)' INTO x USING n; RETURN x; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 12)
+CREATE FUNCTION pd_mixed(n int) RETURNS int LANGUAGE sql AS $$ SELECT pd_dynamic(n) $$;
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 13)
+SELECT pd_dynamic(0);
+--
+ERROR 54001 stack depth limit exceeded
+
+=== #14 (line 14)
+CREATE TABLE pd_t(i int);
+--
+tag: CREATE TABLE
+
+=== #15 (line 15)
+CREATE FUNCTION pd_again() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO pd_t VALUES(NEW.i); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #16 (line 16)
+CREATE TRIGGER again BEFORE INSERT ON pd_t FOR EACH ROW EXECUTE FUNCTION pd_again();
+--
+tag: CREATE TRIGGER
+
+=== #17 (line 17)
+INSERT INTO pd_t VALUES(0);
+--
+ERROR 54001 stack depth limit exceeded
+
+=== #18 (line 18)
+SELECT count(*) FROM pd_t;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #19 (line 19)
+DROP TABLE pd_t;
+--
+tag: DROP TABLE
+
+=== #20 (line 20)
+DROP FUNCTION pd_again();
+--
+tag: DROP FUNCTION
+
+=== #21 (line 21)
+DROP FUNCTION pd_mixed(int);
+--
+tag: DROP FUNCTION
+
+=== #22 (line 22)
+DROP FUNCTION pd_dynamic(int);
+--
+tag: DROP FUNCTION
+
+=== #23 (line 23)
+DROP FUNCTION pd_fib(int);
+--
+tag: DROP FUNCTION
+
+=== #24 (line 24)
+DROP FUNCTION pd_sql(int);
+--
+tag: DROP FUNCTION
+
+=== #25 (line 25)
+DROP FUNCTION pd_pl(int);
+--
+tag: DROP FUNCTION
+
+=== #26 (line 26)
+DO $$ BEGIN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN IF true THEN NULL; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END IF; END $$;
+--
+tag: DO

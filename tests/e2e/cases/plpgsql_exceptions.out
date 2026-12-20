@@ -1,0 +1,283 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE pe_data(k int PRIMARY KEY,v text NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+INSERT INTO pe_data VALUES(1,'one'),(2,'two');
+--
+tag: INSERT 0 2
+
+=== #3 (line 3)
+CREATE FUNCTION pe_safe(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN 100/x; EXCEPTION WHEN division_by_zero OR numeric_value_out_of_range THEN RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 4)
+SELECT pe_safe(5);
+--
+columns: pe_safe (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT pe_safe(0);
+--
+columns: pe_safe (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT pe_safe(NULL);
+--
+columns: pe_safe (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #7 (line 7)
+CREATE FUNCTION pe_strict(lo int) RETURNS text LANGUAGE plpgsql AS $$ DECLARE s text; BEGIN SELECT v INTO STRICT s FROM pe_data WHERE k>=lo; RETURN s; EXCEPTION WHEN no_data_found THEN RETURN SQLSTATE; WHEN too_many_rows THEN RETURN SQLERRM; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 8)
+SELECT pe_strict(3);
+--
+columns: pe_strict (text 25)
+row: P0002
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT pe_strict(2);
+--
+columns: pe_strict (text 25)
+row: two
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT pe_strict(1);
+--
+columns: pe_strict (text 25)
+row: query returned more than one row
+tag: SELECT 1
+
+=== #11 (line 11)
+CREATE FUNCTION pe_try(n int) RETURNS text LANGUAGE plpgsql AS $$ DECLARE msg text; BEGIN INSERT INTO pe_data VALUES(n,'outer'); BEGIN UPDATE pe_data SET v='changed' WHERE k=1; INSERT INTO pe_data VALUES(n+10,'inner'); INSERT INTO pe_data VALUES(1,'duplicate'); EXCEPTION WHEN unique_violation THEN GET STACKED DIAGNOSTICS msg=RETURNED_SQLSTATE; UPDATE pe_data SET v=msg WHERE k=n; END; RETURN msg; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 12)
+SELECT pe_try(3);
+--
+columns: pe_try (text 25)
+row: 23505
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+tag: SELECT 3
+
+=== #14 (line 14)
+SELECT pe_try(4);
+--
+columns: pe_try (text 25)
+row: 23505
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+row: 4 | 23505
+tag: SELECT 4
+
+=== #16 (line 16)
+INSERT INTO pe_data VALUES(13,'reused');
+--
+tag: INSERT 0 1
+
+=== #17 (line 17)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+row: 4 | 23505
+row: 13 | reused
+tag: SELECT 5
+
+=== #18 (line 18)
+CREATE FUNCTION pe_raise(n int) RETURNS text LANGUAGE plpgsql AS $$ DECLARE msg text; d text; h text; BEGIN IF n>0 THEN RAISE EXCEPTION 'number % %%',n USING ERRCODE='Z1234',DETAIL='detail',HINT='hint'; ELSE RAISE division_by_zero; END IF; EXCEPTION WHEN SQLSTATE 'Z1234' THEN GET STACKED DIAGNOSTICS msg=MESSAGE_TEXT,d=PG_EXCEPTION_DETAIL,h=PG_EXCEPTION_HINT; RETURN msg||d||h; WHEN OTHERS THEN RETURN SQLSTATE; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 19)
+SELECT pe_raise(1);
+--
+columns: pe_raise (text 25)
+row: number 1 %detailhint
+tag: SELECT 1
+
+=== #20 (line 20)
+SELECT pe_raise(2);
+--
+columns: pe_raise (text 25)
+row: number 2 %detailhint
+tag: SELECT 1
+
+=== #21 (line 21)
+SELECT pe_raise(0);
+--
+columns: pe_raise (text 25)
+row: 22012
+tag: SELECT 1
+
+=== #22 (line 22)
+CREATE FUNCTION pe_class(n int) RETURNS text LANGUAGE plpgsql AS $$ BEGIN BEGIN INSERT INTO pe_data VALUES(n,NULL); EXCEPTION WHEN not_null_violation THEN RAISE; END; RETURN 'ok'; EXCEPTION WHEN integrity_constraint_violation THEN RETURN SQLSTATE; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #23 (line 23)
+SELECT pe_class(20);
+--
+columns: pe_class (text 25)
+row: 23502
+tag: SELECT 1
+
+=== #24 (line 24)
+SELECT pe_class(1);
+--
+columns: pe_class (text 25)
+row: 23502
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+row: 4 | 23505
+row: 13 | reused
+tag: SELECT 5
+
+=== #26 (line 26)
+DO $$ BEGIN RAISE EXCEPTION 'bad value %',42; END $$;
+--
+ERROR P0001 bad value 42
+
+=== #27 (line 27)
+DO $$ BEGIN RAISE USING MESSAGE='custom',ERRCODE='ZZ001'; END $$;
+--
+ERROR ZZ001 custom
+
+=== #28 (line 28)
+DO $$ BEGIN ASSERT false, 'broken'; END $$;
+--
+ERROR P0004 broken
+
+=== #29 (line 29)
+DO $$ BEGIN ASSERT true; END $$;
+--
+tag: DO
+
+=== #30 (line 30)
+DO $$ BEGIN BEGIN DELETE FROM pe_data; RAISE EXCEPTION 'oops'; EXCEPTION WHEN raise_exception THEN NULL; END; END $$;
+--
+tag: DO
+
+=== #31 (line 31)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+row: 4 | 23505
+row: 13 | reused
+tag: SELECT 5
+
+=== #32 (line 32)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #33 (line 33)
+SELECT pe_try(6);
+--
+columns: pe_try (text 25)
+row: 23505
+tag: SELECT 1
+transaction status: T
+
+=== #34 (line 34)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+row: 4 | 23505
+row: 6 | 23505
+row: 13 | reused
+tag: SELECT 6
+transaction status: T
+
+=== #35 (line 35)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #36 (line 36)
+SELECT * FROM pe_data ORDER BY k;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+row: 3 | 23505
+row: 4 | 23505
+row: 13 | reused
+tag: SELECT 5
+
+=== #37 (line 37)
+DROP FUNCTION pe_class(int);
+--
+tag: DROP FUNCTION
+
+=== #38 (line 38)
+DROP FUNCTION pe_raise(int);
+--
+tag: DROP FUNCTION
+
+=== #39 (line 39)
+DROP FUNCTION pe_try(int);
+--
+tag: DROP FUNCTION
+
+=== #40 (line 40)
+DROP FUNCTION pe_strict(int);
+--
+tag: DROP FUNCTION
+
+=== #41 (line 41)
+DROP FUNCTION pe_safe(int);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 42)
+DROP TABLE pe_data;
+--
+tag: DROP TABLE

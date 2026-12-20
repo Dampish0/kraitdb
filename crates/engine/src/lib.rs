@@ -2,6 +2,10 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod definition;
+mod functions_user;
+mod trigger;
+use std::cell::{RefCell, Ref};
+pub use functions_user::{Plans, SESSION_STACK};
 mod index;
 mod access;
 mod explain;
@@ -99,7 +103,13 @@ pub struct Engine {
     store: Option<Store>,
     replication: Option<std::sync::Arc<repl::Node>>,
     admin: bool,
-    batch: Option<Txn>,
+    batch: RefCell<Option<Txn>>,
+    objects: functions_user::Catalog,
+    runtime: functions_user::Runtime,
+    stack: functions_user::CallStack,
+    locals: Vec<String>,
+    sql_arguments: bool,
+    plans: Plans,
     explicit: bool,
     /// Rebuild the derived catalog before another statement after undo.
     stale: bool,
@@ -250,29 +260,31 @@ fn default_binder() -> Binder<'static> {
     binder
 }
 
+/// Enforce assignment modifiers in table rows, NEW fields and PL locals.
+fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlError> {
+    let Some(n) = modifier else { return Ok(()); };
+    match value {
+        Value::Number(x) => {
+            let (p,s) = bind::precision(n);
+            *x = x.coerce(p,s)?;
+        }
+        Value::Bpchar(s) => *value = types::bpchar(s, n, false)?,
+        Value::Text(s) if s.chars().count() > n => {
+            if !s.chars().skip(n).all(|c| c == ' ') {
+                return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION,
+                    format!("value too long for type character varying({})", n)));
+            }
+            *s = s.chars().take(n).collect();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Applies a column's length limit and the table's `NOT NULL` constraints to a new row.
 fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
-    for (i, column) in table.columns.iter().enumerate() {
-        if let (Some(n), Some(v)) = (column.max_length, row.get_mut(i)) {
-            if let Value::Number(x) = v {
-                let (p,s) = bind::precision(n);
-                *x = x.coerce(p,s)?;
-            }
-            if let Value::Bpchar(s) = v { *v = types::bpchar(s, n, false)?; }
-        }
-        if let (Some(n), Some(Value::Text(s))) = (column.max_length, row.get_mut(i)) {
-            if s.chars().count() > n {
-                if s.chars().skip(n).all(|c| c == ' ') {
-                    let cut: String = s.chars().take(n).collect();
-                    *s = cut;
-                } else {
-                    return Err(SqlError::new(
-                        codes::STRING_DATA_RIGHT_TRUNCATION,
-                        format!("value too long for type character varying({})", n),
-                    ));
-                }
-            }
-        }
+    for (column, value) in table.columns.iter().zip(&mut row) {
+        apply_modifier(value, column.max_length)?;
     }
     for (i, column) in table.columns.iter().enumerate() {
         if column.not_null && row.get(i).map_or(true, |v| v.is_null()) {
@@ -302,20 +314,22 @@ impl Engine {
 
     pub fn from_store(store: Store, replication: Option<std::sync::Arc<repl::Node>>) -> Result<Engine, SqlError> {
         let tx = store.begin()?;
-        let tables = definition::load(&tx, None)?;
+        let (tables, objects) = definition::load(&tx, None)?;
         let mut engine = Engine { settings: Settings::new(""), tx_start: 0, stmt_start: 0,
-            patterns: std::sync::Mutex::new(regex::Cache::new(32)), tables, replication, admin: false, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, admin: false,
+            tables, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
+            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), explicit: false, stale: false, dirty: false, params: None, cancel: None };
         // Upgrade M2 and types-v2 primary keys once. A v3 definition always
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
         for mut table in legacy {
             engine.primary(&mut table)?;
-            table.save(engine.batch.as_mut().ok_or_else(no_transaction)?)?;
+            table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.name.clone(), table);
         }
         if std::env::var("KRAIT_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
-                for index in &table.indexes { index.check(table, engine.tx()?)?; }
+                for index in &table.indexes { index.check(table, &engine.tx()?)?; }
             }
         }
         engine.end_batch(true)?;
@@ -333,7 +347,10 @@ impl Engine {
     pub fn reload(&mut self) -> Result<(), SqlError> {
         self.stale = true;
         let tx = self.store()?.begin()?;
-        self.tables = definition::load(&tx, None)?;
+        let (tables, objects) = definition::load(&tx, None)?;
+        self.tables = tables;
+        self.objects = objects;
+        self.invalidate();
         self.stale = false;
         Ok(())
     }
@@ -344,15 +361,25 @@ impl Engine {
         Ok(())
     }
 
-    fn tx(&self) -> Result<&Txn, SqlError> {
-        self.batch.as_ref().ok_or_else(no_transaction)
+    fn tx(&self) -> Result<Ref<'_, Txn>, SqlError> {
+        let slot = self.batch.try_borrow().map_err(|_| no_transaction())?;
+        Ref::filter_map(slot, |s| s.as_ref()).map_err(|_| no_transaction())
+    }
+
+    fn reload_transaction(&mut self) -> Result<(), SqlError> {
+        let (tables, objects) = definition::load(&self.tx()?, self.cancel.as_deref())?;
+        self.tables = tables;
+        self.objects = objects;
+        self.invalidate();
+        self.stale = false;
+        Ok(())
     }
 
     fn writer(&mut self, name: &str) -> Result<(&mut Table, &mut Txn, &Settings), SqlError> {
         let t = self.tables.get_mut(name).ok_or_else(|| {
             SqlError::new(codes::INTERNAL_ERROR, "table disappeared".to_string())
         })?;
-        Ok((t, self.batch.as_mut().ok_or_else(no_transaction)?, &self.settings))
+        Ok((t, self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &self.settings))
     }
 
     pub fn in_block(&self) -> bool {
@@ -361,15 +388,14 @@ impl Engine {
 
     /// Reuse a transaction across Query messages in an explicit block.
     pub fn begin_batch(&mut self) -> Result<(), SqlError> {
-        if self.batch.is_none() {
+        if self.batch.get_mut().is_none() {
             let store = self.store.as_ref().ok_or_else(|| SqlError::new("57P01", "server is shutting down".to_string()))?;
             self.tx_start = micros()?;
             self.settings.begin(self.replication.as_ref().map_or(false, |node| node.standby()));
-            self.batch = Some(store.begin()?);
+            *self.batch.get_mut() = Some(store.begin()?);
         }
         if self.stale {
-            self.tables = definition::load(self.tx()?, self.cancel.as_deref())?;
-            self.stale = false;
+            self.reload_transaction()?;
         }
         Ok(())
     }
@@ -377,7 +403,7 @@ impl Engine {
     /// Final success waits for the synchronous commit barrier.
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
         self.explicit = false;
-        if let Some(mut tx) = self.batch.take() {
+        if let Some(mut tx) = self.batch.get_mut().take() {
             let dirty = std::mem::take(&mut self.dirty);
             if !commit {
                 self.stale |= dirty;
@@ -398,7 +424,7 @@ impl Engine {
     pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
         self.stmt_start = micros()?;
         self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
-        let standalone = self.batch.is_none();
+        let standalone = self.batch.get_mut().is_none();
         self.begin_batch()?;
         let mark = self.tx()?.mark();
         if matches!(statement, Statement::Commit | Statement::Rollback) {
@@ -413,13 +439,22 @@ impl Engine {
         }
         let writes = !matches!(statement, Statement::Select(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
         self.dirty |= writes;
-        let result = self.run(statement).and_then(|result| {
+        let mut result = self.run(statement).and_then(|result| {
             self.check_cancel()?;
             Ok(result)
         });
+        if self.runtime.changed() {
+            self.dirty = true;
+            if result.is_ok() {
+                if let Err(e) = self.reload_transaction() { result = Err(e); }
+            }
+            if result.is_err() { self.stale = true; }
+        }
+        let notices = self.runtime.take_notices();
+        if let Ok(q) = &mut result { q.notices.extend(notices); }
         if result.is_err() {
             self.stale |= writes;
-            if let Err(e) = self.batch.as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
+            if let Err(e) = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
                 self.end_batch(false)?;
                 return Err(e);
             }
@@ -428,34 +463,43 @@ impl Engine {
         result
     }
 
-    fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        let standby = self.replication.as_ref().map_or(false, |node| node.standby());
-        if self.settings.read_only() || standby {
-            let name = match statement {
-                Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
-                    "cannot set transaction read-write mode during recovery".to_string())),
-                Statement::Insert(_) => "INSERT",
-                Statement::Update(_) => "UPDATE",
-                Statement::Delete(_) => "DELETE",
-                Statement::CreateTable(_) => "CREATE TABLE",
-                Statement::DropTable(_) => "DROP TABLE",
-                Statement::CreateIndex(_) => "CREATE INDEX",
-                Statement::DropIndex(_) => "DROP INDEX",
-                Statement::Alter(..) => "ALTER TABLE",
-                Statement::Truncate(_) => "TRUNCATE TABLE",
-                Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
-                _ => "",
-            };
-            if !name.is_empty() {
-                return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
-            }
+    /// Cached SPI plans skip run(), so check permissions again at execution.
+    fn check_write(&self, name: &str) -> Result<(), SqlError> {
+        if !name.is_empty() && (self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
+            return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
         }
+        Ok(())
+    }
+
+    fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        if matches!(statement, Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
+            | Statement::Alter(..) | Statement::CreateIndex(_) | Statement::DropIndex(_)) {
+            self.invalidate();
+        }
+        let standby = self.replication.as_ref().map_or(false, |node| node.standby());
+        self.check_write(match statement {
+            Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
+                "cannot set transaction read-write mode during recovery".to_string())),
+            Statement::Insert(_) => "INSERT",
+            Statement::Update(_) => "UPDATE",
+            Statement::Delete(_) => "DELETE",
+            Statement::CreateTable(_) => "CREATE TABLE",
+            Statement::DropTable(_) => "DROP TABLE",
+            Statement::CreateIndex(_) => "CREATE INDEX",
+            Statement::DropIndex(_) => "DROP INDEX",
+            Statement::Alter(..) => "ALTER TABLE",
+            Statement::Truncate(_) => "TRUNCATE TABLE",
+            Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
+            _ => "",
+        })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
-            | Statement::Update(_) | Statement::Delete(_)) {
+            | Statement::Update(_) | Statement::Delete(_) | Statement::Call(_) | Statement::Routine(_)) {
             self.settings.note_query();
         }
         match statement {
             Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
+            Statement::Routine(src) => self.utility(src),
+            Statement::Call(expr) => self.call(expr),
             Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),
@@ -639,26 +683,23 @@ impl Engine {
 
     /// Materialize the source first, including when reading the target itself.
     fn insert(&mut self, s: &Insert) -> Result<QueryResult, SqlError> {
+        self.insert_bound(s, &self.bind_insert(s)?)
+    }
+
+    fn insert_bound(&mut self, s: &Insert, plan: &InsertPlan) -> Result<QueryResult, SqlError> {
+        let mut events = self.events(&s.table.name, "INSERT", &[], &s.returning)?;
         let execution = Execution::new(self);
         let project = |bound: &[Bound], input: &[Value]| -> Result<Row, SqlError> {
             self.check_cancel()?;
             bound.iter().map(|b| eval(&execution, b, input, &[])).collect()
         };
-        let pending: Vec<Row> = match self.bind_insert(s)? {
+        let pending: Vec<Row> = match plan {
             InsertPlan::Values(rows) => rows.iter().map(|r| project(r, &[])).collect::<Result<_, _>>()?,
             InsertPlan::Select(plan, bound) => plan.execute(&execution, &[])?.into_iter()
                 .map(|r| project(&bound, &r)).collect::<Result<_, _>>()?,
         };
-        let name = s.table.name.clone();
-        let cancel = self.cancel.clone();
-        let (table, tx, settings) = self.writer(&name)?;
-        let count = pending.len();
-        for row in pending {
-            params::check_cancel(cancel.as_deref())?;
-            let row = check_row(table, row)?;
-            table.insert(tx, settings, row)?;
-        }
-        Ok(QueryResult::command(format!("INSERT 0 {}", count)))
+        for row in pending { events.write(self, None, None, Some(row))?; }
+        events.finish(self)
     }
 
     fn bind_update(&self, s: &Update) -> Result<(Option<Bound>, Vec<(usize, Bound)>), SqlError> {
@@ -715,33 +756,33 @@ impl Engine {
 
     fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
         let (filter, assignments) = self.bind_update(s)?;
+        self.update_bound(s, &filter, &assignments)
+    }
+
+    fn update_bound(&mut self, s: &Update, filter: &Option<Bound>, assignments: &[(usize, Bound)]) -> Result<QueryResult, SqlError> {
+        let columns: Vec<_> = s.assignments.iter().map(|a| a.column.name.clone()).collect();
+        let mut events = self.events(&s.table.name.name, "UPDATE", &columns, &s.returning)?;
         let table = self.lookup(&s.table.name)?;
-        let name = table.name.clone();
         // Evaluate subqueries against the pre-statement heap, even when
         // they refer back to the target of this UPDATE.
         let mut pending = Vec::new();
         let plan = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
-        plan.scan(self, table, |tid, old| {
+        let calls = filter.as_ref().map_or(false, Bound::can_call) || assignments.iter().any(|(_,b)| b.can_call());
+        plan.scan(self, table, calls, |tid, old| {
             self.check_cancel()?;
-            if let Some(f) = &filter {
+            if let Some(f) = filter {
                 if !is_true(&eval(&Execution::new(self), f, &old, &[])?) { return Ok(true); }
             }
             let mut row = old.clone();
-            for (index, b) in &assignments {
+            for (index, b) in assignments {
                 let value = eval(&Execution::new(self), b, &old, &[])?;
                 if let Some(slot) = row.get_mut(*index) { *slot = value; }
             }
-            pending.push((tid, old, check_row(table, row)?));
+            pending.push((tid, old, row));
             Ok(true)
         })?;
-        let count = pending.len();
-        let cancel = self.cancel.clone();
-        let (table, tx, settings) = self.writer(&name)?;
-        for (tid, old, row) in pending {
-            params::check_cancel(cancel.as_deref())?;
-            table.update(tx, settings, tid, &old, &row)?;
-        }
-        Ok(QueryResult::command(format!("UPDATE {}", count)))
+        for (tid, old, row) in pending { events.write(self, Some(tid), Some(old), Some(row))?; }
+        events.finish(self)
     }
 
     fn bind_delete(&self, s: &Delete) -> Result<Option<Bound>, SqlError> {
@@ -759,27 +800,24 @@ impl Engine {
     }
 
     fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
-        let filter = self.bind_delete(s)?;
+        self.delete_bound(s, &self.bind_delete(s)?)
+    }
+
+    fn delete_bound(&mut self, s: &Delete, filter: &Option<Bound>) -> Result<QueryResult, SqlError> {
+        let mut events = self.events(&s.table.name.name, "DELETE", &[], &s.returning)?;
         let table = self.lookup(&s.table.name)?;
         let mut pending = Vec::new();
         let plan = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
-        plan.scan(self, table, |tid, row| {
+        plan.scan(self, table, filter.as_ref().map_or(false, Bound::can_call), |tid, row| {
             self.check_cancel()?;
-            if let Some(f) = &filter {
+            if let Some(f) = filter {
                 if !is_true(&eval(&Execution::new(self), f, &row, &[])?) { return Ok(true); }
             }
             pending.push((tid, row));
             Ok(true)
         })?;
-        let name = table.name.clone();
-        let count = pending.len();
-        let cancel = self.cancel.clone();
-        let (table, tx, settings) = self.writer(&name)?;
-        for (tid, row) in pending {
-            params::check_cancel(cancel.as_deref())?;
-            table.delete(tx, settings, tid, &row)?;
-        }
-        Ok(QueryResult::command(format!("DELETE {}", count)))
+        for (tid, row) in pending { events.write(self, Some(tid), Some(row), None)?; }
+        events.finish(self)
     }
 
     fn create_table(&mut self, s: &CreateTable) -> Result<QueryResult, SqlError> {
@@ -871,7 +909,7 @@ impl Engine {
             alter::validate_default(column)?;
         }
 
-        let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = tx.create_relation()?;
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
         let mut table = Table { key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
@@ -880,7 +918,7 @@ impl Engine {
             if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
         }
         for (constraint, ids) in &s.unique { self.unique(&mut table, constraint.clone(), ids)?; }
-        table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
+        table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(name, table);
         Ok(QueryResult::command(String::from("CREATE TABLE")))
     }
@@ -905,7 +943,8 @@ impl Engine {
             }
             match self.tables.remove(&name.name) {
                 Some(table) => {
-                    let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+                    self.remove_triggers(&table.name, None)?;
+                    let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                     for index in table.indexes { tx.drop_relation(index.oid)?; }
                     tx.catalog_delete(table.oid)?;
                     tx.drop_relation(table.oid)?;
@@ -980,6 +1019,45 @@ mod tests {
             Ok(_) => "",
             Err(e) => e.code,
         }
+    }
+
+    /// Match the server reservation. The test harness itself may have a
+    /// much smaller stack. Both paths must unwind and return the writer.
+    #[test]
+    fn recursion_budget() {
+        let thread = std::thread::Builder::new().stack_size(SESSION_STACK).spawn(|| {
+            let mut e = database("recursion_budget");
+            e.session_stack();
+            assert!(run(&mut e, "create function depth(n int) returns int language plpgsql as $$
+                begin if n=0 then return 0; end if; return depth(n-1)+1; end $$").is_ok());
+            assert!(run(&mut e, "create function sql_depth(n int) returns int language sql as $$
+                select case when n=0 then 0 else sql_depth(n-1)+1 end $$").is_ok());
+            for name in ["depth", "sql_depth"] {
+                assert!(rows(&mut e, &format!("select {}(900)",name)) == vec![vec![s("900")]]);
+                // Locate adjacent passing and failing depths without assuming
+                // identical frame sizes across Rattle builds.
+                let mut low = 900usize;
+                let mut high = 8192usize;
+                assert!(code(&mut e, &format!("select {}({})",name,high)) == "54001");
+                while high.saturating_sub(low) > 1 {
+                    let mid = low.saturating_add(high) / 2;
+                    match run(&mut e, &format!("select {}({})",name,mid)) {
+                        Ok(r) => {
+                            assert!(r.rows == vec![vec![Some(mid.to_string())]]);
+                            low = mid;
+                        }
+                        Err(err) => {
+                            assert!(err.code == "54001" && err.message == "stack depth limit exceeded");
+                            high = mid;
+                        }
+                    }
+                }
+                println!("{} depth {} passed, {} exceeded stack",name,low,high);
+                assert!(rows(&mut e, &format!("select {}(1)",name)) == vec![vec![s("1")]]);
+            }
+            assert!(e.close().is_ok());
+        });
+        assert!(thread.map(|t| t.join().is_ok()).unwrap_or(false));
     }
 
     fn s(v: &str) -> Option<String> {

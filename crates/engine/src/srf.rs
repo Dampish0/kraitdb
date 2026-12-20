@@ -8,6 +8,7 @@ pub(super) struct Function {
     name: String,
     args: Vec<Bound>,
     ord: bool,
+    user: Option<Bound>,
 }
 
 pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alias: &str)
@@ -20,6 +21,15 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     let mut b = Binder::query(db,Some(scope),"functions in FROM");
     let mut values = Vec::new();
     for a in args { values.push(b.bind(a)?); }
+    if db.objects.functions.values().any(|f| f.name == *name) {
+        let call = db.bind_user(&mut b,name,values,expr.position,false)?;
+        let mut columns = db.function_columns(&call,alias)?;
+        if ord {
+            columns.push(join::Slot { name: "ordinality".to_string(), table: alias.to_string(),
+                ty: Int8, typmod: -1, origin: None });
+        }
+        return Ok((Function { name: name.clone(), args: Vec::new(), ord, user: Some(call) },columns));
+    }
     let n = values.len();
     let first = values.first().map_or(Unknown,|a| a.ty);
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
@@ -53,11 +63,23 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     };
     let mut columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
     if ord { columns.push(slot("ordinality",Int8)); }
-    Ok((Function { name: name.clone(),args,ord },columns))
+    Ok((Function { name: name.clone(),args,ord,user: None },columns))
 }
 
 impl Function {
     pub fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>,SqlError> {
+        let mut rows = if let Some(call) = &self.user {
+            engine.engine.function_rows(engine,call,outer,&[])?
+        } else { self.builtin(engine,outer)? };
+        if self.ord {
+            for (i,row) in rows.iter_mut().enumerate() {
+                row.push(Value::Int8(i64::try_from(i.saturating_add(1)).map_err(|_| bad())?));
+            }
+        }
+        Ok(rows)
+    }
+
+    fn builtin(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>,SqlError> {
         use Value::*;
         let mut args = Vec::new();
         for b in &self.args {
@@ -68,7 +90,7 @@ impl Function {
         let db = engine.engine;
         let name = self.name.as_str();
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
-        let mut rows: Vec<Row> = match (name,args.as_slice()) {
+        let rows: Vec<Row> = match (name,args.as_slice()) {
             ("generate_series",_) => series(db,&args)?,
             ("unnest",[TextArray(a)]) => a.iter().map(|s| vec![text(s.clone())]).collect(),
             ("json_each",[Json(j)]) => j.each()?.into_iter().map(|(k,v)| vec![Text(k),Json(v)]).collect(),
@@ -98,11 +120,6 @@ impl Function {
             }
             _ => return Err(bad()),
         };
-        if self.ord {
-            for (i,row) in rows.iter_mut().enumerate() {
-                row.push(Int8(i64::try_from(i.saturating_add(1)).map_err(|_| bad())?));
-            }
-        }
         Ok(rows)
     }
 }

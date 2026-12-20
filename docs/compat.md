@@ -131,7 +131,7 @@ For client access, prioritize session settings and identity, followed by pg_clas
 ## Reproduce
 
 Run in Git Bash from the parent of the regress worktree with the assigned scripts, WSL build copy and cached postgres:17-alpine image (17.11, C locale).
-Start with no `/tmp/krait-regress-data` and both ports free. The checkout needs the corpus alongside the measured engine.
+Start with both ports free. The runner creates a new data directory for each run. The checkout needs the corpus alongside the measured engine.
 
 ```sh
 git -C krait rev-parse HEAD
@@ -147,7 +147,6 @@ python -B run.py --check --server 127.0.0.1:54351
 python -B run.py --check --server 127.0.0.1:47351 --manage-krait --jsonl krait.jsonl
 # The preceding check exits 1 on mismatches.
 python -B rank.py krait.jsonl
-echo 'test -d /tmp/krait-regress-data && test ! -L /tmp/krait-regress-data && rm -r -- /tmp/krait-regress-data' | wsl -d Ubuntu-24.04 -- bash -s
 ```
 
 [Runner details](../tests/regress/README.md) cover deadlines, comparison and server management.

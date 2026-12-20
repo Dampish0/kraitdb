@@ -3,7 +3,7 @@ use super::*;
 
 pub struct CopyTarget {
     mark: store::Mark,
-    table: String,
+    events: trigger::Events,
     defaults: Vec<Option<Bound>>,
     pub columns: Vec<(String, Type)>,
     slots: Vec<usize>,
@@ -32,16 +32,17 @@ impl Engine {
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
         let mark = self.tx()?.mark();
         self.dirty = true;
-        Ok(CopyTarget { mark, table: name.name.clone(), defaults, columns, slots })
+        let events = self.events(&name.name, "INSERT", &[], &[])?;
+        Ok(CopyTarget { mark, events, defaults, columns, slots })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
     pub fn rollback_copy(&mut self, target: &CopyTarget) -> Result<(), SqlError> {
         self.stale = true;
-        self.batch.as_mut().ok_or_else(no_transaction)?.rollback_to(target.mark)
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(target.mark)
     }
 
-    pub fn copy_row(&mut self, target: &CopyTarget, values: Vec<Value>) -> Result<(), SqlError> {
+    pub fn copy_row(&mut self, target: &mut CopyTarget, values: Vec<Value>) -> Result<bool, SqlError> {
         self.check_cancel()?;
         let mut row = vec![Value::Null; target.defaults.len()];
         for (slot, default) in row.iter_mut().zip(&target.defaults) {
@@ -50,8 +51,11 @@ impl Engine {
         for (&i, value) in target.slots.iter().zip(values) {
             if let Some(slot) = row.get_mut(i) { *slot = value; }
         }
-        let (table, tx, settings) = self.writer(&target.table)?;
-        table.insert(tx, settings, check_row(table, row)?)
+        target.events.write(self,None,None,Some(row))
+    }
+
+    pub fn copy_finish(&mut self, target: &mut CopyTarget) -> Result<(),SqlError> {
+        target.events.fire(self)
     }
 
     /// Convert table COPY TO to a projection, preserving order and column names.

@@ -32,8 +32,12 @@ impl Engine {
     }
 
     pub(super) fn truncate(&mut self, names: &[QualifiedName]) -> Result<QueryResult, SqlError> {
+        let mut events = Vec::new();
         for name in names {
             self.ddl_table(name)?;
+            events.push(self.events(&name.name, "TRUNCATE", &[], &[])?);
+        }
+        for name in names {
             let cancel = self.cancel.clone();
             let (table, tx, settings) = self.writer(&name.name)?;
             for (tid, row) in table.scan(tx, cancel.as_deref())? {
@@ -41,6 +45,7 @@ impl Engine {
                 table.delete(tx, settings, tid, &row)?;
             }
         }
+        for e in &mut events { e.fire(self)?; }
         Ok(QueryResult::command(String::from("TRUNCATE TABLE")))
     }
 
@@ -52,7 +57,7 @@ impl Engine {
                 self.primary(&mut table)?;
             }
             Alter::Unique { name, columns } => self.unique(&mut table, name.clone(), columns)?,
-            Alter::DropConstraint(id) => table.drop_constraint(self.batch.as_mut().ok_or_else(no_transaction)?, &id.name)?,
+            Alter::DropConstraint(id) => table.drop_constraint(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &id.name)?,
             Alter::Add(c) => {
                 table.check_new_name(&c.name.name)?;
                 if table.columns.len() >= MAX_COLUMNS {
@@ -65,13 +70,14 @@ impl Engine {
                 validate_default(&column)?;
                 let default = bind_default(&column)?;
                 table.columns.push(column);
-                for (tid, mut row) in table.scan(self.tx()?, self.cancel.as_deref())? {
+                let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
+                for (tid, mut row) in rows {
                     self.check_cancel()?;
                     let value = eval(&Execution::new(self), &default, &[], &[])?;
                     if value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
                     row.push(value);
                     let row = check_row(&table, row)?;
-                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
+                    table.rewrite(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
                 }
                 if c.primary_key {
                     table.add_key(c.key_name.clone(), &[c.name.clone()], c.name.position)?;
@@ -89,7 +95,7 @@ impl Engine {
                 let index = table.required_column(&old.name)?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) {
-                        self.batch.as_mut().ok_or_else(no_transaction)?.drop_relation(x.oid)?;
+                        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.drop_relation(x.oid)?;
                     } else {
                         for i in &mut x.keys { if *i > index { *i -= 1; } }
                         table.indexes.push(x);
@@ -104,14 +110,15 @@ impl Engine {
                     }
                 }
                 if index < table.columns.len() { table.columns.remove(index); }
-                for (tid, mut row) in table.scan(self.tx()?, self.cancel.as_deref())? {
+                let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
+                for (tid, mut row) in rows {
                     self.check_cancel()?;
                     if index < row.len() { row.remove(index); }
-                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
+                    table.rewrite(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
                 }
             }
         }
-        table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
+        table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(name.name.clone(), table);
         Ok(QueryResult::command(String::from("ALTER TABLE")))
     }

@@ -1,0 +1,279 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE FUNCTION pc_sign(n int) RETURNS text LANGUAGE plpgsql AS $$ BEGIN IF n<0 THEN RETURN 'negative'; ELSIF n=0 THEN RETURN 'zero'; ELSIF n>0 THEN RETURN 'positive'; ELSE RETURN 'missing'; END IF; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #2 (line 2)
+SELECT pc_sign(-1);
+--
+columns: pc_sign (text 25)
+row: negative
+tag: SELECT 1
+
+=== #3 (line 3)
+SELECT pc_sign(0);
+--
+columns: pc_sign (text 25)
+row: zero
+tag: SELECT 1
+
+=== #4 (line 4)
+SELECT pc_sign(1);
+--
+columns: pc_sign (text 25)
+row: positive
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT pc_sign(NULL);
+--
+columns: pc_sign (text 25)
+row: missing
+tag: SELECT 1
+
+=== #6 (line 6)
+CREATE FUNCTION pc_case(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN CASE n WHEN 0,1 THEN RETURN 1; WHEN 2 THEN RETURN 2; ELSE RETURN -1; END CASE; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 7)
+SELECT pc_case(0);
+--
+columns: pc_case (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #8 (line 8)
+SELECT pc_case(1);
+--
+columns: pc_case (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT pc_case(2);
+--
+columns: pc_case (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT pc_case(NULL);
+--
+columns: pc_case (int4 23)
+row: -1
+tag: SELECT 1
+
+=== #11 (line 11)
+CREATE FUNCTION pc_while(n int) RETURNS int LANGUAGE plpgsql AS $$ DECLARE x int:=0; BEGIN WHILE n>0 LOOP x:=x+n; n:=n-1; END LOOP; RETURN x; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 12)
+SELECT pc_while(5);
+--
+columns: pc_while (int4 23)
+row: 15
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT pc_while(-1);
+--
+columns: pc_while (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT pc_while(0);
+--
+columns: pc_while (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT pc_while(NULL);
+--
+columns: pc_while (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #16 (line 16)
+CREATE FUNCTION pc_sum(n int) RETURNS int LANGUAGE plpgsql AS $$ DECLARE s int:=0; BEGIN <<outer_loop>> FOR i IN 1..n LOOP CONTINUE WHEN i%2=0; LOOP EXIT outer_loop WHEN i>8; s:=s+i; EXIT; END LOOP; END LOOP outer_loop; RETURN s; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #17 (line 17)
+SELECT pc_sum(0);
+--
+columns: pc_sum (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #18 (line 18)
+SELECT pc_sum(1);
+--
+columns: pc_sum (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #19 (line 19)
+SELECT pc_sum(6);
+--
+columns: pc_sum (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #20 (line 20)
+SELECT pc_sum(100);
+--
+columns: pc_sum (int4 23)
+row: 16
+tag: SELECT 1
+
+=== #21 (line 21)
+CREATE FUNCTION pc_steps(n int,step int) RETURNS SETOF int LANGUAGE plpgsql AS $$ BEGIN FOR i IN REVERSE n..1 BY step LOOP RETURN NEXT i; END LOOP; RETURN; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #22 (line 22)
+SELECT * FROM pc_steps(5,2) ORDER BY 1;
+--
+columns: pc_steps (int4 23)
+row: 1
+row: 3
+row: 5
+tag: SELECT 3
+
+=== #23 (line 23)
+SELECT * FROM pc_steps(4,1) ORDER BY 1;
+--
+columns: pc_steps (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+tag: SELECT 4
+
+=== #24 (line 24)
+SELECT * FROM pc_steps(0,1);
+--
+columns: pc_steps (int4 23)
+tag: SELECT 0
+
+=== #25 (line 25)
+SELECT * FROM pc_steps(10,0);
+--
+ERROR 22023 BY value of FOR loop must be greater than zero
+
+=== #26 (line 26)
+SELECT * FROM pc_steps(NULL,1);
+--
+ERROR 22004 lower bound of FOR loop cannot be null
+
+=== #27 (line 27)
+CREATE TABLE pc_rows(i int);
+--
+tag: CREATE TABLE
+
+=== #28 (line 28)
+INSERT INTO pc_rows VALUES(4),(2),(6);
+--
+tag: INSERT 0 3
+
+=== #29 (line 29)
+CREATE FUNCTION pc_for() RETURNS int LANGUAGE plpgsql AS $$ DECLARE r record; s int:=0; BEGIN FOR r IN SELECT i FROM pc_rows ORDER BY i LOOP s:=s*10+r.i; END LOOP; RETURN s; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #30 (line 30)
+SELECT pc_for();
+--
+columns: pc_for (int4 23)
+row: 246
+tag: SELECT 1
+
+=== #31 (line 31)
+CREATE FUNCTION pc_table(n int) RETURNS TABLE(x int,y int) LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY SELECT i,i*i FROM pc_rows WHERE i>n; x:=0; y:=0; RETURN NEXT; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #32 (line 32)
+SELECT * FROM pc_table(0) ORDER BY x;
+--
+columns: x (int4 23) | y (int4 23)
+row: 0 | 0
+row: 2 | 4
+row: 4 | 16
+row: 6 | 36
+tag: SELECT 4
+
+=== #33 (line 33)
+SELECT * FROM pc_table(3) ORDER BY x;
+--
+columns: x (int4 23) | y (int4 23)
+row: 0 | 0
+row: 4 | 16
+row: 6 | 36
+tag: SELECT 3
+
+=== #34 (line 34)
+SELECT * FROM pc_table(10) ORDER BY x;
+--
+columns: x (int4 23) | y (int4 23)
+row: 0 | 0
+tag: SELECT 1
+
+=== #35 (line 35)
+TRUNCATE pc_rows;
+--
+tag: TRUNCATE TABLE
+
+=== #36 (line 36)
+SELECT pc_for();
+--
+columns: pc_for (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #37 (line 37)
+DROP FUNCTION pc_table(int);
+--
+tag: DROP FUNCTION
+
+=== #38 (line 38)
+DROP FUNCTION pc_for();
+--
+tag: DROP FUNCTION
+
+=== #39 (line 39)
+DROP TABLE pc_rows;
+--
+tag: DROP TABLE
+
+=== #40 (line 40)
+DROP FUNCTION pc_steps(int,int);
+--
+tag: DROP FUNCTION
+
+=== #41 (line 41)
+DROP FUNCTION pc_sum(int);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 42)
+DROP FUNCTION pc_while(int);
+--
+tag: DROP FUNCTION
+
+=== #43 (line 43)
+DROP FUNCTION pc_case(int);
+--
+tag: DROP FUNCTION
+
+=== #44 (line 44)
+DROP FUNCTION pc_sign(int);
+--
+tag: DROP FUNCTION

@@ -184,7 +184,24 @@ impl<'a> Path<'a> {
         best
     }
 
-    pub fn scan<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
+    pub fn scan<F>(&self, engine: &Engine, table: &Table, calls: bool, mut visit: F) -> Result<(), SqlError>
+    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+        // An invoked function can write through this transaction. Release
+        // all scan borrows and freeze the input before calling it.
+        if calls && !engine.objects.functions.is_empty() {
+            let mut rows = Vec::new();
+            self.read(engine, table, |tid, row| {
+                engine.check_cancel()?;
+                rows.push((tid, row));
+                Ok(true)
+            })?;
+            for (tid, row) in rows { if !visit(tid, row)? { break; } }
+            return Ok(());
+        }
+        self.read(engine, table, visit)
+    }
+
+    fn read<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
     where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
         let tx = engine.tx()?;
         let index = match self.index {
@@ -196,7 +213,7 @@ impl<'a> Path<'a> {
             engine.check_cancel()?;
             let mut more = true;
             tx.range(index.oid, lo.edge(), hi.edge(), direction, |_, tid| {
-                more = visit(tid, fetch(tx, table, tid)?)?;
+                more = visit(tid, fetch(&tx, table, tid)?)?;
                 Ok(more)
             })?;
             if !more { break; }

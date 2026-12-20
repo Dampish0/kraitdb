@@ -211,7 +211,7 @@ def mix(c, n):
 
 def dump(c):
     return [query(c, f"select * from {t} order by 1").rows
-            for t in ("tx", "ext", "cp", "accounts", "pad", "after_backup", "typed")]
+            for t in ("tx", "ext", "cp", "accounts", "pad", "after_backup", "typed", "typed_audit")]
 
 
 def converge():
@@ -241,11 +241,29 @@ def converge():
             b.stop(True)
             b.start(0)
             with connect(1) as r:
+                # All these definitions must arrive via WAL after base backup.
+                # The primary key also detects accidental re-firing during replay.
+                query(p, """create table typed_audit(n numeric(12,2) primary key, j jsonb);
+                    create function log_typed() returns trigger language plpgsql as $$
+                    begin insert into typed_audit values(new.n,new.j); return new; end $$;
+                    create trigger typed_log after insert on typed for each row execute function log_typed();
+                    create function audited() returns bigint language sql as $$select count(*) from typed_audit$$;
+                    create function recovering() returns boolean language plpgsql as $$
+                    begin return pg_is_in_recovery(); end $$;
+                    create function erase_audit() returns void language plpgsql as $$
+                    begin delete from typed_audit; end $$""")
                 for n in range(9, 15):
                     mix(p, n)
                 query(p, "create unique index ext_i on ext(i); insert into after_backup values(42)")
                 caught_up(p, r)
                 assert dump(r) == dump(p)
+                assert scalar(r, "audited()") == "6"
+                assert scalar(r, "recovering()") == "t"
+                error(r, "select erase_audit()", "25006")
+                error(r, "create function bad() returns int language sql return 1", "25006")
+                error(r, "create trigger bad after insert on typed for each row execute function log_typed()", "25006")
+                error(r, "drop trigger typed_log on typed", "25006")
+                error(r, "drop function audited()", "25006")
                 assert scalar(r, "pg_is_in_recovery()") == "t"
                 assert scalar(r, "pg_last_xact_replay_timestamp()")
                 assert r.parameters["in_hot_standby"] == "on"
@@ -296,7 +314,7 @@ def converge():
             b.start(0)
             with connect(1) as r:
                 assert dump(r) == dump(p)
-        print("online backup, 7 ordered dumps, DDL, COPY, extended, read-only, 2400 invariant reads passed")
+        print("online backup, 8 ordered dumps, DDL, triggers, COPY, extended, read-only, 2400 invariant reads passed")
 
 
 def restarts():

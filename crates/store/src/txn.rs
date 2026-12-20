@@ -255,6 +255,18 @@ impl Txn {
         Ok(rows)
     }
 
+    /// Metadata-only objects share the permanent OID allocator with heaps.
+    /// Allocation redo survives rollback, so a dropped signature cannot alias
+    /// a cached plan that still holds its old OID.
+    pub fn catalog_oid(&mut self) -> Result<u32, SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let rel = s.next_rel;
+        s.next_rel = rel.checked_add(1).ok_or_else(|| SqlError::new("54000", "OID exhausted".to_string()))?;
+        db.wal.append(&Record::new(0, 0, recovery::allocation(rel)))?;
+        Ok(rel)
+    }
+
     /// Reserve a permanent OID before publishing the new file name.
     pub fn create_relation(&mut self) -> Result<u32, SqlError> {
         let db = self.shared()?;

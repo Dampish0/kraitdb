@@ -19,12 +19,14 @@ fn large() -> SqlError {
     SqlError::new("54000", "table definition too large".to_string())
 }
 
-pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<BTreeMap<String, Table>, SqlError> {
+pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(BTreeMap<String, Table>, super::functions_user::Catalog), SqlError> {
+    let mut objects = super::functions_user::Catalog::default();
     let mut tables = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
+        if objects.load(oid, &bytes)? { continue; }
         let table = Reader(&bytes).table(oid)?;
         if !names.insert(table.name.clone()) { return Err(invalid()); }
         for index in &table.indexes {
@@ -35,7 +37,7 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
             return Err(invalid());
         }
     }
-    Ok(tables)
+    Ok((tables, objects))
 }
 
 impl Table {
@@ -409,7 +411,7 @@ mod tests {
 
     /// Encode the common legacy prefix independently of the current
     /// writer, including a real heap row and, for index-v2, its tree.
-    fn legacy(dir: &str, version: u8, indexed: bool, numeric: bool) -> Result<u32, SqlError> {
+    fn legacy(dir: &str, version: u8, indexed: bool, numeric: bool, routines: bool) -> Result<u32, SqlError> {
         let store = store::Store::open(dir, store::Options::default())?;
         let mut tx = store.begin()?;
         let oid = tx.create_relation()?;
@@ -437,6 +439,18 @@ mod tests {
             w.0.extend_from_slice(&[1, 1, 1, 0, 0, 0, 0, 0]);
         }
         tx.catalog_put(oid, &w.0)?;
+        if routines {
+            for (kind, sql) in [
+                (241, "create function bump() returns trigger language plpgsql as $$begin new.x:=new.x+1; return new; end$$"),
+                (242, "create trigger inc before insert on t for each row execute function bump()"),
+                (243, "create trigger off_inc before insert on t for each row execute function bump()"),
+            ] {
+                let mut bytes = vec![kind, 1];
+                bytes.extend_from_slice(sql.as_bytes());
+                let id = tx.catalog_oid()?;
+                tx.catalog_put(id, &bytes)?;
+            }
+        }
         tx.commit()?;
         store.close()?;
         Ok(tree)
@@ -447,9 +461,10 @@ mod tests {
         let root = std::env::var("TEST_TMPDIR").unwrap();
         for (name, version, indexed, numeric) in [
             ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
+            ("trunk", 3, true, true), ("plpgsql", 2, true, false),
         ] {
             let dir = format!("{}/upgrade-{}", root, name);
-            let tree = legacy(&dir, version, indexed, numeric).unwrap();
+            let tree = legacy(&dir, version, indexed, numeric, name == "plpgsql").unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
             let table = db.tables.get("t").unwrap();
             let pk = table.indexes.first().unwrap().oid;
@@ -463,7 +478,12 @@ mod tests {
             let select = sql::parse("select x from t where x = 1").unwrap();
             let result = db.execute(select.first().unwrap()).unwrap();
             assert!(result.rows == vec![vec![Some(if numeric { "1.00" } else { "1" }.to_string())]]);
-            let insert = if numeric { "insert into t values(1.004)" } else { "insert into t values(1)" };
+            if name == "plpgsql" {
+                let insert = sql::parse("insert into t values(3) returning x").unwrap();
+                let result = db.execute(insert.first().unwrap()).unwrap();
+                assert!(result.rows == vec![vec![Some("4".to_string())]]);
+            }
+            let insert = if name == "plpgsql" { "insert into t values(0)" } else if numeric { "insert into t values(1.004)" } else { "insert into t values(1)" };
             let error = db.execute(sql::parse(insert).unwrap().first().unwrap()).unwrap_err();
             assert!(error.code == "23505");
             db.close().unwrap();

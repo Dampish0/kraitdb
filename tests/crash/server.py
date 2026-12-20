@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -151,6 +151,12 @@ def restart(root):
                    create table emptied(i int primary key); insert into emptied values(1);
                    truncate emptied; create table gone(i int); drop table gone""")
         query(c, "begin; truncate items; drop table items; rollback")
+        query(c, """create function increment(x int) returns int language sql return x+1;
+                    create table counters(n int);
+                    create function bump() returns trigger language plpgsql as $$
+                    begin new.n:=increment(new.n); return new; end $$;
+                    create trigger bump before insert on counters for each row execute function bump()""")
+        query(c, "begin; drop function bump() cascade; rollback")
         check_protocol(c)
         before = snapshot(c)
         query(c, "begin; delete from items where id=1", "T")
@@ -171,6 +177,8 @@ def restart(root):
         check_big(c)
     with server(root, signal.SIGINT), connect() as c:
         assert snapshot(c) == before
+        query(c, "insert into counters values(41)")
+        assert query(c, "select n,increment(n) from counters").rows == [["42","43"]]
         # The startup schema for Parse must come from the recovered catalog.
         assert list(transcript(c, [parse("select label from items"), sync])) == ["1", "Z 49"]
         error(c, "insert into items(id,label) values(1,'x')", "23505")
@@ -276,10 +284,13 @@ def received_tag(c):
     return body.cstring()
 
 
-def verify(c, committed, pending):
+def verify(c, committed, pending, audit=False):
     assert query(c, "select * from typed").rows == [
         ["123456789012345678901234567890123456789.460", "2024-01-01 00:00:00+00", '{"a": 2}']]
     actual = query(c, "select i from ledger order by i").rows
+    if audit:
+        # Exact equality excludes missing, duplicate and orphan audit rows.
+        assert query(c, "select id from audit_log order by id").rows == actual
     expected = [[str(i)] for i in committed]
     if pending is not None and actual == expected + [[str(pending)]]:
         committed.append(pending)
@@ -296,7 +307,7 @@ def verify(c, committed, pending):
     error(c, "select * from transient", "42P01")
 
 
-def crash(root, n):
+def crash(root, n, audit=False):
     committed = []
     pending = None
     mid = [0, 0, 0]
@@ -311,12 +322,17 @@ def crash(root, n):
                     create table payload(i int primary key, v text);
                     create unique index payload_vi on payload(v,i);
                     create index ledger_desc on ledger(i desc)""")
+        if audit:
+            query(c, """create table audit_log(id int primary key);
+                        create function audit_write() returns trigger language plpgsql as $$
+                        begin insert into audit_log values(new.i); return null; end $$;
+                        create trigger audit after insert on ledger for each row execute function audit_write()""")
         query(c, "insert into payload values " +
               ",".join(f"({i},repeat('x',800))" for i in range(96)))
     with (root / "acks").open("w") as log:
         for i in range(1, n + 1):
             with server(root) as proc, connect() as c:
-                verify(c, committed, pending)
+                verify(c, committed, pending, audit)
                 pending = None
                 # Both the ledger and its independent checksum must survive.
                 if i % 2:
@@ -360,7 +376,7 @@ def crash(root, n):
             if i % 10 == 0:
                 print(i, "kills,", acks, "ACKs, interrupted ALTER/UPDATE/TRUNCATE", mid, flush=True)
         with server(root), connect() as c:
-            verify(c, committed, pending)
+            verify(c, committed, pending, audit)
             error(c, "insert into ledger values(2)", "23505")
     if n >= 7:
         assert copies and before_sync and sync_races
@@ -376,11 +392,11 @@ if __name__ == "__main__":
         root = Path(tmp)
         if mode == "restart":
             restart(root)
-        elif mode == "crash":
-            crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100)
+        elif mode in ("crash", "audit"):
+            crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
         elif mode == "e2e":
             with server(root):
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash or e2e")
+            raise SystemExit("use restart, crash, audit or e2e")

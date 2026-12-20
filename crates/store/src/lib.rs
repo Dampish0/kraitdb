@@ -165,8 +165,9 @@ impl Shared {
     }
 }
 
-/// Open cluster handle. Share via Arc, finishing each Txn before beginning
-/// another on the same thread.
+/// Clones share a single cluster. Nested routines reuse the active Txn
+/// and need the handle for replication status. Only the owner closes it.
+#[derive(Clone)]
 pub struct Store {
     inner: Arc<Shared>,
 }

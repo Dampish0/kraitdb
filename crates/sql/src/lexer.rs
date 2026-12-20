@@ -496,6 +496,10 @@ impl<'a> Lexer<'a> {
                 }
             }
             b'0'..=b'9' => self.number(start)?,
+            b'.' if next == Some(b'.') => {
+                self.pos = self.pos.saturating_add(2);
+                TokenKind::Op("..".to_string())
+            }
             b'.' if next.map_or(false, |d| d.is_ascii_digit()) => self.number(start)?,
             b'(' => {
                 self.pos += 1;

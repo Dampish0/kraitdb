@@ -141,7 +141,8 @@ fn main() {
     let opened = repl::Node::open(&dir, options, standby.is_some(), required.unwrap_or(0), cap)
         .and_then(|(node, store)| {
             let node = Arc::new(node);
-            let engine = Engine::from_store(store, Some(node.clone()))?;
+            let mut engine = Engine::from_store(store, Some(node.clone()))?;
+            engine.session_stack();
             if !node.standby() { node.publish(engine.store()?)?; }
             Ok(Shared::new(engine, node, replication_user))
         });
@@ -205,7 +206,7 @@ fn main() {
                 let shared = Arc::clone(&engine);
                 let policy = Arc::clone(&policy);
                 let sessions = Arc::clone(&sessions);
-                let started = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+                let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
                     // A disconnect or a failed write ends just this session.
                     let _ = serve(&mut stream, pid, &shared, &policy, &sessions);
                 });
@@ -333,10 +334,10 @@ fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, applicatio
 fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::Notice<'a> {
     wire::Notice {
         severity,
-        code: error.code,
+        code: error.state(),
         message: &error.message,
         detail: error.detail.as_deref(),
-        hint: None,
+        hint: error.hint.as_deref(),
         position: error.position.map(|offset| session::character_position(text, offset)),
     }
 }

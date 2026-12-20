@@ -1,0 +1,230 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE pw_data(id int PRIMARY KEY, n numeric(5,2), doc jsonb, stamped timestamptz);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+CREATE UNIQUE INDEX pw_n ON pw_data(n);
+--
+tag: CREATE INDEX
+
+=== #3 (line 3)
+CREATE TABLE pw_log(n numeric(5,2) PRIMARY KEY, doc jsonb);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+CREATE FUNCTION pw_stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.stamped:=now(); NEW.n:=NEW.n+0.006; NEW.doc:=NEW.doc||'{"trigger":true}'::jsonb; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 5)
+CREATE TRIGGER stamp BEFORE INSERT ON pw_data FOR EACH ROW EXECUTE FUNCTION pw_stamp();
+--
+tag: CREATE TRIGGER
+
+=== #6 (line 6)
+CREATE FUNCTION pw_logit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO pw_log VALUES(NEW.n,NEW.doc); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 7)
+CREATE TRIGGER logit AFTER INSERT ON pw_data FOR EACH ROW EXECUTE FUNCTION pw_logit();
+--
+tag: CREATE TRIGGER
+
+=== #8 (line 8)
+CREATE FUNCTION pw_write(k int, x numeric) RETURNS numeric LANGUAGE plpgsql AS $$ DECLARE v pw_data.n%TYPE; BEGIN INSERT INTO pw_data VALUES(k,x,'{}') RETURNING n INTO v; RETURN v; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 9)
+SELECT pw_write(1,1);
+--
+columns: pw_write (numeric 1700)
+row: 1.01
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT * FROM pw_log WHERE n=1.01;
+--
+columns: n (numeric 1700) | doc (? 3802)
+row: 1.01 | "{\"trigger\": true}"
+tag: SELECT 1
+
+=== #11 (line 11)
+DO $$ BEGIN BEGIN PERFORM pw_write(2,2); RAISE EXCEPTION 'undo'; EXCEPTION WHEN raise_exception THEN PERFORM pw_write(3,2); END; END $$;
+--
+tag: DO
+
+=== #12 (line 12)
+SELECT id,n,doc,stamped IS NOT NULL FROM pw_data WHERE n=2.01;
+--
+columns: id (int4 23) | n (numeric 1700) | doc (? 3802) | ?column? (bool 16)
+row: 3 | 2.01 | "{\"trigger\": true}" | t
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT * FROM pw_log WHERE n=2.01;
+--
+columns: n (numeric 1700) | doc (? 3802)
+row: 2.01 | "{\"trigger\": true}"
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT pw_write(4,2);
+--
+ERROR 23505 duplicate key value violates unique constraint "pw_n" [DETAIL: Key (n)=(2.01) already exists.]
+
+=== #15 (line 15)
+SELECT id,n FROM pw_data ORDER BY id;
+--
+columns: id (int4 23) | n (numeric 1700)
+row: 1 | 1.01
+row: 3 | 2.01
+tag: SELECT 2
+
+=== #16 (line 16)
+SET default_transaction_read_only=on;
+--
+tag: SET
+
+=== #17 (line 17)
+SELECT pw_write(5,5);
+--
+ERROR 25006 cannot execute INSERT in a read-only transaction
+
+=== #18 (line 18)
+DO $$ BEGIN EXECUTE 'DELETE FROM pw_log'; END $$;
+--
+ERROR 25006 cannot execute DELETE in a read-only transaction
+
+=== #19 (line 19)
+DO $$ BEGIN UPDATE pw_data SET n=0; END $$;
+--
+ERROR 25006 cannot execute UPDATE in a read-only transaction
+
+=== #20 (line 20)
+DO $$ BEGIN RAISE NOTICE 'allowed'; END $$;
+--
+notice: NOTICE 00000 allowed
+tag: DO
+
+=== #21 (line 21)
+CREATE FUNCTION pw_bad() RETURNS int LANGUAGE sql RETURN 42;
+--
+ERROR 25006 cannot execute CREATE FUNCTION in a read-only transaction
+
+=== #22 (line 22)
+DROP FUNCTION pw_stamp();
+--
+ERROR 25006 cannot execute DROP FUNCTION in a read-only transaction
+
+=== #23 (line 23)
+DROP TRIGGER stamp ON pw_data;
+--
+ERROR 25006 cannot execute DROP TRIGGER in a read-only transaction
+
+=== #24 (line 24)
+CREATE TRIGGER more BEFORE INSERT ON pw_data FOR EACH ROW EXECUTE FUNCTION pw_stamp();
+--
+ERROR 25006 cannot execute CREATE TRIGGER in a read-only transaction
+
+=== #25 (line 25)
+SELECT * FROM pw_log ORDER BY n;
+--
+columns: n (numeric 1700) | doc (? 3802)
+row: 1.01 | "{\"trigger\": true}"
+row: 2.01 | "{\"trigger\": true}"
+tag: SELECT 2
+
+=== #26 (line 26)
+RESET default_transaction_read_only;
+--
+tag: RESET
+
+=== #27 (line 27)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #28 (line 28)
+SELECT pw_write(5,5);
+--
+ERROR 25006 cannot execute INSERT in a read-only transaction
+transaction status: E
+
+=== #29 (line 29)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #30 (line 30)
+SELECT pw_write(5,5);
+--
+columns: pw_write (numeric 1700)
+row: 5.01
+tag: SELECT 1
+
+=== #31 (line 31)
+SELECT * FROM pw_log ORDER BY n;
+--
+columns: n (numeric 1700) | doc (? 3802)
+row: 1.01 | "{\"trigger\": true}"
+row: 2.01 | "{\"trigger\": true}"
+row: 5.01 | "{\"trigger\": true}"
+tag: SELECT 3
+
+=== #32 (line 32)
+DROP TABLE pw_data;
+--
+tag: DROP TABLE
+
+=== #33 (line 33)
+DROP TABLE pw_log;
+--
+tag: DROP TABLE
+
+=== #34 (line 34)
+DROP FUNCTION pw_write(int,numeric);
+--
+tag: DROP FUNCTION
+
+=== #35 (line 35)
+DROP FUNCTION pw_logit();
+--
+tag: DROP FUNCTION
+
+=== #36 (line 36)
+DROP FUNCTION pw_stamp();
+--
+tag: DROP FUNCTION
+
+=== #37 (line 37)
+CREATE FUNCTION pw_spin() RETURNS void LANGUAGE plpgsql AS $$ BEGIN LOOP NULL; END LOOP; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #38 (line 38)
+SET statement_timeout='100ms';
+--
+tag: SET
+
+=== #39 (line 39)
+SELECT pw_spin();
+--
+ERROR 57014 canceling statement due to statement timeout
+
+=== #40 (line 40)
+RESET statement_timeout;
+--
+tag: RESET
+
+=== #41 (line 41)
+DROP FUNCTION pw_spin();
+--
+tag: DROP FUNCTION

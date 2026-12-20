@@ -41,10 +41,20 @@ with pgclient.connect(*addr, timeout=30) as c:
         assert error and error['C'] == '57014' and error['M'] == 'canceling statement due to user request', error
         cancel(c, c.backend_key)
         assert c.query('select 42')[0].rows == [['42']]
+        c._send(b'Q', b'do $$ begin loop null; end loop; end $$\0')
+        time.sleep(0.05)
+        cancel(c, c.backend_key)
+        kind, body = c._read_message()
+        assert kind == 'E' and pgclient._fields(body)['C'] == '57014'
+        kind, body = c._read_message()
+        assert kind == 'Z' and body.body == b'I'
+        assert c.query('select 43')[0].rows == [['43']]
         assert c.query("set statement_timeout='5ms'")[0].tag == 'SET'
         error = c.query("select count(*) from generate_series(1,1000000) as g")[0].error
         assert error and error['C'] == '57014' and error['M'] == 'canceling statement due to statement timeout', error
+        error = c.query("do $$ begin loop null; end loop; end $$")[0].error
+        assert error and error['C'] == '57014' and error['M'] == 'canceling statement due to statement timeout', error
         assert c.query('reset statement_timeout')[0].tag == 'RESET'
-        print('cancel, timeout and reuse passed')
+        print('cancel, timeout and reuse passed for SELECT and infinite PL/pgSQL loop')
     finally:
         c.query('drop table proto_cancel')

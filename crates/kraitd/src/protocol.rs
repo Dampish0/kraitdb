@@ -456,7 +456,7 @@ impl<'a> Session<'a> {
                         error.detail = Some(detail.to_string());
                     }
                     if self.batch.status == b'T' { self.batch.status = b'E'; }
-                    wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &error, &self.text), self.context.as_deref());
+                    wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &error, &self.text), error.context.as_deref().or(self.context.as_deref()));
                     self.skip = tag != b'Q' && tag != b'S';
                     true
                 }

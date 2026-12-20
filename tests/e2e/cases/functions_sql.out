@@ -1,0 +1,338 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE FUNCTION fs_add(a int,b int DEFAULT 5) RETURNS int LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE COST 1 AS $$ SELECT a+$2 $$;
+--
+tag: CREATE FUNCTION
+
+=== #2 (line 2)
+SELECT fs_add(0);
+--
+columns: fs_add (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #3 (line 3)
+SELECT fs_add(2,3);
+--
+columns: fs_add (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #4 (line 4)
+SELECT fs_add(NULL);
+--
+columns: fs_add (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT public.fs_add(10,-10);
+--
+columns: fs_add (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT fs_add(fs_add(1),fs_add(2));
+--
+columns: fs_add (int4 23)
+row: 13
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT fs_add(2147483647);
+--
+ERROR 22003 integer out of range
+
+=== #8 (line 8)
+CREATE FUNCTION fs_name(first_name text,last_name text DEFAULT 'X') RETURNS text LANGUAGE sql RETURN upper(first_name)||' '||last_name;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 9)
+SELECT fs_name('Ada','Lovelace');
+--
+columns: fs_name (text 25)
+row: ADA Lovelace
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT fs_name('Alan');
+--
+columns: fs_name (text 25)
+row: ALAN X
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT fs_name(NULL);
+--
+columns: fs_name (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #12 (line 12)
+CREATE FUNCTION fs_abs(int) RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN $1 < 0 THEN -$1::bigint ELSE $1::bigint END; END;
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 13)
+SELECT fs_abs(12);
+--
+columns: fs_abs (int8 20)
+row: 12
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT fs_abs(-12);
+--
+columns: fs_abs (int8 20)
+row: 12
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT fs_abs(NULL);
+--
+columns: fs_abs (int8 20)
+row: NULL
+tag: SELECT 1
+
+=== #16 (line 16)
+CREATE TABLE fs_data(id int PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #17 (line 17)
+CREATE FUNCTION fs_store(n int, v text) RETURNS integer LANGUAGE sql VOLATILE SECURITY DEFINER AS $$ INSERT INTO fs_data VALUES(n,v); SELECT count(*)::int FROM fs_data $$;
+--
+tag: CREATE FUNCTION
+
+=== #18 (line 18)
+SELECT fs_store(1,'first');
+--
+columns: fs_store (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #19 (line 19)
+SELECT fs_store(2,'second');
+--
+columns: fs_store (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #20 (line 20)
+SELECT fs_store(3,'third');
+--
+columns: fs_store (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #21 (line 21)
+SELECT fs_store(3,'again');
+--
+ERROR 23505 duplicate key value violates unique constraint "fs_data_pkey" [DETAIL: Key (id)=(3) already exists.]
+
+=== #22 (line 22)
+SELECT fs_add(id), fs_name(label) FROM fs_data ORDER BY id;
+--
+columns: fs_add (int4 23) | fs_name (text 25)
+row: 6 | FIRST X
+row: 7 | SECOND X
+row: 8 | THIRD X
+tag: SELECT 3
+
+=== #23 (line 23)
+CREATE FUNCTION fs_list(lo int) RETURNS SETOF int LANGUAGE sql STABLE ROWS 20 AS $$ SELECT id FROM fs_data WHERE id>=lo ORDER BY id $$;
+--
+tag: CREATE FUNCTION
+
+=== #24 (line 24)
+SELECT * FROM fs_list(1) ORDER BY 1;
+--
+columns: fs_list (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #25 (line 25)
+SELECT fs_list(2) ORDER BY 1;
+--
+columns: fs_list (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #26 (line 26)
+SELECT * FROM fs_list(2) AS x ORDER BY x;
+--
+columns: x (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #27 (line 27)
+SELECT n FROM fs_list(0) AS x(n) WHERE n>1 ORDER BY 1;
+--
+columns: n (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #28 (line 28)
+SELECT count(*) FROM fs_list(4);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #29 (line 29)
+CREATE FUNCTION fs_table(k int) RETURNS TABLE(num int, word text) LANGUAGE sql AS $$ SELECT id,label FROM fs_data WHERE id<=k $$;
+--
+tag: CREATE FUNCTION
+
+=== #30 (line 30)
+SELECT * FROM fs_table(2) ORDER BY num;
+--
+columns: num (int4 23) | word (text 25)
+row: 1 | first
+row: 2 | second
+tag: SELECT 2
+
+=== #31 (line 31)
+SELECT word FROM fs_table(3) ORDER BY num DESC LIMIT 1;
+--
+columns: word (text 25)
+row: third
+tag: SELECT 1
+
+=== #32 (line 32)
+SELECT * FROM fs_table(0);
+--
+columns: num (int4 23) | word (text 25)
+tag: SELECT 0
+
+=== #33 (line 33)
+SELECT x.num,y.label FROM fs_table(3) x JOIN fs_data y ON y.id=x.num ORDER BY 1;
+--
+columns: num (int4 23) | label (text 25)
+row: 1 | first
+row: 2 | second
+row: 3 | third
+tag: SELECT 3
+
+=== #34 (line 34)
+CREATE FUNCTION fs_first(k int) RETURNS text LANGUAGE sql AS $$ SELECT label FROM fs_data WHERE id>=k ORDER BY id $$;
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 35)
+SELECT fs_first(2),fs_first(4);
+--
+columns: fs_first (text 25) | fs_first (text 25)
+row: second | NULL
+tag: SELECT 1
+
+=== #36 (line 36)
+CREATE FUNCTION fs_wipe() RETURNS void LANGUAGE sql BEGIN ATOMIC DELETE FROM fs_data; END;
+--
+tag: CREATE FUNCTION
+
+=== #37 (line 37)
+SELECT fs_wipe();
+--
+columns: fs_wipe (? 2278)
+row: NULL
+tag: SELECT 1
+
+=== #38 (line 38)
+SELECT count(*) FROM fs_data;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #39 (line 39)
+DROP FUNCTION fs_wipe();
+--
+tag: DROP FUNCTION
+
+=== #40 (line 40)
+DROP FUNCTION fs_first(int);
+--
+tag: DROP FUNCTION
+
+=== #41 (line 41)
+DROP FUNCTION fs_table(int);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 42)
+DROP FUNCTION fs_list(int);
+--
+tag: DROP FUNCTION
+
+=== #43 (line 43)
+DROP FUNCTION fs_store(int,text);
+--
+tag: DROP FUNCTION
+
+=== #44 (line 44)
+DROP TABLE fs_data;
+--
+tag: DROP TABLE
+
+=== #45 (line 45)
+DROP FUNCTION fs_abs(int);
+--
+tag: DROP FUNCTION
+
+=== #46 (line 46)
+DROP FUNCTION fs_name(text,text);
+--
+tag: DROP FUNCTION
+
+=== #47 (line 47)
+DROP FUNCTION fs_add(int,int);
+--
+tag: DROP FUNCTION
+
+=== #48 (line 48)
+CREATE FUNCTION fs_pair(VARIADIC xs int[]) RETURNS int LANGUAGE sql AS $$ SELECT xs[1]+xs[2] $$;
+--
+tag: CREATE FUNCTION
+
+=== #49 (line 49)
+SELECT fs_pair(2,3);
+--
+columns: fs_pair (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #50 (line 50)
+SELECT fs_pair(2,3,4);
+--
+columns: fs_pair (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #51 (line 51)
+SELECT fs_pair(1);
+--
+columns: fs_pair (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #52 (line 52)
+SELECT fs_pair(1,NULL);
+--
+columns: fs_pair (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #53 (line 53)
+DROP FUNCTION fs_pair(int[]);
+--
+tag: DROP FUNCTION

@@ -147,6 +147,14 @@ def cases():
     yield 'after drop', bind([b'two'], 'seek'), execute(), sync
     yield 'remove probe', simple('delete from proto_data where a=9')
     yield 'disconnect during copy', None
+    yield 'routine setup', simple("create function proto_inc(x int) returns int language sql return x+1; "
+                                  "create function proto_change() returns trigger language plpgsql as $$ "
+                                  "begin if new.a<0 then return null; end if; new.a:=proto_inc(new.a); return new; end $$; "
+                                  "create trigger change before insert on proto_data for each row execute function proto_change()")
+    yield 'routine parameters', parse('select proto_inc($1)'), describe, bind([b'41']), portal, execute(), sync
+    yield 'trigger copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'10\tone\n-1\tskip\n11\ttwo\n'), done, sync
+    yield 'check trigger', simple("select a,b from proto_data where a<0 or a>8 order by a; "
+                                  "drop trigger change on proto_data; drop function proto_change(); drop function proto_inc(int)")
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 

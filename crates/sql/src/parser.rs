@@ -604,8 +604,14 @@ impl<'a> Parser<'a> {
                 let position = self.bump().start;
                 let type_name = self.type_name()?;
                 expr = self.node(ExprKind::Cast { operand: Box::new(expr), type_name }, position)?;
-            } else if self.is(&TokenKind::LBracket) {
-                return Err(unsupported("array subscripts", self.start()));
+            } else if self.eat(&TokenKind::LBracket) {
+                // Routine-local vectors (VARIADIC and TG_ARGV) bind
+                // their elements as ordinary parameters.
+                let position = expr.position;
+                let index = self.expr()?;
+                self.expect(&TokenKind::RBracket)?;
+                expr = self.node(ExprKind::Function { name: "\0element".to_string(),
+                    args: vec![expr,index], star: false, distinct: false },position)?;
             } else if self.is_kw("collate") {
                 return Err(unsupported("COLLATE", self.start()));
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
@@ -874,7 +880,7 @@ impl<'a> Parser<'a> {
             return self.function_call(text, position);
         }
         if self.peek_n(1).kind == TokenKind::Dot && self.peek_n(3).kind == TokenKind::LParen {
-            if text != "pg_catalog" {
+            if text != "pg_catalog" && text != "public" {
                 return Err(SqlError::at(
                     codes::INVALID_SCHEMA_NAME,
                     format!("schema \"{}\" does not exist", text),
@@ -900,6 +906,20 @@ impl<'a> Parser<'a> {
             return Err(unsupported("column references with more than two parts", position));
         }
         self.node(ExprKind::Column { table: Some(text), name }, position)
+    }
+
+    /// Only SQL-standard bodies can contain unquoted statement separators.
+    fn utility(&mut self) -> Result<Statement, SqlError> {
+        let start = self.start();
+        let mut depth = 0usize;
+        while !self.at_eof() && (depth > 0 || !self.is(&TokenKind::Semicolon)) {
+            if self.is_kw("begin") && self.is_kw_n(1, "atomic") || depth > 0 && self.is_kw("case") {
+                depth = depth.saturating_add(1);
+            } else if depth > 0 && self.is_kw("end") { depth -= 1; }
+            self.bump();
+        }
+        if depth != 0 { return Err(self.unexpected()); }
+        Ok(Statement::Routine(self.src.get(start..self.start()).unwrap_or("").trim().to_string()))
     }
 
     // ---- Statements ----
@@ -938,6 +958,11 @@ impl<'a> Parser<'a> {
                 };
                 Ok(Statement::Setting { command: word, name, value })
             }
+            "call" => { self.bump(); self.expr().map(Statement::Call) }
+            "do" => self.utility(),
+            "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
+                Some("function" | "procedure" | "trigger")) => self.utility(),
+            "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
             "prepare" => {
                 self.bump();
@@ -1140,7 +1165,7 @@ impl<'a> Parser<'a> {
         } else {
             self.qualified_name()?
         };
-        let function = if !dml && self.is(&TokenKind::LParen) {
+        let function = if !dml && derived.is_none() && self.is(&TokenKind::LParen) {
             let call = self.function_call(name.name.clone(), position)?;
             let ord = self.eat_kw("with");
             if ord { self.expect_kw("ordinality")?; }
@@ -1615,10 +1640,20 @@ impl<'a> Parser<'a> {
         };
         match self.keyword() {
             Some("on") => return Err(unsupported("ON CONFLICT", self.start())),
-            Some("returning") => return Err(unsupported("RETURNING", self.start())),
             _ => {}
         }
-        Ok(Insert { table, columns, source })
+        Ok(Insert { returning: self.returning()?, table, columns, source })
+    }
+
+    fn returning(&mut self) -> Result<Vec<SelectItem>, SqlError> {
+        let mut items = Vec::new();
+        if self.eat_kw("returning") {
+            loop {
+                items.push(self.target()?);
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        Ok(items)
     }
 
     fn update(&mut self) -> Result<Update, SqlError> {
@@ -1648,10 +1683,7 @@ impl<'a> Parser<'a> {
             return Err(unsupported("UPDATE ... FROM", self.start()));
         }
         let filter = self.where_clause()?;
-        if self.is_kw("returning") {
-            return Err(unsupported("RETURNING", self.start()));
-        }
-        Ok(Update { table, assignments, filter })
+        Ok(Update { returning: self.returning()?, table, assignments, filter })
     }
 
     fn where_clause(&mut self) -> Result<Option<Expr>, SqlError> {
@@ -1673,10 +1705,7 @@ impl<'a> Parser<'a> {
             return Err(unsupported("DELETE ... USING", self.start()));
         }
         let filter = self.where_clause()?;
-        if self.is_kw("returning") {
-            return Err(unsupported("RETURNING", self.start()));
-        }
-        Ok(Delete { table, filter })
+        Ok(Delete { returning: self.returning()?, table, filter })
     }
 
     fn create(&mut self) -> Result<Statement, SqlError> {
@@ -2008,6 +2037,16 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
             return Err(parser.unexpected());
         }
     }
+}
+
+/// PL declarations use the same modifiers, array syntax and temporal names as SQL.
+pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
+    let tokens = tokenize(src)?;
+    let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof };
+    let ty = parser.type_name()?;
+    if !parser.at_eof() { return Err(parser.unexpected()); }
+    Ok(ty)
 }
 
 #[cfg(test)]
