@@ -1,0 +1,4881 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE qa(id int PRIMARY KEY,g int,v int,s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+INSERT INTO qa VALUES (1,1,1,'b'),(2,1,3,'b'),(3,2,3,'a'),(4,2,NULL,NULL),(5,1,5,'d'),(6,NULL,7,'e');
+--
+tag: INSERT 0 6
+
+=== #3 (line 6)
+SELECT id,row_number() OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #4 (line 7)
+SELECT id,rank() OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #5 (line 8)
+SELECT id,dense_rank() OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #6 (line 9)
+SELECT id,percent_rank() OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0
+row: 2 | 0.2
+row: 3 | 0.4
+row: 4 | 0.6
+row: 5 | 0.8
+row: 6 | 1
+tag: SELECT 6
+
+=== #7 (line 10)
+SELECT id,cume_dist() OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.16666666666666666
+row: 2 | 0.3333333333333333
+row: 3 | 0.5
+row: 4 | 0.6666666666666666
+row: 5 | 0.8333333333333334
+row: 6 | 1
+tag: SELECT 6
+
+=== #8 (line 11)
+SELECT id,ntile(4) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #9 (line 12)
+SELECT id,lag(s) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | NULL
+row: 2 | b
+row: 3 | b
+row: 4 | a
+row: 5 | NULL
+row: 6 | d
+tag: SELECT 6
+
+=== #10 (line 13)
+SELECT id,lead(v,2,-9) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | 3
+row: 2 | NULL
+row: 3 | 5
+row: 4 | 7
+row: 5 | -9
+row: 6 | -9
+tag: SELECT 6
+
+=== #11 (line 14)
+SELECT id,lag(id,-1) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 4
+row: 4 | 5
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #12 (line 15)
+SELECT id,first_value(v) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #13 (line 16)
+SELECT id,last_value(s) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #14 (line 17)
+SELECT id,nth_value(v,2) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | NULL
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #15 (line 18)
+SELECT id,count(*) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #16 (line 19)
+SELECT id,sum(v) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 4
+row: 3 | 7
+row: 4 | 7
+row: 5 | 12
+row: 6 | 19
+tag: SELECT 6
+
+=== #17 (line 20)
+SELECT id,avg(v) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 1.00000000000000000000
+row: 2 | 2.0000000000000000
+row: 3 | 2.3333333333333333
+row: 4 | 2.3333333333333333
+row: 5 | 3.0000000000000000
+row: 6 | 3.8000000000000000
+tag: SELECT 6
+
+=== #18 (line 21)
+SELECT id,min(v) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #19 (line 22)
+SELECT id,max(s) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | b
+row: 4 | b
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #20 (line 23)
+SELECT id,bool_and(v>1) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #21 (line 24)
+SELECT id,array_agg(v) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {1}
+row: 2 | {1,3}
+row: 3 | {1,3,3}
+row: 4 | {1,3,3,NULL}
+row: 5 | {1,3,3,NULL,5}
+row: 6 | {1,3,3,NULL,5,7}
+tag: SELECT 6
+
+=== #22 (line 25)
+SELECT id,string_agg(s,',') OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b
+row: 2 | b,b
+row: 3 | b,b,a
+row: 4 | b,b,a
+row: 5 | b,b,a,d
+row: 6 | b,b,a,d,e
+tag: SELECT 6
+
+=== #23 (line 26)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #24 (line 27)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 9
+row: 6 | 9
+tag: SELECT 6
+
+=== #25 (line 30)
+SELECT id,row_number() OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #26 (line 31)
+SELECT id,rank() OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #27 (line 32)
+SELECT id,dense_rank() OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #28 (line 33)
+SELECT id,percent_rank() OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 1
+row: 2 | 0.5
+row: 3 | 1
+row: 4 | 0
+row: 5 | 0
+row: 6 | 0
+tag: SELECT 6
+
+=== #29 (line 34)
+SELECT id,cume_dist() OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 1
+row: 2 | 0.6666666666666666
+row: 3 | 1
+row: 4 | 0.5
+row: 5 | 0.3333333333333333
+row: 6 | 1
+tag: SELECT 6
+
+=== #30 (line 35)
+SELECT id,ntile(4) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #31 (line 36)
+SELECT id,lag(s) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | b
+row: 2 | d
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #32 (line 37)
+SELECT id,lead(v,2,-9) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | -9
+row: 2 | -9
+row: 3 | -9
+row: 4 | -9
+row: 5 | 1
+row: 6 | -9
+tag: SELECT 6
+
+=== #33 (line 38)
+SELECT id,lag(id,-1) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | NULL
+row: 4 | 3
+row: 5 | 2
+row: 6 | NULL
+tag: SELECT 6
+
+=== #34 (line 39)
+SELECT id,first_value(v) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 5
+row: 2 | 5
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #35 (line 40)
+SELECT id,last_value(s) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #36 (line 41)
+SELECT id,nth_value(v,2) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #37 (line 42)
+SELECT id,count(*) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #38 (line 43)
+SELECT id,sum(v) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 9
+row: 2 | 8
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #39 (line 44)
+SELECT id,avg(v) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 3.0000000000000000
+row: 2 | 4.0000000000000000
+row: 3 | 3.0000000000000000
+row: 4 | NULL
+row: 5 | 5.0000000000000000
+row: 6 | 7.0000000000000000
+tag: SELECT 6
+
+=== #40 (line 45)
+SELECT id,min(v) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #41 (line 46)
+SELECT id,max(s) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | d
+row: 2 | d
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #42 (line 47)
+SELECT id,bool_and(v>1) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | t
+row: 3 | t
+row: 4 | NULL
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #43 (line 48)
+SELECT id,array_agg(v) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {5,3,1}
+row: 2 | {5,3}
+row: 3 | {NULL,3}
+row: 4 | {NULL}
+row: 5 | {5}
+row: 6 | {7}
+tag: SELECT 6
+
+=== #44 (line 49)
+SELECT id,string_agg(s,',') OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | d,b,b
+row: 2 | d,b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #45 (line 50)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #46 (line 51)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (PARTITION BY g ORDER BY id DESC) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 5
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | NULL
+tag: SELECT 6
+
+=== #47 (line 54)
+SELECT id,row_number() OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #48 (line 55)
+SELECT id,rank() OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #49 (line 56)
+SELECT id,dense_rank() OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #50 (line 57)
+SELECT id,percent_rank() OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 0
+row: 4 | 0
+row: 5 | 0
+row: 6 | 0
+tag: SELECT 6
+
+=== #51 (line 58)
+SELECT id,cume_dist() OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.5
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #52 (line 59)
+SELECT id,ntile(4) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #53 (line 60)
+SELECT id,lag(s) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | NULL
+row: 2 | b
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #54 (line 61)
+SELECT id,lead(v,2,-9) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | -9
+row: 2 | -9
+row: 3 | -9
+row: 4 | -9
+row: 5 | -9
+row: 6 | -9
+tag: SELECT 6
+
+=== #55 (line 62)
+SELECT id,lag(id,-1) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 2
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #56 (line 63)
+SELECT id,first_value(v) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #57 (line 64)
+SELECT id,last_value(s) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #58 (line 65)
+SELECT id,nth_value(v,2) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | NULL
+row: 2 | 3
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #59 (line 66)
+SELECT id,count(*) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #60 (line 67)
+SELECT id,sum(v) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 4
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #61 (line 68)
+SELECT id,avg(v) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 1.00000000000000000000
+row: 2 | 2.0000000000000000
+row: 3 | 3.0000000000000000
+row: 4 | NULL
+row: 5 | 5.0000000000000000
+row: 6 | 7.0000000000000000
+tag: SELECT 6
+
+=== #62 (line 69)
+SELECT id,min(v) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #63 (line 70)
+SELECT id,max(s) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #64 (line 71)
+SELECT id,bool_and(v>1) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | f
+row: 3 | t
+row: 4 | NULL
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #65 (line 72)
+SELECT id,array_agg(v) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {1}
+row: 2 | {1,3}
+row: 3 | {3}
+row: 4 | {NULL}
+row: 5 | {5}
+row: 6 | {7}
+tag: SELECT 6
+
+=== #66 (line 73)
+SELECT id,string_agg(s,',') OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b
+row: 2 | b,b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #67 (line 74)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #68 (line 75)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (PARTITION BY s ORDER BY v NULLS FIRST,id) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | NULL
+tag: SELECT 6
+
+=== #69 (line 78)
+SELECT id,row_number() OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 4
+row: 2 | 3
+row: 3 | 6
+row: 4 | 5
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #70 (line 79)
+SELECT id,rank() OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 4
+row: 2 | 3
+row: 3 | 6
+row: 4 | 5
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #71 (line 80)
+SELECT id,dense_rank() OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 4
+row: 2 | 3
+row: 3 | 6
+row: 4 | 5
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #72 (line 81)
+SELECT id,percent_rank() OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0.6
+row: 2 | 0.4
+row: 3 | 1
+row: 4 | 0.8
+row: 5 | 0.2
+row: 6 | 0
+tag: SELECT 6
+
+=== #73 (line 82)
+SELECT id,cume_dist() OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.6666666666666666
+row: 2 | 0.5
+row: 3 | 1
+row: 4 | 0.8333333333333334
+row: 5 | 0.3333333333333333
+row: 6 | 0.16666666666666666
+tag: SELECT 6
+
+=== #74 (line 83)
+SELECT id,ntile(4) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 4
+row: 4 | 3
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #75 (line 84)
+SELECT id,lag(s) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | b
+row: 2 | d
+row: 3 | NULL
+row: 4 | b
+row: 5 | e
+row: 6 | NULL
+tag: SELECT 6
+
+=== #76 (line 85)
+SELECT id,lead(v,2,-9) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | 3
+row: 2 | NULL
+row: 3 | -9
+row: 4 | -9
+row: 5 | 1
+row: 6 | 3
+tag: SELECT 6
+
+=== #77 (line 86)
+SELECT id,lag(id,-1) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 4
+row: 2 | 1
+row: 3 | NULL
+row: 4 | 3
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #78 (line 87)
+SELECT id,first_value(v) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 3
+row: 2 | 5
+row: 3 | NULL
+row: 4 | 1
+row: 5 | 7
+row: 6 | 7
+tag: SELECT 6
+
+=== #79 (line 88)
+SELECT id,last_value(s) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #80 (line 89)
+SELECT id,nth_value(v,2) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | NULL
+tag: SELECT 6
+
+=== #81 (line 90)
+SELECT id,count(*) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #82 (line 91)
+SELECT id,sum(v) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 4
+row: 2 | 8
+row: 3 | 3
+row: 4 | 1
+row: 5 | 12
+row: 6 | 7
+tag: SELECT 6
+
+=== #83 (line 92)
+SELECT id,avg(v) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 2.0000000000000000
+row: 2 | 4.0000000000000000
+row: 3 | 3.0000000000000000
+row: 4 | 1.00000000000000000000
+row: 5 | 6.0000000000000000
+row: 6 | 7.0000000000000000
+tag: SELECT 6
+
+=== #84 (line 93)
+SELECT id,min(v) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | 1
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #85 (line 94)
+SELECT id,max(s) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | b
+row: 2 | d
+row: 3 | a
+row: 4 | b
+row: 5 | e
+row: 6 | e
+tag: SELECT 6
+
+=== #86 (line 95)
+SELECT id,bool_and(v>1) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | t
+row: 3 | t
+row: 4 | f
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #87 (line 96)
+SELECT id,array_agg(v) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {3,1}
+row: 2 | {5,3}
+row: 3 | {NULL,3}
+row: 4 | {1,NULL}
+row: 5 | {7,5}
+row: 6 | {7}
+tag: SELECT 6
+
+=== #88 (line 97)
+SELECT id,string_agg(s,',') OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b,b
+row: 2 | d,b
+row: 3 | a
+row: 4 | b
+row: 5 | e,d
+row: 6 | e
+tag: SELECT 6
+
+=== #89 (line 98)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 1
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #90 (line 99)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (ORDER BY g NULLS FIRST, id DESC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 5
+row: 3 | 3
+row: 4 | 1
+row: 5 | 5
+row: 6 | NULL
+tag: SELECT 6
+
+=== #91 (line 102)
+SELECT id,row_number() OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 1
+tag: SELECT 6
+
+=== #92 (line 103)
+SELECT id,rank() OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 1
+tag: SELECT 6
+
+=== #93 (line 104)
+SELECT id,dense_rank() OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 1
+tag: SELECT 6
+
+=== #94 (line 105)
+SELECT id,percent_rank() OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0
+row: 2 | 0.5
+row: 3 | 0
+row: 4 | 1
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #95 (line 106)
+SELECT id,cume_dist() OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.3333333333333333
+row: 2 | 0.6666666666666666
+row: 3 | 0.5
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #96 (line 107)
+SELECT id,ntile(4) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 1
+tag: SELECT 6
+
+=== #97 (line 108)
+SELECT id,lag(s) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | NULL
+row: 2 | b
+row: 3 | NULL
+row: 4 | a
+row: 5 | b
+row: 6 | NULL
+tag: SELECT 6
+
+=== #98 (line 109)
+SELECT id,lead(v,2,-9) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | 5
+row: 2 | -9
+row: 3 | -9
+row: 4 | -9
+row: 5 | -9
+row: 6 | -9
+tag: SELECT 6
+
+=== #99 (line 110)
+SELECT id,lag(id,-1) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 2
+row: 2 | 5
+row: 3 | 4
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #100 (line 111)
+SELECT id,first_value(v) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #101 (line 112)
+SELECT id,last_value(s) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | d
+row: 2 | d
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #102 (line 113)
+SELECT id,nth_value(v,2) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | 3
+row: 2 | 5
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #103 (line 114)
+SELECT id,count(*) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #104 (line 115)
+SELECT id,sum(v) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 9
+row: 2 | 8
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #105 (line 116)
+SELECT id,avg(v) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 3.0000000000000000
+row: 2 | 4.0000000000000000
+row: 3 | 3.0000000000000000
+row: 4 | NULL
+row: 5 | 5.0000000000000000
+row: 6 | 7.0000000000000000
+tag: SELECT 6
+
+=== #106 (line 117)
+SELECT id,min(v) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 7
+tag: SELECT 6
+
+=== #107 (line 118)
+SELECT id,max(s) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | d
+row: 2 | d
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #108 (line 119)
+SELECT id,bool_and(v>1) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | t
+row: 3 | t
+row: 4 | NULL
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #109 (line 120)
+SELECT id,array_agg(v) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {1,3,5}
+row: 2 | {3,5}
+row: 3 | {3,NULL}
+row: 4 | {NULL}
+row: 5 | {5}
+row: 6 | {7}
+tag: SELECT 6
+
+=== #110 (line 121)
+SELECT id,string_agg(s,',') OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b,b,d
+row: 2 | b,d
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #111 (line 122)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #112 (line 123)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (PARTITION BY g ORDER BY v,id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 5
+row: 3 | 3
+row: 4 | NULL
+row: 5 | 5
+row: 6 | NULL
+tag: SELECT 6
+
+=== #113 (line 126)
+SELECT id,row_number() OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #114 (line 127)
+SELECT id,rank() OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #115 (line 128)
+SELECT id,dense_rank() OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #116 (line 129)
+SELECT id,percent_rank() OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0
+row: 2 | 0.2
+row: 3 | 0.4
+row: 4 | 0.6
+row: 5 | 0.8
+row: 6 | 1
+tag: SELECT 6
+
+=== #117 (line 130)
+SELECT id,cume_dist() OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.16666666666666666
+row: 2 | 0.3333333333333333
+row: 3 | 0.5
+row: 4 | 0.6666666666666666
+row: 5 | 0.8333333333333334
+row: 6 | 1
+tag: SELECT 6
+
+=== #118 (line 131)
+SELECT id,ntile(4) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #119 (line 132)
+SELECT id,lag(s) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | NULL
+row: 2 | b
+row: 3 | b
+row: 4 | a
+row: 5 | NULL
+row: 6 | d
+tag: SELECT 6
+
+=== #120 (line 133)
+SELECT id,lead(v,2,-9) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | 3
+row: 2 | NULL
+row: 3 | 5
+row: 4 | 7
+row: 5 | -9
+row: 6 | -9
+tag: SELECT 6
+
+=== #121 (line 134)
+SELECT id,lag(id,-1) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 4
+row: 4 | 5
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #122 (line 135)
+SELECT id,first_value(v) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 3
+row: 5 | 3
+row: 6 | NULL
+tag: SELECT 6
+
+=== #123 (line 136)
+SELECT id,last_value(s) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | b
+row: 2 | a
+row: 3 | NULL
+row: 4 | d
+row: 5 | e
+row: 6 | e
+tag: SELECT 6
+
+=== #124 (line 137)
+SELECT id,nth_value(v,2) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | NULL
+row: 6 | 5
+tag: SELECT 6
+
+=== #125 (line 138)
+SELECT id,count(*) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 3
+tag: SELECT 6
+
+=== #126 (line 139)
+SELECT id,sum(v) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 4
+row: 2 | 7
+row: 3 | 7
+row: 4 | 11
+row: 5 | 15
+row: 6 | 12
+tag: SELECT 6
+
+=== #127 (line 140)
+SELECT id,avg(v) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 2.0000000000000000
+row: 2 | 2.3333333333333333
+row: 3 | 2.3333333333333333
+row: 4 | 3.6666666666666667
+row: 5 | 5.0000000000000000
+row: 6 | 6.0000000000000000
+tag: SELECT 6
+
+=== #128 (line 141)
+SELECT id,min(v) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 3
+row: 5 | 3
+row: 6 | 5
+tag: SELECT 6
+
+=== #129 (line 142)
+SELECT id,max(s) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | b
+row: 4 | d
+row: 5 | e
+row: 6 | e
+tag: SELECT 6
+
+=== #130 (line 143)
+SELECT id,bool_and(v>1) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #131 (line 144)
+SELECT id,array_agg(v) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {1,3}
+row: 2 | {1,3,3}
+row: 3 | {1,3,3,NULL}
+row: 4 | {3,3,NULL,5}
+row: 5 | {3,NULL,5,7}
+row: 6 | {NULL,5,7}
+tag: SELECT 6
+
+=== #132 (line 145)
+SELECT id,string_agg(s,',') OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b,b
+row: 2 | b,b,a
+row: 3 | b,b,a
+row: 4 | b,a,d
+row: 5 | a,d,e
+row: 6 | d,e
+tag: SELECT 6
+
+=== #133 (line 146)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #134 (line 147)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (ORDER BY id GROUPS BETWEEN 2 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 4
+row: 3 | 4
+row: 4 | 8
+row: 5 | 8
+row: 6 | 5
+tag: SELECT 6
+
+=== #135 (line 150)
+SELECT id,row_number() OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #136 (line 151)
+SELECT id,rank() OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #137 (line 152)
+SELECT id,dense_rank() OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #138 (line 153)
+SELECT id,percent_rank() OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0
+row: 2 | 0.2
+row: 3 | 0.4
+row: 4 | 0.6
+row: 5 | 0.8
+row: 6 | 1
+tag: SELECT 6
+
+=== #139 (line 154)
+SELECT id,cume_dist() OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.16666666666666666
+row: 2 | 0.3333333333333333
+row: 3 | 0.5
+row: 4 | 0.6666666666666666
+row: 5 | 0.8333333333333334
+row: 6 | 1
+tag: SELECT 6
+
+=== #140 (line 155)
+SELECT id,ntile(4) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #141 (line 156)
+SELECT id,lag(s) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | NULL
+row: 2 | b
+row: 3 | b
+row: 4 | a
+row: 5 | NULL
+row: 6 | d
+tag: SELECT 6
+
+=== #142 (line 157)
+SELECT id,lead(v,2,-9) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | 3
+row: 2 | NULL
+row: 3 | 5
+row: 4 | 7
+row: 5 | -9
+row: 6 | -9
+tag: SELECT 6
+
+=== #143 (line 158)
+SELECT id,lag(id,-1) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 4
+row: 4 | 5
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #144 (line 159)
+SELECT id,first_value(v) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 3
+row: 5 | 3
+row: 6 | NULL
+tag: SELECT 6
+
+=== #145 (line 160)
+SELECT id,last_value(s) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | a
+row: 4 | NULL
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #146 (line 161)
+SELECT id,nth_value(v,2) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | NULL
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | NULL
+row: 6 | 5
+tag: SELECT 6
+
+=== #147 (line 162)
+SELECT id,count(*) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #148 (line 163)
+SELECT id,sum(v) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 4
+row: 3 | 7
+row: 4 | 6
+row: 5 | 8
+row: 6 | 12
+tag: SELECT 6
+
+=== #149 (line 164)
+SELECT id,avg(v) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 1.00000000000000000000
+row: 2 | 2.0000000000000000
+row: 3 | 2.3333333333333333
+row: 4 | 3.0000000000000000
+row: 5 | 4.0000000000000000
+row: 6 | 6.0000000000000000
+tag: SELECT 6
+
+=== #150 (line 165)
+SELECT id,min(v) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 3
+row: 5 | 3
+row: 6 | 5
+tag: SELECT 6
+
+=== #151 (line 166)
+SELECT id,max(s) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | b
+row: 2 | b
+row: 3 | b
+row: 4 | b
+row: 5 | d
+row: 6 | e
+tag: SELECT 6
+
+=== #152 (line 167)
+SELECT id,bool_and(v>1) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #153 (line 168)
+SELECT id,array_agg(v) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {1}
+row: 2 | {1,3}
+row: 3 | {1,3,3}
+row: 4 | {3,3,NULL}
+row: 5 | {3,NULL,5}
+row: 6 | {NULL,5,7}
+tag: SELECT 6
+
+=== #154 (line 169)
+SELECT id,string_agg(s,',') OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b
+row: 2 | b,b
+row: 3 | b,b,a
+row: 4 | b,a
+row: 5 | a,d
+row: 6 | d,e
+tag: SELECT 6
+
+=== #155 (line 170)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #156 (line 171)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (ORDER BY id RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 3
+row: 5 | 8
+row: 6 | 5
+tag: SELECT 6
+
+=== #157 (line 174)
+SELECT id,row_number() OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | row_number (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #158 (line 175)
+SELECT id,rank() OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #159 (line 176)
+SELECT id,dense_rank() OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | dense_rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #160 (line 177)
+SELECT id,percent_rank() OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | percent_rank (float8 701)
+row: 1 | 0
+row: 2 | 0.2
+row: 3 | 0.4
+row: 4 | 0.6
+row: 5 | 0.8
+row: 6 | 1
+tag: SELECT 6
+
+=== #161 (line 178)
+SELECT id,cume_dist() OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | cume_dist (float8 701)
+row: 1 | 0.16666666666666666
+row: 2 | 0.3333333333333333
+row: 3 | 0.5
+row: 4 | 0.6666666666666666
+row: 5 | 0.8333333333333334
+row: 6 | 1
+tag: SELECT 6
+
+=== #162 (line 179)
+SELECT id,ntile(4) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | ntile (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #163 (line 180)
+SELECT id,lag(s) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (text 25)
+row: 1 | NULL
+row: 2 | b
+row: 3 | b
+row: 4 | a
+row: 5 | NULL
+row: 6 | d
+tag: SELECT 6
+
+=== #164 (line 181)
+SELECT id,lead(v,2,-9) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lead (int4 23)
+row: 1 | 3
+row: 2 | NULL
+row: 3 | 5
+row: 4 | 7
+row: 5 | -9
+row: 6 | -9
+tag: SELECT 6
+
+=== #165 (line 182)
+SELECT id,lag(id,-1) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | lag (int4 23)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 4
+row: 4 | 5
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #166 (line 183)
+SELECT id,first_value(v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | first_value (int4 23)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #167 (line 184)
+SELECT id,last_value(s) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | last_value (text 25)
+row: 1 | e
+row: 2 | e
+row: 3 | e
+row: 4 | e
+row: 5 | e
+row: 6 | d
+tag: SELECT 6
+
+=== #168 (line 185)
+SELECT id,nth_value(v,2) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | nth_value (int4 23)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #169 (line 186)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 5
+row: 3 | 5
+row: 4 | 5
+row: 5 | 5
+row: 6 | 5
+tag: SELECT 6
+
+=== #170 (line 187)
+SELECT id,sum(v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 18
+row: 2 | 16
+row: 3 | 16
+row: 4 | 19
+row: 5 | 14
+row: 6 | 12
+tag: SELECT 6
+
+=== #171 (line 188)
+SELECT id,avg(v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | avg (numeric 1700)
+row: 1 | 4.5000000000000000
+row: 2 | 4.0000000000000000
+row: 3 | 4.0000000000000000
+row: 4 | 3.8000000000000000
+row: 5 | 3.5000000000000000
+row: 6 | 3.0000000000000000
+tag: SELECT 6
+
+=== #172 (line 189)
+SELECT id,min(v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | min (int4 23)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #173 (line 190)
+SELECT id,max(s) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | max (text 25)
+row: 1 | e
+row: 2 | e
+row: 3 | e
+row: 4 | e
+row: 5 | e
+row: 6 | d
+tag: SELECT 6
+
+=== #174 (line 191)
+SELECT id,bool_and(v>1) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | bool_and (bool 16)
+row: 1 | t
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #175 (line 192)
+SELECT id,array_agg(v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {3,3,NULL,5,7}
+row: 2 | {1,3,NULL,5,7}
+row: 3 | {1,3,NULL,5,7}
+row: 4 | {1,3,3,5,7}
+row: 5 | {1,3,3,NULL,7}
+row: 6 | {1,3,3,NULL,5}
+tag: SELECT 6
+
+=== #176 (line 193)
+SELECT id,string_agg(s,',') OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | string_agg (text 25)
+row: 1 | b,a,d,e
+row: 2 | b,a,d,e
+row: 3 | b,b,d,e
+row: 4 | b,b,a,d,e
+row: 5 | b,b,a,e
+row: 6 | b,b,a,d
+tag: SELECT 6
+
+=== #177 (line 194)
+SELECT id,count(v) FILTER (WHERE g=1) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 3
+row: 4 | 3
+row: 5 | 2
+row: 6 | 3
+tag: SELECT 6
+
+=== #178 (line 195)
+SELECT id,sum(v) FILTER (WHERE id%2=1) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 8
+row: 2 | 9
+row: 3 | 6
+row: 4 | 9
+row: 5 | 4
+row: 6 | 9
+tag: SELECT 6
+
+=== #179 (line 198)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #180 (line 199)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 6
+row: 4 | 10
+row: 5 | 15
+row: 6 | 21
+tag: SELECT 6
+
+=== #181 (line 200)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 2
+row: 4 | 3
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #182 (line 201)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 3
+row: 4 | 6
+row: 5 | 10
+row: 6 | 15
+tag: SELECT 6
+
+=== #183 (line 202)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 2
+row: 4 | 3
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #184 (line 203)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 3
+row: 4 | 6
+row: 5 | 10
+row: 6 | 15
+tag: SELECT 6
+
+=== #185 (line 204)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #186 (line 205)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 6
+row: 4 | 10
+row: 5 | 15
+row: 6 | 21
+tag: SELECT 6
+
+=== #187 (line 208)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #188 (line 209)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 3
+row: 2 | 6
+row: 3 | 9
+row: 4 | 12
+row: 5 | 15
+row: 6 | 11
+tag: SELECT 6
+
+=== #189 (line 210)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #190 (line 211)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 2
+row: 2 | 4
+row: 3 | 6
+row: 4 | 8
+row: 5 | 10
+row: 6 | 5
+tag: SELECT 6
+
+=== #191 (line 212)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #192 (line 213)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 2
+row: 2 | 4
+row: 3 | 6
+row: 4 | 8
+row: 5 | 10
+row: 6 | 5
+tag: SELECT 6
+
+=== #193 (line 214)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #194 (line 215)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 3
+row: 2 | 6
+row: 3 | 9
+row: 4 | 12
+row: 5 | 15
+row: 6 | 11
+tag: SELECT 6
+
+=== #195 (line 218)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #196 (line 219)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 9
+row: 3 | 12
+row: 4 | 15
+row: 5 | 11
+row: 6 | 6
+tag: SELECT 6
+
+=== #197 (line 220)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #198 (line 221)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 5
+row: 2 | 7
+row: 3 | 9
+row: 4 | 11
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #199 (line 222)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #200 (line 223)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 5
+row: 2 | 7
+row: 3 | 9
+row: 4 | 11
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #201 (line 224)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #202 (line 225)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 9
+row: 3 | 12
+row: 4 | 15
+row: 5 | 11
+row: 6 | 6
+tag: SELECT 6
+
+=== #203 (line 228)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 2
+tag: SELECT 6
+
+=== #204 (line 229)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 3
+row: 4 | 5
+row: 5 | 7
+row: 6 | 9
+tag: SELECT 6
+
+=== #205 (line 230)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 2
+tag: SELECT 6
+
+=== #206 (line 231)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 3
+row: 4 | 5
+row: 5 | 7
+row: 6 | 9
+tag: SELECT 6
+
+=== #207 (line 232)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 2
+tag: SELECT 6
+
+=== #208 (line 233)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 3
+row: 4 | 5
+row: 5 | 7
+row: 6 | 9
+tag: SELECT 6
+
+=== #209 (line 234)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 2
+tag: SELECT 6
+
+=== #210 (line 235)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 3
+row: 4 | 5
+row: 5 | 7
+row: 6 | 9
+tag: SELECT 6
+
+=== #211 (line 238)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 4
+row: 3 | 3
+row: 4 | 2
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #212 (line 239)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 18
+row: 3 | 15
+row: 4 | 11
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #213 (line 240)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 4
+row: 3 | 3
+row: 4 | 2
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #214 (line 241)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 18
+row: 3 | 15
+row: 4 | 11
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #215 (line 242)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 4
+row: 3 | 3
+row: 4 | 2
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #216 (line 243)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 18
+row: 3 | 15
+row: 4 | 11
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #217 (line 244)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 4
+row: 3 | 3
+row: 4 | 2
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #218 (line 245)
+SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 18
+row: 3 | 15
+row: 4 | 11
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #219 (line 248)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | 6
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #220 (line 249)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 5
+row: 3 | 2
+row: 4 | 2
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #221 (line 250)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 6
+row: 3 | 6
+row: 4 | 21
+row: 5 | 11
+row: 6 | 17
+tag: SELECT 6
+
+=== #222 (line 251)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 15
+row: 2 | 15
+row: 3 | 7
+row: 4 | 7
+row: 5 | 15
+row: 6 | 21
+tag: SELECT 6
+
+=== #223 (line 252)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 2
+row: 3 | 2
+row: 4 | 5
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #224 (line 253)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 1
+row: 4 | 1
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #225 (line 254)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 3
+row: 4 | 17
+row: 5 | 6
+row: 6 | 11
+tag: SELECT 6
+
+=== #226 (line 255)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 14
+row: 2 | 13
+row: 3 | 4
+row: 4 | 3
+row: 5 | 10
+row: 6 | 15
+tag: SELECT 6
+
+=== #227 (line 256)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 5
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #228 (line 257)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #229 (line 258)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 17
+row: 5 | 6
+row: 6 | 11
+tag: SELECT 6
+
+=== #230 (line 259)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 15
+tag: SELECT 6
+
+=== #231 (line 260)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 6
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #232 (line 261)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 1
+row: 4 | 1
+row: 5 | 3
+row: 6 | 6
+tag: SELECT 6
+
+=== #233 (line 262)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 4
+row: 4 | 21
+row: 5 | 11
+row: 6 | 17
+tag: SELECT 6
+
+=== #234 (line 263)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 8
+row: 2 | 9
+row: 3 | 3
+row: 4 | 4
+row: 5 | 12
+row: 6 | 21
+tag: SELECT 6
+
+=== #235 (line 266)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #236 (line 267)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 5
+row: 3 | 5
+row: 4 | 5
+row: 5 | 5
+row: 6 | 1
+tag: SELECT 6
+
+=== #237 (line 268)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 5
+row: 3 | 5
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #238 (line 269)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 15
+row: 2 | 15
+row: 3 | 15
+row: 4 | 15
+row: 5 | 15
+row: 6 | 6
+tag: SELECT 6
+
+=== #239 (line 270)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 0
+row: 5 | 0
+row: 6 | 0
+tag: SELECT 6
+
+=== #240 (line 271)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 0
+tag: SELECT 6
+
+=== #241 (line 272)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 3
+row: 3 | 2
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #242 (line 273)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 14
+row: 2 | 13
+row: 3 | 12
+row: 4 | 11
+row: 5 | 10
+row: 6 | NULL
+tag: SELECT 6
+
+=== #243 (line 274)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 0
+row: 3 | 0
+row: 4 | 0
+row: 5 | 0
+row: 6 | 0
+tag: SELECT 6
+
+=== #244 (line 275)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 3
+row: 4 | 3
+row: 5 | 2
+row: 6 | 0
+tag: SELECT 6
+
+=== #245 (line 276)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #246 (line 277)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | 8
+row: 4 | 8
+row: 5 | 7
+row: 6 | NULL
+tag: SELECT 6
+
+=== #247 (line 278)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #248 (line 279)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 4
+row: 4 | 4
+row: 5 | 3
+row: 6 | 1
+tag: SELECT 6
+
+=== #249 (line 280)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #250 (line 281)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 8
+row: 2 | 9
+row: 3 | 11
+row: 4 | 12
+row: 5 | 12
+row: 6 | 6
+tag: SELECT 6
+
+=== #251 (line 284)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 1
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #252 (line 285)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 5
+row: 4 | 5
+row: 5 | 3
+row: 6 | 1
+tag: SELECT 6
+
+=== #253 (line 286)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 10
+row: 3 | 10
+row: 4 | 4
+row: 5 | 11
+row: 6 | 6
+tag: SELECT 6
+
+=== #254 (line 287)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 8
+row: 2 | 8
+row: 3 | 15
+row: 4 | 15
+row: 5 | 8
+row: 6 | 6
+tag: SELECT 6
+
+=== #255 (line 288)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 0
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #256 (line 289)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 4
+row: 4 | 4
+row: 5 | 2
+row: 6 | 0
+tag: SELECT 6
+
+=== #257 (line 290)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 5
+row: 2 | 8
+row: 3 | 7
+row: 4 | NULL
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #258 (line 291)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 6
+row: 3 | 12
+row: 4 | 11
+row: 5 | 3
+row: 6 | NULL
+tag: SELECT 6
+
+=== #259 (line 292)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 1
+row: 3 | 1
+row: 4 | 0
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #260 (line 293)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 0
+row: 3 | 3
+row: 4 | 3
+row: 5 | 0
+row: 6 | 0
+tag: SELECT 6
+
+=== #261 (line 294)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 5
+row: 2 | 5
+row: 3 | 5
+row: 4 | NULL
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #262 (line 295)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | 8
+row: 4 | 8
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #263 (line 296)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #264 (line 297)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #265 (line 298)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 7
+row: 3 | 8
+row: 4 | 4
+row: 5 | 11
+row: 6 | 6
+tag: SELECT 6
+
+=== #266 (line 299)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 11
+row: 4 | 12
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #267 (line 302)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #268 (line 303)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #269 (line 304)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 4
+row: 5 | 5
+row: 6 | 5
+tag: SELECT 6
+
+=== #270 (line 305)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 6
+tag: SELECT 6
+
+=== #271 (line 306)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #272 (line 307)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 0
+tag: SELECT 6
+
+=== #273 (line 308)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 5
+tag: SELECT 6
+
+=== #274 (line 309)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | NULL
+tag: SELECT 6
+
+=== #275 (line 310)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #276 (line 311)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 0
+tag: SELECT 6
+
+=== #277 (line 312)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | NULL
+row: 5 | 5
+row: 6 | 5
+tag: SELECT 6
+
+=== #278 (line 313)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | NULL
+tag: SELECT 6
+
+=== #279 (line 314)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #280 (line 315)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #281 (line 316)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 4
+row: 5 | 5
+row: 6 | 5
+tag: SELECT 6
+
+=== #282 (line 317)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 6
+tag: SELECT 6
+
+=== #283 (line 320)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 1
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #284 (line 321)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #285 (line 322)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | 4
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #286 (line 323)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | 6
+tag: SELECT 6
+
+=== #287 (line 324)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #288 (line 325)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #289 (line 326)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #290 (line 327)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #291 (line 328)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #292 (line 329)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #293 (line 330)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #294 (line 331)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #295 (line 332)
+SELECT id,count(*) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 1
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #296 (line 333)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #297 (line 334)
+SELECT id,sum(id) OVER (ORDER BY v RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | 4
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #298 (line 335)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST RANGE BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | 6
+tag: SELECT 6
+
+=== #299 (line 338)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 3
+row: 4 | 6
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #300 (line 339)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 5
+row: 3 | 2
+row: 4 | 2
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #301 (line 340)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 6
+row: 3 | 6
+row: 4 | 21
+row: 5 | 11
+row: 6 | 17
+tag: SELECT 6
+
+=== #302 (line 341)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 15
+row: 2 | 15
+row: 3 | 7
+row: 4 | 7
+row: 5 | 15
+row: 6 | 21
+tag: SELECT 6
+
+=== #303 (line 342)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 2
+row: 3 | 2
+row: 4 | 5
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #304 (line 343)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 1
+row: 4 | 1
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #305 (line 344)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 3
+row: 4 | 17
+row: 5 | 6
+row: 6 | 11
+tag: SELECT 6
+
+=== #306 (line 345)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 14
+row: 2 | 13
+row: 3 | 4
+row: 4 | 3
+row: 5 | 10
+row: 6 | 15
+tag: SELECT 6
+
+=== #307 (line 346)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 5
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+
+=== #308 (line 347)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #309 (line 348)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 17
+row: 5 | 6
+row: 6 | 11
+tag: SELECT 6
+
+=== #310 (line 349)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 15
+tag: SELECT 6
+
+=== #311 (line 350)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 6
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #312 (line 351)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 1
+row: 4 | 1
+row: 5 | 3
+row: 6 | 6
+tag: SELECT 6
+
+=== #313 (line 352)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 3
+row: 3 | 4
+row: 4 | 21
+row: 5 | 11
+row: 6 | 17
+tag: SELECT 6
+
+=== #314 (line 353)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 8
+row: 2 | 9
+row: 3 | 3
+row: 4 | 4
+row: 5 | 12
+row: 6 | 21
+tag: SELECT 6
+
+=== #315 (line 356)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 4
+row: 3 | 4
+row: 4 | 2
+row: 5 | 4
+row: 6 | 3
+tag: SELECT 6
+
+=== #316 (line 357)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 5
+row: 4 | 5
+row: 5 | 6
+row: 6 | 4
+tag: SELECT 6
+
+=== #317 (line 358)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 11
+row: 3 | 11
+row: 4 | 10
+row: 5 | 16
+row: 6 | 15
+tag: SELECT 6
+
+=== #318 (line 359)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 21
+row: 2 | 21
+row: 3 | 15
+row: 4 | 15
+row: 5 | 21
+row: 6 | 14
+tag: SELECT 6
+
+=== #319 (line 360)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 1
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #320 (line 361)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 5
+row: 3 | 4
+row: 4 | 4
+row: 5 | 5
+row: 6 | 3
+tag: SELECT 6
+
+=== #321 (line 362)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 5
+row: 2 | 9
+row: 3 | 8
+row: 4 | 6
+row: 5 | 11
+row: 6 | 9
+tag: SELECT 6
+
+=== #322 (line 363)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 19
+row: 3 | 12
+row: 4 | 11
+row: 5 | 16
+row: 6 | 8
+tag: SELECT 6
+
+=== #323 (line 364)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #324 (line 365)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #325 (line 366)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 5
+row: 2 | 6
+row: 3 | 6
+row: 4 | 6
+row: 5 | 11
+row: 6 | 9
+tag: SELECT 6
+
+=== #326 (line 367)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 13
+row: 2 | 13
+row: 3 | 8
+row: 4 | 8
+row: 5 | 13
+row: 6 | 8
+tag: SELECT 6
+
+=== #327 (line 368)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 2
+row: 5 | 4
+row: 6 | 3
+tag: SELECT 6
+
+=== #328 (line 369)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 4
+tag: SELECT 6
+
+=== #329 (line 370)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 8
+row: 3 | 9
+row: 4 | 10
+row: 5 | 16
+row: 6 | 15
+tag: SELECT 6
+
+=== #330 (line 371)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 14
+row: 2 | 15
+row: 3 | 11
+row: 4 | 12
+row: 5 | 18
+row: 6 | 14
+tag: SELECT 6
+
+=== #331 (line 374)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 1
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #332 (line 375)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 6
+row: 4 | 6
+row: 5 | 4
+row: 6 | 1
+tag: SELECT 6
+
+=== #333 (line 376)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 11
+row: 2 | 16
+row: 3 | 16
+row: 4 | 4
+row: 5 | 15
+row: 6 | 10
+tag: SELECT 6
+
+=== #334 (line 377)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 14
+row: 2 | 14
+row: 3 | 21
+row: 4 | 21
+row: 5 | 14
+row: 6 | 6
+tag: SELECT 6
+
+=== #335 (line 378)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #336 (line 379)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 3
+row: 3 | 5
+row: 4 | 5
+row: 5 | 3
+row: 6 | 0
+tag: SELECT 6
+
+=== #337 (line 380)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 10
+row: 2 | 14
+row: 3 | 13
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #338 (line 381)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 13
+row: 2 | 12
+row: 3 | 18
+row: 4 | 17
+row: 5 | 9
+row: 6 | NULL
+tag: SELECT 6
+
+=== #339 (line 382)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: 3 | 2
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #340 (line 383)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #341 (line 384)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 10
+row: 2 | 11
+row: 3 | 11
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #342 (line 385)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #343 (line 386)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 3
+row: 3 | 3
+row: 4 | 1
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #344 (line 387)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 5
+row: 4 | 5
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #345 (line 388)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 11
+row: 2 | 13
+row: 3 | 14
+row: 4 | 4
+row: 5 | 15
+row: 6 | 10
+tag: SELECT 6
+
+=== #346 (line 389)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN CURRENT ROW AND 2 FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 8
+row: 3 | 17
+row: 4 | 18
+row: 5 | 11
+row: 6 | 6
+tag: SELECT 6
+
+=== #347 (line 392)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #348 (line 393)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #349 (line 394)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 11
+row: 5 | 6
+row: 6 | 10
+tag: SELECT 6
+
+=== #350 (line 395)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 15
+tag: SELECT 6
+
+=== #351 (line 396)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #352 (line 397)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #353 (line 398)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 11
+row: 5 | 6
+row: 6 | 10
+tag: SELECT 6
+
+=== #354 (line 399)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 15
+tag: SELECT 6
+
+=== #355 (line 400)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #356 (line 401)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #357 (line 402)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 11
+row: 5 | 6
+row: 6 | 10
+tag: SELECT 6
+
+=== #358 (line 403)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 15
+tag: SELECT 6
+
+=== #359 (line 404)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 0
+row: 2 | 1
+row: 3 | 1
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #360 (line 405)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+row: 4 | 0
+row: 5 | 2
+row: 6 | 5
+tag: SELECT 6
+
+=== #361 (line 406)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 11
+row: 5 | 6
+row: 6 | 10
+tag: SELECT 6
+
+=== #362 (line 407)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 7
+row: 2 | 7
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | 7
+row: 6 | 15
+tag: SELECT 6
+
+=== #363 (line 410)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #364 (line 411)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #365 (line 412)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #366 (line 413)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #367 (line 414)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #368 (line 415)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #369 (line 416)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #370 (line 417)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #371 (line 418)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #372 (line 419)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #373 (line 420)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #374 (line 421)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE GROUP) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #375 (line 422)
+SELECT id,count(*) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 5
+row: 2 | 3
+row: 3 | 3
+row: 4 | 0
+row: 5 | 2
+row: 6 | 1
+tag: SELECT 6
+
+=== #376 (line 423)
+SELECT id,count(*) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 4
+row: 4 | 4
+row: 5 | 1
+row: 6 | 0
+tag: SELECT 6
+
+=== #377 (line 424)
+SELECT id,sum(id) OVER (ORDER BY v GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 20
+row: 2 | 15
+row: 3 | 15
+row: 4 | NULL
+row: 5 | 10
+row: 6 | 4
+tag: SELECT 6
+
+=== #378 (line 425)
+SELECT id,sum(id) OVER (ORDER BY g DESC NULLS LAST GROUPS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING EXCLUDE TIES) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 6
+row: 3 | 14
+row: 4 | 14
+row: 5 | 6
+row: 6 | NULL
+tag: SELECT 6
+
+=== #379 (line 428)
+SELECT id,count(*) OVER (ORDER BY id::bigint ASC RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #380 (line 429)
+SELECT id,count(*) OVER (ORDER BY id::bigint DESC RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #381 (line 430)
+SELECT id,count(*) OVER (ORDER BY v::numeric ASC RANGE BETWEEN 2.1 PRECEDING AND 2.1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 4
+row: 3 | 4
+row: 4 | 1
+row: 5 | 4
+row: 6 | 2
+tag: SELECT 6
+
+=== #382 (line 431)
+SELECT id,count(*) OVER (ORDER BY v::numeric DESC RANGE BETWEEN 2.1 PRECEDING AND 2.1 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 4
+row: 3 | 4
+row: 4 | 1
+row: 5 | 4
+row: 6 | 2
+tag: SELECT 6
+
+=== #383 (line 432)
+SELECT id,count(*) OVER (ORDER BY id::float8 ASC RANGE BETWEEN 1.5 PRECEDING AND 1.5 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #384 (line 433)
+SELECT id,count(*) OVER (ORDER BY id::float8 DESC RANGE BETWEEN 1.5 PRECEDING AND 1.5 FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #385 (line 434)
+SELECT id,count(*) OVER (ORDER BY date '2024-01-01'+id ASC RANGE BETWEEN interval '1 day' PRECEDING AND interval '1 day' FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #386 (line 435)
+SELECT id,count(*) OVER (ORDER BY date '2024-01-01'+id DESC RANGE BETWEEN interval '1 day' PRECEDING AND interval '1 day' FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+
+=== #387 (line 436)
+SELECT id,count(*) OVER (ORDER BY timestamp '2024-01-01'+id*interval '1 day' ASC RANGE BETWEEN interval '2 days' PRECEDING AND interval '2 days' FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 4
+row: 3 | 5
+row: 4 | 5
+row: 5 | 4
+row: 6 | 3
+tag: SELECT 6
+
+=== #388 (line 437)
+SELECT id,count(*) OVER (ORDER BY timestamp '2024-01-01'+id*interval '1 day' DESC RANGE BETWEEN interval '2 days' PRECEDING AND interval '2 days' FOLLOWING) FROM qa ORDER BY id;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 4
+row: 3 | 5
+row: 4 | 5
+row: 5 | 4
+row: 6 | 3
+tag: SELECT 6
+
+=== #389 (line 440)
+SELECT id,rank() OVER w FROM qa WINDOW w AS (ORDER BY v) ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 6
+row: 5 | 4
+row: 6 | 5
+tag: SELECT 6
+
+=== #390 (line 441)
+SELECT id,sum(v) OVER (w ORDER BY id) FROM qa WINDOW w AS (PARTITION BY g) ORDER BY id;
+--
+columns: id (int4 23) | sum (int8 20)
+row: 1 | 1
+row: 2 | 4
+row: 3 | 3
+row: 4 | 3
+row: 5 | 9
+row: 6 | 7
+tag: SELECT 6
+
+=== #391 (line 442)
+SELECT id,rank() OVER a,sum(v) OVER b FROM qa WINDOW a AS (ORDER BY id),b AS (a ROWS 1 PRECEDING) ORDER BY id;
+--
+columns: id (int4 23) | rank (int8 20) | sum (int8 20)
+row: 1 | 1 | 1
+row: 2 | 2 | 4
+row: 3 | 3 | 6
+row: 4 | 4 | 3
+row: 5 | 5 | 5
+row: 6 | 6 | 12
+tag: SELECT 6
+
+=== #392 (line 443)
+SELECT g,count(*),sum(count(*)) OVER (ORDER BY g) FROM qa GROUP BY g HAVING count(*)>1 ORDER BY g;
+--
+columns: g (int4 23) | count (int8 20) | sum (numeric 1700)
+row: 1 | 3 | 3
+row: 2 | 2 | 5
+tag: SELECT 2
+
+=== #393 (line 444)
+SELECT DISTINCT g,count(*) OVER (PARTITION BY g) FROM qa ORDER BY g LIMIT 2;
+--
+columns: g (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+tag: SELECT 2
+
+=== #394 (line 445)
+SELECT id FROM qa ORDER BY row_number() OVER (ORDER BY id DESC) OFFSET 1 LIMIT 2;
+--
+columns: id (int4 23)
+row: 5
+row: 4
+tag: SELECT 2
+
+=== #395 (line 446)
+SELECT row_number() OVER ();
+--
+columns: row_number (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #396 (line 447)
+SELECT row_number() OVER ()+1 FROM qa ORDER BY 1;
+--
+columns: ?column? (int8 20)
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+tag: SELECT 6
+
+=== #397 (line 448)
+SELECT lag(id,NULL,3) OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: lag (int4 23)
+row: NULL
+row: NULL
+row: NULL
+row: NULL
+row: NULL
+row: NULL
+tag: SELECT 6
+
+=== #398 (line 449)
+SELECT lead(s,0,'x') OVER (ORDER BY id) FROM qa ORDER BY id;
+--
+columns: lead (text 25)
+row: b
+row: b
+row: a
+row: NULL
+row: d
+row: e
+tag: SELECT 6
+
+=== #399 (line 452)
+SELECT id FROM qa WHERE row_number() OVER ()=1;
+--
+ERROR 42P20 window functions are not allowed in WHERE [position 25]
+
+=== #400 (line 453)
+SELECT rank() OVER absent FROM qa;
+--
+ERROR 42704 window "absent" does not exist [position 20]
+
+=== #401 (line 454)
+SELECT row_number();
+--
+ERROR 42809 window function row_number requires an OVER clause [position 8]
+
+=== #402 (line 455)
+SELECT rank();
+--
+ERROR 42809 window function rank requires an OVER clause [position 8]
+
+=== #403 (line 456)
+SELECT ntile(0) OVER ();
+--
+ERROR 22014 argument of ntile must be greater than zero
+
+=== #404 (line 457)
+SELECT nth_value(1,0) OVER ();
+--
+ERROR 22016 argument of nth_value must be greater than zero
+
+=== #405 (line 458)
+SELECT count(DISTINCT id) OVER () FROM qa;
+--
+ERROR 0A000 DISTINCT is not implemented for window functions [position 8]
+
+=== #406 (line 459)
+SELECT array_agg(v ORDER BY id) OVER () FROM qa;
+--
+ERROR 0A000 aggregate ORDER BY is not implemented for window functions [position 8]
+
+=== #407 (line 460)
+SELECT row_number() FILTER (WHERE true) OVER ();
+--
+ERROR 0A000 FILTER is not implemented for non-aggregate window functions [position 8]
+
+=== #408 (line 461)
+SELECT lag(row_number() OVER ()) OVER ();
+--
+ERROR 42P20 window function calls cannot be nested [position 12]
+
+=== #409 (line 462)
+SELECT sum(row_number() OVER ());
+--
+ERROR 42803 aggregate function calls cannot contain window function calls [position 12]
+
+=== #410 (line 463)
+SELECT sum(1) OVER (ROWS -1 PRECEDING);
+--
+ERROR 22013 frame starting offset must not be negative
+
+=== #411 (line 464)
+SELECT sum(1) OVER (ROWS NULL PRECEDING);
+--
+ERROR 22004 frame starting offset must not be null
+
+=== #412 (line 465)
+SELECT sum(1) OVER (GROUPS CURRENT ROW);
+--
+ERROR 42P20 GROUPS mode requires an ORDER BY clause [position 20]
+
+=== #413 (line 466)
+SELECT sum(1) OVER (RANGE 1 PRECEDING);
+--
+ERROR 42P20 RANGE with offset PRECEDING/FOLLOWING requires exactly one ORDER BY column [position 20]
+
+=== #414 (line 467)
+SELECT sum(1) OVER (ROWS UNBOUNDED FOLLOWING);
+--
+ERROR 42P20 frame start cannot be UNBOUNDED FOLLOWING [position 26]
+
+=== #415 (line 468)
+SELECT sum(1) OVER (ROWS BETWEEN CURRENT ROW AND 1 PRECEDING);
+--
+ERROR 42P20 frame starting from current row cannot have preceding rows [position 50]
+
+=== #416 (line 469)
+SELECT sum(1) OVER (ROWS BETWEEN 1 FOLLOWING AND CURRENT ROW);
+--
+ERROR 42P20 frame starting from following row cannot have preceding rows [position 50]
+
+=== #417 (line 470)
+SELECT id FROM qa GROUP BY id HAVING rank() OVER ()=1;
+--
+ERROR 42P20 window functions are not allowed in HAVING [position 38]
+
+=== #418 (line 471)
+SELECT id FROM qa GROUP BY row_number() OVER (),id;
+--
+ERROR 42P20 window functions are not allowed in GROUP BY [position 28]
+
+=== #419 (line 474)
+SELECT id,s FROM (SELECT id,sum(id) OVER (ORDER BY id ROWS BETWEEN 175 PRECEDING AND 17 FOLLOWING) s FROM generate_series(1,250) id) t WHERE id IN (1,32,97,128,249) ORDER BY id;
+--
+columns: id (int4 23) | s (int8 20)
+row: 1 | 171
+row: 32 | 1225
+row: 97 | 6555
+row: 128 | 10585
+row: 249 | 28674
+tag: SELECT 5
+
+=== #420 (line 475)
+SELECT id,s FROM (SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) s FROM generate_series(1,200) id) t WHERE id IN (1,100,200) ORDER BY id;
+--
+columns: id (int4 23) | s (int8 20)
+row: 1 | 199
+row: 100 | 199
+row: 200 | 199
+tag: SELECT 3
+
+=== #421 (line 476)
+SELECT id,s FROM (SELECT id,avg(id) OVER (ORDER BY id ROWS BETWEEN 100 PRECEDING AND 100 FOLLOWING) s FROM generate_series(1,200) id) t WHERE id IN (1,100,200) ORDER BY id;
+--
+columns: id (int4 23) | s (numeric 1700)
+row: 1 | 51.0000000000000000
+row: 100 | 100.5000000000000000
+row: 200 | 150.0000000000000000
+tag: SELECT 3
+
+=== #422 (line 479)
+DROP TABLE qa;
+--
+tag: DROP TABLE

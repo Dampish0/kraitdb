@@ -762,6 +762,7 @@ impl<'a> Parser<'a> {
             return self.special_call(&name, position);
         }
         let mut args = Vec::new();
+        let mut options = Options::default();
         let mut star = false;
         let mut distinct = false;
         if self.is_op("*") {
@@ -788,23 +789,86 @@ impl<'a> Parser<'a> {
                 if self.eat(&TokenKind::Comma) {
                     continue;
                 }
-                if name == "array_agg" && self.eat_kw("order") {
-                    self.expect_kw("by")?;
-                    self.expect_kw("attnum")?;
-                    self.expect(&TokenKind::RParen)?;
-                    break;
-                }
-                if self.is_kw("order") {
-                    return Err(unsupported("ORDER BY in function calls", self.start()));
-                }
+                options.order = self.order_list()?;
                 self.expect(&TokenKind::RParen)?;
                 break;
             }
         }
-        if matches!(self.keyword(), Some("filter") | Some("over") | Some("within")) {
-            return Err(unsupported("window functions and aggregate options", self.start()));
+        let call = self.node(ExprKind::Function { name, args, star, distinct }, position)?;
+        if self.eat_kw("within") {
+            self.expect_kw("group")?;
+            self.expect(&TokenKind::LParen)?;
+            if !self.is_kw("order") || !options.order.is_empty() || distinct { return Err(self.unexpected()); }
+            options.within = true;
+            options.order = self.order_list()?;
+            self.expect(&TokenKind::RParen)?;
         }
-        self.node(ExprKind::Function { name, args, star, distinct }, position)
+        if self.eat_kw("filter") {
+            self.expect(&TokenKind::LParen)?;
+            self.expect_kw("where")?;
+            options.filter = Some(self.expr()?);
+            self.expect(&TokenKind::RParen)?;
+        }
+        if self.eat_kw("over") {
+            options.over = Some(if self.is(&TokenKind::LParen) { self.window()? }
+                else { Window { base: Some(self.col_id()?), direct: true, ..Window::default() } });
+        }
+        if options.order.is_empty() && options.filter.is_none() && options.over.is_none() { return Ok(call); }
+        self.node(ExprKind::Modified(Box::new(call), Box::new(options)), position)
+    }
+
+    fn edge(&mut self) -> Result<Edge, SqlError> {
+        if self.eat_kw("current") { self.expect_kw("row")?; return Ok(Edge::Current); }
+        let offset = if self.eat_kw("unbounded") { None } else { Some(self.expr()?) };
+        if self.eat_kw("preceding") { return Ok(Edge::Before(offset)); }
+        self.expect_kw("following")?;
+        Ok(Edge::After(offset))
+    }
+
+    fn window(&mut self) -> Result<Window, SqlError> {
+        // PostgreSQL locates invalid window definitions at the opening
+        // parenthesis, but invalid bounds at the offending edge.
+        let position = self.start();
+        self.expect(&TokenKind::LParen)?;
+        let mut w = Window::default();
+        if !self.is(&TokenKind::RParen) && !matches!(self.keyword(), Some("partition"|"order"|"rows"|"range"|"groups")) {
+            w.base = Some(self.col_id()?);
+        }
+        if self.eat_kw("partition") {
+            self.expect_kw("by")?;
+            loop {
+                w.partition.push(self.expr()?);
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        w.order = self.order_list()?;
+        if matches!(self.keyword(), Some("rows"|"range"|"groups")) {
+            let unit = self.label()?;
+            let between = self.eat_kw("between");
+            let at = self.start();
+            let start = self.edge()?;
+            if matches!(start, Edge::After(None)) {
+                return Err(SqlError::at("42P20","frame start cannot be UNBOUNDED FOLLOWING".to_string(),at));
+            }
+            if between { self.expect_kw("and")?; }
+            let at = if between { self.start() } else { at };
+            let end = if between { self.edge()? } else { Edge::Current };
+            let invalid = match (&start,&end) {
+                (_, Edge::Before(None)) => Some("frame end cannot be UNBOUNDED PRECEDING"),
+                (Edge::Current, Edge::Before(_)) => Some("frame starting from current row cannot have preceding rows"),
+                (Edge::After(_), Edge::Before(_) | Edge::Current) => Some("frame starting from following row cannot have preceding rows"),
+                _ => None,
+            };
+            if let Some(msg) = invalid { return Err(SqlError::at("42P20", msg.to_string(), at)); }
+            let exclude = if !self.eat_kw("exclude") { "" }
+                else if self.eat_kw("current") { self.expect_kw("row")?; "current" }
+                else if self.eat_kw("group") { "group" }
+                else if self.eat_kw("ties") { "ties" }
+                else { self.expect_kw("no")?; self.expect_kw("others")?; "" };
+            w.frame = Some(Frame { position, unit, start, end, exclude: exclude.to_string() });
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok(w)
     }
 
     fn case_expr(&mut self) -> Result<Expr, SqlError> {
@@ -1101,11 +1165,11 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { function: None, name, derived: None, alias: None, columns: Vec::new() },
+                        first: TableRef { lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new() },
                         joins: Vec::new(),
                     }],
                     filter: None,
-                    group_by: Vec::new(),
+                    group_by: Vec::new(), sets: Vec::new(), group_distinct: false, windows: Vec::new(),
                     having: None,
                     order_by: Vec::new(),
                     limit: None,
@@ -1207,6 +1271,11 @@ impl<'a> Parser<'a> {
                     }
                     self.bump();
                 }
+                if word == "start" {
+                    return Ok(Statement::Start(match begin {
+                        Statement::BeginReadWrite => Some(false), Statement::BeginReadOnly => Some(true), _ => None,
+                    }));
+                }
                 Ok(begin)
             }
             "commit" | "end" => {
@@ -1242,7 +1311,7 @@ impl<'a> Parser<'a> {
                 }
                 Ok(Statement::Rollback)
             }
-            "values" => Err(unsupported("VALUES as a statement", position)),
+            "values" => self.select().map(Statement::Select),
             "with" => self.select().map(Statement::Select),
             w if is_unsupported_statement(w) => Err(unsupported(&w.to_ascii_uppercase(), position)),
             _ => Err(self.unexpected()),
@@ -1295,10 +1364,10 @@ impl<'a> Parser<'a> {
     /// A table in `FROM`, `UPDATE` or `DELETE`, with an optional alias. In `UPDATE` and
     /// `DELETE` a bare alias can't be `set`, which would start the next clause.
     fn table_ref(&mut self, dml: bool) -> Result<TableRef, SqlError> {
-        if self.is_kw("lateral") {
-            if dml || self.peek_n(2).kind != TokenKind::LParen { return Err(unsupported("LATERAL", self.start())); }
-            self.bump();
-        }
+        let lateral = !dml && self.eat_kw("lateral");
+        let rows = !dml && self.is_kw("rows") && self.is_kw_n(1,"from");
+        let mut rows_from = Vec::new();
+        if rows { self.bump(); self.bump(); self.expect(&TokenKind::LParen)?; }
         let position = self.start();
         let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
         if self.is_kw("only") {
@@ -1314,6 +1383,16 @@ impl<'a> Parser<'a> {
                 Some(s) if s != "pg_catalog" => format!("{}\0{}",s,name.name),
                 _ => name.name.clone(),
             }, position)?;
+            if rows {
+                while self.eat(&TokenKind::Comma) {
+                    let f = self.qualified_name()?;
+                    rows_from.push(self.function_call(match &f.schema {
+                        Some(s) if s != "pg_catalog" => format!("{}\0{}",s,f.name),
+                        _ => f.name,
+                    },f.position)?);
+                }
+                self.expect(&TokenKind::RParen)?;
+            }
             let ord = self.eat_kw("with");
             if ord { self.expect_kw("ordinality")?; }
             Some((call, ord))
@@ -1336,7 +1415,8 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
-        Ok(TableRef { name, alias, columns, derived, function })
+        if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
+        Ok(TableRef { lateral, rows_from, name, alias, columns, derived, function })
     }
 
     fn copy_value(&mut self) -> Result<String, SqlError> {
@@ -1504,7 +1584,7 @@ impl<'a> Parser<'a> {
     /// of expression recursion, including subqueries in FROM.
     fn subquery(&mut self) -> Result<Box<Select>, SqlError> {
         if self.query_depth >= 16 { return Err(too_deep(self.start())); }
-        if !self.is_kw("with") && !self.is_kw("select") && !self.is(&TokenKind::LParen) { return Err(unsupported("non-SELECT subqueries", self.start())); }
+        if !self.query_start() && !self.is(&TokenKind::LParen) { return Err(unsupported("non-SELECT subqueries", self.start())); }
         self.enter()?;
         self.query_depth += 1;
         let q = self.select()?;
@@ -1516,18 +1596,30 @@ impl<'a> Parser<'a> {
 
     fn branch(&mut self) -> Result<Select, SqlError> {
         if self.eat(&TokenKind::LParen) { return Ok(*self.subquery()?); }
-        // A single VALUES row in a set operation is a projection with
-        // PostgreSQL's column1, column2, ... labels and no input relation.
         if self.eat_kw("values") {
-            self.expect(&TokenKind::LParen)?;
-            let mut items = Vec::new();
+            // Small inline tables share UNION ALL's column coercions.
+            let mut rows: Option<Select> = None;
+            let mut height = 0usize;
             loop {
-                let alias = Some(format!("column{}",items.len().saturating_add(1)));
-                items.push(SelectItem::Expr { expr:self.expr()?,alias });
-                if !self.eat(&TokenKind::Comma) { break; }
+                self.expect(&TokenKind::LParen)?;
+                let mut row = Select::default();
+                loop {
+                    let alias = Some(format!("column{}", row.items.len().saturating_add(1)));
+                    row.items.push(SelectItem::Expr { expr: self.expr()?, alias });
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+                rows = Some(match rows {
+                    None => row,
+                    Some(left) => {
+                        height += 1;
+                        if height > 64 { return Err(too_deep(self.start())); }
+                        let set = Some(Box::new(Compound { op: SetOp::Union, all: true, left, right: row, height }));
+                        Select { set, ..Select::default() }
+                    }
+                });
+                if !self.eat(&TokenKind::Comma) { return rows.ok_or_else(|| self.unexpected()); }
             }
-            self.expect(&TokenKind::RParen)?;
-            return Ok(Select { items,..Select::default() });
         }
         self.expect_kw("select")?;
         let distinct = if self.eat_kw("distinct") {
@@ -1563,46 +1655,76 @@ impl<'a> Parser<'a> {
         }
         let filter = if self.eat_kw("where") { Some(self.expr()?) } else { None };
         let mut group_by = Vec::new();
+        let mut group_distinct = false;
+        let mut sets = Vec::new();
         if self.eat_kw("group") {
             self.expect_kw("by")?;
-            self.eat_kw("all");
-            loop {
-                if self.is_kw("grouping") && self.is_kw_n(1, "sets") {
-                    return Err(unsupported("GROUPING SETS", self.start()));
-                }
-                group_by.push(self.expr()?);
-                if !self.eat(&TokenKind::Comma) {
-                    break;
-                }
-            }
+            group_distinct = self.eat_kw("distinct");
+            if !group_distinct { self.eat_kw("all"); }
+            sets = self.group_list(&mut group_by, "product", 0)?;
         }
         let having = if self.eat_kw("having") { Some(self.expr()?) } else { None };
-        if self.is_kw("window") { return Err(unsupported("WINDOW", self.start())); }
-        // A single set-returning target can use the same correlated source
-        // as FROM. Multiple SRFs require lockstep expansion and NULL padding.
-        if group_by.is_empty() && having.is_none() {
-            if let [SelectItem::Expr { expr, alias }] = items.as_mut_slice() {
-                if let ExprKind::Function { name, .. } = &expr.kind {
-                    if matches!(name.as_str(), "regexp_matches" | "regexp_split_to_table" |
-                        "pg_partition_ancestors" | "jsonb_path_query" | "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
-                        "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
-                        "jsonb_array_elements" | "jsonb_array_elements_text") {
-                        let position = expr.position;
-                        let label = name.clone();
-                        let source = QualifiedName { schema: None, name: label.clone(), position };
-                        let table = String::from("*FUNCTION*");
-                        let col = Ident { name: label.clone(), position };
-                        let kind = ExprKind::Column { table: Some(table.clone()), name: label.clone() };
-                        let call = std::mem::replace(expr,self.node(kind,position)?);
-                        let first = TableRef { name: source, alias: Some(table), columns: vec![col],
-                            derived: None, function: Some((call,false)) };
-                        from.push(FromItem { first, joins: Vec::new() });
-                        if alias.is_none() { *alias = Some(label); }
-                    }
-                }
+        let mut windows = Vec::new();
+        if self.eat_kw("window") {
+            loop {
+                let name = self.col_id()?;
+                self.expect_kw("as")?;
+                windows.push((name,self.window()?));
+                if !self.eat(&TokenKind::Comma) { break; }
             }
         }
-        Ok(Select { distinct, items, from, filter, group_by, having, ..Select::default() })
+        Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, having, windows, ..Select::default() })
+    }
+
+    /// Expand alternatives as lists of key indexes. Cap both the number
+    /// and width before taking a Cartesian product.
+    fn group_list(&mut self, keys: &mut Vec<Expr>, mode: &str, depth: usize) -> Result<Vec<Vec<usize>>,SqlError> {
+        if depth > 16 { return Err(too_deep(self.start())); }
+        let mut out = if mode == "sets" { Vec::new() } else { vec![Vec::new()] };
+        let mut prefix = Vec::new();
+        loop {
+            let nested = if self.is_kw("grouping") && self.is_kw_n(1,"sets") {
+                self.bump(); self.bump(); Some("sets")
+            } else if matches!(self.keyword(),Some("rollup"|"cube")) && self.peek_n(1).kind == TokenKind::LParen {
+                if self.eat_kw("cube") { Some("cube") } else { self.bump(); Some("rollup") }
+            } else if self.is(&TokenKind::LParen) { Some("product") } else { None };
+            let mut next = if let Some(kind) = nested {
+                self.expect(&TokenKind::LParen)?;
+                let v = if self.is(&TokenKind::RParen) { vec![Vec::new()] }
+                    else { self.group_list(keys,kind,depth + 1)? };
+                self.expect(&TokenKind::RParen)?;
+                v
+            } else {
+                if keys.len() >= 512 { return Err(too_deep(self.start())); }
+                keys.push(self.expr()?);
+                vec![vec![keys.len().saturating_sub(1)]]
+            };
+            match mode {
+                "sets" => out.extend(next),
+                "rollup" => {
+                    if next.len() != 1 { return Err(self.unexpected()); }
+                    prefix.extend(next.pop().unwrap_or_default());
+                    out.push(prefix.clone());
+                }
+                _ => {
+                    if mode == "cube" { next.push(Vec::new()); }
+                    if out.len().saturating_mul(next.len()) > 4096 { return Err(too_deep(self.start())); }
+                    let mut product = Vec::new();
+                    for a in out {
+                        for b in &next {
+                            let mut v = a.clone();
+                            v.extend_from_slice(b);
+                            product.push(v);
+                        }
+                    }
+                    out = product;
+                }
+            }
+            if out.len() > 4096 { return Err(too_deep(self.start())); }
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        if mode == "rollup" { out.reverse(); }
+        Ok(out)
     }
 
     /// The upper tier consumes only INTERSECT. Each tier folds to the left.
@@ -1628,39 +1750,7 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
-    fn select(&mut self) -> Result<Select, SqlError> {
-        let mut ctes = Vec::new();
-        if self.eat_kw("with") {
-            let recursive = self.eat_kw("recursive");
-            loop {
-                // A long dependency chain can recurse even without nested parentheses.
-                if self.cte_count >= 32 { return Err(too_deep(self.start())); }
-                self.cte_count += 1;
-                let name = self.col_id()?;
-                let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
-                self.expect_kw("as")?;
-                if self.eat_kw("not") { self.expect_kw("materialized")?; }
-                else { self.eat_kw("materialized"); }
-                self.expect(&TokenKind::LParen)?;
-                let query = self.subquery()?;
-                if recursive {
-                    // Accept a single work table in the recursive arm. Avoid
-                    // interpreting an unrelated UNION ALL as an infinite loop.
-                    let direct = query.set.as_ref().map_or(false, |set| {
-                        let same = |r: &TableRef| r.name.schema.is_none() && r.name.name == name.name && r.function.is_none();
-                        set.op == SetOp::Union && set.right.from.iter().any(|f|
-                            same(&f.first) || f.joins.iter().any(|j| same(&j.table)))
-                    });
-                    if !direct || !query.order_by.is_empty() || query.limit.is_some() || query.offset.is_some() {
-                        return Err(unsupported("WITH RECURSIVE",name.position));
-                    }
-                }
-                ctes.push(Cte { name, columns, query, recursive });
-                if !self.eat(&TokenKind::Comma) { break; }
-            }
-        }
-        let mut query = self.set_expr(false)?;
-        if !ctes.is_empty() { query.ctes = ctes; }
+    fn order_list(&mut self) -> Result<Vec<OrderItem>,SqlError> {
         let mut order_by = Vec::new();
         if self.eat_kw("order") {
             self.expect_kw("by")?;
@@ -1691,6 +1781,57 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        Ok(order_by)
+    }
+
+    fn cte_keys(&mut self) -> Result<Vec<Ident>, SqlError> {
+        let mut keys = vec![self.col_id()?];
+        while self.eat(&TokenKind::Comma) { keys.push(self.col_id()?); }
+        self.expect_kw("set")?;
+        Ok(keys)
+    }
+
+    fn select(&mut self) -> Result<Select, SqlError> {
+        let mut ctes = Vec::new();
+        if self.eat_kw("with") {
+            let recursive = self.eat_kw("recursive");
+            loop {
+                // A long dependency chain can recurse even without nested parentheses.
+                if self.cte_count >= 32 { return Err(too_deep(self.start())); }
+                self.cte_count += 1;
+                let name = self.col_id()?;
+                let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+                self.expect_kw("as")?;
+                let materialized = if self.eat_kw("not") { self.expect_kw("materialized")?; Some(false) }
+                    else if self.eat_kw("materialized") { Some(true) } else { None };
+                self.expect(&TokenKind::LParen)?;
+                let query = self.subquery()?;
+                let search = if self.eat_kw("search") {
+                    let breadth = self.eat_kw("breadth");
+                    if !breadth { self.expect_kw("depth")?; }
+                    self.expect_kw("first")?;
+                    self.expect_kw("by")?;
+                    let keys = self.cte_keys()?;
+                    Some(Search { breadth, keys, column: self.col_id()? })
+                } else { None };
+                let cycle = if self.eat_kw("cycle") {
+                    let keys = self.cte_keys()?;
+                    let mark = self.col_id()?;
+                    let values = if self.eat_kw("to") {
+                        let yes = self.expr()?;
+                        self.expect_kw("default")?;
+                        Some((yes,self.expr()?))
+                    } else { None };
+                    self.expect_kw("using")?;
+                    Some(Cycle { keys, mark, values, path: self.col_id()? })
+                } else { None };
+                ctes.push(Cte { name, columns, query, recursive, materialized, search, cycle });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        let mut query = self.set_expr(false)?;
+        if !ctes.is_empty() { query.ctes = ctes; }
+        let order_by = self.order_list()?;
         let mut limit: Option<Option<Expr>> = None;
         let mut offset: Option<Expr> = None;
         loop {
@@ -1833,7 +1974,7 @@ impl<'a> Parser<'a> {
                     return Err(SqlError::at("42601",
                         "ON CONFLICT DO UPDATE requires inference specification or constraint name".to_string(), at));
                 }
-                assignments = self.assignments()?;
+                assignments = self.assignments(alias.as_ref().unwrap_or(&table.name))?;
                 filter = self.where_clause()?;
             }
             Some(Conflict { columns: keys, constraint, assignments, filter })
@@ -1855,7 +1996,7 @@ impl<'a> Parser<'a> {
     fn update(&mut self) -> Result<Update, SqlError> {
         self.bump();
         let table = self.table_ref(true)?;
-        let assignments = self.assignments()?;
+        let assignments = self.assignments(table.alias.as_ref().unwrap_or(&table.name.name))?;
         let from = self.dml_source("from")?;
         let filter = self.where_clause()?;
         Ok(Update { from, returning: self.returning()?, table, assignments, filter })
@@ -1872,7 +2013,7 @@ impl<'a> Parser<'a> {
         Ok(items)
     }
 
-    fn assignments(&mut self) -> Result<Vec<Assignment>, SqlError> {
+    fn assignments(&mut self, target_name: &str) -> Result<Vec<Assignment>, SqlError> {
         self.expect_kw("set")?;
         let mut assignments = Vec::new();
         loop {
@@ -1881,7 +2022,9 @@ impl<'a> Parser<'a> {
             }
             let column = self.col_id()?;
             let target = if self.is(&TokenKind::LBracket) {
-                let base = self.node(ExprKind::Column { table:None,name:column.name.clone() },column.position)?;
+                // Only the synthesized array base belongs to the target. An
+                // unqualified base would be ambiguous in self joins and upserts.
+                let base = self.node(ExprKind::Column { table:Some(target_name.to_string()),name:column.name.clone() },column.position)?;
                 Some(self.subscripts(base,"#set")?)
             } else { None };
             if self.is(&TokenKind::Dot) { return Err(unsupported("assigning to fields",self.start())); }
@@ -2685,7 +2828,7 @@ mod tests {
         assert!(parse("SELECT $1").is_ok());
         assert!(err("SELECT * FROM a, LATERAL b").code == "0A000");
         assert!(err("SELECT DISTINCT ON () a FROM t").code == "42601");
-        assert!(err("SELECT a FROM t GROUP BY GROUPING SETS ((a))").code == "0A000");
+        assert!(parse("SELECT a FROM t GROUP BY GROUPING SETS ((a))").is_ok());
         assert!(parse("SET x = 1").is_ok());
         assert!(err("SET x =").code == "42601");
         assert!(matches!(one("CREATE INDEX i ON t (a)"), Statement::CreateIndex(_)));
@@ -2766,7 +2909,7 @@ mod tests {
     #[test]
     fn cte_list() {
         assert!(parse("WITH q(x) AS (SELECT 1), r AS (SELECT x FROM q) SELECT * FROM r").is_ok());
-        assert!(err("WITH RECURSIVE q AS (SELECT 1) SELECT * FROM q").code == "0A000");
+        assert!(parse("WITH RECURSIVE q AS (SELECT 1) SELECT * FROM q").is_ok());
     }
 
     #[test]

@@ -38,7 +38,22 @@ fn three_valued(value: Option<bool>) -> Value {
 
 /// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
 pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
+    if engine.missing.contains(b) { return Ok(Value::Null); }
     match &b.kind {
+        Kind::Extra(i) => Ok(aggregates.iter().rev().nth(*i).cloned().unwrap_or(Value::Null)),
+        Kind::Grouping(args) => {
+            let mut mask = 0i32;
+            for a in args { mask = mask.saturating_mul(2).saturating_add(i32::from(engine.missing.contains(a))); }
+            Ok(Value::Int4(mask))
+        }
+        Kind::TypeOf(arg) => {
+            eval(engine,arg,row,aggregates)?;
+            let name = match arg.wire() {
+                Some(2206) => "regtype", Some(2249) => "record", Some(2287) => "record[]",
+                _ => arg.ty.name(),
+            };
+            Ok(Value::Text(name.to_string()))
+        }
         Kind::Call(name,args) => {
             let mut values = Vec::new();
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
@@ -52,13 +67,13 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
         Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
-        Kind::Const(v) => Ok(v.clone()),
+        Kind::Stable(_,v) | Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Numeric::parse(text).map(Value::Number),
-        Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),
+        Kind::WireColumn(i,_) | Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Cast { operand, truncate } => {
             let v = eval(engine, operand, row, aggregates)?;
-            let v = if operand.ty == Type::Interval && b.ty.is_text() {
+            let v = if (operand.ty == Type::Interval || operand.wire().is_some()) && b.ty.is_text() {
                 engine.engine.settings.format(&v).map(Value::Text).unwrap_or(Value::Null)
             } else { types::cast_in(&v, operand.ty, b.ty, engine.engine.clock()?)? };
             Ok(match (v, truncate) {
@@ -332,23 +347,27 @@ pub(crate) struct AggState {
     value: Accumulator,
     count: i64,
     seen: std::collections::BTreeSet<Vec<u8>>,
+    ordered: Vec<crate::stats::Item>,
 }
 
 impl AggState {
     pub fn new(spec: &AggSpec) -> AggState {
-        AggState { value: Accumulator::new(spec), count: 0, seen: std::collections::BTreeSet::new() }
+        AggState { value: Accumulator::new(spec), count: 0, ordered: Vec::new(), seen: std::collections::BTreeSet::new() }
     }
 
-    pub fn step(&mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value]) -> Result<(), SqlError> {
+    pub fn step(&mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value], finished: &[Value]) -> Result<(), SqlError> {
+        if let Some(f) = &spec.filter {
+            if !crate::is_true(&eval(engine,f,row,finished)?) { return Ok(()); }
+        }
         let value = match &spec.arg {
-            Some(arg) => eval(engine, arg, row, &[])?,
+            Some(arg) => eval(engine, arg, row, finished)?,
             None => Value::Null,
         };
-        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::JsonArray(_) | AggFunc::JsonObject(_)) {
+        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::JsonArray(_) | AggFunc::JsonObject(_) | AggFunc::Ordered("rank"|"dense_rank"|"percent_rank"|"cume_dist")) {
             return Ok(());
         }
         let sep = match &spec.separator {
-            Some(arg) => eval(engine, arg, row, &[])?,
+            Some(arg) => eval(engine, arg, row, finished)?,
             None => Value::Null,
         };
         if spec.distinct {
@@ -357,6 +376,18 @@ impl AggState {
             crate::catalog::encode_key_part(&sep, &mut key);
             if !self.seen.insert(key) { return Ok(()); }
         }
+        if !spec.order.is_empty() {
+            let mut keys = Vec::new();
+            for k in &spec.order {
+                keys.push(if spec.arg.as_ref() == Some(&k.bound) { value.clone() } else { eval(engine,&k.bound,row,finished)? });
+            }
+            self.ordered.push((keys,value,sep));
+            return Ok(());
+        }
+        self.add(engine,spec,value,sep)
+    }
+
+    fn add(&mut self, engine: &crate::Execution, spec: &AggSpec, value: Value, sep: Value) -> Result<(),SqlError> {
         let zone = engine.engine.settings.zone;
         match &mut self.value {
             Accumulator::Collect(_,a,nested) => {
@@ -381,7 +412,48 @@ impl AggState {
         self.value.add(spec.func, value, sep)
     }
 
-    pub fn finish(self) -> Result<Value, SqlError> {
+    /// Combine disjoint blocks left to right. Only bounded-size states
+    /// participate. A collection must still write every output element.
+    pub fn merge(&mut self, spec: &AggSpec, rhs: &AggState) -> Result<(),SqlError> {
+        use Accumulator::*;
+        self.count = self.count.checked_add(rhs.count).ok_or_else(overflow)?;
+        match (&mut self.value,&rhs.value) {
+            (Count(a),Count(b)) => *a = a.checked_add(*b).ok_or_else(overflow)?,
+            (Numbers(a),Numbers(b)) => a.merge(b)?,
+            (FloatStats(_,a),FloatStats(_,b)) => a.merge(b)?,
+            (_,SumInt(Some(v))) => self.value.add(spec.func,Value::Int8(*v),Value::Null)?,
+            (_,SumFloat(Some(v))) => self.value.add(spec.func,Value::Float8(*v),Value::Null)?,
+            (_,Extreme(v) | Fold(_,v)) => self.value.add(spec.func,v.clone(),Value::Null)?,
+            (_,SumInt(None) | SumFloat(None)) => {}
+            _ => return Err(crate::scalar::bad()),
+        }
+        Ok(())
+    }
+
+    /// Read a running prefix without consuming its transition state.
+    pub fn current(&self) -> Result<Option<Value>,SqlError> {
+        use Accumulator::*;
+        Ok(Some(match &self.value {
+            Count(n) => Value::Int8(*n),
+            SumInt(n) => n.map(Value::Int8).unwrap_or(Value::Null),
+            SumFloat(n) => n.map(|v| Value::Float8(if self.count == 0 { v } else { v / self.count as f64 })).unwrap_or(Value::Null),
+            Extreme(v) | Fold(_,v) => v.clone(),
+            Numbers(a) => a.finish()?.map(Value::Number).unwrap_or(Value::Null),
+            FloatStats(op,a) => a.finish(op),
+            _ => return Ok(None),
+        }))
+    }
+
+    pub fn finish(mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value]) -> Result<Value, SqlError> {
+        if !spec.order.is_empty() {
+            let mut items = std::mem::take(&mut self.ordered);
+            items.sort_by(|a,b| crate::compare_keys(&a.0,&b.0,&spec.order));
+            if let AggFunc::Ordered(op) = spec.func {
+                let v = match &spec.direct { Some(b) => eval(engine,b,row,&[])?, None => Value::Null };
+                return crate::stats::ordered(op,&items,v,&spec.order);
+            }
+            for (_,v,sep) in items { self.add(engine,spec,v,sep)?; }
+        }
         let value = self.value.finish()?;
         if self.count == 0 { return Ok(value); }
         match value {
@@ -400,6 +472,7 @@ enum Accumulator {
     Count(i64),
     SumInt(Option<i64>),
     Numbers(numeric::Accumulator),
+    FloatStats(&'static str,crate::stats::Moments),
     Array(json::ArrayAgg,bool),
     Object(json::ObjectAgg,bool),
     SumFloat(Option<f64>),
@@ -414,6 +487,8 @@ impl Accumulator {
             AggFunc::Ranges(name) => Accumulator::Ranges(spec.ty,name,Vec::new()),
             AggFunc::Bits(op) => Accumulator::Fold(op,Value::Null),
             AggFunc::CountStar | AggFunc::Count => Accumulator::Count(0),
+            AggFunc::Ordered(_) => Accumulator::Extreme(Value::Null),
+            AggFunc::FloatStats(op) => Accumulator::FloatStats(op,crate::stats::Moments::default()),
             AggFunc::Stats(op) => Accumulator::Numbers(numeric::Accumulator::new(op)),
             AggFunc::JsonArray(b) => Accumulator::Array(json::ArrayAgg::default(),b),
             AggFunc::JsonObject(b) => Accumulator::Object(json::ObjectAgg::default(),b),
@@ -464,6 +539,7 @@ impl Accumulator {
                 };
                 *sum = next;
             }
+            Accumulator::FloatStats(op,a) => a.add(op,value,sep)?,
             Accumulator::Numbers(a) => match value {
                 Value::Int2(x) => a.add_i64(x as i64)?,
                 Value::Int4(x) => a.add_i64(x as i64)?,
@@ -541,6 +617,7 @@ impl Accumulator {
             Accumulator::Fold(_,v) => v,
             Accumulator::Count(n) => Value::Int8(n),
             Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
+            Accumulator::FloatStats(op,a) => a.finish(op),
             Accumulator::Numbers(s) => s.finish()?.map(Value::Number).unwrap_or(Value::Null),
             Accumulator::Array(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
             Accumulator::Array(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),

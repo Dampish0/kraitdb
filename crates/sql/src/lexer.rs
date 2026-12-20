@@ -277,10 +277,9 @@ impl<'a> Lexer<'a> {
             }
         }
         if bytes.contains(&0) {
-            return Err(SqlError::at(
+            return Err(SqlError::new(
                 codes::CHARACTER_NOT_IN_REPERTOIRE,
                 String::from("invalid byte sequence for encoding \"UTF8\": 0x00"),
-                start,
             ));
         }
         match String::from_utf8(bytes) {
@@ -342,6 +341,33 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self, start: usize) -> Result<TokenKind, SqlError> {
         let mut text = String::new();
+        let base = match (self.peek(0), self.peek(1)) {
+            (Some(b'0'), Some(b'x' | b'X')) => 16,
+            (Some(b'0'), Some(b'o' | b'O')) => 8,
+            (Some(b'0'), Some(b'b' | b'B')) => 2,
+            _ => 0,
+        };
+        if base != 0 {
+            self.pos += 2;
+            let mut value = 0i128;
+            let mut any = false;
+            while let Some(c) = self.peek(0) {
+                if c == b'_' && self.peek(1).map_or(false, |b| (b as char).is_digit(base)) {
+                    self.pos += 1;
+                    continue;
+                }
+                let d = match (c as char).to_digit(base) { Some(d) => d, None => break };
+                value = value.checked_mul(base as i128).and_then(|v| v.checked_add(d as i128))
+                    .ok_or_else(|| SqlError::at("22003", "value overflows numeric format".to_string(), start))?;
+                any = true;
+                self.pos += 1;
+            }
+            if !any {
+                let kind = match base { 16 => "hexadecimal", 8 => "octal", _ => "binary" };
+                return Err(syntax(format!("invalid {} integer at or near \"{}\"", kind, self.text(start,self.pos)),start));
+            }
+            if !self.peek(0).map_or(false, is_ident_char) { return Ok(TokenKind::Number(value.to_string())); }
+        }
         self.digits(&mut text);
         if self.peek(0) == Some(b'.') && self.peek(1) != Some(b'.') {
             text.push('.');

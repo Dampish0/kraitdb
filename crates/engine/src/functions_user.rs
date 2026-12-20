@@ -467,7 +467,7 @@ impl Engine {
     }
 
     pub(super) fn function_columns(&self, b: &Bound, alias: &str) -> Result<Vec<join::Slot>,SqlError> {
-        Ok(self.outputs(b)?.iter().map(|(n,ty)| join::Slot {
+        Ok(self.outputs(b)?.iter().map(|(n,ty)| join::Slot { wire: None,
             name: if n.is_empty() { alias.to_string() } else { n.clone() },
             table: alias.to_string(), ty: *ty, typmod: -1, origin: None,
         }).collect())
@@ -655,7 +655,7 @@ impl Engine {
         match stmt {
             Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
             Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
-            Statement::Commit | Statement::Rollback | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
+            Statement::Commit | Statement::Rollback | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
                 return Err(SqlError::new("0A000", "transaction control in procedures is not supported".to_string())),
             _ => {}
         }
@@ -682,6 +682,27 @@ impl Engine {
         Ok(r)
     }
 
+    /// Keep the statement and plan construction temporaries off the stack
+    /// during execution. Cached recursive calls only need the shared plan.
+    fn prepare_spi(&self, stmt: Statement) -> Result<Arc<Prepared>,SqlError> {
+        Ok(Arc::new(match stmt {
+            Statement::Select(s) => Prepared::Select(self.plan(&s,None,None)?),
+            Statement::Insert(s) => {
+                let plan = self.bind_insert(&s)?;
+                Prepared::Insert(s,plan)
+            }
+            Statement::Update(s) => {
+                let (filter,values) = self.bind_update(&s)?;
+                Prepared::Update(s,filter,values)
+            }
+            Statement::Delete(s) => {
+                let filter = self.bind_delete(&s)?;
+                Prepared::Delete(s,filter)
+            }
+            other => Prepared::Command(other),
+        }))
+    }
+
     fn spi_query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let shape = self.parameters(vars);
         let key = (self.runtime.generation.load(Order::Relaxed),format!("{:?}\0{}",self.path_ids(true),text),shape);
@@ -696,22 +717,7 @@ impl Engine {
                     last = self.spi_statement(&stmt)?;
                     continue;
                 }
-                let p = Arc::new(match stmt {
-                    Statement::Select(s) => Prepared::Select(self.plan(&s,None,None)?),
-                    Statement::Insert(s) => {
-                        let plan = self.bind_insert(&s)?;
-                        Prepared::Insert(s,plan)
-                    }
-                    Statement::Update(s) => {
-                        let (filter,values) = self.bind_update(&s)?;
-                        Prepared::Update(s,filter,values)
-                    }
-                    Statement::Delete(s) => {
-                        let filter = self.bind_delete(&s)?;
-                        Prepared::Delete(s,filter)
-                    }
-                    other => Prepared::Command(other),
-                });
+                let p = self.prepare_spi(stmt)?;
                 let mut plans = self.plans.0.lock().unwrap_or_else(|e| e.into_inner());
                 if plans.len() >= 512 { plans.clear(); }
                 plans.insert(key, p.clone());

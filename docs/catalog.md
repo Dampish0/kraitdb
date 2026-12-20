@@ -124,11 +124,10 @@ writer reservation. Restores may restate the existing table or schema owner.
 An ownership change still fails. Initial public-schema ACL metadata reflects
 PostgreSQL 17 defaults. Krait has no GRANT or REVOKE implementation.
 
-The pg_dump dependency walk uses recursive UNION. Krait supports a direct
-reference to the work table in the right arm, with a limit of 1,024 passes
-and 100,000 accumulated rows. UNION deduplicates each frontier. The executor
-checks cancellation between passes. This subset excludes recursive queries
-with a top-level sort or limit in the CTE.
+The pg_dump dependency walk uses the same [recursive UNION executor](query.md#ctes-and-from)
+as user queries. Each iteration sees the preceding frontier. UNION removes
+duplicates across iterations. The executor checks cancellation and limits
+estimated working memory to 128 MiB.
 
 ## Reproducing client checks
 

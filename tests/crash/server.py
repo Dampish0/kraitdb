@@ -45,7 +45,10 @@ def server(root, stop=signal.SIGTERM):
                 raise RuntimeError("startup failed or timed out")
             yield proc
             if proc.poll() is None:
-                proc.send_signal(stop)
+                if stop == signal.SIGTERM:
+                    proc.terminate()
+                else:
+                    proc.send_signal(stop)
                 assert proc.wait(30) == 0
                 assert b"clean shutdown" in log.read_bytes()
             else:

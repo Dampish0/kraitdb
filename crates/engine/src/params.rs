@@ -105,6 +105,7 @@ impl Engine {
         if let Kind::User(oid, _) = b.kind {
             if self.objects.functions.get(&oid).map_or(false, |f| f.outputs.is_empty()) { return (2278, 4); }
         }
+        if let Some(oid) = b.wire() { return (oid,if oid == 2206 { 4 } else { -1 }); }
         if let Kind::Param(n) = b.kind {
             if let Some(p) = &self.params {
                 let oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());

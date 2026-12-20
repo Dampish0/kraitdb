@@ -15,6 +15,25 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Jsonb(j) => Some(j.to_string()),
         Value::JsonPath(p) => Some(p.to_string()),
         Value::Array(_,a) => Some(crate::arrays::output(a,zone)),
+        Value::Record(fields) => {
+            let mut out = String::new();
+            out.push('(');
+            for (i,field) in fields.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                if let Some(v) = format_in(field,zone) {
+                    let quote = v.is_empty() || v.chars().any(|c| c.is_ascii_whitespace()
+                        || matches!(c,','|'('|')'|'"'|'\\'));
+                    if quote { out.push('"'); }
+                    for c in v.chars() {
+                        if matches!(c,'"'|'\\') { out.push(c); }
+                        out.push(c);
+                    }
+                    if quote { out.push('"'); }
+                }
+            }
+            out.push(')');
+            Some(out)
+        }
         Value::Int2(v) => Some(v.to_string()),
         Value::Float4(v) => Some(builtins::numbers::real_out(*v,1)),
         Value::Bytea(v) => Some(builtins::bytea::output(v,true)),

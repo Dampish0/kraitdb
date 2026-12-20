@@ -29,7 +29,15 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([configurable authentication](docs/auth.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md). See [data changes and constraints](docs/dml.md) for generated keys, savepoints, upserts and foreign keys. The [end-to-end suite](tests/e2e) compares SQL statements and wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Native connections are plaintext. See [TLS proxy setup](docs/tls-proxy.md) for encrypted client connections. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time.
+
+See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
+
+See [data changes and constraints](docs/dml.md) for generated keys, savepoints, upserts and foreign keys. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, recursive CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
+
+PostgreSQL 17.11 and durable Krait passed all 5,008 [end-to-end statements](tests/e2e) and 102 wire transcripts, including documented deviations checked by SQLSTATE. The separate [compatibility corpus](docs/compat.md) matched 3,654 of 3,919 statements, retaining every match from both parents.
+
+Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 
 Catalog v6 combines namespace, array, identity and constraint metadata. See [catalog formats](docs/catalog.md) for upgrade compatibility.
 

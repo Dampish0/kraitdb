@@ -15,6 +15,10 @@ impl<T: Element> Parser<'_, T> {
         SqlError::new("22P02", format!("malformed array literal: \"{}\"", self.raw))
     }
 
+    fn unexpected_end(&self) -> SqlError {
+        self.bad().with_detail("Unexpected end of input.".to_string())
+    }
+
     fn skip(&mut self) {
         while self.chars.peek().map_or(false, |c| space(*c)) { self.chars.next(); }
     }
@@ -66,12 +70,12 @@ impl<T: Element> Parser<'_, T> {
         let mut s = String::new();
         let mut end = 0;
         loop {
-            let c = self.chars.peek().copied().ok_or_else(|| self.bad())?;
+            let c = self.chars.peek().copied().ok_or_else(|| self.unexpected_end())?;
             if !quoted && (c == T::DELIM || c == '}') { break; }
             self.chars.next();
             if c == '\\' {
                 escaped = true;
-                s.push(self.chars.next().ok_or_else(|| self.bad())?);
+                s.push(self.chars.next().ok_or_else(|| self.unexpected_end())?);
             } else if quoted && c == '"' {
                 return T::input(&s).map(Some);
             } else if !quoted && matches!(c, '{' | '"') {
@@ -112,6 +116,7 @@ impl<T: Element> Parser<'_, T> {
             len = len.checked_add(1).ok_or_else(size)?;
             self.skip();
             if self.eat('}') { break; }
+            if self.chars.peek().is_none() { return Err(self.unexpected_end()); }
             if !self.eat(T::DELIM) { return Err(self.bad()); }
         }
         shape.insert(0, (len, 1));

@@ -117,7 +117,7 @@ to a 1 MiB call budget unless the caller provisions a session stack.
 The initial address probe in kraitd measured 27,584 bytes per recursive
 PL/pgSQL call and 16,304 per SQL call between levels 100 and 900. A
 self-firing trigger used 19,232 bytes per call and an alternating EXECUTE
-and SQL chain averaged 19,024. The final binary without logging reached
+and SQL chain averaged 19,024. The original binary without logging reached
 1,209 and 2,060 respectively for pd_pl and pd_sql in plpgsql_depth.sql.
 At a 32 MiB cutoff these correspond to approximately 27.1 and 15.9 KiB
 per level. The first failing inputs were 1,210 and 2,061. Depth depends
@@ -125,7 +125,10 @@ on the expression, compiler and build. The engine recursion_budget test
 uses the same reservation and searches for adjacent success and failure
 on both paths without hardcoding frame sizes. In the proved test build,
 PL/pgSQL passed at 1,208 and failed at 1,209. SQL passed at 2,058 and
-failed at 2,059. Both builds leave over 300 PL/pgSQL levels above 900.
+failed at 2,059. On the merged query and DML build, SPI constructs
+plans in a separate function so the planning temporaries leave the stack
+before execution. The proved engine test passed at 1,017 PL/pgSQL levels
+and 1,488 SQL levels. The next level in each case returned 54001.
 
 ## Trigger execution
 

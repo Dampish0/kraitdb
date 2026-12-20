@@ -1,3 +1,31 @@
+-- function hint
+E {'S': 'ERROR', 'C': '42883', 'M': 'function nonexistent_query_fn(integer) does not exist', 'P': '8', 'H': 'No function matches the given name and argument types. You might need to add explicit type casts.'}
+Z 49
+-- array detail
+E {'S': 'ERROR', 'C': '22P02', 'M': 'malformed array literal: "{1,2"', 'D': 'Unexpected end of input.', 'P': '8'}
+Z 49
+-- window
+1
+t 000100000017
+T [('x', False, 0, 23, 4, -1, 0), ('sum', False, 0, 20, 8, -1, 0)]
+2
+T [('x', False, 0, 23, 4, -1, 0), ('sum', False, 0, 20, 8, -1, 0)]
+D 000200000001310000000131
+D 000200000001320000000133
+D 000200000001330000000136
+C 53454c454354203300
+Z 49
+-- lockstep SRFs
+1
+t 000100000017
+T [('unnest', False, 0, 23, 4, -1, 0), ('generate_series', False, 0, 23, 4, -1, 0)]
+2
+T [('unnest', False, 0, 23, 4, -1, 0), ('generate_series', False, 0, 23, 4, -1, 0)]
+D 000200000001330000000131
+D 000200000001340000000132
+D 0002ffffffff0000000133
+C 53454c454354203300
+Z 49
 -- table
 C 435245415445205441424c4500
 Z 49

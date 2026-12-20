@@ -2,7 +2,7 @@
 
 **Without `--hba FILE`, kraitd warns at startup and trusts every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
 
-Krait currently speaks plaintext TCP. Use loopback or a protected transport. SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Authentication controls admission only. Every database name still refers to the same cluster catalog, and there are no per-role SQL privileges.
+Krait currently speaks plaintext TCP. Use loopback, a protected transport, or a [TLS-terminating proxy](tls-proxy.md). SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Authentication controls admission only. Every database name still refers to the same cluster catalog, and there are no per-role SQL privileges.
 
 ## Start with SCRAM
 

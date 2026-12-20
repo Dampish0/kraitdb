@@ -11,17 +11,40 @@ type CachedRows = Arc<Mutex<Option<Vec<Row>>>>;
 #[derive(Clone)]
 pub(crate) struct Execution<'a> {
     pub engine: &'a Engine,
+    pub missing: Vec<Bound>,
+    working: BTreeMap<usize,Arc<Vec<Row>>>,
+    work_budget: Option<Arc<Mutex<usize>>>,
     ctes: BTreeMap<usize, (&'a Plan, &'a [Value], CachedRows)>,
 }
 
 impl<'a> Execution<'a> {
     pub fn new(engine: &'a Engine) -> Execution<'a> {
-        Execution { engine, ctes: BTreeMap::new() }
+        Execution { engine, work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
+    }
+
+    /// A branching recursive join can exhaust memory in one iteration,
+    /// before the UNION node sees its first row. Charge producers too.
+    pub fn charge(&self,row: &[Value]) -> Result<(),SqlError> {
+        if let Some(budget) = &self.work_budget {
+            let bytes = row.iter().fold(64usize,|size,v| {
+                let extra = match v {
+                    Value::Int4(_) | Value::Int8(_) | Value::Bool(_) | Value::Null => 0,
+                    Value::Text(t) => t.len(),
+                    _ => display(v).len(),
+                };
+                size.saturating_add(96).saturating_add(extra)
+            });
+            let mut left = budget.lock().map_err(|_| recursion_limit())?;
+            *left = left.checked_sub(bytes).ok_or_else(recursion_limit)?;
+        }
+        Ok(())
     }
 
     pub fn cte(&self, id: usize) -> Result<Vec<Row>, SqlError> {
+        if let Some(rows) = self.working.get(&id) { return Ok(rows.as_ref().clone()); }
         let error = || SqlError::new(codes::INTERNAL_ERROR, String::from("CTE unavailable"));
         let (plan, outer, cache) = self.ctes.get(&id).ok_or_else(error)?;
+        if plan.inline { return plan.execute(self,outer); }
         if let Some(rows) = &*cache.lock().map_err(|_| error())? {
             return Ok(rows.clone());
         }
@@ -62,6 +85,9 @@ fn resolve_key(binder: &mut Binder, e: &sql::Expr, targets: &[Target]) -> Result
 }
 
 fn check_key(b: &Bound) -> Result<(), SqlError> {
+    if matches!(b.kind, Kind::Extra(_)) {
+        return Err(SqlError::at("42P20","window functions are not allowed in GROUP BY".to_string(),b.pos));
+    }
     if matches!(b.kind, Kind::Agg(_)) {
         return Err(SqlError::at(codes::GROUPING_ERROR, String::from("aggregate functions are not allowed in GROUP BY"), b.pos));
     }
@@ -73,7 +99,7 @@ fn check_key(b: &Bound) -> Result<(), SqlError> {
 fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: Option<usize>) -> Result<(), SqlError> {
     if offset.is_none() && keys.contains(b) { return Ok(()); }
     match &b.kind {
-        Kind::Column(i) => {
+        Kind::WireColumn(i,_) | Kind::Column(i) => {
             let slot = match i.checked_sub(offset.unwrap_or(0)) {
                 Some(index) if index < width => index,
                 _ => return Ok(()),
@@ -188,11 +214,17 @@ impl Group {
 pub(crate) struct Plan {
     inputs: Vec<join::Input>,
     ctes: Vec<(usize, Plan)>,
+    recursive: Option<Recursive>,
+    inline: bool,
     set: Option<Box<SetPlan>>,
     width: usize,
     pub(super) targets: Vec<Target>,
     filter: Option<Bound>,
     group: Vec<Bound>,
+    sets: Vec<Vec<usize>>,
+    windows: Vec<window::Call>,
+    srfs: Vec<(usize,srf::Function)>,
+    extra: usize,
     aggregates: Vec<AggSpec>,
     having: Option<Bound>,
     sort: Vec<SortKey>,
@@ -223,6 +255,34 @@ impl Plan {
         Ok((values, keys))
     }
 
+    /// Expand target SRFs together. The longest determines cardinality.
+    fn emit(&self, db: &Execution, row: &[Value], finished: &mut Row, output: &mut Vec<(Row,Row)>) -> Result<(),SqlError> {
+        if self.srfs.is_empty() {
+            let item = self.project(db,row,finished)?;
+            db.charge(&item.0)?;
+            output.push(item);
+            return Ok(());
+        }
+        let mut sets = Vec::new();
+        let mut n = 0usize;
+        for (slot,f) in &self.srfs {
+            let rows = f.rows(db,row,finished)?;
+            n = n.max(rows.len());
+            sets.push((*slot,rows));
+        }
+        for i in 0..n {
+            db.engine.check_cancel()?;
+            for (slot,rows) in &sets {
+                let v = rows.get(i).and_then(|r| r.first()).cloned().unwrap_or(Value::Null);
+                window::put(finished,*slot,v)?;
+            }
+            let item = self.project(db,row,finished)?;
+            db.charge(&item.0)?;
+            output.push(item);
+        }
+        Ok(())
+    }
+
     pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>) -> Result<(), SqlError> {
         let mut depth = 0;
         if self.limit.is_some() || self.offset.is_some() {
@@ -236,7 +296,9 @@ impl Plan {
             else { explain::node(lines, depth, "Sort"); }
             depth += 6;
         }
-        if !self.group.is_empty() || !self.aggregates.is_empty() || self.having.is_some() {
+        if !self.srfs.is_empty() { explain::node(lines, depth, "ProjectSet"); depth += 6; }
+        if !self.windows.is_empty() { explain::node(lines, depth, "WindowAgg"); depth += 6; }
+        if !self.sets.is_empty() {
             explain::node(lines, depth, if self.group.is_empty() { "Aggregate" } else { "HashAggregate" });
             depth += 6;
         }
@@ -260,36 +322,54 @@ impl Plan {
     }
 
     fn path<'a>(&self, engine: &Execution, table: &'a Table) -> access::Path<'a> {
-        let ordered = self.limit.is_some() && self.group.is_empty() && self.aggregates.is_empty() && self.having.is_none();
+        let ordered = self.limit.is_some() && self.sets.is_empty() && self.windows.is_empty() && self.srfs.is_empty();
         access::Path::choose(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] })
     }
 
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut nested;
-        let engine = if self.ctes.is_empty() {
+        let engine = if self.ctes.is_empty() && engine.missing.is_empty() {
             engine
         } else {
             nested = engine.clone();
+            nested.missing.clear();
             for (id, plan) in &self.ctes {
                 nested.ctes.insert(*id, (plan, outer, Arc::new(Mutex::new(None))));
             }
             &nested
         };
+        if let Some(rec) = &self.recursive {
+            return rec.execute(self.set.as_ref().ok_or_else(scalar::bad)?,engine,outer,usize::MAX);
+        }
         let offset = eval_limit(engine, &self.offset, "OFFSET")?.unwrap_or(0);
         let limit = eval_limit(engine, &self.limit, "LIMIT")?.unwrap_or(usize::MAX);
         if limit == 0 { return Ok(Vec::new()); }
-        let grouped = !self.aggregates.is_empty() || !self.group.is_empty() || self.having.is_some();
-        let mut empty = vec![Value::Null; self.width];
-        empty.extend_from_slice(outer);
+        let grouped = !self.sets.is_empty();
         let mut groups = BTreeMap::new();
-        if grouped && self.group.is_empty() {
-            groups.insert(Vec::new(), Group::new(&empty, &self.aggregates));
+        let mut pending = Vec::new();
+        let mut contexts = Vec::new();
+        for (id,set) in self.sets.iter().enumerate() {
+            if set.is_empty() {
+                let mut empty = vec![Value::Null; self.width];
+                empty.extend_from_slice(outer);
+                groups.insert((id,Vec::new()),Group::new(&empty,&self.aggregates));
+            }
+            let mut context = engine.clone();
+            context.missing = self.group.iter().enumerate().filter(|(_,key)| !set.iter().any(|&i| self.group.get(i) == Some(*key))).map(|(_,b)| b.clone()).collect();
+            contexts.push(context);
         }
         let mut output = Vec::new();
         let base = self.base(engine.engine)?;
         let path = base.map(|t| self.path(engine, t)).unwrap_or_default();
         let sort = !self.sort.is_empty() && !path.ordered;
-        let early = !grouped && !sort && self.distinct.is_none();
+        let early = !grouped && self.windows.is_empty() && !sort && self.distinct.is_none();
+        // Volatile targets such as nextval must see the final order and
+        // only the rows surviving OFFSET and LIMIT. For plain scans keep
+        // the input until then, unless sorting itself needs a volatile key.
+        let late = (sort || offset != 0) && !grouped && self.distinct.is_none()
+            && self.windows.is_empty() && self.srfs.is_empty()
+            && self.targets.iter().any(|t| !repeatable(&t.bound))
+            && self.sort.iter().all(|k| repeatable(&k.bound));
         let mut consume = |mut input: Row| -> Result<bool, SqlError> {
             engine.engine.check_cancel()?;
             input.extend_from_slice(outer);
@@ -298,29 +378,32 @@ impl Plan {
                 if !is_true(&eval(engine, f, row, &[])?) { return Ok(true); }
             }
             if grouped {
-                let mut key = Vec::new();
-                for b in &self.group {
-                    catalog::encode_key_part(&eval(engine, b, row, &[])?, &mut key);
-                }
-                let g = groups.entry(key).or_insert_with(|| Group::new(row, &self.aggregates));
-                for (spec, state) in self.aggregates.iter().zip(g.states.iter_mut()) {
-                    state.step(engine, spec, row)?;
-                }
-            } else {
-                if let [t] = self.targets.as_slice() {
-                    if engine.engine.returns_set(&t.bound) {
-                        for value in engine.engine.function_rows(engine,&t.bound,row,&[])? {
-                            let mut keys = Vec::new();
-                            for k in &self.sort {
-                                if k.bound == t.bound { keys.push(value.first().cloned().unwrap_or(Value::Null)); }
-                                else { keys.push(eval(engine,&k.bound,row,&[])?); }
-                            }
-                            output.push((value,keys));
-                        }
-                        return Ok(!early || output.len() < offset.saturating_add(limit));
+                let mut values = Vec::new();
+                for b in &self.group { values.push(eval(engine,b,row,&[])?); }
+                for (id,set) in self.sets.iter().enumerate() {
+                    let mut key = Vec::new();
+                    for i in set {
+                        catalog::encode_key_part(values.get(*i).ok_or_else(scalar::bad)?,&mut key);
+                    }
+                    let g = groups.entry((id,key)).or_insert_with(|| Group::new(row, &self.aggregates));
+                    for (spec, state) in self.aggregates.iter().zip(g.states.iter_mut()) {
+                        state.step(engine, spec, row,&[])?;
                     }
                 }
-                output.push(self.project(engine, row, &[])?);
+            } else if !self.windows.is_empty() {
+                engine.charge(row)?;
+                pending.push(window::Input { row:input,finished:vec![Value::Null;self.extra],set:0,keys:Vec::new() });
+            } else if late {
+                let mut keys = Vec::new();
+                for k in &self.sort { keys.push(eval(engine,&k.bound,row,&[])?); }
+                engine.charge(row)?;
+                output.push((input,keys));
+            } else if self.srfs.is_empty() {
+                let item = self.project(engine,row,&[])?;
+                engine.charge(&item.0)?;
+                output.push(item);
+            } else {
+                self.emit(engine,row,&mut vec![Value::Null;self.extra],&mut output)?;
             }
             Ok(!early || output.len() < offset.saturating_add(limit))
         };
@@ -329,27 +412,53 @@ impl Plan {
                 for row in engine.engine.system_rows(table)? { if !consume(row)? { break; } }
             } else {
                 let calls = !engine.engine.objects.functions.is_empty() && (
-                    self.targets.iter().any(|t| t.bound.can_call()) || self.sort.iter().any(|k| k.bound.can_call())
+                    self.srfs.iter().any(|(_,f)| f.can_call()) || self.targets.iter().any(|t| t.bound.can_call()) || self.sort.iter().any(|k| k.bound.can_call())
                     || self.filter.as_ref().map_or(false, Bound::can_call) || self.group.iter().any(Bound::can_call)
                     || self.aggregates.iter().any(|a| a.arg.as_ref().map_or(false, Bound::can_call)
-                        || a.separator.as_ref().map_or(false, Bound::can_call)));
+                        || a.separator.as_ref().map_or(false, Bound::can_call)
+                        || a.filter.as_ref().map_or(false, Bound::can_call)
+                        || a.order.iter().any(|k| k.bound.can_call())));
                 path.scan(engine.engine, table, calls, |_, row| consume(row))?;
             }
         } else {
+            let demand = if early && self.filter.is_none() && self.srfs.is_empty() && self.inputs.len() == 1 {
+                self.inputs.first().and_then(join::Input::simple_cte)
+            } else { None };
             let source = match &self.set {
                 Some(set) => set.execute(engine, outer)?,
-                None => join::scan(engine, &self.inputs, outer)?,
+                None => match demand.and_then(|id| engine.ctes.get(&id)) {
+                    Some((plan,base,_)) if plan.recursive.is_some() && limit != usize::MAX && engine.working.is_empty() => {
+                        let rec = plan.recursive.as_ref().ok_or_else(scalar::bad)?;
+                        rec.execute(plan.set.as_ref().ok_or_else(scalar::bad)?,engine,base,offset.saturating_add(limit))?
+                    }
+                    _ => join::scan(engine, &self.inputs, outer)?,
+                },
             };
             for row in source { if !consume(row)? { break; } }
         }
-        for (_, g) in groups {
+        for ((id,_), g) in groups {
             engine.engine.check_cancel()?;
+            let context = contexts.get(id).ok_or_else(scalar::bad)?;
             let mut finished = Vec::new();
-            for state in g.states { finished.push(state.finish()?); }
-            if let Some(h) = &self.having {
-                if !is_true(&eval(engine, h, &g.row, &finished)?) { continue; }
+            for (spec,state) in self.aggregates.iter().zip(g.states) {
+                finished.push(state.finish(engine,spec,&g.row)?);
             }
-            output.push(self.project(engine, &g.row, &finished)?);
+            finished.resize(finished.len().saturating_add(self.extra),Value::Null);
+            if let Some(h) = &self.having {
+                if !is_true(&eval(context,h,&g.row,&finished)?) { continue; }
+            }
+            if self.windows.is_empty() {
+                self.emit(context,&g.row,&mut finished,&mut output)?;
+            } else {
+                pending.push(window::Input { row:g.row,finished,set:id,keys:Vec::new() });
+            }
+        }
+        if !self.windows.is_empty() {
+            if contexts.is_empty() { contexts.push(engine.clone()); }
+            for call in &self.windows { call.run(&contexts,&mut pending)?; }
+        }
+        for mut r in pending {
+            self.emit(contexts.get(r.set).unwrap_or(engine),&r.row,&mut r.finished,&mut output)?;
         }
         if sort {
             output.sort_by(|a, b| compare_keys(&a.1, &b.1, &self.sort));
@@ -369,7 +478,14 @@ impl Plan {
                 seen.insert(key)
             });
         }
-        Ok(output.into_iter().skip(offset).take(limit).map(|(values, _)| values).collect())
+        let rows = output.into_iter().skip(offset).take(limit).map(|(values, _)| values);
+        if late {
+            return rows.map(|row| {
+                engine.engine.check_cancel()?;
+                self.targets.iter().map(|t| eval(engine,&t.bound,&row,&[])).collect()
+            }).collect();
+        }
+        Ok(rows.collect())
     }
 }
 
@@ -379,12 +495,12 @@ impl Engine {
     }
 
     pub(super) fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
-        self.plan_query(s,outer,hidden,resolve_unknown,None)
-    }
-
-    fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
-        resolve_unknown: bool,recursive: Option<&sql::Cte>) -> Result<Plan,SqlError> {
+        let depth = hidden.map_or(0,|s| s.plan_depth).max(outer.map_or(0,|s| s.plan_depth));
+        if depth >= 80 {
+            return Err(SqlError::new("54001","stack depth limit exceeded".to_string()));
+        }
         let mut env = hidden.cloned().unwrap_or_default();
+        env.plan_depth = depth + 1;
         if hidden.is_none() {
             if let Some(scope) = outer { env.ctes = scope.ctes.clone(); }
         }
@@ -395,20 +511,7 @@ impl Engine {
             if !names.insert(c.name.name.clone()) {
                 return Err(SqlError::at("42712", format!("WITH query name \"{}\" specified more than once", c.name.name), at));
             }
-            let work = if c.recursive { Some(c) } else { None };
-            let plan = self.plan_query(&c.query,outer,Some(&env),true,work)?;
-            if c.columns.len() > plan.targets.len() {
-                return Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE, format!(
-                    "WITH query \"{}\" has {} columns available but {} columns specified",
-                    c.name.name, plan.targets.len(), c.columns.len()), at));
-            }
-            let mut slots = Vec::new();
-            for (i, t) in plan.targets.iter().enumerate() {
-                slots.push(join::Slot {
-                    name: c.columns.get(i).map_or_else(|| t.name.clone(), |a| a.name.clone()),
-                    table: c.name.name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
-                });
-            }
+            let (plan,slots) = self.bind_cte(c,outer,&env)?;
             env.ctes.insert(c.name.name.clone(), (at, slots));
             ctes.push((at, plan));
         }
@@ -416,12 +519,12 @@ impl Engine {
         let mut set = None;
         let mut targets = Vec::new();
         if let Some(compound) = &s.set {
-            let (branches, columns) = self.plan_set(compound, outer, Some(&env),recursive)?;
+            let (branches, columns) = self.plan_set(compound, outer, Some(&env))?;
             set = Some(Box::new(branches));
             targets = columns;
             for (i, t) in targets.iter().enumerate() {
                 namespace.visible.push(i);
-                namespace.columns.push(join::Slot {
+                namespace.columns.push(join::Slot { wire: t.bound.wire(),
                     name: t.name.clone(), table: String::new(), ty: t.bound.ty, typmod: t.bound.typmod, origin: None,
                 });
             }
@@ -431,6 +534,13 @@ impl Engine {
         let scope = Some(&namespace);
         let mut binder = Binder::query(self, scope, "SELECT");
         binder.aggregates_allowed = true;
+        for (id,w) in &s.windows {
+            if binder.named.iter().any(|(k,_)| k.name == id.name) {
+                return Err(SqlError::at("42P20",format!("window \"{}\" is already defined",id.name),id.position));
+            }
+            let def = binder.resolve_window(w)?;
+            binder.named.push((id.clone(),def));
+        }
         for item in &s.items {
             match item {
                 SelectItem::Wildcard { position } | SelectItem::TableWildcard { position, .. } => {
@@ -542,13 +652,45 @@ impl Engine {
             Some(e) => Some(bind_limit(self, &env, e, "LIMIT")?),
             None => None,
         };
+        let mut sets = Vec::new();
+        let mut seen = BTreeSet::new();
+        for raw in &s.sets {
+            let mut set = Vec::new();
+            for &i in raw {
+                let key = group.get(i).ok_or_else(scalar::bad)?;
+                let k = group.iter().position(|b| b == key).ok_or_else(scalar::bad)?;
+                if !set.contains(&k) { set.push(k); }
+            }
+            set.sort();
+            if !s.group_distinct || seen.insert(set.clone()) { sets.push(set); }
+        }
+        for arg in &binder.grouping {
+            if !group.contains(arg) {
+                return Err(SqlError::at("42803","arguments to GROUPING must be grouping expressions of the associated query level".to_string(),arg.pos));
+            }
+        }
         let aggregates = binder.aggregates;
-        if !aggregates.is_empty() || !group.is_empty() || having.is_some() {
+        let windows = binder.windows;
+        let srfs = binder.srfs;
+        let extra = binder.extra;
+        if !aggregates.is_empty() || !sets.is_empty() || having.is_some() {
+            if sets.is_empty() { sets.push(Vec::new()); }
+            for w in &windows {
+                for b in w.expressions() { check_group(b,&group,&namespace,width,None)?; }
+            }
+            for (_,f) in &srfs {
+                for b in f.arguments() { check_group(b,&group,&namespace,width,None)?; }
+            }
+            for a in &aggregates {
+                if let Some(b) = &a.direct { check_group(b,&group,&namespace,width,None)?; }
+            }
             for t in &targets { check_group(&t.bound, &group, &namespace, width, None)?; }
             for k in &sort { check_group(&k.bound, &group, &namespace, width, None)?; }
             if let Some(h) = &having { check_group(h, &group, &namespace, width, None)?; }
         }
-        Ok(Plan { inputs, ctes, set, width, targets, filter, group, aggregates, having, sort, distinct, limit, offset })
+        let mut filter = filter;
+        if let Some(b) = &mut filter { access::fold(self,b); }
+        Ok(Plan { inputs, ctes, recursive:None, inline:false, set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
@@ -591,7 +733,6 @@ impl Engine {
 /// selected type in the leaf, before execution, preserving error locations.
 #[derive(Debug, Clone, PartialEq)]
 struct SetPlan {
-    working: Option<usize>,
     op: sql::SetOp,
     all: bool,
     left: Plan,
@@ -600,20 +741,10 @@ struct SetPlan {
 }
 
 impl Engine {
-    fn plan_set(&self, s: &sql::Compound, outer: Option<&Scope>, hidden: Option<&Scope>, recursive: Option<&sql::Cte>)
+    fn plan_set(&self, s: &sql::Compound, outer: Option<&Scope>, hidden: Option<&Scope>)
         -> Result<(SetPlan, Vec<Target>), SqlError> {
-        let mut left = self.plan_branch(&s.left,outer,hidden,recursive.is_some())?;
-        let mut right = if let Some(c) = recursive {
-            // The seed establishes both names and types. Only the recursive
-            // term can see the work table.
-            let mut env = hidden.cloned().unwrap_or_default();
-            let slots = left.targets.iter().enumerate().map(|(i,t)| join::Slot {
-                name: c.columns.get(i).map_or_else(|| t.name.clone(),|a| a.name.clone()),
-                table: c.name.name.clone(),ty: t.bound.ty,typmod: t.bound.typmod,origin: None,
-            }).collect();
-            env.ctes.insert(c.name.name.clone(),(c.name.position,slots));
-            self.plan_branch(&s.right,outer,Some(&env),false)?
-        } else { self.plan_branch(&s.right,outer,hidden,false)? };
+        let mut left = self.plan_branch(&s.left,outer,hidden,false)?;
+        let mut right = self.plan_branch(&s.right,outer,hidden,false)?;
         let name = s.op.name();
         if left.targets.len() != right.targets.len() {
             let pos = right.targets.first().map_or(0, |t| t.bound.pos);
@@ -625,9 +756,6 @@ impl Engine {
         let mut binder = Binder::query(self, None, "set operation");
         for (i, (a, b)) in left.targets.iter_mut().zip(right.targets.iter_mut()).enumerate() {
             let ty = bind::common_type(&[a.bound.clone(), b.bound.clone()], name)?;
-            if recursive.is_some() && ty != a.bound.ty {
-                return Err(SqlError::at("42804","recursive query column type differs from seed".to_string(),b.bound.pos));
-            }
             let typmod = if a.bound.ty == b.bound.ty && a.bound.typmod == b.bound.typmod { a.bound.typmod } else { -1 };
             for col in [&mut a.bound, &mut b.bound] {
                 if col.ty == Type::Unknown { *col = binder.coerce_implicit(col.clone(), ty)?; }
@@ -637,7 +765,7 @@ impl Engine {
             let wire = if a.wire == b.wire { a.wire } else { None };
             targets.push(Target { bound, name: a.name.clone(), origin: None,wire });
         }
-        Ok((SetPlan { working: recursive.map(|c| c.name.position),op: s.op, all: s.all, left, right, types }, targets))
+        Ok((SetPlan { op: s.op, all: s.all, left, right, types }, targets))
     }
 }
 
@@ -658,33 +786,10 @@ impl SetPlan {
         Ok(rows)
     }
 
-    /// Evaluate dependency closures iteratively. Each pass sees just the
-    /// preceding frontier. The enclosing CTE caches the complete result.
-    fn expand(&self,engine: &Execution,outer: &[Value],id: usize,mut frontier: Vec<Row>)
-        -> Result<Vec<Row>,SqlError> {
-        let missing = || SqlError::new("XX000","recursive work table unavailable".to_string());
-        let (_,_,cache) = engine.ctes.get(&id).ok_or_else(missing)?;
-        let mut rows = Vec::new();
-        let mut seen = BTreeSet::new();
-        for _ in 0..1024 {
-            engine.engine.check_cancel()?;
-            if !self.all { frontier.retain(|row| seen.insert(row_key(row))); }
-            if frontier.is_empty() { return Ok(rows); }
-            if rows.len().saturating_add(frontier.len()) > 100000 { break; }
-            rows.extend(frontier.iter().cloned());
-            *cache.lock().map_err(|_| missing())? = Some(frontier);
-            frontier = self.rows(engine,&self.right,outer)?;
-        }
-        Err(SqlError::new("54000","recursive query work limit exceeded".to_string()))
-    }
-
     /// Count right-side occurrences. ALL consumes one occurrence per match,
     /// while DISTINCT visits each left key once, including NULL.
     fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut left = self.rows(engine, &self.left, outer)?;
-        if let Some(id) = self.working {
-            return self.expand(engine,outer,id,left);
-        }
         let right = self.rows(engine, &self.right, outer)?;
         let mut seen = BTreeSet::new();
         if self.op == sql::SetOp::Union {
@@ -707,5 +812,196 @@ impl SetPlan {
             found == (self.op == sql::SetOp::Intersect)
         });
         Ok(left)
+    }
+}
+
+/// A recursive reference reads just the previous iteration's working
+/// table. SEARCH/CYCLE need the ancestry of a particular parent row.
+#[derive(Clone,Debug,PartialEq)]
+struct Recursive {
+    id: usize,
+    search: Option<(bool,Vec<usize>)>,
+    cycle: Option<(Vec<usize>,Bound,Bound)>,
+}
+
+#[derive(Clone,Default)]
+struct Ancestry {
+    search: Row,
+    path: Row,
+    visited: Vec<Vec<u8>>,
+}
+
+/// SEARCH BREADTH compares depth first. Depth-first paths compare the
+/// records lexicographically, so a parent precedes all its descendants.
+fn record(row: &[Value],keys: &[usize],depth: Option<usize>) -> Value {
+    let mut fields = Vec::new();
+    if let Some(n) = depth { fields.push(Value::Int8(n as i64)); }
+    for i in keys { fields.push(row.get(*i).cloned().unwrap_or(Value::Null)); }
+    Value::Record(fields)
+}
+
+fn recursion_limit() -> SqlError {
+    SqlError::new("53200","recursive query exceeded working memory limit".to_string())
+}
+
+impl Recursive {
+    fn execute(&self,set: &SetPlan,engine: &Execution,outer: &[Value],limit: usize) -> Result<Vec<Row>,SqlError> {
+        let mut db = engine.clone();
+        let mut seen = BTreeSet::new();
+        let mut results = Vec::new();
+        db.work_budget = Some(Arc::new(Mutex::new(128usize * 1024 * 1024)));
+        let mut depth = 0usize;
+        let track = self.search.is_some() || self.cycle.is_some();
+        db.working.insert(self.id,Arc::new(Vec::new()));
+        let seed = set.rows(&db,&set.left,outer)?;
+        let mut batches = vec![(Ancestry::default(),seed)];
+        while !batches.is_empty() {
+            db.engine.check_cancel()?;
+            let mut work = Vec::new();
+            let mut next = Vec::new();
+            for (parent,rows) in batches {
+                for mut row in rows {
+                    db.engine.check_cancel()?;
+                    if !set.all && !seen.insert(row_key(&row)) { continue; }
+                    let mut trail = parent.clone();
+                    let mut cycle = false;
+                    let width = row.len();
+                    if let Some((breadth,keys)) = &self.search {
+                        if *breadth { row.push(record(&row,keys,Some(depth))); }
+                        else {
+                            trail.search.push(record(&row,keys,None));
+                            row.push(types::arrays::vector(Type::Unknown,trail.search.clone())?);
+                        }
+                    }
+                    if let Some((keys,yes,no)) = &self.cycle {
+                        let mut key = Vec::new();
+                        for i in keys { catalog::encode_key_part(row.get(*i).ok_or_else(scalar::bad)?,&mut key); }
+                        cycle = trail.visited.contains(&key);
+                        trail.visited.push(key);
+                        trail.path.push(record(&row,keys,None));
+                        row.push(eval(engine,if cycle { yes } else { no },outer,&[])?);
+                        row.push(types::arrays::vector(Type::Unknown,trail.path.clone())?);
+                    }
+                    db.charge(&row)?;
+                    if !cycle {
+                        let base = row.get(..width).ok_or_else(scalar::bad)?.to_vec();
+                        if track { next.push((trail,vec![base])); }
+                        else { work.push(base); }
+                    }
+                    results.push(row);
+                    if results.len() >= limit { return Ok(results); }
+                }
+            }
+            if !work.is_empty() { next.push((Ancestry::default(),work)); }
+            batches = Vec::new();
+            for (trail,rows) in next {
+                db.working.insert(self.id,Arc::new(rows));
+                let children = set.rows(&db,&set.right,outer)?;
+                if !children.is_empty() { batches.push((trail,children)); }
+            }
+            depth = depth.saturating_add(1);
+        }
+        Ok(results)
+    }
+}
+
+fn repeatable(b: &Bound) -> bool {
+    match &b.kind {
+        Kind::User(..) | Kind::Func(bind::Func::Replication(_),_) | Kind::Scalar(_) | Kind::ArrayQuery(_) |
+        Kind::Quantified { .. } | Kind::Exists(_) => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        _ => b.children().iter().all(|c| repeatable(c)),
+    }
+}
+
+fn slots(c: &sql::Cte, plan: &Plan) -> Result<Vec<join::Slot>,SqlError> {
+    if c.columns.len() > plan.targets.len() {
+        return Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE, format!(
+            "WITH query \"{}\" has {} columns available but {} columns specified",
+            c.name.name, plan.targets.len(), c.columns.len()), c.name.position));
+    }
+    let mut slots = Vec::new();
+    for (i,t) in plan.targets.iter().enumerate() {
+        slots.push(join::Slot { wire: t.bound.wire(),
+            name: c.columns.get(i).map_or_else(|| t.name.clone(), |a| a.name.clone()),
+            table: c.name.name.clone(), ty:t.bound.ty, typmod:t.bound.typmod,origin:t.origin,
+        });
+    }
+    Ok(slots)
+}
+
+fn recursive_keys(names: &[sql::Ident],slots: &[join::Slot]) -> Result<Vec<usize>,SqlError> {
+    let mut keys = Vec::new();
+    for id in names {
+        let k = slots.iter().position(|s| s.name == id.name).ok_or_else(||
+            SqlError::at("42703",format!("column \"{}\" does not exist",id.name),id.position))?;
+        keys.push(k);
+    }
+    Ok(keys)
+}
+
+impl Engine {
+    fn bind_cte(&self,c: &sql::Cte,outer: Option<&Scope>,env: &Scope) -> Result<(Plan,Vec<join::Slot>),SqlError> {
+        let mut local = env.clone();
+        let mut recursive = false;
+        if c.recursive {
+            if let Some(set) = &c.query.set {
+                let refers = |r: &sql::TableRef| r.function.is_none() && r.name.schema.is_none() && r.name.name == c.name.name;
+                let mut uses = 0usize;
+                for from in &set.right.from {
+                    if refers(&from.first) { uses = uses.saturating_add(1); }
+                    for j in &from.joins { if refers(&j.table) { uses = uses.saturating_add(1); } }
+                }
+                if uses > 1 {
+                    return Err(SqlError::at("42P19",format!("recursive reference to query \"{}\" must not appear more than once",c.name.name),c.name.position));
+                }
+                if uses == 1 && set.op == sql::SetOp::Union {
+                    let seed = self.plan(&set.left,outer,Some(env))?;
+                    local.ctes.insert(c.name.name.clone(),(c.name.position,slots(c,&seed)?));
+                    recursive = true;
+                }
+            }
+        }
+        let mut plan = self.plan(&c.query,outer,Some(&local))?;
+        // Pure projections over a base source can be evaluated at each
+        // use. Volatile calls and recursive worktables must remain shared.
+        plan.inline = c.materialized == Some(false) && !recursive &&
+            plan.targets.iter().all(|t| repeatable(&t.bound)) &&
+            plan.filter.as_ref().map_or(true,repeatable) && plan.ctes.is_empty() &&
+            plan.aggregates.is_empty() && plan.windows.is_empty() && plan.srfs.is_empty() &&
+            plan.set.is_none() && plan.sort.is_empty() && plan.inputs.iter().all(join::Input::plain);
+        let mut cols = slots(c,&plan)?;
+        if recursive {
+            let set = plan.set.as_ref().ok_or_else(scalar::bad)?;
+            if let Some(a) = set.right.aggregates.first() {
+                return Err(SqlError::at("42P19","aggregate functions are not allowed in a recursive query's recursive term".to_string(),
+                    a.arg.as_ref().map_or(c.name.position,|b| b.pos)));
+            }
+            let mut rec = Recursive { id:c.name.position, search:None,cycle:None };
+            let generated = |id: &sql::Ident,ty,wire| join::Slot { wire,
+                name:id.name.clone(), table:c.name.name.clone(), ty, typmod:-1, origin:None,
+            };
+            if let Some(s) = &c.search {
+                rec.search = Some((s.breadth,recursive_keys(&s.keys,&cols)?));
+                cols.push(generated(&s.column,Type::Text,Some(if s.breadth { 2249 } else { 2287 })));
+            }
+            if let Some(cycle) = &c.cycle {
+                let (yes,no) = if let Some((y,n)) = &cycle.values {
+                    let mut b = Binder::query(self,outer,"CYCLE");
+                    let a = b.bind(y)?;
+                    let d = b.bind(n)?;
+                    let t = bind::common_type(&[a.clone(),d.clone()],"CYCLE")?;
+                    (b.coerce_implicit(a,t)?,b.coerce_implicit(d,t)?)
+                } else {
+                    let mark = |v| Bound::new(Kind::Const(Value::Bool(v)),Type::Bool,cycle.mark.position);
+                    (mark(true),mark(false))
+                };
+                cols.push(generated(&cycle.mark,yes.ty,None));
+                rec.cycle = Some((recursive_keys(&cycle.keys,&cols)?,yes,no));
+                cols.push(generated(&cycle.path,Type::Text,Some(2287)));
+            }
+            plan.recursive = Some(rec);
+        }
+        Ok((plan,cols))
     }
 }

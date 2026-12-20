@@ -55,6 +55,19 @@ with pgclient.connect(*addr, timeout=30) as c:
         error = c.query("do $$ begin loop null; end loop; end $$")[0].error
         assert error and error['C'] == '57014' and error['M'] == 'canceling statement due to statement timeout', error
         assert c.query('reset statement_timeout')[0].tag == 'RESET'
-        print('cancel, timeout and reuse passed for SELECT and infinite PL/pgSQL loop')
+        c._send(b'Q', b'with recursive loop(i) as (select 1 union all select i+1 from loop) select count(*) from loop\0')
+        time.sleep(0.03)
+        cancel(c, c.backend_key)
+        error = None
+        while True:
+            kind, body = c._read_message()
+            if kind == 'E':
+                error = pgclient._fields(body)
+            if kind == 'Z':
+                assert body.body == b'I'
+                break
+        assert error and error['C'] == '57014', error
+        assert c.query('select 42')[0].rows == [['42']]
+        print('SELECT, PL/pgSQL and recursive cancellation, timeout and reuse passed')
     finally:
         c.query('drop table proto_cancel')

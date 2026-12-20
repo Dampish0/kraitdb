@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn target(s: &Insert) -> sql::TableRef {
-    sql::TableRef { name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None }
+    sql::TableRef { lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None }
 }
 
 pub(super) struct Conflict {

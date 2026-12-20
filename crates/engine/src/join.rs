@@ -6,6 +6,9 @@ use sql::{JoinCondition, JoinKind, TableRef};
 
 #[derive(Clone)]
 pub(crate) struct Slot {
+    /// Some computed columns have a PostgreSQL wire type distinct
+    /// from their text representation in the executor.
+    pub wire: Option<u32>,
     pub name: String,
     pub table: String,
     pub ty: Type,
@@ -15,6 +18,7 @@ pub(crate) struct Slot {
 
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
+    pub plan_depth: usize,
     pub columns: Vec<Slot>,
     pub visible: Vec<usize>,
     names: BTreeMap<String, Vec<usize>>,
@@ -40,7 +44,7 @@ impl Scope {
         let name = r.alias.as_ref().unwrap_or(&t.name).clone();
         let mut columns = Vec::new();
         for (i, c) in t.columns.iter().enumerate() {
-            columns.push(Slot {
+            columns.push(Slot { wire: None,
                 name: c.name.clone(), table: name.clone(), ty: c.ty, typmod: c.typmod(),
                 origin: Some((t.oid, column_number(i))),
             });
@@ -145,7 +149,8 @@ impl Scope {
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
     Sequence(u32),
-    Function(srf::Function),
+    Function(srf::Zip),
+    Lateral(Box<query::Plan>),
     Cte(usize),
     Table(QualifiedName),
     Derived(Box<query::Plan>),
@@ -155,20 +160,29 @@ impl Source {
     fn bind(engine: &Engine, r: &TableRef, hidden: &Scope) -> Result<(Scope, Source), SqlError> {
         if let Some((expr,ord)) = &r.function {
             let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
-            let (f,columns) = srf::bind(engine,hidden,expr,*ord,&name)?;
+            let mut f = srf::Zip { parts: Vec::new(), ord: *ord };
+            let mut columns = Vec::new();
+            for e in std::iter::once(expr).chain(r.rows_from.iter()) {
+                let alias = if r.rows_from.is_empty() { name.clone() } else { column_name(e) };
+                let (func,mut cols) = srf::bind(engine,hidden,e,&alias)?;
+                f.parts.push((func,cols.len()));
+                for c in &mut cols { c.table = name.clone(); }
+                columns.extend(cols);
+            }
+            if *ord { columns.push(Slot { wire: None, name:"ordinality".to_string(),table:name.clone(),ty:Type::Int8,typmod:-1,origin:None }); }
             let mut scope = Scope::default();
             scope.add(name,r,columns)?;
             return Ok((scope,Source::Function(f)));
         }
         if let Some(s) = &r.derived {
-            let plan = engine.plan(s, None, Some(hidden))?;
+            let plan = engine.plan(s, if r.lateral { Some(hidden) } else { None }, Some(hidden))?;
             let name = r.alias.clone().unwrap_or_default();
-            let columns = plan.targets.iter().map(|t| Slot {
+            let columns = plan.targets.iter().map(|t| Slot { wire: t.bound.wire(),
                 name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
             }).collect();
             let mut scope = Scope::default();
             scope.add(name, r, columns)?;
-            return Ok((scope, Source::Derived(Box::new(plan))));
+            return Ok((scope, if r.lateral { Source::Lateral(Box::new(plan)) } else { Source::Derived(Box::new(plan)) }));
         }
         if r.name.schema.is_none() {
             if let Some((id, slots)) = hidden.ctes.get(&r.name.name) {
@@ -184,7 +198,7 @@ impl Source {
         if let Some(seq) = engine.objects.sequences.get(&key) {
             let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
             let columns = [("last_value",Type::Int8),("log_cnt",Type::Int8),("is_called",Type::Bool)]
-                .into_iter().map(|(col,ty)| Slot { name:col.to_string(),table:name.clone(),ty,typmod:-1,origin:None }).collect();
+                .into_iter().map(|(col,ty)| Slot { wire: None, name:col.to_string(),table:name.clone(),ty,typmod:-1,origin:None }).collect();
             let mut scope = Scope::default();
             scope.add(name,r,columns)?;
             return Ok((scope,Source::Sequence(seq.id)));
@@ -192,7 +206,9 @@ impl Source {
         Ok((Scope::table(engine.lookup(&r.name)?, r)?, Source::Table(r.name.clone())))
     }
 
-    fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
+    fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
+
+    fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         match self {
             Source::Sequence(oid) => {
                 let db = engine.engine;
@@ -200,7 +216,8 @@ impl Source {
                 let (last,called) = seq.state(&db.tx()?)?;
                 Ok(vec![vec![Value::Int8(last),Value::Int8(0),Value::Bool(called)]])
             }
-            Source::Function(f) => f.rows(engine,&[]),
+            Source::Function(f) => f.rows(engine,outer),
+            Source::Lateral(plan) => plan.execute(engine,outer),
             Source::Cte(id) => engine.cte(*id),
             Source::Table(name) => {
                 let mut rows = Vec::new();
@@ -209,6 +226,7 @@ impl Source {
                 if table.oid < 16384 { return db.system_rows(table); }
                 for (_, row) in table.scan(&db.tx()?, db.cancel.as_deref())? {
                     db.check_cancel()?;
+                    engine.charge(&row)?;
                     rows.push(row);
                 }
                 Ok(rows)
@@ -228,6 +246,11 @@ struct Step {
     pairs: Vec<(Bound, Bound, bool)>,
 }
 
+fn sides(b: &Bound,width: usize) -> u8 {
+    if let Kind::Column(i) = b.kind { return if i < width { 1 } else { 2 }; }
+    b.children().iter().fold(0,|mask,c| mask | sides(c,width))
+}
+
 impl Step {
     fn bind(engine: &Engine, scope: &mut Scope, outer: Option<&Scope>, rhs: Scope, right: Source, join: &sql::Join) -> Result<Step, SqlError> {
         let mut step = Step {
@@ -245,6 +268,17 @@ impl Step {
                 let mut binder = Binder::query(engine, Some(&on_scope), "JOIN conditions");
                 let b = binder.bind(e)?;
                 step.on = Some(binder.require_bool(b, "JOIN/ON")?);
+                if join.kind == JoinKind::Full && !access::terms(step.on.as_ref()).iter().any(|b| match &b.kind {
+                    Kind::Const(Value::Bool(_)) => true,
+                    Kind::Cmp(bind::CmpOp::Eq,a,b) => {
+                        let x = sides(a,step.left_width);
+                        let y = sides(b,step.left_width);
+                        (x == 1 && y == 2) || (x == 2 && y == 1)
+                    }
+                    _ => false,
+                }) {
+                    return Err(SqlError::new("0A000","FULL JOIN is only supported with merge-joinable or hash-joinable join conditions".to_string()));
+                }
                 return Ok(step);
             }
             JoinCondition::Using(ids) => ids.iter().map(|id| id.name.clone()).collect(),
@@ -285,7 +319,7 @@ impl Step {
                 Some(i) => visible.push(i),
                 None => {
                     visible.push(scope.columns.len());
-                    scope.columns.push(Slot { name, table: String::new(), ty, typmod: -1, origin: None });
+                    scope.columns.push(Slot { wire: None, name, table: String::new(), ty, typmod: -1, origin: None });
                 }
             }
         }
@@ -323,17 +357,19 @@ impl Step {
 
     fn join(&self, engine: &Execution, outer: &[Value], left: &[Row]) -> Result<Vec<Row>, SqlError> {
         // A lateral function sees each left row before the join filter runs.
-        if let Source::Function(f) = &self.right {
+        if self.right.lateral() {
             let mut joined = Vec::new();
             for row in left {
-                let right = f.rows(engine, row)?;
+                let mut context = row.clone();
+                context.extend_from_slice(outer);
+                let right = self.right.rows(engine, &context)?;
                 joined.extend(self.execute(engine, outer, &[row.clone()], &right)?);
             }
             return Ok(joined);
         }
         let (table, index, slot) = match self.probe(engine.engine)? {
             Some(p) => p,
-            None => return self.execute(engine, outer, left, &self.right.rows(engine)?),
+            None => return self.execute(engine, outer, left, &self.right.rows(engine,&[])?),
         };
         let tx = engine.engine.tx()?;
         let col = index.spec.columns.first().ok_or_else(no_transaction)?;
@@ -348,14 +384,14 @@ impl Step {
                     engine.engine.check_cancel()?;
                     let mut joined = row.clone();
                     joined.extend(access::fetch(&tx, table, tid)?);
-                    if let Some(r) = self.combine(engine, outer, joined, false)? { output.push(r); }
+                    if let Some(r) = self.combine(engine, outer, joined, false)? { engine.charge(&r)?; output.push(r); }
                     Ok(true)
                 })?;
             }
             if self.kind == JoinKind::Left && output.len() == start {
                 let mut padded = row.clone();
                 padded.extend(std::iter::repeat(Value::Null).take(self.right_width));
-                if let Some(r) = self.combine(engine, outer, padded, true)? { output.push(r); }
+                if let Some(r) = self.combine(engine, outer, padded, true)? { engine.charge(&r)?; output.push(r); }
             }
         }
         Ok(output)
@@ -392,13 +428,14 @@ impl Step {
                 if let Some(row) = self.combine(engine, outer, row, false)? {
                     found = true;
                     *hit = true;
+                    engine.charge(&row)?;
                     output.push(row);
                 }
             }
             if !found && matches!(self.kind, JoinKind::Left | JoinKind::Full) {
                 let mut row = a.clone();
                 row.extend(std::iter::repeat(Value::Null).take(self.right_width));
-                if let Some(row) = self.combine(engine, outer, row, true)? { output.push(row); }
+                if let Some(row) = self.combine(engine, outer, row, true)? { engine.charge(&row)?; output.push(row); }
             }
         }
         if matches!(self.kind, JoinKind::Right | JoinKind::Full) {
@@ -406,7 +443,7 @@ impl Step {
                 if !hit {
                     let mut row = vec![Value::Null; self.left_width];
                     row.extend_from_slice(b);
-                    if let Some(row) = self.combine(engine, outer, row, true)? { output.push(row); }
+                    if let Some(row) = self.combine(engine, outer, row, true)? { engine.charge(&row)?; output.push(row); }
                 }
             }
         }
@@ -422,6 +459,17 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub fn plain(&self) -> bool {
+        self.steps.is_empty() && matches!(self.first,Source::Table(_) | Source::Cte(_))
+    }
+
+    pub fn simple_cte(&self) -> Option<usize> {
+        if self.steps.is_empty() {
+            if let Source::Cte(id) = self.first { return Some(id); }
+        }
+        None
+    }
+
     pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
         if self.steps.is_empty() {
             if let Source::Table(name) = &self.first { return Ok(Some(engine.lookup(name)?)); }
@@ -435,7 +483,7 @@ impl Input {
             Source::Function(_) => "Function Scan".to_string(),
             Source::Sequence(_) => "Sequence Scan".to_string(),
             Source::Cte(_) => "CTE Scan".to_string(),
-            Source::Derived(_) => "Subquery Scan".to_string(),
+            Source::Lateral(_) | Source::Derived(_) => "Subquery Scan".to_string(),
         };
         for step in self.steps.iter().rev() {
             let kind = match step.kind {
@@ -476,17 +524,21 @@ impl Input {
 
 pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], outer: Option<&Scope>) -> Result<(Scope, Vec<Input>), SqlError> {
     let mut scope = Scope::default();
+    scope.plan_depth = env.plan_depth;
     scope.ctes = env.ctes.clone();
     let mut inputs = Vec::new();
     for item in from {
-        let mut available = scope.clone();
-        if item.first.function.is_some() { available.enclose(outer,None); }
-        let (mut local, first) = Source::bind(engine, &item.first, &available)?;
+        let mut context = scope.clone();
+        context.enclose(outer,None);
+        let (mut local, first) = Source::bind(engine, &item.first, &context)?;
+        local.plan_depth = env.plan_depth;
         local.ctes = env.ctes.clone();
         local.hidden.extend(scope.names.keys().cloned());
         let mut steps = Vec::new();
         for join in &item.joins {
-            let (rhs, right) = Source::bind(engine, &join.table, &local)?;
+            let mut context = local.clone();
+            context.enclose(outer,None);
+            let (rhs, right) = Source::bind(engine, &join.table, &context)?;
             steps.push(Step::bind(engine, &mut local, outer, rhs, right, join)?);
         }
         scope.append(local)?;
@@ -499,25 +551,26 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
     let mut rows = vec![Vec::new()];
     for (i, input) in inputs.iter().enumerate() {
         // Functions on the right of a comma can reference earlier inputs.
-        if let Source::Function(f) = &input.first {
+        if input.first.lateral() && (i > 0 || !outer.is_empty()) {
             let mut product = Vec::new();
             for a in &rows {
-                let mut args = a.clone();
-                args.extend_from_slice(outer);
-                let mut part = f.rows(engine,&args)?;
+                let mut context = a.clone();
+                context.extend_from_slice(outer);
+                let mut part = input.first.rows(engine,&context)?;
                 for step in &input.steps {
                     part = step.join(engine, outer, &part)?;
                 }
                 for b in part {
                     let mut row = a.clone();
                     row.extend(b);
+                    engine.charge(&row)?;
                     product.push(row);
                 }
             }
             rows = product;
             continue;
         }
-        let mut part = input.first.rows(engine)?;
+        let mut part = input.first.rows(engine,&[])?;
         for step in &input.steps {
             part = step.join(engine, outer, &part)?;
         }
@@ -530,6 +583,7 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
                     engine.engine.check_cancel()?;
                     let mut row = a.clone();
                     row.extend_from_slice(b);
+                    engine.charge(&row)?;
                     product.push(row);
                 }
             }

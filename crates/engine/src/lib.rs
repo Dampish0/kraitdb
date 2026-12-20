@@ -25,6 +25,8 @@ pub use copy::CopyTarget;
 mod catalog;
 mod eval;
 mod query;
+mod window;
+mod stats;
 mod alter;
 mod functions;
 mod scalar;
@@ -455,7 +457,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::LockShare(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::LockShare(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
         self.dirty |= writes;
         let mut result = self.run(statement).and_then(|result| {
             self.check_cancel()?;
@@ -525,7 +527,7 @@ impl Engine {
         }
         let standby = self.replication.as_ref().map_or(false, |node| node.standby());
         self.check_write(match statement {
-            Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
+            Statement::Start(Some(false)) | Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
                 "cannot set transaction read-write mode during recovery".to_string())),
             Statement::Insert(_) => "INSERT",
             Statement::Update(_) => "UPDATE",
@@ -615,14 +617,14 @@ impl Engine {
             Statement::DropIndex(s) => self.drop_index(s),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
-            Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => {
-                let result = QueryResult::command("BEGIN".to_string());
+            Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => {
+                let result = QueryResult::command(if matches!(statement, Statement::Start(_)) { "START TRANSACTION" } else { "BEGIN" }.to_string());
                 if self.explicit {
                     return Ok(result.with_notice("WARNING",
                         SqlError::new("25001", "there is already a transaction in progress".to_string())));
                 }
-                if !matches!(statement, Statement::Begin) {
-                    let mode = if matches!(statement, Statement::BeginReadOnly) { "on" } else { "off" };
+                if !matches!(statement, Statement::Begin | Statement::Start(None)) {
+                    let mode = if matches!(statement, Statement::BeginReadOnly | Statement::Start(Some(true))) { "on" } else { "off" };
                     self.settings.run("set", "transaction_read_only", Some(mode))?;
                 }
                 self.explicit = true;
@@ -832,7 +834,9 @@ impl Engine {
             Some(e) => {
                 let mut binder = Binder::query(self, Some(&scope), "WHERE");
                 let b = binder.bind(e)?;
-                Some(binder.require_bool(b, "WHERE")?)
+                let mut filter = binder.require_bool(b, "WHERE")?;
+                access::fold(self,&mut filter);
+                Some(filter)
             }
             None => None,
         };
@@ -865,8 +869,10 @@ impl Engine {
             };
             assignments.push((index, b));
         }
-        for (i, (index, _)) in assignments.iter().enumerate() {
-            if assignments.iter().take(i).any(|(other, _)| other == index) {
+        let mut assigned = BTreeMap::new();
+        for (index, b) in &assignments {
+            let partial = matches!(&b.kind,Kind::Call(name,_) if name.starts_with("#ext#set"));
+            if assigned.insert(*index,partial).map_or(false, |prev| !prev || !partial) {
                 let name = table.columns.get(*index).map_or("", |c| c.name.as_str());
                 return Err(SqlError::new(
                     codes::SYNTAX_ERROR,
@@ -915,7 +921,18 @@ impl Engine {
                 let new = if let Some(values) = assignments {
                     let mut row = old.clone();
                     for (i,b) in values {
-                        *row.get_mut(*i).ok_or_else(no_transaction)? = eval(&execution,b,&input,&[])?;
+                        // Only the array base sees earlier assignments. Subscripts
+                        // and values still read the old tuple and joined source.
+                        let slot = row.get_mut(*i).ok_or_else(no_transaction)?;
+                        if let Kind::Call(name,args) = &b.kind {
+                            if name.starts_with("#ext#set") {
+                                let mut parts = vec![slot.clone()];
+                                for a in args.iter().skip(1) { parts.push(eval(&execution,a,&input,&[])?); }
+                                *slot = scalar::apply(self,name,&parts,b.ty)?;
+                                continue;
+                            }
+                        }
+                        *slot = eval(&execution,b,&input,&[])?;
                     }
                     Some(row)
                 } else { None };
@@ -936,7 +953,9 @@ impl Engine {
             Some(e) => {
                 let mut binder = Binder::query(self, Some(&scope), "WHERE");
                 let b = binder.bind(e)?;
-                Some(binder.require_bool(b, "WHERE")?)
+                let mut filter = binder.require_bool(b, "WHERE")?;
+                access::fold(self,&mut filter);
+                Some(filter)
             }
             None => None,
         };

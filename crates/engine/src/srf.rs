@@ -5,15 +5,21 @@ use scalar::bad;
 
 #[derive(Clone,Debug,PartialEq)]
 pub(super) struct Function {
-    name: String,
+    pub pos: usize,
     args: Vec<Bound>,
-    ord: bool,
+    name: String,
     user: Option<Bound>,
 }
 
-pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alias: &str)
+pub fn supported(name: &str) -> bool {
+    matches!(name, "pg_partition_ancestors" | "regexp_matches" | "regexp_split_to_table" | "jsonb_path_query" |
+        "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
+        "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
+        "jsonb_array_elements" | "jsonb_array_elements_text")
+}
+
+pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str)
     -> Result<(Function,Vec<join::Slot>),SqlError> {
-    use Type::*;
     let (name,args) = match &expr.kind {
         ExprKind::Function { name,args,star:false,distinct:false } => (name,args),
         _ => return Err(bad()),
@@ -23,18 +29,20 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     for a in args { values.push(b.bind(a)?); }
     if db.user_call(name,&values) {
         let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
-        let mut columns = db.function_columns(&call,alias)?;
-        if ord {
-            columns.push(join::Slot { name: "ordinality".to_string(), table: alias.to_string(),
-                ty: Int8, typmod: -1, origin: None });
-        }
-        return Ok((Function { name: name.clone(), args: Vec::new(), ord, user: Some(call) },columns));
+        let columns = db.function_columns(&call,alias)?;
+        return Ok((Function::user(call,expr.position),columns));
     }
+    resolve(&mut b,name,values,alias,expr.position)
+}
+
+pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,pos: usize)
+    -> Result<(Function,Vec<join::Slot>),SqlError> {
+    use Type::*;
     let n = values.len();
     let first = values.first().map_or(Unknown,|a| a.ty);
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
     let result = if name.ends_with("_text") { Text } else { json };
-    let (params,fields) = match (name.as_str(),n) {
+    let (params,fields) = match (name,n) {
         ("unnest",1..) => {
             let mut fields = Vec::new();
             for v in &values {
@@ -66,36 +74,41 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
                 else if values.iter().any(|a| a.ty == Int8) { Int8 } else { Int4 };
             (vec![t;n],vec![(alias,t)])
         }
-        _ => return Err(bind::not_exist_function(name,&values,expr.position)),
+        _ => return Err(bind::not_exist_function(name,&values,pos)),
     };
     let mut args = Vec::new();
     for (a,t) in values.into_iter().zip(params) { args.push(b.coerce_implicit(a,t)?); }
-    let slot = |name: &str,ty| join::Slot {
+    let slot = |name: &str,ty| join::Slot { wire: None,
         name: name.to_string(), table: alias.to_string(), ty, typmod: -1, origin: None,
     };
-    let mut columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
-    if ord { columns.push(slot("ordinality",Int8)); }
-    Ok((Function { name: name.clone(),args,ord,user: None },columns))
+    let columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
+    Ok((Function { pos,name: name.to_string(),args,user:None },columns))
 }
 
 impl Function {
-    pub fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>,SqlError> {
-        let mut rows = if let Some(call) = &self.user {
-            engine.engine.function_rows(engine,call,outer,&[])?
-        } else { self.builtin(engine,outer)? };
-        if self.ord {
-            for (i,row) in rows.iter_mut().enumerate() {
-                row.push(Value::Int8(i64::try_from(i.saturating_add(1)).map_err(|_| bad())?));
-            }
-        }
-        Ok(rows)
+    pub fn user(call: Bound,pos: usize) -> Function {
+        Function { pos, name:String::new(), args:Vec::new(), user:Some(call) }
     }
 
-    fn builtin(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>,SqlError> {
+    pub fn arguments(&self) -> &[Bound] {
+        match &self.user {
+            Some(Bound { kind: Kind::User(_,args), .. }) => args,
+            _ => &self.args,
+        }
+    }
+
+    pub fn can_call(&self) -> bool {
+        self.user.is_some() || self.args.iter().any(Bound::can_call)
+    }
+
+    pub fn rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
+        if let Some(call) = &self.user {
+            return engine.engine.function_rows(engine,call,outer,finished);
+        }
         use Value::*;
         let mut args = Vec::new();
         for b in &self.args {
-            let v = eval(engine,b,outer,&[])?;
+            let v = eval(engine,b,outer,finished)?;
             if v.is_null() && !matches!(self.name.as_str(),"unnest" | "string_to_table") { return Ok(Vec::new()); }
             args.push(v);
         }
@@ -179,4 +192,34 @@ fn series(db: &Engine,args: &[Value]) -> Result<Vec<Row>,SqlError> {
         x = next;
     }
     Ok(out)
+}
+
+/// ROWS FROM zips independent result sets and numbers the padded rows.
+#[derive(Clone,Debug,PartialEq)]
+pub struct Zip {
+    pub parts: Vec<(Function,usize)>,
+    pub ord: bool,
+}
+
+impl Zip {
+    pub fn rows(&self,engine: &Execution,outer: &[Value]) -> Result<Vec<Row>,SqlError> {
+        let mut out: Vec<Row> = Vec::new();
+        let mut width = 0usize;
+        for (f,n) in &self.parts {
+            let rows = f.rows(engine,outer,&[])?;
+            if width == 0 { out = rows; }
+            else {
+                if rows.len() > out.len() { out.resize(rows.len(),vec![Value::Null;width]); }
+                for (i,r) in out.iter_mut().enumerate() {
+                    if let Some(v) = rows.get(i) { r.extend_from_slice(v); }
+                    else { r.resize(width.saturating_add(*n),Value::Null); }
+                }
+            }
+            width = width.saturating_add(*n);
+        }
+        if self.ord {
+            for (i,row) in out.iter_mut().enumerate() { row.push(Value::Int8((i as i64).saturating_add(1))); }
+        }
+        Ok(out)
+    }
 }

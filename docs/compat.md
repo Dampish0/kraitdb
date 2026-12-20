@@ -1,5 +1,33 @@
 # PostgreSQL 17 compatibility
 
+## Query execution on the DML trunk
+
+Durable Krait matched **3,654 of 3,919** PostgreSQL 17.11 regression statements
+(93.24%). Comparing each file and statement number retained all 3,552 matches
+from w10-trunk and all 3,252 from w8-query. The result is their exact union,
+with 102 gains over the DML parent and 402 over the query parent.
+
+| Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
+|---|---:|---:|---:|---:|---:|
+| Clients | 132 | 136 | 4 | 0 | 0 |
+| DDL | 277 | 391 | 31 | 37 | 46 |
+| Queries | 956 | 962 | 2 | 0 | 4 |
+| Session | 784 | 844 | 16 | 24 | 20 |
+| Types | 1,505 | 1,586 | 3 | 69 | 9 |
+| Total | 3,654 | 3,919 | 56 | 130 | 79 |
+
+Both PostgreSQL and durable Krait passed **5,008 statements in 72 files**
+and **102 protocol transcripts**. The [135 new statements](../tests/e2e/cases/merge_query_dml.sql)
+exercise window and aggregate inputs, recursive SEARCH and CYCLE, volatile
+sequence calls, lateral joins, lockstep routines and built-in SRFs, upserts,
+RETURNING, triggers, savepoints and PL/pgSQL. The CTE bodies use SELECT. [Data-changing CTEs](dml.md#constraints) remain unsupported.
+
+The proved build passed 240 tests in 22 targets. With the standard prepared
+pgbench workload at scale one, four clients completed 200 transactions each
+without failures. The 800 history rows summed to the same balance as the
+accounts, tellers and branches. The [psql comparison](catalog.md#reproducing-client-checks)
+matched 16 of 17 commands. Only the physical size in `\dt+` differed.
+
 ## DML on the schema and type trunk
 
 The durable server matched **3,552 of 3,919** PostgreSQL 17 statements.
@@ -54,6 +82,31 @@ differences and 248 unsupported cases.
 | Queries | 820 | 962 |
 | Session | 732 | 844 |
 | Types | 1,505 | 1,586 |
+
+## Query work on w8-query
+
+Krait matched **3,252/3,919** statements (82.98%) on port 47425. The unchanged
+parent at `449f834` matched 3,125. Comparing file, statement number and SQL
+found **127 gains and zero lost passes**. Of 421 PostgreSQL error cases, 348
+matched. The remaining 667 differences include 53 wrong outputs, 372 SQLSTATE
+mismatches and 242 unsupported statements.
+
+| Area | Parent | w8-query | Total |
+|---|---:|---:|---:|
+| Clients | 52 | 52 | 136 |
+| DDL and objects | 137 | 137 | 391 |
+| Queries and DML | 759 | 876 | 962 |
+| Session and functions | 672 | 682 | 844 |
+| Types | 1,505 | 1,505 | 1,586 |
+
+All 61 window, 100 aggregate, 59 select_having and 63 CASE statements pass.
+The remaining WITH case uses DELETE RETURNING. Two labels in rank.py
+(hexadecimal literals and START TRANSACTION tag) cover duplicate-key DETAIL
+differences in INSERT statements. The literals and tags themselves pass.
+
+The [query fixtures](query.md#checks) add 709 statements and four protocol
+transcripts. PostgreSQL 17.11 and durable Krait each passed 2,638/2,638
+statements and 85/85 transcripts. Earlier sections below report historical runs.
 
 ## SQL types integration on w7-types
 

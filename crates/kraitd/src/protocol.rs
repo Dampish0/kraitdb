@@ -276,7 +276,7 @@ impl<'a> Session<'a> {
                         .with_detail(format!("Expected {} parameters but got {}.", oids.len(), args.len())).into());
                 }
                 let inner = p.statement.as_ref().ok_or_else(|| absent(id))?;
-                if matches!(inner, Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
+                if matches!(inner, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
                     return Err(SqlError::new("0A000", String::from("cannot EXECUTE transaction control")).into());
                 }
                 self.batch.note_statement(inner);

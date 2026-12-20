@@ -37,6 +37,8 @@ pub(crate) enum AggFunc {
     Ranges(&'static str),
     Bits(&'static str),
     Stats(numeric::Aggregate),
+    FloatStats(&'static str),
+    Ordered(&'static str),
     JsonArray(bool),
     JsonObject(bool),
     BoolAnd,
@@ -53,6 +55,9 @@ pub(crate) enum AggFunc {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AggSpec {
     pub func: AggFunc,
+    pub filter: Option<Bound>,
+    pub order: Vec<crate::SortKey>,
+    pub direct: Option<Bound>,
     pub arg: Option<Bound>,
     pub separator: Option<Bound>,
     pub distinct: bool,
@@ -76,8 +81,13 @@ pub(crate) enum Kind {
     /// A numeric literal as written. Kept as text so that a cast to `double precision` is exact,
     /// as PostgreSQL's numeric-to-float8 cast also goes through text.
     NumericLiteral(String),
+    Stable(Box<Bound>,Value),
     Column(usize),
+    WireColumn(usize,u32),
     Agg(usize),
+    Extra(usize),
+    Grouping(Vec<Bound>),
+    TypeOf(Box<Bound>),
     ArrayQuery(Box<crate::query::Plan>),
     Scalar(Box<crate::query::Plan>),
     Exists(Box<crate::query::Plan>),
@@ -123,16 +133,24 @@ impl Bound {
             || self.children().iter().any(|b| b.can_call())
     }
 
+    pub fn wire(&self) -> Option<u32> {
+        match self.kind {
+            Kind::TypeOf(_) => Some(2206),
+            Kind::WireColumn(_,oid) => Some(oid),
+            _ => None,
+        }
+    }
+
     /// Aggregate arguments have already moved to their own slots.
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
         match &self.kind {
-            Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
-            Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
+            Extra(_) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Stable(operand,_) | TypeOf(operand) | Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
             | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } => vec![a, b],
-            Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
+            Grouping(args) | Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
             | Extreme { args, .. } => args.iter().collect(),
             Like { operand, pattern, escape, .. } => {
                 let mut v: Vec<&Bound> = vec![operand, pattern];
@@ -322,12 +340,13 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             };
             (Some(name), 1)
         }
-        ExprKind::Case { else_result,.. } => {
+        ExprKind::Modified(call,_) => figure_name(call),
+        ExprKind::Case { else_result, .. } => {
             if let Some(e) = else_result {
-                let (name,strength) = figure_name(e);
-                if strength == 2 { return (name,strength); }
+                let name = figure_name(e);
+                if name.1 == 2 { return name; }
             }
-            (Some(String::from("case")),1)
+            (Some(String::from("case")), 1)
         }
         _ => (None, 0),
     }
@@ -349,6 +368,12 @@ pub(crate) struct Binder<'a> {
     pub column_ban: Option<(&'static str, &'static str)>,
     in_aggregate: bool,
     pub aggregates: Vec<AggSpec>,
+    pub named: Vec<(sql::Ident, sql::Window)>,
+    pub windows: Vec<crate::window::Call>,
+    pub srfs: Vec<(usize, crate::srf::Function)>,
+    pub extra: usize,
+    pub in_window: bool,
+    pub grouping: Vec<Bound>,
 }
 
 fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
@@ -421,6 +446,8 @@ impl<'a> Binder<'a> {
             column_ban: None,
             in_aggregate: false,
             aggregates: Vec::new(),
+            named: Vec::new(), windows: Vec::new(), srfs: Vec::new(),
+            extra: 0, in_window: false, grouping: Vec::new(),
         }
     }
 
@@ -650,8 +677,14 @@ impl<'a> Binder<'a> {
                 }
                 self.cast(b, ty, max_length, at, pos)
             }
-            ExprKind::Function { name, args, star, distinct } => self.function(name, args, *star, *distinct, at, pos),
+            ExprKind::Modified(call, opts) => match &call.kind {
+                ExprKind::Function { name,args,star,distinct } => self.function(name,args,*star,*distinct,at,pos,opts),
+                _ => Err(crate::scalar::bad()),
+            },
+            ExprKind::Function { name, args, star, distinct } =>
+                self.function(name, args, *star, *distinct, at, pos, &sql::Options::default()),
             ExprKind::Case { operand, whens, else_result } => {
+                let old = self.srfs.len();
                 let subject = match operand {
                     Some(o) => Some(self.bind(o)?),
                     None => None,
@@ -670,7 +703,12 @@ impl<'a> Binder<'a> {
                 if let Some(e) = else_result {
                     results.push(self.bind(e)?);
                 }
-                let ty = common_type(&results, "CASE")?;
+                self.check_srf(old,"CASE")?;
+                let ty = if else_result.is_some() {
+                    let mut ordered = results.clone();
+                    if let Some(last) = ordered.pop() { ordered.insert(0,last); }
+                    common_type(&ordered,"CASE")?
+                } else { common_type(&results,"CASE")? };
                 let mut coerced = Vec::new();
                 for r in results {
                     coerced.push(self.coerce_implicit(r, ty)?);
@@ -744,7 +782,8 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
-        Ok(Bound { kind: Kind::Column(index), ty: column.ty, typmod: column.typmod, pos: at })
+        let kind = match column.wire { Some(oid) => Kind::WireColumn(index,oid), None => Kind::Column(index) };
+        Ok(Bound { kind, ty: column.ty, typmod: column.typmod, pos: at })
     }
 
     /// Requires a boolean, converting a string literal; PostgreSQL's `coerce_to_boolean`.
@@ -837,6 +876,9 @@ impl<'a> Binder<'a> {
     /// An explicit cast, `x::type` or `CAST(x AS type)`.
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
         let from = b.ty;
+        if to == Type::Text && b.wire().is_some() {
+            return Ok(Bound::new(Kind::Cast { operand: Box::new(b), truncate: None },to,pos));
+        }
         match self.try_coerce(b, to, max_length, Coercion::Explicit, pos)? {
             Some(b) => Ok(b),
             None => Err(SqlError::at(
@@ -1061,16 +1103,50 @@ impl<'a> Binder<'a> {
         Ok(Bound::new(Kind::Call(name.to_string(),items),ty.array(),at))
     }
 
-    fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
+    fn set_target(&mut self, f: crate::srf::Function, ty: Type, pos: usize) -> Result<Bound,SqlError> {
+        if self.in_aggregate || self.in_window {
+            let what = if self.in_aggregate { "aggregate" } else { "window" };
+            return Err(SqlError::at("0A000",format!("{} function calls cannot contain set-returning function calls",what),pos));
+        }
+        if !matches!(self.clause,"SELECT"|"ORDER BY") {
+            return Err(SqlError::at("0A000",format!("set-returning functions are not allowed in {}",self.clause),pos));
+        }
+        let slot = self.extra;
+        self.extra = slot.saturating_add(1);
+        self.srfs.push((slot,f));
+        Ok(Bound::new(Kind::Extra(slot),ty,pos))
+    }
+
+    fn check_srf(&self, old: usize, clause: &str) -> Result<(),SqlError> {
+        if let Some((_,f)) = self.srfs.get(old) {
+            return Err(SqlError::at("0A000",format!("set-returning functions are not allowed in {}",clause),f.pos));
+        }
+        Ok(())
+    }
+
+    fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
         if name == "array" { return self.array_expr(args,None,at); }
         if name == "\0variadic" {
             if let [arg] = args { return self.bind(arg); }
             return Err(SqlError::new("42601","invalid VARIADIC argument".to_string()));
         }
-        let aggregate = matches!(name, "array_agg" | "range_agg" | "range_intersect_agg" |
+        let over = opts.over.is_some();
+        let stats = crate::stats::pair(name);
+        let aggregate = opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
             "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg");
+        let old = self.srfs.len();
+        if over {
+            if self.in_aggregate {
+                return Err(SqlError::at("42803","aggregate function calls cannot contain window function calls".to_string(),at));
+            }
+            if self.in_window { return Err(SqlError::at("42P20","window function calls cannot be nested".to_string(),at)); }
+            if !matches!(self.clause,"SELECT"|"ORDER BY"|"DISTINCT ON") {
+                return Err(SqlError::at("42P20",format!("window functions are not allowed in {}",self.clause),at));
+            }
+            self.in_window = true;
+        }
         if aggregate && self.in_aggregate {
             return Err(SqlError::at(
                 codes::GROUPING_ERROR,
@@ -1079,7 +1155,7 @@ impl<'a> Binder<'a> {
             ));
         }
         let was_in_aggregate = self.in_aggregate;
-        self.in_aggregate = was_in_aggregate || aggregate;
+        self.in_aggregate = was_in_aggregate || (aggregate && !over);
         let mut bound = Vec::new();
         for arg in args {
             match self.bind(arg) {
@@ -1090,7 +1166,32 @@ impl<'a> Binder<'a> {
                 }
             }
         }
+        let mut order = Vec::new();
+        for key in &opts.order {
+            let b = self.bind(&key.expr)?;
+            if distinct && !bound.contains(&b) {
+                return Err(SqlError::at("42P10","in an aggregate with DISTINCT, ORDER BY expressions must appear in argument list".to_string(),leftmost(&key.expr)));
+            }
+            order.push(crate::SortKey { bound:b, descending:key.descending, nulls_first:key.nulls_first.unwrap_or(key.descending) });
+        }
+        let filter = if let Some(e) = &opts.filter {
+            let prev = self.clause;
+            self.clause = "FILTER";
+            let b = self.bind(e)?;
+            self.clause = prev;
+            Some(self.require_bool(b,"FILTER")?)
+        } else { None };
         self.in_aggregate = was_in_aggregate;
+        if name == "coalesce" { self.check_srf(old,"COALESCE")?; }
+        if over && distinct { return Err(SqlError::at("0A000","DISTINCT is not implemented for window functions".to_string(),at)); }
+        if over && !order.is_empty() { return Err(SqlError::at("0A000","aggregate ORDER BY is not implemented for window functions".to_string(),at)); }
+        if !aggregate && filter.is_some() && over {
+            return Err(SqlError::at("0A000","FILTER is not implemented for non-aggregate window functions".to_string(),at));
+        }
+        if !aggregate && !over && (filter.is_some() || !order.is_empty()) {
+            let what = if filter.is_some() { "FILTER" } else { "ORDER BY" };
+            return Err(SqlError::at("42809",format!("{} specified, but {} is not an aggregate function",what,name),at));
+        }
         // The name type exposes zero-based byte subscripts (pg_dump).
         if name=="#geti" && bound.len()==2 {
             if let Some(Kind::Column(i)) = bound.first().map(|b| &b.kind) {
@@ -1101,10 +1202,13 @@ impl<'a> Binder<'a> {
                 }
             }
         }
-        if !star && !aggregate {
+        if !star && !aggregate && !over {
             if let Some(db) = self.engine {
                 if db.user_call(name,&bound) {
-                    return db.bind_user(self, name, args, bound, at, false);
+                    let call = db.bind_user(self, name, args, bound, at, false)?;
+                    if !db.returns_set(&call) { return Ok(call); }
+                    let ty = call.ty;
+                    return self.set_target(crate::srf::Function::user(call,at),ty,pos);
                 }
             }
         }
@@ -1126,7 +1230,33 @@ impl<'a> Binder<'a> {
                     separator = Some(self.coerce_implicit(sep, ty)?);
                 }
             }
-            let (func, arg, ty) = self.aggregate_signature(name, star, bound, at)?;
+            let mut direct = None;
+            let (func,arg,ty) = if opts.within {
+                let k = order.first_mut().ok_or_else(crate::scalar::bad)?;
+                let op = match name {
+                    "mode" if bound.is_empty() => "mode",
+                    "percentile_cont" => "percentile_cont", "percentile_disc" => "percentile_disc",
+                    "rank" => "rank", "dense_rank" => "dense_rank", "cume_dist" => "cume_dist", "percent_rank" => "percent_rank",
+                    _ => return Err(not_exist_function(name,&bound,at)),
+                };
+                if op != "mode" {
+                    if bound.len() != 1 { return Err(not_exist_function(name,&bound,at)); }
+                    let v = bound.pop().ok_or_else(crate::scalar::bad)?;
+                    direct = Some(self.coerce_implicit(v,if op.starts_with("percentile") { Type::Float8 } else { k.bound.ty })?);
+                }
+                if op == "percentile_cont" { k.bound = self.coerce_implicit(k.bound.clone(),Type::Float8)?; }
+                let ty = match op {
+                    "rank"|"dense_rank" => Type::Int8, "cume_dist"|"percent_rank" => Type::Float8, _ => k.bound.ty,
+                };
+                (AggFunc::Ordered(op),Some(k.bound.clone()),ty)
+            } else if let Some(op) = stats {
+                if bound.len() != 2 { return Err(not_exist_function(name,&bound,at)); }
+                let x = bound.pop().ok_or_else(crate::scalar::bad)?;
+                let y = bound.pop().ok_or_else(crate::scalar::bad)?;
+                separator = Some(self.coerce_implicit(x,Type::Float8)?);
+                (AggFunc::FloatStats(op),Some(self.coerce_implicit(y,Type::Float8)?),
+                    if op == "regr_count" { Type::Int8 } else { Type::Float8 })
+            } else { self.aggregate_signature(name, star, bound, at)? };
             if !self.aggregates_allowed {
                 return Err(SqlError::at(
                     codes::GROUPING_ERROR,
@@ -1134,7 +1264,15 @@ impl<'a> Binder<'a> {
                     at,
                 ));
             }
-            let spec = AggSpec { func, arg, ty, separator, distinct };
+            if distinct && matches!(func,AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(_) | AggFunc::JsonObject(_)) {
+                for b in arg.iter().chain(separator.iter()) {
+                    if !order.iter().any(|k| k.bound == *b) {
+                        order.push(crate::SortKey { bound:b.clone(), descending:false, nulls_first:false });
+                    }
+                }
+            }
+            let spec = AggSpec { func, arg, ty, separator, distinct, filter, order, direct };
+            if let Some(w) = &opts.over { return self.window_call(name,Vec::new(),Some(spec),w,at); }
             let index = match self.aggregates.iter().position(|a| a == &spec) {
                 Some(i) => i,
                 None => {
@@ -1146,6 +1284,26 @@ impl<'a> Binder<'a> {
         }
         if distinct {
             return Err(SqlError::at("42809", format!("DISTINCT specified, but {} is not an aggregate function", name), at));
+        }
+        if let Some(w) = &opts.over { return self.window_call(name,bound,None,w,at); }
+        if crate::window::builtin(name) {
+            return Err(SqlError::at("42809",format!("window function {} requires an OVER clause",name),at));
+        }
+        if name == "grouping" && !bound.is_empty() {
+            if !self.aggregates_allowed || self.in_aggregate { return Err(SqlError::at("42803",format!("grouping operations are not allowed in {}",self.clause),at)); }
+            if bound.len() > 31 { return Err(SqlError::at("54023","GROUPING must have fewer than 32 arguments".to_string(),at)); }
+            self.grouping.extend(bound.iter().cloned());
+            return Ok(Bound::new(Kind::Grouping(bound),Type::Int4,pos));
+        }
+        if name == "pg_typeof" && bound.len() == 1 {
+            let b = bound.pop().ok_or_else(crate::scalar::bad)?;
+            return Ok(Bound::new(Kind::TypeOf(Box::new(b)),Type::Text,pos));
+        }
+        if crate::srf::supported(name) {
+            let (f,cols) = crate::srf::resolve(self,name,bound,name,at)?;
+            if cols.len() != 1 { return Err(not_exist_function(name,&[],at)); }
+            let ty = cols.first().ok_or_else(crate::scalar::bad)?.ty;
+            return self.set_target(f,ty,pos);
         }
         if let Some((params,ty)) = crate::extras::signature(name,&bound) {
             return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);
@@ -1267,7 +1425,15 @@ impl<'a> Binder<'a> {
         use Type::*;
         match name {
             "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
-                if matches!(arg.ty, Int4 | Int8 | Numeric) => {
+                if matches!(arg.ty, Float4 | Float8) => {
+                    let op = match name {
+                        "stddev_pop" => "stddev_pop", "stddev"|"stddev_samp" => "stddev_samp",
+                        "var_pop" => "var_pop", _ => "var_samp",
+                    };
+                    Ok((AggFunc::FloatStats(op),Some(self.coerce_implicit(arg,Float8)?),Float8))
+                }
+            "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
+                if matches!(arg.ty, Int2 | Int4 | Int8 | Numeric) => {
                     use numeric::Aggregate::*;
                     let op = match name {
                         "stddev_pop" => StddevPop, "stddev" | "stddev_samp" => StddevSamp,
@@ -1298,8 +1464,8 @@ impl<'a> Binder<'a> {
             }
             "string_agg" if arg.ty == Bytea => Ok((AggFunc::StringAgg,Some(arg),Bytea)),
             "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
-            "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
-                let func = if name == "bool_and" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
+            "every" | "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
+                let func = if name != "bool_or" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
                 Ok((func, Some(self.coerce_implicit(arg, Bool)?), Bool))
             }
             "sum" | "avg" => {
