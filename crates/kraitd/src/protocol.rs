@@ -481,12 +481,16 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, application: &str) -> io::Result<()> {
+pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, application: &str, user: &str, database: &str, pid: u32) -> io::Result<()> {
     let mut session = Session {
         batch: batch::Batch::new(shared, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };
     session.batch.settings = engine::Settings::new(application);
+    session.batch.settings.user = user.to_string();
+    session.batch.settings.database = database.to_string();
+    session.batch.settings.pid = pid;
+    session.batch.settings.port = stream.local_addr()?.port() as i32;
     session.batch.settings.begin(shared.node.standby());
     // Batch::drop aborts on Terminate, EOF and short writes, even in COPY.
     match session.exchange(stream) {

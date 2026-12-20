@@ -11,7 +11,7 @@ pub struct CopyTarget {
 
 impl Engine {
     pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
-        let table = self.lookup(name)?;
+        let table = self.writable(name)?;
         let mut slots = Vec::new();
         if let Some(list) = list {
             for id in list {
@@ -31,8 +31,9 @@ impl Engine {
         }
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
         let mark = self.tx()?.mark();
+        let key = table.key();
         self.dirty = true;
-        Ok(CopyTarget { mark, table: name.name.clone(), defaults, columns, slots })
+        Ok(CopyTarget { mark, table: key, defaults, columns, slots })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.

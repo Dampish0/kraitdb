@@ -46,6 +46,10 @@ pub(crate) type Row = Vec<Value>;
 
 #[derive(Clone)]
 pub(crate) struct Table {
+    pub schema: u32,
+    pub owner: String,
+    /// Relation or index OID and column number (zero for the relation).
+    pub comments: std::collections::BTreeMap<(u32,usize),String>,
     pub key_name: Option<String>,
     pub name: String,
     pub oid: u32,
@@ -56,6 +60,8 @@ pub(crate) struct Table {
 }
 
 impl Table {
+    pub fn key(&self) -> String { crate::namespace::key(self.schema,&self.name) }
+
     /// Snapshot the original TIDs before any update can move a tuple.
     pub fn scan(&self, tx: &Txn, cancel: Option<&AtomicBool>) -> Result<Vec<(Tid, Row)>, SqlError> {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))

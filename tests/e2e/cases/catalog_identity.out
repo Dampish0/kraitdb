@@ -1,0 +1,359 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT current_database(),current_user,session_user,current_role,user;
+--
+columns: current_database (name 19) | current_user (name 19) | session_user (name 19) | current_role (name 19) | user (name 19)
+row: krait | krait | krait | krait | krait
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT current_schema,current_schema(),current_schemas(true),current_schemas(false);
+--
+columns: current_schema (name 19) | current_schema (name 19) | current_schemas (? 1003) | current_schemas (? 1003)
+row: public | public | {pg_catalog,public} | {public}
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT pg_postmaster_start_time()<=now(),pg_backend_pid()>0,inet_server_port()>0;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT version() LIKE 'PostgreSQL 17.%';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT pg_get_userbyid(10),pg_get_userbyid(6171);
+--
+columns: pg_get_userbyid (name 19) | pg_get_userbyid (name 19)
+row: krait | pg_database_owner
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT pg_encoding_to_char(6);
+--
+columns: pg_encoding_to_char (name 19)
+row: UTF8
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT pg_size_pretty(0::bigint),pg_size_pretty(8192::bigint),pg_size_pretty(16384::bigint);
+--
+columns: pg_size_pretty (text 25) | pg_size_pretty (text 25) | pg_size_pretty (text 25)
+row: 0 bytes | 8192 bytes | 16 kB
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT 'pg_catalog'::regnamespace::oid,'public'::regnamespace::oid;
+--
+columns: oid (oid 26) | oid (oid 26)
+row: 11 | 2200
+tag: SELECT 1
+
+=== #9 (line 10)
+SELECT 11::regnamespace::text,2200::regnamespace::text;
+--
+columns: text (text 25) | text (text 25)
+row: pg_catalog | public
+tag: SELECT 1
+
+=== #10 (line 11)
+SELECT 'pg_catalog.pg_class'::regclass::oid,1259::regclass::text;
+--
+columns: oid (oid 26) | text (text 25)
+row: 1259 | pg_class
+tag: SELECT 1
+
+=== #11 (line 12)
+SELECT 'version'::regproc::oid,'current_database'::regproc::text;
+--
+columns: oid (oid 26) | text (text 25)
+row: 89 | current_database
+tag: SELECT 1
+
+=== #12 (line 13)
+SELECT to_regclass('no_such_relation')::text,to_regtype('absent')::text;
+--
+columns: to_regclass (text 25) | to_regtype (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #13 (line 14)
+SELECT shobj_description(10,'pg_authid');
+--
+columns: shobj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT amname,amtype FROM pg_am WHERE amname IN ('btree','heap') ORDER BY 1;
+--
+columns: amname (name 19) | amtype (char 18)
+row: btree | i
+row: heap | t
+tag: SELECT 2
+
+=== #15 (line 16)
+SELECT datname,pg_encoding_to_char(encoding),datcollate,datctype FROM pg_database WHERE datname=current_database();
+--
+columns: datname (name 19) | pg_encoding_to_char (name 19) | datcollate (text 25) | datctype (text 25)
+row: krait | UTF8 | C | C
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT rolname,rolcanlogin FROM pg_roles WHERE rolname=current_user;
+--
+columns: rolname (name 19) | rolcanlogin (bool 16)
+row: krait | t
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT rolname,rolinherit FROM pg_authid WHERE rolname=current_user;
+--
+columns: rolname (name 19) | rolinherit (bool 16)
+row: krait | t
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT name,setting FROM pg_settings WHERE name IN ('server_encoding','search_path','standard_conforming_strings') ORDER BY 1;
+--
+columns: name (text 25) | setting (text 25)
+row: search_path | "\"$user\", public"
+row: server_encoding | UTF8
+row: standard_conforming_strings | on
+tag: SELECT 3
+
+=== #19 (line 20)
+SELECT count(*) FROM pg_stat_activity WHERE pid=pg_backend_pid();
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT count(*) FROM pg_locks WHERE pid=-1;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT extname FROM pg_extension WHERE extname='absent';
+--
+columns: extname (name 19)
+tag: SELECT 0
+
+=== #22 (line 23)
+SELECT collname,collencoding FROM pg_collation WHERE collname IN ('C','default') ORDER BY 1;
+--
+columns: collname (name 19) | collencoding (int4 23)
+row: C | -1
+row: default | -1
+tag: SELECT 2
+
+=== #23 (line 24)
+SELECT proname,proargtypes::text FROM pg_proc WHERE proname IN ('version','current_database','pg_backend_pid','format_type') ORDER BY 1;
+--
+columns: proname (name 19) | proargtypes (text 25)
+row: current_database | ""
+row: format_type | 26 23
+row: pg_backend_pid | ""
+row: version | ""
+tag: SELECT 4
+
+=== #24 (line 25)
+SELECT nspname,oid FROM pg_catalog.pg_namespace WHERE nspname IN ('pg_catalog','public') ORDER BY 1;
+--
+columns: nspname (name 19) | oid (oid 26)
+row: pg_catalog | 11
+row: public | 2200
+tag: SELECT 2
+
+=== #25 (line 26)
+SELECT current_setting('search_path');
+--
+columns: current_setting (text 25)
+row: "\"$user\", public"
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT current_setting('missing.setting',true);
+--
+columns: current_setting (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT 'pg_namespace'::regclass::text,pg_table_is_visible('pg_namespace'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_namespace | t
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT 'pg_class'::regclass::text,pg_table_is_visible('pg_class'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_class | t
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT 'pg_attribute'::regclass::text,pg_table_is_visible('pg_attribute'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_attribute | t
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT 'pg_type'::regclass::text,pg_table_is_visible('pg_type'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_type | t
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT 'pg_index'::regclass::text,pg_table_is_visible('pg_index'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_index | t
+tag: SELECT 1
+
+=== #32 (line 33)
+SELECT 'pg_constraint'::regclass::text,pg_table_is_visible('pg_constraint'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_constraint | t
+tag: SELECT 1
+
+=== #33 (line 34)
+SELECT 'pg_attrdef'::regclass::text,pg_table_is_visible('pg_attrdef'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_attrdef | t
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT 'pg_am'::regclass::text,pg_table_is_visible('pg_am'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_am | t
+tag: SELECT 1
+
+=== #35 (line 36)
+SELECT 'pg_database'::regclass::text,pg_table_is_visible('pg_database'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_database | t
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT 'pg_roles'::regclass::text,pg_table_is_visible('pg_roles'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_roles | t
+tag: SELECT 1
+
+=== #37 (line 38)
+SELECT 'pg_authid'::regclass::text,pg_table_is_visible('pg_authid'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_authid | t
+tag: SELECT 1
+
+=== #38 (line 39)
+SELECT 'pg_settings'::regclass::text,pg_table_is_visible('pg_settings'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_settings | t
+tag: SELECT 1
+
+=== #39 (line 40)
+SELECT 'pg_description'::regclass::text,pg_table_is_visible('pg_description'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_description | t
+tag: SELECT 1
+
+=== #40 (line 41)
+SELECT 'pg_tables'::regclass::text,pg_table_is_visible('pg_tables'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_tables | t
+tag: SELECT 1
+
+=== #41 (line 42)
+SELECT 'pg_indexes'::regclass::text,pg_table_is_visible('pg_indexes'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_indexes | t
+tag: SELECT 1
+
+=== #42 (line 43)
+SELECT 'pg_views'::regclass::text,pg_table_is_visible('pg_views'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_views | t
+tag: SELECT 1
+
+=== #43 (line 44)
+SELECT 'pg_sequences'::regclass::text,pg_table_is_visible('pg_sequences'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_sequences | t
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT 'pg_stat_activity'::regclass::text,pg_table_is_visible('pg_stat_activity'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_stat_activity | t
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT 'pg_locks'::regclass::text,pg_table_is_visible('pg_locks'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_locks | t
+tag: SELECT 1
+
+=== #46 (line 47)
+SELECT 'pg_proc'::regclass::text,pg_table_is_visible('pg_proc'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_proc | t
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT 'pg_extension'::regclass::text,pg_table_is_visible('pg_extension'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_extension | t
+tag: SELECT 1
+
+=== #48 (line 49)
+SELECT 'pg_collation'::regclass::text,pg_table_is_visible('pg_collation'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_collation | t
+tag: SELECT 1
+
+=== #49 (line 50)
+SELECT 'pg_inherits'::regclass::text,pg_table_is_visible('pg_inherits'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_inherits | t
+tag: SELECT 1
+
+=== #50 (line 51)
+SELECT 'pg_trigger'::regclass::text,pg_table_is_visible('pg_trigger'::regclass);
+--
+columns: text (text 25) | pg_table_is_visible (bool 16)
+row: pg_trigger | t
+tag: SELECT 1

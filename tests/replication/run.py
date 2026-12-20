@@ -244,6 +244,12 @@ def converge():
                 for n in range(9, 15):
                     mix(p, n)
                 query(p, "create unique index ext_i on ext(i); insert into after_backup values(42)")
+                query(p, "create schema archive; create table archive.items(i int primary key); "
+                         "insert into archive.items values(87); alter schema archive rename to history")
+                caught_up(p, r)
+                assert scalar(r, "i from history.items") == "87"
+                assert scalar(r, "'history.items'::regclass::oid") == scalar(p, "'history.items'::regclass::oid")
+                error(r, "drop schema history cascade", "25006")
                 caught_up(p, r)
                 assert dump(r) == dump(p)
                 assert scalar(r, "pg_is_in_recovery()") == "t"

@@ -39,9 +39,19 @@ fn three_valued(value: Option<bool>) -> Value {
 /// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
 pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
     match &b.kind {
+        Kind::Call(name,args) if name == "catalog_list" => {
+            if let Some(Bound { kind: Kind::Scalar(plan),.. }) = args.first() {
+                let items = plan.execute(engine,row)?;
+                return Ok(Value::TextArray(items.iter().map(|r| r.first().and_then(types::format_text)).collect()));
+            }
+            Err(crate::scalar::bad())
+        }
         Kind::Call(name,args) => {
             let mut values = Vec::new();
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
+            if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
+                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| e.or_at(b.pos));
+            }
             crate::scalar::apply(engine.engine,name,&values,b.ty)
         }
         Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
@@ -374,6 +384,7 @@ impl AggState {
 
 enum Accumulator {
     Strings(Option<String>),
+    CatalogVector(Vec<Option<String>>),
     Count(i64),
     SumInt(Option<i64>),
     Numbers(numeric::Accumulator),
@@ -396,6 +407,7 @@ impl Accumulator {
                 _ => Accumulator::Numbers(numeric::Accumulator::new(
                     if spec.func == AggFunc::Avg { numeric::Aggregate::Avg } else { numeric::Aggregate::Sum })),
             },
+            AggFunc::CatalogVector => Accumulator::CatalogVector(Vec::new()),
             AggFunc::StringAgg => Accumulator::Strings(None),
             AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr => Accumulator::Extreme(Value::Null),
         }
@@ -413,6 +425,7 @@ impl Accumulator {
             return Ok(());
         }
         match self {
+            Accumulator::CatalogVector(v) => v.push(types::format_text(&value)),
             Accumulator::Count(n) => *n = n.saturating_add(1),
             Accumulator::SumInt(sum) => {
                 let x = match value {
@@ -485,6 +498,7 @@ impl Accumulator {
 
     pub fn finish(self) -> Result<Value,SqlError> {
         Ok(match self {
+            Accumulator::CatalogVector(v) => if v.is_empty() { Value::Null } else { Value::TextArray(v) },
             Accumulator::Count(n) => Value::Int8(n),
             Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
             Accumulator::Numbers(s) => s.finish()?.map(Value::Number).unwrap_or(Value::Null),

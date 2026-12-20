@@ -39,6 +39,7 @@ pub(crate) enum AggFunc {
     BoolAnd,
     BoolOr,
     StringAgg,
+    CatalogVector,
     CountStar,
     Count,
     Sum,
@@ -300,7 +301,13 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             };
             (Some(name), 1)
         }
-        ExprKind::Case { .. } => (Some(String::from("case")), 1),
+        ExprKind::Case { else_result,.. } => {
+            if let Some(e) = else_result {
+                let (name,strength) = figure_name(e);
+                if strength == 2 { return (name,strength); }
+            }
+            (Some(String::from("case")),1)
+        }
         _ => (None, 0),
     }
 }
@@ -576,8 +583,19 @@ impl<'a> Binder<'a> {
                             crate::parameter_type(oid)?, None, at, pos);
                     }
                 }
+                if let Some((ty,_)) = crate::builtin::cast_alias(&type_name.name) {
+                    let arg = self.bind(operand)?;
+                    return Ok(Bound::new(Kind::Call(format!("cast_{}",type_name.name),vec![arg]),ty,pos));
+                }
                 let (ty, max_length) = resolve_type(type_name)?;
                 let b = self.bind(operand)?;
+                if ty == Type::Text {
+                    if let Some((oid,_)) = crate::builtin::wire(&b) {
+                        if matches!(oid,24|2205|2206|4089) {
+                            return Ok(Bound::new(Kind::Call(format!("regout_{}",oid),vec![b]),ty,pos));
+                        }
+                    }
+                }
                 self.cast(b, ty, max_length, at, pos)
             }
             ExprKind::Function { name, args, star, distinct } => self.function(name, args, *star, *distinct, at, pos),
@@ -632,6 +650,22 @@ impl<'a> Binder<'a> {
                 })
             }
         };
+        if name == "tableoid" {
+            let mut found = None;
+            for c in &scope.columns {
+                if table.map_or(false, |t| t != c.table) { continue; }
+                if let Some((oid,1)) = c.origin {
+                    if found.is_some() {
+                        return Err(SqlError::at("42702","column reference \"tableoid\" is ambiguous".to_string(),at));
+                    }
+                    found = Some(oid);
+                }
+            }
+            if let Some(oid) = found {
+                let v = Bound::new(Kind::Const(Value::Int8(i64::from(oid))),Type::Int8,at);
+                return Ok(Bound::new(Kind::Call("cast_oid".to_string(),vec![v]),Type::Int8,at));
+            }
+        }
         match scope.find(table, name, at)? {
             Some(index) => self.column_at(index, at),
             None => Err(SqlError::at(
@@ -786,6 +820,9 @@ impl<'a> Binder<'a> {
             BinaryOp::GtEq => cmp(CmpOp::GtEq),
             _ => None,
         };
+        if *op == BinaryOp::Concat && l.ty == Type::TextArray && r.ty == Type::TextArray {
+            return Ok(Bound::new(Kind::Call("catalog_concat".to_string(),vec![l,r]),Type::TextArray,pos));
+        }
         if let Some((params,ty)) = crate::scalar::operator(op.symbol(),l.ty,r.ty) {
             return crate::scalar::bind(self,op.symbol(),vec![l,r],params,ty,at);
         }
@@ -935,7 +972,9 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
+        let vector = name == "array_agg" && matches!(args.first().map(|e| &e.kind),
+            Some(ExprKind::Column { name,.. }) if matches!(name.as_str(),"attname"|"attnum"|"attstattarget"));
+        let aggregate = vector || matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg");
         if aggregate && self.in_aggregate {
@@ -995,6 +1034,9 @@ impl<'a> Binder<'a> {
         }
         if distinct {
             return Err(SqlError::at("42809", format!("DISTINCT specified, but {} is not an aggregate function", name), at));
+        }
+        if let Some(ty) = crate::builtin::signature(name,bound.len()) {
+            return Ok(Bound::new(Kind::Call(name.to_string(),bound),ty,pos));
         }
         match (name, bound.len()) {
             ("lower", 1) | ("upper", 1) | ("length", 1) => {
@@ -1112,6 +1154,7 @@ impl<'a> Binder<'a> {
                 let f = if name.contains("object") { AggFunc::JsonObject(b) } else { AggFunc::JsonArray(b) };
                 Ok((f,Some(arg),if b { Jsonb } else { Json }))
             }
+            "array_agg" => Ok((AggFunc::CatalogVector,Some(arg),TextArray)),
             "count" => Ok((AggFunc::Count, Some(arg), Int8)),
             "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
             "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {

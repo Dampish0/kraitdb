@@ -255,6 +255,11 @@ impl Txn {
         Ok(rows)
     }
 
+    /// The physical relation length includes pages awaiting a checkpoint.
+    pub fn relation_bytes(&self, oid: u32) -> Result<i64,SqlError> {
+        Ok(i64::from(self.shared()?.pool.files().num_pages(user(oid)?)?) * 8192)
+    }
+
     /// Reserve a permanent OID before publishing the new file name.
     pub fn create_relation(&mut self) -> Result<u32, SqlError> {
         let db = self.shared()?;

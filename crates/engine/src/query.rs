@@ -312,7 +312,11 @@ impl Plan {
             Ok(!early || output.len() < offset.saturating_add(limit))
         };
         if let Some(table) = base {
-            path.scan(engine.engine, table, |_, row| consume(row))?;
+            if table.oid < 16384 {
+                for row in engine.engine.system_rows(table)? { if !consume(row)? { break; } }
+            } else {
+                path.scan(engine.engine, table, |_, row| consume(row))?;
+            }
         } else {
             let source = match &self.set {
                 Some(set) => set.execute(engine, outer)?,
@@ -357,6 +361,11 @@ impl Engine {
     }
 
     pub(super) fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
+        self.plan_query(s,outer,hidden,resolve_unknown,None)
+    }
+
+    fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
+        resolve_unknown: bool,recursive: Option<&sql::Cte>) -> Result<Plan,SqlError> {
         let mut env = hidden.cloned().unwrap_or_default();
         if hidden.is_none() {
             if let Some(scope) = outer { env.ctes = scope.ctes.clone(); }
@@ -368,7 +377,8 @@ impl Engine {
             if !names.insert(c.name.name.clone()) {
                 return Err(SqlError::at("42712", format!("WITH query name \"{}\" specified more than once", c.name.name), at));
             }
-            let plan = self.plan(&c.query, outer, Some(&env))?;
+            let work = if c.recursive { Some(c) } else { None };
+            let plan = self.plan_query(&c.query,outer,Some(&env),true,work)?;
             if c.columns.len() > plan.targets.len() {
                 return Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE, format!(
                     "WITH query \"{}\" has {} columns available but {} columns specified",
@@ -388,7 +398,7 @@ impl Engine {
         let mut set = None;
         let mut targets = Vec::new();
         if let Some(compound) = &s.set {
-            let (branches, columns) = self.plan_set(compound, outer, Some(&env))?;
+            let (branches, columns) = self.plan_set(compound, outer, Some(&env),recursive)?;
             set = Some(Box::new(branches));
             targets = columns;
             for (i, t) in targets.iter().enumerate() {
@@ -430,7 +440,8 @@ impl Engine {
                     for &i in slots {
                         if let Some(column) = scope.columns.get(i) {
                             let bound = binder.column_at(i, *position)?;
-                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin });
+                            let wire = column.origin.and_then(|(id,n)| system::wire(id,n));
+                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire });
                         }
                     }
                 }
@@ -438,7 +449,7 @@ impl Engine {
                     let bound = binder.bind(expr)?;
                     let bound = if resolve_unknown && bound.ty == Type::Unknown { binder.coerce_implicit(bound, Type::Text)? } else { bound };
                     let origin = match bound.kind {
-                        Kind::Column(i) => namespace.columns.get(i).and_then(|c| c.origin),
+                        Kind::Column(i) if !matches!(expr.kind,ExprKind::Cast { .. }) => namespace.columns.get(i).and_then(|c| c.origin),
                         _ => None,
                     };
                     let name = match (alias, &bound.kind) {
@@ -446,7 +457,17 @@ impl Engine {
                         (None, Kind::Scalar(plan)) => plan.targets.first().map_or_else(|| column_name(expr), |t| t.name.clone()),
                         _ => column_name(expr),
                     };
-                    targets.push(Target { bound, name, origin });
+                    let wire = match &bound.kind {
+                        Kind::Scalar(plan) => plan.targets.first().and_then(|t| t.wire),
+                        Kind::Case { whens,else_result: Some(other) } if whens.iter().all(|(_,v)| matches!(v.kind,Kind::Const(Value::Null))) => {
+                            match other.kind {
+                                Kind::Column(i) => namespace.columns.get(i).and_then(|c| c.origin).and_then(|(id,n)| system::wire(id,n)),
+                                _ => None,
+                            }
+                        }
+                        _ => origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| builtin::wire(&bound)),
+                    };
+                    targets.push(Target { bound, name, origin,wire });
                 }
             }
         }
@@ -514,7 +535,7 @@ impl Engine {
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
         plan.targets.iter().map(|t| {
-            let (type_oid, type_size) = self.result_type(&t.bound);
+            let (type_oid, type_size) = t.wire.unwrap_or_else(|| self.result_type(&t.bound));
             Column {
                 name: t.name.clone(), type_oid, type_size,
                 type_modifier: t.bound.typmod,
@@ -527,8 +548,18 @@ impl Engine {
     pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
         let plan = self.plan(s, None, None)?;
         let values = plan.execute(&Execution::new(self), &[])?;
-        let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| format_row(r, &self.settings)).collect();
         let columns = self.result_columns(&plan);
+        let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| {
+            let mut out = format_row(r,&self.settings);
+            for ((col,v),formatted) in columns.iter().zip(r).zip(&mut out) {
+                if let Value::Int8(n) = v {
+                    if matches!(col.type_oid,24|2205|2206|4089) {
+                        *formatted = Some(self.reg_name(col.type_oid,*n as u32));
+                    }
+                }
+            }
+            out
+        }).collect();
         let tag = format!("SELECT {}", rows.len());
         let typed_rows = if self.params.is_some() && columns.iter().any(|c| Type::extended(c.type_oid).is_some()) {
             values
@@ -541,6 +572,7 @@ impl Engine {
 /// selected type in the leaf, before execution, preserving error locations.
 #[derive(Debug, Clone, PartialEq)]
 struct SetPlan {
+    working: Option<usize>,
     op: sql::SetOp,
     all: bool,
     left: Plan,
@@ -549,10 +581,20 @@ struct SetPlan {
 }
 
 impl Engine {
-    fn plan_set(&self, s: &sql::Compound, outer: Option<&Scope>, hidden: Option<&Scope>)
+    fn plan_set(&self, s: &sql::Compound, outer: Option<&Scope>, hidden: Option<&Scope>, recursive: Option<&sql::Cte>)
         -> Result<(SetPlan, Vec<Target>), SqlError> {
-        let mut left = self.plan_branch(&s.left, outer, hidden, false)?;
-        let mut right = self.plan_branch(&s.right, outer, hidden, false)?;
+        let mut left = self.plan_branch(&s.left,outer,hidden,recursive.is_some())?;
+        let mut right = if let Some(c) = recursive {
+            // The seed establishes both names and types. Only the recursive
+            // term can see the work table.
+            let mut env = hidden.cloned().unwrap_or_default();
+            let slots = left.targets.iter().enumerate().map(|(i,t)| join::Slot {
+                name: c.columns.get(i).map_or_else(|| t.name.clone(),|a| a.name.clone()),
+                table: c.name.name.clone(),ty: t.bound.ty,typmod: t.bound.typmod,origin: None,
+            }).collect();
+            env.ctes.insert(c.name.name.clone(),(c.name.position,slots));
+            self.plan_branch(&s.right,outer,Some(&env),false)?
+        } else { self.plan_branch(&s.right,outer,hidden,false)? };
         let name = s.op.name();
         if left.targets.len() != right.targets.len() {
             let pos = right.targets.first().map_or(0, |t| t.bound.pos);
@@ -564,15 +606,19 @@ impl Engine {
         let mut binder = Binder::query(self, None, "set operation");
         for (i, (a, b)) in left.targets.iter_mut().zip(right.targets.iter_mut()).enumerate() {
             let ty = bind::common_type(&[a.bound.clone(), b.bound.clone()], name)?;
+            if recursive.is_some() && ty != a.bound.ty {
+                return Err(SqlError::at("42804","recursive query column type differs from seed".to_string(),b.bound.pos));
+            }
             let typmod = if a.bound.ty == b.bound.ty && a.bound.typmod == b.bound.typmod { a.bound.typmod } else { -1 };
             for col in [&mut a.bound, &mut b.bound] {
                 if col.ty == Type::Unknown { *col = binder.coerce_implicit(col.clone(), ty)?; }
             }
             types.push(ty);
             let bound = Bound { kind: Kind::Column(i), ty, typmod, pos: a.bound.pos };
-            targets.push(Target { bound, name: a.name.clone(), origin: None });
+            let wire = if a.wire == b.wire { a.wire } else { None };
+            targets.push(Target { bound, name: a.name.clone(), origin: None,wire });
         }
-        Ok((SetPlan { op: s.op, all: s.all, left, right, types }, targets))
+        Ok((SetPlan { working: recursive.map(|c| c.name.position),op: s.op, all: s.all, left, right, types }, targets))
     }
 }
 
@@ -593,10 +639,33 @@ impl SetPlan {
         Ok(rows)
     }
 
+    /// Evaluate dependency closures iteratively. Each pass sees just the
+    /// preceding frontier. The enclosing CTE caches the complete result.
+    fn expand(&self,engine: &Execution,outer: &[Value],id: usize,mut frontier: Vec<Row>)
+        -> Result<Vec<Row>,SqlError> {
+        let missing = || SqlError::new("XX000","recursive work table unavailable".to_string());
+        let (_,_,cache) = engine.ctes.get(&id).ok_or_else(missing)?;
+        let mut rows = Vec::new();
+        let mut seen = BTreeSet::new();
+        for _ in 0..1024 {
+            engine.engine.check_cancel()?;
+            if !self.all { frontier.retain(|row| seen.insert(row_key(row))); }
+            if frontier.is_empty() { return Ok(rows); }
+            if rows.len().saturating_add(frontier.len()) > 100000 { break; }
+            rows.extend(frontier.iter().cloned());
+            *cache.lock().map_err(|_| missing())? = Some(frontier);
+            frontier = self.rows(engine,&self.right,outer)?;
+        }
+        Err(SqlError::new("54000","recursive query work limit exceeded".to_string()))
+    }
+
     /// Count right-side occurrences. ALL consumes one occurrence per match,
     /// while DISTINCT visits each left key once, including NULL.
     fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut left = self.rows(engine, &self.left, outer)?;
+        if let Some(id) = self.working {
+            return self.expand(engine,outer,id,left);
+        }
         let right = self.rows(engine, &self.right, outer)?;
         let mut seen = BTreeSet::new();
         if self.op == sql::SetOp::Union {

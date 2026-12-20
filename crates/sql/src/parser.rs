@@ -273,7 +273,14 @@ impl<'a> Parser<'a> {
             self.enter()?;
             let ty = self.type_name()?;
             self.leave();
-            return Ok(TypeName { position, ..ty });
+            // The metadata protocol uses int2 and oidvector elements. Keep
+            // these aliases private to pg_catalog-qualified casts.
+            let name = match ty.name.as_str() {
+                "int2" => "pg_catalog.int2".to_string(),
+                "oid[]"|"int2[]" => format!("pg_catalog.{}",ty.name),
+                _ => ty.name,
+            };
+            return Ok(TypeName { name, modifiers: ty.modifiers, position });
         }
         let (name, modifiers) = if quoted {
             (text, self.type_modifiers()?)
@@ -332,6 +339,10 @@ impl<'a> Parser<'a> {
                 _ => (text, self.type_modifiers()?),
             }
         };
+        if matches!(name.as_str(),"int2"|"oid") && self.eat(&TokenKind::LBracket) {
+            self.expect(&TokenKind::RBracket)?;
+            return Ok(TypeName { name: format!("{}[]",name),modifiers,position });
+        }
         if name == "text" && self.eat(&TokenKind::LBracket) {
             self.expect(&TokenKind::RBracket)?;
             return Ok(TypeName { name: "text[]".to_string(), modifiers, position });
@@ -443,7 +454,13 @@ impl<'a> Parser<'a> {
             let all = self.is_kw("all");
             self.bump();
             self.expect(&TokenKind::LParen)?;
-            if !self.query_start() { return Err(unsupported("array comparisons", self.start())); }
+            if !self.query_start() {
+                if all || op != BinaryOp::Eq { return Err(unsupported("array comparisons", self.start())); }
+                let arg = self.expr()?;
+                self.expect(&TokenKind::RParen)?;
+                return self.node(ExprKind::Function { name: "catalog_contains".to_string(),args: vec![left,arg],
+                    star: false,distinct: false },position);
+            }
             let query = self.subquery()?;
             return self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position);
         }
@@ -518,6 +535,18 @@ impl<'a> Parser<'a> {
     fn other_expr(&mut self) -> Result<Expr, SqlError> {
         let mut left = self.additive()?;
         loop {
+            if self.is_kw("operator") && self.peek_n(1).kind == TokenKind::LParen {
+                let position = self.bump().start;
+                self.bump();
+                self.expect_kw("pg_catalog")?;
+                self.expect(&TokenKind::Dot)?;
+                let op = self.op().ok_or_else(|| self.unexpected())?.to_string();
+                self.bump();
+                self.expect(&TokenKind::RParen)?;
+                let right = self.additive()?;
+                left = self.binary(BinaryOp::Other(op), left, right, position)?;
+                continue;
+            }
             let op = match self.op() {
                 Some(s) if !matches!(s, "+" | "-" | "*" | "/" | "%" | "^" | "=" | "<>" | "<" | ">" | "<=" | ">=") => {
                     String::from(s)
@@ -605,9 +634,20 @@ impl<'a> Parser<'a> {
                 let type_name = self.type_name()?;
                 expr = self.node(ExprKind::Cast { operand: Box::new(expr), type_name }, position)?;
             } else if self.is(&TokenKind::LBracket) {
-                return Err(unsupported("array subscripts", self.start()));
+                let position = self.bump().start;
+                let name = match &expr.kind {
+                    ExprKind::Column { name,.. } if name=="typname" => "catalog_byte",
+                    ExprKind::Column { name,.. } if name=="prattrs" => "catalog_attnum",
+                    _ => return Err(unsupported("array subscripts",position)),
+                };
+                let idx = self.expr()?;
+                self.expect(&TokenKind::RBracket)?;
+                expr = self.node(ExprKind::Function { name: name.to_string(),args: vec![expr,idx],
+                    star: false, distinct: false },position)?;
             } else if self.is_kw("collate") {
-                return Err(unsupported("COLLATE", self.start()));
+                let at = self.bump().start;
+                if self.eat_kw("pg_catalog") { self.expect(&TokenKind::Dot)?; }
+                if self.label()? != "default" { return Err(unsupported("COLLATE", at)); }
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
                 let position = self.bump().start;
                 self.bump();
@@ -710,6 +750,12 @@ impl<'a> Parser<'a> {
                 args.push(self.expr()?);
                 if self.eat(&TokenKind::Comma) {
                     continue;
+                }
+                if name == "array_agg" && self.eat_kw("order") {
+                    self.expect_kw("by")?;
+                    self.expect_kw("attnum")?;
+                    self.expect(&TokenKind::RParen)?;
+                    break;
                 }
                 if self.is_kw("order") {
                     return Err(unsupported("ORDER BY in function calls", self.start()));
@@ -827,6 +873,12 @@ impl<'a> Parser<'a> {
                 }
                 "array" => {
                     self.bump();
+                    if self.eat(&TokenKind::LParen) {
+                        let query = self.subquery()?;
+                        let arg = self.node(ExprKind::Scalar(query),position)?;
+                        return self.node(ExprKind::Function { name: "catalog_list".to_string(),args: vec![arg],
+                            star: false,distinct: false },position);
+                    }
                     self.expect(&TokenKind::LBracket)?;
                     let mut args = Vec::new();
                     if !self.eat(&TokenKind::RBracket) {
@@ -844,8 +896,13 @@ impl<'a> Parser<'a> {
                     return self.node(ExprKind::Function { name: text, args: Vec::new(),
                         star: false, distinct: false }, position);
                 }
-                "current_user" | "session_user" | "user" | "current_role" | "current_catalog" | "system_user" => {
-                    return Err(unsupported(&text.to_ascii_uppercase(), position))
+                "current_user" | "session_user" | "user" | "current_role" | "current_catalog" => {
+                    self.bump();
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false }, position);
+                }
+                "current_schema" if self.peek_n(1).kind != TokenKind::LParen => {
+                    self.bump();
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false }, position);
                 }
                 "coalesce" | "nullif" | "greatest" | "least" if self.peek_n(1).kind == TokenKind::LParen => {
                     self.bump();
@@ -904,6 +961,15 @@ impl<'a> Parser<'a> {
 
     // ---- Statements ----
 
+    fn setting_value(&mut self, name: &str) -> Result<String,SqlError> {
+        let quoted = matches!(self.peek().kind, TokenKind::Word { quoted: true, .. });
+        let value = self.copy_value()?;
+        if name == "search_path" && (quoted || value == "$user") {
+            return Ok(format!("\"{}\"", value.replace('"', "\"\"")));
+        }
+        Ok(value)
+    }
+
     fn statement(&mut self) -> Result<Statement, SqlError> {
         let position = self.start();
         let word = match self.keyword() {
@@ -918,9 +984,24 @@ impl<'a> Parser<'a> {
         match word.as_str() {
             "set" | "show" | "reset" => {
                 self.bump();
+                if word == "set" && self.is_kw("transaction") && self.is_kw_n(1,"isolation") {
+                    self.bump();
+                    self.bump();
+                    self.expect_kw("level")?;
+                    self.expect_kw("repeatable")?;
+                    self.expect_kw("read")?;
+                    self.expect(&TokenKind::Comma)?;
+                    self.expect_kw("read")?;
+                    self.expect_kw("only")?;
+                    return Ok(Statement::Setting { command: word, name: "transaction_read_only".to_string(), value: Some("on".to_string()) });
+                }
                 if word == "set" { self.eat_kw("session"); }
                 let zone = self.is_kw("time") && self.is_kw_n(1, "zone");
-                let name = if zone { self.bump(); self.bump(); String::from("timezone") }
+                let name = if word == "show" && self.eat_kw("transaction") {
+                    self.expect_kw("isolation")?;
+                    self.expect_kw("level")?;
+                    "transaction_isolation".to_string()
+                } else if zone { self.bump(); self.bump(); String::from("timezone") }
                     else { self.label()?.to_ascii_lowercase() };
                 let value = if word != "set" { None } else {
                     if self.is_op("=") { self.bump(); }
@@ -928,10 +1009,10 @@ impl<'a> Parser<'a> {
                     if self.eat_kw("default") { None } else {
                         let sign = if self.is_op("-") { self.bump(); "-" }
                             else if self.is_op("+") { self.bump(); "+" } else { "" };
-                        let mut v = format!("{}{}", sign, self.copy_value()?);
+                        let mut v = format!("{}{}", sign, self.setting_value(&name)?);
                         while self.eat(&TokenKind::Comma) {
                             v.push_str(", ");
-                            v.push_str(&self.copy_value()?);
+                            v.push_str(&self.setting_value(&name)?);
                         }
                         Some(v)
                     }
@@ -994,6 +1075,40 @@ impl<'a> Parser<'a> {
             "insert" => self.insert().map(Statement::Insert),
             "update" => self.update().map(Statement::Update),
             "delete" => self.delete().map(Statement::Delete),
+            "lock" => {
+                self.bump();
+                self.eat_kw("table");
+                let mut names = vec![self.qualified_name()?];
+                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                self.expect_kw("in")?;
+                self.expect_kw("access")?;
+                self.expect_kw("share")?;
+                self.expect_kw("mode")?;
+                Ok(Statement::LockShare(names))
+            }
+            "comment" => {
+                self.bump();
+                self.expect_kw("on")?;
+                let kind = self.label()?;
+                let mut name = QualifiedName { schema: None, name: self.col_id()?.name, position };
+                let mut column = None;
+                if self.eat(&TokenKind::Dot) {
+                    let second = self.label()?;
+                    if kind == "column" && !self.is(&TokenKind::Dot) {
+                        column = Some(second);
+                    } else {
+                        name.schema = Some(name.name);
+                        name.name = second;
+                        if kind == "column" { self.expect(&TokenKind::Dot)?; column = Some(self.label()?); }
+                    }
+                }
+                if kind == "column" && column.is_none() { return Err(self.unexpected()); }
+                self.expect_kw("is")?;
+                let value = if self.eat_kw("null") { None }
+                    else if let TokenKind::String(s) = self.peek().kind.clone() { self.bump(); Some(s) }
+                    else { return Err(self.unexpected()); };
+                Ok(Statement::Comment(kind,name,column,value))
+            }
             "create" => self.create(),
             "alter" => self.alter(),
             "truncate" => {
@@ -1446,7 +1561,7 @@ impl<'a> Parser<'a> {
     fn select(&mut self) -> Result<Select, SqlError> {
         let mut ctes = Vec::new();
         if self.eat_kw("with") {
-            if self.is_kw("recursive") { return Err(unsupported("WITH RECURSIVE", self.start())); }
+            let recursive = self.eat_kw("recursive");
             loop {
                 // A long dependency chain can recurse even without nested parentheses.
                 if self.cte_count >= 32 { return Err(too_deep(self.start())); }
@@ -1458,7 +1573,19 @@ impl<'a> Parser<'a> {
                 else { self.eat_kw("materialized"); }
                 self.expect(&TokenKind::LParen)?;
                 let query = self.subquery()?;
-                ctes.push(Cte { name, columns, query });
+                if recursive {
+                    // Accept a single work table in the recursive arm. Avoid
+                    // interpreting an unrelated UNION ALL as an infinite loop.
+                    let direct = query.set.as_ref().map_or(false, |set| {
+                        let same = |r: &TableRef| r.name.schema.is_none() && r.name.name == name.name && r.function.is_none();
+                        set.op == SetOp::Union && set.right.from.iter().any(|f|
+                            same(&f.first) || f.joins.iter().any(|j| same(&j.table)))
+                    });
+                    if !direct || !query.order_by.is_empty() || query.limit.is_some() || query.offset.is_some() {
+                        return Err(unsupported("WITH RECURSIVE",name.position));
+                    }
+                }
+                ctes.push(Cte { name, columns, query, recursive });
                 if !self.eat(&TokenKind::Comma) { break; }
             }
         }
@@ -1686,6 +1813,14 @@ impl<'a> Parser<'a> {
             return Err(unsupported("CREATE OR REPLACE", position));
         }
         match self.keyword() {
+            Some("schema") => {
+                self.bump();
+                let skip = self.eat_kw("if");
+                if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
+                let name = self.col_id()?.name;
+                let owner = if self.eat_kw("authorization") { Some(self.label()?) } else { None };
+                Ok(Statement::CreateSchema(name, skip, owner))
+            }
             Some("unique" | "index") => {
                 let unique = self.eat_kw("unique");
                 self.expect_kw("index")?;
@@ -1721,9 +1856,27 @@ impl<'a> Parser<'a> {
 
     fn alter(&mut self) -> Result<Statement, SqlError> {
         let at = self.bump().start;
+        if self.eat_kw("schema") {
+            let name = self.col_id()?.name;
+            if self.eat_kw("owner") {
+                self.expect_kw("to")?;
+                return Ok(Statement::Owner(QualifiedName { name,schema: None,position: at },true,self.label()?));
+            }
+            self.expect_kw("rename")?;
+            self.expect_kw("to")?;
+            return Ok(Statement::RenameSchema(name,self.col_id()?.name));
+        }
         if !self.eat_kw("table") { return Err(unsupported("ALTER", at)); }
+        self.eat_kw("only");
         let table = self.qualified_name()?;
-        let action = if self.eat_kw("add") {
+        if self.eat_kw("owner") {
+            self.expect_kw("to")?;
+            return Ok(Statement::Owner(table,false,self.label()?));
+        }
+        let action = if self.eat_kw("set") {
+            self.expect_kw("schema")?;
+            Alter::SetSchema(self.col_id()?.name)
+        } else if self.eat_kw("add") {
             let position = self.start();
             let name = if self.eat_kw("constraint") { Some(self.col_id()?.name) } else { None };
             if self.eat_kw("primary") {
@@ -1959,6 +2112,15 @@ impl<'a> Parser<'a> {
     fn drop(&mut self) -> Result<Statement, SqlError> {
         self.bump();
         let position = self.start();
+        if self.eat_kw("schema") {
+            let skip = self.eat_kw("if");
+            if skip { self.expect_kw("exists")?; }
+            let mut names = vec![self.col_id()?.name];
+            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?.name); }
+            let cascade = self.eat_kw("cascade");
+            if !cascade { self.eat_kw("restrict"); }
+            return Ok(Statement::DropSchema(names,skip,cascade));
+        }
         let index = self.eat_kw("index");
         if !index && !self.eat_kw("table") {
             return match self.keyword() {

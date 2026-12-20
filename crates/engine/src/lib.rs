@@ -2,6 +2,10 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod definition;
+mod namespace;
+mod system;
+mod builtin;
+mod metadata;
 mod index;
 mod access;
 mod explain;
@@ -39,7 +43,7 @@ use catalog::{display, ColumnDef, Row, Table};
 use eval::{eval, AggState};
 
 /// The `server_version` reported to clients: the PostgreSQL version Krait speaks, then Krait's own.
-pub const SERVER_VERSION: &str = "17.0 (Krait 0.0.0)";
+pub const SERVER_VERSION: &str = "17.11 (Krait 0.0.0)";
 
 /// PostgreSQL's limit on the columns of a table.
 const MAX_COLUMNS: usize = 1600;
@@ -95,6 +99,9 @@ pub struct Engine {
     patterns: std::sync::Mutex<regex::Cache>,
     tx_start: i64,
     stmt_start: i64,
+    spaces: namespace::Spaces,
+    virtuals: BTreeMap<String,Table>,
+    started: i64,
     tables: BTreeMap<String, Table>,
     store: Option<Store>,
     replication: Option<std::sync::Arc<repl::Node>>,
@@ -121,6 +128,8 @@ fn no_transaction() -> SqlError {
 /// A column of a `SELECT`'s result.
 #[derive(Debug, Clone, PartialEq)]
 struct Target {
+    /// Preserve catalog wire aliases through scalar subqueries and set operations.
+    wire: Option<(u32,i16)>,
     bound: Bound,
     name: String,
     /// The table's OID and the column's number, for a column taken straight from a table.
@@ -140,18 +149,6 @@ fn column_number(index: usize) -> i16 {
 
 fn is_true(value: &Value) -> bool {
     matches!(value, Value::Bool(true))
-}
-
-/// Checks that a schema-qualified name is in `public`, the only schema M1 has.
-fn check_relation_schema(name: &QualifiedName) -> Result<(), SqlError> {
-    match &name.schema {
-        Some(schema) if schema != "public" => Err(SqlError::at(
-            codes::UNDEFINED_TABLE,
-            format!("relation \"{}.{}\" does not exist", schema, name.name),
-            name.position,
-        )),
-        _ => Ok(()),
-    }
 }
 
 /// Orders two rows' sort keys.
@@ -302,16 +299,16 @@ impl Engine {
 
     pub fn from_store(store: Store, replication: Option<std::sync::Arc<repl::Node>>) -> Result<Engine, SqlError> {
         let tx = store.begin()?;
-        let tables = definition::load(&tx, None)?;
+        let (tables,spaces) = definition::load(&tx, None)?;
         let mut engine = Engine { settings: Settings::new(""), tx_start: 0, stmt_start: 0,
-            patterns: std::sync::Mutex::new(regex::Cache::new(32)), tables, replication, admin: false, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), tables, spaces, virtuals: system::definitions(), started: micros()?, replication, admin: false, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
         // Upgrade M2 and types-v2 primary keys once. A v3 definition always
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
         for mut table in legacy {
             engine.primary(&mut table)?;
             table.save(engine.batch.as_mut().ok_or_else(no_transaction)?)?;
-            engine.tables.insert(table.name.clone(), table);
+            engine.tables.insert(table.key(), table);
         }
         if std::env::var("KRAIT_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
@@ -333,7 +330,9 @@ impl Engine {
     pub fn reload(&mut self) -> Result<(), SqlError> {
         self.stale = true;
         let tx = self.store()?.begin()?;
-        self.tables = definition::load(&tx, None)?;
+        let (tables,spaces) = definition::load(&tx, None)?;
+        self.tables = tables;
+        self.spaces = spaces;
         self.stale = false;
         Ok(())
     }
@@ -368,7 +367,9 @@ impl Engine {
             self.batch = Some(store.begin()?);
         }
         if self.stale {
-            self.tables = definition::load(self.tx()?, self.cancel.as_deref())?;
+            let (tables,spaces) = definition::load(self.tx()?, self.cancel.as_deref())?;
+            self.tables = tables;
+            self.spaces = spaces;
             self.stale = false;
         }
         Ok(())
@@ -411,7 +412,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::LockShare(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
         self.dirty |= writes;
         let result = self.run(statement).and_then(|result| {
             self.check_cancel()?;
@@ -437,6 +438,11 @@ impl Engine {
                 Statement::Insert(_) => "INSERT",
                 Statement::Update(_) => "UPDATE",
                 Statement::Delete(_) => "DELETE",
+                Statement::Owner(_,schema,_) => if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" },
+                Statement::CreateSchema(..) => "CREATE SCHEMA",
+                Statement::DropSchema(..) => "DROP SCHEMA",
+                Statement::RenameSchema(..) => "ALTER SCHEMA",
+                Statement::Comment(..) => "COMMENT",
                 Statement::CreateTable(_) => "CREATE TABLE",
                 Statement::DropTable(_) => "DROP TABLE",
                 Statement::CreateIndex(_) => "CREATE INDEX",
@@ -456,7 +462,44 @@ impl Engine {
         }
         match statement {
             Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
-            Statement::Select(s) => self.select(s),
+            Statement::LockShare(names) => {
+                // A transaction already reserves the single writer for its lifetime.
+                if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }
+                for n in names { self.lookup(n)?; }
+                Ok(QueryResult::command("LOCK TABLE".to_string()))
+            }
+            Statement::Owner(n,schema,role) => {
+                let owner = if *schema {
+                    let oid = self.required_schema(&n.name)?;
+                    namespace::allow(oid)?;
+                    &self.spaces.get(&oid).ok_or_else(no_transaction)?.owner
+                } else { &self.ddl_table(n)?.owner };
+                if owner != role { return Err(SqlError::new("0A000","changing ownership is not supported yet".to_string())); }
+                Ok(QueryResult::command(if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" }.to_string()))
+            }
+            Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
+            Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
+            Statement::RenameSchema(old,new) => self.rename_schema(old,new),
+            Statement::Comment(kind,name,col,value) => self.comment(kind,name,col.as_deref(),value.as_deref()),
+            Statement::Select(s) => {
+                let result = self.select(s)?;
+                // set_config is supported as a single session command.
+                if s.from.is_empty() && s.items.len() == 1 && !result.rows.is_empty() {
+                    if let Some(SelectItem::Expr { expr,.. }) = s.items.first() {
+                        if let ExprKind::Function {name,args,..} = &expr.kind {
+                            if name == "set_config" {
+                                if let [key,value,local] = args.as_slice() {
+                                    if let (ExprKind::String(k),ExprKind::String(v),ExprKind::Bool(false)) =
+                                        (&key.kind,&value.kind,&local.kind) {
+                                        self.settings.run("set",k,Some(v))?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(result)
+            }
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),
             Statement::Delete(s) => self.delete(s),
@@ -491,19 +534,19 @@ impl Engine {
     }
 
     fn lookup(&self, name: &QualifiedName) -> Result<&Table, SqlError> {
-        check_relation_schema(name)?;
-        match self.tables.get(&name.name) {
+        let key = namespace::key(self.resolve_schema(name),&name.name);
+        match self.tables.get(&key).or_else(|| self.virtuals.get(&key)) {
             Some(t) => Ok(t),
             None => Err(SqlError::at(
                 codes::UNDEFINED_TABLE,
-                format!("relation \"{}\" does not exist", name.name),
+                format!("relation \"{}\" does not exist", namespace::display_name(name)),
                 name.position,
             )),
         }
     }
 
     fn bind_insert(&self, s: &Insert) -> Result<InsertPlan, SqlError> {
-        let table = self.lookup(&s.table)?;
+        let table = self.writable(&s.table)?;
         // The columns given values, in the order the values come.
         let mut targets: Vec<usize> = Vec::new();
         match &s.columns {
@@ -649,7 +692,7 @@ impl Engine {
             InsertPlan::Select(plan, bound) => plan.execute(&execution, &[])?.into_iter()
                 .map(|r| project(&bound, &r)).collect::<Result<_, _>>()?,
         };
-        let name = s.table.name.clone();
+        let name = self.writable(&s.table)?.key();
         let cancel = self.cancel.clone();
         let (table, tx, settings) = self.writer(&name)?;
         let count = pending.len();
@@ -662,7 +705,7 @@ impl Engine {
     }
 
     fn bind_update(&self, s: &Update) -> Result<(Option<Bound>, Vec<(usize, Bound)>), SqlError> {
-        let table = self.lookup(&s.table.name)?;
+        let table = self.writable(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
             Some(e) => {
@@ -715,8 +758,8 @@ impl Engine {
 
     fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
         let (filter, assignments) = self.bind_update(s)?;
-        let table = self.lookup(&s.table.name)?;
-        let name = table.name.clone();
+        let table = self.writable(&s.table.name)?;
+        let name = table.key();
         // Evaluate subqueries against the pre-statement heap, even when
         // they refer back to the target of this UPDATE.
         let mut pending = Vec::new();
@@ -745,7 +788,7 @@ impl Engine {
     }
 
     fn bind_delete(&self, s: &Delete) -> Result<Option<Bound>, SqlError> {
-        let table = self.lookup(&s.table.name)?;
+        let table = self.writable(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
             Some(e) => {
@@ -760,7 +803,7 @@ impl Engine {
 
     fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
         let filter = self.bind_delete(s)?;
-        let table = self.lookup(&s.table.name)?;
+        let table = self.writable(&s.table.name)?;
         let mut pending = Vec::new();
         let plan = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
         plan.scan(self, table, |tid, row| {
@@ -771,7 +814,7 @@ impl Engine {
             pending.push((tid, row));
             Ok(true)
         })?;
-        let name = table.name.clone();
+        let name = table.key();
         let count = pending.len();
         let cancel = self.cancel.clone();
         let (table, tx, settings) = self.writer(&name)?;
@@ -783,17 +826,9 @@ impl Engine {
     }
 
     fn create_table(&mut self, s: &CreateTable) -> Result<QueryResult, SqlError> {
-        if let Some(schema) = &s.name.schema {
-            if schema != "public" {
-                return Err(SqlError::at(
-                    codes::INVALID_SCHEMA_NAME,
-                    format!("schema \"{}\" does not exist", schema),
-                    s.name.position,
-                ));
-            }
-        }
+        let schema = self.creation_schema(&s.name)?;
         let name = s.name.name.clone();
-        let exists = self.relation_exists(&name);
+        let exists = self.relation_exists(schema,&name);
         if exists && s.if_not_exists {
             return Ok(QueryResult::command(String::from("CREATE TABLE")).with_notice(
                 "NOTICE",
@@ -874,14 +909,14 @@ impl Engine {
         let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
         let oid = tx.create_relation()?;
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        let mut table = Table { schema, owner: self.settings.user.clone(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
         if !table.primary_key.is_empty() { self.primary(&mut table)?; }
         for c in &s.columns {
             if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
         }
         for (constraint, ids) in &s.unique { self.unique(&mut table, constraint.clone(), ids)?; }
         table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
-        self.tables.insert(name, table);
+        self.tables.insert(table.key(), table);
         Ok(QueryResult::command(String::from("CREATE TABLE")))
     }
 
@@ -889,7 +924,7 @@ impl Engine {
         let mut result = QueryResult::command(String::from("DROP TABLE"));
         for name in &s.names {
             if let Some(schema) = &name.schema {
-                if schema != "public" {
+                if self.space_id(schema).is_none() {
                     if s.if_exists {
                         result = result.with_notice(
                             "NOTICE",
@@ -903,14 +938,16 @@ impl Engine {
                     return Err(SqlError::new(codes::INVALID_SCHEMA_NAME, format!("schema \"{}\" does not exist", schema)));
                 }
             }
-            match self.tables.remove(&name.name) {
+            let schema = self.resolve_schema(name);
+            namespace::allow(schema)?;
+            match self.tables.remove(&namespace::key(schema,&name.name)) {
                 Some(table) => {
                     let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
                     for index in table.indexes { tx.drop_relation(index.oid)?; }
                     tx.catalog_delete(table.oid)?;
                     tx.drop_relation(table.oid)?;
                 }
-                None if self.relation_exists(&name.name) => {
+                None if self.relation_exists(schema,&name.name) => {
                     return Err(SqlError::new("42809", format!("\"{}\" is not a table", name.name)));
                 }
                 None => {
@@ -938,6 +975,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_visibility_and_write_barrier() {
+        let mut db = database("namespaces");
+        let probe = "select relname from pg_class where relname='uncommitted'";
+        assert!(run(&mut db,"begin; create schema work; create table work.uncommitted(i int)").is_ok());
+        assert!(run(&mut db,probe).map_or(false,|r| r.rows.len()==1));
+        assert!(run(&mut db,"rollback").is_ok());
+        assert!(run(&mut db,probe).map_or(false,|r| r.rows.is_empty()));
+        for stmt in ["delete from pg_catalog.pg_class", "truncate pg_class",
+                     "insert into pg_namespace default values", "alter table pg_type add extra int",
+                     "update information_schema.tables set table_name='lost'", "drop table pg_class"] {
+            assert!(run(&mut db,stmt).err().map_or(false,|e| e.code=="42501"));
+        }
+        assert!(db.close().is_ok());
+    }
 
     fn database(name: &str) -> Engine {
         let dir = match std::env::var("TEST_TMPDIR") {

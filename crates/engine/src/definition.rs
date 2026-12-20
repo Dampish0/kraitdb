@@ -8,7 +8,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
 use crate::index::{Index, Owner};
-const VERSION: u8 = 3;
+use crate::namespace::{Namespace, Spaces, key};
+const VERSION: u8 = 4;
+const SCHEMA: u8 = 83;
+
+impl Namespace {
+    pub fn save(&self, tx: &mut Txn, oid: u32) -> Result<(), SqlError> {
+        let mut w = Writer(vec![SCHEMA]);
+        w.text(&self.name)?;
+        w.text(&self.owner)?;
+        w.text(&self.comment)?;
+        tx.catalog_put(oid,&w.0)
+    }
+}
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
@@ -19,23 +31,41 @@ fn large() -> SqlError {
     SqlError::new("54000", "table definition too large".to_string())
 }
 
-pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<BTreeMap<String, Table>, SqlError> {
+pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(BTreeMap<String, Table>, Spaces), SqlError> {
+    let mut spaces = crate::namespace::builtins();
     let mut tables = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
+        if bytes.first() == Some(&SCHEMA) {
+            if oid != 2200 && oid < 16384 { return Err(invalid()); }
+            let mut reader = Reader(&bytes);
+            reader.byte()?;
+            let space = Namespace { name: reader.text()?, owner: reader.text()?, comment: reader.text()? };
+            if !reader.0.is_empty() || !seen.insert(oid) { return Err(invalid()); }
+            if space.name.is_empty() {
+                if oid != 2200 { return Err(invalid()); }
+                spaces.remove(&oid);
+            } else { spaces.insert(oid,space); }
+            continue;
+        }
         let table = Reader(&bytes).table(oid)?;
-        if !names.insert(table.name.clone()) { return Err(invalid()); }
+        if !names.insert(table.key()) { return Err(invalid()); }
         for index in &table.indexes {
-            if !seen.insert(index.oid) || !names.insert(index.spec.name.clone()) { return Err(invalid()); }
+            if !seen.insert(index.oid) || !names.insert(key(table.schema,&index.spec.name)) { return Err(invalid()); }
             tx.open_index(index.oid, index.spec.clone())?;
         }
-        if !seen.insert(oid) || tables.insert(table.name.clone(), table).is_some() {
+        if !seen.insert(oid) || tables.insert(table.key(), table).is_some() {
             return Err(invalid());
         }
     }
-    Ok(tables)
+    let mut unique = BTreeSet::new();
+    if spaces.values().any(|s| !unique.insert(s.name.clone())) ||
+        tables.values().any(|t| t.schema == 11 || t.schema == 13317 || t.schema == 99 || !spaces.contains_key(&t.schema)) {
+        return Err(invalid());
+    }
+    Ok((tables,spaces))
 }
 
 impl Table {
@@ -67,6 +97,14 @@ impl Table {
                 w.flag(col.desc);
                 w.flag(col.nulls_first);
             }
+        }
+        w.0.extend_from_slice(&self.schema.to_le_bytes());
+        w.text(&self.owner)?;
+        w.short(self.comments.len())?;
+        for ((oid,n),comment) in &self.comments {
+            w.0.extend_from_slice(&oid.to_le_bytes());
+            w.short(*n)?;
+            w.text(comment)?;
         }
         tx.catalog_put(self.oid, &w.0)
     }
@@ -221,7 +259,7 @@ impl<'a> Reader<'a> {
 
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
         let version = self.byte()?;
-        if !matches!(version, 1 | 2 | VERSION) { return Err(invalid()); }
+        if !matches!(version, 1 | 2 | 3 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -270,7 +308,7 @@ impl<'a> Reader<'a> {
         let mut primary = false;
         // Types-v2 ends after the primary ordinals. Index-v2 always
         // writes a count, even for an empty list. V3 requires that count.
-        if version == VERSION || (version == 2 && !self.0.is_empty()) {
+        if version >= 3 || (version == 2 && !self.0.is_empty()) {
             for _ in 0..self.short()? {
                 if self.byte()? != INDEX_VERSION { return Err(invalid()); }
                 let index_name = self.text()?;
@@ -302,8 +340,20 @@ impl<'a> Reader<'a> {
             }
             if primary == primary_key.is_empty() { return Err(invalid()); }
         }
+        let mut schema = 2200;
+        let mut owner = "krait".to_string();
+        let mut comments = BTreeMap::new();
+        if version >= 4 {
+            schema = self.word()?;
+            owner = self.text()?;
+            for _ in 0..self.short()? {
+                let relation = self.word()?;
+                let ordinal = self.short()?;
+                if comments.insert((relation,ordinal),self.text()?).is_some() { return Err(invalid()); }
+            }
+        }
         if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok(Table { oid, name, columns, key_name, primary_key, indexes })
+        Ok(Table { schema, owner, comments, oid, name, columns, key_name, primary_key, indexes })
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {
@@ -446,7 +496,7 @@ mod tests {
     fn upgrade_catalogs() {
         let root = std::env::var("TEST_TMPDIR").unwrap();
         for (name, version, indexed, numeric) in [
-            ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
+            ("trunk", 3, true, true), ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
         ] {
             let dir = format!("{}/upgrade-{}", root, name);
             let tree = legacy(&dir, version, indexed, numeric).unwrap();

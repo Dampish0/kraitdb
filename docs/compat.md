@@ -1,5 +1,34 @@
 # PostgreSQL 17 compatibility
 
+## Schema and catalog worktree
+
+On the same 3,919 statements, the catalog worktree matched **2,742**
+(69.97%) against PostgreSQL 17.11. The unmodified base
+`68d2748` matched 2,573. Comparing each file and statement number found
+no losses among the earlier matches. Both measurements used the managed
+durable server from tests/regress/run.py.
+
+| Group | Base | Catalog | Statements |
+|---|---:|---:|---:|
+| Clients | 52 | 132 | 136 |
+| DDL | 137 | 137 | 391 |
+| Queries | 755 | 780 | 962 |
+| Session | 597 | 661 | 844 |
+| Types | 1,032 | 1,032 | 1,586 |
+| All | 2,573 | 2,742 | 3,919 |
+
+The pg_catalog and information_schema files matched 29/29 and 20/20.
+All 26 statements mentioning pg_class matched, up from zero. The session
+identity feature rose from 0/23 to 22/23. All four remaining client
+differences are version strings that intentionally identify Krait. The catalog layout,
+remaining limitations and raw client comparison are in
+[the catalog notes](catalog.md).
+
+## Historical baseline and gap ranking
+
+The following measurements and examples describe the original survey.
+They predate subsequent SQL, type, index and catalog work.
+
 **Krait matched 1,922 of 3,919 statements (49.04%)** at `5d7f4fda8769eb48d267615855d0dc987e24000b`.
 PostgreSQL 17.11 matched all 3,919 on replay. All 68 files completed on both servers without a timeout or disconnect.
 
@@ -83,7 +112,7 @@ Examples link to the exact SQL. Errors omit severity and position unless relevan
 | 7 | START TRANSACTION tag | S | JDBC command tags | [`START TRANSACTION;`](../tests/regress/sql/session/transactions.sql#L25) | `BEGIN vs START TRANSACTION` |
 | 5 | pg_constraint | M | Django migrations | [`SELECT conname,contype FROM pg_constraint WHERE conrelid='rg_cat'::regclass ORDER BY 1;`](../tests/regress/sql/session/pg_catalog.sql#L26) | `42P01 relation "pg_constraint" does not exist` |
 | 5 | EXECUTE arity error omits statement name | S | psql diagnostics | [`EXECUTE rg_stmt(1,2);`](../tests/regress/sql/ddl/prepare.sql#L10) | `42601 wrong number of parameters for prepared statement` |
-| 4 | Server identity text | S | Version probes | [`SELECT version();`](../tests/regress/sql/clients/jdbc.sql#L5) | `PostgreSQL 17.0 (Krait 0.0.0) … vs 17.11` |
+| 4 | Server identity text | S | Version probes | [`SELECT version();`](../tests/regress/sql/clients/jdbc.sql#L5) | `PostgreSQL 17.0 (Krait 0.0.0) â€¦ vs 17.11` |
 | 4 | TEMP and UNLOGGED tables | L | psql staging | [`CREATE TEMP TABLE rg_var (i int);`](../tests/regress/sql/ddl/create_table.sql#L43) | `0A000 temporary and unlogged tables is not supported yet` |
 | 4 | INSERT SELECT | M | Django data migrations | [`INSERT INTO rg_ins SELECT 60,3,'ok';`](../tests/regress/sql/queries/insert.sql#L41) | `0A000 INSERT ... SELECT is not supported yet` |
 | 4 | Trailing escape evaluation | S | Django filters | [`SELECT 'x' LIKE 'x\';`](../tests/regress/sql/session/patterns.sql#L12) | `22025 LIKE pattern must not end with escape character` |
@@ -104,7 +133,7 @@ Examples link to the exact SQL. Errors omit severity and position unless relevan
 | 2 | LATERAL | M | SQLAlchemy queries | [`SELECT a.id,b.n FROM rg_subselect a CROSS JOIN LATERAL (SELECT a.n+1 AS n) b ORDER BY a.id;`](../tests/regress/sql/queries/subselect.sql#L66) | `0A000 LATERAL is not supported yet` |
 | 2 | Signed NaN and hexadecimal float input | S | JDBC numeric input | [`SELECT '-NaN'::float8 AS value;`](../tests/regress/sql/types/float8.sql#L19) | `22P02 invalid input syntax for type double precision: "-NaN"` |
 | 2 | Bounded decimal arithmetic | L | Django DecimalField | [`SELECT 1e-20 * (1e-15);`](../tests/regress/sql/types/numeric.sql#L87) | `0A000 numeric values with more than 38 digits are not supported yet` |
-| 1 | Qualified OPERATOR syntax | S | psql describe | [`SELECT c.oid::regclass::text, … WHERE c.relname OPERATOR(pg_catalog.~) '^(rg_psql)$' …`](../tests/regress/sql/clients/psql.sql#L36) | `42601 syntax error at or near "OPERATOR"` |
+| 1 | Qualified OPERATOR syntax | S | psql describe | [`SELECT c.oid::regclass::text, â€¦ WHERE c.relname OPERATOR(pg_catalog.~) '^(rg_psql)$' â€¦`](../tests/regress/sql/clients/psql.sql#L36) | `42601 syntax error at or near "OPERATOR"` |
 | 1 | FETCH WITH TIES | M | SQLAlchemy pagination | [`SELECT id FROM rg_limit ORDER BY id FETCH FIRST 3 ROWS WITH TIES;`](../tests/regress/sql/queries/limit.sql#L57) | `0A000 FETCH ... WITH TIES is not supported yet` |
 | 1 | COLLATE | M | Django Collate | [`SELECT id,g,n,s FROM rg_select ORDER BY s COLLATE "C",id;`](../tests/regress/sql/queries/select.sql#L67) | `0A000 COLLATE is not supported yet` |
 | 1 | Tuple assignment | M | SQLAlchemy updates | [`UPDATE rg_update SET (g,n)=(n,g);`](../tests/regress/sql/queries/update.sql#L59) | `0A000 multiple-column assignment is not supported yet` |
@@ -118,7 +147,7 @@ Examples link to the exact SQL. Errors omit severity and position unless relevan
 These are ordered simple-query probes on trust connections. Only psql's query text came from a live client trace (`psql -E` on PostgreSQL 17).
 The others model common sequences. Driver versions, options and protocols can change the order or omit probes. Actual driver connections, migrations and pgbench runs remain unverified.
 
-- **[psql](../tests/regress/sql/clients/psql.sql)** creates and drops the fixture. The first listing for both `\d` and `\dt` selects schema and relation names from `pg_catalog.pg_class` joined to `pg_namespace` and `pg_am` (#2–3, `42P01`). The `\d+ rg_psql` lookup (#4) hits `42601` at `OPERATOR(pg_catalog.~)`. Later metadata queries also need arrays and pg_attribute.
+- **[psql](../tests/regress/sql/clients/psql.sql)** creates and drops the fixture. The first listing for both `\d` and `\dt` selects schema and relation names from `pg_catalog.pg_class` joined to `pg_namespace` and `pg_am` (#2â€“3, `42P01`). The `\d+ rg_psql` lookup (#4) hits `42601` at `OPERATOR(pg_catalog.~)`. Later metadata queries also need arrays and pg_attribute.
 - **[JDBC](../tests/regress/sql/clients/jdbc.sql)** gets a row from `SELECT 1` and a parseable PostgreSQL 17 banner. `SELECT version()` (#2) differs in patch, product and compiler text. The first rejected SQL is `SET extra_float_digits = 3` (#3, `0A000`). SHOW transaction_isolation, current_schema() and pg_type lookups also fail.
 - **[psycopg](../tests/regress/sql/clients/psycopg.sql)** passes SELECT 1, BEGIN and COMMIT. After the same banner difference, `SET client_encoding TO 'UTF8'` (#5, `0A000`) fails if requested. Basic trust startup did not require that SET in our harness.
 - **[node-postgres](../tests/regress/sql/clients/node_pg.sql)** passes SELECT 1 and the BEGIN/SELECT/ROLLBACK sequence. The first error after the banner is `SET application_name TO 'node-postgres'` (#3, `0A000`). Supplying application_name during startup worked in the harness.

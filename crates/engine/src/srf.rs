@@ -25,6 +25,9 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
     let result = if name.ends_with("_text") { Text } else { json };
     let (params,fields) = match (name.as_str(),n) {
+        ("pg_options_to_table",1) => (vec![TextArray],vec![("option_name",Text),("option_value",Text)]),
+        ("unnest",1) if matches!(values.first().map(|b| &b.kind),Some(Kind::Call(s,_)) if s=="cast_pg_catalog.oid[]") =>
+            (vec![TextArray],vec![(alias,Int8)]),
         ("unnest",1) => (vec![TextArray],vec![(alias,Text)]),
         ("regexp_matches" | "regexp_split_to_table",2..=3) =>
             (vec![Text;n],vec![(alias,if name == "regexp_matches" { TextArray } else { Text })]),
@@ -70,6 +73,12 @@ impl Function {
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let mut rows: Vec<Row> = match (name,args.as_slice()) {
             ("generate_series",_) => series(db,&args)?,
+            ("pg_options_to_table",[TextArray(a)]) => a.iter().filter_map(|s| {
+                let (k,v) = s.as_ref()?.split_once('=')?;
+                Some(vec![Text(k.to_string()),Text(v.to_string())])
+            }).collect(),
+            ("unnest",[TextArray(a)]) if matches!(self.args.first().map(|b| &b.kind),Some(Kind::Call(s,_)) if s=="cast_pg_catalog.oid[]") =>
+                a.iter().map(|s| vec![s.as_ref().and_then(|v| v.parse::<u32>().ok()).map_or(Null,|n| Int8(i64::from(n)))]).collect(),
             ("unnest",[TextArray(a)]) => a.iter().map(|s| vec![text(s.clone())]).collect(),
             ("json_each",[Json(j)]) => j.each()?.into_iter().map(|(k,v)| vec![Text(k),Json(v)]).collect(),
             ("jsonb_each",[Jsonb(j)]) => j.each()?.iter().map(|(k,v)| vec![Text(k.clone()),Jsonb(v.clone())]).collect(),

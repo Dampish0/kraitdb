@@ -2,6 +2,12 @@
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    LockShare(Vec<QualifiedName>),
+    Owner(QualifiedName, bool, String),
+    CreateSchema(String, bool, Option<String>),
+    DropSchema(Vec<String>, bool, bool),
+    RenameSchema(String, String),
+    Comment(String, QualifiedName, Option<String>, Option<String>),
     Select(Select),
     Insert(Insert),
     Update(Update),
@@ -28,6 +34,7 @@ pub enum Statement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
+    SetSchema(String),
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident> },
     DropConstraint(Ident),
@@ -191,6 +198,7 @@ pub struct Compound {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cte {
+    pub recursive: bool,
     pub name: Ident,
     pub columns: Vec<Ident>,
     pub query: Box<Select>,

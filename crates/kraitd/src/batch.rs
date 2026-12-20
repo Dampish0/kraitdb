@@ -143,7 +143,8 @@ impl<'a> Batch<'a> {
     pub fn note_statement(&mut self, stmt: &Statement) {
         self.refresh = true;
         self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
-            | Statement::CreateIndex(_) | Statement::DropIndex(_));
+            | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
+            | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..));
     }
 
     /// Publish only successfully committed definitions, before waking a
