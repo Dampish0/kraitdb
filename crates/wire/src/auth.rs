@@ -26,20 +26,25 @@ pub fn password(body: &[u8]) -> Result<&[u8], WireError> {
 
 /// A signed length of -1 means the initial response was omitted.
 pub fn sasl_initial(body: &[u8]) -> Result<Option<String>, WireError> {
+    initial(body,false).map(|(_,text)| text)
+}
+
+pub fn initial(body: &[u8], allow_plus: bool) -> Result<(bool,Option<String>), WireError> {
     let invalid = || WireError::protocol("invalid SASLInitialResponse message");
     let (mechanism, rest) = split_cstring(body).ok_or_else(invalid)?;
-    if mechanism != b"SCRAM-SHA-256" {
+    let plus = allow_plus && mechanism == b"SCRAM-SHA-256-PLUS";
+    if !plus && mechanism != b"SCRAM-SHA-256" {
         return Err(WireError::protocol("client selected an invalid SASL authentication mechanism"));
     }
     let size = read_u32(rest).ok_or_else(invalid)?;
     let data = rest.get(4..).ok_or_else(invalid)?;
     if size == u32::MAX && data.is_empty() {
-        return Ok(None);
+        return Ok((plus,None));
     }
     if size as usize != data.len() {
         return Err(invalid());
     }
-    Ok(Some(sasl_response(data)?))
+    Ok((plus,Some(sasl_response(data)?)))
 }
 
 /// SASLResponse has no NUL terminator and no inner length.
@@ -56,6 +61,7 @@ pub enum Request<'a> {
     Cleartext,
     Md5([u8; 4]),
     Sasl,
+    SaslPlus,
     Continue(&'a str),
     Final(&'a str),
 }
@@ -66,6 +72,7 @@ pub fn request(message: Request<'_>) -> Vec<u8> {
     let (code, payload): (u32, &[u8]) = match &message {
         Request::Cleartext => (3, b""),
         Request::Md5(salt) => (5, salt),
+        Request::SaslPlus => (10, b"SCRAM-SHA-256-PLUS\0SCRAM-SHA-256\0\0"),
         Request::Sasl => (10, b"SCRAM-SHA-256\0\0"),
         Request::Continue(text) => (11, text.as_bytes()),
         Request::Final(text) => (12, text.as_bytes()),

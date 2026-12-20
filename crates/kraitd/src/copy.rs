@@ -15,8 +15,7 @@ pub(super) fn run(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch,
         };
         let target = batch.acquire()?.engine.copy_target(table, list)?;
         wire::put_copy_response(out, true, target.columns.len());
-        stream.write_all(out)?;
-        out.clear();
+        stream.flush_batch(out,false)?;
         let mut input = Input {
             spec, batch, target, context, name: &table.name, line: 0, count: 0, raw: Vec::new(),
             quoted: false, escaped: false, cr: false, ended: false,

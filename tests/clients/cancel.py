@@ -12,7 +12,7 @@ import pgclient
 
 
 def cancel(conn, key):
-    with socket.create_connection(addr, timeout=5) as sock:
+    with pgclient.transport(addr, timeout=5) as sock:
         sock.sendall(struct.pack('!IIII', 16, 80877102, conn.backend_pid, key))
         assert sock.recv(1) == b''
 

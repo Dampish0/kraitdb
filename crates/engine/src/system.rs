@@ -530,7 +530,17 @@ impl Engine {
                 ("datlocprovider",text("c")),("datallowconn",B(true)),("datconnlimit",I(-1)),("dattablespace",id(1663)),
                 ("datcollate",text("C")),("datctype",text("C"))]);
             }
-            "pg_stat_activity" => rows.push(&[("pid",I(self.settings.pid as i32)),("datid",id(16384)),("datname",text(db)),
+            "pg_stat_ssl" => {
+                let suite = &self.settings.cipher;
+                let bits = if suite.contains("AES_128") {128} else {256};
+                rows.push(&[("pid",I(self.settings.pid as i32)),("ssl",B(self.settings.encrypted)),
+                    ("version",if suite.is_empty() {N} else {text("TLSv1.3")}),
+                    ("cipher",if suite.is_empty() {N} else {text(suite)}),
+                    ("bits",if suite.is_empty() {N} else {I(bits)})]);
+            }
+            "pg_stat_activity" => rows.push(&[
+                ("client_addr",types::Inet::parse(types::NetKind::Inet,&self.settings.client_addr).map(Value::Inet).unwrap_or(N)),
+                ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(16384)),("datname",text(db)),
                 ("usesysid",id(10)),("usename",text(user)),("state",text("active")),("backend_type",text("client backend")),
                 ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]),
             "pg_settings" => for (k,v) in self.settings.values.iter() {

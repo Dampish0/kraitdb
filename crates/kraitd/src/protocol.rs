@@ -441,7 +441,7 @@ impl<'a> Session<'a> {
     }
 
     fn exchange(&mut self, stream: &mut TcpStream) -> Response {
-        let mut out = Vec::new();
+        let mut out = stream.batch();
         let mut reported = self.batch.settings.clone();
         loop {
             let (tag, body) = frame(stream)?;
@@ -483,8 +483,7 @@ impl<'a> Session<'a> {
                 wire::put_ready_for_query(&mut out, self.batch.status);
             }
             if failed || matches!(tag, b'Q' | b'S' | b'H') || out.len() >= OUTPUT_LIMIT {
-                stream.write_all(&out)?;
-                out.clear();
+                stream.flush_batch(&mut out,false)?;
             }
         }
     }

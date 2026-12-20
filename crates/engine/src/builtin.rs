@@ -39,6 +39,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace",1) |
         ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size",1) => Int8,
         ("pg_my_temp_schema",0) => Int8,
+        ("ssl_is_used",0) => Bool,
         ("pg_backend_pid"|"inet_server_port",0) => Int4,
         ("pg_postmaster_start_time",0) => Timestamptz,
         ("has_column_privilege",3|4) | ("pg_has_role"|"has_type_privilege"|"has_function_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
@@ -268,6 +269,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
         "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
         "pg_my_temp_schema" => L(i64::from(db.space_id("pg_temp").unwrap_or(0))),
+        "ssl_is_used" => B(settings.encrypted),
         "pg_backend_pid" => I(settings.pid as i32),
         "inet_server_port" => I(settings.port),
         "pg_postmaster_start_time" => Value::Temporal(types::Clock::new(settings.zone,db.started)?.parse(types::TimeKind::Timestamptz,"now")?),

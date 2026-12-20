@@ -27,6 +27,11 @@ def addr(i):
     return f"127.0.0.1:{PORT+i}"
 
 
+def upstream_address(i):
+    ca = os.environ.get("KRAIT_REPL_TEST_CA")
+    return addr(i) + (f" sslmode=verify-full sslrootcert={ca}" if ca else "")
+
+
 def connect(i, user="postgres", **kwargs):
     return pgclient.connect("127.0.0.1", PORT+i, user=user, timeout=30, **kwargs)
 
@@ -63,8 +68,11 @@ class Node:
     def start(self, upstream=None, *options):
         assert self.proc is None
         cmd = [BIN, "--listen", f"0.0.0.0:{PORT+self.i}", "--data", self.db, "--buffers", "8"]
+        if os.environ.get("KRAIT_REPL_TEST_CA"):
+            d = Path(os.environ["KRAIT_REPL_TEST_CA"]).parent
+            cmd += ["--tls-cert", d / "chain.pem", "--tls-key", d / "server.key"]
         if upstream is not None:
-            cmd += ["--standby-of", addr(upstream)]
+            cmd += ["--standby-of", upstream_address(upstream)]
         with self.log.open("wb") as out:
             self.proc = subprocess.Popen([*cmd, *options], stdout=out, stderr=out,
                                          env=dict(os.environ, KRAIT_CHECK_INDEX="1"))
@@ -88,7 +96,7 @@ class Node:
 
     def backup(self, i=0):
         before = clock()
-        result = subprocess.run([BIN, "basebackup", "--from", addr(i), "--data", self.db],
+        result = subprocess.run([BIN, "basebackup", "--from", upstream_address(i), "--data", self.db],
                                 text=True, capture_output=True, timeout=90)
         assert result.returncode == 0, (result.stderr, result.stdout)
         return clock() - before

@@ -51,7 +51,7 @@ pub fn query(sock: &mut TcpStream, text: &str) -> Result<(), SqlError> {
 }
 
 pub fn connect(address: &str) -> Result<TcpStream, SqlError> {
-    let mut sock = TcpStream::connect(address).map_err(io)?;
+    let mut sock = tls::connect(address).map_err(|e| SqlError::new("08006",e))?;
     sock.set_read_timeout(Some(Duration::from_secs(5))).map_err(io)?;
     sock.set_write_timeout(Some(Duration::from_secs(5))).map_err(io)?;
     let user = std::env::var("KRAIT_REPL_USER").unwrap_or_else(|_| "postgres".to_string());
@@ -59,18 +59,17 @@ pub fn connect(address: &str) -> Result<TcpStream, SqlError> {
     let mut startup = wire::PROTOCOL_3_0.to_be_bytes().to_vec();
     startup.extend_from_slice(format!("user\0{}\0replication\0true\0application_name\0{}\0\0", user, app).as_bytes());
     send(&mut sock, 0, &startup)?;
-    let mut authenticated = false;
+    let mut login = auth::Client::new("KRAIT_REPL_PASSWORD",sock.verified(),sock.endpoint.as_deref());
     for _ in 0..64 {
         let (tag, body) = frame(&mut sock, CHUNK)?;
         match tag {
-            b'R' if body == [0,0,0,0] => authenticated = true,
-            b'R' if body == [0,0,0,3] => {
-                let password = std::env::var("KRAIT_REPL_PASSWORD").map_err(|_| error("missing KRAIT_REPL_PASSWORD"))?;
-                send(&mut sock, b'p', format!("{}\0", password).as_bytes())?;
+            b'R' => {
+                if let Some(reply) = login.request(&body).map_err(|e| SqlError::new("08004",e))? {
+                    sock.write_all(reply.bytes()).map_err(io)?;
+                }
             }
-            b'R' => return Err(error("Krait receiver requires trust or password authentication")),
             b'S' | b'K' | b'N' => {}
-            b'Z' if authenticated => return Ok(sock),
+            b'Z' if login.authenticated() => return Ok(sock),
             _ => return Err(bad()),
         }
     }

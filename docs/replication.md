@@ -3,7 +3,27 @@
 M5 uses a single writable primary, physical WAL, manual promotion and
 optional synchronous commit. Use matching builds. Each server needs its
 own data directory. Restrict network access before starting any node.
-There is no TLS, automatic election, consensus, rewind or archive recovery.
+There is no automatic election, consensus, rewind or archive recovery.
+
+[Experimental TLS 1.3](tls.md) uses the same connection options for backup
+and streaming. Supply each address as one quoted argument. For example,
+after configuring the primary with a certificate and a `hostssl replication`
+rule, use the following commands.
+
+```sh
+primary='127.0.0.1:47361 sslmode=verify-full host=db.example.org sslrootcert=/etc/krait/ca.pem'
+"$bin" basebackup --from "$primary" --data east
+"$bin" --listen 127.0.0.1:47362 --data east --standby-of "$primary"
+```
+
+A bare address remains plaintext. `require` encrypts without authenticating
+the peer unless an explicit `sslrootcert` enables `verify-ca`. A missing or
+unreadable configured file fails the connection. `verify-ca` checks the
+chain and `verify-full` also checks the DNS or IP SAN.
+`sslmode=pin sslpin=HEX` trusts one SHA-256 leaf fingerprint and rejects
+an accompanying `sslrootcert`.
+No failed TLS attempt retries in plaintext. Configure a standby's own
+listener separately with `--tls-cert` and `--tls-key`.
 
 ## Start a pair
 
@@ -25,11 +45,14 @@ writable start of a standby is refused. A primary cannot be converted to
 a standby by adding a flag. Take a new backup.
 
 The receiver uses `KRAIT_REPL_USER` (default `postgres`),
-`KRAIT_REPL_APPLICATION` (default `krait`) and, for HBA `password`,
-`KRAIT_REPL_PASSWORD`. Use a private link or a protected tunnel. The built-in
-client supports trust and cleartext password exchanges. The server supports
-its usual authentication methods on replication connections. The upstream
-must be trusted to supply valid physical pages and WAL.
+`KRAIT_REPL_APPLICATION` (default `krait`) and `KRAIT_REPL_PASSWORD` for
+password authentication. Use `hostssl replication` with `scram-sha-256`
+and `sslmode=verify-full`. Backup and streaming prefer SCRAM-SHA-256-PLUS
+over TLS and verify the server proof. They also support trust and plain
+SCRAM-SHA-256. An HBA `password` challenge is refused unless the TLS
+certificate passed CA or pin verification. This includes refusing plain
+TCP and `require` without a root. The upstream must be trusted to supply
+valid physical pages and WAL.
 
 ## Commit guarantees
 

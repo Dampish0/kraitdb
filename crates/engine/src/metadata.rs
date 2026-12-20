@@ -71,6 +71,7 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 12073|11|pg_locks|v|locktype:25 database:26 relation:26 page:23 tuple:21 virtualxid:25 transactionid:28 classid:26 objid:26 objsubid:21 virtualtransaction:25 pid:23 mode:25 granted:16 fastpath:16 waitstart:1184
 12099|11|pg_seclabels|v|objoid:26 classoid:26 objsubid:23 objtype:25 objnamespace:26 objname:25 provider:25 label:25
 12104|11|pg_settings|v|name:25 setting:25 unit:25 category:25 short_desc:25 extra_desc:25 context:25 vartype:25 source:25 min_val:25 max_val:25 enumvals:1009 boot_val:25 reset_val:25 sourcefile:25 sourceline:23 pending_restart:16
+12249|11|pg_stat_ssl|v|pid:23 ssl:16 version:25 cipher:25 bits:23 client_dn:25 client_serial:1700 issuer_dn:25
 12222|11|pg_stat_activity|v|datid:26 datname:19 pid:23 leader_pid:23 usesysid:26 usename:19 application_name:25 client_addr:869 client_hostname:25 client_port:23 backend_start:1184 xact_start:1184 query_start:1184 state_change:1184 wait_event_type:25 wait_event:25 state:25 backend_xid:28 backend_xmin:28 query_id:20 query:25 backend_type:25
 13360|13317|character_sets|v|character_set_catalog:19 character_set_schema:19 character_set_name:19 character_repertoire:19 form_of_use:19 default_collate_catalog:19 default_collate_schema:19 default_collate_name:19
 13395|13317|column_privileges|v|grantor:19 grantee:19 table_catalog:19 table_schema:19 table_name:19 column_name:19 privilege_type:1043 is_grantable:1043
@@ -924,4 +925,5 @@ pub(super) const COMPOSITES: &str = "71|pg_type|1247|210
 12075|pg_locks|12073|12074
 12101|pg_seclabels|12099|12100
 12106|pg_settings|12104|12105
+12251|pg_stat_ssl|12249|12250
 12224|pg_stat_activity|12222|12223";

@@ -91,9 +91,26 @@ pub struct Exchange {
 
 impl Exchange {
     pub fn start(login: Login, text: &str) -> Result<Exchange, AuthError> {
+        Self::bound(login,text,None,false)
+    }
+
+    /// Reject a GS2 downgrade indication when PLUS was advertised. Only
+    /// the selected PLUS mechanism may use the endpoint binding.
+    pub fn bound(login: Login, text: &str, endpoint: Option<&[u8]>, plus: bool) -> Result<Exchange,AuthError> {
         let mut random_bytes = [0u8; 18];
         random(&mut random_bytes).map_err(|_| INTERNAL)?;
-        Exchange::with_nonce(login, text, &base64::encode(&random_bytes))
+        let suffix = base64::encode(&random_bytes);
+        if plus {
+            let header = "p=tls-server-end-point,,";
+            let bare = text.strip_prefix(header).ok_or(MALFORMED)?;
+            let mut channel = header.as_bytes().to_vec();
+            channel.extend_from_slice(endpoint.ok_or(MALFORMED)?);
+            let mut exchange = Self::with_nonce(login,&format!("n,,{}",bare),&suffix)?;
+            exchange.binding = base64::encode(&channel);
+            return Ok(exchange);
+        }
+        if endpoint.is_some() && text.starts_with("y,,") { return Err(MALFORMED); }
+        Self::with_nonce(login,text,&suffix)
     }
 
     fn with_nonce(login: Login, text: &str, suffix: &str) -> Result<Exchange, AuthError> {

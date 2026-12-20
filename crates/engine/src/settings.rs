@@ -25,6 +25,10 @@ pub struct Settings {
     pub(crate) is_superuser: bool,
     pub database: String,
     pub pid: u32,
+    pub encrypted: bool,
+    pub cipher: String,
+    pub client_addr: String,
+    pub client_port: u16,
     pub port: i32,
     pub(crate) values: Arc<BTreeMap<String,String>>,
     /// Clones across savepoints and nested calls share session-local values.
@@ -37,7 +41,7 @@ pub struct Settings {
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);28] = [
+const DEFAULTS: [(&str,&str);31] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
@@ -48,6 +52,7 @@ const DEFAULTS: [(&str,&str);28] = [
     ("server_version","17.11"), ("server_version_num","170011"), ("server_encoding","UTF8"),
     ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
     ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
+    ("ssl","off"), ("ssl_min_protocol_version","TLSv1.3"), ("ssl_ciphers",""),
 ];
 
 impl Settings {
@@ -55,7 +60,16 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+    }
+
+    pub fn connection(&mut self, enabled: bool, suites: &str, encrypted: bool, cipher: &str, addr: String, port: u16) {
+        self.change("ssl",if enabled { "on" } else { "off" });
+        self.change("ssl_ciphers",suites);
+        self.encrypted = encrypted;
+        self.cipher = cipher.to_string();
+        self.client_addr = addr;
+        self.client_port = port;
     }
 
     /// Protocol frames, transaction rollback and Parse take frequent
@@ -130,6 +144,9 @@ impl Settings {
             reset.login = self.login.clone();
             reset.user = self.user.clone();
             reset.database = self.database.clone();
+            reset.connection(self.values.get("ssl").map_or(false,|v| v == "on"),
+                self.values.get("ssl_ciphers").map_or("",|s| s.as_str()),self.encrypted,&self.cipher,
+                self.client_addr.clone(),self.client_port);
             reset.pid = self.pid;
             reset.port = self.port;
             reset.begin(self.standby);

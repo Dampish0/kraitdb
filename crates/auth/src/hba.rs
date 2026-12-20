@@ -122,6 +122,7 @@ struct Rule {
     databases: Field,
     users: Field,
     address: Address,
+    tls: Option<bool>,
     method: Method,
 }
 
@@ -133,12 +134,14 @@ fn rule(line: &str) -> Result<Option<Rule>, &'static str> {
     };
     let databases = parts.next().ok_or("missing database")?;
     let users = parts.next().ok_or("missing user")?;
-    let address = match single(&kind)? {
+    let transport = single(&kind)?;
+    let tls = match transport { "hostssl" => Some(true), "hostnossl" => Some(false), _ => None };
+    let address = match transport {
         "local" => Address::Never,
-        transport @ ("host" | "hostssl" | "hostnossl") => {
+        "host" | "hostssl" | "hostnossl" => {
             let field = parts.next().ok_or("missing address")?;
             let net = Address::parse(single(&field)?).ok_or("invalid CIDR address")?;
-            if transport == "hostssl" { Address::Never } else { net }
+            net
         }
         _ => return Err("invalid connection type"),
     };
@@ -153,7 +156,7 @@ fn rule(line: &str) -> Result<Option<Rule>, &'static str> {
     if parts.next().is_some() {
         return Err("unexpected authentication option");
     }
-    Ok(Some(Rule { databases, users, address, method }))
+    Ok(Some(Rule { databases, users, address, tls, method }))
 }
 
 pub struct Hba(Vec<Rule>);
@@ -196,8 +199,13 @@ impl Hba {
     }
 
     pub fn with_groups(&self, peer: IpAddr, user: &str, database: &str, replication: bool, groups: &[String]) -> Option<Method> {
+        self.transport(peer,user,database,replication,groups,false)
+    }
+
+    pub fn transport(&self, peer: IpAddr, user: &str, database: &str, replication: bool,
+        groups: &[String], encrypted: bool) -> Option<Method> {
         for rule in &self.0 {
-            if rule.address.accepts(peer)
+            if rule.tls.map_or(true,|tls| tls == encrypted) && rule.address.accepts(peer)
                 && rule.users.iter().any(|name| {
                     if !name.quoted {
                         if let Some(group) = name.text.strip_prefix('+') { return groups.iter().any(|g| g == group); }

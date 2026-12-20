@@ -7,7 +7,26 @@ mod copy;
 mod login;
 
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
+use tls::Stream as TcpStream;
+
+/// Load and validate both files before taking the publication lock.
+struct Security {
+    files: Option<(String,String)>,
+    ciphers: String,
+    proxy: Option<tls::Proxy>,
+    current: Mutex<Option<Arc<tls::Identity>>>,
+}
+
+impl Security {
+    fn reload(&self) -> Result<(),String> {
+        if let Some((cert,key)) = &self.files {
+            let next = tls::Identity::load(cert,key,&self.ciphers)?;
+            *self.current.lock().map_err(|_| "TLS lock failed".to_string())? = Some(Arc::new(next));
+        }
+        Ok(())
+    }
+}
 use std::signal::{Signal, Signals};
 use std::sync::{Arc, Mutex};
 use batch::Shared;
@@ -26,6 +45,8 @@ const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn usage() -> ! {
     eprintln!("usage: kraitd --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
+    eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
     eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
     eprintln!("       kraitd --make-verifier USER");
@@ -66,12 +87,23 @@ fn main() {
     let mut hba = None;
     let mut users = None;
     let mut timeout = None;
+    let mut cert = None;
+    let mut key = None;
+    let mut ssl = None;
+    let mut proxy = None;
+    let mut ciphers = tls::CIPHERS.to_string();
     while let Some(flag) = args.next() {
         let value = match args.next() {
             Some(value) => value,
             None => usage(),
         };
         match flag.as_str() {
+            "--tls-cert" if cert.is_none() => cert = Some(value),
+            "--tls-key" if key.is_none() => key = Some(value),
+            "--ssl" if ssl.is_none() => ssl = Some(match value.as_str() { "on" => true, "off" => false, _ => usage() }),
+            "--ssl-min-protocol-version" if value == "TLSv1.3" => {}
+            "--ssl-ciphers" => ciphers = value,
+            "--proxy-protocol-from" if proxy.is_none() => proxy = Some(tls::Proxy::parse(&value).unwrap_or_else(|| usage())),
             "--data" if data.is_none() && !value.is_empty() => data = Some(value),
             "--buffers" if frames.is_none() => match value.parse::<usize>() {
                 Ok(n) if n >= 2 && n <= 1048576 => frames = Some(n),
@@ -119,6 +151,16 @@ fn main() {
         }
         return;
     }
+    let files = match (cert,key) {
+        (Some(c),Some(k)) if ssl != Some(false) => Some((c,k)),
+        (None,None) if ssl != Some(true) && ciphers == tls::CIPHERS => None,
+        _ => usage(),
+    };
+    let security = Arc::new(Security { files,ciphers,proxy,current:Mutex::new(None) });
+    if let Err(e) = security.reload() {
+        eprintln!("kraitd: {}",e);
+        std::process::exit(1);
+    }
     if slot.is_some() && standby.is_none() { usage(); }
     let mut options = store::Options::default();
     if let Some(n) = frames { options.frames = n; }
@@ -131,7 +173,7 @@ fn main() {
         }
     };
     // Rattle blocks subscribed signals before any worker inherits the mask.
-    let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::User1]) {
+    let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::Hangup, Signal::User1]) {
         Ok(signals) => signals,
         Err(e) => {
             eprintln!("kraitd: cannot subscribe to signals: {}", e);
@@ -155,10 +197,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let reload = Arc::clone(&security);
     let shutdown = Arc::clone(&engine);
     if let Err(e) = thread::Builder::new().spawn(move || {
         loop {
             match signals.wait() {
+                Ok(Signal::Hangup) => {
+                    if let Err(e) = reload.reload() { eprintln!("kraitd: retaining previous TLS identity: {}",e); }
+                }
                 Ok(Signal::User1) => {
                     if let Err(e) = shutdown.promote() { eprintln!("kraitd: promotion failed: {}", e.message); }
                 }
@@ -202,7 +248,9 @@ fn main() {
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
         match stream {
-            Ok(mut stream) => {
+            Ok(raw) => {
+                let security = Arc::clone(&security);
+                let mut stream = TcpStream::new(raw);
                 let pid = next_pid;
                 next_pid = next_pid.wrapping_add(1).max(1);
                 let shared = Arc::clone(&engine);
@@ -210,7 +258,8 @@ fn main() {
                 let sessions = Arc::clone(&sessions);
                 let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
                     // A disconnect or a failed write ends just this session.
-                    let _ = serve(&mut stream, pid, &shared, &policy, &sessions);
+                    let _ = serve(&mut stream, pid, &shared, &policy, &sessions, &security);
+                    stream.close_notify();
                 });
                 if let Err(error) = started {
                     eprintln!("kraitd: can't start session: {}", error);
@@ -225,17 +274,28 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
 }
 
-fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry) -> io::Result<()> {
+fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
     // Send each protocol reply as soon as it is written. Without this,
     // Nagle holds the tail of the login reply for the client's delayed
     // ACK, adding about 40 ms to every connection.
     stream.set_nodelay(true)?;
     let deadline = login::Deadline::new(policy.timeout)?;
     stream.set_write_timeout(Some(policy.timeout))?;
+    let identity = security.current.lock().map_err(|_| io::Error::from(io::ErrorKind::Other))?.clone();
+    if let Some(proxy) = &security.proxy { proxy.receive(stream)?; }
     let mut negotiated = 0u8;
     loop {
         let mut header = [0u8; 4];
         deadline.read(stream, &mut header)?;
+        if header.first() == Some(&22) && negotiated == 0 {
+            if let Some(id) = &identity {
+                stream.deadline(Some(deadline.remaining()?))?;
+                stream.accept(id,&header)?;
+                negotiated = 2;
+                continue;
+            }
+            return Ok(());
+        }
         let length = match wire::startup_length(header).and_then(|n| n.checked_sub(4)) {
             Some(length) => length,
             None => return Ok(()),
@@ -244,8 +304,17 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
         deadline.read(stream, &mut body)?;
         match wire::classify(&body) {
             Some(Startup::SslRequest) | Some(Startup::GssEncRequest) => {
-                if negotiated >= 2 {
+                if negotiated >= 2 || body.len() != 4 {
                     return fatal(stream, "08P01", "too many encryption requests");
+                }
+                if wire::classify(&body) == Some(Startup::SslRequest) {
+                    if let Some(id) = &identity {
+                        stream.write_all(b"S")?;
+                        stream.deadline(Some(deadline.remaining()?))?;
+                        stream.accept(id,b"")?;
+                        negotiated = 2;
+                        continue;
+                    }
                 }
                 negotiated += 1;
                 stream.write_all(b"N")?;
@@ -297,6 +366,7 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                 if !login::authenticate(stream, &deadline, policy, user, database, replicate,&role)? {
                     return Ok(());
                 }
+                stream.deadline(None)?;
                 deadline.clear(stream)?;
                 let admin=role.admin;
                 let legacy=role.external && engine.replication_user.as_deref()==Some(user);
@@ -325,6 +395,9 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                 let secret = u32::from_be_bytes(bytes);
                 let flag = Arc::new(AtomicBool::new(false));
                 let mut settings=engine::Settings::new(application);
+                let peer = stream.peer_addr()?;
+                settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
+                    peer.ip().to_string(),peer.port());
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
                 {
                     let mut live=sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -376,8 +449,7 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
 
 fn flush_large(stream: &mut TcpStream, out: &mut Vec<u8>) -> io::Result<()> {
     if out.len() >= OUTPUT_LIMIT {
-        stream.write_all(out)?;
-        out.clear();
+        stream.flush_batch(out,true)?;
     }
     Ok(())
 }

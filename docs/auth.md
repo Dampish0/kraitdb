@@ -2,7 +2,7 @@
 
 **Without `--hba FILE`, kraitd warns at startup and trusts the supplied identity of every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
 
-Krait currently speaks plaintext TCP. Use loopback, a protected transport, or a [TLS-terminating proxy](tls-proxy.md). SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Database names refer to one cluster catalog. [SQL roles and privileges](roles.md) govern admission and SQL execution.
+Plaintext is the default. [Native TLS 1.3](tls.md) is experimental, pending independent review. With native TLS and a SCRAM verifier the server offers `SCRAM-SHA-256-PLUS` first, using `tls-server-end-point` over the leaf DER. Use `sslmode=verify-full channel_binding=require` in libpq with a P-256 certificate signed with ECDSA/SHA-256. With an Ed25519-signed leaf, the tested libpq 17.11 failed to determine the channel-binding digest. [TLS termination](tls-proxy.md) cannot provide this binding to Krait. Database names refer to one cluster catalog. [SQL roles and privileges](roles.md) govern admission and SQL execution.
 
 ## Start with SCRAM
 
@@ -31,9 +31,9 @@ Both files are read once before binding. Restart to pick up edits. Unreadable fi
 
 Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRESS METHOD`. A `local DATABASE USER METHOD` record omits the address.
 
-- `host` and `hostnossl` match TCP. Krait parses `hostssl` and `local` but has neither TLS nor Unix sockets, so they never match.
+- `host` matches either transport. `hostssl` requires TLS and `hostnossl` requires plaintext. `local` never matches. Client certificates and `clientcert` are unsupported.
 - Database and user fields accept literal case-sensitive names, `all` and comma lists. Database also accepts `sameuser`, meaning the requested database equals the startup username. An omitted or empty database defaults to that username.
-- Address accepts `all` or an IPv4 or IPv6 CIDR, including the prefix length. Families match separately. Krait uses the TCP peer, which may be a proxy.
+- Address accepts `all` or an IPv4 or IPv6 CIDR, including the prefix length. Families match separately. Krait uses the TCP peer unless [trusted PROXY v2](tls-proxy.md#proxy-protocol-v2) supplies the address and TLS status.
 - Use double quotes around individual names with spaces, commas or `#`. Double a quote inside a quoted name. Quoted keywords such as `"all"` match literally. Outside quotes, `#` starts a comment. A final backslash joins the following physical line before comment processing.
 - Use unquoted type, address and method fields. The supported subset omits include files, regular expressions, DNS names, separate netmasks and method options. An unquoted user selector like `+operators` matches the named role and its direct and indirect members, regardless of INHERIT. Other plain names are literal.
 
@@ -46,6 +46,21 @@ Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRE
 | `password` | Send a cleartext password request and check against either verifier type. Anyone observing the connection can read the password. |
 
 Failed authentication never falls through to another rule. Wrong passwords, unknown users and incompatible verifiers give `FATAL 28P01` for a completed exchange. Absent or unusable SCRAM credentials get a mock exchange with a per-user salt stable until restart. Missing users under `md5` also negotiate SCRAM. Mixed verifier types and nondefault iteration counts can therefore be visible during negotiation. Use consistent SCRAM settings for all users.
+
+## Client authentication
+
+The CLI uses `PGPASSWORD`. Base backup and WAL streaming use
+`KRAIT_REPL_PASSWORD`. Both prefer SCRAM-SHA-256-PLUS over native TLS,
+binding the proof to the SHA-256 digest of the server leaf certificate.
+They support SCRAM-SHA-256 without binding and verify the server signature
+before accepting AuthenticationOk. The client accepts 4,096 to 1,000,000
+iterations and uses the original password bytes.
+
+The clients answer an HBA `password` challenge only after a successful
+CA or fingerprint check. Use `sslmode=verify-full` or `sslmode=pin`.
+`verify-ca` and `require` with an explicit `sslrootcert` also permit this
+exchange but omit the hostname check. A bare `require` connection cannot
+send a cleartext password. See [TLS options](tls.md#krait-clients).
 
 ## Replication
 
@@ -66,7 +81,7 @@ only an ordinary database name. Without HBA, anyone can claim postgres,
 read all files via backup, or acknowledge synchronous commits.
 
 ```text
-host replication standby 127.0.0.1/32 password
+hostssl replication standby 127.0.0.1/32 scram-sha-256
 host all         krait,postgres 127.0.0.1/32 scram-sha-256
 ```
 

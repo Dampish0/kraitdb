@@ -24,9 +24,9 @@ pub const MAX_STARTUP_LENGTH: u32 = 10000;
 pub enum Startup {
     /// A `StartupMessage` for protocol 3.0.
     Protocol3,
-    /// An `SSLRequest`, answered with `N` while Krait has no TLS.
+    /// An `SSLRequest`, answered according to server policy.
     SslRequest,
-    /// A `GSSENCRequest`, answered with `N` too.
+    /// A `GSSENCRequest`, answered with `N`.
     GssEncRequest,
     /// A `CancelRequest`.
     Cancel,

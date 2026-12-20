@@ -1,6 +1,8 @@
 //! PostgreSQL login policy and password verification, independent of the SQL catalog.
 
 mod base64;
+mod client;
+pub use client::{Client, Reply};
 mod scram;
 mod hba;
 pub use hba::{Hba, Method};

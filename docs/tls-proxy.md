@@ -1,12 +1,9 @@
 # TLS in front of Krait
 
-kraitd speaks plaintext TCP today. Native TLS 1.3 is planned (see
-[DESIGN §7.4](DESIGN.md)). Until then, put a TLS-terminating proxy in front of
-it, and keep the hop from the proxy to kraitd on loopback or a private network.
-
-Every configuration on this page was tested against kraitd with PostgreSQL 17.11
-`psql` and `pgbench`. The results are below. Untested variations are marked as
-untested.
+[Native TLS 1.3](tls.md) is experimental, pending independent review.
+When terminating TLS at a proxy, keep the hop to kraitd on loopback or
+an isolated network. The original HAProxy and PgBouncer measurements
+below used plaintext backend connections without PROXY headers.
 
 ## Which proxy
 
@@ -35,9 +32,26 @@ vulnerabilities, and direct TLS needs 1.25 or later.
   `SCRAM-SHA-256-PLUS`. A client with `channel_binding=require` fails with
   "server did not offer an authentication method that supports channel binding".
   This is expected.
-- **Krait sees the proxy's address.** HBA address rules match the proxy, not the
-  client. Restrict kraitd's HBA to the proxy's address. kraitd does not yet
-  accept the PROXY protocol, so client IP rules belong in the proxy.
+- By default Krait sees the proxy address. Restrict HBA to that address
+  unless the proxy supplies a trusted source address as described below.
+
+## PROXY protocol v2
+
+Set `--proxy-protocol-from 127.0.0.1/32,::1/128` on kraitd and add
+`send-proxy-v2-ssl` to the HAProxy backend server line. Only list addresses
+controlled exclusively by trusted proxies. Anyone reaching the backend from
+a listed address can assert any source IP and claim TLS. Firewall the backend
+and avoid shared loopback listeners on multi-user hosts.
+
+Listed peers must send a binary PROXY STREAM header with IPv4 or IPv6
+addresses before any PostgreSQL or TLS bytes. Other peers must omit it.
+Krait rejects LOCAL, datagrams, malformed lengths, duplicate SSL TLVs,
+CRC32C TLVs and bodies over 4096 bytes. The header deadline is five seconds.
+HBA and `pg_stat_activity` use the forwarded source. The SSL client flag
+in `PP2_TYPE_SSL` enables `hostssl` and `pg_stat_ssl.ssl` for the forwarded
+session. Protocol and cipher stay NULL unless Krait negotiated TLS itself.
+No client certificate or SCRAM channel binding is inferred. The PROXY v2
+path was exercised with synthetic headers, separately from the proxy results.
 
 ## HAProxy
 

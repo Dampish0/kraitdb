@@ -1,7 +1,7 @@
 //! Connection policy and the exchanges between StartupMessage and AuthenticationOk.
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use tls::Stream as TcpStream;
 use std::time::{Duration, Instant};
 
 use auth::{UserStore, Exchange, Hba, Login, Method, Users};
@@ -53,7 +53,7 @@ impl Deadline {
         Ok(Deadline { start: Instant::try_now()?, timeout })
     }
 
-    fn remaining(&self) -> io::Result<Duration> {
+    pub fn remaining(&self) -> io::Result<Duration> {
         let elapsed = Instant::try_now()?.duration_since(self.start);
         match self.timeout.checked_sub(elapsed) {
             Some(left) if !left.is_zero() => Ok(left),
@@ -128,12 +128,14 @@ impl Channel<'_> {
     }
 
     fn scram(&mut self, login: Login) -> Result<bool, Failure> {
-        let initial = self.ask(Request::Sasl)?;
-        let first = match packet::sasl_initial(&initial)? {
+        let advertised = self.stream.endpoint.is_some();
+        let initial = self.ask(if advertised { Request::SaslPlus } else { Request::Sasl })?;
+        let (plus,first) = packet::initial(&initial,advertised)?;
+        let first = match first {
             Some(text) => text,
             None => packet::sasl_response(&self.ask(Request::Continue(""))?)?,
         };
-        let exchange = Exchange::start(login, &first)?;
+        let exchange = Exchange::bound(login, &first, self.stream.endpoint.as_deref(),plus)?;
         let response = self.ask(Request::Continue(&exchange.challenge))?;
         let text = packet::sasl_response(&response)?;
         match exchange.finish(&text)? {
@@ -151,10 +153,10 @@ impl Channel<'_> {
             Some(hba) => hba,
         };
         let peer = self.stream.peer_addr()?.ip();
-        let selected=hba.with_groups(peer,user,database,replication,&role.groups);
+        let selected=hba.transport(peer,user,database,replication,&role.groups,self.stream.encrypted);
         // Both spellings reach OID 10. A broad fallback rule for postgres
         // must never weaken a specific rule for krait.
-        if user=="postgres" && selected!=hba.with_groups(peer,"krait",database,replication,&role.groups) {
+        if user=="postgres" && selected!=hba.transport(peer,"krait",database,replication,&role.groups,self.stream.encrypted) {
             return Err(Failure::Fatal("28000","inconsistent HBA methods for bootstrap alias".to_string()));
         }
         let method = match selected {
@@ -162,7 +164,7 @@ impl Channel<'_> {
             denied @ (None | Some(Method::Reject)) => {
                 let reason = if denied.is_none() { "no pg_hba.conf entry" } else { "pg_hba.conf rejects connection" };
                 return Err(Failure::Fatal("28000", format!(
-                    "{} for host \"{}\", user \"{}\", database \"{}\", no encryption", reason, peer, user, database)));
+                    "{} for host \"{}\", user \"{}\", database \"{}\", {}", reason, peer, user, database, if self.stream.encrypted { "SSL encryption" } else { "no encryption" })));
             }
             Some(method) => method,
         };

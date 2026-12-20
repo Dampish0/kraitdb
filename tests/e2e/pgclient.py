@@ -17,6 +17,8 @@ Every socket read has a timeout (10 s by default), so a hung server raises
 ProtocolError instead of hanging the caller.
 """
 
+import os
+import ssl
 import socket
 import struct
 
@@ -400,6 +402,23 @@ class Connection:
         self.close()
 
 
+def transport(addr, timeout):
+    sock = socket.create_connection(addr, timeout=timeout)
+    root = os.environ.get("KRAIT_TEST_TLS_CA")
+    if not root:
+        return sock
+    try:
+        sock.sendall(struct.pack("!II", 8, 80877103))
+        if sock.recv(1) != b"S":
+            raise ProtocolError("TLS refused")
+        ctx = ssl.create_default_context(cafile=root)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        return ctx.wrap_socket(sock, server_hostname=addr[0])
+    except BaseException:
+        sock.close()
+        raise
+
+
 def connect(host, port, user="krait", database="krait", timeout=10.0, **params):
     """Open a connection, run the startup handshake and trust auth.
 
@@ -408,7 +427,7 @@ def connect(host, port, user="krait", database="krait", timeout=10.0, **params):
     ServerError if it rejects the startup, ProtocolError on anything else.
     """
     try:
-        sock = socket.create_connection((host, int(port)), timeout=timeout)
+        sock = transport((host, int(port)), timeout)
     except OSError as e:
         raise ProtocolError("cannot connect to %s:%s: %s" % (host, port, e))
     sock.settimeout(timeout)

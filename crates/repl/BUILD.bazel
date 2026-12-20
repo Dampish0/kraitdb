@@ -4,6 +4,8 @@ rattle_library(
     name = "repl",
     visibility = ["//visibility:public"],
     deps = [
+        "//crates/auth",
+        "//crates/tls",
         "//crates/crc32c",
         "//crates/store",
         "//crates/types",

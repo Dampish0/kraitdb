@@ -1,5 +1,13 @@
 # PostgreSQL 17 compatibility
 
+## Transport
+
+[Native TLS 1.3](tls.md) is experimental and disabled by default.
+Krait supports SSLRequest, PostgreSQL 17 direct TLS with ALPN `postgresql`,
+SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
+`pg_stat_ssl` and `pg_stat_activity` cover the current session only.
+No TLS 1.2, RSA certificates, client certificates or session tickets.
+
 ## Combined trunk
 
 Durable Krait matched **3,751 of 3,919** PostgreSQL 17.11 regression statements.
