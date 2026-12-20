@@ -11,6 +11,7 @@ use types::{format_text, Type, Value};
 /// A column as `CREATE TABLE` defined it.
 #[derive(Debug, Clone)]
 pub(crate) struct ColumnDef {
+    pub domain: u32,
     pub dimensions: u16,
     pub identity: Option<bool>,
     pub small: bool,
@@ -49,6 +50,7 @@ pub(crate) type Row = Vec<Value>;
 
 #[derive(Clone)]
 pub(crate) struct Table {
+    pub view: Option<crate::views::Definition>,
     pub schema: u32,
     pub owner: String,
     /// Relation or index OID and column number (zero for the relation).
@@ -71,16 +73,16 @@ impl Table {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
-    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row) -> Result<Tid, SqlError> {
+    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row, visible:&super::Visibility) -> Result<Tid, SqlError> {
         let tid = tx.insert(self.oid, &row)?;
-        self.edit_indexes(tx, tid, &row, true, settings)?;
+        self.edit_indexes(tx, tid, &row, true, settings,visible)?;
         Ok(tid)
     }
 
-    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value]) -> Result<Tid, SqlError> {
-        self.edit_indexes(tx, tid, old, false, settings)?;
+    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value], visible:&super::Visibility) -> Result<Tid, SqlError> {
+        self.edit_indexes(tx, tid, old, false, settings,visible)?;
         let new_tid = tx.update(self.oid, tid, row)?;
-        self.edit_indexes(tx, new_tid, row, true, settings)?;
+        self.edit_indexes(tx, new_tid, row, true, settings,visible)?;
         Ok(new_tid)
     }
 
@@ -88,14 +90,14 @@ impl Table {
     pub fn rewrite(&self, tx: &mut Txn, settings: &Settings, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
         let new_tid = tx.update(self.oid, tid, row)?;
         if new_tid != tid {
-            self.edit_indexes(tx, tid, row, false, settings)?;
-            self.edit_indexes(tx, new_tid, row, true, settings)?;
+            self.edit_indexes(tx, tid, row, false, settings,&super::Visibility::default())?;
+            self.edit_indexes(tx, new_tid, row, true, settings,&super::Visibility::default())?;
         }
         Ok(())
     }
 
     pub fn delete(&self, tx: &mut Txn, settings: &Settings, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
-        self.edit_indexes(tx, tid, row, false, settings)?;
+        self.edit_indexes(tx, tid, row, false, settings,&super::Visibility::default())?;
         tx.delete(self.oid, tid)
     }
 

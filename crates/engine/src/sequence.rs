@@ -86,6 +86,7 @@ impl Sequence {
         tx.catalog_delete(self.id)?;
         tx.drop_relation(self.heap)?;
         db.objects.sequences.remove(&self.key());
+        db.remove_acl(self.id)?;
         Ok(())
     }
 
@@ -165,13 +166,28 @@ impl Engine {
         self.settings.counters.lock().map_or(true,|mut session| std::mem::take(&mut session.cached_read))
     }
 
+    /// nextval accepts USAGE or UPDATE. Reading a session value accepts
+    /// USAGE or SELECT. Changing a counter directly requires UPDATE.
+    fn counter_right(&self, seq:&Sequence, op:&str) -> Result<(),SqlError> {
+        let right = if matches!(op,"currval"|"lastval") { "select" } else { "update" };
+        if op!="setval" && self.allowed(self.uid(),seq.id,"sequence","usage","",false) { return Ok(()); }
+        self.require(seq.id,"sequence",&seq.name,right)
+    }
+
     pub(super) fn counter(&self, op: &str, values: &[Value], pos: usize) -> Result<Value,SqlError> {
         use Value::*;
         if values.iter().any(Value::is_null) { return Ok(Null); }
+        // An identity default is internal to the target column. Direct SQL
+        // calls and ordinary serial defaults still need sequence privileges.
+        let identity = op=="#identity";
+        let op = if identity { "nextval" } else { op };
         if matches!(op,"nextval" | "setval") { self.check_write(&format!("{}()",op))?; }
         let mut session = self.settings.counters.lock().map_err(|_| no_transaction())?;
         if op == "lastval" {
             let last = session.last.filter(|id| self.objects.sequences.values().any(|s| s.id == *id));
+            if let Some(seq)=self.objects.sequences.values().find(|s|Some(s.id)==last) {
+                self.counter_right(seq,op)?;
+            }
             return last.and_then(|id| session.current.get(&id)).copied().map(Int8)
                 .ok_or_else(|| SqlError::new("55000","lastval is not yet defined in this session".to_string()));
         }
@@ -185,11 +201,12 @@ impl Engine {
         if let ("pg_get_serial_sequence",Some(Text(col))) = (op,values.get(1)) {
             let table = self.trigger_table(oid)?;
             table.required_column(col)?;
-            return Ok(self.owned(&table.key(),Some(col)).first().map_or(Null, |s|
+            return Ok(self.owned_sequences(&table.key(),Some(col)).first().map_or(Null, |s|
                 Text(format!("{}.{}",system::quote(self.space_name(s.schema)),system::quote(&s.name)))));
         }
         let seq = self.objects.sequences.values().find(|s| s.id == oid).ok_or_else(||
             SqlError::new("42809",format!("\"{}\" is not a sequence",raw)))?;
+        if !identity { self.counter_right(seq,op)?; }
         let name = &seq.name;
         if op == "currval" {
             return session.current.get(&seq.id).copied().map(Int8).ok_or_else(|| SqlError::new("55000",
@@ -234,6 +251,8 @@ impl Engine {
             let id = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_oid()?;
             Sequence { schema,id, heap:0, name:key.clone(), width:8, start:1, min:1, max:i64::MAX, step:1, cycle:false, cache:1, owner:None }
         };
+        if alter { self.require_owner(seq.id,"sequence",key)?; }
+        if schema==temporary::TEMP { return Err(SqlError::new("0A000","temporary sequences are not supported".to_string())); }
         seq.configure(o,!alter)?;
         if let Some(owner) = &o.owner {
             seq.owner = match owner {
@@ -241,6 +260,8 @@ impl Engine {
                 Some((table,col)) => {
                     let t = self.ddl_table(table)?;
                     t.required_column(col)?;
+                    let who=if alter { self.owner_id(seq.id) } else { self.uid() };
+                    if who!=self.owner_id(t.oid) { return Err(option("sequence must have same owner as table it is linked to".to_string())); }
                     if schema != t.schema { return Err(option("sequence must be in same schema as table it is linked to".to_string())); }
                     Some((t.key(),col.clone()))
                 }
@@ -262,6 +283,7 @@ impl Engine {
             seq.check("RESTART",seq.state(tx)?.0)?;
         }
         seq.save(self)?;
+        if !alter { self.initial_acl(seq.id,"sequence",schema,self.uid())?; }
         Ok(result)
     }
 
@@ -269,6 +291,7 @@ impl Engine {
         let mut result = QueryResult::command("DROP SEQUENCE".to_string());
         for name in &s.names {
             if let Some(seq) = self.objects.sequences.get(&namespace::key(self.resolve_schema(name),&name.name)).cloned() {
+                self.require_owner(seq.id,"sequence",&seq.name)?;
                 if let Some((table,col)) = &seq.owner {
                     let mut t = self.tables.get(table).ok_or_else(invalid)?.clone();
                     let i = t.required_column(col)?;
@@ -291,13 +314,13 @@ impl Engine {
         Ok(result)
     }
 
-    pub(super) fn owned(&self, table: &str, column: Option<&str>) -> Vec<Sequence> {
+    pub(super) fn owned_sequences(&self, table: &str, column: Option<&str>) -> Vec<Sequence> {
         self.objects.sequences.values().filter(|s| s.owner.as_ref().map_or(false, |(t,c)|
             t == table && column.map_or(true,|col| col == c))).cloned().collect()
     }
 
-    pub(super) fn drop_owned(&mut self, table: &str, column: Option<&str>) -> Result<(),SqlError> {
-        for seq in self.owned(table,column) { seq.remove(self)?; }
+    pub(super) fn drop_owned_sequences(&mut self, table: &str, column: Option<&str>) -> Result<(),SqlError> {
+        for seq in self.owned_sequences(table,column) { seq.remove(self)?; }
         Ok(())
     }
 
@@ -308,7 +331,7 @@ impl Engine {
         Ok(())
     }
 
-    fn attach(&mut self, schema:u32, table: &str, c: &mut ColumnDef, opts: &SequenceOptions) -> Result<(),SqlError> {
+    fn attach_sequence(&mut self, schema:u32, table: &str, c: &mut ColumnDef, opts: &SequenceOptions) -> Result<(),SqlError> {
         let mut n = 0usize;
         let name = loop {
             let suffix = if n == 0 { "seq".to_string() } else { format!("seq{}",n) };
@@ -339,23 +362,51 @@ impl Engine {
         Ok(())
     }
 
-    /// Store the sequence OID so a change of search_path cannot redirect a default.
-    pub(super) fn resolve_default(&self, c:&mut ColumnDef) -> Result<(),SqlError> {
-        if let Some(sql::Expr {kind:ExprKind::Function {name,args,..},..}) = &mut c.default {
-            if name == "nextval" {
-                if let Some(arg) = args.first_mut() {
-                    let value = match &arg.kind {
-                        ExprKind::Cast {operand,type_name} if type_name.name=="regclass" => &operand.kind,
-                        kind => kind,
-                    };
-                    if let ExprKind::String(raw) = value {
-                        let oid = self.reg_oid("regclass",raw).ok_or_else(|| SqlError::new("42P01",
-                            format!("relation \"{}\" does not exist",raw)))?;
-                        arg.kind = ExprKind::String(oid.to_string());
-                    }
+    /// CHECKs and column defaults store syntax trees, while policies
+    /// and domain history store SQL. Track the exact literal token in
+    /// either representation, including inside nested calls and CASE.
+    pub(super) fn pin_literals(&self,expr:&mut sql::Expr) -> Result<BTreeMap<usize,u32>,SqlError> {
+        let mut edits=BTreeMap::new();
+        let mut pending=vec![expr];
+        while let Some(e)=pending.pop() {
+            let target=match &mut e.kind {
+                ExprKind::Function { name,args,.. } if matches!(name.as_str(),"nextval"|"currval"|"setval") =>
+                    args.first_mut().map(|arg|("regclass",arg)),
+                ExprKind::Cast { operand,type_name } if type_name.name.starts_with("reg") &&
+                    builtin::cast_alias(&type_name.name).is_some() => Some((type_name.name.as_str(),&mut **operand)),
+                _ => None,
+            };
+            if let Some((kind,arg))=target {
+                if let ExprKind::String(raw)=&mut arg.kind {
+                    let oid=self.literal_oid(kind,raw,arg.position)?;
+                    edits.insert(arg.position,oid);
+                    *raw=oid.to_string();
                 }
             }
+            views::children(e,&mut pending,&mut Vec::new());
         }
+        Ok(edits)
+    }
+
+    pub(super) fn pinned_sql(src:&str,mut edits:BTreeMap<usize,u32>) -> Result<String,SqlError> {
+        if edits.is_empty() { return Ok(src.to_string()); }
+        let mut out=String::new();
+        let mut at=0;
+        for token in sql::lexer::tokenize(src)? {
+            if let Some(id)=edits.remove(&token.start) {
+                if !matches!(token.kind,sql::lexer::TokenKind::String(_)) { return Err(invalid()); }
+                out.push_str(src.get(at..token.start).ok_or_else(invalid)?);
+                out.push_str(&format!("'{}'",id));
+                at=token.end;
+            }
+        }
+        if !edits.is_empty() { return Err(invalid()); }
+        out.push_str(src.get(at..).ok_or_else(invalid)?);
+        Ok(out)
+    }
+
+    pub(super) fn resolve_default(&self,c:&mut ColumnDef) -> Result<(),SqlError> {
+        if let Some(e)=&mut c.default { self.pin_literals(e)?; }
         Ok(())
     }
 
@@ -363,17 +414,17 @@ impl Engine {
         let name = src.type_name.name.as_str();
         let serial = matches!(name,"serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2");
         let small = matches!(name,"smallserial" | "serial2") || src.identity.is_some() && matches!(name,"int2" | "smallint");
-        let (ty,max_length) = if small || serial {
-            (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None)
-        } else { resolve_type(&src.type_name)? };
-        let mut c = ColumnDef { name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
+        let (ty,max_length,domain) = if small || serial {
+            (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None,0)
+        } else { self.declared_column(&src.type_name)? };
+        let mut c = ColumnDef { domain, name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
             identity:src.identity.as_ref().map(|(always,_)| *always), not_null:serial || src.not_null,default:src.default.clone() };
         if serial || c.identity.is_some() {
             if c.default.is_some() {
                 return Err(SqlError::new("42601",format!("both default and identity specified for column \"{}\" of table \"{}\"",c.name,table)));
             }
             let opts = src.identity.as_ref().map(|(_,opts)| opts.clone()).unwrap_or_default();
-            self.attach(schema,table,&mut c,&opts)?;
+            self.attach_sequence(schema,table,&mut c,&opts)?;
         } else { self.resolve_default(&mut c)?; }
         Ok(c)
     }
@@ -394,7 +445,7 @@ impl Engine {
                 if c.default.is_some() { return Err(SqlError::new("55000",format!(
                     "column \"{}\" of relation \"{}\" already has a default value",id.name,table.name))); }
                 c.identity = Some(*always);
-                self.attach(table.schema,&table.name,c,opts)?;
+                self.attach_sequence(table.schema,&table.name,c,opts)?;
             }
             IdentityChange::Drop(true) if c.identity.is_none() => {}
             _ if c.identity.is_none() => return Err(SqlError::new("55000",format!(
@@ -402,11 +453,11 @@ impl Engine {
             IdentityChange::Drop(_) => {
                 c.identity = None;
                 c.default = None;
-                self.drop_owned(&key,Some(&id.name))?;
+                self.drop_owned_sequences(&key,Some(&id.name))?;
             }
             IdentityChange::Set(always) => c.identity = Some(*always),
             IdentityChange::Restart(n) => {
-                let seqs = self.owned(&key,Some(&id.name));
+                let seqs = self.owned_sequences(&key,Some(&id.name));
                 self.restart(seqs.first().ok_or_else(invalid)?,*n)?;
             }
         }

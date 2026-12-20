@@ -1,0 +1,538 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE DOMAIN od_score AS integer DEFAULT 1 CHECK (VALUE BETWEEN 0 AND 100);
+--
+tag: CREATE DOMAIN
+
+=== #2 (line 2)
+CREATE DOMAIN od_short AS varchar(5) NOT NULL CHECK (VALUE <> '');
+--
+tag: CREATE DOMAIN
+
+=== #3 (line 3)
+CREATE DOMAIN od_list AS integer[] CHECK (array_length(VALUE,1)<4);
+--
+tag: CREATE DOMAIN
+
+=== #4 (line 4)
+CREATE TABLE od_t(id int PRIMARY KEY,score od_score,code od_short,list od_list);
+--
+tag: CREATE TABLE
+
+=== #5 (line 5)
+SELECT typname,typtype,typnotnull FROM pg_type WHERE typname LIKE 'od_%' ORDER BY typname;
+--
+columns: typname (name 19) | typtype (char 18) | typnotnull (bool 16)
+row: od_list | d | f
+row: od_score | d | f
+row: od_short | d | t
+row: od_t | c | f
+tag: SELECT 4
+
+=== #6 (line 6)
+SELECT domain_name,data_type FROM information_schema.domains WHERE domain_name LIKE 'od_%' ORDER BY domain_name;
+--
+columns: domain_name (name 19) | data_type (varchar 1043)
+row: od_list | integer[]
+row: od_score | integer
+row: od_short | character varying
+tag: SELECT 3
+
+=== #7 (line 7)
+INSERT INTO od_t(id,code) VALUES(1,'ok');
+--
+tag: INSERT 0 1
+
+=== #8 (line 8)
+SELECT * FROM od_t;
+--
+columns: id (int4 23) | score (int4 23) | code (varchar 1043) | list (? 1007)
+row: 1 | 1 | ok | NULL
+tag: SELECT 1
+
+=== #9 (line 9)
+INSERT INTO od_t(id,code,list) VALUES(2,'list','{1,2,3,4}');
+--
+ERROR 23514 value for domain od_list violates check constraint "od_list_check"
+
+=== #10 (line 10)
+SELECT ARRAY[1,2,3,4]::od_list;
+--
+ERROR 23514 value for domain od_list violates check constraint "od_list_check"
+
+=== #11 (line 11)
+DO $$DECLARE x od_score; BEGIN x := 101; END$$;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #12 (line 12)
+ALTER DOMAIN od_score ADD CONSTRAINT od_small CHECK (VALUE < 50);
+--
+tag: ALTER DOMAIN
+
+=== #13 (line 13)
+UPDATE od_t SET score=80;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_small"
+
+=== #14 (line 14)
+ALTER DOMAIN od_score DROP CONSTRAINT od_small;
+--
+tag: ALTER DOMAIN
+
+=== #15 (line 15)
+ALTER DOMAIN od_score SET DEFAULT 12;
+--
+tag: ALTER DOMAIN
+
+=== #16 (line 16)
+INSERT INTO od_t(id,code) VALUES(3,'new');
+--
+tag: INSERT 0 1
+
+=== #17 (line 17)
+ALTER DOMAIN od_score SET NOT NULL;
+--
+tag: ALTER DOMAIN
+
+=== #18 (line 18)
+INSERT INTO od_t(id,score,code) VALUES(4,NULL,'no');
+--
+ERROR 23502 domain od_score does not allow null values
+
+=== #19 (line 19)
+ALTER DOMAIN od_score DROP NOT NULL;
+--
+tag: ALTER DOMAIN
+
+=== #20 (line 20)
+SELECT * FROM od_t ORDER BY id;
+--
+columns: id (int4 23) | score (int4 23) | code (varchar 1043) | list (? 1007)
+row: 1 | 1 | ok | NULL
+row: 3 | 12 | new | NULL
+tag: SELECT 2
+
+=== #21 (line 21)
+SELECT NULL::od_score;
+--
+columns: od_score (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #22 (line 22)
+SELECT NULL::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #23 (line 23)
+UPDATE od_t SET score=NULL WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #24 (line 24)
+INSERT INTO od_t(id,score,code) VALUES(10,NULL,'valid');
+--
+tag: INSERT 0 1
+
+=== #25 (line 25)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #26 (line 26)
+SELECT (-2147483648)::od_score;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #27 (line 27)
+SELECT (-2147483648)::od_score + 1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #28 (line 28)
+UPDATE od_t SET score=(-2147483648) WHERE id=1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #29 (line 29)
+INSERT INTO od_t(id,score,code) VALUES(11,(-2147483648),'valid');
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #30 (line 30)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #31 (line 31)
+SELECT (-1)::od_score;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #32 (line 32)
+SELECT (-1)::od_score + 1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #33 (line 33)
+UPDATE od_t SET score=(-1) WHERE id=1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #34 (line 34)
+INSERT INTO od_t(id,score,code) VALUES(12,(-1),'valid');
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #35 (line 35)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #36 (line 36)
+SELECT 0::od_score;
+--
+columns: od_score (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #37 (line 37)
+SELECT 0::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #38 (line 38)
+UPDATE od_t SET score=0 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #39 (line 39)
+INSERT INTO od_t(id,score,code) VALUES(13,0,'valid');
+--
+tag: INSERT 0 1
+
+=== #40 (line 40)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #41 (line 41)
+SELECT 1::od_score;
+--
+columns: od_score (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #42 (line 42)
+SELECT 1::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #43 (line 43)
+UPDATE od_t SET score=1 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #44 (line 44)
+INSERT INTO od_t(id,score,code) VALUES(14,1,'valid');
+--
+tag: INSERT 0 1
+
+=== #45 (line 45)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #46 (line 46)
+SELECT 49::od_score;
+--
+columns: od_score (int4 23)
+row: 49
+tag: SELECT 1
+
+=== #47 (line 47)
+SELECT 49::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 50
+tag: SELECT 1
+
+=== #48 (line 48)
+UPDATE od_t SET score=49 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #49 (line 49)
+INSERT INTO od_t(id,score,code) VALUES(15,49,'valid');
+--
+tag: INSERT 0 1
+
+=== #50 (line 50)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 49
+tag: SELECT 1
+
+=== #51 (line 51)
+SELECT 50::od_score;
+--
+columns: od_score (int4 23)
+row: 50
+tag: SELECT 1
+
+=== #52 (line 52)
+SELECT 50::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 51
+tag: SELECT 1
+
+=== #53 (line 53)
+UPDATE od_t SET score=50 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #54 (line 54)
+INSERT INTO od_t(id,score,code) VALUES(16,50,'valid');
+--
+tag: INSERT 0 1
+
+=== #55 (line 55)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 50
+tag: SELECT 1
+
+=== #56 (line 56)
+SELECT 51::od_score;
+--
+columns: od_score (int4 23)
+row: 51
+tag: SELECT 1
+
+=== #57 (line 57)
+SELECT 51::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 52
+tag: SELECT 1
+
+=== #58 (line 58)
+UPDATE od_t SET score=51 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #59 (line 59)
+INSERT INTO od_t(id,score,code) VALUES(17,51,'valid');
+--
+tag: INSERT 0 1
+
+=== #60 (line 60)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 51
+tag: SELECT 1
+
+=== #61 (line 61)
+SELECT 99::od_score;
+--
+columns: od_score (int4 23)
+row: 99
+tag: SELECT 1
+
+=== #62 (line 62)
+SELECT 99::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #63 (line 63)
+UPDATE od_t SET score=99 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #64 (line 64)
+INSERT INTO od_t(id,score,code) VALUES(18,99,'valid');
+--
+tag: INSERT 0 1
+
+=== #65 (line 65)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 99
+tag: SELECT 1
+
+=== #66 (line 66)
+SELECT 100::od_score;
+--
+columns: od_score (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #67 (line 67)
+SELECT 100::od_score + 1;
+--
+columns: ?column? (int4 23)
+row: 101
+tag: SELECT 1
+
+=== #68 (line 68)
+UPDATE od_t SET score=100 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #69 (line 69)
+INSERT INTO od_t(id,score,code) VALUES(19,100,'valid');
+--
+tag: INSERT 0 1
+
+=== #70 (line 70)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #71 (line 71)
+SELECT 101::od_score;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #72 (line 72)
+SELECT 101::od_score + 1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #73 (line 73)
+UPDATE od_t SET score=101 WHERE id=1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #74 (line 74)
+INSERT INTO od_t(id,score,code) VALUES(20,101,'valid');
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #75 (line 75)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #76 (line 76)
+SELECT 2147483647::od_score;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #77 (line 77)
+SELECT 2147483647::od_score + 1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #78 (line 78)
+UPDATE od_t SET score=2147483647 WHERE id=1;
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #79 (line 79)
+INSERT INTO od_t(id,score,code) VALUES(21,2147483647,'valid');
+--
+ERROR 23514 value for domain od_score violates check constraint "od_score_check"
+
+=== #80 (line 80)
+SELECT score FROM od_t WHERE id=1;
+--
+columns: score (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #81 (line 81)
+SELECT NULL::od_short;
+--
+ERROR 23502 domain od_short does not allow null values
+
+=== #82 (line 82)
+UPDATE od_t SET code=NULL WHERE id=1;
+--
+ERROR 23502 domain od_short does not allow null values
+
+=== #83 (line 83)
+SELECT ''::od_short;
+--
+ERROR 23514 value for domain od_short violates check constraint "od_short_check"
+
+=== #84 (line 84)
+UPDATE od_t SET code='' WHERE id=1;
+--
+ERROR 23514 value for domain od_short violates check constraint "od_short_check"
+
+=== #85 (line 85)
+SELECT 'x'::od_short;
+--
+columns: od_short (varchar 1043)
+row: x
+tag: SELECT 1
+
+=== #86 (line 86)
+UPDATE od_t SET code='x' WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #87 (line 87)
+SELECT 'hello'::od_short;
+--
+columns: od_short (varchar 1043)
+row: hello
+tag: SELECT 1
+
+=== #88 (line 88)
+UPDATE od_t SET code='hello' WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #89 (line 89)
+SELECT 'abcdef'::od_short;
+--
+columns: od_short (varchar 1043)
+row: abcde
+tag: SELECT 1
+
+=== #90 (line 90)
+UPDATE od_t SET code='abcdef' WHERE id=1;
+--
+ERROR 22001 value too long for type character varying(5)
+
+=== #91 (line 91)
+DROP TABLE od_t;
+--
+tag: DROP TABLE
+
+=== #92 (line 92)
+DROP DOMAIN od_list,od_short,od_score;
+--
+tag: DROP DOMAIN

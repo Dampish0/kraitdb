@@ -1,5 +1,14 @@
 # PostgreSQL 17 compatibility
 
+## Combined trunk
+
+Durable Krait matched **3,751 of 3,919** PostgreSQL 17.11 regression statements.
+Comparing by file and statement number retained all 3,654 passes from
+w11-trunk and all 3,467 from w11-objroles. The remaining 168 statements
+include 54 output differences, 64 SQLSTATE differences and 50 unsupported
+statements. The [integration recording](../tests/e2e/cases/merge_full.sql)
+adds 211 statements to the end-to-end suite, separate from this corpus.
+
 ## Query execution on the DML trunk
 
 Durable Krait matched **3,654 of 3,919** PostgreSQL 17.11 regression statements
@@ -66,6 +75,53 @@ PostgreSQL 17.11 and durable Krait both passed all 2,500 statements and
 projections and DETAIL checks for foreign keys, CHECK and NOT NULL.
 See [DML limits and recovery](dml.md) for the single-writer model, cached
 sequences and immediate constraints.
+## Object ownership and SQL roles
+
+The merged durable server matched **3,467 of 3,919** PostgreSQL 17.11
+regression statements. Matching the JSONL records by file and statement
+number and checking SQL text found no missing or changed statements.
+
+| Input branch | Previous matches | Gains | Lost passes |
+|---|---:|---:|---:|
+| w10-objects | 3,467 | 0 | 0 |
+| w10-roles | 3,372 | 95 | 0 |
+
+The remaining 452 comprise 76 result differences, 156 SQLSTATE
+differences and 220 unsupported statements. The regression runner
+therefore exits nonzero. PostgreSQL and durable Krait each passed
+**5,081 of 5,081** e2e statements in 71 files. The 270 statements in
+[objects_roles.sql](../tests/e2e/cases/objects_roles.sql) include 39
+permission denials (42501), seven constraint violations and two CHECK
+OPTION violations. The [security notes](roles.md#privileges-through-views)
+describe which identity each operation uses. Both servers matched all
+100 protocol transcripts and passed all seven login checks. Schema-only
+and full pg_dump restores passed on both targets, including the PUBLIC
+USAGE revocation. The roles-only dump contained both fixture roles.
+
+PostgreSQL matched all 30 psql commands. Krait matched 29, including
+the ACL displays. The existing `\dt+` size difference remains for
+goods and shipments. See [catalog checks](catalog.md#reproducing-client-checks).
+
+## Views, named types and temporary relations
+
+The objects worktree matched **3,467 of 3,919** statements against
+PostgreSQL 17.11. Comparing file and statement number with w9-trunk found
+95 gains and zero losses. Enum tests gained 36, view tests 29, domain tests
+28 and table creation 2. Of the 452 remaining cases, 76 have differing
+results, 156 have differing SQLSTATEs and 220 use unsupported features.
+The [objects notes](objects.md) describe scope, limitations and benchmarks.
+
+The six new end-to-end files add 632 statements. All 3,962 statements and
+93 protocol transcripts matched on a fresh PostgreSQL and durable Krait.
+
+## Roles and privileges
+
+See [roles](roles.md) for SQL grants, role authentication, ownership, row
+policies and remaining differences. These additions use tags 140 through 144
+independently of the table definition format. The PostgreSQL 17 recordings
+in `roles`, `role_matrix` and `role_security` exercise 690 statements. The managed durable regression run matched 3,372
+of 3,919 statements. Comparing by file and statement number found no
+changed passes relative to w9-trunk.
 
 ## Schema and routine integration
 

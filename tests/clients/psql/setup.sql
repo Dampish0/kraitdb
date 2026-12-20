@@ -1,4 +1,7 @@
 CREATE SCHEMA warehouse;
+CREATE TYPE public.shipping_state AS ENUM ('ready','sent');
+CREATE DOMAIN public.item_count AS integer NOT NULL;
+CREATE TYPE public.location_pair AS (aisle integer, shelf text);
 CREATE TABLE public.goods (id integer PRIMARY KEY, code varchar(18) UNIQUE NOT NULL, label text DEFAULT 'widget', enabled boolean DEFAULT true);
 CREATE FUNCTION public.price_plus(n integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS 'select n+1';
 CREATE FUNCTION warehouse.stamp_goods() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.enabled := true; RETURN NEW; END$$;
@@ -14,3 +17,7 @@ CREATE TABLE public.orders (id serial PRIMARY KEY, ref integer GENERATED ALWAYS 
 INSERT INTO public.orders(sku,qty) VALUES (1,5),(2,9);
 SELECT setval('warehouse.batch_no',65,true);
 SELECT setval('public.orders_id_seq',15,true);
+CREATE VIEW public.goods_view AS SELECT id,label FROM public.goods;
+CREATE MATERIALIZED VIEW public.goods_saved AS SELECT id,label FROM public.goods;
+CREATE TABLE public.shipments(id integer, status shipping_state, qty item_count, spot location_pair);
+INSERT INTO public.shipments VALUES (1,'ready',2,'(4,top)');

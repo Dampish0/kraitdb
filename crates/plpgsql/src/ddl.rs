@@ -20,13 +20,16 @@ pub struct Argument {
     pub ty: Type,
     pub mode: String,
     pub default: String,
+    pub bindings: Vec<u32>,
 }
 
 #[derive(Default, Clone)]
 pub struct Routine {
+    pub named_result: String,
     pub schema: u32,
     pub table_result: bool,
     pub sql_body: bool,
+    pub body_bindings: Vec<Vec<u32>>,
     pub name: String,
     pub args: Vec<Argument>,
     pub outputs: Vec<(String, Type)>,
@@ -38,6 +41,7 @@ pub struct Routine {
     pub body: String,
     pub strict: bool,
     pub definer: bool,
+    pub path: Option<String>,
     pub volatility: String,
 }
 
@@ -48,10 +52,13 @@ pub struct Trigger {
     pub name: String,
     pub table: String,
     pub before: bool,
+    pub instead: bool,
     pub row: bool,
     pub events: Vec<String>,
     pub columns: Vec<String>,
     pub condition: String,
+    pub condition_at: usize,
+    pub bindings: Vec<u32>,
     pub function: String,
     pub args: Vec<String>,
     pub enabled: bool,
@@ -59,7 +66,7 @@ pub struct Trigger {
 }
 
 impl Cursor<'_> {
-    fn object(&mut self) -> Result<String> {
+    pub fn object(&mut self) -> Result<String> {
         let n = self.id()?;
         if !self.eat(".") { return Ok(n); }
         Ok(format!("{}\0{}",n,self.id()?))
@@ -70,7 +77,7 @@ impl Cursor<'_> {
         // float precision and array dimensions exactly as for locals.
         let start = self.i;
         let mut base = self.id()?;
-        if base == "pg_catalog" && self.eat(".") { base = self.id()?; }
+        if self.eat(".") { base = self.id()?; }
         if base == "double" { self.need("precision")?; }
         if matches!(base.as_str(),"character" | "char") { self.eat("varying"); }
         if self.eat("(") { self.until(&[")"]); self.need(")")?; }
@@ -89,7 +96,7 @@ impl Cursor<'_> {
         types::lookup_type(&name)?.ok_or_else(|| err("42704", &format!("type \"{}\" does not exist", name)))
     }
 
-    fn arguments(&mut self) -> Result<Vec<Argument>> {
+    pub fn arguments(&mut self) -> Result<Vec<Argument>> {
         self.need("(")?;
         let mut args = Vec::new();
         if self.eat(")") { return Ok(args); }
@@ -107,7 +114,7 @@ impl Cursor<'_> {
                 return Err(err("42P13", "VARIADIC parameter must be the last input parameter"));
             }
             let default = if self.eat("default") || self.eat("=") { self.expr(&[",",")"])? } else { String::new() };
-            args.push(Argument { name, ty, mode, default });
+            args.push(Argument { name, ty, mode, default, bindings:Vec::new() });
             if !self.eat(",") { break; }
         }
         self.need(")")?;
@@ -134,7 +141,15 @@ impl Cursor<'_> {
                 for a in self.arguments()? { f.outputs.push((a.name, a.ty)); }
             } else if self.eat("trigger") { f.trigger = true; }
             else if !self.eat("void") && !self.eat("record") {
-                let t = self.ty()?;
+                let start = self.i;
+                let t = match self.ty() {
+                    Ok(t) => t,
+                    Err(e) if e.code == "42704" && f.outputs.is_empty() => {
+                        f.named_result = self.part(start,self.i);
+                        Type::Unknown
+                    }
+                    Err(e) => return Err(e),
+                };
                 if f.outputs.is_empty() { f.outputs.push((String::new(), t)); }
                 else if f.outputs.len() != 1 || f.outputs.first().map(|o| o.1) != Some(t) {
                     return Err(err("42P13", "function result type must be consistent with OUT parameters"));
@@ -151,6 +166,18 @@ impl Cursor<'_> {
                     f.strict = self.eat("returns");
                     if f.strict { self.need("null")?; } else { self.need("called")?; }
                     self.need("on")?; self.need("null")?; self.need("input")?;
+                }
+                "set" => {
+                    self.bump();
+                    self.need("search_path")?;
+                    if !self.eat("=") { self.need("to")?; }
+                    let mut path = Vec::new();
+                    loop {
+                        let name = if matches!(self.kind(),sql::lexer::TokenKind::String(_)) { self.string()? } else { self.id()? };
+                        path.push(format!("\"{}\"",name.replace('"',"\"\"")));
+                        if !self.eat(",") { break; }
+                    }
+                    f.path = Some(path.join(", "));
                 }
                 "security" => { self.bump(); f.definer = self.eat("definer"); if !f.definer { self.need("invoker")?; } }
                 "parallel" | "cost" | "rows" => { self.bump(); if self.word(0) == "" { return Err(self.bad()); } self.bump(); }
@@ -184,7 +211,11 @@ impl Cursor<'_> {
 
     fn trigger(&mut self, replace: bool) -> Result<Trigger> {
         let mut t = Trigger { name: self.id()?, before: self.eat("before"), enabled: true, replace, ..Trigger::default() };
-        if !t.before { self.need("after")?; }
+        if !t.before && self.eat("instead") {
+            self.need("of")?;
+            t.instead = true;
+            t.before = true;
+        } else if !t.before { self.need("after")?; }
         loop {
             if !matches!(self.word(0), "insert" | "update" | "delete" | "truncate") { return Err(self.bad()); }
             t.events.push(self.id()?.to_ascii_uppercase());
@@ -203,11 +234,13 @@ impl Cursor<'_> {
             t.row = self.eat("row");
             if !t.row { self.need("statement")?; }
         }
+        if t.instead && !t.row { return Err(err("0A000","INSTEAD OF triggers must be FOR EACH ROW")); }
         if t.row && t.events.iter().any(|e| e == "TRUNCATE") {
             return Err(err("0A000", "TRUNCATE FOR EACH ROW triggers are not supported"));
         }
         if self.eat("when") {
             self.need("(")?;
+            t.condition_at = self.at(self.i);
             t.condition = self.expr(&[")"])?;
             self.need(")")?;
         }

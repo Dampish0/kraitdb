@@ -152,7 +152,8 @@ enum Source {
     Function(srf::Zip),
     Lateral(Box<query::Plan>),
     Cte(usize),
-    Table(QualifiedName),
+    // Pin both the input and the principal selected at its rewrite layer.
+    Table(u32,u32),
     Derived(Box<query::Plan>),
 }
 
@@ -196,6 +197,9 @@ impl Source {
         }
         let key = namespace::key(engine.resolve_schema(&r.name),&r.name.name);
         if let Some(seq) = engine.objects.sequences.get(&key) {
+            if !engine.defining_view.get() && !engine.allowed(engine.relation_role(),seq.id,"sequence","select","",false) {
+                return Err(roles::denied(format!("permission denied for sequence {}",seq.name)));
+            }
             let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
             let columns = [("last_value",Type::Int8),("log_cnt",Type::Int8),("is_called",Type::Bool)]
                 .into_iter().map(|(col,ty)| Slot { wire: None, name:col.to_string(),table:name.clone(),ty,typmod:-1,origin:None }).collect();
@@ -203,7 +207,17 @@ impl Source {
             scope.add(name,r,columns)?;
             return Ok((scope,Source::Sequence(seq.id)));
         }
-        Ok((Scope::table(engine.lookup(&r.name)?, r)?, Source::Table(r.name.clone())))
+        let t = engine.lookup(&r.name)?;
+        let scope = Scope::table(t,r)?;
+        if engine.defining_view.get() {
+            return Ok((scope,Source::Table(t.oid,engine.uid())));
+        }
+        engine.table_right(t,"select",&[])?;
+        if let Some(v) = &t.view {
+            if !v.materialized { return Ok((scope,Source::Derived(Box::new(engine.expand(t.oid,v)?)))); }
+            if !v.populated { return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name))); }
+        }
+        Ok((scope,Source::Table(t.oid,engine.relation_role())))
     }
 
     fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
@@ -219,13 +233,15 @@ impl Source {
             Source::Function(f) => f.rows(engine,outer),
             Source::Lateral(plan) => plan.execute(engine,outer),
             Source::Cte(id) => engine.cte(*id),
-            Source::Table(name) => {
+            Source::Table(id,who) => {
                 let mut rows = Vec::new();
                 let db = engine.engine;
-                let table = db.lookup(name)?;
+                let table = db.input_table(*id)?;
                 if table.oid < 16384 { return db.system_rows(table); }
+                let filter=db.row_filter_as(table,"select",false,*who)?;
                 for (_, row) in table.scan(&db.tx()?, db.cancel.as_deref())? {
                     db.check_cancel()?;
+                    if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
                     engine.charge(&row)?;
                     rows.push(row);
                 }
@@ -304,7 +320,7 @@ impl Step {
                     format!("column name \"{}\" appears more than once in USING clause", name)));
             }
             used.insert(b);
-            let mut binder = Binder::new(Some(scope), "JOIN/USING");
+            let mut binder = Binder::query(engine,Some(scope), "JOIN/USING");
             let x = binder.column_at(a, join.table.name.position)?;
             let y = binder.column_at(b, join.table.name.position)?;
             let ty = bind::common_type(&[x.clone(), y.clone()], "JOIN/USING")?;
@@ -333,10 +349,11 @@ impl Step {
     fn probe<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table, &'a index::Index, usize)>, SqlError> {
         if self.on.as_ref().map_or(false, Bound::can_call) && !engine.objects.functions.is_empty() { return Ok(None); }
         if !matches!(self.kind, JoinKind::Left | JoinKind::Inner) { return Ok(None); }
-        let table = match &self.right {
-            Source::Table(name) => engine.lookup(name)?,
+        let (table,who) = match &self.right {
+            Source::Table(id,who) => (engine.input_table(*id)?,*who),
             _ => return Ok(None),
         };
+        if engine.protected_as(table,who) { return Ok(None); }
         let mut pairs: Vec<_> = self.pairs.iter().map(|(a, b, _)| (a, b)).collect();
         for term in access::terms(self.on.as_ref()) {
             if let Kind::Cmp(bind::CmpOp::Eq, a, b) = &term.kind { pairs.push((a, b)); }
@@ -460,7 +477,7 @@ pub(super) struct Input {
 
 impl Input {
     pub fn plain(&self) -> bool {
-        self.steps.is_empty() && matches!(self.first,Source::Table(_) | Source::Cte(_))
+        self.steps.is_empty() && matches!(self.first,Source::Table(..) | Source::Cte(_))
     }
 
     pub fn simple_cte(&self) -> Option<usize> {
@@ -470,16 +487,36 @@ impl Input {
         None
     }
 
+
+    /// DML projections bind against an existing target. They never scan
+    /// this input, so no additional SELECT or view expansion is needed.
+    pub fn target(table:&Table,who:u32) -> Self {
+        Self { first:Source::Table(table.oid,who), steps:Vec::new() }
+    }
+
+    pub fn principal(&self) -> Option<u32> {
+        match &self.first { Source::Table(_,who) => Some(*who), _ => None }
+    }
+
+    pub fn projection(&mut self) -> Option<&mut query::Plan> {
+        if self.steps.is_empty() {
+            if let Source::Derived(p) = &mut self.first { return Some(p); }
+        }
+        None
+    }
     pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
         if self.steps.is_empty() {
-            if let Source::Table(name) = &self.first { return Ok(Some(engine.lookup(name)?)); }
+            if let Source::Table(id,_) = &self.first { return Ok(Some(engine.input_table(*id)?)); }
         }
         Ok(None)
     }
 
     pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
+        if self.steps.is_empty() && depth == 0 {
+            if let Source::Derived(p) = &self.first { return p.explain(engine,lines); }
+        }
         let label = |source: &Source| match source {
-            Source::Table(t) => format!("Seq Scan on {}", t.name),
+            Source::Table(id,_) => format!("Seq Scan on {}", engine.input_table(*id).map_or("",|t|t.name.as_str())),
             Source::Function(_) => "Function Scan".to_string(),
             Source::Sequence(_) => "Sequence Scan".to_string(),
             Source::Cte(_) => "CTE Scan".to_string(),
@@ -497,8 +534,9 @@ impl Input {
         for step in &self.steps {
             if let Some((table, idx, slot)) = step.probe(engine)? {
                 explain::node(lines, depth, &format!("Index Scan using {} on {}", idx.spec.name, table.name));
-                if let Source::Table(first) = &self.first {
-                    if let (Some(a), Some(b)) = (engine.lookup(first)?.columns.get(slot),
+                if let Source::Table(id,_) = &self.first {
+                    let first=engine.input_table(*id)?;
+                    if let (Some(a), Some(b)) = (first.columns.get(slot),
                         idx.keys.first().and_then(|&i| table.columns.get(i))) {
                         lines.push(format!("{}  Index Cond: ({} = {}.{})", " ".repeat(depth), b.name, first.name, a.name));
                     }

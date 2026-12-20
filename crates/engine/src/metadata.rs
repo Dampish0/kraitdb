@@ -14,6 +14,8 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 1418|11|pg_user_mapping|r|oid:26 umuser:26 umserver:26 umoptions:1009
 2224|11|pg_sequence|r|seqrelid:26 seqtypid:26 seqstart:20 seqincrement:20 seqmax:20 seqmin:20 seqcache:20 seqcycle:16
 2328|11|pg_foreign_data_wrapper|r|oid:26 fdwname:19 fdwowner:26 fdwhandler:26 fdwvalidator:26 fdwacl:1034 fdwoptions:1009
+3592|11|pg_shseclabel|r|objoid:26 classoid:26 provider:25 label:25
+6243|11|pg_parameter_acl|r|oid:26 parname:25 paracl:1034
 2396|11|pg_shdescription|r|objoid:26 classoid:26 description:25
 2600|11|pg_aggregate|r|aggfnoid:24 aggkind:18 aggnumdirectargs:21 aggtransfn:24 aggfinalfn:24 aggcombinefn:24 aggserialfn:24 aggdeserialfn:24 aggmtransfn:24 aggminvtransfn:24 aggmfinalfn:24 aggfinalextra:16 aggmfinalextra:16 aggfinalmodify:18 aggmfinalmodify:18 aggsortop:26 aggtranstype:26 aggtransspace:23 aggmtranstype:26 aggmtransspace:23 agginitval:25 aggminitval:25
 2601|11|pg_am|r|oid:26 amname:19 amhandler:24 amtype:18
@@ -54,7 +56,14 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 6104|11|pg_publication|r|oid:26 pubname:19 pubowner:26 puballtables:16 pubinsert:16 pubupdate:16 pubdelete:16 pubtruncate:16 pubviaroot:16
 6106|11|pg_publication_rel|r|oid:26 prpubid:26 prrelid:26 prqual:194 prattrs:22
 6237|11|pg_publication_namespace|r|oid:26 pnpubid:26 pnnspid:26
+12005|11|pg_shadow|v|usename:19 usesysid:26 usecreatedb:16 usesuper:16 userepl:16 usebypassrls:16 passwd:25 valuntil:1184 useconfig:1009
+12014|11|pg_user|v|usename:19 usesysid:26 usecreatedb:16 usesuper:16 userepl:16 usebypassrls:16 passwd:25 valuntil:1184 useconfig:1009
+12018|11|pg_policies|v|schemaname:19 tablename:19 policyname:19 permissive:25 roles:1003 cmd:25 qual:25 with_check:25
+13346|13317|applicable_roles|v|grantee:19 role_name:19 is_grantable:1043
+13525|13317|table_privileges|v|grantor:19 grantee:19 table_catalog:19 table_schema:19 table_name:19 privilege_type:1043 is_grantable:1043 with_hierarchy:1043
+2964|11|pg_db_role_setting|r|setdatabase:26 setrole:26 setconfig:1009
 12000|11|pg_roles|v|rolname:19 rolsuper:16 rolinherit:16 rolcreaterole:16 rolcreatedb:16 rolcanlogin:16 rolreplication:16 rolconnlimit:23 rolpassword:25 rolvaliduntil:1184 rolbypassrls:16 rolconfig:1009 oid:26
+12038|11|pg_matviews|v|schemaname:19 matviewname:19 matviewowner:19 tablespace:19 hasindexes:16 ispopulated:16 definition:25
 12028|11|pg_views|v|schemaname:19 viewname:19 viewowner:19 definition:25
 12033|11|pg_tables|v|schemaname:19 tablename:19 tableowner:19 tablespace:19 hasindexes:16 hasrules:16 hastriggers:16 rowsecurity:16
 12043|11|pg_indexes|v|schemaname:19 tablename:19 indexname:19 tablespace:19 indexdef:25
@@ -80,6 +89,7 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 13520|13317|table_constraints|v|constraint_catalog:19 constraint_schema:19 constraint_name:19 table_catalog:19 table_schema:19 table_name:19 constraint_type:1043 is_deferrable:1043 initially_deferred:1043 enforced:1043 nulls_distinct:1043
 13530|13317|role_table_grants|v|grantor:19 grantee:19 table_catalog:19 table_schema:19 table_name:19 privilege_type:1043 is_grantable:1043 with_hierarchy:1043
 13534|13317|tables|v|table_catalog:19 table_schema:19 table_name:19 table_type:1043 self_referencing_column_name:19 reference_generation:1043 user_defined_type_catalog:19 user_defined_type_schema:19 user_defined_type_name:19 is_insertable_into:1043 is_typed:1043 commit_action:1043
+13429|13317|domains|v|domain_catalog:19 domain_schema:19 domain_name:19 data_type:1043 character_maximum_length:23 character_octet_length:23 character_set_catalog:19 character_set_schema:19 character_set_name:19 collation_catalog:19 collation_schema:19 collation_name:19 numeric_precision:23 numeric_precision_radix:23 numeric_scale:23 datetime_precision:23 interval_type:1043 interval_precision:23 domain_default:1043 udt_catalog:19 udt_schema:19 udt_name:19 scope_catalog:19 scope_schema:19 scope_name:19 maximum_cardinality:23 dtd_identifier:19
 13592|13317|views|v|table_catalog:19 table_schema:19 table_name:19 view_definition:1043 check_option:1043 is_updatable:1043 is_insertable_into:1043 is_trigger_updatable:1043 is_trigger_deletable:1043 is_trigger_insertable_into:1043";
 
 // OID | name | SQL | kind | category | element | array | length | byval | align | storage | collation | delimiter | input | output

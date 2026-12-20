@@ -1,25 +1,30 @@
-             List of relations
- Schema |      Name      |   Type   | Owner 
---------+----------------+----------+-------
- public | goods          | table    | krait
- public | orders         | table    | krait
- public | orders_id_seq  | sequence | krait
- public | orders_ref_seq | sequence | krait
-(4 rows)
+                  List of relations
+ Schema |      Name      |       Type        | Owner 
+--------+----------------+-------------------+-------
+ public | goods          | table             | krait
+ public | goods_saved    | materialized view | krait
+ public | goods_view     | view              | krait
+ public | orders         | table             | krait
+ public | orders_id_seq  | sequence          | krait
+ public | orders_ref_seq | sequence          | krait
+ public | shipments      | table             | krait
+(7 rows)
 
-        List of relations
- Schema |  Name  | Type  | Owner 
---------+--------+-------+-------
- public | goods  | table | krait
- public | orders | table | krait
-(2 rows)
+         List of relations
+ Schema |   Name    | Type  | Owner 
+--------+-----------+-------+-------
+ public | goods     | table | krait
+ public | orders    | table | krait
+ public | shipments | table | krait
+(3 rows)
 
-                                       List of relations
- Schema |  Name  | Type  | Owner | Persistence | Access method |    Size    |    Description    
---------+--------+-------+-------+-------------+---------------+------------+-------------------
- public | goods  | table | krait | permanent   | heap          | 16 kB      | Product directory
- public | orders | table | krait | permanent   | heap          | 8192 bytes | 
-(2 rows)
+                                         List of relations
+ Schema |   Name    | Type  | Owner | Persistence | Access method |    Size    |    Description    
+--------+-----------+-------+-------+-------------+---------------+------------+-------------------
+ public | goods     | table | krait | permanent   | heap          | 16 kB      | Product directory
+ public | orders    | table | krait | permanent   | heap          | 8192 bytes | 
+ public | shipments | table | krait | permanent   | heap          | 16 kB      | 
+(3 rows)
 
                           Table "public.goods"
  Column  |         Type          | Collation | Nullable |    Default     
@@ -32,6 +37,10 @@ Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
+Policies (row security disabled):
+    POLICY "view_goods"
+      TO catalog_reader
+      USING ((id > 0))
 Triggers:
     stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
 
@@ -46,6 +55,10 @@ Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
+Policies (row security disabled):
+    POLICY "view_goods"
+      TO catalog_reader
+      USING ((id > 0))
 Triggers:
     stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
 Access method: heap
@@ -67,10 +80,41 @@ Access method: heap
  warehouse | krait
 (2 rows)
 
-                             List of roles
- Role name |                         Attributes                         
------------+------------------------------------------------------------
- krait     | Superuser, Create role, Create DB, Replication, Bypass RLS
+                                List of roles
+   Role name    |                         Attributes                         
+----------------+------------------------------------------------------------
+ catalog_reader | Cannot login
+ krait          | Superuser, Create role, Create DB, Replication, Bypass RLS
+
+                                                   Access privileges
+ Schema |      Name      |       Type        |   Access privileges    |    Column privileges     |       Policies       
+--------+----------------+-------------------+------------------------+--------------------------+----------------------
+ public | goods          | table             | krait=arwdDxtm/krait  +| label:                  +| view_goods:         +
+        |                |                   | catalog_reader=r/krait |   catalog_reader=w/krait |   (u): (id > 0)     +
+        |                |                   |                        |                          |   to: catalog_reader
+ public | goods_saved    | materialized view | krait=arwdDxtm/krait  +|                          | 
+        |                |                   | catalog_reader=r/krait |                          | 
+ public | goods_view     | view              | krait=arwdDxtm/krait  +|                          | 
+        |                |                   | catalog_reader=r/krait |                          | 
+ public | orders         | table             |                        |                          | 
+ public | orders_id_seq  | sequence          |                        |                          | 
+ public | orders_ref_seq | sequence          |                        |                          | 
+ public | shipments      | table             |                        |                          | 
+(7 rows)
+
+             Default access privileges
+ Owner |  Schema   | Type  |   Access privileges    
+-------+-----------+-------+------------------------
+ krait | warehouse | table | catalog_reader=r/krait
+(1 row)
+
+                                         List of schemas
+   Name    |       Owner       |           Access privileges            |      Description       
+-----------+-------------------+----------------------------------------+------------------------
+ public    | pg_database_owner | pg_database_owner=UC/pg_database_owner+| standard public schema
+           |                   | =U/pg_database_owner                   | 
+ warehouse | krait             |                                        | 
+(2 rows)
 
                                              List of databases
    Name    | Owner | Encoding | Locale Provider | Collate | Ctype | Locale | ICU Rules | Access privileges 
@@ -83,10 +127,13 @@ Access method: heap
            |       |          |                 |         |       |        |           | krait=CTc/krait
 (4 rows)
 
-     List of data types
- Schema | Name | Description 
---------+------+-------------
-(0 rows)
+          List of data types
+ Schema |      Name      | Description 
+--------+----------------+-------------
+ public | item_count     | 
+ public | location_pair  | 
+ public | shipping_state | 
+(3 rows)
 
                           List of functions
  Schema |    Name    | Result data type | Argument data types | Type 
@@ -142,4 +189,69 @@ Foreign-key constraints:
  warehouse | batch_no | sequence | krait
 (1 row)
 
+         List of relations
+ Schema |    Name    | Type | Owner 
+--------+------------+------+-------
+ public | goods_view | view | krait
+(1 row)
+
+                List of relations
+ Schema |    Name     |       Type        | Owner 
+--------+-------------+-------------------+-------
+ public | goods_saved | materialized view | krait
+(1 row)
+
+                                            List of data types
+ Schema |      Name      | Internal name  | Size | Elements | Owner |   Access privileges    | Description 
+--------+----------------+----------------+------+----------+-------+------------------------+-------------
+ public | shipping_state | shipping_state | 4    | ready   +| krait | krait=U/krait         +| 
+        |                |                |      | sent     |       | catalog_reader=U/krait | 
+(1 row)
+
+                                            List of data types
+ Schema |     Name      | Internal name | Size  | Elements | Owner |   Access privileges    | Description 
+--------+---------------+---------------+-------+----------+-------+------------------------+-------------
+ public | location_pair | location_pair | tuple |          | krait | krait=U/krait         +| 
+        |               |               |       |          |       | catalog_reader=U/krait | 
+(1 row)
+
+                            List of domains
+ Schema |    Name    |  Type   | Collation | Nullable | Default | Check 
+--------+------------+---------+-----------+----------+---------+-------
+ public | item_count | integer |           | not null |         | 
+(1 row)
+
+                                                List of domains
+ Schema |    Name    |  Type   | Collation | Nullable | Default | Check |   Access privileges    | Description 
+--------+------------+---------+-----------+----------+---------+-------+------------------------+-------------
+ public | item_count | integer |           | not null |         |       | krait=U/krait         +| 
+        |            |         |           |          |         |       | catalog_reader=U/krait | 
+(1 row)
+
+             View "public.goods_view"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ id     | integer |           |          | 
+ label  | text    |           |          | 
+
+                          View "public.goods_view"
+ Column |  Type   | Collation | Nullable | Default | Storage  | Description 
+--------+---------+-----------+----------+---------+----------+-------------
+ id     | integer |           |          |         | plain    | 
+ label  | text    |           |          |         | extended | 
+View definition:
+ SELECT id,
+    label
+   FROM goods;
+
+CREATE TABLE
+Output format is unaligned.
+List of relations
+Schema|Name|Type|Owner
+pg_temp_N|scratch|table|krait
+(1 row)
+Table "pg_temp_N.scratch"
+Column|Type|Collation|Nullable|Default
+id|integer|||
+Output format is aligned.
 Expanded display is on.

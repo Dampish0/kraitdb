@@ -44,6 +44,12 @@ pub(super) fn frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>), Failure> {
     Ok((tag, body))
 }
 
+fn error_notices(out:&mut Vec<u8>,db:&engine::Engine,text:&str) {
+    for n in db.error_notices() {
+        wire::put_notice(out,&diagnostic(n.severity,&n.error,text));
+    }
+}
+
 struct Prepared {
     text: String,
     statement: Option<Statement>,
@@ -105,6 +111,10 @@ fn describe(out: &mut Vec<u8>, columns: &Option<Vec<Column>>, formats: &[i16]) {
 }
 
 fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
+    if oid >= 16384 {
+        if format == 1 { return Ok(Value::Bytea(bytes.to_vec())); }
+        if format == 0 { return Ok(Value::Text(wire::binary::text(bytes)?)); }
+    }
     if format == 1 {
         if let Some(ty) = types::Type::extended(oid) { return Ok(types::receive(ty, bytes)?); }
     }
@@ -143,7 +153,7 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
             None => None,
             Some(s) if wire::format_at(formats, i) == 1 => {
                 match result.typed_rows.get(index).and_then(|r| r.get(i)) {
-                    Some(v) if types::Type::extended(oid).is_some() => Some(types::send(v)?),
+                    Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => Some(types::send(v)?),
                     _ => Some(wire::binary::send(oid,s)?),
                 }
             }
@@ -170,7 +180,7 @@ impl<'a> Session<'a> {
     /// Rebind SELECT against the current catalog for fresh origins and
     /// column names. A change to the promised wire types requires a new Parse.
     fn columns(&self, p: &Prepared) -> Result<Option<Vec<Column>>, SqlError> {
-        if let Some(stmt @ Statement::Select(_)) = &p.statement {
+        if let Some(stmt @ (Statement::Select(_) | Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Call(_) | Statement::Explain(_))) = &p.statement {
             let desc = self.batch.describe(stmt, &p.desc.parameters)?;
             p.check_columns(&desc.columns)?;
             return Ok(desc.columns);
@@ -282,7 +292,9 @@ impl<'a> Session<'a> {
                 self.batch.note_statement(inner);
                 let mut writer = self.batch.acquire()?;
                 let values = writer.engine.arguments(args, oids)?;
-                let result = writer.engine.execute_params(inner, oids, values)?;
+                let result = writer.engine.execute_params(inner, oids, values);
+                if result.is_err() { error_notices(out,&writer.engine,&self.text); }
+                let result=result?;
                 self.batch.settings = writer.engine.settings.clone();
                 p.check_columns(&result.columns)?;
                 return Ok(result);
@@ -302,9 +314,11 @@ impl<'a> Session<'a> {
                 self.batch.note_statement(stmt);
                 let mut writer = self.batch.acquire()?;
                 let result = match params {
-                    Some((oids, values)) => writer.engine.execute_params(stmt, oids, values)?,
-                    None => writer.engine.execute(stmt)?,
+                    Some((oids, values)) => writer.engine.execute_params(stmt, oids, values),
+                    None => writer.engine.execute(stmt),
                 };
+                if result.is_err() { error_notices(out,&writer.engine,&self.text); }
+                let result=result?;
                 self.batch.settings = writer.engine.settings.clone();
                 if writer.engine.in_block() { self.batch.status = b'T'; }
                 return Ok(result);
@@ -480,13 +494,12 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, application: &str, user: &str, database: &str, pid: u32) -> io::Result<()> {
+pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32) -> io::Result<()> {
     let mut session = Session {
         batch: batch::Batch::new(shared, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };
-    session.batch.settings = engine::Settings::new(application);
-    session.batch.settings.user = user.to_string();
+    session.batch.settings = settings;
     session.batch.settings.database = database.to_string();
     session.batch.settings.pid = pid;
     session.batch.settings.port = stream.local_addr()?.port() as i32;

@@ -15,7 +15,7 @@ pub use numeric::Numeric;
 pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
-pub use payload::{receive, send};
+pub use payload::{receive, send, record};
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
 pub use text::{format_in, format_text, parse_in, parse_text};
@@ -62,6 +62,8 @@ pub enum Type {
     Int8Multi,
     /// Scalar OID, independent of rank. Nested array OIDs are never accepted.
     Array(u32),
+    /// A named enum or composite. The catalog allocates its array OID next.
+    Named(u32),
     Unknown,
 }
 
@@ -109,6 +111,7 @@ impl Type {
             Type::TstzMulti => (4534, 6153, -1, "tstzmultirange", "tstzmultirange", "_tstzmultirange", "tstzmultirange[]"),
             Type::DateMulti => (4535, 6155, -1, "datemultirange", "datemultirange", "_datemultirange", "datemultirange[]"),
             Type::Int8Multi => (4536, 6157, -1, "int8multirange", "int8multirange", "_int8multirange", "int8multirange[]"),
+            Type::Named(oid) => (oid,oid.saturating_add(1),-1,"record","record","_record","record[]"),
             Type::Array(oid) => {
                 if let Some(t) = Self::scalar(oid) {
                     let m = t.meta();
@@ -169,6 +172,7 @@ impl Type {
             4534 => Type::TstzMulti,
             4535 => Type::DateMulti,
             4536 => Type::Int8Multi,
+            n if n >= 16384 => Type::Named(n),
             _ => return None,
         })
     }
@@ -224,6 +228,7 @@ impl Type {
             6153 => Some(Type::Array(4534)),
             6155 => Some(Type::Array(4535)),
             6157 => Some(Type::Array(4536)),
+            n if n >= 16384 => None,
             _ => Self::scalar(oid),
         }
     }
@@ -330,7 +335,10 @@ pub enum Value {
     Array(Type, Box<Array<Value>>),
     /// Executor-only anonymous record for recursive SEARCH and CYCLE.
     /// Keep the typed fields until output so sorting respects field types.
-    Record(Vec<Value>),
+    SearchRecord(Vec<Value>),
+    /// Declaration order is independent of the label's lexical order.
+    Enum(u32,u32,String),
+    Record(u32,Vec<(Type,Value)>),
 }
 
 impl Value {

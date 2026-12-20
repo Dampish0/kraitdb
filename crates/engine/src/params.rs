@@ -70,6 +70,7 @@ impl Schema {
     /// when Parse uses a catalog snapshot shared across connections.
     pub fn describe_in(&mut self, stmt: &Statement, declared: &[u32], settings: &Settings) -> Result<Description,SqlError> {
         self.0.settings = settings.clone();
+        self.0.refresh_identity()?;
         self.describe(stmt,declared)
     }
 
@@ -81,11 +82,12 @@ impl Schema {
 impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
-        Schema(Engine {
+        Schema(Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
+            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)),
             spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,
-            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, admin: false, batch: RefCell::new(None), savepoints: Vec::new(), explicit: false,
+            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, batch: RefCell::new(None), savepoints: Vec::new(), explicit: false,
             runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),
             stale: false, dirty: false, params: None, cancel: None,
         })
@@ -102,6 +104,9 @@ impl Engine {
     }
 
     pub(super) fn result_type(&self, b: &Bound) -> (u32, i16) {
+        if let Some(t) = self.objects.types.get(&b.ty.oid()) {
+            if matches!(t.kind,named::Data::Enum(_)) { return (b.ty.oid(),4); }
+        }
         if let Kind::User(oid, _) = b.kind {
             if self.objects.functions.get(&oid).map_or(false, |f| f.outputs.is_empty()) { return (2278, 4); }
         }
@@ -125,7 +130,8 @@ impl Engine {
         let mut oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
         if n > oids.len() { oids.resize(n, 0); }
         let oid = *oids.get(i).ok_or_else(|| missing(n,pos))?;
-        Ok(Bound::new(Kind::Param(n), parameter_type(oid)?, pos))
+        let ty = if self.objects.types.contains_key(&oid) { Type::Named(oid) } else { parameter_type(oid)? };
+        Ok(Bound::new(Kind::Param(n),ty,pos))
     }
 
     pub(super) fn infer(&self, n: usize, oid: u32, pos: usize) -> Result<(), SqlError> {
@@ -140,12 +146,26 @@ impl Engine {
     }
 
     pub(super) fn parameter_value(&self, n: usize, pos: usize) -> Result<Value, SqlError> {
-        self.params.as_ref().and_then(|p| p.values.get(n.saturating_sub(1))).cloned().ok_or_else(|| missing(n,pos))
+        let p = self.params.as_ref().ok_or_else(|| missing(n,pos))?;
+        let i = n.saturating_sub(1);
+        let value = p.values.get(i).ok_or_else(|| missing(n,pos))?;
+        let oid = p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(i).copied().unwrap_or(0);
+        if self.objects.types.contains_key(&oid) {
+            if let Value::Bytea(bytes) = value {
+                if matches!(self.objects.types.get(&oid).map(|t| &t.kind),Some(named::Data::Composite(_))) {
+                    return self.named_value(Type::Named(oid),&types::record(oid,bytes)?);
+                }
+                let s = std::str::from_utf8(bytes).map_err(|_| SqlError::new("22021","invalid enum encoding".to_string()))?;
+                return self.named_value(Type::Named(oid),&Value::Text(s.to_string()));
+            }
+            return self.named_value(Type::Named(oid),value);
+        }
+        Ok(value.clone())
     }
 
     /// Bind without evaluating even a constant or opening a scan.
     pub fn describe(&mut self, statement: &Statement, declared: &[u32]) -> Result<Description, SqlError> {
-        for &oid in declared { parameter_type(oid)?; }
+        for &oid in declared { if !self.objects.types.contains_key(&oid) { parameter_type(oid)?; } }
         self.params = Some(Parameters::new(declared.to_vec(), Vec::new()));
         let columns = self.analyze(statement);
         let params = self.params.take().ok_or_else(|| missing(0,0))?;
@@ -159,7 +179,7 @@ impl Engine {
         Ok(Description { parameters, columns })
     }
 
-    fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
+    pub(super) fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
         match statement {
             Statement::Setting { command, name, .. } if command == "show" =>
                 return Ok(self.settings.clone().run(command,name,None)?.columns),

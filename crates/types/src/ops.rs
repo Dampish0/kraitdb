@@ -49,7 +49,7 @@ fn mismatch(op: &str, a: &Value, b: &Value) -> SqlError {
 pub fn type_of(value: &Value) -> Type {
     match value {
         Value::Bpchar(_) => Type::Bpchar,
-        Value::Null | Value::Text(_) | Value::Record(_) => Type::Text,
+        Value::Null | Value::Text(_) | Value::SearchRecord(_) => Type::Text,
         Value::Bool(_) => Type::Bool,
         Value::Int4(_) => Type::Int4,
         Value::Int8(_) => Type::Int8,
@@ -58,6 +58,7 @@ pub fn type_of(value: &Value) -> Type {
         Value::Json(_) => Type::Json,
         Value::Jsonb(_) => Type::Jsonb,
         Value::JsonPath(_) => Type::JsonPath,
+        Value::Enum(id,..) | Value::Record(id,_) => Type::Named(*id),
         Value::Array(t,_) => t.array(),
         Value::Range(t,_) => *t,
         Value::Int2(_) => Type::Int2,
@@ -238,8 +239,16 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Timetz(x,z),Value::Timetz(y,w)) => timetz_key(x,z).cmp(&timetz_key(y,w)),
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
+        (Value::Enum(a,x,_),Value::Enum(b,y,_)) if a == b => x.cmp(y),
+        (Value::Record(a,x),Value::Record(b,y)) if a == b => {
+            for ((_,l),(_,r)) in x.iter().zip(y) {
+                let ord = compare(l,r)?.unwrap_or_else(|| l.is_null().cmp(&r.is_null()));
+                if ord != Ordering::Equal { return Ok(Some(ord)); }
+            }
+            x.len().cmp(&y.len())
+        }
         (Value::Array(_,x),Value::Array(_,y)) => x.compare(y),
-        (Value::Record(x),Value::Record(y)) => {
+        (Value::SearchRecord(x),Value::SearchRecord(y)) => {
             for (a,b) in x.iter().zip(y) {
                 let order = match (a.is_null(),b.is_null()) {
                     (true,true) => Ordering::Equal,

@@ -35,11 +35,11 @@ See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md)
 
 See [data changes and constraints](docs/dml.md) for generated keys, savepoints, upserts and foreign keys. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, recursive CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
 
-PostgreSQL 17.11 and durable Krait passed all 5,008 [end-to-end statements](tests/e2e) and 102 wire transcripts, including documented deviations checked by SQLSTATE. The separate [compatibility corpus](docs/compat.md) matched 3,654 of 3,919 statements, retaining every match from both parents.
+PostgreSQL 17.11 and durable Krait passed all 6,986 [end-to-end statements](tests/e2e) in 83 files and 117 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,751 of 3,919 statements, retaining every match from both parents.
 
 Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 
-Catalog v6 combines namespace, array, identity and constraint metadata. See [catalog formats](docs/catalog.md) for upgrade compatibility.
+See [objects](docs/objects.md) and [roles, privileges and row security](docs/roles.md) for views, named types and access control. Catalog v6 combines namespace, array, identity and constraint metadata. See [catalog formats](docs/catalog.md) for upgrade compatibility.
 
 ## Building
 
@@ -57,20 +57,18 @@ bazel test //crates/...
 The first build checks the standard library's proofs, which takes several minutes. Then run the proved server:
 
 ```sh
-bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432 --data ./krait-data
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data
 psql -h 127.0.0.1 -U postgres -c "SELECT version()"
 ```
 
 Use a missing or empty data directory for a new cluster. Restart with the same path to recover. The default pool has 256 pages of 8 KiB each. Set `--buffers N` to change it. SIGINT and SIGTERM abort an open block and checkpoint before exit.
 
-**Without `--hba`, anyone who can reach the server can log in as any user.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then start the server with both files.
+**Without `--hba`, anyone who can reach the server can claim the bootstrap superuser.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then configure SQL logins or supply a users file.
 
 ```sh
-bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432 --data ./krait-data \
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data \
     --hba krait_hba.conf --users krait_users.conf
 ```
-
-The end-to-end tests compare a running `kraitd` with PostgreSQL 17. See [tests/e2e](tests/e2e/README.md).
 
 ## Layout
 

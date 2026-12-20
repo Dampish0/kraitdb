@@ -3,10 +3,11 @@
 Krait resolves a relation by namespace OID and local identifier. Unqualified
 names use the connection's `search_path`. The default is `"$user", public`.
 Only existing schemas participate. Unless listed explicitly, `pg_catalog`
-comes first for reads. The first existing explicit entry is the creation
-target. Quoted identifiers can contain dots. There is no temporary storage
-manager yet. An absent `pg_temp` is skipped, and CREATE TEMP TABLE is still
-unsupported.
+precedes ordinary schemas for reads. The first existing explicit entry is the creation
+target. Quoted identifiers can contain dots. The session's temporary namespace precedes
+the implicit catalog entry unless the path explicitly positions pg_temp.
+The writer attaches this namespace only during the owning session's batch.
+See [objects](objects.md).
 
 ```sql
 CREATE SCHEMA inventory;
@@ -32,12 +33,25 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 5 | Ranked columns with element typmods and namespace trailer, without DML flags or rules |
 | 6 | Current table. Ranked columns, legacy small-key flag, identity mode, defaults, indexes, named constraints and namespace trailer |
 | 83 | Namespace |
-| 241 | Routine, versions 1 and 2 |
-| 242 | Enabled trigger, versions 1 and 2 |
-| 243 | Disabled trigger, versions 1 and 2 |
+| 120 | View envelope followed by the relation definition |
+| 121 | Materialized view envelope followed by the relation definition |
+| 122 | Security invoker view envelope followed by the relation definition |
+| 123 | Column type extension followed by the base table version |
+| 124 | Enum definition and changes |
+| 125 | Domain definition and changes |
+| 126 | Composite definition |
+| 140 | Role attributes, optional SCRAM verifier, expiry and settings |
+| 141 | Membership edge, grantor and ADMIN, INHERIT and SET bits |
+| 142 | Object ACL, owner OID and row security flags |
+| 143 | Policy target, command, roles and expressions |
+| 144 | Default ACL for a creator, schema and object kind |
+| 241 | Routine, versions 1 through 3 |
+| 242 | Enabled trigger, versions 1 through 3 |
+| 243 | Disabled trigger, versions 1 through 3 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
 
-Only table tag 6 and object versions 2 are written for new definitions.
+New tables use tag 6. Sequences use version 2. Routines and triggers use
+version 3 with expression bindings and version 2 otherwise.
 For tag 4 the reader tries the complete DML layout, including the rule
 count and end-of-record check, then the two earlier layouts. The v6
 constraint list stores a u32 OID, name, validation flag and either a CHECK
@@ -45,6 +59,27 @@ expression or a foreign key with both column lists, parent relation key,
 match mode and referential actions. The key combines the namespace OID and
 local name. Moving a referenced table rewrites incoming keys in the same
 transaction. Schema renames preserve the OID.
+
+A view envelope contains a populated flag, check option and SELECT text,
+then a u16 count and u32 OIDs for FROM entries, including subqueries.
+Byte zero introduces a u16 count of u32 bindings. A leading zero in the
+list marks a complete binding list. The remaining entries identify user
+functions, named casts and literal reg* references in binding order. A
+builtin call consumes a zero. Legacy lists contain only routine OIDs.
+A changed binding or missing input fails closed. Replace legacy
+views with unrecorded nested inputs or routines before use. A column type
+extension contains a u16 column count and two u32 OIDs per column, for
+the domain and named scalar respectively. Zero indicates absence. The
+underlying table uses text or text[] as a placeholder for a named scalar
+or its array. An envelope may contain an extension. Both precede the
+ordinary table version byte so the table layout can evolve independently.
+
+Named type records contain version 1, the u32 namespace, a u16 statement
+count and length-prefixed SQL for CREATE and subsequent ALTERs. The next
+OID after the type is reserved for its array. Row tags 30, 31 and 32 store
+enums, flat records and enum arrays. Enum rows preserve both the rank
+and label. On ALTER the engine rewrites changed values and index keys.
+Temporary definitions use the same encodings inside the session only.
 
 The trailer stores a little-endian namespace OID, owner name and counted
 comments keyed by object OID and column number (zero for a table or index).
@@ -56,10 +91,32 @@ including those in the catalog branch's v4.
 
 Routine and trigger records have an independent second byte. Version 1
 contains UTF-8 definition SQL in public. Version 2 prefixes the SQL with
-two little-endian u32 values. Routines store the namespace OID and zero.
+two little-endian u32 values. Routines store the namespace OID and a named result type OID or zero.
 Triggers store the table OID and function OID. Recovery resolves v1 links
 after the catalog scan. Startup persists the trigger links before any table
-can change namespaces. Record size limits still apply. There is no downgrade.
+can change namespaces. Version 3 adds a u16 word count followed by u32
+bindings between the two OIDs and the SQL. A trigger stores one complete
+list for WHEN. A routine stores a zero followed by a u32 count and complete
+list for each argument default and each SQL-standard body statement.
+Quoted bodies use runtime resolution. Recreate legacy conditional triggers
+to record the intended bindings. They use the bootstrap namespace until then.
+Record size limits still apply. There is no downgrade.
+
+Tags 140 through 144 have a second version byte, normally 1.
+Tag 140 version 2 uses the same payload for a server-provisioned external
+identity. A SQL-created role cannot acquire this marker by renaming.
+They use catalog OIDs, little-endian u32 references and u16 counts and
+UTF-8 lengths. The record key identifies the role, membership, ACL or policy.
+Object ACLs name their target separately. A default ACL uses its own record
+key as the target and namespace zero for cluster-wide defaults. Tables, views,
+materialized views, sequences, user schemas and routines have tag 142 after startup
+upgrade. New named types use the same tag. A pre-ACL type lacks an owner
+name and reports OID zero until an administrator assigns ownership.
+Temporary relation ACLs stay in the local catalog.
+The legacy owner name remains for compatibility. Indexes follow the table.
+Legacy routines belong to krait. An upgraded SECURITY DEFINER routine
+without a previous ACL starts without PUBLIC EXECUTE. See
+[roles](roles.md) for admission, defaults and replay.
 
 A namespace record starts with byte 83 followed by name, owner and comment.
 The record key is its OID. OID 2200 with an empty name records a dropped
@@ -105,24 +162,23 @@ for total size. There is no separate PostgreSQL TOAST relation.
   executor supports. pg_range lists the six supported range families.
   int2vector and oidvector use zero-based arrays and space-separated output.
   OID elements use the engine's widened integer representation.
-- Role metadata treats the bootstrap name krait as administrator for psql.
-  This does not grant replication or promotion privileges. Those still use
-  the server's authentication and administrator checks. There is no GRANT
-  model. Passwords are never published.
+- Role and membership metadata comes from the current transaction. The
+  committed snapshot is published to login at commit and replay boundaries.
+  pg_roles and pg_user mask passwords. Only superusers can read pg_authid
+  and pg_shadow.
 - Krait has one physical database. The compatibility rows for postgres,
   template0 and template1 have datallowconn false when not current. A startup
   database name is still an alias for the single database. There is no
   separate storage or template cloning.
 - Register casts use integer values internally with symbolic display at the
-  query boundary. User-defined types, composite row types and stored reg*
-  columns remain incomplete.
+  query boundary. Named types and table row types have catalog entries. Stored reg*
+  columns and nested composite types remain incomplete.
 
 ## Utility statements
 
 The engine accepts ACCESS SHARE locks inside transactions under its existing
-writer reservation. Restores may restate the existing table or schema owner.
-An ownership change still fails. Initial public-schema ACL metadata reflects
-PostgreSQL 17 defaults. Krait has no GRANT or REVOKE implementation.
+writer reservation. Restores can set table, routine and schema owners
+and apply grants and policies. Create referenced roles before restoring a database dump.
 
 The pg_dump dependency walk uses the same [recursive UNION executor](query.md#ctes-and-from)
 as user queries. Each iteration sees the preceding frontier. UNION removes
@@ -133,7 +189,7 @@ estimated working memory to 128 MiB.
 
 Use disposable empty databases, the cached postgres:17-alpine image and
 the reference server from tests/e2e/reference.sh. The psql runner compares
-the complete stdout from seventeen meta-commands with the PostgreSQL recording.
+the complete stdout from the psql script with the PostgreSQL recording.
 The dump runner uses pg_dump and psql from the same image, with
 ON_ERROR_STOP enabled for restores. It compares SHA-256 of ordered COPY
 streams for each table. KRAIT_PORT defaults to 47391 and KRAIT_RESTORE_PORT
@@ -147,13 +203,11 @@ python -B tests/clients/pgdump.py
 
 The fixture includes SQL and trigger functions, a row trigger, array, range,
 network and UUID columns, two schemas, comments, a standalone sequence,
-serial and identity columns, CHECK, UNIQUE and a cascading foreign key.
-PostgreSQL 17 emits the validated CHECK inline and the unique and foreign
-keys after COPY. Each restore checks the function result, trigger effect
-and table comment. Full restores compare three ordered COPY checksums,
-the next values of all three sequences and the result of a cascading delete.
-
-Sixteen of seventeen psql commands match exactly. The runner reports a
-difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
-and reports 16 kB for goods. Krait has one 8192-byte heap page. Both
+serial and identity columns, CHECK, UNIQUE, a cascading foreign key, a view, a materialized view,
+an enum, a domain and a composite column. Each restore checks the
+function result, trigger effect, table comment, ownership, grants and
+policy visibility. The full restore also compares ordered COPY checksums.
+Full restores check three sequence values and a cascading delete.
+Of 33 commands, 32 match. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
+and reports 16 kB for goods and shipments. Krait has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.

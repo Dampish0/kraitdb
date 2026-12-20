@@ -127,6 +127,21 @@ impl PartialEq for Bound {
 }
 
 impl Bound {
+    /// Follow the actual columns read by a write through view projections.
+    /// A correlated subquery can read any column of its outer input.
+    pub fn read_columns(&self,width:usize,out:&mut std::collections::BTreeSet<usize>) {
+        let mut pending=vec![self];
+        while let Some(b)=pending.pop() {
+            match b.kind {
+                Kind::Column(i) | Kind::WireColumn(i,_) if i < width => { out.insert(i); }
+                Kind::Scalar(_)|Kind::Exists(_)|Kind::ArrayQuery(_)|Kind::Quantified { .. } => {
+                    out.extend(0..width);
+                }
+                _ => pending.extend(b.children()),
+            }
+        }
+    }
+
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
         matches!(self.kind, Kind::User(..) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. })
@@ -319,6 +334,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
     match &expr.kind {
         ExprKind::Exists(_) => (Some(String::from("exists")), 2),
         ExprKind::ArrayQuery(_) => (Some("array".to_string()),2),
+        ExprKind::Function { name,.. } if name.starts_with("#field") =>
+            (name.strip_prefix("#field").map(|s| s.to_string()),2),
         ExprKind::Function { name,args,.. } if name.starts_with("#get") =>
             args.first().map(figure_name).unwrap_or((None,0)),
         ExprKind::Function { name,.. } if name.starts_with("#any") || name.starts_with("#all") => (None,0),
@@ -432,6 +449,12 @@ impl<'a> Binder<'a> {
     }
 
     fn subplan(&self, q: &sql::Select, at: usize) -> Result<Box<crate::query::Plan>, SqlError> {
+        if self.clause=="DEFAULT expression" {
+            return Err(SqlError::at("0A000","cannot use subquery in DEFAULT expression".to_string(),at));
+        }
+        if self.clause=="trigger WHEN condition" {
+            return Err(SqlError::at("0A000","cannot use subquery in trigger WHEN condition".to_string(),at));
+        }
         let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
             format!("cannot use subquery in {}", self.clause), at))?;
         Ok(Box::new(engine.plan(q, self.scope, None)?))
@@ -498,6 +521,8 @@ impl<'a> Binder<'a> {
                 let kind = Kind::Quantified { left: Box::new(left), op, ty: right.ty, all: *all, plan };
                 Ok(Bound::new(kind, Type::Bool, pos))
             }
+            ExprKind::Param(_) if self.clause=="trigger WHEN condition" =>
+                Err(SqlError::at("42P02","there is no parameter in a trigger WHEN condition".to_string(),at)),
             ExprKind::Param(n) => match self.engine {
                 Some(engine) => engine.parameter(*n, pos),
                 None => Err(crate::params::missing(*n, pos)),
@@ -650,10 +675,21 @@ impl<'a> Binder<'a> {
                     }
                 }
                 if let Some((ty,_)) = crate::builtin::cast_alias(&type_name.name) {
-                    let arg = self.bind(operand)?;
+                    let mut arg = self.bind(operand)?;
+                    if let Some(db)=self.engine {
+                        if type_name.name.starts_with("reg") { db.stored_literal(&type_name.name,operand,&mut arg)?; }
+                    }
                     return Ok(Bound::new(Kind::Call(format!("cast_{}",type_name.name),vec![arg]),ty,pos));
                 }
-                let (ty, max_length) = resolve_type(type_name)?;
+                let (ty,max_length,domain) = match self.engine {
+                    Some(db) => db.expression_type(type_name)?,
+                    None => { let (ty,m) = resolve_type(type_name)?; (ty,m,0) }
+                };
+                if domain != 0 {
+                    let b = self.bind(operand)?;
+                    let value = self.cast(b,ty,max_length,at,pos)?;
+                    return Ok(Bound::new(Kind::Call(format!("#domain{}",domain),vec![value]),ty,pos));
+                }
                 if let (Some(t),ExprKind::Function { name,args,.. }) = (ty.element(),&operand.kind) {
                     if name == "array" {
                         let value = self.array_expr(args,Some(t),pos)?;
@@ -670,7 +706,7 @@ impl<'a> Binder<'a> {
                         }
                     }
                     if let Some((oid,_)) = crate::builtin::wire(&b) {
-                        if matches!(oid,24|2205|2206|4089) {
+                        if matches!(oid,24|2205|2206|4089|4096) {
                             return Ok(Bound::new(Kind::Call(format!("regout_{}",oid),vec![b]),ty,pos));
                         }
                     }
@@ -732,7 +768,9 @@ impl<'a> Binder<'a> {
             return Err(SqlError::at(code, String::from(message), at));
         }
         if let Some(db) = self.engine {
-            if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
+            if db.bindings.try_borrow().map_err(|_|crate::no_transaction())?.as_ref().map_or(true,|b|b.arguments) {
+                if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
+            }
         }
         let scope = match self.scope {
             Some(scope) => scope,
@@ -782,6 +820,13 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
+        if let (Some(db),Some((oid,n)))=(self.engine,column.origin) {
+            if !db.defining_view.get() && !db.sec().admin(db.relation_role()) && oid>=16384 {
+                if let Some(t)=db.tables.values().find(|t|t.oid==oid) {
+                    db.table_right(t,"select",&[usize::try_from(n).unwrap_or(0).saturating_sub(1)])?;
+                }
+            }
+        }
         let kind = match column.wire { Some(oid) => Kind::WireColumn(index,oid), None => Kind::Column(index) };
         Ok(Bound { kind, ty: column.ty, typmod: column.typmod, pos: at })
     }
@@ -810,6 +855,18 @@ impl<'a> Binder<'a> {
         pos: usize,
     ) -> Result<Option<Bound>, SqlError> {
         let mut b = b;
+        if matches!(to.element().unwrap_or(to),Type::Named(_)) && b.ty != to {
+            if let Some(db) = self.engine {
+                if let Kind::Const(v) = &b.kind {
+                    let value = db.named_value(to,v).map_err(|e| e.or_at(b.pos))?;
+                    return Ok(Some(Bound::new(Kind::Const(value),to,pos)));
+                }
+                if let Kind::Param(n) = b.kind {
+                    if b.ty == Type::Unknown { db.infer(n,to.oid(),b.pos)?; }
+                }
+            }
+            return Ok(Some(Bound::new(Kind::Call("#named".to_string(),vec![b]),to,pos)));
+        }
         let typmod = typmod_of(max_length);
         let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric) { max_length } else { None };
         if b.ty == Type::Unknown {
@@ -1125,6 +1182,31 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
+        if name == "row" {
+            let fields = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
+            return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));
+        }
+        if let Some(field) = name.strip_prefix("#field") {
+            if let (Some(db),[arg]) = (self.engine,args) {
+                let b = self.bind(arg)?;
+                if let Some(crate::named::Named { kind:crate::named::Data::Composite(fields),.. }) = db.objects.types.get(&b.ty.oid()) {
+                    if let Some((i,(_,ty))) = fields.iter().enumerate().find(|(_,p)| p.0 == field) {
+                        return Ok(Bound::new(Kind::Call(format!("#attr{}",i),vec![b]),*ty,pos));
+                    }
+                }
+            }
+            return Err(SqlError::at("42703",format!("column \"{}\" does not exist",field),at));
+        }
+        if matches!(name,"enum_first"|"enum_last"|"enum_range") {
+            let values = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
+            if let (Some(db),Some(first)) = (self.engine,values.first()) {
+                let ty = first.ty;
+                if let Some(crate::named::Named { kind:crate::named::Data::Enum(_),.. }) = db.objects.types.get(&ty.oid()) {
+                    let out = if name == "enum_range" { ty.array() } else { ty };
+                    return Ok(Bound::new(Kind::Call(format!("#{}",name),values),out,pos));
+                }
+            }
+        }
         if name == "array" { return self.array_expr(args,None,at); }
         if name == "\0variadic" {
             if let [arg] = args { return self.bind(arg); }
@@ -1143,7 +1225,7 @@ impl<'a> Binder<'a> {
             }
             if self.in_window { return Err(SqlError::at("42P20","window function calls cannot be nested".to_string(),at)); }
             if !matches!(self.clause,"SELECT"|"ORDER BY"|"DISTINCT ON") {
-                return Err(SqlError::at("42P20",format!("window functions are not allowed in {}",self.clause),at));
+                return Err(SqlError::at("42P20",format!("window functions are not allowed in {}",if self.clause=="trigger WHEN condition" { "trigger WHEN conditions" } else { self.clause }),at));
             }
             self.in_window = true;
         }
@@ -1204,7 +1286,7 @@ impl<'a> Binder<'a> {
         }
         if !star && !aggregate && !over {
             if let Some(db) = self.engine {
-                if db.user_call(name,&bound) {
+                if db.user_call(name,&bound)? {
                     let call = db.bind_user(self, name, args, bound, at, false)?;
                     if !db.returns_set(&call) { return Ok(call); }
                     let ty = call.ty;
@@ -1260,7 +1342,7 @@ impl<'a> Binder<'a> {
             if !self.aggregates_allowed {
                 return Err(SqlError::at(
                     codes::GROUPING_ERROR,
-                    format!("aggregate functions are not allowed in {}", self.clause),
+                    format!("aggregate functions are not allowed in {}",if self.clause=="trigger WHEN condition" { "trigger WHEN conditions" } else { self.clause }),
                     at,
                 ));
             }
@@ -1337,6 +1419,11 @@ impl<'a> Binder<'a> {
                 Ok(Bound::new(Kind::Func(Func::Abs, vec![arg]), ty, pos))
             }
             ("nextval" | "currval", 1) | ("lastval", 0) | ("setval", 2 | 3) | ("pg_get_serial_sequence", 2) => {
+                if matches!(name,"nextval"|"currval"|"setval") {
+                    if let (Some(db),Some(e),Some(b))=(self.engine,args.first(),bound.first_mut()) {
+                        db.stored_literal("regclass",e,b)?;
+                    }
+                }
                 let mut args = Vec::new();
                 for (i,b) in bound.into_iter().enumerate() {
                     let ty = match (name,i) {

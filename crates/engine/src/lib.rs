@@ -5,6 +5,14 @@ mod conflict;
 mod sequence;
 mod constraints;
 mod definition;
+mod views;
+mod named;
+mod temporary;
+pub use temporary::Temporary;
+mod roles;
+pub use roles::Admission;
+mod grants;
+mod policies;
 mod functions_user;
 mod trigger;
 use std::cell::{RefCell, Ref};
@@ -110,6 +118,11 @@ pub struct Engine {
     patterns: std::sync::Mutex<regex::Cache>,
     tx_start: i64,
     stmt_start: i64,
+    temporary: Temporary,
+    view_depth: std::cell::Cell<usize>,
+    view_role: std::cell::Cell<Option<u32>>,
+    defining_view: std::cell::Cell<bool>,
+    bindings: RefCell<Option<views::Bindings>>,
     spaces: namespace::Spaces,
     virtuals: std::sync::Arc<BTreeMap<String,Table>>,
     started: i64,
@@ -117,6 +130,8 @@ pub struct Engine {
     store: Option<Store>,
     replication: Option<std::sync::Arc<repl::Node>>,
     admin: bool,
+    changed_catalog: bool,
+    reserved: BTreeSet<String>,
     batch: RefCell<Option<Txn>>,
     objects: functions_user::Catalog,
     runtime: functions_user::Runtime,
@@ -252,7 +267,12 @@ fn bind_default(column: &ColumnDef) -> Result<Bound, SqlError> {
     match &column.default {
         Some(e) => {
             let mut binder = default_binder();
-            let b = binder.bind(e)?;
+            let mut b = binder.bind(e)?;
+            if column.identity.is_some() {
+                if let Kind::Call(name,_) = &mut b.kind {
+                    if name=="nextval" { *name="#identity".to_string(); }
+                }
+            }
             binder.assign(b, column)
         }
         None => Ok(Bound { kind: Kind::Const(Value::Null), ty: column.ty, typmod: column.typmod(), pos: 0 }),
@@ -287,8 +307,53 @@ fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlE
     Ok(())
 }
 
+/// Only caller-visible columns may appear in an error. For a failing
+/// row PostgreSQL also includes columns targeted by this write. A unique
+/// key, in contrast, must be readable in its entirety.
+#[derive(Default)]
+pub(crate) struct Visibility {
+    all: bool,
+    readable: BTreeSet<usize>,
+    written: BTreeSet<usize>,
+}
+
+impl Engine {
+    fn visibility(&self,t:&Table,written:&[String]) -> Visibility {
+        if self.protected(t) { return Visibility::default(); }
+        let mut v=Visibility::default();
+        v.all=self.allowed(self.uid(),t.oid,"table","select","",false);
+        if !v.all {
+            for (i,c) in t.columns.iter().enumerate() {
+                if self.allowed(self.uid(),t.oid,"table","select",&c.name,false) { v.readable.insert(i); }
+                if written.contains(&c.name) { v.written.insert(i); }
+            }
+        }
+        v
+    }
+}
+
+impl Visibility {
+    fn key(&self,keys:&[usize]) -> bool {
+        self.all || keys.iter().all(|i|self.readable.contains(i))
+    }
+
+    fn failure(&self,error:SqlError,t:&Table,row:&[Value]) -> SqlError {
+        let mut names=Vec::new();
+        let mut values=Vec::new();
+        for (i,(c,v)) in t.columns.iter().zip(row).enumerate() {
+            if self.all || self.readable.contains(&i) || self.written.contains(&i) {
+                names.push(c.name.clone());
+                values.push(display(v));
+            }
+        }
+        if values.is_empty() { return error; }
+        let prefix=if self.all { String::new() } else { format!("({}) = ",names.join(", ")) };
+        error.with_detail(format!("Failing row contains {}({}).",prefix,values.join(", ")))
+    }
+}
+
 /// Applies a column's length limit and the table's `NOT NULL` constraints to a new row.
-fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
+fn check_row(table: &Table, mut row: Row, visible:&Visibility) -> Result<Row, SqlError> {
     for (column, value) in table.columns.iter().zip(&mut row) {
         apply_modifier(value, column.max_length)?;
         if column.small && matches!(value, Value::Int4(n) if i16::try_from(*n).is_err()) {
@@ -297,15 +362,13 @@ fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
     }
     for (i, column) in table.columns.iter().enumerate() {
         if column.not_null && row.get(i).map_or(true, |v| v.is_null()) {
-            let values: Vec<String> = row.iter().map(display).collect();
-            return Err(SqlError::new(
+            return Err(visible.failure(SqlError::new(
                 codes::NOT_NULL_VIOLATION,
                 format!(
                     "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
                     column.name, table.name
                 ),
-            )
-            .with_detail(format!("Failing row contains ({}).", values.join(", "))));
+            ),table,&row));
         }
     }
     Ok(row)
@@ -322,12 +385,20 @@ impl Engine {
     }
 
     pub fn from_store(store: Store, replication: Option<std::sync::Arc<repl::Node>>) -> Result<Engine, SqlError> {
+        Self::with_logins(store,replication,BTreeSet::new())
+    }
+
+    /// Reserve configured login names before any SQL session can create or
+    /// rename a role. A standby only consumes identities from primary WAL.
+    pub fn with_logins(store:Store,replication:Option<std::sync::Arc<repl::Node>>,reserved:BTreeSet<String>) -> Result<Engine,SqlError> {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        let mut engine = Engine { settings: Settings::new(""), tx_start: 0, stmt_start: 0,
-            patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, admin: false,
+        let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
+            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, reserved, admin: false, changed_catalog:false,
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
             locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), savepoints: Vec::new(), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+        engine.upgrade_owners()?;
         engine.upgrade_triggers()?;
         engine.upgrade_keys()?;
         // Upgrade M2 and types-v2 primary keys once. A v3 definition always
@@ -405,7 +476,9 @@ impl Engine {
             let store = self.store.as_ref().ok_or_else(|| SqlError::new("57P01", "server is shutting down".to_string()))?;
             self.tx_start = micros()?;
             self.settings.begin(self.replication.as_ref().map_or(false, |node| node.standby()));
-            *self.batch.get_mut() = Some(store.begin()?);
+            let mut tx = store.begin()?;
+            tx.temp = std::mem::take(&mut self.temporary.data);
+            *self.batch.get_mut() = Some(tx);
         }
         if self.stale {
             self.reload_transaction()?;
@@ -419,16 +492,20 @@ impl Engine {
         self.explicit = false;
         if let Some(mut tx) = self.batch.get_mut().take() {
             let dirty = std::mem::take(&mut self.dirty);
+            let data = std::mem::take(&mut tx.temp);
             if !commit {
+                self.finish_temporary(data,false)?;
                 self.stale |= dirty;
                 return tx.abort();
             }
             if let Err(e) = tx.commit() {
+                self.finish_temporary(data,false)?;
                 self.stale |= dirty;
                 // After a failed sync only recovery can resolve the decision.
                 if e.code != "08007" { tx.abort()?; }
                 return Err(e);
             }
+            self.finish_temporary(data,true)?;
         }
         Ok(())
     }
@@ -436,6 +513,7 @@ impl Engine {
     /// A mark covers heap, registry and catalog edits together. After rollback
     /// the next statement sees the restored table and index definitions.
     pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        self.runtime.take_notices();
         self.stmt_start = micros()?;
         self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
         let standalone = self.batch.get_mut().is_none();
@@ -470,8 +548,7 @@ impl Engine {
             }
             if result.is_err() { self.stale = true; }
         }
-        let notices = self.runtime.take_notices();
-        if let Ok(q) = &mut result { q.notices.extend(notices); }
+        if let Ok(q) = &mut result { q.notices.extend(self.runtime.take_notices()); }
         if result.is_err() {
             self.stale |= writes;
             if let Err(e) = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
@@ -482,6 +559,10 @@ impl Engine {
         if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
         result
     }
+
+    /// A failed statement has no QueryResult. Drain diagnostics before
+    /// releasing the writer so they cannot reach the next client.
+    pub fn error_notices(&self) -> Vec<Notice> { self.runtime.take_notices() }
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     fn check_write(&self, name: &str) -> Result<(), SqlError> {
@@ -521,7 +602,7 @@ impl Engine {
     }
 
     fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        if matches!(statement, Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
+        if matches!(statement, Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
             | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(_)) {
             self.invalidate();
         }
@@ -532,12 +613,19 @@ impl Engine {
             Statement::Insert(_) => "INSERT",
             Statement::Update(_) => "UPDATE",
             Statement::Delete(_) => "DELETE",
+            Statement::ViewOwner(..) | Statement::ViewSecurity(..) => "ALTER VIEW",
             Statement::Owner(_,schema,_) => if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" },
             Statement::CreateSchema(..) => "CREATE SCHEMA",
             Statement::DropSchema(..) => "DROP SCHEMA",
             Statement::RenameSchema(..) => "ALTER SCHEMA",
             Statement::Comment(..) => "COMMENT",
-            Statement::CreateTable(_) => "CREATE TABLE",
+            Statement::TypeDdl(..) => "CREATE TYPE",
+            Statement::DropType(..) => "DROP TYPE",
+            Statement::View(v) => if v.materialized { "CREATE MATERIALIZED VIEW" } else { "CREATE VIEW" },
+            Statement::Refresh(..) => "REFRESH MATERIALIZED VIEW",
+            Statement::AlterView(..) => "ALTER VIEW",
+            Statement::DropView(..) => "DROP VIEW",
+            Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) => "CREATE TABLE",
             Statement::DropTable(_) => "DROP TABLE",
             Statement::CreateIndex(_) => "CREATE INDEX",
             Statement::DropIndex(_) => "DROP INDEX",
@@ -559,18 +647,38 @@ impl Engine {
             Statement::LockShare(names) => {
                 // A transaction already reserves the single writer for its lifetime.
                 if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }
-                for n in names { self.lookup(n)?; }
+                for n in names { self.table_right(self.lookup(n)?,"select",&[])?; }
                 Ok(QueryResult::command("LOCK TABLE".to_string()))
             }
+            Statement::ViewOwner(n,materialized,role) => {
+                let t=self.ddl_table(n)?;
+                let kind=if *materialized { "materialized view" } else { "view" };
+                if t.kind()!=kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",n.name,kind))); }
+                self.require_owner(t.oid,kind,&n.name)?;
+                self.change_owner(t.oid,"table",&n.name,role,t.schema)?;
+                Ok(QueryResult::command(format!("ALTER {}",kind.to_ascii_uppercase())))
+            }
+            Statement::ViewSecurity(n,invoker) => {
+                let mut t=self.ddl_table(n)?.clone();
+                self.require_owner(t.oid,"view",&t.name)?;
+                let v=t.view.as_mut().filter(|v|!v.materialized)
+                    .ok_or_else(||SqlError::new("42809",format!("\"{}\" is not a view",n.name)))?;
+                v.invoker=*invoker;
+                t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+                self.tables.insert(t.key(),t);
+                Ok(QueryResult::command("ALTER VIEW".to_string()))
+            }
             Statement::Owner(n,schema,role) => {
-                let owner = if *schema {
+                if *schema {
                     let oid = self.required_schema(&n.name)?;
                     namespace::allow(oid)?;
-                    &self.spaces.get(&oid).ok_or_else(no_transaction)?.owner
-                } else if self.objects.sequences.contains_key(&namespace::key(self.resolve_schema(n),&n.name)) {
-                    &self.settings.user
-                } else { &self.ddl_table(n)?.owner };
-                if owner != role { return Err(SqlError::new("0A000","changing ownership is not supported yet".to_string())); }
+                    self.change_owner(oid,"schema",&n.name,role,5)?;
+                } else if let Some(seq) = self.objects.sequences.get(&namespace::key(self.resolve_schema(n),&n.name)) {
+                    self.change_owner(seq.id,"sequence",&n.name,role,seq.schema)?;
+                } else {
+                    let t = self.ddl_table(n)?;
+                    self.change_owner(t.oid,"table",&n.name,role,t.schema)?;
+                }
                 Ok(QueryResult::command(if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" }.to_string()))
             }
             Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
@@ -615,6 +723,14 @@ impl Engine {
             Statement::Explain(inner) => self.explain(inner),
             Statement::CreateIndex(s) => self.create_index(s),
             Statement::DropIndex(s) => self.drop_index(s),
+            Statement::TypeDdl(n,a,src) => self.type_ddl(n,a,src),
+            Statement::DropType(d,domain) => self.drop_type(d,*domain),
+            Statement::View(v) => self.create_view(v),
+            Statement::Refresh(n,c,data) => self.refresh_view(n,*c,*data),
+            Statement::DropView(d,m) => self.drop_relations(d,if *m { "materialized view" } else { "view" }),
+            Statement::AlterView(n,a) => self.alter_view(n,a),
+            Statement::Temporary(t,a) => self.create_from(t,Some(*a),&[],None,false),
+            Statement::TableAs(t,a,cols,q,data) => self.create_from(t,*a,cols,Some(q),*data),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
             Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => {
@@ -634,7 +750,15 @@ impl Engine {
         }
     }
 
+    fn input_table(&self,id:u32) -> Result<&Table,SqlError> {
+        self.tables.values().chain(self.virtuals.values()).find(|t|t.oid==id).ok_or_else(no_transaction)
+    }
+
     fn lookup(&self, name: &QualifiedName) -> Result<&Table, SqlError> {
+        if let Some(s)=&name.schema {
+            // Stored view inputs were resolved to OIDs at definition time.
+            if let Some(id)=self.space_id(s).filter(|_|self.view_role.get().is_none()) { self.require(id,"schema",s,"usage").map_err(|e|e.or_at(name.position))?; }
+        }
         let key = namespace::key(self.resolve_schema(name),&name.name);
         match self.tables.get(&key).or_else(|| self.virtuals.get(&key)) {
             Some(t) => Ok(t),
@@ -676,11 +800,20 @@ impl Engine {
             None => targets.extend(0..table.columns.len()),
         }
 
+        let n=match &s.source {
+            InsertSource::Values(rows)=>rows.first().map_or(0,|r|r.len()),
+            InsertSource::DefaultValues=>0,
+            _=>targets.len(),
+        };
+        if !matches!(s.source,InsertSource::Select(_)) {
+            self.table_right(table,"insert",targets.get(..n).unwrap_or(&targets))?;
+        }
         // Bind every row before inserting any, as PostgreSQL analyzes the whole statement first.
         let mut bound_rows: Vec<Vec<Bound>> = Vec::new();
         match &s.source {
             InsertSource::Select(select) => {
                 let mut plan = self.plan_branch(select, None, None, false)?;
+                self.table_right(table,"insert",targets.get(..plan.targets.len()).unwrap_or(&targets))?;
                 if let Some(extra) = plan.targets.get(targets.len()) {
                     return Err(SqlError::at(codes::SYNTAX_ERROR,
                         String::from("INSERT has more expressions than target columns"), extra.bound.pos));
@@ -703,7 +836,7 @@ impl Engine {
                         if b.ty == Type::Unknown { *b = binder.assign(b.clone(), column)?; }
                         projection.push(binder.assign(Bound::new(Kind::Column(n), b.ty, b.pos), column)?);
                     } else {
-                        projection.push(bind_default(column)?);
+                        projection.push(self.column_default(column)?);
                     }
                 }
                 return Ok(InsertPlan::Select(plan, projection));
@@ -711,7 +844,7 @@ impl Engine {
             InsertSource::DefaultValues => {
                 let mut row = Vec::new();
                 for column in &table.columns {
-                    row.push(bind_default(column)?);
+                    row.push(self.column_default(column)?);
                 }
                 bound_rows.push(row);
             }
@@ -760,7 +893,7 @@ impl Engine {
                         let b = match expr {
                             Some(_) if self.override_identity(column, s.overriding)? => bind_default(column)?,
                             Some(b) => binder.assign(b, column)?,
-                            None => bind_default(column)?,
+                            None => self.column_default(column)?,
                         };
                         if let Some(slot) = given.get_mut(index) {
                             *slot = Some(b);
@@ -771,7 +904,7 @@ impl Engine {
                         match slot {
                             Some(b) => row.push(b),
                             None => match table.columns.get(index) {
-                                Some(column) => row.push(bind_default(column)?),
+                                Some(column) => row.push(self.column_default(column)?),
                                 None => {}
                             },
                         }
@@ -790,12 +923,23 @@ impl Engine {
     }
 
     fn insert_bound(&mut self, s: &Insert, plan: &InsertPlan) -> Result<QueryResult, SqlError> {
+        let written:Vec<_>=match &s.columns {
+            Some(cols)=>cols.iter().map(|c|c.name.clone()).collect(),
+            None=>{
+                let n=match (&s.source,plan) {
+                    (InsertSource::Values(rows),_)=>rows.first().map_or(0,|r|r.len()),
+                    (_,InsertPlan::Select(p,_))=>p.targets.len(),
+                    _=>0,
+                };
+                self.writable(&s.table)?.columns.iter().take(n).map(|c|c.name.clone()).collect()
+            }
+        };
         let conflict = self.bind_conflict(s)?;
         let projection = self.returning(&conflict::target(s),&[],&s.returning)?;
-        let mut events = self.projected_events(&s.table,"INSERT",&[],projection)?;
+        let mut events = self.projected_events(&s.table,"INSERT",&written,projection,Vec::new(),conflict.as_ref())?;
         let mut update = if let Some(c) = s.conflict.as_ref().filter(|c| !c.assignments.is_empty()) {
             let cols: Vec<_> = c.assignments.iter().map(|a| a.column.name.clone()).collect();
-            Some(self.events(&s.table,"UPDATE",&cols)?)
+            Some(self.projected_events(&s.table,"UPDATE",&cols,None,Vec::new(),conflict.as_ref())?)
         } else { None };
         let mut affected = BTreeSet::new();
         // SELECT freezes its input before the first write. Evaluate defaults
@@ -865,7 +1009,7 @@ impl Engine {
             let b = match value {
                 Some(_) if def.identity == Some(true) => return Err(sequence::identity_error(def,false)),
                 Some(b) => binder.assign(b, def)?,
-                None => bind_default(def)?,
+                None => self.column_default(def)?,
             };
             assignments.push((index, b));
         }
@@ -881,6 +1025,9 @@ impl Engine {
             }
         }
 
+        if !assignments.is_empty() {
+            self.table_right(table,"update",&assignments.iter().map(|(i,_)|*i).collect::<Vec<_>>())?;
+        }
         Ok((filter, assignments))
     }
 
@@ -900,7 +1047,8 @@ impl Engine {
         assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem]) -> Result<QueryResult,SqlError> {
         let op = if assignments.is_some() { "UPDATE" } else { "DELETE" };
         let projection = self.returning(target,from,returning)?;
-        let mut events = self.projected_events(&target.name,op,columns,projection)?;
+        let reads = filter.iter().chain(assignments.into_iter().flatten().map(|(_,b)| b)).collect();
+        let mut events = self.projected_events(&target.name,op,columns,projection,reads,None)?;
         let table = self.lookup(&target.name)?;
         let execution = Execution::new(self);
         let (_,inputs) = join::bind_from(self,&Scope::default(),from,None)?;
@@ -909,7 +1057,10 @@ impl Engine {
         let plan = access::Path::choose(&execution,table,filter.as_ref(),&[]);
         let calls = filter.as_ref().map_or(false, Bound::can_call) ||
             assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
-        plan.scan(self,table,calls,|tid,old| {
+        let policy = self.row_filter(table,op,false)?;
+        let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
+        let mut collect = |tid,old:Row| -> Result<bool,SqlError> {
+            for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
             self.check_cancel()?;
             for source in &sources {
                 self.check_cancel()?;
@@ -940,9 +1091,14 @@ impl Engine {
                 break;
             }
             Ok(true)
-        })?;
+        };
+        if table.view.is_some() {
+            for (tid,row) in events.view_rows(self)? { collect(tid,row)?; }
+        } else {
+            plan.scan(self,table,calls,|tid,row| collect(Some(tid),row))?;
+        }
         for (tid,old,new,source) in pending {
-            events.joined(self,Some(tid),Some(old),new,&source)?;
+            events.joined(self,tid,Some(old),new,&source)?;
         }
         events.finish(self)
     }
@@ -959,6 +1115,7 @@ impl Engine {
             }
             None => None,
         };
+        self.table_right(self.writable(&s.table.name)?,"delete",&[])?;
         Ok(filter)
     }
 
@@ -1047,9 +1204,9 @@ impl Engine {
         }
 
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
-        let oid = tx.create_relation()?;
+        let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { rules: Vec::new(), schema, owner: self.settings.user.clone(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        let mut table = Table { rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
         if !table.primary_key.is_empty() { self.primary(&mut table)?; }
         for c in &s.columns {
             if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
@@ -1060,11 +1217,16 @@ impl Engine {
         }
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(table.key(), table);
+        self.initial_acl(oid,"table",schema,self.uid())?;
         Ok(QueryResult::command(String::from("CREATE TABLE")))
     }
 
     fn drop_table(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
-        let mut result = QueryResult::command(String::from("DROP TABLE"));
+        self.drop_relations(s,"table")
+    }
+
+    fn drop_relations(&mut self, s: &DropTable, kind: &str) -> Result<QueryResult, SqlError> {
+        let mut result = QueryResult::command(format!("DROP {}",kind.to_ascii_uppercase()));
         self.drop_dependencies(s, &mut result)?;
         for name in &s.names {
             if let Some(schema) = &name.schema {
@@ -1086,7 +1248,14 @@ impl Engine {
             namespace::allow(schema)?;
             match self.tables.remove(&namespace::key(schema,&name.name)) {
                 Some(table) => {
-                    self.drop_owned(&table.key(),None)?;
+                    if !self.sec().has(self.uid(),self.owner_id(schema),"usage") &&
+                        !self.sec().has(self.uid(),self.owner_id(table.oid),"usage") {
+                        return Err(roles::denied(format!("must be owner of {} {}",table.kind(),table.name)));
+                    }
+                    if table.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",table.name,kind))); }
+                    self.dependents(&table,None,s.cascade,&mut result)?;
+                    self.remove_acl(table.oid)?;
+                    self.drop_owned_sequences(&table.key(),None)?;
                     self.remove_triggers(table.oid, None)?;
                     let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                     for index in table.indexes { tx.drop_relation(index.oid)?; }
@@ -1102,13 +1271,13 @@ impl Engine {
                             "NOTICE",
                             SqlError::new(
                                 codes::SUCCESSFUL_COMPLETION,
-                                format!("table \"{}\" does not exist, skipping", name.name),
+                                format!("{} \"{}\" does not exist, skipping",kind,name.name),
                             ),
                         );
                     } else {
                         return Err(SqlError::new(
                             codes::UNDEFINED_TABLE,
-                            format!("table \"{}\" does not exist", name.name),
+                            format!("{} \"{}\" does not exist",kind,name.name),
                         ));
                     }
                 }
@@ -1121,6 +1290,56 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_boundaries() {
+        let mut db = database("objects");
+        assert!(run(&mut db,"create table src(id int primary key,n int); create view v as select id from src").is_ok());
+        let err = run(&mut db,"alter table src drop column id").err();
+        assert!(err.map_or(false,|e| e.code == "2BP01" && e.detail.as_deref() == Some("view v depends on column id of table src")));
+        assert!(run(&mut db,"alter table src drop column n; insert into v values(1)").is_ok());
+        assert!(run(&mut db,"create materialized view mv as select id from v; create unique index mv_key on mv(id)").is_ok());
+        assert!(run(&mut db,"begin; delete from v; refresh materialized view concurrently mv; rollback").is_ok());
+        assert!(rows(&mut db,"table mv") == vec![vec![s("1")]]);
+        // ROLLBACK inside a batch starts a fresh implicit transaction.
+        // Match ReadyForQuery before the independent session-local writes.
+        assert!(db.end_batch(true).is_ok());
+        assert!(run(&mut db,"create temp table src(id int primary key); insert into src values(2)").is_ok());
+        assert!(rows(&mut db,"table v") == vec![vec![s("1")]]);
+        assert!(run(&mut db,"begin; update src set id=3; rollback").is_ok());
+        assert!(rows(&mut db,"select id from src where id=2") == vec![vec![s("2")]]);
+        assert!(db.close().is_ok());
+    }
+
+    #[test]
+    fn definer_path() {
+        let mut db=database("definer_path");
+        assert!(run(&mut db,"create role caller; create table private(i int);
+            insert into private values (7); create schema trap authorization caller;
+            create function fetch_private() returns int language sql security definer
+            as 'select i from private'; create function pinned() returns int language sql
+            security definer set search_path=pg_catalog,public as 'select i from private'").is_ok());
+        assert!(rows(&mut db,"select fetch_private()")==vec![vec![s("7")]]);
+        assert!(run(&mut db,"set role caller; create table trap.private(i int);
+            insert into trap.private values(8); set search_path=trap,public").is_ok());
+        assert!(code(&mut db,"select fetch_private()")=="42P01");
+        assert!(rows(&mut db,"select pinned(),current_user")==vec![vec![s("7"),s("caller")]]);
+        assert!(db.close().is_ok());
+    }
+
+    #[test]
+    fn permission_boundaries() {
+        let mut db=database("permissions");
+        assert!(run(&mut db,"create role reader; create table private(i int, secret text);
+            grant select(i) on private to reader; set role reader").is_ok());
+        assert!(run(&mut db,"select i from private").is_ok());
+        assert!(code(&mut db,"select i from private where secret='a'")=="42501");
+        assert!(code(&mut db,"select * from pg_authid")=="42501");
+        assert!(code(&mut db,"alter role reader with superuser")=="42501");
+        assert!(run(&mut db,"reset role; revoke select(i) on private from reader; set role reader").is_ok());
+        assert!(code(&mut db,"select i from private")=="42501");
+        assert!(db.close().is_ok());
+    }
 
     #[test]
     fn catalog_visibility_and_write_barrier() {
@@ -1136,6 +1355,26 @@ mod tests {
             assert!(run(&mut db,stmt).err().map_or(false,|e| e.code=="42501"));
         }
         assert!(db.close().is_ok());
+    }
+
+    #[test]
+    fn legacy_security() {
+        let mut db=database("legacy_acl");
+        assert!(run(&mut db,"create role guest; create table old_t(i int); create function old_f() returns text language sql security definer as 'select current_user::text'").is_ok());
+        // Strip ACL records to simulate the pre-role catalog format.
+        assert!(db.begin_batch().is_ok());
+        let ids:Vec<_>=db.sec().acls.keys().copied().collect();
+        assert!(ids.len()==2);
+        for id in ids { assert!(db.remove_acl(id).is_ok()); }
+        assert!(db.end_batch(true).is_ok());
+        assert!(db.close().is_ok());
+        for _ in 0..2 {
+            let mut db=database("legacy_acl");
+            assert!(db.sec().acls.len()==2 && db.sec().acls.values().all(|a|a.owner==10 && a.id!=0));
+            assert!(run(&mut db,"set role guest").is_ok());
+            assert!(run(&mut db,"select old_f()").err().map_or(false,|e|e.code=="42501"));
+            assert!(db.close().is_ok());
+        }
     }
 
     fn database(name: &str) -> Engine {

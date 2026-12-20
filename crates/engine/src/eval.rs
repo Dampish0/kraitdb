@@ -57,9 +57,28 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Call(name,args) => {
             let mut values = Vec::new();
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
-            if matches!(name.as_str(), "nextval" | "setval" | "currval" | "lastval" | "pg_get_serial_sequence") {
+            if matches!(name.as_str(), "#identity" | "nextval" | "setval" | "currval" | "lastval" | "pg_get_serial_sequence") {
                 return engine.engine.counter(name,&values,args.first().map_or(b.pos, |a| a.pos));
             }
+            if name == "#row" {
+                let fields = args.iter().zip(values).map(|(a,v)| (if a.ty == Type::Unknown { Type::Text } else { a.ty },v)).collect();
+                return Ok(Value::Record(2249,fields));
+            }
+            if let Some(n) = name.strip_prefix("#attr") {
+                if let Some(Value::Record(_,fields)) = values.first() {
+                    return Ok(n.parse::<usize>().ok().and_then(|i| fields.get(i)).map_or(Value::Null,|p| p.1.clone()));
+                }
+                return Ok(Value::Null);
+            }
+            if let Some(id) = name.strip_prefix("#domain") {
+                let v = values.pop().unwrap_or(Value::Null);
+                engine.engine.check_domain(id.parse().map_err(|_| crate::no_transaction())?,&v)?;
+                return Ok(v);
+            }
+            if name == "#named" {
+                return engine.engine.named_value(b.ty,values.first().unwrap_or(&Value::Null));
+            }
+            if name.starts_with("#enum_") { return engine.engine.enum_function(name,b.ty,&values); }
             if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
                 return crate::builtin::apply(engine.engine,name,&values).map_err(|e| e.or_at(b.pos));
             }
@@ -185,6 +204,9 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::IsNull { operand, negated } => {
             let v = eval(engine, operand, row, aggregates)?;
+            if let Value::Record(_,fields) = &v {
+                return Ok(Value::Bool(fields.iter().all(|(_,f)| f.is_null() != *negated)));
+            }
             Ok(Value::Bool(v.is_null() != *negated))
         }
         Kind::IsBool { operand, value, negated } => {
@@ -276,7 +298,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             }
             if let Func::Replication(name) = func {
                 let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
-                return node.function(engine.engine.store()?, engine.engine.admin, name, &values);
+                return node.function(engine.engine.store()?, engine.engine.superuser(), name, &values);
             }
             function(*func, values, &engine.engine.settings)
         }

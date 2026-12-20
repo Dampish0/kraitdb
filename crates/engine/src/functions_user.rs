@@ -49,6 +49,8 @@ impl Engine {
 #[derive(Clone, Default)]
 pub(super) struct Catalog {
     pub sequences: BTreeMap<String, sequence::Sequence>,
+    pub types: BTreeMap<u32,named::Named>,
+    pub security: roles::Security,
     pub functions: BTreeMap<u32, Arc<Routine>>,
     programs: BTreeMap<u32, Arc<plpgsql::Program>>,
     legacy: Vec<u32>,
@@ -57,9 +59,36 @@ pub(super) struct Catalog {
 
 fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }
 
+fn read_bindings<'a>(parts:&mut impl Iterator<Item=&'a u32>) -> Result<Vec<u32>,SqlError> {
+    let count=*parts.next().ok_or_else(invalid)?;
+    let mut ids=Vec::new();
+    for _ in 0..count { ids.push(*parts.next().ok_or_else(invalid)?); }
+    if ids.first()!=Some(&0) { return Err(invalid()); }
+    Ok(ids)
+}
+
+fn append_bindings(all:&mut Vec<u32>,ids:&[u32]) -> Result<(),SqlError> {
+    if all.is_empty() { all.push(0); }
+    all.push(u32::try_from(ids.len()).map_err(|_|invalid())?);
+    all.extend_from_slice(ids);
+    Ok(())
+}
+
 impl Catalog {
     pub fn load(&mut self, oid: u32, bytes: &[u8]) -> Result<bool, SqlError> {
+        if self.security.load(oid,bytes)? { return Ok(true); }
+        let mut bindings=Vec::new();
         let (tag, parent, function, src) = match bytes {
+            [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
+                let mut tail=rest;
+                for _ in 0..u16::from_le_bytes([*i,*j]) {
+                    let [k,l,m,n, more @ ..]=tail else { return Err(invalid()); };
+                    bindings.push(u32::from_le_bytes([*k,*l,*m,*n]));
+                    tail=more;
+                }
+                if bindings.first()!=Some(&0) { return Err(invalid()); }
+                (*tag,u32::from_le_bytes([*a,*b,*c,*d]),u32::from_le_bytes([*e,*f,*g,*h]),tail)
+            }
             [tag @ (ROUTINE | ENABLED | DISABLED), 1, src @ ..] => (*tag, 2200, 0, src),
             [tag @ (ROUTINE | ENABLED | DISABLED), 2, a,b,c,d, e,f,g,h, src @ ..] =>
                 (*tag,u32::from_le_bytes([*a,*b,*c,*d]),u32::from_le_bytes([*e,*f,*g,*h]),src),
@@ -67,13 +96,30 @@ impl Catalog {
         };
         let text = std::str::from_utf8(src).map_err(|_| invalid())?;
         match parse_utility(text).map_err(|_| invalid())? {
-            Utility::Create(mut f) if tag == ROUTINE && function == 0 => {
+            Utility::Create(mut f) if tag == ROUTINE => {
+                if !f.named_result.is_empty() {
+                    if function < 16384 { return Err(invalid()); }
+                    f.outputs = vec![(String::new(),Type::Named(function))];
+                } else if function != 0 { return Err(invalid()); }
+                if !bindings.is_empty() {
+                    let mut parts=bindings.iter().skip(1);
+                    for arg in &mut f.args {
+                        if !arg.default.is_empty() {
+                            arg.bindings=read_bindings(&mut parts)?;
+                        }
+                    }
+                    if f.sql_body {
+                        for _ in sql::parse(&f.body)? { f.body_bindings.push(read_bindings(&mut parts)?); }
+                    }
+                    if parts.next().is_some() { return Err(invalid()); }
+                }
                 f.name = qualified(&f.name).name;
                 f.schema = parent;
                 self.install(oid, f)?;
             }
             Utility::Trigger(mut t) if tag != ROUTINE => {
                 t.enabled = tag == ENABLED;
+                t.bindings=bindings;
                 if function != 0 { t.table_oid = parent; t.function_oid = function; }
                 else if bytes.get(1) != Some(&1) { return Err(invalid()); }
                 else { self.legacy.push(oid); }
@@ -125,7 +171,7 @@ fn signature(name: &str, args: &[Type]) -> String {
     format!("{}({})", name, labels.join(","))
 }
 
-fn inputs(args: &[plpgsql::Argument]) -> Vec<Type> {
+pub(super) fn inputs(args: &[plpgsql::Argument]) -> Vec<Type> {
     args.iter().filter(|a| a.mode != "out").map(|a| a.ty).collect()
 }
 
@@ -135,14 +181,23 @@ impl Engine {
         for oid in std::mem::take(&mut self.objects.legacy) {
             let (t,source) = self.objects.triggers.get(&oid).cloned().ok_or_else(invalid)?;
             let kind = if t.enabled { ENABLED } else { DISABLED };
-            self.save_object(Some(oid),kind,t.table_oid,t.function_oid,&source)?;
+            self.save_object(Some(oid),kind,t.table_oid,t.function_oid,&source,&t.bindings)?;
         }
         Ok(())
     }
 
     /// The implicit pg_catalog precedes user overloads with the same
     /// signature. Explicit placement in search_path can reverse the order.
-    pub(super) fn user_call(&self, name:&str, args:&[Bound]) -> bool {
+    pub(super) fn user_call(&self, name:&str, args:&[Bound]) -> Result<bool,SqlError> {
+        let user=match self.pinned()? {
+            Some(id) => id!=0,
+            None => self.resolve_call(name,args),
+        };
+        if !user { self.record_binding(0,false)?; }
+        Ok(user)
+    }
+
+    fn resolve_call(&self, name:&str, args:&[Bound]) -> bool {
         if name.contains('\0') { return true; }
         if !self.objects.functions.values().any(|f| f.name==name) { return false; }
         let builtin = metadata::PROCS.lines().any(|line| {
@@ -167,7 +222,7 @@ impl Engine {
 
     pub(super) fn candidates(&self, raw: &str) -> Result<Vec<u32>,SqlError> {
         let n = qualified(raw);
-        let path = match &n.schema { Some(s) => vec![self.required_schema(s)?], None => self.path_ids(true) };
+        let path = match &n.schema { Some(s) => { let id=self.required_schema(s)?; self.require(id,"schema",s,"usage")?; vec![id] }, None => self.path_ids(true) };
         let mut seen = Vec::new();
         let mut ids = Vec::new();
         for schema in path {
@@ -180,12 +235,17 @@ impl Engine {
         Ok(ids)
     }
 
-    fn save_object(&mut self, oid: Option<u32>, kind: u8, parent: u32, function: u32, src: &str) -> Result<u32, SqlError> {
+    fn save_object(&mut self, oid: Option<u32>, kind: u8, parent: u32, function: u32, src: &str, bindings:&[u32]) -> Result<u32, SqlError> {
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = match oid { Some(n) => n, None => tx.catalog_oid()? };
-        let mut bytes = vec![kind, 2];
+        let mut bytes = vec![kind, if bindings.is_empty() { 2 } else { 3 }];
         bytes.extend_from_slice(&parent.to_le_bytes());
         bytes.extend_from_slice(&function.to_le_bytes());
+        if !bindings.is_empty() {
+            let count=u16::try_from(bindings.len()).map_err(|_|SqlError::new("54000","too many stored expression dependencies".to_string()))?;
+            bytes.extend_from_slice(&count.to_le_bytes());
+            for id in bindings { bytes.extend_from_slice(&id.to_le_bytes()); }
+        }
         bytes.extend_from_slice(src.as_bytes());
         tx.catalog_put(oid, &bytes)?;
         Ok(oid)
@@ -194,6 +254,14 @@ impl Engine {
     fn create_routine(&mut self, mut f: Routine, src: &str) -> Result<QueryResult, SqlError> {
         let n = qualified(&f.name);
         f.schema = self.creation_schema(&n)?;
+        if f.schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary routines are not supported".to_string())); }
+        let mut result_oid = 0;
+        if !f.named_result.is_empty() {
+            let (ty,_,_) = self.declared_column(&sql::parse_type(&f.named_result)?)?;
+            if !matches!(ty,Type::Named(_)) { return Err(SqlError::new("0A000","unsupported routine result".to_string())); }
+            result_oid = ty.oid();
+            f.outputs = vec![(String::new(),ty)];
+        }
         f.name = n.name;
         let args = inputs(&f.args);
         let mut id = None;
@@ -210,11 +278,40 @@ impl Engine {
                     return Err(SqlError::new("42P13", format!("cannot change name of input parameter \"{}\"", a.name)));
                 }
             }
+            self.require_owner(oid,if f.procedure {"procedure"} else {"function"},&f.name)?;
             id = Some(oid);
         }
         if f.trigger && !args.is_empty() { return Err(SqlError::new("42P13", "trigger functions cannot have declared arguments".to_string())); }
-        let oid = self.save_object(id, ROUTINE, f.schema, 0, src)?;
+        let mut bindings=Vec::new();
+        for arg in &mut f.args {
+            if !arg.default.is_empty() {
+                arg.bindings=self.argument_default(&arg.default,None)?.1;
+                append_bindings(&mut bindings,&arg.bindings)?;
+            }
+        }
+        if f.sql_body {
+            // SQL-standard RETURN / BEGIN ATOMIC bodies are parsed at
+            // definition. Quoted SQL and PL/pgSQL retain runtime lookup.
+            let mut db=self.schema().0;
+            db.settings=self.settings.clone();
+            db.sql_arguments=true;
+            let vars=f.args.iter().filter(|a|a.mode!="out").map(|a|Var::new(&a.name,a.ty,Value::Null)).collect::<Vec<_>>();
+            db.parameters(&vars);
+            for mut stmt in sql::parse(&f.body)? {
+                let saved=db.begin_bindings(None,true)?;
+                db.routine_inputs(&mut stmt)?;
+                db.analyze(&stmt)?;
+                // modify() binds the joined sources for its physical scan.
+                let from=match &stmt { Statement::Update(s)=>Some(&s.from),Statement::Delete(s)=>Some(&s.from),_=>None };
+                if let Some(from)=from { join::bind_from(&db,&Scope::default(),from,None)?; }
+                let ids=db.end_bindings(saved,Ok(()))?.1;
+                append_bindings(&mut bindings,&ids)?;
+                f.body_bindings.push(ids);
+            }
+        }
+        let oid = self.save_object(id, ROUTINE, f.schema, result_oid, src,&bindings)?;
         let tag = if f.procedure { "CREATE PROCEDURE" } else { "CREATE FUNCTION" };
+        if id.is_none() { self.initial_acl(oid,"function",f.schema,self.uid())?; }
         self.objects.install(oid, f)?;
         Ok(QueryResult::command(tag.to_string()))
     }
@@ -248,6 +345,7 @@ impl Engine {
             }
         };
         if found.next().is_some() { return Err(SqlError::new("42725", format!("{} name \"{}\" is not unique", kind, name))); }
+        self.require_owner(id,kind,name)?;
         if trigger {
             let deps: Vec<_> = self.objects.triggers.values().filter(|(t,_)| t.function_oid == id)
                 .map(|(t,_)| (t.table_oid, t.name.clone())).collect();
@@ -270,12 +368,18 @@ impl Engine {
             .map(|(t,_)| (t.table_oid,t.name.clone())).collect();
         for (table,name) in deps { self.remove_triggers(table,Some(&name))?; }
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
+        self.remove_acl(id)?;
         self.objects.functions.remove(&id);
         self.objects.programs.remove(&id);
         Ok(())
     }
 
     pub(super) fn utility(&mut self, src: &str) -> Result<QueryResult, SqlError> {
+        let mut cursor = plpgsql::Cursor::new(src)?;
+        if let Some(result) = self.security_command(&mut cursor)? {
+            if cursor.word(0) != "" { return Err(cursor.bad()); }
+            return Ok(result);
+        }
         let utility = parse_utility(src)?;
         self.check_write(match &utility {
             Utility::Do(_) => "",
@@ -301,6 +405,20 @@ impl Engine {
             }
             Utility::Trigger(mut t) => {
                 let table = self.writable(&qualified(&t.table))?;
+                if table.kind() == "materialized view" {
+                    return Err(SqlError::new("42809",format!("relation \"{}\" cannot have triggers",table.name))
+                        .with_detail("This operation is not supported for materialized views.".to_string()));
+                }
+                self.require(table.oid,"table",&table.name,"trigger")?;
+                if table.schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary triggers are not supported".to_string())); }
+                if t.instead && table.kind() != "view" {
+                    return Err(SqlError::new("42809",format!("\"{}\" is a table",table.name))
+                        .with_detail("Tables cannot have INSTEAD OF triggers.".to_string()));
+                }
+                if t.row && !t.instead && table.kind() == "view" {
+                    return Err(SqlError::new("42809",format!("\"{}\" is a view",table.name))
+                        .with_detail("Views cannot have row-level BEFORE or AFTER triggers.".to_string()));
+                }
                 t.table_oid = table.oid;
                 t.table = table.name.clone();
                 for col in &t.columns {
@@ -312,19 +430,24 @@ impl Engine {
                 let (&fid,f) = self.objects.functions.iter().find(|(oid,f)| ids.contains(oid) && f.args.is_empty())
                     .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist",namespace::display_name(&qualified(&t.function)))))?;
                 if !f.trigger { return Err(SqlError::new("42P17", format!("function {} must return type trigger",f.name))); }
+                self.require(fid,"function",&f.name,"execute")?;
                 t.function_oid = fid;
+                if !t.condition.is_empty() {
+                    t.bindings=self.bind_when(table,&t,None)?.1;
+                }
                 let id = self.objects.triggers.iter().find(|(_, (other,_))| t.name == other.name && t.table_oid == other.table_oid)
                     .map(|(&id,_)| id);
                 if id.is_some() && !t.replace {
                     return Err(SqlError::new("42710", format!("trigger \"{}\" for relation \"{}\" already exists", t.name, t.table)));
                 }
-                let id = self.save_object(id, ENABLED, t.table_oid, t.function_oid, src)?;
+                let id = self.save_object(id, ENABLED, t.table_oid, t.function_oid, src,&t.bindings)?;
                 self.objects.triggers.insert(id, (t, src.to_string()));
                 Ok(QueryResult::command("CREATE TRIGGER".to_string()))
             }
             Utility::DropTrigger(missing, name, table) => {
                 let result = QueryResult::command("DROP TRIGGER".to_string());
                 let oid = self.writable(&qualified(&table))?.oid;
+                self.require_owner(oid,"table",&table)?;
                 if !self.objects.triggers.values().any(|(t,_)| t.name == name && t.table_oid == oid) {
                     let msg = format!("trigger \"{}\" for table \"{}\" does not exist", name, table);
                     if missing { return Ok(result.with_notice("NOTICE", SqlError::new("00000", format!("{}, skipping", msg)))); }
@@ -339,25 +462,25 @@ impl Engine {
                 if !self.objects.functions.iter().any(|(id,f)| ids.contains(id) && f.procedure==proc_ && inputs(&args)==inputs(&f.args)) {
                     return Err(SqlError::new("42883",format!("{} {} does not exist",kind,namespace::display_name(&qualified(&name)))));
                 }
-                if owner != self.settings.user {
-                    return Err(SqlError::new("0A000","changing ownership is not supported yet".to_string()));
-                }
+                let (&id,f)=self.objects.functions.iter().find(|(id,f)|ids.contains(id) && f.procedure==proc_ && inputs(&args)==inputs(&f.args)).ok_or_else(invalid)?;
+                self.change_owner(id,if proc_ {"procedure"} else {"function"},&f.name.clone(),&owner,f.schema)?;
                 Ok(QueryResult::command(format!("ALTER {}",kind)))
             }
             Utility::Enable(table, name, enabled) => {
                 let relation = self.writable(&qualified(&table))?.oid;
+                self.require_owner(relation,"table",&table)?;
                 let all = matches!(name.as_str(), "all" | "user");
                 let mut changed = Vec::new();
                 for (&id,(t,source)) in &mut self.objects.triggers {
                     if t.table_oid == relation && (all || t.name == name) {
                         t.enabled = enabled;
-                        changed.push((id,t.function_oid,source.clone()));
+                        changed.push((id,t.function_oid,source.clone(),t.bindings.clone()));
                     }
                 }
                 if !all && changed.is_empty() {
                     return Err(SqlError::new("42704", format!("trigger \"{}\" for table \"{}\" does not exist", name, table)));
                 }
-                for (id,fid,source) in changed { self.save_object(Some(id), if enabled { ENABLED } else { DISABLED }, relation, fid, &source)?; }
+                for (id,fid,source,bindings) in changed { self.save_object(Some(id), if enabled { ENABLED } else { DISABLED }, relation, fid, &source,&bindings)?; }
                 Ok(QueryResult::command("ALTER TABLE".to_string()))
             }
         }
@@ -395,7 +518,14 @@ impl Engine {
         -> Result<Bound, SqlError> {
         let explicit = matches!(source.last().map(|a| &a.kind),
             Some(ExprKind::Function { name, .. }) if name == "\0variadic");
-        let ids = self.candidates(name).map_err(|e| e.or_at(at))?;
+        let ids = match self.pinned()? {
+            Some(id) => {
+                let f=self.objects.functions.get(&id).ok_or_else(invalid)?;
+                if f.name!=qualified(name).name { return Err(invalid()); }
+                vec![id]
+            }
+            None => self.candidates(name).map_err(|e| e.or_at(at))?,
+        };
         let label = namespace::display_name(&qualified(name));
         let name = label.as_str();
         let mut choices = Vec::new();
@@ -426,6 +556,10 @@ impl Engine {
                     break;
                 }
             }
+        }
+        self.record_binding(oid,true)?;
+        if !self.defining_view.get() {
+            self.require(oid,if f.procedure {"procedure"} else {"function"},&f.name,"execute")?;
         }
         Ok(Bound::new(Kind::User(oid,bound), f.outputs.first().map_or(Type::Text, |o| o.1), at))
     }
@@ -512,6 +646,7 @@ impl Engine {
     pub(super) fn function_rows(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value]) -> Result<Vec<Row>, SqlError> {
         let (id, args) = match &b.kind { Kind::User(id,args) => (*id,args), _ => return Err(invalid()) };
         let f = self.objects.functions.get(&id).ok_or_else(invalid)?;
+        self.require(id,if f.procedure {"procedure"} else {"function"},&f.name,"execute")?;
         if f.trigger { return Err(SqlError::new("0A000","trigger functions can only be called as triggers".to_string())); }
         let mut vals = Vec::new();
         for arg in args { vals.push(eval(exec,arg,row,aggs)?); }
@@ -542,6 +677,116 @@ impl Engine {
         result
     }
 
+    fn routine_relation(&self,n:&mut QualifiedName) -> Result<(),SqlError> {
+        let t=match self.pinned()? {
+            Some(id)=>self.input_table(id)?,
+            None=>self.lookup(n)?,
+        };
+        self.record_binding(t.oid,false)?;
+        n.name=t.name.clone();
+        n.schema=Some(self.space_name(t.schema).to_string());
+        Ok(())
+    }
+
+    /// Qualify stored table inputs by their recorded identities, including
+    /// subqueries. The normal binder still checks the effective role.
+    fn routine_inputs(&self,stmt:&mut Statement) -> Result<(),SqlError> {
+        let mut queries=Vec::new();
+        let mut exprs=Vec::new();
+        let mut extra=Select::default();
+        let mut joined=None;
+        let mut returning=None;
+        match stmt {
+            Statement::Select(s)=>queries.push(s),
+            Statement::Insert(s)=>{
+                self.routine_relation(&mut s.table)?;
+                match &mut s.source {
+                    InsertSource::Select(q)=>queries.push(&mut **q),
+                    InsertSource::Values(rows)=>exprs.extend(rows.iter_mut().flatten()),
+                    _=>{}
+                }
+                if let Some(c)=&mut s.conflict {
+                    exprs.extend(c.assignments.iter_mut().map(|a|&mut a.value));
+                    exprs.extend(c.filter.iter_mut());
+                }
+                returning=Some(&mut s.returning);
+            }
+            Statement::Update(s)=>{
+                self.routine_relation(&mut s.table.name)?;
+                exprs.extend(s.assignments.iter_mut().map(|a|&mut a.value));
+                exprs.extend(s.filter.iter_mut());
+                joined=Some(&mut s.from);
+                returning=Some(&mut s.returning);
+            }
+            Statement::Delete(s)=>{
+                self.routine_relation(&mut s.table.name)?;
+                exprs.extend(s.filter.iter_mut());
+                joined=Some(&mut s.from);
+                returning=Some(&mut s.returning);
+            }
+            _=>{}
+        }
+        if let Some(items)=returning {
+            for item in items { if let SelectItem::Expr { expr,.. }=item { exprs.push(expr); } }
+        }
+        while let Some(e)=exprs.pop() { views::children(e,&mut exprs,&mut queries); }
+        if let Some(from)=joined.as_mut() { extra.from=std::mem::take(*from); }
+        queries.push(&mut extra);
+        for q in queries {
+            for r in views::references(q) { self.routine_relation(&mut r.name)?; }
+        }
+        if let Some(from)=joined { *from=extra.from; }
+        Ok(())
+    }
+
+    /// Defaults are caller-evaluated expressions, distinct from routine
+    /// bodies. A shadowing helper must not change an omitted argument.
+    fn argument_default(&self,text:&str,ids:Option<&[u32]>) -> Result<(Bound,Vec<u32>),SqlError> {
+        self.stored(ids,|| {
+            let Some(Statement::Select(s))=sql::parse(&format!("SELECT ({})",text))?.pop() else { return Err(invalid()); };
+            let [SelectItem::Expr { expr,.. }]=s.items.as_slice() else { return Err(invalid()); };
+            Binder::query(self,None,"DEFAULT expression").bind(expr)
+        })
+    }
+
+    /// Keep binding temporaries and the SQL parser off recursive PL/pgSQL
+    /// frames. Most invocations supply all arguments.
+    fn omitted_argument(&self,a:&plpgsql::Argument) -> Result<Value,SqlError> {
+        let b=if a.bindings.is_empty() {
+            self.schema().0.argument_default(&a.default,None)?.0
+        } else { self.argument_default(&a.default,Some(&a.bindings))?.0 };
+        let value=eval(&Execution::new(self),&b,&[],&[])?;
+        types::cast_in(&value,b.ty,a.ty,self.clock()?)
+    }
+
+    fn invoke_sql(&mut self,f:&Routine,args:Vec<Var>) -> Result<Vec<Row>,SqlError> {
+        self.sql_arguments = true;
+        let mut last = Rows::default();
+        for (i,mut stmt) in sql::parse(&f.body)?.into_iter().enumerate() {
+            self.parameters(&args);
+            if let Some(ids)=f.body_bindings.get(i) {
+                let saved=self.begin_bindings(Some(ids),true)?;
+                let result=self.routine_inputs(&mut stmt).and_then(|_|self.spi_statement(&stmt));
+                last=self.end_bindings(saved,result)?.0;
+            } else { last=self.spi_statement(&stmt)?; }
+        }
+        if f.outputs.is_empty() { return Ok(Vec::new()); }
+        if !f.set { last.rows.truncate(1); }
+        for row in &mut last.rows {
+            if let [(_,Type::Named(oid))] = f.outputs.as_slice() {
+                let source = if let [v @ Value::Record(..)] = row.as_slice() { v.clone() }
+                    else { Value::Record(2249,last.columns.iter().zip(row.iter()).map(|((_,ty),v)| (*ty,v.clone())).collect()) };
+                *row = vec![self.named_value(Type::Named(*oid),&source)?];
+                continue;
+            }
+            if row.len() != f.outputs.len() { return Err(SqlError::new("42P13","return type mismatch in function declared result".to_string())); }
+            for ((v,(_,from)),(_,to)) in row.iter_mut().zip(&last.columns).zip(&f.outputs) {
+                *v = types::cast_in(v,*from,*to,self.clock()?)?;
+            }
+        }
+        Ok(last.rows)
+    }
+
     fn invoke_inner(&mut self, id: u32, values: Row, mut extra: Vec<Var>) -> Result<Vec<Row>, SqlError> {
         let f = self.objects.functions.get(&id).cloned().ok_or_else(invalid)?;
         let mut args = Vec::new();
@@ -553,34 +798,28 @@ impl Engine {
             }
             let value = match vals.next() {
                 Some(x) => x,
-                None => {
-                    let result = self.query(&format!("SELECT {}", a.default), &[], false)?;
-                    let from = result.columns.first().map_or(Type::Unknown, |o| o.1);
-                    types::cast_in(result.rows.first().and_then(|r| r.first()).unwrap_or(&Value::Null), from, a.ty,self.clock()?)?
-                }
+                None => self.omitted_argument(a)?,
             };
             if f.strict && value.is_null() {
                 return Ok(if f.set { Vec::new() } else { vec![vec![Value::Null; f.outputs.len()]] });
             }
             args.push(Var::new(&a.name, a.ty, value));
         }
-        if f.language == "sql" {
-            self.sql_arguments = true;
-            let mut last = Rows::default();
-            for stmt in sql::parse(&f.body)? {
-                self.parameters(&args);
-                last = self.spi_statement(&stmt)?;
-            }
-            if f.outputs.is_empty() { return Ok(Vec::new()); }
-            if !f.set { last.rows.truncate(1); }
-            for row in &mut last.rows {
-                if row.len() != f.outputs.len() { return Err(SqlError::new("42P13","return type mismatch in function declared result".to_string())); }
-                for ((v,(_,from)),(_,to)) in row.iter_mut().zip(&last.columns).zip(&f.outputs) {
-                    *v = types::cast_in(v,*from,*to,self.clock()?)?;
-                }
-            }
-            return Ok(last.rows);
+        let elevated=f.definer && self.uid()!=self.owner_id(id);
+        if f.definer {
+            let owner=self.owner_id(id);
+            let [login,session,_]=self.settings.identities;
+            self.settings.identities=[login,session,owner];
+            self.settings.user=self.sec().name(owner).to_string();
+            self.settings.is_superuser=self.sec().admin(owner);
+            self.settings.restricted=true;
         }
+        if let Some(path)=&f.path { self.settings.run("set","search_path",Some(path))?; }
+        else if elevated {
+            // Do not let an invoker supply the namespace of an elevated call.
+            self.settings.run("set","search_path",Some("pg_catalog"))?;
+        }
+        if f.language == "sql" { return self.invoke_sql(&f,args); }
         for (n,t) in &f.outputs {
             if !n.is_empty() && !args.iter().any(|a| a.name == *n) { args.push(Var::new(n,*t,Value::Null)); }
         }
@@ -621,6 +860,7 @@ impl Engine {
     pub fn set_plans(&mut self, plans: Plans) { self.plans = plans; }
 
     pub(super) fn invalidate(&mut self) {
+        self.changed_catalog=true;
         self.runtime.generation.fetch_add(1,Order::Relaxed);
         if self.stack.base.is_some() { self.runtime.changed.store(true, Order::Relaxed); }
         self.plans.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -705,7 +945,7 @@ impl Engine {
 
     fn spi_query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let shape = self.parameters(vars);
-        let key = (self.runtime.generation.load(Order::Relaxed),format!("{:?}\0{}",self.path_ids(true),text),shape);
+        let key = (self.runtime.generation.load(Order::Relaxed),format!("{}:{:?}\0{}",self.uid(),self.path_ids(true),text),shape);
         let cached = if dynamic { None } else {
             self.plans.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
         };
@@ -765,19 +1005,24 @@ impl Spi for Engine {
             return Ok(Var::record(name, self.lookup(&crate::builtin::object(t).ok_or_else(invalid)?)?.columns.iter()
                 .map(|c| Var::new(&c.name,c.ty,Value::Null).modified(c.max_length)).collect()));
         }
-        let (ty, modifier) = if let Some(path) = s.strip_suffix("%type") {
+        let (ty, modifier,domain) = if let Some(path) = s.strip_suffix("%type") {
             let (table,col) = path.rsplit_once('.').ok_or_else(|| SqlError::new("42703", "missing column name".to_string()))?;
             let c = self.lookup(&crate::builtin::object(table).ok_or_else(invalid)?)?.columns.iter().find(|c| c.name == col)
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{}\" does not exist",col)))?;
-            (c.ty,c.max_length)
+            (c.ty,c.max_length,c.domain)
         } else {
-            resolve_type(&sql::parse_type(spec)?)?
+            self.resolve_column(&sql::parse_type(spec)?)?
         };
-        Ok(Var::new(name,ty,Value::Null).modified(modifier))
+        let mut var = Var::new(name,ty,Value::Null).modified(modifier);
+        var.domain = domain;
+        Ok(var)
     }
+
+    fn domain(&self,id: u32,v: &Value) -> Result<(),SqlError> { self.check_domain(id,v) }
 
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value, SqlError> {
         let clock = self.clock()?;
+        if matches!(to,Type::Named(_)) { return self.named_value(to,value); }
         let mut v = match types::cast_in(value,from,to,clock) {
             // PL falls back to the source output and target input functions.
             Err(e) if e.code == "42846" => match self.settings.format(value) {

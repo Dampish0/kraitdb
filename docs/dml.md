@@ -80,13 +80,17 @@ ALTER TABLE supports ADD CONSTRAINT, NOT VALID, VALIDATE CONSTRAINT,
 DROP CONSTRAINT and ALTER COLUMN SET or DROP NOT NULL. NOT VALID skips
 the initial scan. Validation scans existing rows.
 
-Foreign keys require a primary key or a matching unique index. They
+Foreign keys require REFERENCES on the parent table or every referenced
+column, plus a primary key or a matching unique index. They
 support composite keys, MATCH SIMPLE and FULL, NO ACTION, RESTRICT,
 CASCADE, SET NULL and SET DEFAULT. DELETE actions may name a subset
 of columns for SET NULL or SET DEFAULT. Checks run at statement end.
 Only NOT DEFERRABLE is supported. SET CONSTRAINTS is unavailable.
-Actions use the normal trigger and index paths and share the routine
-stack budget. A parent lookup probes a unique tree. Add an index whose
+Key probes and direct referential actions see all rows even under FORCE
+ROW LEVEL SECURITY. Actions run as the child owner, including queued
+triggers. SQL inside a trigger gets ordinary policy checks. A trigger
+function declared SECURITY DEFINER still switches to its own owner.
+Actions share the routine stack budget. A parent lookup probes a unique tree. Add an index whose
 leading columns are the child key to avoid scanning the child table
 for every changed parent key. DROP TABLE CASCADE removes dependent keys.
 Drop dependent constraints before renaming or dropping their columns.
@@ -97,7 +101,9 @@ free in the schema. PostgreSQL 17 allows CHECK and foreign key names to
 repeat across tables. PL/pgSQL handlers can retrieve SCHEMA_NAME,
 TABLE_NAME and CONSTRAINT_NAME for row constraint violations.
 
-TRUNCATE CASCADE emits a notice for each additional table. Data-modifying
+TRUNCATE CASCADE emits a notice for each additional table. All target
+tables must pass TRUNCATE checks before the first BEFORE trigger fires.
+Data-modifying
 CTEs remain unsupported. They need a statement snapshot shared by the
 writes and the outer SELECT, plus eager execution even for unused results.
 The current SELECT CTE cache evaluates a query on demand.

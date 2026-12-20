@@ -22,21 +22,22 @@ impl Index {
         self.keys.iter().map(|&i| row.get(i).cloned().ok_or_else(invalid)).collect()
     }
 
-    fn duplicate(&self, table: &Table, key: &[Value], settings: &Settings, building: bool) -> SqlError {
-        let names: Vec<_> = self.keys.iter().filter_map(|&i| table.columns.get(i).map(|c| c.name.clone())).collect();
-        let values: Vec<_> = key.iter().map(|v| settings.format(v).unwrap_or_default()).collect();
+    fn duplicate(&self, table: &Table, key: &[Value], settings: &Settings, building: bool, visible:&Visibility) -> SqlError {
         let message = if building {
             format!("could not create unique index \"{}\"", self.spec.name)
         } else {
             format!("duplicate key value violates unique constraint \"{}\"", self.spec.name)
         };
+        if !visible.key(&self.keys) { return SqlError::new("23505",message); }
+        let names: Vec<_> = self.keys.iter().filter_map(|&i| table.columns.get(i).map(|c| c.name.clone())).collect();
+        let values: Vec<_> = key.iter().map(|v| settings.format(v).unwrap_or_default()).collect();
         let reason = if building { "is duplicated" } else { "already exists" };
         SqlError::new("23505", message).with_constraint("",&table.name,&self.spec.name)
             .with_detail(format!("Key ({})=({}) {}.", names.join(", "), values.join(", "), reason))
     }
 
     /// Keep only sort bytes, projected keys and row locators during construction.
-    fn entries(&self, table: &Table, tx: &Txn, settings: &Settings, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
+    fn entries(&self, table: &Table, tx: &Txn, settings: &Settings, visible:&Visibility, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
         let mut entries = Vec::new();
         tx.visit(table.oid, |tid, row| {
             params::check_cancel(cancel)?;
@@ -49,7 +50,7 @@ impl Index {
         if self.spec.unique {
             for (prev, next) in entries.iter().zip(entries.iter().skip(1)) {
                 if prev.0 == next.0 && !next.2.iter().any(Value::is_null) {
-                    return Err(self.duplicate(table, &prev.2, settings, true));
+                    return Err(self.duplicate(table, &prev.2, settings, true,visible));
                 }
             }
         }
@@ -69,7 +70,7 @@ impl Index {
     /// Opt-in startup audit compares exact (encoded key,TID) pairs, including NULLs.
     pub fn check(&self, table: &Table, tx: &Txn) -> Result<(), SqlError> {
         tx.check_index(self.oid)?;
-        let mut entries = self.entries(table, tx, &Settings::new(""), None)?.into_iter();
+        let mut entries = self.entries(table, tx, &Settings::new(""), &Visibility::default(), None)?.into_iter();
         tx.range(self.oid, btree::Bound::Unbounded, btree::Bound::Unbounded, btree::Direction::Forward, |k, t| {
             let (key, tid, _) = entries.next().ok_or_else(invalid)?;
             if k != key || t != tid { return Err(invalid()); }
@@ -81,11 +82,11 @@ impl Index {
 }
 
 impl Table {
-    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, settings: &Settings) -> Result<(), SqlError> {
+    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, settings: &Settings,visible:&Visibility) -> Result<(), SqlError> {
         for index in &self.indexes {
             let key = index.key(row)?;
             if !tx.index_edit(index.oid, &key, tid, insert)? {
-                if insert { return Err(index.duplicate(self, &key, settings, false)); }
+                if insert { return Err(index.duplicate(self, &key, settings, false,visible)); }
                 return Err(invalid());
             }
         }
@@ -163,7 +164,7 @@ impl Engine {
             }
             for (i,index) in table.indexes.clone().into_iter().enumerate() {
                 if small.is_empty() && !index.spec.columns.iter().any(|c| c.ty == Type::Array(25)) { continue; }
-                let entries = index.entries(&table,&self.tx()?,&self.settings,None)?;
+                let entries = index.entries(&table,&self.tx()?,&self.settings,&Visibility::default(),None)?;
                 let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)| (key,tid)).collect();
                 let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                 let tree = tx.build_index(index.spec.clone(),&rows)?;
@@ -235,17 +236,23 @@ impl Engine {
         if owner == Owner::Primary { table.key_name = Some(name.clone()); }
         let spec = btree::Spec { name, unique, columns };
         let mut index = Index { spec, oid: 0, owner, keys };
-        let entries = index.entries(table, &self.tx()?, &self.settings, self.cancel.as_deref())?;
+        let entries = index.entries(table, &self.tx()?, &self.settings, &self.visibility(table,&[]),self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
         let cancel = self.cancel.clone();
-        index.oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.build_index_checked(
-            index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))?;
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        index.oid = if table.schema == temporary::TEMP { tx.temp.build(index.spec.clone(),&rows)? }
+            else { tx.build_index_checked(index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))? };
         table.indexes.push(index);
         Ok(())
     }
 
     pub fn create_index(&mut self, s: &sql::CreateIndex) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(&s.table)?.clone();
+        self.require_owner(table.oid,"table",&table.name)?;
+        if table.kind() == "view" {
+            return Err(SqlError::new("42809",format!("cannot create index on relation \"{}\"",table.name))
+                .with_detail("This operation is not supported for views.".to_string()));
+        }
         let result = QueryResult::command("CREATE INDEX".to_string());
         if let Some(name) = &s.name {
             if s.if_not_exists && self.relation_exists(table.schema,name) {
@@ -275,6 +282,9 @@ impl Engine {
                 return Err(SqlError::new("42809", format!("\"{}\" is not an index", name)));
             }
             self.guard_index(schema,name)?;
+            if let Some(t)=self.tables.values().find(|t|t.schema==schema && t.indexes.iter().any(|x|&x.spec.name==name)) {
+                self.require_owner(t.oid,"index",name)?;
+            }
             let found = self.tables.values_mut().find_map(|t| {
                 if t.schema != schema { return None; }
                 let i = t.indexes.iter().position(|x| &x.spec.name == name)?;

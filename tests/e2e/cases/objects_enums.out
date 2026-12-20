@@ -1,0 +1,1663 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TYPE oe_mood AS ENUM ('cold','warm','hot');
+--
+tag: CREATE TYPE
+
+=== #2 (line 2)
+CREATE TABLE oe_t(id int,m oe_mood,a oe_mood[]);
+--
+tag: CREATE TABLE
+
+=== #3 (line 3)
+CREATE INDEX oe_idx ON oe_t(m);
+--
+tag: CREATE INDEX
+
+=== #4 (line 4)
+INSERT INTO oe_t VALUES (1,'warm','{hot,cold,NULL}'),(2,'cold','{}'),(3,'hot',NULL);
+--
+tag: INSERT 0 3
+
+=== #5 (line 5)
+SELECT m::text,a::text FROM oe_t ORDER BY m;
+--
+columns: m (text 25) | a (text 25)
+row: cold | {}
+row: hot | NULL
+row: warm | {hot,cold,NULL}
+tag: SELECT 3
+
+=== #6 (line 6)
+SELECT enum_first(NULL::oe_mood)::text,enum_last(NULL::oe_mood)::text;
+--
+columns: enum_first (text 25) | enum_last (text 25)
+row: cold | hot
+tag: SELECT 1
+
+=== #7 (line 7)
+ALTER TYPE oe_mood ADD VALUE 'cool' BEFORE 'warm';
+--
+tag: ALTER TYPE
+
+=== #8 (line 8)
+ALTER TYPE oe_mood ADD VALUE 'very hot' AFTER 'hot';
+--
+tag: ALTER TYPE
+
+=== #9 (line 9)
+ALTER TYPE oe_mood ADD VALUE 'mild' AFTER 'cool';
+--
+tag: ALTER TYPE
+
+=== #10 (line 10)
+ALTER TYPE oe_mood RENAME VALUE 'cold' TO 'icy';
+--
+tag: ALTER TYPE
+
+=== #11 (line 11)
+SELECT m::text,a::text FROM oe_t ORDER BY m;
+--
+columns: m (text 25) | a (text 25)
+row: hot | NULL
+row: icy | {}
+row: warm | {hot,icy,NULL}
+tag: SELECT 3
+
+=== #12 (line 12)
+SELECT id FROM oe_t WHERE m='icy';
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT enum_range(NULL::oe_mood)::text;
+--
+columns: enum_range (text 25)
+row: "{icy,cool,mild,warm,hot,\"very hot\"}"
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT enum_range('cool'::oe_mood,'hot'::oe_mood)::text;
+--
+columns: enum_range (text 25)
+row: {cool,mild,warm,hot}
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT enumlabel FROM pg_enum WHERE enumtypid='oe_mood'::regtype ORDER BY enumsortorder;
+--
+columns: enumlabel (name 19)
+row: icy
+row: cool
+row: mild
+row: warm
+row: hot
+row: very hot
+tag: SELECT 6
+
+=== #16 (line 16)
+SELECT typname,typtype FROM pg_type WHERE typname='oe_mood';
+--
+columns: typname (name 19) | typtype (char 18)
+row: oe_mood | e
+tag: SELECT 1
+
+=== #17 (line 17)
+ALTER TYPE oe_mood ADD VALUE 'icy';
+--
+ERROR 42710 enum label "icy" already exists
+
+=== #18 (line 18)
+ALTER TYPE oe_mood ADD VALUE 'new' AFTER 'unknown';
+--
+ERROR 22023 "unknown" is not an existing enum label
+
+=== #19 (line 19)
+ALTER TYPE oe_mood RENAME VALUE 'warm' TO 'hot';
+--
+ERROR 42710 enum label "hot" already exists
+
+=== #20 (line 20)
+SELECT 'cold'::oe_mood::text;
+--
+ERROR 22P02 invalid input value for enum oe_mood: "cold" [position 8]
+
+=== #21 (line 21)
+SELECT 'warm'::text::oe_mood::text;
+--
+columns: text (text 25)
+row: warm
+tag: SELECT 1
+
+=== #22 (line 22)
+SELECT ARRAY['hot','warm']::oe_mood[]::text;
+--
+columns: array (text 25)
+row: {hot,warm}
+tag: SELECT 1
+
+=== #23 (line 24)
+SELECT 'icy'::oe_mood = 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #24 (line 25)
+SELECT 'icy'::oe_mood <> 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT 'icy'::oe_mood < 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT 'icy'::oe_mood <= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT 'icy'::oe_mood > 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT 'icy'::oe_mood >= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT 'icy'::oe_mood = 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT 'icy'::oe_mood <> 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT 'icy'::oe_mood < 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #32 (line 33)
+SELECT 'icy'::oe_mood <= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #33 (line 34)
+SELECT 'icy'::oe_mood > 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT 'icy'::oe_mood >= 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #35 (line 36)
+SELECT 'icy'::oe_mood = 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT 'icy'::oe_mood <> 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #37 (line 38)
+SELECT 'icy'::oe_mood < 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #38 (line 39)
+SELECT 'icy'::oe_mood <= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #39 (line 40)
+SELECT 'icy'::oe_mood > 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #40 (line 41)
+SELECT 'icy'::oe_mood >= 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #41 (line 42)
+SELECT 'icy'::oe_mood = 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #42 (line 43)
+SELECT 'icy'::oe_mood <> 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #43 (line 44)
+SELECT 'icy'::oe_mood < 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT 'icy'::oe_mood <= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT 'icy'::oe_mood > 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #46 (line 47)
+SELECT 'icy'::oe_mood >= 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT 'icy'::oe_mood = 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #48 (line 49)
+SELECT 'icy'::oe_mood <> 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #49 (line 50)
+SELECT 'icy'::oe_mood < 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #50 (line 51)
+SELECT 'icy'::oe_mood <= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #51 (line 52)
+SELECT 'icy'::oe_mood > 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #52 (line 53)
+SELECT 'icy'::oe_mood >= 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #53 (line 54)
+SELECT 'icy'::oe_mood = 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #54 (line 55)
+SELECT 'icy'::oe_mood <> 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #55 (line 56)
+SELECT 'icy'::oe_mood < 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #56 (line 57)
+SELECT 'icy'::oe_mood <= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #57 (line 58)
+SELECT 'icy'::oe_mood > 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #58 (line 59)
+SELECT 'icy'::oe_mood >= 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #59 (line 61)
+SELECT 'cool'::oe_mood = 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #60 (line 62)
+SELECT 'cool'::oe_mood <> 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #61 (line 63)
+SELECT 'cool'::oe_mood < 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #62 (line 64)
+SELECT 'cool'::oe_mood <= 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #63 (line 65)
+SELECT 'cool'::oe_mood > 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #64 (line 66)
+SELECT 'cool'::oe_mood >= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #65 (line 67)
+SELECT 'cool'::oe_mood = 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #66 (line 68)
+SELECT 'cool'::oe_mood <> 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #67 (line 69)
+SELECT 'cool'::oe_mood < 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #68 (line 70)
+SELECT 'cool'::oe_mood <= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #69 (line 71)
+SELECT 'cool'::oe_mood > 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #70 (line 72)
+SELECT 'cool'::oe_mood >= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #71 (line 73)
+SELECT 'cool'::oe_mood = 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #72 (line 74)
+SELECT 'cool'::oe_mood <> 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #73 (line 75)
+SELECT 'cool'::oe_mood < 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #74 (line 76)
+SELECT 'cool'::oe_mood <= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #75 (line 77)
+SELECT 'cool'::oe_mood > 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #76 (line 78)
+SELECT 'cool'::oe_mood >= 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #77 (line 79)
+SELECT 'cool'::oe_mood = 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #78 (line 80)
+SELECT 'cool'::oe_mood <> 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #79 (line 81)
+SELECT 'cool'::oe_mood < 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #80 (line 82)
+SELECT 'cool'::oe_mood <= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #81 (line 83)
+SELECT 'cool'::oe_mood > 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #82 (line 84)
+SELECT 'cool'::oe_mood >= 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #83 (line 85)
+SELECT 'cool'::oe_mood = 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #84 (line 86)
+SELECT 'cool'::oe_mood <> 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #85 (line 87)
+SELECT 'cool'::oe_mood < 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #86 (line 88)
+SELECT 'cool'::oe_mood <= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #87 (line 89)
+SELECT 'cool'::oe_mood > 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #88 (line 90)
+SELECT 'cool'::oe_mood >= 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #89 (line 91)
+SELECT 'cool'::oe_mood = 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #90 (line 92)
+SELECT 'cool'::oe_mood <> 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #91 (line 93)
+SELECT 'cool'::oe_mood < 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #92 (line 94)
+SELECT 'cool'::oe_mood <= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #93 (line 95)
+SELECT 'cool'::oe_mood > 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #94 (line 96)
+SELECT 'cool'::oe_mood >= 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #95 (line 98)
+SELECT 'mild'::oe_mood = 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #96 (line 99)
+SELECT 'mild'::oe_mood <> 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #97 (line 100)
+SELECT 'mild'::oe_mood < 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #98 (line 101)
+SELECT 'mild'::oe_mood <= 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #99 (line 102)
+SELECT 'mild'::oe_mood > 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #100 (line 103)
+SELECT 'mild'::oe_mood >= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #101 (line 104)
+SELECT 'mild'::oe_mood = 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #102 (line 105)
+SELECT 'mild'::oe_mood <> 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #103 (line 106)
+SELECT 'mild'::oe_mood < 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #104 (line 107)
+SELECT 'mild'::oe_mood <= 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #105 (line 108)
+SELECT 'mild'::oe_mood > 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #106 (line 109)
+SELECT 'mild'::oe_mood >= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #107 (line 110)
+SELECT 'mild'::oe_mood = 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #108 (line 111)
+SELECT 'mild'::oe_mood <> 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #109 (line 112)
+SELECT 'mild'::oe_mood < 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #110 (line 113)
+SELECT 'mild'::oe_mood <= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #111 (line 114)
+SELECT 'mild'::oe_mood > 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #112 (line 115)
+SELECT 'mild'::oe_mood >= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #113 (line 116)
+SELECT 'mild'::oe_mood = 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #114 (line 117)
+SELECT 'mild'::oe_mood <> 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #115 (line 118)
+SELECT 'mild'::oe_mood < 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #116 (line 119)
+SELECT 'mild'::oe_mood <= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #117 (line 120)
+SELECT 'mild'::oe_mood > 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #118 (line 121)
+SELECT 'mild'::oe_mood >= 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #119 (line 122)
+SELECT 'mild'::oe_mood = 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #120 (line 123)
+SELECT 'mild'::oe_mood <> 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #121 (line 124)
+SELECT 'mild'::oe_mood < 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #122 (line 125)
+SELECT 'mild'::oe_mood <= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #123 (line 126)
+SELECT 'mild'::oe_mood > 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #124 (line 127)
+SELECT 'mild'::oe_mood >= 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #125 (line 128)
+SELECT 'mild'::oe_mood = 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #126 (line 129)
+SELECT 'mild'::oe_mood <> 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #127 (line 130)
+SELECT 'mild'::oe_mood < 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #128 (line 131)
+SELECT 'mild'::oe_mood <= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #129 (line 132)
+SELECT 'mild'::oe_mood > 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #130 (line 133)
+SELECT 'mild'::oe_mood >= 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #131 (line 135)
+SELECT 'warm'::oe_mood = 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #132 (line 136)
+SELECT 'warm'::oe_mood <> 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #133 (line 137)
+SELECT 'warm'::oe_mood < 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #134 (line 138)
+SELECT 'warm'::oe_mood <= 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #135 (line 139)
+SELECT 'warm'::oe_mood > 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #136 (line 140)
+SELECT 'warm'::oe_mood >= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #137 (line 141)
+SELECT 'warm'::oe_mood = 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #138 (line 142)
+SELECT 'warm'::oe_mood <> 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #139 (line 143)
+SELECT 'warm'::oe_mood < 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #140 (line 144)
+SELECT 'warm'::oe_mood <= 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #141 (line 145)
+SELECT 'warm'::oe_mood > 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #142 (line 146)
+SELECT 'warm'::oe_mood >= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #143 (line 147)
+SELECT 'warm'::oe_mood = 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #144 (line 148)
+SELECT 'warm'::oe_mood <> 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #145 (line 149)
+SELECT 'warm'::oe_mood < 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #146 (line 150)
+SELECT 'warm'::oe_mood <= 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #147 (line 151)
+SELECT 'warm'::oe_mood > 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #148 (line 152)
+SELECT 'warm'::oe_mood >= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #149 (line 153)
+SELECT 'warm'::oe_mood = 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #150 (line 154)
+SELECT 'warm'::oe_mood <> 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #151 (line 155)
+SELECT 'warm'::oe_mood < 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #152 (line 156)
+SELECT 'warm'::oe_mood <= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #153 (line 157)
+SELECT 'warm'::oe_mood > 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #154 (line 158)
+SELECT 'warm'::oe_mood >= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #155 (line 159)
+SELECT 'warm'::oe_mood = 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #156 (line 160)
+SELECT 'warm'::oe_mood <> 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #157 (line 161)
+SELECT 'warm'::oe_mood < 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #158 (line 162)
+SELECT 'warm'::oe_mood <= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #159 (line 163)
+SELECT 'warm'::oe_mood > 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #160 (line 164)
+SELECT 'warm'::oe_mood >= 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #161 (line 165)
+SELECT 'warm'::oe_mood = 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #162 (line 166)
+SELECT 'warm'::oe_mood <> 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #163 (line 167)
+SELECT 'warm'::oe_mood < 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #164 (line 168)
+SELECT 'warm'::oe_mood <= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #165 (line 169)
+SELECT 'warm'::oe_mood > 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #166 (line 170)
+SELECT 'warm'::oe_mood >= 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #167 (line 172)
+SELECT 'hot'::oe_mood = 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #168 (line 173)
+SELECT 'hot'::oe_mood <> 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #169 (line 174)
+SELECT 'hot'::oe_mood < 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #170 (line 175)
+SELECT 'hot'::oe_mood <= 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #171 (line 176)
+SELECT 'hot'::oe_mood > 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #172 (line 177)
+SELECT 'hot'::oe_mood >= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #173 (line 178)
+SELECT 'hot'::oe_mood = 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #174 (line 179)
+SELECT 'hot'::oe_mood <> 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #175 (line 180)
+SELECT 'hot'::oe_mood < 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #176 (line 181)
+SELECT 'hot'::oe_mood <= 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #177 (line 182)
+SELECT 'hot'::oe_mood > 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #178 (line 183)
+SELECT 'hot'::oe_mood >= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #179 (line 184)
+SELECT 'hot'::oe_mood = 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #180 (line 185)
+SELECT 'hot'::oe_mood <> 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #181 (line 186)
+SELECT 'hot'::oe_mood < 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #182 (line 187)
+SELECT 'hot'::oe_mood <= 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #183 (line 188)
+SELECT 'hot'::oe_mood > 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #184 (line 189)
+SELECT 'hot'::oe_mood >= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #185 (line 190)
+SELECT 'hot'::oe_mood = 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #186 (line 191)
+SELECT 'hot'::oe_mood <> 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #187 (line 192)
+SELECT 'hot'::oe_mood < 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #188 (line 193)
+SELECT 'hot'::oe_mood <= 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #189 (line 194)
+SELECT 'hot'::oe_mood > 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #190 (line 195)
+SELECT 'hot'::oe_mood >= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #191 (line 196)
+SELECT 'hot'::oe_mood = 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #192 (line 197)
+SELECT 'hot'::oe_mood <> 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #193 (line 198)
+SELECT 'hot'::oe_mood < 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #194 (line 199)
+SELECT 'hot'::oe_mood <= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #195 (line 200)
+SELECT 'hot'::oe_mood > 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #196 (line 201)
+SELECT 'hot'::oe_mood >= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #197 (line 202)
+SELECT 'hot'::oe_mood = 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #198 (line 203)
+SELECT 'hot'::oe_mood <> 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #199 (line 204)
+SELECT 'hot'::oe_mood < 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #200 (line 205)
+SELECT 'hot'::oe_mood <= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #201 (line 206)
+SELECT 'hot'::oe_mood > 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #202 (line 207)
+SELECT 'hot'::oe_mood >= 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #203 (line 209)
+SELECT 'very hot'::oe_mood = 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #204 (line 210)
+SELECT 'very hot'::oe_mood <> 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #205 (line 211)
+SELECT 'very hot'::oe_mood < 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #206 (line 212)
+SELECT 'very hot'::oe_mood <= 'icy';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #207 (line 213)
+SELECT 'very hot'::oe_mood > 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #208 (line 214)
+SELECT 'very hot'::oe_mood >= 'icy';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #209 (line 215)
+SELECT 'very hot'::oe_mood = 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #210 (line 216)
+SELECT 'very hot'::oe_mood <> 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #211 (line 217)
+SELECT 'very hot'::oe_mood < 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #212 (line 218)
+SELECT 'very hot'::oe_mood <= 'cool';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #213 (line 219)
+SELECT 'very hot'::oe_mood > 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #214 (line 220)
+SELECT 'very hot'::oe_mood >= 'cool';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #215 (line 221)
+SELECT 'very hot'::oe_mood = 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #216 (line 222)
+SELECT 'very hot'::oe_mood <> 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #217 (line 223)
+SELECT 'very hot'::oe_mood < 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #218 (line 224)
+SELECT 'very hot'::oe_mood <= 'mild';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #219 (line 225)
+SELECT 'very hot'::oe_mood > 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #220 (line 226)
+SELECT 'very hot'::oe_mood >= 'mild';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #221 (line 227)
+SELECT 'very hot'::oe_mood = 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #222 (line 228)
+SELECT 'very hot'::oe_mood <> 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #223 (line 229)
+SELECT 'very hot'::oe_mood < 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #224 (line 230)
+SELECT 'very hot'::oe_mood <= 'warm';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #225 (line 231)
+SELECT 'very hot'::oe_mood > 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #226 (line 232)
+SELECT 'very hot'::oe_mood >= 'warm';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #227 (line 233)
+SELECT 'very hot'::oe_mood = 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #228 (line 234)
+SELECT 'very hot'::oe_mood <> 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #229 (line 235)
+SELECT 'very hot'::oe_mood < 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #230 (line 236)
+SELECT 'very hot'::oe_mood <= 'hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #231 (line 237)
+SELECT 'very hot'::oe_mood > 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #232 (line 238)
+SELECT 'very hot'::oe_mood >= 'hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #233 (line 239)
+SELECT 'very hot'::oe_mood = 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #234 (line 240)
+SELECT 'very hot'::oe_mood <> 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #235 (line 241)
+SELECT 'very hot'::oe_mood < 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #236 (line 242)
+SELECT 'very hot'::oe_mood <= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #237 (line 243)
+SELECT 'very hot'::oe_mood > 'very hot';
+--
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #238 (line 244)
+SELECT 'very hot'::oe_mood >= 'very hot';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #239 (line 245)
+DROP TABLE oe_t;
+--
+tag: DROP TABLE
+
+=== #240 (line 246)
+DROP TYPE oe_mood;
+--
+tag: DROP TYPE

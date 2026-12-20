@@ -6,6 +6,7 @@ KRAIT_PORT. The runner cleans up the fixture tables, routines and schema.
 import argparse
 import difflib
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -34,7 +35,15 @@ def main():
         parser.error("--record needs --reference")
     client = (["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
               if args.reference else docker(os.getenv("KRAIT_PORT", "47391")))
-    setup = run(client, (HERE / "setup.sql").read_text())
+    setup = run(client, (HERE / "setup.sql").read_text() + """
+        CREATE ROLE catalog_reader;
+        GRANT SELECT ON goods,goods_view,goods_saved TO catalog_reader;
+        REVOKE USAGE ON TYPE shipping_state,item_count,location_pair FROM PUBLIC;
+        GRANT USAGE ON TYPE shipping_state,item_count,location_pair TO catalog_reader;
+        GRANT UPDATE(label) ON goods TO catalog_reader;
+        CREATE POLICY view_goods ON goods TO catalog_reader USING (id > 0);
+        ALTER DEFAULT PRIVILEGES IN SCHEMA warehouse GRANT SELECT ON TABLES TO catalog_reader;
+    """)
     if setup.returncode:
         sys.exit(setup.stderr)
     try:
@@ -43,6 +52,8 @@ def main():
         result = run(client, "\\set ON_ERROR_STOP off\n" + commands)
         if result.stderr:
             print(result.stderr, file=sys.stderr)
+        # Session numbers vary with the server and previous connections.
+        result.stdout = re.sub(r"pg_temp_[0-9]+", "pg_temp_N", result.stdout)
         expected = HERE / "expected.out"
         if args.record:
             if result.returncode or result.stderr:
@@ -56,7 +67,7 @@ def main():
             sys.exit(1)
         print(len(commands.splitlines()), "psql commands matched")
     finally:
-        cleanup = run(client, "DROP TABLE public.orders, public.goods, warehouse.stock; DROP SEQUENCE warehouse.batch_no; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;")
+        cleanup = run(client, "DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse; DROP ROLE catalog_reader;")
         if cleanup.returncode:
             sys.exit(cleanup.stderr)
 

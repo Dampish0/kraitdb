@@ -30,6 +30,10 @@ impl Shared {
         }
     }
 
+    pub fn admission(&self,user:&str) -> Result<engine::Admission,SqlError> {
+        self.schema.lock().unwrap_or_else(|e|e.into_inner()).admission(user)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Writer> {
         self.writer.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -85,13 +89,14 @@ pub struct Batch<'a> {
     begin_lsn: u64,
     refresh: bool,
     ddl: bool,
+    local: engine::Temporary,
     plans: engine::Plans,
     pub cancel: Arc<AtomicBool>,
 }
 
 impl<'a> Batch<'a> {
     pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>, admin: bool) -> Batch<'a> {
-        Batch { settings: engine::Settings::new(""), saved: None, refresh: true,
+        Batch { local: engine::Temporary::default(),settings: engine::Settings::new(""), saved: None, refresh: true,
             shared, admin, canceled_wait: false, status: b'I', begin_lsn: 0, active: false, ddl: false, plans: engine::Plans::default(), cancel }
     }
 
@@ -118,7 +123,7 @@ impl<'a> Batch<'a> {
         if self.active {
             self.shared.lock().engine.describe(stmt, types)
         } else {
-            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe_in(stmt, types, &self.settings)
+            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe_local(stmt, types, &self.settings,&self.local)
         }
     }
 
@@ -135,11 +140,14 @@ impl<'a> Batch<'a> {
             writer.engine.set_admin(self.admin);
             writer.engine.set_plans(self.plans.clone());
             writer.engine.set_cancel(Some(Arc::clone(&self.cancel)));
-            writer.engine.begin_batch()?;
+            let began = writer.engine.begin_batch();
+            writer.engine.attach(&mut self.local);
+            began?;
             self.begin_lsn = writer.engine.store()?.position()?;
         }
         self.check_cancel()?;
         if std::mem::take(&mut self.refresh) { writer.engine.settings = self.settings.clone(); }
+        writer.engine.refresh_identity()?;
         Ok(writer)
     }
 
@@ -150,7 +158,8 @@ impl<'a> Batch<'a> {
 
     pub fn note_statement(&mut self, stmt: &Statement) {
         self.refresh = true;
-        self.ddl |= matches!(stmt, Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
+        self.ddl |= matches!(stmt, Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
+            | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
     }
@@ -164,11 +173,13 @@ impl<'a> Batch<'a> {
         // A sequence-only writer has redo but no transaction decision.
         let cached_read = writer.engine.took_cached_value();
         let result = writer.engine.end_batch(commit);
+        self.local = writer.engine.detach();
         if let Some(saved) = self.saved.take() {
             if !commit || result.is_err() { self.settings = saved; }
         }
         writer.engine.set_cancel(None);
-        if commit && ddl && result.is_ok() {
+        if commit && (ddl || writer.engine.catalog_changed()) && result.is_ok() {
+            writer.engine.catalog_published();
             *self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
         }
         let published = result.and_then(|_| self.shared.node.publish(writer.engine.store()?));

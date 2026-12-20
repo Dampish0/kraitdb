@@ -5,6 +5,8 @@ mod index;
 mod recovery;
 mod replication;
 mod txn;
+mod temp;
+pub use temp::Temporary;
 
 #[cfg(test)]
 mod tests;

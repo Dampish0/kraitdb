@@ -35,7 +35,9 @@ fn assign(spi: &impl Spi, v: &mut Var, from: Type, value: &Value) -> Result<()> 
     if v.required && value.is_null() {
         return Err(err("22004", &format!("null value cannot be assigned to variable \"{}\" declared NOT NULL", v.name)));
     }
-    v.value = spi.coerce(value, from, v.ty, v.modifier)?;
+    let assigned = spi.coerce(value,from,v.ty,v.modifier)?;
+    if v.domain != 0 { spi.domain(v.domain,&assigned)?; }
+    v.value = assigned;
     Ok(())
 }
 

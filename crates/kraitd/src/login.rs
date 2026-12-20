@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use auth::{Exchange, Hba, Login, Method, Users};
+use auth::{UserStore, Exchange, Hba, Login, Method, Users};
 use wire::auth::{self as packet, Request};
 use wire::WireError;
 
@@ -20,6 +20,10 @@ fn contents(path: &str) -> Result<String, String> {
 }
 
 impl Policy {
+    pub fn names(&self) -> std::collections::BTreeSet<String> { self.users.names() }
+
+    pub fn file_user(&self,name:&str) -> bool { self.users.lookup(name).is_some() }
+
     /// Load once, before bind. A missing or unreadable configured file must never enable trust.
     pub fn load(hba: Option<String>, users: Option<String>, seconds: u64) -> Result<Policy, String> {
         let hba = match hba {
@@ -141,13 +145,19 @@ impl Channel<'_> {
         }
     }
 
-    fn check(&mut self, policy: &Policy, user: &str, database: &str, replication: bool) -> Result<bool, Failure> {
+    fn check(&mut self, policy: &Policy, user: &str, database: &str, replication: bool, role: &engine::Admission) -> Result<bool, Failure> {
         let hba = match &policy.hba {
             None => return Ok(true),
             Some(hba) => hba,
         };
         let peer = self.stream.peer_addr()?.ip();
-        let method = match hba.access(peer, user, database, replication) {
+        let selected=hba.with_groups(peer,user,database,replication,&role.groups);
+        // Both spellings reach OID 10. A broad fallback rule for postgres
+        // must never weaken a specific rule for krait.
+        if user=="postgres" && selected!=hba.with_groups(peer,"krait",database,replication,&role.groups) {
+            return Err(Failure::Fatal("28000","inconsistent HBA methods for bootstrap alias".to_string()));
+        }
+        let method = match selected {
             Some(Method::Trust) => return Ok(true),
             denied @ (None | Some(Method::Reject)) => {
                 let reason = if denied.is_none() { "no pg_hba.conf entry" } else { "pg_hba.conf rejects connection" };
@@ -157,7 +167,11 @@ impl Channel<'_> {
             Some(method) => method,
         };
         let seed = policy.seed.as_ref().ok_or_else(random_error)?;
-        let login = Login::new(&policy.users, user, seed, method == Method::Scram);
+        let verifier = if role.expired { None } else {
+            let canonical=if user=="postgres" { "krait" } else { user };
+            policy.users.lookup(canonical).or(policy.users.lookup(user)).or(role.verifier.as_ref())
+        };
+        let login = Login::from_verifier(verifier,user,seed,method==Method::Scram);
         if method == Method::Password {
             let body = self.ask(Request::Cleartext)?;
             return Ok(login.check_password(user, packet::password(&body)?));
@@ -173,11 +187,11 @@ impl Channel<'_> {
 }
 
 /// A sent FATAL is still a failed login. Only an explicit success reaches welcome().
-pub fn authenticate(stream: &mut TcpStream, deadline: &Deadline, policy: &Policy, user: &str, database: &str, replication: bool)
+pub fn authenticate(stream: &mut TcpStream, deadline: &Deadline, policy: &Policy, user: &str, database: &str, replication: bool, role: &engine::Admission)
     -> io::Result<bool>
 {
     let mut channel = Channel { stream, deadline };
-    match channel.check(policy, user, database, replication) {
+    match channel.check(policy, user, database, replication,role) {
         Ok(true) => return Ok(true),
         Ok(false) => super::fatal(stream, "28P01", &format!("password authentication failed for user \"{}\"", user))?,
         Err(Failure::Fatal(code, text)) => super::fatal(stream, code, &text)?,

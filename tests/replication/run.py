@@ -121,7 +121,62 @@ def baseline():
         a.stop()
 
 
+def login_identities():
+    """Configuration cannot lend ownership or sender rights to a SQL namesake."""
+    with cluster() as (a, _, _):
+        users = a.log.parent / "users"
+        users.write_text("external_user md5" + "0" * 32 + "\n")
+        users_late = a.log.parent / "users_late"
+        users_late.write_text("external_user md5" + "0" * 32 + "\nsquatter md5" + "0" * 32 + "\n")
+        rules = a.log.parent / "hba"
+        rules.write_text("host all krait all trust\nhost all postgres all reject\n"
+                         "host all all all trust\nhost replication all all trust\n")
+        a.start(None, "--users", users, "--hba", rules, "--replication-user", "sender")
+        with connect(0, "krait") as c:
+            query(c, "create role manager createrole; grant create on schema public to external_user")
+            query(c, "set role manager; create role candidate; create role squatter login")
+            for name in ("external_user", "sender"):
+                error(c, f"create role {name}", "42710")
+                error(c, f"alter role candidate rename to {name}", "42710")
+        with connect(0, "external_user") as c:
+            query(c, "create table private_data(i int); insert into private_data values(42)")
+            oid = scalar(c, "relowner from pg_class where relname='private_data'")
+            assert oid == scalar(c, "oid from pg_roles where rolname='external_user'")
+            assert int(oid) >= 16384
+        a.stop()
+        # A SQL role must never inherit a name that configuration reserves
+        # later: startup refuses instead of handing it the login or sender
+        # rights while its creator keeps ADMIN over it.
+        for opts in (["--users", users, "--hba", rules, "--replication-user", "squatter"],
+                     ["--users", users_late, "--hba", rules]):
+            try:
+                a.start(None, *opts)
+            except AssertionError as exc:
+                assert "belongs to a role created with SQL" in str(exc), exc
+                a.proc = None
+            else:
+                raise AssertionError(opts)
+        # The alias would match the broad fallback, while krait is rejected.
+        rules.write_text("host all krait all reject\nhost all all all trust\nhost replication all all trust\n")
+        a.start(None, "--users", users, "--hba", rules)
+        for user, opts, code in [("postgres", {}, "28000"),
+                                 ("squatter", {"replication": "true"}, "42501"),
+                                 ("sender", {"replication": "true"}, "42501")]:
+            try:
+                with connect(0, user, **opts):
+                    raise AssertionError(user)
+            except pgclient.ServerError as exc:
+                assert code in str(exc), exc
+        with connect(0, "external_user") as c:
+            assert scalar(c, "relowner from pg_class where relname='private_data'") == oid
+            assert scalar(c, "i from private_data") == "42"
+            query(c, "drop table private_data")
+        a.stop()
+        print("file owner, reserved names, sender collision and alias HBA passed")
+
+
 def wire():
+    login_identities()
     with cluster() as (a, b, second):
         rules = a.log.parent / "hba"
         rules.write_text('host all all all trust\nhost replication alice,bob,postgres all trust\n')
@@ -272,7 +327,39 @@ def converge():
                 caught_up(p, r)
                 assert scalar(r, "last_value from history.tickets") == "10"
                 assert scalar(r, "count(*) from pg_constraint where conrelid='history.items'::regclass") == "3"
+                query(p, """create role standby_reader login; grant select on after_backup to standby_reader;
+                    alter table after_backup enable row level security;
+                    create policy filtered on after_backup to standby_reader using (i = 42);
+                    insert into after_backup values(43)""")
+                caught_up(p, r)
+                with connect(1, "standby_reader") as reader:
+                    assert query(reader, "select i from after_backup").rows == [["42"]]
+                    error(reader, "select * from accounts", "42501")
+                query(p, "delete from after_backup where i=43")
+                caught_up(p, r)
                 assert scalar(r, "i from history.items") == "87"
+                query(p, """create type temperature as enum ('cold','warm');
+                    create domain positive as integer check (value > 0);
+                    create table readings(seq positive, state temperature);
+                    insert into readings values(1,'cold');
+                    create view recent as select * from readings;
+                    create materialized view frozen as select * from recent;
+                    create unique index frozen_seq on frozen(seq);
+                    insert into readings values(2,'warm')""")
+                caught_up(p, r)
+                before = scalar(p, "pg_current_wal_lsn()")
+                query(p, "create temp table private_rows(i int primary key); insert into private_rows values(1)")
+                assert scalar(p, "pg_current_wal_lsn()") == before
+                query(p, "alter type temperature add value 'hot'; insert into readings values(3,'hot')")
+                caught_up(p, r)
+                error(r, "table private_rows", "42P01")
+                assert query(r, "select state::text from recent order by seq").rows == [["cold"], ["warm"], ["hot"]]
+                assert query(r, "select seq from frozen").rows == [["1"]]
+                query(p, "refresh materialized view concurrently frozen")
+                caught_up(p, r)
+                assert scalar(r, "sum(seq) from frozen") == "6"
+                assert scalar(r, "count(*) from pg_type where typname='positive' and typtype='d'") == "1"
+                print("replicated enum, domain, view and indexed materialized refresh; temp WAL unchanged")
                 assert scalar(r, "tgfoid from pg_trigger where tgrelid='history.items'::regclass") == scalar(p, "'history.inc'::regproc::oid")
                 assert scalar(r, "'history.items'::regclass::oid") == scalar(p, "'history.items'::regclass::oid")
                 error(r, "drop schema history cascade", "25006")
@@ -539,6 +626,14 @@ def measure():
             print("backup %.1f MiB in %.3f s = %.2f MiB/s" % (size, seconds, size / seconds))
             b.start(0)
             b.logged("streaming from")
+            # This trigger arrives over WAL after the backup. Its condition
+            # must keep the original function OID when the standby promotes.
+            query(p, """create table pinned(i int);
+                     create function audit_ok(int) returns boolean language sql as 'select true';
+                     create function audit_insert() returns trigger language plpgsql as $$
+                         begin new.i := new.i + 1; return new; end $$;
+                     create trigger guard before insert on pinned for each row
+                         when (audit_ok(new.i)) execute function audit_insert()""")
             with connect(1) as r:
                 caught_up(p, r)
                 lag, latency = [], []
@@ -577,6 +672,10 @@ def measure():
                 left = int(scalar(r, "count(*) from t"))
                 print("async loss", 220-left, "of 20 commits with receiver stopped")
                 assert 200 <= left < 220
+                query(r, """create schema shadow;
+                         create function shadow.audit_ok(int) returns boolean language sql as 'select false';
+                         set search_path=shadow,public""")
+                assert query(r, "insert into pinned values (1) returning i").rows == [["2"]]
         b.stop()
         # The promoted node now uses a fresh synchronous follower.
         b.start(None, "--sync-standbys", "1")

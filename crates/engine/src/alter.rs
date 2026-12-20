@@ -3,6 +3,7 @@
 
 use super::*;
 use sql::Alter;
+use plpgsql::Spi;
 
 pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
     if let Some(e) = &column.default {
@@ -33,15 +34,25 @@ impl Engine {
 
     pub(super) fn truncate(&mut self, names: &[QualifiedName], restart: bool, cascade: bool) -> Result<QueryResult, SqlError> {
         let expanded = self.truncate_tables(names,cascade)?;
-        let mut result = QueryResult::command(String::from("TRUNCATE TABLE"));
+        let result = QueryResult::command(String::from("TRUNCATE TABLE"));
         for child in expanded.iter().skip(names.len()) {
-            result = result.with_notice("NOTICE",SqlError::new("00000",
+            self.notice("NOTICE",SqlError::new("00000",
                 format!("truncate cascades to table \"{}\"",child.name)));
         }
         let names = &expanded;
         let mut events = Vec::new();
         for name in names {
-            self.ddl_table(name)?;
+            let t=self.ddl_table(name)?;
+            // As in PostgreSQL, TRUNCATE never applies to views: routing it
+            // through a view would fire the base table's TRUNCATE triggers.
+            if t.kind() != "table" {
+                return Err(SqlError::new("42809",format!("\"{}\" is not a table",t.name)));
+            }
+            self.require(t.oid,"table",&t.name,"truncate")?;
+        }
+        // BEFORE triggers can have nontransactional effects (e.g. nextval).
+        // Validate the entire cascade before starting any trigger queue.
+        for name in names {
             events.push(self.events(name, "TRUNCATE", &[])?);
         }
         for name in names {
@@ -55,7 +66,7 @@ impl Engine {
         }
         if restart {
             for name in names {
-                for seq in self.owned(&self.ddl_table(name)?.key(),None) { self.restart(&seq,None)?; }
+                for seq in self.owned_sequences(&self.ddl_table(name)?.key(),None) { self.restart(&seq,None)?; }
             }
         }
         for e in &mut events { e.fire(self)?; }
@@ -64,12 +75,28 @@ impl Engine {
 
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
-        let mut result = QueryResult::command("ALTER TABLE".to_string());
+        self.require_owner(table.oid,"table",&table.name)?;
+        if let Alter::Rename(old,_) | Alter::Drop(old,_) = action {
+            if self.sec().policies.values().any(|p|p.table==table.oid) {
+                return Err(SqlError::new("2BP01","cannot change column while policies depend on table".to_string()));
+            }
+            if let Some(mut a)=self.sec().acls.get(&table.oid).cloned() {
+                if let Alter::Rename(_,new)=action {
+                    for g in &mut a.items { if g.column==old.name { g.column=new.name.clone(); } }
+                } else { a.items.retain(|g|g.column!=old.name); }
+                self.put_acl(a)?;
+            }
+        }
         let old_key = table.key();
+        let mut result = QueryResult::command("ALTER TABLE".to_string());
         match action {
             Alter::SetSchema(dest) => {
                 let id = self.required_schema(dest)?;
                 namespace::allow(id)?;
+                if (table.schema == temporary::TEMP) != (id == temporary::TEMP) {
+                    return Err(SqlError::new("0A000","cannot move objects into or out of temporary schemas".to_string()));
+                }
+                self.require(id,"schema",dest,"create")?;
                 if table.schema != id {
                     for n in std::iter::once(&table.name).chain(table.indexes.iter().map(|x| &x.spec.name)) {
                         if self.relation_exists(id,n) {
@@ -78,7 +105,7 @@ impl Engine {
                     }
                     table.schema = id;
                     let new_key = table.key();
-                    for mut seq in self.owned(&old_key,None) {
+                    for mut seq in self.owned_sequences(&old_key,None) {
                         if self.relation_exists(id,&seq.name) {
                             return Err(SqlError::new("42P07",format!("relation \"{}\" already exists in schema \"{}\"",seq.name,dest)));
                         }
@@ -152,7 +179,7 @@ impl Engine {
                 }
                 let column = self.make_column(table.schema,&table.name,c)?;
                 validate_default(&column)?;
-                let default = bind_default(&column)?;
+                let default = self.column_default(&column)?;
                 table.columns.push(column);
                 let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
                 for (tid, mut row) in rows {
@@ -160,7 +187,7 @@ impl Engine {
                     let value = eval(&Execution::new(self), &default, &[], &[])?;
                     if value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
                     row.push(value);
-                    let row = check_row(&table, row)?;
+                    let row = check_row(&table, row,&self.visibility(&table,&[]))?;
                     table.rewrite(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
                 }
                 if c.primary_key {
@@ -175,16 +202,23 @@ impl Engine {
                     format!("column \"{}\" does not exist", old.name)))?;
                 table.check_new_name(&new.name)?;
                 self.guard_column(&table,&old.name)?;
-                for mut seq in self.owned(&old_key,Some(&old.name)) {
+                for mut seq in self.owned_sequences(&old_key,Some(&old.name)) {
                     seq.owner = Some((old_key.clone(),new.name.clone()));
                     seq.save(self)?;
                 }
                 if let Some(c) = table.columns.get_mut(i) { c.name = new.name.clone(); }
             }
-            Alter::Drop(old) => {
+            Alter::RenameRelation(new) => {
+                if self.relation_exists(table.schema,&new.name) {
+                    return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",new.name)));
+                }
+                table.name = new.name.clone();
+            }
+            Alter::Drop(old,cascade) => {
+                self.dependents(&table,Some(&old.name),*cascade,&mut result)?;
                 let index = table.required_column(&old.name)?;
                 self.guard_column(&table,&old.name)?;
-                self.drop_owned(&old_key,Some(&old.name))?;
+                self.drop_owned_sequences(&old_key,Some(&old.name))?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) {
                         table.comments.remove(&(x.oid,0));

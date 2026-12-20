@@ -27,6 +27,27 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.push(5);
                 out.extend_from_slice(&n.to_bits().to_le_bytes());
             }
+            Value::Enum(id,rank,label) => {
+                out.push(30);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&rank.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(label.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(label.as_bytes());
+            }
+            Value::Record(id,_) => {
+                let bytes = types::send(v)?;
+                out.push(31);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+            Value::Array(types::Type::Named(id),a) => {
+                let bytes = a.send_with(*id,|x| encode_row(std::slice::from_ref(x)))?;
+                out.push(32);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
             Value::Text(s) | Value::Bpchar(s) => {
                 out.push(if matches!(v, Value::Bpchar(_)) { 8 } else { 6 });
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
@@ -110,6 +131,10 @@ impl<'a> Input<'a> {
 
 /// Decode exactly one row. Never allocate from an unchecked length.
 pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
+    decode(bytes,1)
+}
+
+fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
     let mut input = Input(bytes);
     if input.byte()? != 1 {
         return Err(corrupt());
@@ -152,6 +177,29 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
                 } else {
                     types::receive(ty, b).map_err(|_| corrupt())?
                 }
+            }
+            30 => {
+                let id = input.word()?;
+                let rank = input.word()?;
+                let n = input.word()? as usize;
+                Value::Enum(id,rank,String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?)
+            }
+            31 => {
+                let id = input.word()?;
+                let n = input.word()? as usize;
+                types::record(id,input.take(n)?).map_err(|_| corrupt())?
+            }
+            32 if depth > 0 => {
+                let id = input.word()?;
+                let n = input.word()? as usize;
+                let array = types::Array::recv_with(input.take(n)?,id,|bytes| {
+                    let mut row = decode(bytes,depth-1)?;
+                    match row.pop() {
+                        Some(v @ Value::Enum(oid,..)) if oid == id && row.is_empty() => Ok(v),
+                        _ => Err(corrupt()),
+                    }
+                })?;
+                Value::Array(types::Type::Named(id),Box::new(array))
             }
             tag @ (28 | 29) => {
                 let n = input.word()? as usize;

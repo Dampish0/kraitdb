@@ -26,6 +26,9 @@ impl UserStore for Users {
 }
 
 impl Users {
+    /// Startup reserves identities without exposing verifier contents.
+    pub fn names(&self) -> std::collections::BTreeSet<String> { self.0.keys().cloned().collect() }
+
     /// Reject ambiguous records at startup. Never include a verifier in a diagnostic.
     pub fn parse(file: &str, text: &str) -> Result<Users, String> {
         let mut users = BTreeMap::new();
@@ -116,9 +119,14 @@ pub fn make_verifier(user: &str, password: &[u8]) -> Result<String, String> {
     if !valid_user(user) || password.is_empty() || password.contains(&0) {
         return Err("invalid username or password".to_string());
     }
+    Ok(format!("{} {}", user, sql_password(password)?))
+}
+
+/// SQL role names may contain whitespace, so return just the verifier.
+pub fn sql_password(password: &[u8]) -> Result<String,String> {
     let mut salt = [0u8; 16];
     random(&mut salt).map_err(|_| "could not generate random salt".to_string())?;
-    Ok(format!("{} {}", user, Keys::derive(password, &salt, ITERATIONS).text()))
+    Ok(Keys::derive(password, &salt, ITERATIONS).text())
 }
 
 /// Hold mock credentials for absent roles. Keep the salt stable across connections
@@ -130,7 +138,11 @@ pub struct Login {
 
 impl Login {
     pub fn new<S: UserStore>(store: &S, user: &str, seed: &[u8], require_scram: bool) -> Login {
-        let verifier = match store.lookup(user) {
+        Self::from_verifier(store.lookup(user),user,seed,require_scram)
+    }
+
+    pub fn from_verifier(value: Option<&Verifier>, user: &str, seed: &[u8], require_scram: bool) -> Login {
+        let verifier = match value {
             Some(Verifier::Md5(hex)) if !require_scram => Verifier::Md5(hex.clone()),
             Some(Verifier::Scram(keys)) => Verifier::Scram(keys.clone()),
             _ => {

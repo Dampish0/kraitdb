@@ -118,7 +118,7 @@ impl Input<'_, '_> {
             return Err(bad(&format!("missing data for column \"{}\"", name)).into());
         }
         let mut row = Vec::new();
-        for ((name, ty), field) in columns.iter().zip(values) {
+        for ((name, ty), field) in columns.iter().zip(&values) {
             row.push(match field {
                 None => Value::Null,
                 Some(value) => match types::parse_in(*ty, &value, self.batch.settings.clock()?) {
@@ -133,6 +133,13 @@ impl Input<'_, '_> {
         // PostgreSQL reports only the line number during index insertion.
         match self.batch.acquire()?.engine.copy_row(&mut self.target, row) {
             Err(e) => {
+                if let Some(i) = self.target.invalid_field {
+                    if let Some((name,_)) = self.target.columns.get(i) {
+                        let value = values.get(i).and_then(|v| v.as_ref()).map_or_else(|| "null input".to_string(),
+                            |s| format!("\"{}\"",s.chars().take(100).collect::<String>()));
+                        *self.context = Some(format!("{}, column {}: {}",prefix,name,value));
+                    }
+                }
                 if e.code == "23505" { *self.context = Some(prefix); }
                 return Err(e.into());
             }

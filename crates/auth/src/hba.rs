@@ -96,7 +96,7 @@ fn fields(line: &str) -> Result<Vec<Field>, &'static str> {
         if inside || text.is_empty() || text.contains('\0') {
             return Err("empty or unterminated field");
         }
-        if !quoted && (text.starts_with('@') || text.starts_with('+') || text.starts_with('/')) {
+        if !quoted && (text.starts_with('@') || text.starts_with('/')) {
             return Err("unsupported name or address");
         }
         list.push(Name { text, quoted });
@@ -192,9 +192,18 @@ impl Hba {
     /// The unquoted replication selector is disjoint from ordinary
     /// databases, including all and a literal database named replication.
     pub fn access(&self, peer: IpAddr, user: &str, database: &str, replication: bool) -> Option<Method> {
+        self.with_groups(peer,user,database,replication,&[])
+    }
+
+    pub fn with_groups(&self, peer: IpAddr, user: &str, database: &str, replication: bool, groups: &[String]) -> Option<Method> {
         for rule in &self.0 {
             if rule.address.accepts(peer)
-                && rule.users.iter().any(|name| name.accepts(user))
+                && rule.users.iter().any(|name| {
+                    if !name.quoted {
+                        if let Some(group) = name.text.strip_prefix('+') { return groups.iter().any(|g| g == group); }
+                    }
+                    name.accepts(user)
+                })
                 && rule.databases.iter().any(|name| {
                     if !name.quoted && name.text == "replication" {
                         replication
@@ -230,6 +239,14 @@ mod tests {
             Ok(addr) => addr,
             Err(_) => panic!("valid IP"),
         }
+    }
+
+    #[test]
+    fn group_membership() {
+        let rules=parse("host all +ops all scram-sha-256");
+        let peer=ip("127.0.0.1");
+        assert!(rules.with_groups(peer,"alice","db",false,&["ops".to_string()])==Some(Method::Scram));
+        assert!(rules.method(peer,"+ops","db").is_none());
     }
 
     #[test]

@@ -82,7 +82,9 @@ impl Engine {
                 let label = if cols.len() == 1 {
                     cols.iter().next().and_then(|i| t.columns.get(*i)).map(|c| c.name.clone()).unwrap_or_default()
                 } else { String::new() };
-                (name,label,"check",Test::Check(expr.clone()))
+                let mut stored=expr.clone();
+                self.pin_literals(&mut stored)?;
+                (name,label,"check",Test::Check(stored))
             }
             Constraint::Foreign { name,columns,parent,keys,full,delete,update } => {
                 let schema = if parent.schema.is_none() && self.resolve_schema(parent) == 0 {
@@ -99,6 +101,10 @@ impl Engine {
                 }
                 let child = slots(t,&cols)?;
                 let target = slots(p,&labels)?;
+                // A fresh table can reference itself before its ACL exists.
+                if p.oid != t.oid || self.sec().acls.contains_key(&p.oid) {
+                    self.table_right_as(self.uid(),p,"references",&target)?;
+                }
                 if !p.indexes.iter().any(|x| x.spec.unique && x.keys.len() == target.len() && prefix(x,&target)) {
                     return Err(SqlError::new("42830",format!("there is no unique constraint matching given keys for referenced table \"{}\"",p.name)));
                 }
@@ -160,20 +166,20 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn checks(&self, t: &Table, row: &[Value]) -> Result<(),SqlError> {
+    pub(super) fn checks(&self, t: &Table, row: &[Value], visible:&Visibility) -> Result<(),SqlError> {
         for rule in &t.rules {
             if let Test::Check(expr) = &rule.test {
                 if matches!(eval(&Execution::new(self),&check(t,expr)?,row,&[])?,Value::Bool(false)) {
-                    let values: Vec<_> = row.iter().map(|v| self.settings.format(v).unwrap_or_else(|| "null".to_string())).collect();
-                    return Err(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
-                        .with_constraint(self.space_name(t.schema),&t.name,&rule.name)
-                        .with_detail(format!("Failing row contains ({}).",values.join(", "))));
+                    return Err(visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
+                        .with_constraint(self.space_name(t.schema),&t.name,&rule.name),t,row));
                 }
             }
         }
         Ok(())
     }
 
+    /// Existence, RESTRICT and NO ACTION are raw key probes. They run no
+    /// user expressions and must see every row, even under FORCE RLS.
     /// Probe an equality prefix in index order, even when REFERENCES
     /// lists the columns in a different order from the unique constraint.
     fn matches_key(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
@@ -223,6 +229,7 @@ impl Engine {
         }
         let parent = if f.parent == t.key() { t } else { self.tables.get(&f.parent).ok_or_else(no_transaction)? };
         if self.matches_key(parent,&f.keys,&key,true)?.is_empty() {
+            if !self.visibility(t,&[]).key(&slots(t,&f.columns)?) { return Err(violation()); }
             return Err(violation().with_detail(format!("{} is not present in table \"{}\".",self.key_text(&f.columns,&key),parent.name)));
         }
         Ok(())
@@ -250,6 +257,22 @@ impl Engine {
         result
     }
 
+    /// Include statement and queued AFTER triggers in the same restricted
+    /// frame as the child write. Pop one frame even on errors and recursion.
+    fn as_referencing_owner(&mut self, table:u32, action:impl FnOnce(&mut Engine) -> Result<(),SqlError>) -> Result<(),SqlError> {
+        let owner=self.owner_id(table);
+        if !self.sec().roles.contains_key(&owner) { return Err(no_transaction()); }
+        let saved=self.settings.clone();
+        let [login,session,_]=saved.identities;
+        self.settings.identities=[login,session,owner];
+        self.settings.user=self.sec().name(owner).to_string();
+        self.settings.is_superuser=self.sec().admin(owner);
+        self.settings.restricted=true;
+        let result=action(self);
+        self.settings=saved;
+        result
+    }
+
     fn apply_changes(&mut self, name: &str, edits: &[(Option<Tid>,Option<Row>)]) -> Result<(),SqlError> {
         let t = self.tables.get(name).ok_or_else(no_transaction)?.clone();
         let incoming = self.incoming(name);
@@ -272,36 +295,41 @@ impl Engine {
                     if matches.is_empty() { continue; }
                     let violation = SqlError::new("23503",format!(
                         "update or delete on table \"{}\" violates foreign key constraint \"{}\" on table \"{}\"",t.name,rule,c.name))
-                        .with_constraint(self.space_name(c.schema),&c.name,rule)
-                        .with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,&key),c.name));
+                        .with_constraint(self.space_name(c.schema),&c.name,rule);
+                    let violation = if self.visibility(&t,&[]).key(&slots(&t,&f.keys)?) {
+                        violation.with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,&key),c.name))
+                    } else { violation };
                     if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
                     let delete = matches!(action,Action::Cascade) && new.is_none();
                     let columns = match action {
                         Action::SetNull(ids) | Action::SetDefault(ids) if !ids.is_empty() => ids.iter().map(|i| i.name.clone()).collect(),
                         _ => f.columns.clone(),
                     };
-                    let mut events = self.events(&self.qualified(&c),if delete { "DELETE" } else { "UPDATE" },&columns)?;
-                    for (id,row) in matches {
-                        let mut next = row.clone();
-                        if !delete {
-                            for (n,i) in slots(&c,&columns)?.into_iter().enumerate() {
-                                let col = c.columns.get(i).ok_or_else(no_transaction)?;
-                                let value = match action {
-                                    Action::SetDefault(_) => eval(&Execution::new(self),&bind_default(col)?,&[],&[])?,
-                                    Action::Cascade => {
-                                        let v = replacement.as_ref().and_then(|r| r.get(n)).ok_or_else(no_transaction)?;
-                                        let k = f.keys.get(n).ok_or_else(no_transaction)?;
-                                        let ty = t.columns.get(t.required_column(k)?).ok_or_else(no_transaction)?.ty;
-                                        types::cast_in(v,ty,col.ty,self.clock()?)?
-                                    }
-                                    _ => Value::Null,
-                                };
-                                *next.get_mut(i).ok_or_else(no_transaction)? = value;
+                    self.as_referencing_owner(c.oid, |db| {
+                        let mut events = db.referential_events(&c,if delete { "DELETE" } else { "UPDATE" },&columns)?;
+                        for (id,row) in matches {
+                            let mut next = row.clone();
+                            if !delete {
+                                for (n,i) in slots(&c,&columns)?.into_iter().enumerate() {
+                                    let col = c.columns.get(i).ok_or_else(no_transaction)?;
+                                    let value = match action {
+                                        Action::SetDefault(_) => eval(&Execution::new(db),&db.column_default(col)?,&[],&[])?,
+                                        Action::Cascade => {
+                                            let v = replacement.as_ref().and_then(|r| r.get(n)).ok_or_else(no_transaction)?;
+                                            let k = f.keys.get(n).ok_or_else(no_transaction)?;
+                                            let ty = t.columns.get(t.required_column(k)?).ok_or_else(no_transaction)?.ty;
+                                            types::cast_in(v,ty,col.ty,db.clock()?)?
+                                        }
+                                        _ => Value::Null,
+                                    };
+                                    *next.get_mut(i).ok_or_else(no_transaction)? = value;
+                                }
                             }
+                            events.write(db,Some(id),Some(row),if delete { None } else { Some(next) })?;
                         }
-                        events.write(self,Some(id),Some(row),if delete { None } else { Some(next) })?;
-                    }
-                    events.fire(self)?;
+                        events.fire(db)?;
+                        Ok(())
+                    })?;
                     if !self.matches_key(&c,&f.columns,&key,false)?.is_empty() &&
                         self.matches_key(&t,&f.keys,&key,true)?.is_empty() { return Err(violation); }
                 }
