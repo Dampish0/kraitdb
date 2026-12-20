@@ -1,5 +1,6 @@
 //! Offline interoperability probe. Each request and reply is length-prefixed.
-//! Run with "bench" for throughput instead. Never link this into the server.
+//! Run with "bench" for throughput, or "leaks TARGET N" for timing samples
+//! (see tests/crypto/leaks.py). Never link this into the server.
 use crypto::*;
 use std::io::{self, Read, Write};
 use std::time::Instant;
@@ -144,8 +145,148 @@ fn bench() -> Option<()> {
     Some(())
 }
 
+/// Deliberately leaky comparison: the harness must flag this control.
+fn early_exit_equal(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (x, y) in a.iter().zip(b.iter()) {
+        if x != y {
+            return false;
+        }
+    }
+    true
+}
+
+fn first(secret: Option<Secret>) -> u8 {
+    secret.map_or(0, |k| k.bytes().first().copied().unwrap_or(0))
+}
+
+/// Time `op` once per input (or `batch` times on the same input) and
+/// return records of one class byte followed by little-endian nanoseconds.
+/// Inputs and classes are generated before any timing starts.
+fn sample(classes: &[u8], secrets: &[u8], batch: u32, mut op: impl FnMut(u8, &[u8]) -> u8) -> Vec<u8> {
+    let mut rec = Vec::with_capacity(classes.len().saturating_mul(5));
+    for (c, s) in classes.iter().zip(secrets.chunks_exact(32)).take(2000) {
+        black_box(op(*c, s));
+    }
+    for (c, s) in classes.iter().zip(secrets.chunks_exact(32)) {
+        let start = Instant::now();
+        for _ in 0..batch {
+            black_box(op(*c, black_box(s)));
+        }
+        let ns = u32::try_from(start.elapsed().as_nanos()).unwrap_or(u32::MAX);
+        rec.push(*c);
+        rec.extend_from_slice(&ns.to_le_bytes());
+    }
+    rec
+}
+
+/// dudect-style fixed-vs-random timing samples for one target. Class 0
+/// uses one fixed secret, class 1 a fresh random secret; public inputs are
+/// identical across classes. For comparisons, class 0 differs in the first
+/// byte and class 1 in the last byte, so the outcome is the same for both.
+fn leaks(target: &str, n: usize) -> Option<()> {
+    let mut classes = vec![0u8; n];
+    random(&mut classes).ok()?;
+    for c in classes.iter_mut() {
+        *c &= 1;
+    }
+    let mut fixed = [0u8; 32];
+    random(&mut fixed).ok()?;
+    let mut secrets = vec![0u8; n.checked_mul(32)?];
+    random(&mut secrets).ok()?;
+    for (c, s) in classes.iter().zip(secrets.chunks_exact_mut(32)) {
+        if *c == 0 {
+            s.copy_from_slice(&fixed);
+        }
+    }
+    let mut public = [0u8; 32];
+    random(&mut public).ok()?;
+    let msg = [0x42u8; 64];
+    if target == "ecdsa-matched" {
+        // Resample random-class keys until the DER signature has the same
+        // shape (total and r lengths, so the same padding and stripping) as
+        // the fixed key's. Any remaining difference cannot come from the
+        // encoder's branches on the public signature.
+        let shape = |k: &[u8]| ecdsa_sign(k, &msg).map(|v| (v.len(), v.get(3).copied()));
+        let want = shape(&fixed)?;
+        for (c, s) in classes.iter().zip(secrets.chunks_exact_mut(32)) {
+            if *c == 1 {
+                for _ in 0..1000 {
+                    if shape(s) == Some(want) {
+                        break;
+                    }
+                    random(s).ok()?;
+                }
+                if shape(s) != Some(want) {
+                    return None;
+                }
+            }
+        }
+    }
+    let x = x25519_public(&public)?;
+    let p = p256_public(&public)?;
+    let iv = [7u8; 12];
+    // Buffers for the comparison targets: one byte flipped at either end.
+    let a = public;
+    let mut b0 = a;
+    let mut b1 = a;
+    *b0.first_mut()? ^= 1;
+    *b1.last_mut()? ^= 1;
+    let rec = match target {
+        "x25519" => sample(&classes, &secrets, 1, |_, s| first(x25519(s, &x))),
+        "ecdh" => sample(&classes, &secrets, 1, |_, s| first(p256_ecdh(s, &p))),
+        "ed25519-sign" => sample(&classes, &secrets, 1, |_, s| {
+            ed25519_sign(s, &msg).map_or(0, |v| v.first().copied().unwrap_or(0))
+        }),
+        "p256-public" => sample(&classes, &secrets, 1, |_, s| {
+            p256_public(s).map_or(0, |v| v.get(1).copied().unwrap_or(0))
+        }),
+        "ecdsa-sign" | "ecdsa-matched" => sample(&classes, &secrets, 1, |_, s| {
+            ecdsa_sign(s, &msg).map_or(0, |v| v.first().copied().unwrap_or(0))
+        }),
+        "aes-gcm" => sample(&classes, &secrets, 1, |_, s| {
+            let mut buf = msg;
+            s.get(..16).and_then(Aead::aes_gcm).and_then(|c| c.seal(&iv, b"", &mut buf)).map_or(0, |t| t[0])
+        }),
+        "chacha" => sample(&classes, &secrets, 1, |_, s| {
+            let mut buf = msg;
+            Aead::chacha20_poly1305(s).and_then(|c| c.seal(&iv, b"", &mut buf)).map_or(0, |t| t[0])
+        }),
+        "hmac" => sample(&classes, &secrets, 1, |_, s| hmac(s, &msg).first().copied().unwrap_or(0)),
+        "tag-verify" => {
+            let cipher = Aead::chacha20_poly1305(&public)?;
+            let mut ct = msg;
+            let tag = cipher.seal(&iv, b"", &mut ct)?;
+            let mut t0 = tag;
+            let mut t1 = tag;
+            *t0.first_mut()? ^= 1;
+            *t1.last_mut()? ^= 1;
+            sample(&classes, &secrets, 8, |c, _| {
+                let mut buf = ct;
+                u8::from(cipher.open(&iv, b"", &mut buf, if c == 0 { &t0 } else { &t1 }))
+            })
+        }
+        "equal" => sample(&classes, &secrets, 64, |c, _| u8::from(equal(&a, if c == 0 { &b0 } else { &b1 }))),
+        "control" => sample(&classes, &secrets, 64, |c, _| {
+            u8::from(early_exit_equal(&a, if c == 0 { &b0 } else { &b1 }))
+        }),
+        _ => return None,
+    };
+    let mut out = io::BufWriter::new(io::stdout());
+    out.write_all(&rec).ok()?;
+    out.flush().ok()
+}
+
 fn main() {
-    let ok = match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next();
+    let ok = match mode.as_deref() {
+        Some("leaks") => match (args.next(), args.next().and_then(|n| n.parse().ok())) {
+            (Some(target), Some(n)) => leaks(&target, n),
+            _ => None,
+        },
         Some("bench") => bench(),
         Some("chacha") => run(true),
         _ => run(false),
