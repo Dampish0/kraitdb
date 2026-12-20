@@ -1,0 +1,464 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '2000-02-29'::date AS value;
+--
+columns: value (date)
+row: 2000-02-29
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '1900-02-29'::date AS value;
+--
+ERROR 22008 date/time field value out of range: "1900-02-29" [position 8]
+
+=== #3 (line 6)
+SELECT '2024-12-31'::date AS value;
+--
+columns: value (date)
+row: 2024-12-31
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT '2024-04-31'::date AS value;
+--
+ERROR 22008 date/time field value out of range: "2024-04-31" [position 8]
+
+=== #5 (line 8)
+SELECT '2001-13-01'::date AS value;
+--
+ERROR 22008 date/time field value out of range: "2001-13-01" [position 8]
+
+=== #6 (line 9)
+SELECT '1999-01-00'::date AS value;
+--
+ERROR 22008 date/time field value out of range: "1999-01-00" [position 8]
+
+=== #7 (line 10)
+SELECT '01/02/03'::date AS value;
+--
+columns: value (date)
+row: 2003-01-02
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT 'Jan 8 1999'::date AS value;
+--
+columns: value (date)
+row: 1999-01-08
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT '0001-01-01 BC'::date AS value;
+--
+columns: value (date)
+row: 0001-01-01 BC
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT '0000-01-01'::date AS value;
+--
+ERROR 22008 date/time field value out of range: "0000-01-01" [position 8]
+
+=== #11 (line 14)
+SELECT 'infinity'::date AS value;
+--
+columns: value (date)
+row: infinity
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT '-infinity'::date AS value;
+--
+columns: value (date)
+row: -infinity
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'bad'::date AS value;
+--
+ERROR 22007 invalid input syntax for type date: "bad" [position 8]
+
+=== #14 (line 17)
+SELECT ''::date AS value;
+--
+ERROR 22007 invalid input syntax for type date: "" [position 8]
+
+=== #15 (line 18)
+SELECT extract(year FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 2000
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT extract(month FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 2
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT extract(day FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 29
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT extract(isodow FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 2
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT extract(week FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 9
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT extract(quarter FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT extract(epoch FROM date '2000-02-29');
+--
+columns: extract (numeric)
+row: 951782400
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT date '2000-02-29' + interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2000-03-01 00:00:00
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT date '2000-02-29' + interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2000-03-29 00:00:00
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT date '2000-02-29' + interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2000-02-29 01:30:00
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT date '2000-02-29' - interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2000-02-28 00:00:00
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT date '2000-02-29' - interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2000-01-29 00:00:00
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT date '2000-02-29' - interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2000-02-28 22:30:00
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT date '2000-02-29'::text;
+--
+columns: text (text)
+row: 2000-02-29
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT date '2000-02-29' < date '2000-02-29';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT date '2000-02-29'+1;
+--
+columns: ?column? (date)
+row: 2000-03-01
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT date '2000-02-29' - date '1970-01-01';
+--
+columns: ?column? (int4)
+row: 11016
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT date '2000-02-29' + time '12:00';
+--
+columns: ?column? (timestamp)
+row: 2000-02-29 12:00:00
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT extract(year FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 2023
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT extract(month FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT extract(day FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT extract(isodow FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 7
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT extract(week FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 52
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT extract(quarter FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT extract(epoch FROM date '2023-01-01');
+--
+columns: extract (numeric)
+row: 1672531200
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT date '2023-01-01' + interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2023-01-02 00:00:00
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT date '2023-01-01' + interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2023-02-01 00:00:00
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT date '2023-01-01' + interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2023-01-01 01:30:00
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT date '2023-01-01' - interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2022-12-31 00:00:00
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT date '2023-01-01' - interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2022-12-01 00:00:00
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT date '2023-01-01' - interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2022-12-31 22:30:00
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT date '2023-01-01'::text;
+--
+columns: text (text)
+row: 2023-01-01
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT date '2023-01-01' < date '2000-02-29';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT date '2023-01-01'+1;
+--
+columns: ?column? (date)
+row: 2023-01-02
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT date '2023-01-01' - date '1970-01-01';
+--
+columns: ?column? (int4)
+row: 19358
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT date '2023-01-01' + time '12:00';
+--
+columns: ?column? (timestamp)
+row: 2023-01-01 12:00:00
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT extract(year FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: -1
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT extract(month FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT extract(day FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT extract(isodow FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: 6
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT extract(week FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: 52
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT extract(quarter FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT extract(epoch FROM date '0001-01-01 BC');
+--
+columns: extract (numeric)
+row: -62167219200
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT date '0001-01-01 BC' + interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 0001-01-02 00:00:00 BC
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT date '0001-01-01 BC' + interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 0001-02-01 00:00:00 BC
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT date '0001-01-01 BC' + interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 0001-01-01 01:30:00 BC
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT date '0001-01-01 BC' - interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 0002-12-31 00:00:00 BC
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT date '0001-01-01 BC' - interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 0002-12-01 00:00:00 BC
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT date '0001-01-01 BC' - interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 0002-12-31 22:30:00 BC
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT date '0001-01-01 BC'::text;
+--
+columns: text (text)
+row: 0001-01-01 BC
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT date '0001-01-01 BC' < date '2000-02-29';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT date '0001-01-01 BC'+1;
+--
+columns: ?column? (date)
+row: 0001-01-02 BC
+tag: SELECT 1
+
+=== #67 (line 70)
+SELECT date '0001-01-01 BC' - date '1970-01-01';
+--
+columns: ?column? (int4)
+row: -719528
+tag: SELECT 1
+
+=== #68 (line 71)
+SELECT date '0001-01-01 BC' + time '12:00';
+--
+columns: ?column? (timestamp)
+row: 0001-01-01 12:00:00 BC
+tag: SELECT 1

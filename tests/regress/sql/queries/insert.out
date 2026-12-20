@@ -1,0 +1,249 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_ins (id int PRIMARY KEY, n int NOT NULL DEFAULT 7, s varchar(4) DEFAULT 'new');
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_ins(id,n) VALUES (1,DEFAULT);
+--
+tag: INSERT 0 1
+
+=== #3 (line 6)
+SELECT * FROM rg_ins WHERE id=1;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 1 | 7 | new
+tag: SELECT 1
+
+=== #4 (line 7)
+INSERT INTO rg_ins(id,n) VALUES (2,NULL);
+--
+ERROR 23502 null value in column "n" of relation "rg_ins" violates not-null constraint
+
+=== #5 (line 8)
+SELECT * FROM rg_ins WHERE id=2;
+--
+columns: id (int4) | n (int4) | s (varchar)
+tag: SELECT 0
+
+=== #6 (line 9)
+INSERT INTO rg_ins(id,n) VALUES (3,-1);
+--
+tag: INSERT 0 1
+
+=== #7 (line 10)
+SELECT * FROM rg_ins WHERE id=3;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 3 | -1 | new
+tag: SELECT 1
+
+=== #8 (line 11)
+INSERT INTO rg_ins(id,n) VALUES (4,1+2);
+--
+tag: INSERT 0 1
+
+=== #9 (line 12)
+SELECT * FROM rg_ins WHERE id=4;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 4 | 3 | new
+tag: SELECT 1
+
+=== #10 (line 13)
+INSERT INTO rg_ins(id,n) VALUES (5,2147483648);
+--
+ERROR 22003 integer out of range
+
+=== #11 (line 14)
+SELECT * FROM rg_ins WHERE id=5;
+--
+columns: id (int4) | n (int4) | s (varchar)
+tag: SELECT 0
+
+=== #12 (line 15)
+INSERT INTO rg_ins(id,n) VALUES (6,'33');
+--
+tag: INSERT 0 1
+
+=== #13 (line 16)
+SELECT * FROM rg_ins WHERE id=6;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 6 | 33 | new
+tag: SELECT 1
+
+=== #14 (line 17)
+INSERT INTO rg_ins(id,n) VALUES (7,'xyz');
+--
+ERROR 22P02 invalid input syntax for type integer: "xyz" [position 36]
+
+=== #15 (line 18)
+SELECT * FROM rg_ins WHERE id=7;
+--
+columns: id (int4) | n (int4) | s (varchar)
+tag: SELECT 0
+
+=== #16 (line 19)
+INSERT INTO rg_ins(id,n) VALUES (8,TRUE);
+--
+ERROR 42804 column "n" is of type integer but expression is of type boolean [position 36]
+
+=== #17 (line 20)
+SELECT * FROM rg_ins WHERE id=8;
+--
+columns: id (int4) | n (int4) | s (varchar)
+tag: SELECT 0
+
+=== #18 (line 21)
+INSERT INTO rg_ins(id,n) VALUES (9,3.5);
+--
+tag: INSERT 0 1
+
+=== #19 (line 22)
+SELECT * FROM rg_ins WHERE id=9;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 9 | 4 | new
+tag: SELECT 1
+
+=== #20 (line 23)
+INSERT INTO rg_ins(id,n) VALUES (10,2.5::float8);
+--
+tag: INSERT 0 1
+
+=== #21 (line 24)
+SELECT * FROM rg_ins WHERE id=10;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 10 | 2 | new
+tag: SELECT 1
+
+=== #22 (line 25)
+INSERT INTO rg_ins(id,n) VALUES (11,0xff);
+--
+tag: INSERT 0 1
+
+=== #23 (line 26)
+SELECT * FROM rg_ins WHERE id=11;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 11 | 255 | new
+tag: SELECT 1
+
+=== #24 (line 27)
+INSERT INTO rg_ins(id,n) VALUES (12,1/0);
+--
+ERROR 22012 division by zero
+
+=== #25 (line 28)
+SELECT * FROM rg_ins WHERE id=12;
+--
+columns: id (int4) | n (int4) | s (varchar)
+tag: SELECT 0
+
+=== #26 (line 29)
+INSERT INTO rg_ins DEFAULT VALUES;
+--
+ERROR 23502 null value in column "id" of relation "rg_ins" violates not-null constraint
+
+=== #27 (line 30)
+INSERT INTO rg_ins VALUES (NULL,1,NULL);
+--
+ERROR 23502 null value in column "id" of relation "rg_ins" violates not-null constraint
+
+=== #28 (line 31)
+INSERT INTO rg_ins VALUES (30,0,'abcde');
+--
+ERROR 22001 value too long for type character varying(4)
+
+=== #29 (line 32)
+INSERT INTO rg_ins VALUES (31,0,'abc  ');
+--
+tag: INSERT 0 1
+
+=== #30 (line 33)
+INSERT INTO rg_ins VALUES (32),(33),(32);
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_ins_pkey"
+
+=== #31 (line 34)
+INSERT INTO rg_ins(id,id) VALUES (9,10);
+--
+ERROR 42701 column "id" specified more than once [position 23]
+
+=== #32 (line 35)
+INSERT INTO rg_ins(missing) VALUES (1);
+--
+ERROR 42703 column "missing" of relation "rg_ins" does not exist [position 20]
+
+=== #33 (line 36)
+INSERT INTO rg_ins VALUES (40,0,NULL,1);
+--
+ERROR 42601 INSERT has more expressions than target columns [position 38]
+
+=== #34 (line 37)
+INSERT INTO rg_ins(id) VALUES (50,51);
+--
+ERROR 42601 INSERT has more expressions than target columns [position 35]
+
+=== #35 (line 38)
+SELECT * FROM rg_ins ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 1 | 7 | new
+row: 3 | -1 | new
+row: 4 | 3 | new
+row: 6 | 33 | new
+row: 9 | 4 | new
+row: 10 | 2 | new
+row: 11 | 255 | new
+row: 31 | 0 | "abc "
+tag: SELECT 8
+
+=== #36 (line 41)
+INSERT INTO rg_ins SELECT 60,3,'ok';
+--
+tag: INSERT 0 1
+
+=== #37 (line 42)
+INSERT INTO rg_ins(id) SELECT id+100 FROM rg_ins;
+--
+tag: INSERT 0 9
+
+=== #38 (line 43)
+INSERT INTO rg_ins(id,n) SELECT id,n FROM rg_ins WHERE FALSE;
+--
+tag: INSERT 0 0
+
+=== #39 (line 44)
+SELECT * FROM rg_ins ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (varchar)
+row: 1 | 7 | new
+row: 3 | -1 | new
+row: 4 | 3 | new
+row: 6 | 33 | new
+row: 9 | 4 | new
+row: 10 | 2 | new
+row: 11 | 255 | new
+row: 31 | 0 | "abc "
+row: 60 | 3 | ok
+row: 101 | 7 | new
+row: 103 | 7 | new
+row: 104 | 7 | new
+row: 106 | 7 | new
+row: 109 | 7 | new
+row: 110 | 7 | new
+row: 111 | 7 | new
+row: 131 | 7 | new
+row: 160 | 7 | new
+tag: SELECT 18
+
+=== #40 (line 47)
+DROP TABLE rg_ins;
+--
+tag: DROP TABLE

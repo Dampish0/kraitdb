@@ -1,0 +1,460 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '2000-01-01 00:00:00Z'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2000-01-01 00:00:00+00
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '2000-01-01 00:00:00+03'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 1999-12-31 21:00:00+00
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT '2000-01-01 00:00:00-08:30'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2000-01-01 08:30:00+00
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT '2000-01-01 00:00:00 UTC'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2000-01-01 00:00:00+00
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT '2000-01-01 00:00:00 Europe/Paris'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 1999-12-31 23:00:00+00
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT '2000-01-01 00:00:00+24'::timestamptz AS value;
+--
+ERROR 22009 time zone displacement out of range: "2000-01-01 00:00:00+24" [position 8]
+
+=== #7 (line 10)
+SELECT '2000-01-01 00:00:00 PST'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2000-01-01 08:00:00+00
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT '2000-01-01 00:00:00'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2000-01-01 00:00:00+00
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT '2024-03-10 02:30 America/New_York'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2024-03-10 07:30:00+00
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT '2024-11-03 01:30 America/New_York'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: 2024-11-03 06:30:00+00
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT 'infinity'::timestamptz AS value;
+--
+columns: value (timestamptz)
+row: infinity
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT 'invalid'::timestamptz AS value;
+--
+ERROR 22007 invalid input syntax for type timestamp with time zone: "invalid" [position 8]
+
+=== #13 (line 16)
+SELECT extract(timezone FROM timestamptz '2024-03-10 01:59-05');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT extract(hour FROM timestamptz '2024-03-10 01:59-05');
+--
+columns: extract (numeric)
+row: 6
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT extract(day FROM timestamptz '2024-03-10 01:59-05');
+--
+columns: extract (numeric)
+row: 10
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT extract(epoch FROM timestamptz '2024-03-10 01:59-05');
+--
+columns: extract (numeric)
+row: 1710053940.000000
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT timestamptz '2024-03-10 01:59-05' + interval '1 day';
+--
+columns: ?column? (timestamptz)
+row: 2024-03-11 06:59:00+00
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT timestamptz '2024-03-10 01:59-05' + interval '1 month';
+--
+columns: ?column? (timestamptz)
+row: 2024-04-10 06:59:00+00
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT timestamptz '2024-03-10 01:59-05' + interval '90 minutes';
+--
+columns: ?column? (timestamptz)
+row: 2024-03-10 08:29:00+00
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT timestamptz '2024-03-10 01:59-05' - interval '1 day';
+--
+columns: ?column? (timestamptz)
+row: 2024-03-09 06:59:00+00
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT timestamptz '2024-03-10 01:59-05' - interval '1 month';
+--
+columns: ?column? (timestamptz)
+row: 2024-02-10 06:59:00+00
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT timestamptz '2024-03-10 01:59-05' - interval '90 minutes';
+--
+columns: ?column? (timestamptz)
+row: 2024-03-10 05:29:00+00
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT timestamptz '2024-03-10 01:59-05'::text;
+--
+columns: text (text)
+row: 2024-03-10 06:59:00+00
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT timestamptz '2024-03-10 01:59-05' < timestamptz '2024-03-10 01:59-05';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT timestamptz '2024-03-10 01:59-05' AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamp)
+row: 2024-03-10 06:59:00
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT timestamptz '2024-03-10 01:59-05' AT TIME ZONE 'America/New_York';
+--
+columns: timezone (timestamp)
+row: 2024-03-10 01:59:00
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT timestamptz '2024-03-10 01:59-05' AT TIME ZONE 'Asia/Kathmandu';
+--
+columns: timezone (timestamp)
+row: 2024-03-10 12:44:00
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT date_trunc('month',timestamptz '2024-03-10 01:59-05');
+--
+columns: date_trunc (timestamptz)
+row: 2024-03-01 00:00:00+00
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT date_trunc('day',timestamptz '2024-03-10 01:59-05');
+--
+columns: date_trunc (timestamptz)
+row: 2024-03-10 00:00:00+00
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT date_trunc('minute',timestamptz '2024-03-10 01:59-05');
+--
+columns: date_trunc (timestamptz)
+row: 2024-03-10 06:59:00+00
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT extract(timezone FROM timestamptz '2024-11-03 01:30-04');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT extract(hour FROM timestamptz '2024-11-03 01:30-04');
+--
+columns: extract (numeric)
+row: 5
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT extract(day FROM timestamptz '2024-11-03 01:30-04');
+--
+columns: extract (numeric)
+row: 3
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT extract(epoch FROM timestamptz '2024-11-03 01:30-04');
+--
+columns: extract (numeric)
+row: 1730611800.000000
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT timestamptz '2024-11-03 01:30-04' + interval '1 day';
+--
+columns: ?column? (timestamptz)
+row: 2024-11-04 05:30:00+00
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT timestamptz '2024-11-03 01:30-04' + interval '1 month';
+--
+columns: ?column? (timestamptz)
+row: 2024-12-03 05:30:00+00
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT timestamptz '2024-11-03 01:30-04' + interval '90 minutes';
+--
+columns: ?column? (timestamptz)
+row: 2024-11-03 07:00:00+00
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT timestamptz '2024-11-03 01:30-04' - interval '1 day';
+--
+columns: ?column? (timestamptz)
+row: 2024-11-02 05:30:00+00
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT timestamptz '2024-11-03 01:30-04' - interval '1 month';
+--
+columns: ?column? (timestamptz)
+row: 2024-10-03 05:30:00+00
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT timestamptz '2024-11-03 01:30-04' - interval '90 minutes';
+--
+columns: ?column? (timestamptz)
+row: 2024-11-03 04:00:00+00
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT timestamptz '2024-11-03 01:30-04'::text;
+--
+columns: text (text)
+row: 2024-11-03 05:30:00+00
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT timestamptz '2024-11-03 01:30-04' < timestamptz '2024-03-10 01:59-05';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT timestamptz '2024-11-03 01:30-04' AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamp)
+row: 2024-11-03 05:30:00
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT timestamptz '2024-11-03 01:30-04' AT TIME ZONE 'America/New_York';
+--
+columns: timezone (timestamp)
+row: 2024-11-03 01:30:00
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT timestamptz '2024-11-03 01:30-04' AT TIME ZONE 'Asia/Kathmandu';
+--
+columns: timezone (timestamp)
+row: 2024-11-03 11:15:00
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT date_trunc('month',timestamptz '2024-11-03 01:30-04');
+--
+columns: date_trunc (timestamptz)
+row: 2024-11-01 00:00:00+00
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT date_trunc('day',timestamptz '2024-11-03 01:30-04');
+--
+columns: date_trunc (timestamptz)
+row: 2024-11-03 00:00:00+00
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT date_trunc('minute',timestamptz '2024-11-03 01:30-04');
+--
+columns: date_trunc (timestamptz)
+row: 2024-11-03 05:30:00+00
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT extract(timezone FROM timestamptz '2000-02-29 00:00+05:30');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT extract(hour FROM timestamptz '2000-02-29 00:00+05:30');
+--
+columns: extract (numeric)
+row: 18
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT extract(day FROM timestamptz '2000-02-29 00:00+05:30');
+--
+columns: extract (numeric)
+row: 28
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT extract(epoch FROM timestamptz '2000-02-29 00:00+05:30');
+--
+columns: extract (numeric)
+row: 951762600.000000
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT timestamptz '2000-02-29 00:00+05:30' + interval '1 day';
+--
+columns: ?column? (timestamptz)
+row: 2000-02-29 18:30:00+00
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT timestamptz '2000-02-29 00:00+05:30' + interval '1 month';
+--
+columns: ?column? (timestamptz)
+row: 2000-03-28 18:30:00+00
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT timestamptz '2000-02-29 00:00+05:30' + interval '90 minutes';
+--
+columns: ?column? (timestamptz)
+row: 2000-02-28 20:00:00+00
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT timestamptz '2000-02-29 00:00+05:30' - interval '1 day';
+--
+columns: ?column? (timestamptz)
+row: 2000-02-27 18:30:00+00
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT timestamptz '2000-02-29 00:00+05:30' - interval '1 month';
+--
+columns: ?column? (timestamptz)
+row: 2000-01-28 18:30:00+00
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT timestamptz '2000-02-29 00:00+05:30' - interval '90 minutes';
+--
+columns: ?column? (timestamptz)
+row: 2000-02-28 17:00:00+00
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT timestamptz '2000-02-29 00:00+05:30'::text;
+--
+columns: text (text)
+row: 2000-02-28 18:30:00+00
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT timestamptz '2000-02-29 00:00+05:30' < timestamptz '2024-03-10 01:59-05';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT timestamptz '2000-02-29 00:00+05:30' AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamp)
+row: 2000-02-28 18:30:00
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT timestamptz '2000-02-29 00:00+05:30' AT TIME ZONE 'America/New_York';
+--
+columns: timezone (timestamp)
+row: 2000-02-28 13:30:00
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT timestamptz '2000-02-29 00:00+05:30' AT TIME ZONE 'Asia/Kathmandu';
+--
+columns: timezone (timestamp)
+row: 2000-02-29 00:15:00
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT date_trunc('month',timestamptz '2000-02-29 00:00+05:30');
+--
+columns: date_trunc (timestamptz)
+row: 2000-02-01 00:00:00+00
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT date_trunc('day',timestamptz '2000-02-29 00:00+05:30');
+--
+columns: date_trunc (timestamptz)
+row: 2000-02-28 00:00:00+00
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT date_trunc('minute',timestamptz '2000-02-29 00:00+05:30');
+--
+columns: date_trunc (timestamptz)
+row: 2000-02-28 18:30:00+00
+tag: SELECT 1

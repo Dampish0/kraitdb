@@ -1,0 +1,186 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE OR REPLACE FUNCTION rg_f(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN x+1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #2 (line 5)
+SELECT rg_f(1);
+--
+columns: rg_f (int4)
+row: 2
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT rg_f(-1);
+--
+columns: rg_f (int4)
+row: 0
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT rg_f(NULL);
+--
+columns: rg_f (int4)
+row: NULL
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT rg_f(0);
+--
+columns: rg_f (int4)
+row: 1
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT rg_f(2147483647);
+--
+ERROR 22003 integer out of range
+
+=== #7 (line 10)
+CREATE OR REPLACE FUNCTION rg_f(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN IF x<0 THEN RAISE EXCEPTION 'negative'; END IF; RETURN x; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 11)
+SELECT rg_f(1);
+--
+columns: rg_f (int4)
+row: 1
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT rg_f(-1);
+--
+ERROR P0001 negative
+
+=== #10 (line 13)
+SELECT rg_f(NULL);
+--
+columns: rg_f (int4)
+row: NULL
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT rg_f(0);
+--
+columns: rg_f (int4)
+row: 0
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT rg_f(2147483647);
+--
+columns: rg_f (int4)
+row: 2147483647
+tag: SELECT 1
+
+=== #13 (line 16)
+CREATE OR REPLACE FUNCTION rg_f(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN 100 / x; EXCEPTION WHEN division_by_zero THEN RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #14 (line 17)
+SELECT rg_f(1);
+--
+columns: rg_f (int4)
+row: 100
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT rg_f(-1);
+--
+columns: rg_f (int4)
+row: -100
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT rg_f(NULL);
+--
+columns: rg_f (int4)
+row: NULL
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT rg_f(0);
+--
+columns: rg_f (int4)
+row: NULL
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT rg_f(2147483647);
+--
+columns: rg_f (int4)
+row: 0
+tag: SELECT 1
+
+=== #19 (line 22)
+CREATE OR REPLACE FUNCTION rg_f(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN coalesce(x,42); END $$;
+--
+tag: CREATE FUNCTION
+
+=== #20 (line 23)
+SELECT rg_f(1);
+--
+columns: rg_f (int4)
+row: 1
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT rg_f(-1);
+--
+columns: rg_f (int4)
+row: -1
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT rg_f(NULL);
+--
+columns: rg_f (int4)
+row: 42
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT rg_f(0);
+--
+columns: rg_f (int4)
+row: 0
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT rg_f(2147483647);
+--
+columns: rg_f (int4)
+row: 2147483647
+tag: SELECT 1
+
+=== #25 (line 28)
+DO $$ BEGIN RAISE NOTICE 'hello'; END $$;
+--
+notice: NOTICE 00000 hello
+tag: DO
+
+=== #26 (line 29)
+DROP FUNCTION rg_f(int);
+--
+tag: DROP FUNCTION
+
+=== #27 (line 32)
+CREATE FUNCTION rg_double(int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT $1*2 $$;
+--
+tag: CREATE FUNCTION
+
+=== #28 (line 33)
+SELECT rg_double(5);
+--
+columns: rg_double (int4)
+row: 10
+tag: SELECT 1
+
+=== #29 (line 34)
+DROP FUNCTION rg_double(int);
+--
+tag: DROP FUNCTION

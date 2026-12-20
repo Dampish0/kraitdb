@@ -1,0 +1,430 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '2000-02-29'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2000-02-29 00:00:00
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '1900-02-29'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "1900-02-29" [position 8]
+
+=== #3 (line 6)
+SELECT '2024-12-31'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-12-31 00:00:00
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT '2024-04-31'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "2024-04-31" [position 8]
+
+=== #5 (line 8)
+SELECT '2001-13-01'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "2001-13-01" [position 8]
+
+=== #6 (line 9)
+SELECT '1999-01-00'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "1999-01-00" [position 8]
+
+=== #7 (line 10)
+SELECT '01/02/03'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2003-01-02 00:00:00
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT 'Jan 8 1999'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 1999-01-08 00:00:00
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT '0001-01-01 BC'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 0001-01-01 00:00:00 BC
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT '0000-01-01'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "0000-01-01" [position 8]
+
+=== #11 (line 14)
+SELECT 'infinity'::timestamp AS value;
+--
+columns: value (timestamp)
+row: infinity
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT '-infinity'::timestamp AS value;
+--
+columns: value (timestamp)
+row: -infinity
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'bad'::timestamp AS value;
+--
+ERROR 22007 invalid input syntax for type timestamp: "bad" [position 8]
+
+=== #14 (line 17)
+SELECT ''::timestamp AS value;
+--
+ERROR 22007 invalid input syntax for type timestamp: "" [position 8]
+
+=== #15 (line 18)
+SELECT '2024-02-29 00:00'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-02-29 00:00:00
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT '2024-02-29 12:34:56.789123'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-02-29 12:34:56.789123
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT '2024-02-29 23:59:59.9999999'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-03-01 00:00:00
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT '2024-02-29 24:00:00'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-03-01 00:00:00
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT '2024-02-29 24:01'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "2024-02-29 24:01" [position 8]
+
+=== #20 (line 23)
+SELECT '2024-02-29 12:60'::timestamp AS value;
+--
+ERROR 22008 date/time field value out of range: "2024-02-29 12:60" [position 8]
+
+=== #21 (line 24)
+SELECT '2024-02-29 04:05 PM'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-02-29 16:05:00
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT '2024-02-29 04:05:06+02'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-02-29 04:05:06
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT '2024-02-29 11:22:33.000001'::timestamp AS value;
+--
+columns: value (timestamp)
+row: 2024-02-29 11:22:33.000001
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT '2024-02-29 not time'::timestamp AS value;
+--
+ERROR 22007 invalid input syntax for type timestamp: "2024-02-29 not time" [position 8]
+
+=== #25 (line 28)
+SELECT extract(year FROM timestamp '2000-01-01');
+--
+columns: extract (numeric)
+row: 2000
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT extract(dow FROM timestamp '2000-01-01');
+--
+columns: extract (numeric)
+row: 6
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT extract(hour FROM timestamp '2000-01-01');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT extract(minute FROM timestamp '2000-01-01');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT extract(second FROM timestamp '2000-01-01');
+--
+columns: extract (numeric)
+row: 0.000000
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT extract(epoch FROM timestamp '2000-01-01');
+--
+columns: extract (numeric)
+row: 946684800.000000
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT timestamp '2000-01-01' + interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2000-01-02 00:00:00
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT timestamp '2000-01-01' + interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2000-02-01 00:00:00
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT timestamp '2000-01-01' + interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2000-01-01 01:30:00
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT timestamp '2000-01-01' - interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 1999-12-31 00:00:00
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT timestamp '2000-01-01' - interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 1999-12-01 00:00:00
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT timestamp '2000-01-01' - interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 1999-12-31 22:30:00
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT timestamp '2000-01-01'::text;
+--
+columns: text (text)
+row: 2000-01-01 00:00:00
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT timestamp '2000-01-01' < timestamp '2000-01-01';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT timestamp '2000-01-01' AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamptz)
+row: 2000-01-01 00:00:00+00
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT timestamp '2000-01-01' AT TIME ZONE 'America/New_York';
+--
+columns: timezone (timestamptz)
+row: 2000-01-01 05:00:00+00
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT timestamp '2000-01-01' AT TIME ZONE 'Asia/Kathmandu';
+--
+columns: timezone (timestamptz)
+row: 1999-12-31 18:15:00+00
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT date_trunc('month',timestamp '2000-01-01');
+--
+columns: date_trunc (timestamp)
+row: 2000-01-01 00:00:00
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT date_trunc('day',timestamp '2000-01-01');
+--
+columns: date_trunc (timestamp)
+row: 2000-01-01 00:00:00
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT date_trunc('minute',timestamp '2000-01-01');
+--
+columns: date_trunc (timestamp)
+row: 2000-01-01 00:00:00
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT extract(year FROM timestamp '2024-02-29 12:34:56.789');
+--
+columns: extract (numeric)
+row: 2024
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT extract(dow FROM timestamp '2024-02-29 12:34:56.789');
+--
+columns: extract (numeric)
+row: 4
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT extract(hour FROM timestamp '2024-02-29 12:34:56.789');
+--
+columns: extract (numeric)
+row: 12
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT extract(minute FROM timestamp '2024-02-29 12:34:56.789');
+--
+columns: extract (numeric)
+row: 34
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT extract(second FROM timestamp '2024-02-29 12:34:56.789');
+--
+columns: extract (numeric)
+row: 56.789000
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT extract(epoch FROM timestamp '2024-02-29 12:34:56.789');
+--
+columns: extract (numeric)
+row: 1709210096.789000
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT timestamp '2024-02-29 12:34:56.789' + interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2024-03-01 12:34:56.789
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT timestamp '2024-02-29 12:34:56.789' + interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2024-03-29 12:34:56.789
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT timestamp '2024-02-29 12:34:56.789' + interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2024-02-29 14:04:56.789
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT timestamp '2024-02-29 12:34:56.789' - interval '1 day';
+--
+columns: ?column? (timestamp)
+row: 2024-02-28 12:34:56.789
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT timestamp '2024-02-29 12:34:56.789' - interval '1 month';
+--
+columns: ?column? (timestamp)
+row: 2024-01-29 12:34:56.789
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT timestamp '2024-02-29 12:34:56.789' - interval '90 minutes';
+--
+columns: ?column? (timestamp)
+row: 2024-02-29 11:04:56.789
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT timestamp '2024-02-29 12:34:56.789'::text;
+--
+columns: text (text)
+row: 2024-02-29 12:34:56.789
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT timestamp '2024-02-29 12:34:56.789' < timestamp '2000-01-01';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT timestamp '2024-02-29 12:34:56.789' AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamptz)
+row: 2024-02-29 12:34:56.789+00
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT timestamp '2024-02-29 12:34:56.789' AT TIME ZONE 'America/New_York';
+--
+columns: timezone (timestamptz)
+row: 2024-02-29 17:34:56.789+00
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT timestamp '2024-02-29 12:34:56.789' AT TIME ZONE 'Asia/Kathmandu';
+--
+columns: timezone (timestamptz)
+row: 2024-02-29 06:49:56.789+00
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT date_trunc('month',timestamp '2024-02-29 12:34:56.789');
+--
+columns: date_trunc (timestamp)
+row: 2024-02-01 00:00:00
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT date_trunc('day',timestamp '2024-02-29 12:34:56.789');
+--
+columns: date_trunc (timestamp)
+row: 2024-02-29 00:00:00
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT date_trunc('minute',timestamp '2024-02-29 12:34:56.789');
+--
+columns: date_trunc (timestamp)
+row: 2024-02-29 12:34:00
+tag: SELECT 1

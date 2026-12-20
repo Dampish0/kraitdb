@@ -1,0 +1,420 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '\x'::bytea;
+--
+columns: bytea (bytea)
+row: "\\x"
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT octet_length('\x'::bytea);
+--
+columns: octet_length (int4)
+row: 0
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT encode('\x'::bytea,'escape');
+--
+columns: encode (text)
+row: ""
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT encode('\x'::bytea,'base64');
+--
+columns: encode (text)
+row: ""
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT get_byte('\x'::bytea,0);
+--
+ERROR 2202E index 0 out of valid range, 0..-1
+
+=== #6 (line 9)
+SELECT '\x'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\x78"
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT '\x00ff'::bytea;
+--
+columns: bytea (bytea)
+row: "\\x00ff"
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT octet_length('\x00ff'::bytea);
+--
+columns: octet_length (int4)
+row: 2
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT encode('\x00ff'::bytea,'escape');
+--
+columns: encode (text)
+row: "\\000\\377"
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT encode('\x00ff'::bytea,'base64');
+--
+columns: encode (text)
+row: AP8=
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT get_byte('\x00ff'::bytea,0);
+--
+columns: get_byte (int4)
+row: 0
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT '\x00ff'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\x00ff78"
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT '\x414243'::bytea;
+--
+columns: bytea (bytea)
+row: "\\x414243"
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT octet_length('\x414243'::bytea);
+--
+columns: octet_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT encode('\x414243'::bytea,'escape');
+--
+columns: encode (text)
+row: ABC
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT encode('\x414243'::bytea,'base64');
+--
+columns: encode (text)
+row: QUJD
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT get_byte('\x414243'::bytea,0);
+--
+columns: get_byte (int4)
+row: 65
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT '\x414243'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\x41424378"
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT '\xDE AD be ef'::bytea;
+--
+columns: bytea (bytea)
+row: "\\xdeadbeef"
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT octet_length('\xDE AD be ef'::bytea);
+--
+columns: octet_length (int4)
+row: 4
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT encode('\xDE AD be ef'::bytea,'escape');
+--
+columns: encode (text)
+row: "\\336\\255\\276\\357"
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT encode('\xDE AD be ef'::bytea,'base64');
+--
+columns: encode (text)
+row: 3q2+7w==
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT get_byte('\xDE AD be ef'::bytea,0);
+--
+columns: get_byte (int4)
+row: 222
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT '\xDE AD be ef'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\xdeadbeef78"
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT '\x1'::bytea;
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits [position 8]
+
+=== #26 (line 29)
+SELECT octet_length('\x1'::bytea);
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits [position 21]
+
+=== #27 (line 30)
+SELECT encode('\x1'::bytea,'escape');
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits [position 15]
+
+=== #28 (line 31)
+SELECT encode('\x1'::bytea,'base64');
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits [position 15]
+
+=== #29 (line 32)
+SELECT get_byte('\x1'::bytea,0);
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits [position 17]
+
+=== #30 (line 33)
+SELECT '\x1'::bytea || 'x'::bytea;
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits [position 8]
+
+=== #31 (line 34)
+SELECT '\xGG'::bytea;
+--
+ERROR 22023 invalid hexadecimal digit: "G" [position 8]
+
+=== #32 (line 35)
+SELECT octet_length('\xGG'::bytea);
+--
+ERROR 22023 invalid hexadecimal digit: "G" [position 21]
+
+=== #33 (line 36)
+SELECT encode('\xGG'::bytea,'escape');
+--
+ERROR 22023 invalid hexadecimal digit: "G" [position 15]
+
+=== #34 (line 37)
+SELECT encode('\xGG'::bytea,'base64');
+--
+ERROR 22023 invalid hexadecimal digit: "G" [position 15]
+
+=== #35 (line 38)
+SELECT get_byte('\xGG'::bytea,0);
+--
+ERROR 22023 invalid hexadecimal digit: "G" [position 17]
+
+=== #36 (line 39)
+SELECT '\xGG'::bytea || 'x'::bytea;
+--
+ERROR 22023 invalid hexadecimal digit: "G" [position 8]
+
+=== #37 (line 40)
+SELECT 'a\000b'::bytea;
+--
+columns: bytea (bytea)
+row: "\\x610062"
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT octet_length('a\000b'::bytea);
+--
+columns: octet_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT encode('a\000b'::bytea,'escape');
+--
+columns: encode (text)
+row: "a\\000b"
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT encode('a\000b'::bytea,'base64');
+--
+columns: encode (text)
+row: YQBi
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT get_byte('a\000b'::bytea,0);
+--
+columns: get_byte (int4)
+row: 97
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT 'a\000b'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\x61006278"
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT '\\'::bytea;
+--
+columns: bytea (bytea)
+row: "\\x5c"
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT octet_length('\\'::bytea);
+--
+columns: octet_length (int4)
+row: 1
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT encode('\\'::bytea,'escape');
+--
+columns: encode (text)
+row: "\\\\"
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT encode('\\'::bytea,'base64');
+--
+columns: encode (text)
+row: XA==
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT get_byte('\\'::bytea,0);
+--
+columns: get_byte (int4)
+row: 92
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT '\\'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\x5c78"
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT 'abc'::bytea;
+--
+columns: bytea (bytea)
+row: "\\x616263"
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT octet_length('abc'::bytea);
+--
+columns: octet_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT encode('abc'::bytea,'escape');
+--
+columns: encode (text)
+row: abc
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT encode('abc'::bytea,'base64');
+--
+columns: encode (text)
+row: YWJj
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT get_byte('abc'::bytea,0);
+--
+columns: get_byte (int4)
+row: 97
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT 'abc'::bytea || 'x'::bytea;
+--
+columns: ?column? (bytea)
+row: "\\x61626378"
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT decode('4142','hex');
+--
+columns: decode (bytea)
+row: "\\x4142"
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT decode('YWI=','base64');
+--
+columns: decode (bytea)
+row: "\\x6162"
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT decode('0','hex');
+--
+ERROR 22023 invalid hexadecimal data: odd number of digits
+
+=== #58 (line 61)
+SELECT decode('?', 'base64');
+--
+ERROR 22023 invalid symbol "?" found while decoding base64 sequence
+
+=== #59 (line 62)
+SELECT set_byte('abc'::bytea,1,0);
+--
+columns: set_byte (bytea)
+row: "\\x610063"
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT get_bit('A'::bytea,0);
+--
+columns: get_bit (int4)
+row: 1
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT substring('abcd'::bytea FROM 2 FOR 2);
+--
+columns: substring (bytea)
+row: "\\x6263"
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT position('b'::bytea IN 'abc'::bytea);
+--
+columns: position (int4)
+row: 2
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT convert_to('é','UTF8');
+--
+columns: convert_to (bytea)
+row: "\\xc3a9"
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT convert_from('\xc3a9','UTF8');
+--
+columns: convert_from (text)
+row: é
+tag: SELECT 1

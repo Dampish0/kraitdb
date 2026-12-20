@@ -1,0 +1,48 @@
+-- Derived from the PostgreSQL regression tests (PostgreSQL License)
+
+-- feature ALTER TABLE
+CREATE TABLE rg_alt (id int PRIMARY KEY,n int);
+INSERT INTO rg_alt VALUES (1,NULL),(2,5);
+ALTER TABLE rg_alt ADD COLUMN s text;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ADD COLUMN s int;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ADD COLUMN IF NOT EXISTS s text;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ADD COLUMN k int DEFAULT 1 NOT NULL;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ADD COLUMN bad int NOT NULL;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ALTER n SET NOT NULL;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ALTER k DROP NOT NULL;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ALTER k SET DEFAULT 9;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ALTER k DROP DEFAULT;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ALTER n TYPE bigint;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ALTER n TYPE text USING n::text;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt RENAME COLUMN s TO label;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt RENAME COLUMN label TO id;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt DROP COLUMN label;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt DROP COLUMN IF EXISTS missing;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt DROP COLUMN k;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ADD COLUMN s varchar(5), ADD COLUMN k int;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt DROP CONSTRAINT rg_alt_pkey;
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt ADD PRIMARY KEY (id);
+SELECT * FROM rg_alt ORDER BY id;
+ALTER TABLE rg_alt RENAME TO rg_alt2;
+TRUNCATE rg_alt2;
+SELECT count(*) FROM rg_alt2;
+DROP TABLE rg_alt2;
+DROP TABLE IF EXISTS rg_alt;

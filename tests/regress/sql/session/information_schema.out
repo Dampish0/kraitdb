@@ -1,0 +1,171 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_info (k int PRIMARY KEY, label varchar(20), active bool DEFAULT true);
+--
+tag: CREATE TABLE
+
+=== #2 (line 7)
+SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: column_name (name)
+row: k
+row: label
+row: active
+tag: SELECT 3
+
+=== #3 (line 8)
+SELECT column_name, ordinal_position FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: column_name (name) | ordinal_position (int4)
+row: k | 1
+row: label | 2
+row: active | 3
+tag: SELECT 3
+
+=== #4 (line 9)
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: column_name (name) | data_type (varchar) | udt_name (name)
+row: k | integer | int4
+row: label | character varying | varchar
+row: active | boolean | bool
+tag: SELECT 3
+
+=== #5 (line 10)
+SELECT column_name, is_nullable, column_default FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: column_name (name) | is_nullable (varchar) | column_default (varchar)
+row: k | NO | NULL
+row: label | YES | NULL
+row: active | YES | true
+tag: SELECT 3
+
+=== #6 (line 11)
+SELECT column_name, character_maximum_length, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: column_name (name) | character_maximum_length (int4) | numeric_precision (int4) | numeric_scale (int4)
+row: k | NULL | 32 | 0
+row: label | 20 | NULL | NULL
+row: active | NULL | NULL | NULL
+tag: SELECT 3
+
+=== #7 (line 12)
+SELECT column_name, is_identity, is_generated, is_updatable FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: column_name (name) | is_identity (varchar) | is_generated (varchar) | is_updatable (varchar)
+row: k | NO | NEVER | YES
+row: label | NO | NEVER | YES
+row: active | NO | NEVER | YES
+tag: SELECT 3
+
+=== #8 (line 13)
+SELECT table_catalog, table_schema, table_name, column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: table_catalog (name) | table_schema (name) | table_name (name) | column_name (name)
+row: krait | public | rg_info | k
+row: krait | public | rg_info | label
+row: krait | public | rg_info | active
+tag: SELECT 3
+
+=== #9 (line 14)
+SELECT domain_name, collation_name, column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='rg_info' ORDER BY ordinal_position;
+--
+columns: domain_name (name) | collation_name (name) | column_name (name)
+row: NULL | NULL | k
+row: NULL | NULL | label
+row: NULL | NULL | active
+tag: SELECT 3
+
+=== #10 (line 15)
+SELECT table_name,table_type FROM information_schema.tables WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1,2;
+--
+columns: table_name (name) | table_type (varchar)
+row: rg_info | BASE TABLE
+tag: SELECT 1
+
+=== #11 (line 16)
+SELECT constraint_name,column_name,ordinal_position FROM information_schema.key_column_usage WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1,2;
+--
+columns: constraint_name (name) | column_name (name) | ordinal_position (int4)
+row: rg_info_pkey | k | 1
+tag: SELECT 1
+
+=== #12 (line 17)
+SELECT constraint_type,is_deferrable FROM information_schema.table_constraints WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1,2;
+--
+columns: constraint_type (varchar) | is_deferrable (varchar)
+row: CHECK | NO
+row: PRIMARY KEY | NO
+tag: SELECT 2
+
+=== #13 (line 18)
+SELECT column_name FROM information_schema.constraint_column_usage WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1;
+--
+columns: column_name (name)
+row: k
+tag: SELECT 1
+
+=== #14 (line 19)
+SELECT table_name FROM information_schema.constraint_table_usage WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1;
+--
+columns: table_name (name)
+row: rg_info
+tag: SELECT 1
+
+=== #15 (line 20)
+SELECT table_name,is_updatable FROM information_schema.views WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1,2;
+--
+columns: table_name (name) | is_updatable (varchar)
+tag: SELECT 0
+
+=== #16 (line 21)
+SELECT grantee,privilege_type FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1,2;
+--
+columns: grantee (name) | privilege_type (varchar)
+row: krait | DELETE
+row: krait | INSERT
+row: krait | REFERENCES
+row: krait | SELECT
+row: krait | TRIGGER
+row: krait | TRUNCATE
+row: krait | UPDATE
+tag: SELECT 7
+
+=== #17 (line 22)
+SELECT column_name,privilege_type FROM information_schema.column_privileges WHERE table_schema='public' AND table_name='rg_info' ORDER BY 1,2;
+--
+columns: column_name (name) | privilege_type (varchar)
+row: active | INSERT
+row: active | REFERENCES
+row: active | SELECT
+row: active | UPDATE
+row: k | INSERT
+row: k | REFERENCES
+row: k | SELECT
+row: k | UPDATE
+row: label | INSERT
+row: label | REFERENCES
+row: label | SELECT
+row: label | UPDATE
+tag: SELECT 12
+
+=== #18 (line 23)
+SELECT schema_name FROM information_schema.schemata WHERE schema_name IN ('public','pg_catalog') ORDER BY 1;
+--
+columns: schema_name (name)
+row: pg_catalog
+row: public
+tag: SELECT 2
+
+=== #19 (line 24)
+SELECT sequence_name FROM information_schema.sequences WHERE sequence_name='rg_info_seq' ORDER BY 1;
+--
+columns: sequence_name (name)
+tag: SELECT 0
+
+=== #20 (line 27)
+DROP TABLE rg_info;
+--
+tag: DROP TABLE

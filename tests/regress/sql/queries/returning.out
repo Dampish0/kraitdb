@@ -1,0 +1,263 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_returning (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_returning VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+INSERT INTO rg_returning VALUES (10,2,NULL,'y') RETURNING *;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 10 | 2 | NULL | y
+tag: INSERT 0 1
+
+=== #4 (line 9)
+UPDATE rg_returning SET n=3 WHERE id=10 RETURNING *;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 10 | 2 | 3 | y
+tag: UPDATE 1
+
+=== #5 (line 10)
+DELETE FROM rg_returning WHERE id=10 RETURNING *;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 10 | 2 | 3 | y
+tag: DELETE 1
+
+=== #6 (line 11)
+INSERT INTO rg_returning VALUES (11,2,NULL,'y') RETURNING id;
+--
+columns: id (int4)
+row: 11
+tag: INSERT 0 1
+
+=== #7 (line 12)
+UPDATE rg_returning SET n=3 WHERE id=11 RETURNING id;
+--
+columns: id (int4)
+row: 11
+tag: UPDATE 1
+
+=== #8 (line 13)
+DELETE FROM rg_returning WHERE id=11 RETURNING id;
+--
+columns: id (int4)
+row: 11
+tag: DELETE 1
+
+=== #9 (line 14)
+INSERT INTO rg_returning VALUES (12,2,NULL,'y') RETURNING s,n;
+--
+columns: s (text) | n (int4)
+row: y | NULL
+tag: INSERT 0 1
+
+=== #10 (line 15)
+UPDATE rg_returning SET n=3 WHERE id=12 RETURNING s,n;
+--
+columns: s (text) | n (int4)
+row: y | 3
+tag: UPDATE 1
+
+=== #11 (line 16)
+DELETE FROM rg_returning WHERE id=12 RETURNING s,n;
+--
+columns: s (text) | n (int4)
+row: y | 3
+tag: DELETE 1
+
+=== #12 (line 17)
+INSERT INTO rg_returning VALUES (13,2,NULL,'y') RETURNING id+1 AS next_id;
+--
+columns: next_id (int4)
+row: 14
+tag: INSERT 0 1
+
+=== #13 (line 18)
+UPDATE rg_returning SET n=3 WHERE id=13 RETURNING id+1 AS next_id;
+--
+columns: next_id (int4)
+row: 14
+tag: UPDATE 1
+
+=== #14 (line 19)
+DELETE FROM rg_returning WHERE id=13 RETURNING id+1 AS next_id;
+--
+columns: next_id (int4)
+row: 14
+tag: DELETE 1
+
+=== #15 (line 20)
+INSERT INTO rg_returning VALUES (14,2,NULL,'y') RETURNING upper(s);
+--
+columns: upper (text)
+row: Y
+tag: INSERT 0 1
+
+=== #16 (line 21)
+UPDATE rg_returning SET n=3 WHERE id=14 RETURNING upper(s);
+--
+columns: upper (text)
+row: Y
+tag: UPDATE 1
+
+=== #17 (line 22)
+DELETE FROM rg_returning WHERE id=14 RETURNING upper(s);
+--
+columns: upper (text)
+row: Y
+tag: DELETE 1
+
+=== #18 (line 23)
+INSERT INTO rg_returning VALUES (15,2,NULL,'y') RETURNING n IS NULL;
+--
+columns: ?column? (bool)
+row: t
+tag: INSERT 0 1
+
+=== #19 (line 24)
+UPDATE rg_returning SET n=3 WHERE id=15 RETURNING n IS NULL;
+--
+columns: ?column? (bool)
+row: f
+tag: UPDATE 1
+
+=== #20 (line 25)
+DELETE FROM rg_returning WHERE id=15 RETURNING n IS NULL;
+--
+columns: ?column? (bool)
+row: f
+tag: DELETE 1
+
+=== #21 (line 26)
+INSERT INTO rg_returning VALUES (16,2,NULL,'y') RETURNING coalesce(g,0);
+--
+columns: coalesce (int4)
+row: 2
+tag: INSERT 0 1
+
+=== #22 (line 27)
+UPDATE rg_returning SET n=3 WHERE id=16 RETURNING coalesce(g,0);
+--
+columns: coalesce (int4)
+row: 2
+tag: UPDATE 1
+
+=== #23 (line 28)
+DELETE FROM rg_returning WHERE id=16 RETURNING coalesce(g,0);
+--
+columns: coalesce (int4)
+row: 2
+tag: DELETE 1
+
+=== #24 (line 29)
+INSERT INTO rg_returning VALUES (17,2,NULL,'y') RETURNING missing;
+--
+ERROR 42703 column "missing" does not exist [position 59]
+
+=== #25 (line 30)
+UPDATE rg_returning SET n=3 WHERE id=17 RETURNING missing;
+--
+ERROR 42703 column "missing" does not exist [position 51]
+
+=== #26 (line 31)
+DELETE FROM rg_returning WHERE id=17 RETURNING missing;
+--
+ERROR 42703 column "missing" does not exist [position 48]
+
+=== #27 (line 32)
+INSERT INTO rg_returning VALUES (18,2,NULL,'y') RETURNING 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: INSERT 0 1
+
+=== #28 (line 33)
+UPDATE rg_returning SET n=3 WHERE id=18 RETURNING 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: UPDATE 1
+
+=== #29 (line 34)
+DELETE FROM rg_returning WHERE id=18 RETURNING 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: DELETE 1
+
+=== #30 (line 35)
+INSERT INTO rg_returning VALUES (19,2,NULL,'y') RETURNING id,id;
+--
+columns: id (int4) | id (int4)
+row: 19 | 19
+tag: INSERT 0 1
+
+=== #31 (line 36)
+UPDATE rg_returning SET n=3 WHERE id=19 RETURNING id,id;
+--
+columns: id (int4) | id (int4)
+row: 19 | 19
+tag: UPDATE 1
+
+=== #32 (line 37)
+DELETE FROM rg_returning WHERE id=19 RETURNING id,id;
+--
+columns: id (int4) | id (int4)
+row: 19 | 19
+tag: DELETE 1
+
+=== #33 (line 38)
+INSERT INTO rg_returning VALUES (20,2,NULL,'y') RETURNING NULL::int;
+--
+columns: int4 (int4)
+row: NULL
+tag: INSERT 0 1
+
+=== #34 (line 39)
+UPDATE rg_returning SET n=3 WHERE id=20 RETURNING NULL::int;
+--
+columns: int4 (int4)
+row: NULL
+tag: UPDATE 1
+
+=== #35 (line 40)
+DELETE FROM rg_returning WHERE id=20 RETURNING NULL::int;
+--
+columns: int4 (int4)
+row: NULL
+tag: DELETE 1
+
+=== #36 (line 41)
+INSERT INTO rg_returning VALUES (21,2,NULL,'y') RETURNING s || s;
+--
+columns: ?column? (text)
+row: yy
+tag: INSERT 0 1
+
+=== #37 (line 42)
+UPDATE rg_returning SET n=3 WHERE id=21 RETURNING s || s;
+--
+columns: ?column? (text)
+row: yy
+tag: UPDATE 1
+
+=== #38 (line 43)
+DELETE FROM rg_returning WHERE id=21 RETURNING s || s;
+--
+columns: ?column? (text)
+row: yy
+tag: DELETE 1
+
+=== #39 (line 46)
+DROP TABLE rg_returning;
+--
+tag: DROP TABLE

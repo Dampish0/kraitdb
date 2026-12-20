@@ -1,0 +1,170 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT 1 AS ok;
+--
+columns: ok (int4)
+row: 1
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT version();
+--
+columns: version (text)
+row: PostgreSQL 17.11 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+tag: SELECT 1
+
+=== #3 (line 8)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #4 (line 9)
+COMMIT;
+--
+tag: COMMIT
+
+=== #5 (line 10)
+SET client_encoding TO 'UTF8';
+--
+tag: SET
+
+=== #6 (line 11)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: read committed
+tag: SHOW
+
+=== #7 (line 12)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text)
+row: on
+tag: SHOW
+
+=== #8 (line 13)
+SHOW DateStyle;
+--
+columns: DateStyle (text)
+row: ISO, MDY
+tag: SHOW
+
+=== #9 (line 14)
+SHOW TimeZone;
+--
+columns: TimeZone (text)
+row: UTC
+tag: SHOW
+
+=== #10 (line 17)
+SELECT current_schema();
+--
+columns: current_schema (name)
+row: public
+tag: SELECT 1
+
+=== #11 (line 18)
+SELECT current_database();
+--
+columns: current_database (name)
+row: krait
+tag: SELECT 1
+
+=== #12 (line 19)
+SELECT current_user;
+--
+columns: current_user (name)
+row: krait
+tag: SELECT 1
+
+=== #13 (line 20)
+SELECT session_user;
+--
+columns: session_user (name)
+row: krait
+tag: SELECT 1
+
+=== #14 (line 21)
+SELECT current_schemas(false);
+--
+columns: current_schemas (name[])
+row: {public}
+tag: SELECT 1
+
+=== #15 (line 22)
+SELECT current_setting('server_version_num');
+--
+columns: current_setting (text)
+row: 170011
+tag: SELECT 1
+
+=== #16 (line 23)
+SELECT pg_backend_pid() > 0;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #17 (line 26)
+SELECT typname,typdelim FROM pg_type WHERE typname='hstore' ORDER BY 1;
+--
+columns: typname (name) | typdelim (char)
+tag: SELECT 0
+
+=== #18 (line 27)
+SELECT t.typname,t.oid::regtype::text,t.typarray::regtype::text,t.typdelim FROM pg_type t WHERE t.oid=to_regtype('jsonb');
+--
+columns: typname (name) | oid (text) | typarray (text) | typdelim (char)
+row: jsonb | jsonb | jsonb[] | ,
+tag: SELECT 1
+
+=== #19 (line 28)
+SELECT typname FROM pg_catalog.pg_type WHERE typname IN ('json','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name)
+row: json
+row: jsonb
+row: uuid
+tag: SELECT 3
+
+=== #20 (line 29)
+SELECT t.typname,a.attname,a.atttypid::regtype::text FROM pg_type t JOIN pg_attribute a ON t.typrelid=a.attrelid WHERE t.typname='pg_class' AND a.attnum>0 ORDER BY a.attnum;
+--
+columns: typname (name) | attname (name) | atttypid (text)
+row: pg_class | oid | oid
+row: pg_class | relname | name
+row: pg_class | relnamespace | oid
+row: pg_class | reltype | oid
+row: pg_class | reloftype | oid
+row: pg_class | relowner | oid
+row: pg_class | relam | oid
+row: pg_class | relfilenode | oid
+row: pg_class | reltablespace | oid
+row: pg_class | relpages | integer
+row: pg_class | reltuples | real
+row: pg_class | relallvisible | integer
+row: pg_class | reltoastrelid | oid
+row: pg_class | relhasindex | boolean
+row: pg_class | relisshared | boolean
+row: pg_class | relpersistence | "\"char\""
+row: pg_class | relkind | "\"char\""
+row: pg_class | relnatts | smallint
+row: pg_class | relchecks | smallint
+row: pg_class | relhasrules | boolean
+row: pg_class | relhastriggers | boolean
+row: pg_class | relhassubclass | boolean
+row: pg_class | relrowsecurity | boolean
+row: pg_class | relforcerowsecurity | boolean
+row: pg_class | relispopulated | boolean
+row: pg_class | relreplident | "\"char\""
+row: pg_class | relispartition | boolean
+row: pg_class | relrewrite | oid
+row: pg_class | relfrozenxid | xid
+row: pg_class | relminmxid | xid
+row: pg_class | relacl | aclitem[]
+row: pg_class | reloptions | text[]
+row: pg_class | relpartbound | pg_node_tree
+tag: SELECT 33

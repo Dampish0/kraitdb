@@ -1,0 +1,562 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT 't'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT 'TRue'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT 'f'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT 'FaLsE'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT 'y'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT 'ye'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT 'yes'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT 'N'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT 'no'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT 'o'::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "o" [position 8]
+
+=== #11 (line 14)
+SELECT 'on'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT 'off'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'of'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT '1'::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT '0'::boolean AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT '  t  '::boolean AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT ''::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "" [position 8]
+
+=== #18 (line 21)
+SELECT '2'::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "2" [position 8]
+
+=== #19 (line 22)
+SELECT 'truth'::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "truth" [position 8]
+
+=== #20 (line 23)
+SELECT '0.0'::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "0.0" [position 8]
+
+=== #21 (line 24)
+SELECT '+1'::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "+1" [position 8]
+
+=== #22 (line 25)
+SELECT 'true!'::boolean AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "true!" [position 8]
+
+=== #23 (line 26)
+SELECT TRUE AND TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT TRUE OR TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT TRUE = TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT TRUE IS DISTINCT FROM TRUE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT TRUE <= TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT TRUE AND FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT TRUE OR FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT TRUE = FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT TRUE IS DISTINCT FROM FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT TRUE <= FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT TRUE AND NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT TRUE OR NULL::boolean;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT TRUE = NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT TRUE IS DISTINCT FROM NULL::boolean;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT TRUE <= NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT NOT TRUE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT TRUE IS UNKNOWN;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT TRUE IS FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT TRUE IS NOT TRUE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT TRUE::int;
+--
+columns: int4 (int4)
+row: 1
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT FALSE AND TRUE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT FALSE OR TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT FALSE = TRUE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT FALSE IS DISTINCT FROM TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT FALSE <= TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT FALSE AND FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT FALSE OR FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT FALSE = FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT FALSE IS DISTINCT FROM FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT FALSE <= FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT FALSE AND NULL::boolean;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT FALSE OR NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT FALSE = NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT FALSE IS DISTINCT FROM NULL::boolean;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT FALSE <= NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT NOT FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT FALSE IS UNKNOWN;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT FALSE IS FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT FALSE IS NOT TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT FALSE::int;
+--
+columns: int4 (int4)
+row: 0
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT NULL::boolean AND TRUE;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT NULL::boolean OR TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT NULL::boolean = TRUE;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT NULL::boolean IS DISTINCT FROM TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #67 (line 70)
+SELECT NULL::boolean <= TRUE;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #68 (line 71)
+SELECT NULL::boolean AND FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #69 (line 72)
+SELECT NULL::boolean OR FALSE;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #70 (line 73)
+SELECT NULL::boolean = FALSE;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #71 (line 74)
+SELECT NULL::boolean IS DISTINCT FROM FALSE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #72 (line 75)
+SELECT NULL::boolean <= FALSE;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #73 (line 76)
+SELECT NULL::boolean AND NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT NULL::boolean OR NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #75 (line 78)
+SELECT NULL::boolean = NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #76 (line 79)
+SELECT NULL::boolean IS DISTINCT FROM NULL::boolean;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #77 (line 80)
+SELECT NULL::boolean <= NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #78 (line 81)
+SELECT NOT NULL::boolean;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #79 (line 82)
+SELECT NULL::boolean IS UNKNOWN;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #80 (line 83)
+SELECT NULL::boolean IS FALSE;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #81 (line 84)
+SELECT NULL::boolean IS NOT TRUE;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #82 (line 85)
+SELECT NULL::boolean::int;
+--
+columns: int4 (int4)
+row: NULL
+tag: SELECT 1

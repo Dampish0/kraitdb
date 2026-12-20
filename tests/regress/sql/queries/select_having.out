@@ -1,0 +1,477 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_select_having (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_select_having VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING count(*)>1 ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+tag: SELECT 2
+
+=== #4 (line 9)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING sum(n)>3 ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+tag: SELECT 2
+
+=== #5 (line 10)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING avg(n)>=2 ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+tag: SELECT 2
+
+=== #6 (line 11)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING min(id)=1 ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+tag: SELECT 1
+
+=== #7 (line 12)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING max(s) IS NOT NULL ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #8 (line 13)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING count(DISTINCT g)=1 ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+tag: SELECT 2
+
+=== #9 (line 14)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING bool_or(n=4) ORDER BY g;
+--
+columns: g (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+tag: SELECT 2
+
+=== #10 (line 15)
+SELECT g, count(*) FROM rg_select_having GROUP BY g HAVING FALSE ORDER BY g;
+--
+columns: g (int4) | count (int8)
+tag: SELECT 0
+
+=== #11 (line 16)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING count(*)>1 ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: a | 2
+row: b | 2
+tag: SELECT 2
+
+=== #12 (line 17)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING sum(n)>3 ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: a | 2
+row: b | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #13 (line 18)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING avg(n)>=2 ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: a | 2
+row: b | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #14 (line 19)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING min(id)=1 ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: a | 2
+tag: SELECT 1
+
+=== #15 (line 20)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING max(s) IS NOT NULL ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+tag: SELECT 3
+
+=== #16 (line 21)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING count(DISTINCT g)=1 ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: b | 2
+row: NULL | 1
+tag: SELECT 2
+
+=== #17 (line 22)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING bool_or(n=4) ORDER BY s;
+--
+columns: s (text) | count (int8)
+row: a | 2
+row: NULL | 1
+tag: SELECT 2
+
+=== #18 (line 23)
+SELECT s, count(*) FROM rg_select_having GROUP BY s HAVING FALSE ORDER BY s;
+--
+columns: s (text) | count (int8)
+tag: SELECT 0
+
+=== #19 (line 24)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING count(*)>1 ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 2 | 2
+row: 4 | 2
+tag: SELECT 2
+
+=== #20 (line 25)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING sum(n)>3 ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 2 | 2
+row: 4 | 2
+tag: SELECT 2
+
+=== #21 (line 26)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING avg(n)>=2 ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 2 | 2
+row: 4 | 2
+tag: SELECT 2
+
+=== #22 (line 27)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING min(id)=1 ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 4 | 2
+tag: SELECT 1
+
+=== #23 (line 28)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING max(s) IS NOT NULL ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 0 | 1
+row: 2 | 2
+row: 4 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #24 (line 29)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING count(DISTINCT g)=1 ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 2 | 2
+row: NULL | 1
+tag: SELECT 2
+
+=== #25 (line 30)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING bool_or(n=4) ORDER BY n;
+--
+columns: n (int4) | count (int8)
+row: 4 | 2
+tag: SELECT 1
+
+=== #26 (line 31)
+SELECT n, count(*) FROM rg_select_having GROUP BY n HAVING FALSE ORDER BY n;
+--
+columns: n (int4) | count (int8)
+tag: SELECT 0
+
+=== #27 (line 32)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING count(*)>1 ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | b | 2
+tag: SELECT 1
+
+=== #28 (line 33)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING sum(n)>3 ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 1 | b | 2
+row: 2 | NULL | 1
+tag: SELECT 3
+
+=== #29 (line 34)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING avg(n)>=2 ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 1 | b | 2
+row: 2 | NULL | 1
+tag: SELECT 3
+
+=== #30 (line 35)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING min(id)=1 ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+tag: SELECT 1
+
+=== #31 (line 36)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING max(s) IS NOT NULL ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 1 | b | 2
+row: 2 | a | 1
+row: NULL | c | 1
+tag: SELECT 4
+
+=== #32 (line 37)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING count(DISTINCT g)=1 ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 1 | b | 2
+row: 2 | a | 1
+row: 2 | NULL | 1
+tag: SELECT 4
+
+=== #33 (line 38)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING bool_or(n=4) ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 2 | NULL | 1
+tag: SELECT 2
+
+=== #34 (line 39)
+SELECT g,s, count(*) FROM rg_select_having GROUP BY g,s HAVING FALSE ORDER BY g,s;
+--
+columns: g (int4) | s (text) | count (int8)
+tag: SELECT 0
+
+=== #35 (line 40)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING count(*)>1 ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: 0 | 5
+tag: SELECT 1
+
+=== #36 (line 41)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING sum(n)>3 ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: 0 | 5
+tag: SELECT 1
+
+=== #37 (line 42)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING avg(n)>=2 ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: 0 | 5
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING min(id)=1 ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: 0 | 5
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING max(s) IS NOT NULL ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: 0 | 5
+row: NULL | 1
+tag: SELECT 2
+
+=== #40 (line 45)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING count(DISTINCT g)=1 ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: NULL | 1
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING bool_or(n=4) ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+row: 0 | 5
+tag: SELECT 1
+
+=== #42 (line 47)
+SELECT n%2, count(*) FROM rg_select_having GROUP BY n%2 HAVING FALSE ORDER BY n%2;
+--
+columns: ?column? (int4) | count (int8)
+tag: SELECT 0
+
+=== #43 (line 48)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING count(*)>1 ORDER BY id;
+--
+columns: id (int4) | count (int8)
+tag: SELECT 0
+
+=== #44 (line 49)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING sum(n)>3 ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 4 | 1
+tag: SELECT 2
+
+=== #45 (line 50)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING avg(n)>=2 ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 2 | 1
+row: 4 | 1
+row: 6 | 1
+tag: SELECT 4
+
+=== #46 (line 51)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING min(id)=1 ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+tag: SELECT 1
+
+=== #47 (line 52)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING max(s) IS NOT NULL ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 5
+
+=== #48 (line 53)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING count(DISTINCT g)=1 ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 6 | 1
+tag: SELECT 5
+
+=== #49 (line 54)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING bool_or(n=4) ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 4 | 1
+tag: SELECT 2
+
+=== #50 (line 55)
+SELECT id, count(*) FROM rg_select_having GROUP BY id HAVING FALSE ORDER BY id;
+--
+columns: id (int4) | count (int8)
+tag: SELECT 0
+
+=== #51 (line 56)
+SELECT count(*) FROM rg_select_having HAVING sum(n)>0;
+--
+columns: count (int8)
+row: 6
+tag: SELECT 1
+
+=== #52 (line 57)
+SELECT 1 FROM rg_select_having HAVING FALSE;
+--
+columns: ?column? (int4)
+tag: SELECT 0
+
+=== #53 (line 58)
+SELECT g FROM rg_select_having HAVING count(*)>1;
+--
+ERROR 42803 column "rg_select_having.g" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #54 (line 59)
+SELECT s FROM rg_select_having GROUP BY id ORDER BY id;
+--
+columns: s (text)
+row: a
+row: b
+row: a
+row: NULL
+row: c
+row: b
+tag: SELECT 6
+
+=== #55 (line 60)
+SELECT g FROM rg_select_having GROUP BY g HAVING n>0 ORDER BY g;
+--
+ERROR 42803 column "rg_select_having.n" must appear in the GROUP BY clause or be used in an aggregate function [position 50]
+
+=== #56 (line 63)
+SELECT g,s,count(*) FROM rg_select_having GROUP BY ROLLUP(g,s) ORDER BY g,s,3;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 1 | b | 2
+row: 1 | NULL | 3
+row: 2 | a | 1
+row: 2 | NULL | 1
+row: 2 | NULL | 2
+row: NULL | c | 1
+row: NULL | NULL | 1
+row: NULL | NULL | 6
+tag: SELECT 9
+
+=== #57 (line 64)
+SELECT g,s,count(*) FROM rg_select_having GROUP BY CUBE(g,s) ORDER BY g,s,3;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | a | 1
+row: 1 | b | 2
+row: 1 | NULL | 3
+row: 2 | a | 1
+row: 2 | NULL | 1
+row: 2 | NULL | 2
+row: NULL | a | 2
+row: NULL | b | 2
+row: NULL | c | 1
+row: NULL | c | 1
+row: NULL | NULL | 1
+row: NULL | NULL | 1
+row: NULL | NULL | 6
+tag: SELECT 13
+
+=== #58 (line 65)
+SELECT g,s,count(*) FROM rg_select_having GROUP BY GROUPING SETS ((g),(s),()) ORDER BY g,s,3;
+--
+columns: g (int4) | s (text) | count (int8)
+row: 1 | NULL | 3
+row: 2 | NULL | 2
+row: NULL | a | 2
+row: NULL | b | 2
+row: NULL | c | 1
+row: NULL | NULL | 1
+row: NULL | NULL | 1
+row: NULL | NULL | 6
+tag: SELECT 8
+
+=== #59 (line 68)
+DROP TABLE rg_select_having;
+--
+tag: DROP TABLE

@@ -1,0 +1,368 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_parent (id int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_parent VALUES (1),(2);
+--
+tag: INSERT 0 2
+
+=== #3 (line 8)
+CREATE TABLE rg_child (id int PRIMARY KEY, v int CHECK (v>0));
+--
+tag: CREATE TABLE
+
+=== #4 (line 9)
+INSERT INTO rg_child VALUES (0,1);
+--
+tag: INSERT 0 1
+
+=== #5 (line 10)
+INSERT INTO rg_child VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #6 (line 11)
+INSERT INTO rg_child VALUES (2,1);
+--
+tag: INSERT 0 1
+
+=== #7 (line 12)
+INSERT INTO rg_child VALUES (3,NULL);
+--
+tag: INSERT 0 1
+
+=== #8 (line 13)
+INSERT INTO rg_child VALUES (4,NULL);
+--
+tag: INSERT 0 1
+
+=== #9 (line 14)
+INSERT INTO rg_child VALUES (5,-1);
+--
+ERROR 23514 new row for relation "rg_child" violates check constraint "rg_child_v_check"
+
+=== #10 (line 15)
+INSERT INTO rg_child VALUES (6,0);
+--
+ERROR 23514 new row for relation "rg_child" violates check constraint "rg_child_v_check"
+
+=== #11 (line 16)
+INSERT INTO rg_child VALUES (7,99);
+--
+tag: INSERT 0 1
+
+=== #12 (line 17)
+UPDATE rg_child SET v=2 WHERE id=0;
+--
+tag: UPDATE 1
+
+=== #13 (line 18)
+SELECT * FROM rg_child ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 0 | 2
+row: 1 | 2
+row: 2 | 1
+row: 3 | NULL
+row: 4 | NULL
+row: 7 | 99
+tag: SELECT 6
+
+=== #14 (line 19)
+DROP TABLE rg_child;
+--
+tag: DROP TABLE
+
+=== #15 (line 22)
+CREATE TABLE rg_child (id int PRIMARY KEY, v int REFERENCES rg_parent(id) ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #16 (line 23)
+INSERT INTO rg_child VALUES (0,1);
+--
+tag: INSERT 0 1
+
+=== #17 (line 24)
+INSERT INTO rg_child VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #18 (line 25)
+INSERT INTO rg_child VALUES (2,1);
+--
+tag: INSERT 0 1
+
+=== #19 (line 26)
+INSERT INTO rg_child VALUES (3,NULL);
+--
+tag: INSERT 0 1
+
+=== #20 (line 27)
+INSERT INTO rg_child VALUES (4,NULL);
+--
+tag: INSERT 0 1
+
+=== #21 (line 28)
+INSERT INTO rg_child VALUES (5,-1);
+--
+ERROR 23503 insert or update on table "rg_child" violates foreign key constraint "rg_child_v_fkey"
+
+=== #22 (line 29)
+INSERT INTO rg_child VALUES (6,0);
+--
+ERROR 23503 insert or update on table "rg_child" violates foreign key constraint "rg_child_v_fkey"
+
+=== #23 (line 30)
+INSERT INTO rg_child VALUES (7,99);
+--
+ERROR 23503 insert or update on table "rg_child" violates foreign key constraint "rg_child_v_fkey"
+
+=== #24 (line 31)
+UPDATE rg_child SET v=2 WHERE id=0;
+--
+tag: UPDATE 1
+
+=== #25 (line 32)
+SELECT * FROM rg_child ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 0 | 2
+row: 1 | 2
+row: 2 | 1
+row: 3 | NULL
+row: 4 | NULL
+tag: SELECT 5
+
+=== #26 (line 33)
+DELETE FROM rg_parent WHERE id=1;
+--
+tag: DELETE 1
+
+=== #27 (line 34)
+SELECT * FROM rg_child ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 0 | 2
+row: 1 | 2
+row: 3 | NULL
+row: 4 | NULL
+tag: SELECT 4
+
+=== #28 (line 35)
+DROP TABLE rg_child;
+--
+tag: DROP TABLE
+
+=== #29 (line 38)
+CREATE TABLE rg_child (id int PRIMARY KEY, v int UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #30 (line 39)
+INSERT INTO rg_child VALUES (0,1);
+--
+tag: INSERT 0 1
+
+=== #31 (line 40)
+INSERT INTO rg_child VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #32 (line 41)
+INSERT INTO rg_child VALUES (2,1);
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+
+=== #33 (line 42)
+INSERT INTO rg_child VALUES (3,NULL);
+--
+tag: INSERT 0 1
+
+=== #34 (line 43)
+INSERT INTO rg_child VALUES (4,NULL);
+--
+tag: INSERT 0 1
+
+=== #35 (line 44)
+INSERT INTO rg_child VALUES (5,-1);
+--
+tag: INSERT 0 1
+
+=== #36 (line 45)
+INSERT INTO rg_child VALUES (6,0);
+--
+tag: INSERT 0 1
+
+=== #37 (line 46)
+INSERT INTO rg_child VALUES (7,99);
+--
+tag: INSERT 0 1
+
+=== #38 (line 47)
+UPDATE rg_child SET v=2 WHERE id=0;
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+
+=== #39 (line 48)
+SELECT * FROM rg_child ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 0 | 1
+row: 1 | 2
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | -1
+row: 6 | 0
+row: 7 | 99
+tag: SELECT 7
+
+=== #40 (line 49)
+DROP TABLE rg_child;
+--
+tag: DROP TABLE
+
+=== #41 (line 52)
+CREATE TABLE rg_child (id int PRIMARY KEY, v int UNIQUE NULLS NOT DISTINCT);
+--
+tag: CREATE TABLE
+
+=== #42 (line 53)
+INSERT INTO rg_child VALUES (0,1);
+--
+tag: INSERT 0 1
+
+=== #43 (line 54)
+INSERT INTO rg_child VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #44 (line 55)
+INSERT INTO rg_child VALUES (2,1);
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+
+=== #45 (line 56)
+INSERT INTO rg_child VALUES (3,NULL);
+--
+tag: INSERT 0 1
+
+=== #46 (line 57)
+INSERT INTO rg_child VALUES (4,NULL);
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+
+=== #47 (line 58)
+INSERT INTO rg_child VALUES (5,-1);
+--
+tag: INSERT 0 1
+
+=== #48 (line 59)
+INSERT INTO rg_child VALUES (6,0);
+--
+tag: INSERT 0 1
+
+=== #49 (line 60)
+INSERT INTO rg_child VALUES (7,99);
+--
+tag: INSERT 0 1
+
+=== #50 (line 61)
+UPDATE rg_child SET v=2 WHERE id=0;
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+
+=== #51 (line 62)
+SELECT * FROM rg_child ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 0 | 1
+row: 1 | 2
+row: 3 | NULL
+row: 5 | -1
+row: 6 | 0
+row: 7 | 99
+tag: SELECT 6
+
+=== #52 (line 63)
+DROP TABLE rg_child;
+--
+tag: DROP TABLE
+
+=== #53 (line 66)
+CREATE TABLE rg_child (id int PRIMARY KEY, v int, EXCLUDE USING btree (v WITH =));
+--
+tag: CREATE TABLE
+
+=== #54 (line 67)
+INSERT INTO rg_child VALUES (0,1);
+--
+tag: INSERT 0 1
+
+=== #55 (line 68)
+INSERT INTO rg_child VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #56 (line 69)
+INSERT INTO rg_child VALUES (2,1);
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "rg_child_v_excl"
+
+=== #57 (line 70)
+INSERT INTO rg_child VALUES (3,NULL);
+--
+tag: INSERT 0 1
+
+=== #58 (line 71)
+INSERT INTO rg_child VALUES (4,NULL);
+--
+tag: INSERT 0 1
+
+=== #59 (line 72)
+INSERT INTO rg_child VALUES (5,-1);
+--
+tag: INSERT 0 1
+
+=== #60 (line 73)
+INSERT INTO rg_child VALUES (6,0);
+--
+tag: INSERT 0 1
+
+=== #61 (line 74)
+INSERT INTO rg_child VALUES (7,99);
+--
+tag: INSERT 0 1
+
+=== #62 (line 75)
+UPDATE rg_child SET v=2 WHERE id=0;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "rg_child_v_excl"
+
+=== #63 (line 76)
+SELECT * FROM rg_child ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 0 | 1
+row: 1 | 2
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | -1
+row: 6 | 0
+row: 7 | 99
+tag: SELECT 7
+
+=== #64 (line 77)
+DROP TABLE rg_child;
+--
+tag: DROP TABLE
+
+=== #65 (line 80)
+DROP TABLE rg_parent;
+--
+tag: DROP TABLE

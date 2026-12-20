@@ -1,0 +1,244 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TYPE rg_mood AS ENUM ('sad','ok','happy');
+--
+tag: CREATE TYPE
+
+=== #2 (line 5)
+SELECT 'sad'::rg_mood = 'sad';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT 'sad'::rg_mood < 'sad';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT 'sad'::rg_mood > 'sad';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT 'sad'::rg_mood = 'ok';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT 'sad'::rg_mood < 'ok';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT 'sad'::rg_mood > 'ok';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT 'sad'::rg_mood = 'happy';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT 'sad'::rg_mood < 'happy';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT 'sad'::rg_mood > 'happy';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT 'ok'::rg_mood = 'sad';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT 'ok'::rg_mood < 'sad';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'ok'::rg_mood > 'sad';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT 'ok'::rg_mood = 'ok';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT 'ok'::rg_mood < 'ok';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT 'ok'::rg_mood > 'ok';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT 'ok'::rg_mood = 'happy';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT 'ok'::rg_mood < 'happy';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT 'ok'::rg_mood > 'happy';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT 'happy'::rg_mood = 'sad';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 'happy'::rg_mood < 'sad';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT 'happy'::rg_mood > 'sad';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT 'happy'::rg_mood = 'ok';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT 'happy'::rg_mood < 'ok';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT 'happy'::rg_mood > 'ok';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT 'happy'::rg_mood = 'happy';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT 'happy'::rg_mood < 'happy';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT 'happy'::rg_mood > 'happy';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT 'bad'::rg_mood::text;
+--
+ERROR 22P02 invalid input value for enum rg_mood: "bad" [position 8]
+
+=== #30 (line 33)
+SELECT enum_first(NULL::rg_mood)::text;
+--
+columns: enum_first (text)
+row: sad
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT enum_last(NULL::rg_mood)::text;
+--
+columns: enum_last (text)
+row: happy
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT enum_range(NULL::rg_mood)::text;
+--
+columns: enum_range (text)
+row: {sad,ok,happy}
+tag: SELECT 1
+
+=== #33 (line 36)
+ALTER TYPE rg_mood ADD VALUE 'fine' AFTER 'ok';
+--
+tag: ALTER TYPE
+
+=== #34 (line 37)
+ALTER TYPE rg_mood RENAME VALUE 'fine' TO 'good';
+--
+tag: ALTER TYPE
+
+=== #35 (line 38)
+SELECT enum_range(NULL::rg_mood)::text;
+--
+columns: enum_range (text)
+row: {sad,ok,good,happy}
+tag: SELECT 1
+
+=== #36 (line 39)
+DROP TYPE rg_mood;
+--
+tag: DROP TYPE

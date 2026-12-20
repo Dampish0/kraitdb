@@ -1,0 +1,300 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_copy (id int PRIMARY KEY,v text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 6)
+-- stdin "1\talpha\n2\t\\N\n"
+COPY rg_copy FROM STDIN;
+--
+tag: COPY 2
+
+=== #3 (line 7)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+tag: SELECT 2
+
+=== #4 (line 9)
+-- stdin "3,\"a,b\"\n4,\"\"\n"
+COPY rg_copy FROM STDIN CSV;
+--
+tag: COPY 2
+
+=== #5 (line 10)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+tag: SELECT 4
+
+=== #6 (line 12)
+-- stdin "id,v\n5,\"two\nlines\"\n"
+COPY rg_copy FROM STDIN WITH (FORMAT CSV, HEADER);
+--
+tag: COPY 1
+
+=== #7 (line 13)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+tag: SELECT 5
+
+=== #8 (line 15)
+-- stdin "6|nil\n7|\u00e9\n"
+COPY rg_copy FROM STDIN WITH (DELIMITER '|', NULL 'nil');
+--
+tag: COPY 2
+
+=== #9 (line 16)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+tag: SELECT 7
+
+=== #10 (line 18)
+-- stdin "8\tok\nbad\trow\n"
+COPY rg_copy FROM STDIN;
+--
+ERROR 22P02 invalid input syntax for type integer: "bad"
+
+=== #11 (line 19)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+tag: SELECT 7
+
+=== #12 (line 21)
+-- stdin "9\n"
+COPY rg_copy FROM STDIN;
+--
+ERROR 22P04 missing data for column "v"
+
+=== #13 (line 22)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+tag: SELECT 7
+
+=== #14 (line 24)
+-- stdin "10,\"open"
+COPY rg_copy FROM STDIN CSV;
+--
+ERROR 22P04 unterminated CSV quoted field
+
+=== #15 (line 25)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+tag: SELECT 7
+
+=== #16 (line 27)
+-- stdin "11\tdup\n1\tno\n"
+COPY rg_copy FROM STDIN;
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_copy_pkey"
+
+=== #17 (line 28)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+tag: SELECT 7
+
+=== #18 (line 30)
+-- stdin "12\tback\\\\slash\n13\t\\101\n"
+COPY rg_copy FROM STDIN;
+--
+tag: COPY 2
+
+=== #19 (line 31)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+row: 12 | "back\\slash"
+row: 13 | A
+tag: SELECT 9
+
+=== #20 (line 33)
+-- stdin "14,|hi!|there|\n"
+COPY rg_copy FROM STDIN WITH (FORMAT CSV, QUOTE '|', ESCAPE '!');
+--
+tag: COPY 1
+
+=== #21 (line 34)
+SELECT * FROM rg_copy ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | alpha
+row: 2 | NULL
+row: 3 | a,b
+row: 4 | ""
+row: 5 | "two\nlines"
+row: 6 | NULL
+row: 7 | é
+row: 12 | "back\\slash"
+row: 13 | A
+row: 14 | "hi|there"
+tag: SELECT 10
+
+=== #22 (line 35)
+COPY (SELECT id,v FROM rg_copy ORDER BY id) TO STDOUT;
+--
+copy: "1\talpha\n2\t\\N\n3\ta,b\n4\t\n5\ttwo\\nlines\n6\t\\N\n7\té\n12\tback\\\\slash\n13\tA\n14\thi|there\n"
+tag: COPY 10
+
+=== #23 (line 36)
+COPY (SELECT v,id FROM rg_copy WHERE id<4 ORDER BY id) TO STDOUT;
+--
+copy: "alpha\t1\n\\N\t2\na,b\t3\n"
+tag: COPY 3
+
+=== #24 (line 37)
+COPY (SELECT id FROM rg_copy WHERE FALSE) TO STDOUT;
+--
+tag: COPY 0
+
+=== #25 (line 38)
+COPY (SELECT id,v FROM rg_copy ORDER BY id) TO STDOUT CSV;
+--
+copy: "1,alpha\n2,\n3,\"a,b\"\n4,\"\"\n5,\"two\nlines\"\n6,\n7,é\n12,back\\slash\n13,A\n14,hi|there\n"
+tag: COPY 10
+
+=== #26 (line 39)
+COPY (SELECT v,id FROM rg_copy WHERE id<4 ORDER BY id) TO STDOUT CSV;
+--
+copy: "alpha,1\n,2\n\"a,b\",3\n"
+tag: COPY 3
+
+=== #27 (line 40)
+COPY (SELECT id FROM rg_copy WHERE FALSE) TO STDOUT CSV;
+--
+tag: COPY 0
+
+=== #28 (line 41)
+COPY (SELECT id,v FROM rg_copy ORDER BY id) TO STDOUT WITH (FORMAT CSV, HEADER);
+--
+copy: "id,v\n1,alpha\n2,\n3,\"a,b\"\n4,\"\"\n5,\"two\nlines\"\n6,\n7,é\n12,back\\slash\n13,A\n14,hi|there\n"
+tag: COPY 10
+
+=== #29 (line 42)
+COPY (SELECT v,id FROM rg_copy WHERE id<4 ORDER BY id) TO STDOUT WITH (FORMAT CSV, HEADER);
+--
+copy: "v,id\nalpha,1\n,2\n\"a,b\",3\n"
+tag: COPY 3
+
+=== #30 (line 43)
+COPY (SELECT id FROM rg_copy WHERE FALSE) TO STDOUT WITH (FORMAT CSV, HEADER);
+--
+copy: "id\n"
+tag: COPY 0
+
+=== #31 (line 44)
+COPY (SELECT id,v FROM rg_copy ORDER BY id) TO STDOUT WITH (FORMAT CSV, FORCE_QUOTE *);
+--
+copy: "\"1\",\"alpha\"\n\"2\",\n\"3\",\"a,b\"\n\"4\",\"\"\n\"5\",\"two\nlines\"\n\"6\",\n\"7\",\"é\"\n\"12\",\"back\\slash\"\n\"13\",\"A\"\n\"14\",\"hi|there\"\n"
+tag: COPY 10
+
+=== #32 (line 45)
+COPY (SELECT v,id FROM rg_copy WHERE id<4 ORDER BY id) TO STDOUT WITH (FORMAT CSV, FORCE_QUOTE *);
+--
+copy: "\"alpha\",\"1\"\n,\"2\"\n\"a,b\",\"3\"\n"
+tag: COPY 3
+
+=== #33 (line 46)
+COPY (SELECT id FROM rg_copy WHERE FALSE) TO STDOUT WITH (FORMAT CSV, FORCE_QUOTE *);
+--
+tag: COPY 0
+
+=== #34 (line 47)
+COPY (SELECT id,v FROM rg_copy ORDER BY id) TO STDOUT WITH (DELIMITER '|', NULL 'nil');
+--
+copy: "1|alpha\n2|nil\n3|a,b\n4|\n5|two\\nlines\n6|nil\n7|é\n12|back\\\\slash\n13|A\n14|hi\\|there\n"
+tag: COPY 10
+
+=== #35 (line 48)
+COPY (SELECT v,id FROM rg_copy WHERE id<4 ORDER BY id) TO STDOUT WITH (DELIMITER '|', NULL 'nil');
+--
+copy: "alpha|1\nnil|2\na,b|3\n"
+tag: COPY 3
+
+=== #36 (line 49)
+COPY (SELECT id FROM rg_copy WHERE FALSE) TO STDOUT WITH (DELIMITER '|', NULL 'nil');
+--
+tag: COPY 0
+
+=== #37 (line 50)
+COPY (SELECT id,v FROM rg_copy ORDER BY id) TO STDOUT WITH (FORMAT CSV, QUOTE '|', ESCAPE '!');
+--
+copy: "1,alpha\n2,\n3,|a,b|\n4,||\n5,|two\nlines|\n6,\n7,é\n12,back\\slash\n13,A\n14,|hi!|there|\n"
+tag: COPY 10
+
+=== #38 (line 51)
+COPY (SELECT v,id FROM rg_copy WHERE id<4 ORDER BY id) TO STDOUT WITH (FORMAT CSV, QUOTE '|', ESCAPE '!');
+--
+copy: "alpha,1\n,2\n|a,b|,3\n"
+tag: COPY 3
+
+=== #39 (line 52)
+COPY (SELECT id FROM rg_copy WHERE FALSE) TO STDOUT WITH (FORMAT CSV, QUOTE '|', ESCAPE '!');
+--
+tag: COPY 0
+
+=== #40 (line 55)
+DROP TABLE rg_copy;
+--
+tag: DROP TABLE

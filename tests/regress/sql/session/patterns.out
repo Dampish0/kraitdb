@@ -1,0 +1,566 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT 'abc' LIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT 'aB' LIKE 'Ab';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT 'abc' LIKE '_b_';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT 'é😀' LIKE '__';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT 'a_b' LIKE 'a\_b';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT 'a%b' LIKE 'a\%b';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT '' LIKE '%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT '' LIKE '_';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT 'x' LIKE 'x\';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT 'a%b' LIKE 'a!%b' ESCAPE '!';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT NULL LIKE 'x';
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT 'ab' LIKE NULL;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'abc' NOT LIKE 'a%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT 'aB' NOT LIKE 'Ab';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT 'abc' NOT LIKE '_b_';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT 'é😀' NOT LIKE '__';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT 'a_b' NOT LIKE 'a\_b';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT 'a%b' NOT LIKE 'a\%b';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT '' NOT LIKE '%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT '' NOT LIKE '_';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 'x' NOT LIKE 'x\';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT 'a%b' NOT LIKE 'a!%b' ESCAPE '!';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT NULL NOT LIKE 'x';
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT 'ab' NOT LIKE NULL;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT 'abc' ILIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT 'aB' ILIKE 'Ab';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT 'abc' ILIKE '_b_';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT 'é😀' ILIKE '__';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT 'a_b' ILIKE 'a\_b';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT 'a%b' ILIKE 'a\%b';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT '' ILIKE '%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT '' ILIKE '_';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT 'x' ILIKE 'x\';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT 'a%b' ILIKE 'a!%b' ESCAPE '!';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT NULL ILIKE 'x';
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT 'ab' ILIKE NULL;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT 'abc' NOT ILIKE 'a%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT 'aB' NOT ILIKE 'Ab';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT 'abc' NOT ILIKE '_b_';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT 'é😀' NOT ILIKE '__';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT 'a_b' NOT ILIKE 'a\_b';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT 'a%b' NOT ILIKE 'a\%b';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT '' NOT ILIKE '%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT '' NOT ILIKE '_';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT 'x' NOT ILIKE 'x\';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT 'a%b' NOT ILIKE 'a!%b' ESCAPE '!';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT NULL NOT ILIKE 'x';
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT 'ab' NOT ILIKE NULL;
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #49 (line 54)
+SELECT 'abc12' ~ 'a.*';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #50 (line 55)
+SELECT 'abc12' ~ '^A';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #51 (line 56)
+SELECT 'abc12' ~ '[[:digit:]]+';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #52 (line 57)
+SELECT 'abc12' ~ '(a|b)%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #53 (line 58)
+SELECT 'abc12' ~ '[';
+--
+ERROR 2201B invalid regular expression: brackets [] not balanced
+
+=== #54 (line 59)
+SELECT 'abc12' ~ '%c';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #55 (line 60)
+SELECT 'abc12' ~* 'a.*';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #56 (line 61)
+SELECT 'abc12' ~* '^A';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #57 (line 62)
+SELECT 'abc12' ~* '[[:digit:]]+';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #58 (line 63)
+SELECT 'abc12' ~* '(a|b)%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #59 (line 64)
+SELECT 'abc12' ~* '[';
+--
+ERROR 2201B invalid regular expression: brackets [] not balanced
+
+=== #60 (line 65)
+SELECT 'abc12' ~* '%c';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #61 (line 66)
+SELECT 'abc12' !~ 'a.*';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #62 (line 67)
+SELECT 'abc12' !~ '^A';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #63 (line 68)
+SELECT 'abc12' !~ '[[:digit:]]+';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #64 (line 69)
+SELECT 'abc12' !~ '(a|b)%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #65 (line 70)
+SELECT 'abc12' !~ '[';
+--
+ERROR 2201B invalid regular expression: brackets [] not balanced
+
+=== #66 (line 71)
+SELECT 'abc12' !~ '%c';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #67 (line 72)
+SELECT 'abc12' !~* 'a.*';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #68 (line 73)
+SELECT 'abc12' !~* '^A';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #69 (line 74)
+SELECT 'abc12' !~* '[[:digit:]]+';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #70 (line 75)
+SELECT 'abc12' !~* '(a|b)%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #71 (line 76)
+SELECT 'abc12' !~* '[';
+--
+ERROR 2201B invalid regular expression: brackets [] not balanced
+
+=== #72 (line 77)
+SELECT 'abc12' !~* '%c';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #73 (line 78)
+SELECT 'abc12' SIMILAR TO 'a.*';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #74 (line 79)
+SELECT 'abc12' SIMILAR TO '^A';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #75 (line 80)
+SELECT 'abc12' SIMILAR TO '[[:digit:]]+';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #76 (line 81)
+SELECT 'abc12' SIMILAR TO '(a|b)%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #77 (line 82)
+SELECT 'abc12' SIMILAR TO '[';
+--
+ERROR 2201B invalid regular expression: brackets [] not balanced
+
+=== #78 (line 83)
+SELECT 'abc12' SIMILAR TO '%c';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #79 (line 84)
+SELECT regexp_replace('abcabc','a','X','g');
+--
+columns: regexp_replace (text)
+row: XbcXbc
+tag: SELECT 1
+
+=== #80 (line 85)
+SELECT regexp_count('abab','b');
+--
+columns: regexp_count (int4)
+row: 2
+tag: SELECT 1
+
+=== #81 (line 86)
+SELECT regexp_substr('xyz123','[0-9]+');
+--
+columns: regexp_substr (text)
+row: 123
+tag: SELECT 1
+
+=== #82 (line 87)
+SELECT substring('ab12' from '[0-9]+');
+--
+columns: substring (text)
+row: 12
+tag: SELECT 1
