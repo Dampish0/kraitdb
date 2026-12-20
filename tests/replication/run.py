@@ -16,6 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/crash"))
 from server import query, error, pgclient, parse, bind, execute, sync, done, transcript
+from protocol import describe
 
 BIN = ROOT / "bazel-bin/crates/kraitd/kraitd"
 PORT = int(os.environ.get("KRAIT_PORT", 47361))
@@ -413,6 +414,21 @@ def converge():
                 messages = list(transcript(r, [parse("select * from after_backup"), bind(), execute(), sync]))
                 assert any(m.startswith("D ") and m.endswith("3432") for m in messages), messages
 
+                # A partially installed pair must stay invisible on both
+                # nodes. Compare the same cut after commit and again on restart.
+                query(p, "create table cut_pair(k int primary key,v int); insert into cut_pair values(1,40),(2,60)")
+                caught_up(p, r)
+                pair = "select k,v from cut_pair order by k"
+                with connect(0) as writer, connect(0) as old:
+                    query(writer, "begin; update cut_pair set k=3,v=30 where k=1", "T")
+                    query(old, "begin isolation level repeatable read", "T")
+                    assert query(old, pair, "T").rows == query(r, pair).rows == [["1","40"],["2","60"]]
+                    query(writer, "delete from cut_pair where k=2; insert into cut_pair values(4,70); commit")
+                    caught_up(p, r)
+                    assert query(old, pair, "T").rows == [["1","40"],["2","60"]]
+                    assert query(p, pair).rows == query(r, pair).rows == [["3","30"],["4","70"]]
+                    query(old, "commit")
+
                 def transfers():
                     with connect(0) as writer:
                         for i in range(300):
@@ -429,10 +445,20 @@ def converge():
                         assert totals == {"2000"}
                         return balances
 
-                with ThreadPoolExecutor(3) as pool:
+                def describer():
+                    # Parse and Describe keep the previous definitions
+                    # while the standby replays WAL; they never see 55000.
+                    with connect(1) as other:
+                        for _ in range(600):
+                            messages = list(transcript(other, [parse("select sum(v) from accounts"), describe, sync]))
+                            assert not any(m.startswith("E ") for m in messages), messages
+
+                with ThreadPoolExecutor(4) as pool:
                     futures = [pool.submit(reader) for _ in range(2)]
+                    described = pool.submit(describer)
                     tx = pool.submit(transfers)
                     balances = set().union(*(f.result() for f in futures))
+                    described.result()
                     tx.result()
                     assert len(balances) > 1, balances
                 caught_up(p, r)
@@ -442,7 +468,8 @@ def converge():
             b.start(0)
             with connect(1) as r:
                 assert dump(r) == dump(p)
-        print("online backup, 10 ordered dumps, DDL, triggers, COPY, extended, read-only, 2400 invariant reads passed")
+                assert query(r, pair).rows == [["3","30"],["4","70"]]
+        print("snapshot pair through standby restart, describe during replay, online backup, 10 ordered dumps, DDL, triggers, COPY, extended, read-only, 2400 invariant reads passed")
 
 
 def restarts():

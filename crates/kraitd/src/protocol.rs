@@ -50,6 +50,79 @@ fn error_notices(out:&mut Vec<u8>,db:&engine::Engine,text:&str) {
     }
 }
 
+/// The grammar retains the READ ONLY flag but erases the isolation
+/// clause. Use its own lexer for the command options and boundaries so
+/// strings, quoted identifiers and comments cannot set a transaction mode.
+fn sources(text: &str, count: usize) -> Result<Vec<String>, SqlError> {
+    if count <= 1 { return Ok(vec![text.to_string()]); }
+    let mut start = None;
+    let mut out = Vec::new();
+    for token in sql::lexer::tokenize(text)? {
+        match token.kind {
+            sql::lexer::TokenKind::Semicolon | sql::lexer::TokenKind::Eof => {
+                if let Some(i) = start.take() {
+                    out.push(text.get(i..token.start).unwrap_or_default().to_string());
+                }
+            }
+            _ if start.is_none() => start = Some(token.start),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+fn words(text: &str) -> Result<Vec<String>,SqlError> {
+    Ok(sql::lexer::tokenize(text)?.into_iter().filter_map(|t| match t.kind {
+        sql::lexer::TokenKind::Word { text, quoted: false } => Some(text),
+        sql::lexer::TokenKind::Eof | sql::lexer::TokenKind::Semicolon => None,
+        _ => Some(String::new()),
+    }).collect())
+}
+
+fn isolation(stmt: &Statement, text: &str) -> Result<Option<&'static str>,SqlError> {
+    if !matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
+        Statement::BeginReadWrite | Statement::Setting { .. }) { return Ok(None); }
+    let terms = words(text)?;
+    for (i,t) in terms.iter().enumerate() {
+        let at = |n:usize| terms.get(i.saturating_add(n)).map_or("",String::as_str);
+        if t == "isolation" && at(1) == "level" {
+            return Ok(match (at(2),at(3)) {
+                ("read","committed") => Some("read committed"),
+                ("read","uncommitted") => Some("read uncommitted"),
+                ("repeatable","read") => Some("repeatable read"),
+                ("serializable",_) => Some("serializable"),
+                _ => None,
+            });
+        }
+    }
+    Ok(None)
+}
+
+/// Standalone SET TRANSACTION is outside the parser's pg_dump subset.
+/// Accept only the four exact isolation clauses as a normal setting.
+fn statements(text: &str) -> Result<Vec<Statement>,SqlError> {
+    match sql::parse(text) {
+        Ok(v) => Ok(v),
+        Err(error) => {
+            let mut out = Vec::new();
+            for src in sources(text,2)? {
+                let w = words(&src)?.join(" ");
+                if let Some(level) = w.strip_prefix("set transaction isolation level ") {
+                    if matches!(level,"read committed"|"read uncommitted"|"repeatable read"|"serializable") {
+                        out.push(Statement::Setting { command: "set".to_string(),
+                            name: "transaction_isolation".to_string(), value: Some(level.to_string()) });
+                        continue;
+                    }
+                }
+                let Ok(mut parsed) = sql::parse(&src) else { return Err(error); };
+                out.append(&mut parsed);
+            }
+            if out.is_empty() { return Err(error); }
+            Ok(out)
+        }
+    }
+}
+
 struct Prepared {
     text: String,
     statement: Option<Statement>,
@@ -77,6 +150,8 @@ struct Portal {
     values: Vec<Value>,
     formats: Vec<i16>,
     result: Option<QueryResult>,
+    // Retain the source generation even if another portal refreshes RC.
+    pin: Option<store::SnapshotGuard>,
     next: usize,
 }
 
@@ -179,7 +254,7 @@ impl<'a> Session<'a> {
 
     /// Rebind SELECT against the current catalog for fresh origins and
     /// column names. A change to the promised wire types requires a new Parse.
-    fn columns(&self, p: &Prepared) -> Result<Option<Vec<Column>>, SqlError> {
+    fn columns(&mut self, p: &Prepared) -> Result<Option<Vec<Column>>, SqlError> {
         if let Some(stmt @ (Statement::Select(_) | Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Call(_) | Statement::Explain(_))) = &p.statement {
             let desc = self.batch.describe(stmt, &p.desc.parameters)?;
             p.check_columns(&desc.columns)?;
@@ -216,7 +291,7 @@ impl<'a> Session<'a> {
     }
 
     fn bind(&mut self, b: wire::Binding) -> Response {
-        let p = self.statements.get(&b.statement).ok_or_else(|| absent(&b.statement))?;
+        let p = self.statements.get(&b.statement).cloned().ok_or_else(|| absent(&b.statement))?;
         if let Some(stmt) = &p.statement { self.check(stmt)?; }
         if !b.portal.is_empty() && self.portals.contains_key(&b.portal) {
             return Err(SqlError::new("42P03", format!("cursor \"{}\" already exists", b.portal)).into());
@@ -226,7 +301,7 @@ impl<'a> Session<'a> {
             return Err(SqlError::new("08P01", format!("bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
                 b.values.len(), b.statement, oids.len())).into());
         }
-        let columns = self.columns(p)?;
+        let columns = self.columns(&p)?;
         let count = columns.as_ref().map_or(0, |c| c.len());
         if b.results.len() > 1 && b.results.len() != count {
             return Err(SqlError::new("08P01", format!("bind message has {} result formats but query has {} columns", b.results.len(), count)).into());
@@ -243,13 +318,13 @@ impl<'a> Session<'a> {
                 Some(bytes) => parameter(oid, bytes, wire::format_at(&b.formats, i), self.batch.settings.clock()?)?,
             });
         }
-        self.portals.insert(b.portal, Portal { columns, prepared: Arc::clone(p), formats: b.results, values, next: 0, result: None });
+        self.portals.insert(b.portal, Portal { columns, prepared: p, formats: b.results, values, next: 0, result: None, pin: None });
         Ok(())
     }
 
     /// Utility statements and SQL PREPARE share this path with simple Query.
     fn run(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, stmt: &Statement,
-           params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
+           source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
         self.check(stmt)?;
         self.batch.settings.start()?;
         let tag = match stmt {
@@ -289,19 +364,18 @@ impl<'a> Session<'a> {
                 if matches!(inner, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
                     return Err(SqlError::new("0A000", String::from("cannot EXECUTE transaction control")).into());
                 }
-                self.batch.note_statement(inner);
-                let mut writer = self.batch.acquire()?;
-                let values = writer.engine.arguments(args, oids)?;
-                let result = writer.engine.execute_params(inner, oids, values);
-                if result.is_err() { error_notices(out,&writer.engine,&self.text); }
-                let result=result?;
-                self.batch.settings = writer.engine.settings.clone();
+                // Include argument expressions in the effect check, but
+                // omit the EXECUTE keyword itself (dynamic in PL/pgSQL).
+                let start = sql::lexer::tokenize(source)?.into_iter().find(|t|
+                    matches!(t.kind,sql::lexer::TokenKind::LParen)).map_or(source.len(),|t|t.start);
+                let sql = format!("{} {}",p.text,source.get(start..).unwrap_or_default());
+                let (result,_) = self.execute(stream, out, inner, &sql, None, Some(args), Some((oids.as_slice(), Vec::new())))?;
                 p.check_columns(&result.columns)?;
                 return Ok(result);
             }
             Statement::Copy(spec) => {
-                self.batch.note_statement(stmt);
-                if spec.input && self.batch.acquire()?.engine.settings.read_only() {
+                self.batch.note_statement(stmt, stream, source, isolation(stmt,source)?)?;
+                if spec.input && self.batch.acquire()?.settings.read_only() {
                     return Err(SqlError::new("25006", "cannot execute COPY FROM in a read-only transaction".to_string()).into());
                 }
                 let mut context = None;
@@ -311,20 +385,44 @@ impl<'a> Session<'a> {
                 return Ok(command(format!("COPY {}", count)));
             }
             _ => {
-                self.batch.note_statement(stmt);
-                let mut writer = self.batch.acquire()?;
-                let result = match params {
-                    Some((oids, values)) => writer.engine.execute_params(stmt, oids, values),
-                    None => writer.engine.execute(stmt),
-                };
-                if result.is_err() { error_notices(out,&writer.engine,&self.text); }
-                let result=result?;
-                self.batch.settings = writer.engine.settings.clone();
-                if writer.engine.in_block() { self.batch.status = b'T'; }
+                let mode = isolation(stmt,source)?;
+                let (result,block) = self.execute(stream, out, stmt, source, mode, None, params)?;
+                if block { self.batch.status = b'T'; }
                 return Ok(result);
             }
         };
         Ok(command(String::from(tag)))
+    }
+
+    /// A snapshot reader that reached a write is never answered, even if
+    /// a procedural handler caught the denial: the outcome is discarded
+    /// and the statement reruns once under the installer lease. Results
+    /// are materialized first, so nothing from the first run was sent.
+    fn execute(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, stmt: &Statement, text: &str,
+               mode: Option<&str>, args: Option<&[sql::Expr]>, params: Option<(&[u32], Vec<Value>)>)
+        -> Result<(QueryResult, bool), Failure> {
+        let mut retried = false;
+        loop {
+            self.batch.note_statement(stmt, stream, text, mode)?;
+            let db = self.batch.acquire()?;
+            let result = match (&params, args) {
+                (Some((oids, _)), Some(args)) =>
+                    db.arguments(args, oids).and_then(|values| db.execute_params(stmt, oids, values)),
+                (Some((oids, values)), None) => db.execute_params(stmt, oids, values.clone()),
+                (None, _) => db.execute(stmt),
+            };
+            if result.is_err() && !retried && db.snapshot_denied() {
+                drop(db.error_notices());
+                retried = true;
+                self.batch.force_lease();
+                continue;
+            }
+            if result.is_err() { error_notices(out,db,&self.text); }
+            let result = result?;
+            let block = db.in_block();
+            self.batch.settings = db.settings.clone();
+            return Ok((result, block));
+        }
     }
 
     fn emit(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, result: &QueryResult, formats: &[i16],
@@ -363,14 +461,20 @@ impl<'a> Session<'a> {
                 self.statements.remove("");
                 self.portals.remove("");
                 self.text = text;
-                let statements = sql::parse(&self.text)?;
+                let statements = statements(&self.text)?;
                 if statements.is_empty() {
                     if self.batch.status == b'I' { self.finish(true, out)?; }
                     wire::put_empty_query_response(out);
                 }
+                // Classify each statement by its own text. If the lexical
+                // split disagrees with the parser (BEGIN ATOMIC bodies),
+                // empty texts route every statement through the installer.
+                let texts = sources(&self.text,statements.len()).unwrap_or_default();
+                let mut texts = if texts.len() == statements.len() { texts }
+                    else { vec![String::new(); statements.len()] }.into_iter();
                 let mut statements = statements.iter().peekable();
                 while let Some(stmt) = statements.next() {
-                    let result = self.run(stream, out, stmt, None)?;
+                    let result = self.run(stream, out, stmt, &texts.next().unwrap_or_default(), None)?;
                     let mut next = 0;
                     self.emit(stream, out, &result, &[], &mut next, 0, true, statements.peek().is_none())?;
                 }
@@ -378,7 +482,7 @@ impl<'a> Session<'a> {
             Frontend::Parse(name, text, types) => {
                 self.text = text;
                 if name.is_empty() { self.statements.remove(""); }
-                let mut stmts = sql::parse(&self.text)?;
+                let mut stmts = statements(&self.text)?;
                 if stmts.len() > 1 {
                     return Err(SqlError::new("42601", String::from("cannot insert multiple commands into a prepared statement")).into());
                 }
@@ -391,8 +495,8 @@ impl<'a> Session<'a> {
             }
             Frontend::Describe(statement, name) => {
                 if statement {
-                    let p = self.statements.get(&name).ok_or_else(|| absent(&name))?;
-                    let columns = self.columns(p)?;
+                    let p = self.statements.get(&name).cloned().ok_or_else(|| absent(&name))?;
+                    let columns = self.columns(&p)?;
                     wire::put_parameters(out, &p.desc.parameters);
                     describe(out, &columns, &[]);
                 } else {
@@ -408,13 +512,18 @@ impl<'a> Session<'a> {
                 if let Some(stmt) = &prepared.statement {
                     if p.result.is_none() {
                         let params = (prepared.desc.parameters.as_slice(), std::mem::take(&mut p.values));
-                        let result = self.run(stream, out, stmt, Some(params))?;
+                        self.batch.capture_portal = limit > 0;
+                        let result = self.run(stream, out, stmt, &prepared.text, Some(params));
+                        self.batch.capture_portal = false;
+                        p.pin = self.batch.portal_pin.take();
+                        let result = result?;
                         // DDL may also have run between Bind and Execute.
                         prepared.check_columns(&result.columns)?;
                         p.result = Some(result);
                     }
                     if let Some(result) = &p.result {
                         self.emit(stream, out, result, &p.formats, &mut p.next, limit, false, false)?;
+                        if limit == 0 || p.next >= result.rows.len() { p.pin = None; }
                     }
                     keep = !matches!(stmt, Statement::Commit | Statement::Rollback);
                 } else {

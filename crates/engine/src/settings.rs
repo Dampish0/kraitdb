@@ -86,9 +86,19 @@ impl Settings {
     pub fn begin(&mut self, standby: bool) {
         self.standby = standby;
         self.queried = false;
+        let isolation = self.values.get("default_transaction_isolation").cloned().unwrap_or_default();
+        self.change("transaction_isolation",&isolation);
         self.change("in_hot_standby",if standby { "on" } else { "off" });
         let read_only = standby || self.values.get("default_transaction_read_only").map_or(false, |v| v == "on");
         self.change("transaction_read_only",if read_only { "on" } else { "off" });
+    }
+
+    pub fn isolation(&self) -> &str {
+        self.values.get("transaction_isolation").map_or("read committed", |v| v.as_str())
+    }
+
+    pub fn set_isolation(&mut self, value: &str) -> Result<(),SqlError> {
+        self.run("set","transaction_isolation",Some(value)).map(|_| ())
     }
 
     pub fn read_only(&self) -> bool {
@@ -151,6 +161,7 @@ impl Settings {
             reset.port = self.port;
             reset.begin(self.standby);
             reset.queried = self.queried;
+            reset.change("transaction_isolation",self.isolation());
             reset.counters = self.counters.clone();
             if self.read_only() { reset.change("transaction_read_only","on"); }
             *self = reset;
@@ -169,6 +180,15 @@ impl Settings {
         let bad = || SqlError::new("22023", format!("invalid value for parameter \"{}\": \"{}\"", key,raw));
         let lower = raw.to_ascii_lowercase();
         let value = match key {
+            "transaction_isolation" | "default_transaction_isolation" => {
+                if !matches!(lower.as_str(),"read committed"|"read uncommitted"|"repeatable read"|"serializable") {
+                    return Err(bad());
+                }
+                if key == "transaction_isolation" && self.queried && lower != self.isolation() {
+                    return Err(SqlError::new("25001","SET TRANSACTION ISOLATION LEVEL must be called before any query".to_string()));
+                }
+                lower
+            }
             "TimeZone" => {
                 self.zone = types::Zone::parse(raw).map_err(|_| bad())?;
                 raw.to_string()

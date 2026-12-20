@@ -1,5 +1,34 @@
 # PostgreSQL 17 compatibility
 
+Durable Krait matches **3,837 of 3,919** PostgreSQL 17.11 statements in the
+sequential corpus. Comparing each statement with the 3,751-match baseline
+finds no losses: 68 gains come from SQL and DDL work and 18 from
+concurrent reads (sections below).
+
+| Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
+|---|---:|---:|---:|---:|---:|
+| Clients | 132 | 136 | 4 | 0 | 0 |
+| DDL | 371 | 391 | 16 | 1 | 3 |
+| Queries | 960 | 962 | 2 | 0 | 0 |
+| Session | 805 | 844 | 8 | 18 | 13 |
+| Types | 1,569 | 1,586 | 3 | 14 | 0 |
+| Total | 3,837 | 3,919 | 33 | 33 | 16 |
+
+## Concurrent reads
+
+[Wave 1](mvcc.md) supports fresh READ COMMITTED statement snapshots and
+a REPEATABLE READ cut from the first query. READ UNCOMMITTED uses RC.
+One physical writer remains. A stale RR upgrade can raise `40001` even
+for disjoint changes. SERIALIZABLE runs through the installer queue.
+Concurrent writers, row locks, deadlock detection and SSI remain open.
+The [isolation runner](../tests/isolation/run.py) records interleaved
+session results on PostgreSQL 17 separately from the sequential corpus.
+Durable Krait matched all 1,013 steps in 71 schedules with snapshot
+comparisons enabled.
+
+On its own, this work gained 18 statements over the 3,751-match baseline
+(15 in transaction isolation, three in session settings) with no losses.
+
 ## Transport
 
 [Native TLS 1.3](tls.md) is experimental and disabled by default.
@@ -10,23 +39,13 @@ No TLS 1.2, RSA certificates, client certificates or session tickets.
 
 ## SQL and DDL
 
-Durable Krait matches **3,819 of 3,919** PostgreSQL 17.11 statements.
-Comparing file, statement number and SQL against the combined trunk
-retains all 3,751 prior matches. Of the 68 gains, 21 are in constraints,
-20 in ALTER TABLE, 18 in CREATE INDEX and two in CREATE TABLE. Four more
-come from queries and three from Unicode escape strings.
+On its own, this work matched 3,819 statements, retaining all 3,751
+prior matches. Of the 68 gains, 21 are in constraints, 20 in ALTER
+TABLE, 18 in CREATE INDEX and two in CREATE TABLE. Four more come from
+queries and three from Unicode escape strings.
 
-| Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
-|---|---:|---:|---:|---:|---:|
-| Clients | 132 | 136 | 4 | 0 | 0 |
-| DDL | 371 | 391 | 16 | 1 | 3 |
-| Queries | 960 | 962 | 2 | 0 | 0 |
-| Session | 787 | 844 | 16 | 24 | 17 |
-| Types | 1,569 | 1,586 | 3 | 14 | 0 |
-| Total | 3,819 | 3,919 | 41 | 39 | 20 |
-
-The largest remaining groups are transaction isolation and row locking
-(27), session settings (25), and temporal types (16). DDL gaps include
+The largest remaining groups are session settings (22), transaction
+isolation and row locking (12), and `timestamptz` (10). DDL gaps include
 hash indexes, unlogged and partitioned tables and prepared statement
 diagnostics. Thirteen differences involve SQLSTATE 23505. Krait retains
 key DETAIL even where the older transcript omitted it.

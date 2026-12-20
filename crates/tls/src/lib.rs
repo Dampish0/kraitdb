@@ -92,6 +92,19 @@ impl Stream {
             pending:Vec::new(), prefix:Vec::new(), budget:None, done:false, failed:false, eof:false }
     }
 
+    /// Probe a queued connection without consuming a byte or changing
+    /// the blocking mode across an I/O operation. The session owns the socket.
+    pub fn disconnected(&self) -> io::Result<bool> {
+        self.raw.set_nonblocking(true)?;
+        let result = self.raw.peek(&mut [0u8]);
+        self.raw.set_nonblocking(false)?;
+        match result {
+            Ok(n) => Ok(n == 0),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn verification(&self) -> Option<Verification> { self.verification }
 
     pub fn verified(&self) -> bool {
