@@ -58,6 +58,7 @@ impl Input<'_, '_> {
                 b'c' if body.is_empty() => {
                     if !self.raw.is_empty() { self.record()?; }
                     *self.context = None;
+                    self.batch.acquire()?.engine.copy_finish(&mut self.target)?;
                     return Ok(self.count);
                 }
                 b'f' => {
@@ -130,12 +131,15 @@ impl Input<'_, '_> {
             });
         }
         // PostgreSQL reports only the line number during index insertion.
-        if let Err(e) = self.batch.acquire()?.engine.copy_row(&self.target, row) {
-            if e.code == "23505" { *self.context = Some(prefix); }
-            return Err(e.into());
+        match self.batch.acquire()?.engine.copy_row(&mut self.target, row) {
+            Err(e) => {
+                if e.code == "23505" { *self.context = Some(prefix); }
+                return Err(e.into());
+            }
+            Ok(true) => self.count = self.count.saturating_add(1),
+            Ok(false) => {}
         }
         *self.context = None;
-        self.count = self.count.saturating_add(1);
         Ok(())
     }
 }

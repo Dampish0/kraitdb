@@ -145,12 +145,22 @@ impl Scope {
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
     Cte(usize),
+    Function(Bound),
     Table(QualifiedName),
     Derived(Box<query::Plan>),
 }
 
 impl Source {
     fn bind(engine: &Engine, r: &TableRef, hidden: &Scope) -> Result<(Scope, Source), SqlError> {
+        if let Some(e) = &r.function {
+            let mut binder = Binder::query(engine, None, "FROM");
+            let call = binder.bind(e)?;
+            let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+            let columns = engine.function_columns(&call, &name)?;
+            let mut scope = Scope::default();
+            scope.add(name, r, columns)?;
+            return Ok((scope, Source::Function(call)));
+        }
         if let Some(s) = &r.derived {
             let plan = engine.plan(s, None, Some(hidden))?;
             let name = r.alias.clone().unwrap_or_default();
@@ -176,11 +186,12 @@ impl Source {
 
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
         match self {
+            Source::Function(b) => engine.engine.function_rows(engine, b, &[], &[]),
             Source::Cte(id) => engine.cte(*id),
             Source::Table(name) => {
                 let mut rows = Vec::new();
                 let db = engine.engine;
-                for (_, row) in db.lookup(name)?.scan(db.tx()?, db.cancel.as_deref())? {
+                for (_, row) in db.lookup(name)?.scan(&db.tx()?, db.cancel.as_deref())? {
                     db.check_cancel()?;
                     rows.push(row);
                 }
@@ -270,6 +281,7 @@ impl Step {
     /// A direct equality can drive the right relation. Keep the full
     /// join predicate for residuals, NULLs and USING projections.
     fn probe<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table, &'a index::Index, usize)>, SqlError> {
+        if self.on.as_ref().map_or(false, Bound::can_call) && !engine.objects.functions.is_empty() { return Ok(None); }
         if !matches!(self.kind, JoinKind::Left | JoinKind::Inner) { return Ok(None); }
         let table = match &self.right {
             Source::Table(name) => engine.lookup(name)?,
@@ -310,7 +322,7 @@ impl Step {
                 tx.range(index.oid, key, key, btree::Direction::Forward, |_, tid| {
                     engine.engine.check_cancel()?;
                     let mut joined = row.clone();
-                    joined.extend(access::fetch(tx, table, tid)?);
+                    joined.extend(access::fetch(&tx, table, tid)?);
                     if let Some(r) = self.combine(engine, outer, joined, false)? { output.push(r); }
                     Ok(true)
                 })?;
@@ -395,6 +407,7 @@ impl Input {
     pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
         let label = |source: &Source| match source {
             Source::Table(t) => format!("Seq Scan on {}", t.name),
+            Source::Function(_) => "Function Scan".to_string(),
             Source::Cte(_) => "CTE Scan".to_string(),
             Source::Derived(_) => "Subquery Scan".to_string(),
         };

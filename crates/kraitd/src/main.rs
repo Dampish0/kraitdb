@@ -256,10 +256,10 @@ fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, applicatio
 fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::Notice<'a> {
     wire::Notice {
         severity,
-        code: error.code,
+        code: error.state(),
         message: &error.message,
         detail: error.detail.as_deref(),
-        hint: None,
+        hint: error.hint.as_deref(),
         position: error.position.map(|offset| session::character_position(text, offset)),
     }
 }

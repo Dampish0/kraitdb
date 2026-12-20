@@ -19,12 +19,14 @@ fn large() -> SqlError {
     SqlError::new("54000", "table definition too large".to_string())
 }
 
-pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<BTreeMap<String, Table>, SqlError> {
+pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(BTreeMap<String, Table>, super::functions_user::Catalog), SqlError> {
+    let mut objects = super::functions_user::Catalog::default();
     let mut tables = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
+        if objects.load(oid, &bytes)? { continue; }
         let table = Reader(&bytes).table(oid)?;
         if !names.insert(table.name.clone()) { return Err(invalid()); }
         for index in &table.indexes {
@@ -35,7 +37,7 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
             return Err(invalid());
         }
     }
-    Ok(tables)
+    Ok((tables, objects))
 }
 
 impl Table {

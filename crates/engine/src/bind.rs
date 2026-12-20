@@ -26,6 +26,7 @@ pub(crate) enum Func {
     Length,
     Abs,
     Version,
+    LocalElement(usize, usize, i32),
     Builtin(crate::functions::Builtin),
 }
 
@@ -97,6 +98,7 @@ pub(crate) enum Kind {
     /// `nullif(a, b)`: `test` is the bound `a = b`, and `value` is `a`.
     NullIf { test: Box<Bound>, value: Box<Bound> },
     Func(Func, Vec<Bound>),
+    User(u32, Vec<Bound>),
 }
 
 /// Positions are diagnostic metadata. GROUP BY compares expression structure.
@@ -107,6 +109,12 @@ impl PartialEq for Bound {
 }
 
 impl Bound {
+    /// A subplan can call a writer even when the outer expression does not.
+    pub fn can_call(&self) -> bool {
+        matches!(self.kind, Kind::User(..) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. })
+            || self.children().iter().any(|b| b.can_call())
+    }
+
     /// Aggregate arguments have already moved to their own slots.
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
@@ -116,7 +124,7 @@ impl Bound {
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
             | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } => vec![a, b],
-            Func(_, args) | Coalesce(args) | InList { tests: args, .. }
+            User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
             | Extreme { args, .. } => args.iter().collect(),
             Like { operand, pattern, escape, .. } => {
                 let mut v: Vec<&Bound> = vec![operand, pattern];
@@ -589,6 +597,9 @@ impl<'a> Binder<'a> {
         if let Some((code, message)) = self.column_ban {
             return Err(SqlError::at(code, String::from(message), at));
         }
+        if let Some(db) = self.engine {
+            if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
+        }
         let scope = match self.scope {
             Some(scope) => scope,
             None => {
@@ -883,6 +894,14 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        if name == "\0element" {
+            if let (Some(db), [base, index]) = (self.engine,args) {
+                let b = self.bind(index)?;
+                let b = self.coerce_implicit(b,Type::Int4)?;
+                return db.local_element(base,b,at);
+            }
+            return Err(SqlError::new("0A000","array subscripts is not supported yet".to_string()));
+        }
         let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and");
         if aggregate && self.in_aggregate {
             return Err(SqlError::at(
@@ -904,6 +923,13 @@ impl<'a> Binder<'a> {
             }
         }
         self.in_aggregate = was_in_aggregate;
+        if !star && !aggregate {
+            if let Some(db) = self.engine {
+                if db.objects.functions.values().any(|f| f.name == name) {
+                    return db.bind_user(self, name, bound, at, false);
+                }
+            }
+        }
         if star && name != "count" {
             return Err(not_exist_function(name, &[], at));
         }

@@ -1,0 +1,218 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE pr_items(id int PRIMARY KEY,v text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+CREATE PROCEDURE pr_add(k int,s text DEFAULT 'default') LANGUAGE plpgsql AS $$ BEGIN INSERT INTO pr_items VALUES(k,s); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #3 (line 3)
+CALL pr_add(1);
+--
+tag: CALL
+
+=== #4 (line 4)
+CALL pr_add(2,'two');
+--
+tag: CALL
+
+=== #5 (line 5)
+CALL pr_add(3,NULL);
+--
+tag: CALL
+
+=== #6 (line 6)
+CALL pr_add(1,'duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "pr_items_pkey" [DETAIL: Key (id)=(1) already exists.]
+
+=== #7 (line 7)
+SELECT * FROM pr_items ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | default
+row: 2 | two
+row: 3 | NULL
+tag: SELECT 3
+
+=== #8 (line 8)
+CREATE PROCEDURE pr_inc(INOUT x int, IN delta int) LANGUAGE plpgsql AS $$ BEGIN x:=x+delta; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #9 (line 9)
+CALL pr_inc(1,2);
+--
+columns: x (int4 23)
+row: 3
+tag: CALL
+
+=== #10 (line 10)
+CALL pr_inc(0,-5);
+--
+columns: x (int4 23)
+row: -5
+tag: CALL
+
+=== #11 (line 11)
+CALL pr_inc(-10,10);
+--
+columns: x (int4 23)
+row: 0
+tag: CALL
+
+=== #12 (line 12)
+CALL pr_inc(NULL,2);
+--
+columns: x (int4 23)
+row: NULL
+tag: CALL
+
+=== #13 (line 13)
+CALL pr_inc(2147483647,1);
+--
+ERROR 22003 integer out of range
+
+=== #14 (line 14)
+CREATE PROCEDURE pr_lookup(IN k int,OUT label text,OUT ok boolean) LANGUAGE plpgsql AS $$ BEGIN SELECT v INTO label FROM pr_items WHERE id=k; ok:=FOUND; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #15 (line 15)
+CALL pr_lookup(1,NULL,NULL);
+--
+columns: label (text 25) | ok (bool 16)
+row: default | t
+tag: CALL
+
+=== #16 (line 16)
+CALL pr_lookup(2,NULL,NULL);
+--
+columns: label (text 25) | ok (bool 16)
+row: two | t
+tag: CALL
+
+=== #17 (line 17)
+CALL pr_lookup(3,NULL,NULL);
+--
+columns: label (text 25) | ok (bool 16)
+row: NULL | t
+tag: CALL
+
+=== #18 (line 18)
+CALL pr_lookup(4,NULL,NULL);
+--
+columns: label (text 25) | ok (bool 16)
+row: NULL | f
+tag: CALL
+
+=== #19 (line 19)
+CREATE PROCEDURE pr_edit(k int,s text) LANGUAGE sql AS $$ UPDATE pr_items SET v=s WHERE id=k $$;
+--
+tag: CREATE PROCEDURE
+
+=== #20 (line 20)
+CALL pr_edit(1,'edited');
+--
+tag: CALL
+
+=== #21 (line 21)
+SELECT * FROM pr_items ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | edited
+row: 2 | two
+row: 3 | NULL
+tag: SELECT 3
+
+=== #22 (line 22)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #23 (line 23)
+CALL pr_edit(2,'temporary');
+--
+tag: CALL
+transaction status: T
+
+=== #24 (line 24)
+CALL pr_add(4);
+--
+tag: CALL
+transaction status: T
+
+=== #25 (line 25)
+SELECT * FROM pr_items ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | edited
+row: 2 | temporary
+row: 3 | NULL
+row: 4 | default
+tag: SELECT 4
+transaction status: T
+
+=== #26 (line 26)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #27 (line 27)
+SELECT * FROM pr_items ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | edited
+row: 2 | two
+row: 3 | NULL
+tag: SELECT 3
+
+=== #28 (line 28)
+CREATE OR REPLACE PROCEDURE pr_edit(k int,s text) LANGUAGE plpgsql AS $$ BEGIN UPDATE pr_items SET v=upper(s) WHERE id=k; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #29 (line 29)
+CALL pr_edit(3,'edited');
+--
+tag: CALL
+
+=== #30 (line 30)
+SELECT * FROM pr_items ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | edited
+row: 2 | two
+row: 3 | EDITED
+tag: SELECT 3
+
+=== #31 (line 31)
+DROP PROCEDURE pr_edit(int,text);
+--
+tag: DROP PROCEDURE
+
+=== #32 (line 32)
+DROP PROCEDURE pr_lookup(int);
+--
+tag: DROP PROCEDURE
+
+=== #33 (line 33)
+DROP PROCEDURE pr_inc(int,int);
+--
+tag: DROP PROCEDURE
+
+=== #34 (line 34)
+DROP PROCEDURE pr_add(int,text);
+--
+tag: DROP PROCEDURE
+
+=== #35 (line 35)
+DROP TABLE pr_items;
+--
+tag: DROP TABLE

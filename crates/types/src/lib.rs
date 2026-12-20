@@ -157,15 +157,21 @@ pub struct SqlError {
     pub position: Option<usize>,
     /// PostgreSQL's `DETAIL` field, such as "Key (id)=(1) already exists.".
     pub detail: Option<String>,
+    pub hint: Option<String>,
+    pub context: Option<String>,
+    /// A user-supplied SQLSTATE in RAISE need not be a built-in code.
+    pub custom_code: Option<String>,
 }
 
 impl SqlError {
+    pub fn state(&self) -> &str { self.custom_code.as_deref().unwrap_or(self.code) }
+
     pub fn new(code: &'static str, message: String) -> SqlError {
-        SqlError { code, message, position: None, detail: None }
+        SqlError { code, message, position: None, detail: None, hint: None, context: None, custom_code: None }
     }
 
     pub fn at(code: &'static str, message: String, position: usize) -> SqlError {
-        SqlError { code, message, position: Some(position), detail: None }
+        SqlError { code, message, position: Some(position), detail: None, hint: None, context: None, custom_code: None }
     }
 
     pub fn with_detail(mut self, detail: String) -> SqlError {

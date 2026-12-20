@@ -2,6 +2,9 @@
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    /// Routine and trigger utilities keep their source for the durable catalog.
+    Routine(String),
+    Call(Expr),
     Select(Select),
     Insert(Insert),
     Update(Update),
@@ -107,6 +110,7 @@ pub enum InsertSource {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Insert {
+    pub returning: Vec<SelectItem>,
     pub table: QualifiedName,
     pub columns: Option<Vec<Ident>>,
     pub source: InsertSource,
@@ -114,6 +118,7 @@ pub struct Insert {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRef {
+    pub function: Option<Expr>,
     pub derived: Option<Box<Select>>,
     pub name: QualifiedName,
     pub alias: Option<String>,
@@ -217,6 +222,7 @@ pub struct Assignment {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Update {
+    pub returning: Vec<SelectItem>,
     pub table: TableRef,
     pub assignments: Vec<Assignment>,
     pub filter: Option<Expr>,
@@ -224,6 +230,7 @@ pub struct Update {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Delete {
+    pub returning: Vec<SelectItem>,
     pub table: TableRef,
     pub filter: Option<Expr>,
 }

@@ -170,10 +170,10 @@ impl Engine {
         if owner == Owner::Primary { table.key_name = Some(name.clone()); }
         let spec = btree::Spec { name, unique, columns };
         let mut index = Index { spec, oid: 0, owner, keys };
-        let entries = index.entries(table, self.tx()?, self.cancel.as_deref())?;
+        let entries = index.entries(table, &self.tx()?, self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
         let cancel = self.cancel.clone();
-        index.oid = self.batch.as_mut().ok_or_else(no_transaction)?.build_index_checked(
+        index.oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.build_index_checked(
             index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))?;
         table.indexes.push(index);
         Ok(())
@@ -195,7 +195,7 @@ impl Engine {
             keys.push((i, *desc, *first));
         }
         self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None)?;
-        table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
+        table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(table.name.clone(), table);
         Ok(result)
     }
@@ -217,7 +217,7 @@ impl Engine {
                     return Err(SqlError::new("2BP01", format!(
                         "cannot drop index {} because constraint {} on table {} requires it", name, name, table.name)));
                 }
-                let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+                let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                 tx.drop_relation(table.indexes.remove(i).oid)?;
                 table.save(tx)?;
             } else if s.if_exists {

@@ -43,12 +43,13 @@ pub struct Batch<'a> {
     pub status: u8,
     active: bool,
     ddl: bool,
+    plans: engine::Plans,
     pub cancel: Arc<AtomicBool>,
 }
 
 impl<'a> Batch<'a> {
     pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>) -> Batch<'a> {
-        Batch { shared, status: b'I', active: false, ddl: false, cancel }
+        Batch { shared, status: b'I', active: false, ddl: false, plans: engine::Plans::default(), cancel }
     }
 
     pub fn check_cancel(&self) -> Result<(), SqlError> {
@@ -76,6 +77,7 @@ impl<'a> Batch<'a> {
             }
             writer.reserved = true;
             self.active = true;
+            writer.engine.set_plans(self.plans.clone());
             writer.engine.set_cancel(Some(Arc::clone(&self.cancel)));
             writer.engine.begin_batch()?;
         }
@@ -90,7 +92,7 @@ impl<'a> Batch<'a> {
 
     pub fn note_statement(&mut self, stmt: &Statement) {
         self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
-            | Statement::CreateIndex(_) | Statement::DropIndex(_));
+            | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::Routine(_) | Statement::Call(_));
     }
 
     /// Publish only successfully committed definitions, before waking a

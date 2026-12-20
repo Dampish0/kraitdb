@@ -307,12 +307,30 @@ impl Plan {
                     state.step(engine, spec, row)?;
                 }
             } else {
+                if let [t] = self.targets.as_slice() {
+                    if engine.engine.returns_set(&t.bound) {
+                        for value in engine.engine.function_rows(engine,&t.bound,row,&[])? {
+                            let mut keys = Vec::new();
+                            for k in &self.sort {
+                                if k.bound == t.bound { keys.push(value.first().cloned().unwrap_or(Value::Null)); }
+                                else { keys.push(eval(engine,&k.bound,row,&[])?); }
+                            }
+                            output.push((value,keys));
+                        }
+                        return Ok(!early || output.len() < offset.saturating_add(limit));
+                    }
+                }
                 output.push(self.project(engine, row, &[])?);
             }
             Ok(!early || output.len() < offset.saturating_add(limit))
         };
         if let Some(table) = base {
-            path.scan(engine.engine, table, |_, row| consume(row))?;
+            let calls = !engine.engine.objects.functions.is_empty() && (
+                self.targets.iter().any(|t| t.bound.can_call()) || self.sort.iter().any(|k| k.bound.can_call())
+                || self.filter.as_ref().map_or(false, Bound::can_call) || self.group.iter().any(Bound::can_call)
+                || self.aggregates.iter().any(|a| a.arg.as_ref().map_or(false, Bound::can_call)
+                    || a.separator.as_ref().map_or(false, Bound::can_call)));
+            path.scan(engine.engine, table, calls, |_, row| consume(row))?;
         } else {
             let source = match &self.set {
                 Some(set) => set.execute(engine, outer)?,

@@ -39,6 +39,7 @@ fn three_valued(value: Option<bool>) -> Value {
 /// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
 pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
     match &b.kind {
+        Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
         Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
         Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Decimal::parse(text).map(Value::Numeric),
@@ -249,6 +250,15 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let mut values = Vec::new();
             for arg in args {
                 values.push(eval(engine, arg, row, aggregates)?);
+            }
+            if let Func::LocalElement(start, len, low) = *func {
+                if let Some(Value::Int4(i)) = values.first() {
+                    let offset = i.checked_sub(low).and_then(|n| usize::try_from(n).ok());
+                    if let Some(n) = offset.filter(|n| *n < len).and_then(|n| start.checked_add(n)) {
+                        return engine.engine.parameter_value(n,b.pos);
+                    }
+                }
+                return Ok(Value::Null);
             }
             function(*func, values)
         }

@@ -1,0 +1,77 @@
+//! Procedural control flow. SQL plans, transactions and cancellation belong
+//! to the host. A dynamic query sees only its USING parameters.
+mod parser;
+mod run;
+mod ddl;
+mod errors;
+pub use ddl::{parse_utility, Utility, Routine, Argument, Trigger};
+pub use parser::{parse, Program};
+pub use run::execute;
+
+use types::{SqlError, Type, Value};
+type Result<T> = std::result::Result<T, SqlError>;
+
+fn err(code: &'static str, message: &str) -> SqlError {
+    SqlError::new(code, message.to_string())
+}
+
+#[derive(Clone, Debug)]
+pub struct Var {
+    pub name: String,
+    pub ty: Type,
+    pub value: Value,
+    pub fields: Option<Vec<Var>>,
+    pub constant: bool,
+    pub required: bool,
+}
+
+impl Var {
+    pub fn new(name: &str, ty: Type, value: Value) -> Var {
+        Var { name: name.to_string(), ty, value, fields: None, constant: false, required: false }
+    }
+
+    pub fn record(name: &str, fields: Vec<Var>) -> Var {
+        let mut v = Var::new(name, Type::Unknown, Value::Null);
+        v.fields = Some(fields);
+        v
+    }
+
+    pub fn text(name: &str, value: &str) -> Var {
+        Var::new(name, Type::Text, Value::Text(value.to_string()))
+    }
+}
+
+#[derive(Default)]
+pub struct Rows {
+    pub columns: Vec<(String, Type)>,
+    pub rows: Vec<Vec<Value>>,
+    pub count: usize,
+}
+
+pub trait Spi {
+    type Mark;
+    fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
+    fn declare(&self, name: &str, spec: &str) -> Result<Var>;
+    fn mark(&self) -> Result<Self::Mark>;
+    fn rollback(&mut self, mark: Self::Mark) -> Result<()>;
+    fn check(&self) -> Result<()>;
+    fn notice(&mut self, severity: &'static str, error: SqlError);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn blocks() {
+        assert!(parse("DECLARE n int := 0; BEGIN FOR i IN 1..5 LOOP n := n+i; END LOOP; RETURN n; END").is_ok());
+        assert!(parse("BEGIN LOOP END;").is_err());
+        assert!(parse(&"BEGIN ".repeat(100)).is_err());
+    }
+
+    #[test]
+    fn definitions() {
+        assert!(matches!(parse_utility("CREATE FUNCTION f(x int default 1) RETURNS int RETURN x"),
+            Ok(Utility::Create(f)) if f.language == "sql" && f.args.len() == 1 && f.body == "SELECT x"));
+        assert!(parse_utility("DO $$ BEGIN NULL; END $$").is_ok());
+    }
+}

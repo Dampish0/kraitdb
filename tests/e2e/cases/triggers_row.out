@@ -1,0 +1,251 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE tr_base(id int PRIMARY KEY,v int NOT NULL,note text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+CREATE UNIQUE INDEX tr_u ON tr_base(v);
+--
+tag: CREATE INDEX
+
+=== #3 (line 3)
+CREATE FUNCTION tr_adjust() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id<0 THEN RETURN NULL; END IF; NEW.v:=coalesce(NEW.v,0)+1; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 4)
+CREATE TRIGGER tr_adjust BEFORE INSERT OR UPDATE OF v ON tr_base FOR EACH ROW EXECUTE FUNCTION tr_adjust();
+--
+tag: CREATE TRIGGER
+
+=== #5 (line 5)
+INSERT INTO tr_base VALUES(1,10,'a'),(2,20,'b'),(-1,30,'skip');
+--
+tag: INSERT 0 2
+
+=== #6 (line 6)
+INSERT INTO tr_base VALUES(3,NULL,'missing');
+--
+tag: INSERT 0 1
+
+=== #7 (line 7)
+INSERT INTO tr_base VALUES(4,10,'dup');
+--
+ERROR 23505 duplicate key value violates unique constraint "tr_u" [DETAIL: Key (v)=(11) already exists.]
+
+=== #8 (line 8)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: 1 | 11 | a
+row: 2 | 21 | b
+row: 3 | 1 | missing
+tag: SELECT 3
+
+=== #9 (line 9)
+SELECT id FROM tr_base WHERE v=11;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #10 (line 10)
+UPDATE tr_base SET note='unchanged' WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #11 (line 11)
+UPDATE tr_base SET v=v WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #12 (line 12)
+SELECT id FROM tr_base WHERE v=11;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #13 (line 13)
+SELECT id FROM tr_base WHERE v=12;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #14 (line 14)
+UPDATE tr_base SET v=NULL WHERE id=2;
+--
+ERROR 23505 duplicate key value violates unique constraint "tr_u" [DETAIL: Key (v)=(1) already exists.]
+
+=== #15 (line 15)
+UPDATE tr_base SET id=-2,v=v WHERE id=2;
+--
+tag: UPDATE 0
+
+=== #16 (line 16)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: 1 | 12 | unchanged
+row: 2 | 21 | b
+row: 3 | 1 | missing
+tag: SELECT 3
+
+=== #17 (line 17)
+ALTER TABLE tr_base DISABLE TRIGGER tr_adjust;
+--
+tag: ALTER TABLE
+
+=== #18 (line 18)
+INSERT INTO tr_base VALUES(-1,30,'allowed');
+--
+tag: INSERT 0 1
+
+=== #19 (line 19)
+INSERT INTO tr_base VALUES(4,NULL,'no default');
+--
+ERROR 23502 null value in column "v" of relation "tr_base" violates not-null constraint
+
+=== #20 (line 20)
+ALTER TABLE tr_base ENABLE TRIGGER tr_adjust;
+--
+tag: ALTER TABLE
+
+=== #21 (line 21)
+INSERT INTO tr_base VALUES(-2,40,'skipped');
+--
+tag: INSERT 0 0
+
+=== #22 (line 22)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: -1 | 30 | allowed
+row: 1 | 12 | unchanged
+row: 2 | 21 | b
+row: 3 | 1 | missing
+tag: SELECT 4
+
+=== #23 (line 23)
+CREATE FUNCTION tr_protect() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id=1 THEN RETURN NULL; END IF; RETURN OLD; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #24 (line 24)
+CREATE TRIGGER protect BEFORE DELETE ON tr_base FOR EACH ROW EXECUTE PROCEDURE tr_protect();
+--
+tag: CREATE TRIGGER
+
+=== #25 (line 25)
+DELETE FROM tr_base WHERE id=1;
+--
+tag: DELETE 0
+
+=== #26 (line 26)
+DELETE FROM tr_base WHERE id<0;
+--
+tag: DELETE 1
+
+=== #27 (line 27)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: 1 | 12 | unchanged
+row: 2 | 21 | b
+row: 3 | 1 | missing
+tag: SELECT 3
+
+=== #28 (line 28)
+CREATE FUNCTION tr_check() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forbidden %', NEW.id; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #29 (line 29)
+CREATE TRIGGER reject AFTER INSERT ON tr_base FOR EACH ROW WHEN (NEW.id=8) EXECUTE FUNCTION tr_check();
+--
+tag: CREATE TRIGGER
+
+=== #30 (line 30)
+INSERT INTO tr_base VALUES(7,70,'ok'),(8,80,'reject');
+--
+ERROR P0001 forbidden 8
+
+=== #31 (line 31)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: 1 | 12 | unchanged
+row: 2 | 21 | b
+row: 3 | 1 | missing
+tag: SELECT 3
+
+=== #32 (line 32)
+INSERT INTO tr_base SELECT id+10,v+100,note FROM tr_base;
+--
+tag: INSERT 0 3
+
+=== #33 (line 33)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: 1 | 12 | unchanged
+row: 2 | 21 | b
+row: 3 | 1 | missing
+row: 11 | 113 | unchanged
+row: 12 | 122 | b
+row: 13 | 102 | missing
+tag: SELECT 6
+
+=== #34 (line 34)
+DROP TRIGGER reject ON tr_base;
+--
+tag: DROP TRIGGER
+
+=== #35 (line 35)
+DROP TRIGGER protect ON tr_base;
+--
+tag: DROP TRIGGER
+
+=== #36 (line 36)
+DELETE FROM tr_base WHERE id=1;
+--
+tag: DELETE 1
+
+=== #37 (line 37)
+SELECT * FROM tr_base ORDER BY id;
+--
+columns: id (int4 23) | v (int4 23) | note (text 25)
+row: 2 | 21 | b
+row: 3 | 1 | missing
+row: 11 | 113 | unchanged
+row: 12 | 122 | b
+row: 13 | 102 | missing
+tag: SELECT 5
+
+=== #38 (line 38)
+DROP TRIGGER tr_adjust ON tr_base;
+--
+tag: DROP TRIGGER
+
+=== #39 (line 39)
+DROP FUNCTION tr_check();
+--
+tag: DROP FUNCTION
+
+=== #40 (line 40)
+DROP FUNCTION tr_protect();
+--
+tag: DROP FUNCTION
+
+=== #41 (line 41)
+DROP FUNCTION tr_adjust();
+--
+tag: DROP FUNCTION
+
+=== #42 (line 42)
+DROP TABLE tr_base;
+--
+tag: DROP TABLE

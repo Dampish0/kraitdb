@@ -1,0 +1,143 @@
+//! A firing queue belongs to one statement, including a multi-frame COPY.
+//! Nested SQL receives its own queue. WHEN sees the row at enqueue time.
+use super::*;
+use plpgsql::{Spi, Trigger, Var};
+
+pub(super) struct Events {
+    table: String,
+    op: &'static str,
+    triggers: Vec<Trigger>,
+    after: Vec<(usize,Vec<Var>)>,
+    projection: Option<query::Plan>,
+    result: QueryResult,
+    count: usize,
+}
+
+impl Engine {
+    pub(super) fn trigger_table(&self, name: &str) -> Result<&Table,SqlError> {
+        self.tables.get(name.strip_prefix("public.").unwrap_or(name)).ok_or_else(||
+            SqlError::new("42P01", format!("relation \"{}\" does not exist",name)))
+    }
+
+    pub(super) fn trigger_id(&self, name: &str) -> Result<u32,SqlError> {
+        for (&id, f) in &self.objects.functions {
+            if f.name == name && f.args.is_empty() {
+                if f.trigger { return Ok(id); }
+                return Err(SqlError::new("42P17", format!("function {} must return type trigger",name)));
+            }
+        }
+        Err(SqlError::new("42883", format!("function {}() does not exist",name)))
+    }
+
+    pub(super) fn returning(&self, name: &str, items: &[SelectItem]) -> Result<Option<query::Plan>,SqlError> {
+        if items.is_empty() { return Ok(None); }
+        let mut s = Select::default();
+        s.items = items.to_vec();
+        let name = QualifiedName { schema: None, name: name.to_string(), position: 0 };
+        let first = sql::TableRef { name, derived: None, function: None, alias: None, columns: Vec::new() };
+        s.from.push(sql::FromItem { first, joins: Vec::new() });
+        Ok(Some(self.plan(&s,None,None)?))
+    }
+
+    pub(super) fn events(&mut self, table: &str, op: &'static str, cols: &[String], items: &[SelectItem])
+        -> Result<Events,SqlError> {
+        let mut triggers: Vec<_> = self.objects.triggers.values().filter(|(t,_)|
+            t.enabled && t.table == table && t.events.iter().any(|e| e == op) &&
+            (op != "UPDATE" || t.columns.is_empty() || t.columns.iter().any(|c| cols.contains(c))))
+            .map(|(t,_)| t.clone()).collect();
+        triggers.sort_by(|a,b| a.name.cmp(&b.name));
+        let projection = self.returning(table,items)?;
+        let mut result = QueryResult::command(String::new());
+        result.columns = projection.as_ref().map(|p| self.result_columns(p));
+        let e = Events { table: table.to_string(), op, triggers, after: Vec::new(), projection, result, count: 0 };
+        e.statement(self,true)?;
+        Ok(e)
+    }
+
+    fn trigger_vars(&mut self, t: &Trigger, op: &str, old: Option<&Row>, new: Option<&Row>)
+        -> Result<Option<Vec<Var>>,SqlError> {
+        let table = self.trigger_table(&t.table)?;
+        let record = |name: &str, row: Option<&Row>| {
+            Var::record(name, table.columns.iter().enumerate().map(|(i,c)|
+                Var::new(&c.name,c.ty,row.and_then(|r| r.get(i)).cloned().unwrap_or(Value::Null))).collect())
+        };
+        let mut vars = vec![record("old",old),record("new",new),
+            Var::text("tg_op",op), Var::text("tg_name",&t.name),
+            Var::text("tg_when",if t.before { "BEFORE" } else { "AFTER" }),
+            Var::text("tg_level",if t.row { "ROW" } else { "STATEMENT" }),
+            Var::text("tg_table_name",&t.table), Var::text("tg_table_schema","public"),
+            Var::new("tg_nargs",Type::Int4,Value::Int4(i32::try_from(t.args.len()).unwrap_or(i32::MAX)))];
+        for (i,s) in t.args.iter().enumerate() { vars.push(Var::text(&format!("tg_argv[{}]",i),s)); }
+        if !t.condition.is_empty() {
+            let r = self.query(&format!("SELECT {}",t.condition),&vars,false)?;
+            if !r.rows.first().and_then(|r| r.first()).map_or(false,is_true) { return Ok(None); }
+        }
+        Ok(Some(vars))
+    }
+}
+
+impl Events {
+    fn statement(&self, db: &mut Engine, before: bool) -> Result<(),SqlError> {
+        for t in &self.triggers {
+            if t.row || t.before != before { continue; }
+            if let Some(vars) = db.trigger_vars(t,self.op,None,None)? {
+                db.invoke(db.trigger_id(&t.function)?,Vec::new(),vars)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// BEFORE ROW runs before constraints and key projection. A NULL result
+    /// skips the physical edit, the RETURNING row and the affected-row count.
+    pub fn write(&mut self, db: &mut Engine, tid: Option<store::Tid>, old: Option<Row>, mut new: Option<Row>)
+        -> Result<bool,SqlError> {
+        db.check_cancel()?;
+        for t in &self.triggers {
+            if !t.row || !t.before { continue; }
+            if let Some(vars) = db.trigger_vars(t,self.op,old.as_ref(),new.as_ref())? {
+                let mut rows = db.invoke(db.trigger_id(&t.function)?,Vec::new(),vars)?;
+                let row = match rows.pop() { Some(r) => r, None => return Ok(false) };
+                if row.len() != db.trigger_table(&self.table)?.columns.len() {
+                    return Err(SqlError::new("42804","returned row structure does not match the structure of the triggering table".to_string()));
+                }
+                if new.is_some() { new = Some(row); }
+            }
+        }
+        let (table,tx) = db.writer(&self.table)?;
+        if let Some(row) = new.take() { new = Some(check_row(table,row)?); }
+        let changed = match (tid,&old,&new) {
+            (None,None,Some(row)) => { table.insert(tx,row.clone())?; row }
+            (Some(id),Some(prev),Some(row)) => { table.update(tx,id,prev,row)?; row }
+            (Some(id),Some(prev),None) => { table.delete(tx,id,prev)?; prev }
+            _ => return Err(no_transaction()),
+        };
+        self.count = self.count.saturating_add(1);
+        for (i,t) in self.triggers.iter().enumerate() {
+            if !t.row || t.before { continue; }
+            if let Some(vars) = db.trigger_vars(t,self.op,old.as_ref(),new.as_ref())? {
+                self.after.push((i,vars));
+            }
+        }
+        if let Some(p) = &self.projection {
+            let mut row = Vec::new();
+            for target in &p.targets { row.push(eval(&Execution::new(db),&target.bound,changed,&[])?); }
+            self.result.rows.push(format_row(&row));
+        }
+        Ok(true)
+    }
+
+    pub fn fire(&mut self, db: &mut Engine) -> Result<(),SqlError> {
+        for (i,vars) in std::mem::take(&mut self.after) {
+            let t = self.triggers.get(i).ok_or_else(no_transaction)?;
+            db.invoke(db.trigger_id(&t.function)?,Vec::new(),vars)?;
+        }
+        self.statement(db,false)
+    }
+
+    pub fn finish(mut self, db: &mut Engine) -> Result<QueryResult,SqlError> {
+        self.fire(db)?;
+        let prefix = if self.op == "INSERT" { "INSERT 0" } else { self.op };
+        self.result.tag = format!("{} {}", prefix,self.count);
+        Ok(self.result)
+    }
+}
