@@ -1,0 +1,117 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_setting;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #3 (line 5)
+CREATE TABLE m_setting(d date);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+INSERT INTO m_setting VALUES ('2024-05-01');
+--
+tag: INSERT 0 1
+
+=== #5 (line 7)
+SET DateStyle TO 'ISO, MDY';
+--
+tag: SET
+
+=== #6 (line 8)
+SHOW DateStyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #7 (line 9)
+SET IntervalStyle TO postgres;
+--
+tag: SET
+
+=== #8 (line 10)
+SHOW IntervalStyle;
+--
+columns: IntervalStyle (text 25)
+row: postgres
+tag: SHOW
+
+=== #9 (line 11)
+SET statement_timeout='2s';
+--
+tag: SET
+
+=== #10 (line 12)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 2s
+tag: SHOW
+
+=== #11 (line 13)
+RESET statement_timeout;
+--
+tag: RESET
+
+=== #12 (line 14)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 0
+tag: SHOW
+
+=== #13 (line 15)
+SET search_path TO public;
+--
+tag: SET
+
+=== #14 (line 16)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: public
+tag: SHOW
+
+=== #15 (line 17)
+SET application_name='types';
+--
+tag: SET
+
+=== #16 (line 18)
+SHOW application_name;
+--
+columns: application_name (text 25)
+row: types
+tag: SHOW
+
+=== #17 (line 19)
+UPDATE m_setting SET d=d+1;
+--
+tag: UPDATE 1
+
+=== #18 (line 20)
+SELECT d FROM m_setting ORDER BY d;
+--
+columns: d (date 1082)
+row: 2024-05-02
+tag: SELECT 1
+
+=== #19 (line 21)
+SHOW unknown_setting;
+--
+ERROR 42704 unrecognized configuration parameter "unknown_setting"
+
+=== #20 (line 22)
+DROP TABLE m_setting;
+--
+tag: DROP TABLE

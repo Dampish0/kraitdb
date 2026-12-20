@@ -234,7 +234,7 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                 let flag = Arc::new(AtomicBool::new(false));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, (secret, Arc::clone(&flag)));
                 let result = welcome(stream, pid, secret, user, application)
-                    .and_then(|_| protocol::messages(stream, engine, flag));
+                    .and_then(|_| protocol::messages(stream, engine, flag, application));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
                 return result;
             }

@@ -15,8 +15,7 @@ client() {
 }
 client psql -X < psql.sql
 python -B cancel.py "$local_port"
-# The durable server lacks timestamp columns. Use the adjusted script.
-if [ "$1" = krait ]; then exec sh compat.sh; fi
-client pgbench -i
-client pgbench -M extended -t 200 -c 4
-client pgbench -M prepared -t 200 -c 4
+client pgbench -i -s 1
+for mode in simple extended prepared; do
+    client pgbench -M "$mode" -c 4 -t 200
+done

@@ -262,6 +262,8 @@ def received_tag(c):
 
 
 def verify(c, committed, pending):
+    assert query(c, "select * from typed").rows == [
+        ["123456789012345678901234567890123456789.460", "2024-01-01 00:00:00+00", '{"a": 2}']]
     actual = query(c, "select i from ledger order by i").rows
     expected = [[str(i)] for i in committed]
     if pending is not None and actual == expected + [[str(pending)]]:
@@ -282,6 +284,9 @@ def crash(root, n):
     acks = 0
     with server(root), connect() as c:
         query(c, """create table ledger(i int primary key);
+                    create table typed(n numeric(44,3), z timestamptz, j jsonb);
+                    insert into typed values (123456789012345678901234567890123456789.4599,
+                                              '2024-01-01 02:00:00+02','{"a":2}');
                     create table total(n int); insert into total values(0);
                     create table payload(i int primary key, v text)""")
         query(c, "insert into payload values " +
@@ -302,7 +307,7 @@ def crash(root, n):
                 print(2*i, file=log, flush=True)
                 committed.append(2*i)
                 acks += 1
-                query(c, f"begin; insert into ledger values(-{i}); delete from total; rollback")
+                query(c, f"begin; insert into ledger values(-{i}); delete from total; delete from typed; rollback")
                 mode = i % 7
                 if mode <= 3:
                     query(c, f"begin; insert into ledger values({2*i+1}); update total set n=n+{2*i+1}", "T")

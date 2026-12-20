@@ -67,7 +67,10 @@ fn interval_text(m: i32, d: i32, t: i64) -> String {
 }
 
 impl Zone {
-    pub(super) fn text(self) -> String {
+    /// Seconds east of UTC. timetz on the wire uses the opposite sign.
+    pub fn seconds(self) -> i32 { self.0 }
+
+    pub fn text(self) -> String {
         let v = self.0.abs();
         let mut s = format!("{}{:02}", if self.0 < 0 { "-" } else { "+" }, v / 3600);
         if v % 3600 != 0 { s.push_str(&format!(":{:02}", v / 60 % 60)); }
@@ -110,5 +113,72 @@ impl Temporal {
         }
         if y <= 0 { out.push_str(" BC"); }
         out
+    }
+}
+
+impl Temporal {
+    /// IntervalStyle changes only presentation. Keep month, day and time
+    /// signs separate, widening before negating the extreme field values.
+    pub fn format_style(self, zone: Zone, style: &str) -> String {
+        let (m,d,t) = match self.0 {
+            I(m,d,t) if self.isfinite() => (m as i128,d as i128,t as i128),
+            _ => return self.format(zone),
+        };
+        let h = t / HOUR as i128;
+        let min = t / MINUTE as i128 % 60;
+        let us = t % MINUTE as i128;
+        let seconds = |v: i128| {
+            let frac = (v % SECOND as i128).abs();
+            let sign = if v < 0 { "-" } else { "" };
+            let mut s = format!("{}{}",sign,v.abs()/SECOND as i128);
+            if frac != 0 { s.push_str(format!(".{:06}",frac).trim_end_matches('0')); }
+            s
+        };
+        match style {
+            "iso_8601" => {
+                let mut out = String::from("P");
+                for (n,u) in [(m/12,"Y"),(m%12,"M"),(d,"D")] {
+                    if n != 0 { out.push_str(&format!("{}{}",n,u)); }
+                }
+                if t != 0 || out.len() == 1 { out.push('T'); }
+                if h != 0 { out.push_str(&format!("{}H",h)); }
+                if min != 0 { out.push_str(&format!("{}M",min)); }
+                if us != 0 || out == "PT" { out.push_str(&format!("{}S",seconds(us))); }
+                out
+            }
+            "sql_standard" => {
+                if m == 0 && d == 0 && t == 0 { return "0".to_string(); }
+                let mixed = (m != 0 && (d != 0 || t != 0)) || (d < 0 && t > 0) || (d > 0 && t < 0);
+                let mut out = String::new();
+                let sign = |v: i128| if v < 0 { "-" } else if mixed { "+" } else { "" };
+                if m != 0 || mixed {
+                    out.push_str(&format!("{}{}-{}",sign(m),m.abs()/12,m.abs()%12));
+                    if !mixed { return out; }
+                    out.push(' ');
+                }
+                if d != 0 || mixed { out.push_str(&format!("{}{} ",sign(d),d.abs())); }
+                let clock = clock_text(t.abs());
+                let suffix = clock.split_once(':').map_or("",|(_,s)| s);
+                out.push_str(&format!("{}{}:{}",if d == 0 || mixed { sign(t) } else { "" },h.abs(),suffix));
+                out
+            }
+            "postgres_verbose" => {
+                let mut out = String::from("@");
+                let negative = if m != 0 { m < 0 } else if d != 0 { d < 0 } else { t < 0 };
+                let k = if negative { -1 } else { 1 };
+                for (v,u) in [(m/12,"year"),(m%12,"mon"),(d,"day"),(h,"hour"),(min,"min"),(us,"sec")] {
+                    if v == 0 { continue; }
+                    let n = k*v;
+                    let sec = u == "sec";
+                    let s = if sec { seconds(n) } else { n.to_string() };
+                    out.push_str(&format!(" {} {}",s,u));
+                    if n != (if sec { SECOND as i128 } else { 1 }) { out.push('s'); }
+                }
+                if out.len() == 1 { out.push_str(" 0"); }
+                if negative { out.push_str(" ago"); }
+                out
+            }
+            _ => self.format(zone),
+        }
     }
 }

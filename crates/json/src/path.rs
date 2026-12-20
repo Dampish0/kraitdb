@@ -417,3 +417,8 @@ impl JsonPath {
 }
 
 mod eval;
+
+// Structural identity for bound constants. SQL has no jsonpath equality operator.
+impl PartialEq for JsonPath {
+    fn eq(&self, rhs: &Self) -> bool { self.to_string() == rhs.to_string() }
+}

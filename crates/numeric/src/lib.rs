@@ -16,7 +16,7 @@ mod wire;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use types::SqlError;
+use sqlbase::SqlError;
 
 const BASE: i32 = 10000;
 const MAX_SCALE: i32 = 16383;

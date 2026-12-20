@@ -1,0 +1,56 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_path;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_path(b jsonb,p jsonpath);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_path VALUES ('{"a":[1,2,3]}','$.a[*]'),('{"a":[0]}','$.a[*]');
+--
+tag: INSERT 0 2
+
+=== #4 (line 6)
+UPDATE m_path SET b=jsonb_set(b,'{a,0}','2');
+--
+tag: UPDATE 2
+
+=== #5 (line 7)
+SELECT b,p,b @? '$.a[*] ? (@ > 2)', b @@ '$.a[0] == 2',jsonb_path_query_first(b,p),jsonb_path_query_array(b,p) FROM m_path ORDER BY b;
+--
+columns: b (? 3802) | p (? 4072) | ?column? (bool 16) | ?column? (bool 16) | jsonb_path_query_first (? 3802) | jsonb_path_query_array (? 3802)
+row: "{\"a\": [2]}" | "$.\"a\"[*]" | f | t | 2 | [2]
+row: "{\"a\": [2, 2, 3]}" | "$.\"a\"[*]" | t | t | 2 | [2, 2, 3]
+tag: SELECT 2
+
+=== #6 (line 8)
+SELECT jsonb_path_exists('{"a":1}','$.a'),jsonb_path_match('{"a":1}','$.a == 1');
+--
+columns: jsonb_path_exists (bool 16) | jsonb_path_match (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT * FROM jsonb_path_query('[1,2]','$[*]') WITH ORDINALITY AS q(v,i) ORDER BY i;
+--
+columns: v (? 3802) | i (int8 20)
+row: 1 | 1
+row: 2 | 2
+tag: SELECT 2
+
+=== #8 (line 10)
+SELECT jsonb_path_exists('{}','$missing');
+--
+ERROR 42704 could not find jsonpath variable "missing"
+
+=== #9 (line 11)
+DROP TABLE m_path;
+--
+tag: DROP TABLE

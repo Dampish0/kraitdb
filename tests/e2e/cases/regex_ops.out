@@ -1,0 +1,42 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_re;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_re(s text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_re VALUES ('ABC'),('abc'),('123');
+--
+tag: INSERT 0 3
+
+=== #4 (line 6)
+UPDATE m_re SET s=lower(s) WHERE s ~ '^[A-Z]';
+--
+tag: UPDATE 1
+
+=== #5 (line 7)
+SELECT s,s ~ 'a',s ~* 'A',s !~ '[0-9]',s !~* 'B' FROM m_re ORDER BY s;
+--
+columns: s (text 25) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: 123 | f | f | f | t
+row: abc | t | t | t | f
+row: abc | t | t | t | f
+tag: SELECT 3
+
+=== #6 (line 8)
+SELECT 'x' ~ '[';
+--
+ERROR 2201B invalid regular expression: brackets [] not balanced
+
+=== #7 (line 9)
+DROP TABLE m_re;
+--
+tag: DROP TABLE

@@ -21,23 +21,21 @@ CREATE TABLE dev_t (x real);
 CREATE TABLE dev_t (x float4);
 -- expect: ERROR 0A000
 CREATE TABLE dev_t (x smallint);
--- expect: ERROR 0A000
 CREATE TABLE dev_t (x numeric);
--- expect: ERROR 0A000
+DROP TABLE dev_t;
 CREATE TABLE dev_t (x numeric(10, 2));
--- expect: ERROR 0A000
+DROP TABLE dev_t;
 CREATE TABLE dev_t (x date);
--- expect: ERROR 0A000
+DROP TABLE dev_t;
 CREATE TABLE dev_t (x timestamp);
+DROP TABLE dev_t;
 -- expect: ERROR 0A000
 SELECT '1.5'::real;
 -- expect: ERROR 0A000
 SELECT CAST(1 AS smallint);
--- expect: ERROR 0A000
 SELECT 1::numeric;
--- expect: ERROR 0A000
 SELECT '2026-12-20'::date;
--- None of those created the table.
+-- The supported types have been dropped again.
 SELECT * FROM dev_t;
 
 -- avg now uses decimal division for integer inputs.

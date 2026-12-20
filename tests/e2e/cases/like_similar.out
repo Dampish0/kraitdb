@@ -1,0 +1,49 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_like;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_like(s text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_like VALUES ('a_b'),('acb'),('ABC');
+--
+tag: INSERT 0 3
+
+=== #4 (line 6)
+UPDATE m_like SET s=lower(s) WHERE s ILIKE 'a%';
+--
+tag: UPDATE 3
+
+=== #5 (line 7)
+SELECT s,s LIKE 'a!_b' ESCAPE '!',s SIMILAR TO 'a(b|c)%',s NOT SIMILAR TO '%c' FROM m_like ORDER BY s;
+--
+columns: s (text 25) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: a_b | t | f | t
+row: abc | f | t | f
+row: acb | f | t | t
+tag: SELECT 3
+
+=== #6 (line 8)
+SELECT substring('foobar' SIMILAR '%#"oba#"%' ESCAPE '#');
+--
+columns: substring (text 25)
+row: oba
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT 'a' LIKE 'x' ESCAPE 'ab';
+--
+ERROR 22025 invalid escape string
+
+=== #8 (line 10)
+DROP TABLE m_like;
+--
+tag: DROP TABLE

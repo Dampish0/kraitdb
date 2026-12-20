@@ -120,7 +120,7 @@ impl Input<'_, '_> {
         for ((name, ty), field) in columns.iter().zip(values) {
             row.push(match field {
                 None => Value::Null,
-                Some(value) => match types::parse_text(*ty, &value) {
+                Some(value) => match types::parse_in(*ty, &value, self.batch.settings.clock()?) {
                     Ok(v) => v,
                     Err(error) => {
                         *self.context = Some(format!("{}, column {}: \"{}\"", prefix, name, value.chars().take(100).collect::<String>()));

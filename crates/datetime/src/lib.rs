@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
-use types::SqlError;
+use sqlbase::SqlError;
 
 mod calendar;
 mod fields;

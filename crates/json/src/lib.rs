@@ -1,6 +1,6 @@
 //! PostgreSQL JSON values. SQL NULL is always outside the value, as None.
 use numeric::Numeric;
-use types::SqlError;
+use sqlbase::SqlError;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -30,7 +30,7 @@ fn depth(n: usize) -> Res<()> {
 }
 
 /// Validated JSON with the original spelling, whitespace and duplicate fields.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Json {
     text: String,
     kind: &'static str,

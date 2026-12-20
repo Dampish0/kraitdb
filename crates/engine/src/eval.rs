@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use types::{arithmetic, cast, codes, compare, negate, Decimal, SqlError, Type, Value};
+use types::{arithmetic, codes, compare, negate, Numeric, SqlError, Type, Value};
 
 use crate::bind::{AggFunc, AggSpec, Bound, CmpOp, Func, Kind};
 use crate::SERVER_VERSION;
@@ -39,15 +39,26 @@ fn three_valued(value: Option<bool>) -> Value {
 /// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
 pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
     match &b.kind {
+        Kind::Call(name,args) => {
+            let mut values = Vec::new();
+            for a in args { values.push(eval(engine,a,row,aggregates)?); }
+            crate::scalar::apply(engine.engine,name,&values,b.ty)
+        }
         Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
         Kind::Const(v) => Ok(v.clone()),
-        Kind::NumericLiteral(text) => Decimal::parse(text).map(Value::Numeric),
+        Kind::NumericLiteral(text) => Numeric::parse(text).map(Value::Number),
         Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Cast { operand, truncate } => {
             let v = eval(engine, operand, row, aggregates)?;
-            let v = cast(&v, operand.ty, b.ty)?;
+            let v = if operand.ty == Type::Interval && b.ty.is_text() {
+                engine.engine.settings.format(&v).map(Value::Text).unwrap_or(Value::Null)
+            } else { types::cast_in(&v, operand.ty, b.ty, engine.engine.clock()?)? };
             Ok(match (v, truncate) {
+                (Value::Number(x), Some(n)) => {
+                    let (p,s) = crate::bind::precision(*n);
+                    Value::Number(x.coerce(p,s)?)
+                }
                 (Value::Bpchar(s), Some(n)) => types::bpchar(&s, *n, true)?,
                 (Value::Text(s), Some(n)) => Value::Text(s.chars().take(*n).collect()),
                 (v, _) => v,
@@ -85,7 +96,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let from = plan.targets.first().map_or(*ty, |t| t.bound.ty);
             let mut answer = Value::Bool(*all);
             for r in plan.execute(engine, row)? {
-                let rhs = cast(r.first().unwrap_or(&Value::Null), from, *ty)?;
+                let rhs = types::cast_in(r.first().unwrap_or(&Value::Null), from, *ty, engine.engine.clock()?)?;
                 match compare(&lhs, &rhs)? {
                     None => answer = Value::Null,
                     Some(o) if matches_order(*op, o) != *all => return Ok(Value::Bool(!*all)),
@@ -177,28 +188,12 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 (Value::Text(t), Value::Text(p)) => (t, p),
                 _ => return Ok(Value::Null),
             };
-            let escape_char = match e {
-                None => Some('\\'),
-                Some(Value::Text(s)) => {
-                    let mut chars = s.chars();
-                    match (chars.next(), chars.next()) {
-                        (None, _) => None,
-                        (Some(c), None) => Some(c),
-                        _ => {
-                            return Err(SqlError::new(
-                                codes::INVALID_ESCAPE_SEQUENCE,
-                                String::from("invalid escape string"),
-                            ))
-                        }
-                    }
-                }
-                Some(_) => return Ok(Value::Null),
+            let escape = match &e {
+                Some(Value::Text(s)) => Some(s.as_str()),
+                None => None,
+                _ => return Ok(Value::Null),
             };
-            let matched = if *case_insensitive {
-                like(&text.to_ascii_lowercase(), &pattern.to_ascii_lowercase(), escape_char)?
-            } else {
-                like(&text, &pattern, escape_char)?
-            };
+            let matched = regex::like(&text,&pattern,escape,*case_insensitive,|| engine.engine.check_cancel().is_err())?;
             Ok(Value::Bool(matched != *negated))
         }
         Kind::Case { whens, else_result } => {
@@ -250,7 +245,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             for arg in args {
                 values.push(eval(engine, arg, row, aggregates)?);
             }
-            function(*func, values)
+            function(*func, values, &engine.engine.settings)
         }
     }
 }
@@ -278,8 +273,8 @@ pub(crate) fn power(x: f64, y: f64) -> Result<Value, SqlError> {
     Ok(Value::Float8(result))
 }
 
-fn function(func: Func, mut values: Vec<Value>) -> Result<Value, SqlError> {
-    if let Func::Builtin(f) = func { return crate::functions::apply(f, &values); }
+fn function(func: Func, mut values: Vec<Value>, settings: &crate::Settings) -> Result<Value, SqlError> {
+    if let Func::Builtin(f) = func { return crate::functions::apply(f, &values, settings); }
     if func == Func::Version {
         return Ok(Value::Text(format!(
             "PostgreSQL {} on x86_64-pc-linux-gnu, compiled by rattle, 64-bit",
@@ -307,88 +302,9 @@ fn function(func: Func, mut values: Vec<Value>) -> Result<Value, SqlError> {
             .map(Value::Int8)
             .ok_or_else(|| SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("bigint out of range"))),
         (Func::Abs, Value::Float8(f)) => Ok(Value::Float8(f.abs())),
-        (Func::Abs, Value::Numeric(d)) => d.abs().map(Value::Numeric),
+        (Func::Abs, Value::Number(d)) => Ok(Value::Number(d.abs())),
         _ => Ok(Value::Null),
     }
-}
-
-/// One element of a `LIKE` pattern.
-#[derive(Clone, Copy, PartialEq)]
-enum Token {
-    Char(char),
-    /// `_`: any one character.
-    One,
-    /// `%`: any run of characters.
-    Many,
-}
-
-fn tokenize(pattern: &str, escape: Option<char>) -> Result<Vec<Token>, SqlError> {
-    let mut tokens = Vec::new();
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
-        if Some(c) == escape {
-            match chars.next() {
-                Some(next) => tokens.push(Token::Char(next)),
-                None => {
-                    return Err(SqlError::new(
-                        codes::INVALID_ESCAPE_SEQUENCE,
-                        String::from("LIKE pattern must not end with escape character"),
-                    ))
-                }
-            }
-        } else if c == '%' {
-            tokens.push(Token::Many);
-        } else if c == '_' {
-            tokens.push(Token::One);
-        } else {
-            tokens.push(Token::Char(c));
-        }
-    }
-    Ok(tokens)
-}
-
-/// Whether `text` matches the `LIKE` pattern. Wildcard matching with one backtrack point, which
-/// is enough for `%` and `_` and takes time proportional to the product of the lengths at worst.
-pub(crate) fn like(text: &str, pattern: &str, escape: Option<char>) -> Result<bool, SqlError> {
-    let tokens = tokenize(pattern, escape)?;
-    let text: Vec<char> = text.chars().collect();
-    let mut t = 0usize;
-    let mut p = 0usize;
-    // The last `%` seen and the text position it was matched up to.
-    let mut star: Option<(usize, usize)> = None;
-    while t < text.len() {
-        match tokens.get(p) {
-            Some(Token::Many) => {
-                star = Some((p, t));
-                p += 1;
-                continue;
-            }
-            Some(Token::One) => {
-                t += 1;
-                p += 1;
-                continue;
-            }
-            Some(Token::Char(c)) if text.get(t) == Some(c) => {
-                t += 1;
-                p += 1;
-                continue;
-            }
-            _ => {}
-        }
-        match star {
-            Some((sp, st)) => {
-                let next = st + 1;
-                star = Some((sp, next));
-                p = sp + 1;
-                t = next;
-            }
-            None => return Ok(false),
-        }
-    }
-    while tokens.get(p) == Some(&Token::Many) {
-        p += 1;
-    }
-    Ok(p == tokens.len())
 }
 
 /// The running state of one aggregate.
@@ -408,7 +324,7 @@ impl AggState {
             Some(arg) => eval(engine, arg, row, &[])?,
             None => Value::Null,
         };
-        if spec.arg.is_some() && value.is_null() {
+        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::JsonArray(_) | AggFunc::JsonObject(_)) {
             return Ok(());
         }
         let sep = match &spec.separator {
@@ -421,18 +337,29 @@ impl AggState {
             crate::catalog::encode_key_part(&sep, &mut key);
             if !self.seen.insert(key) { return Ok(()); }
         }
-        if spec.func == AggFunc::Avg {
+        let zone = engine.engine.settings.zone;
+        match &mut self.value {
+            Accumulator::Array(a,_) => return a.add(crate::scalar::input(&value,&types::format_in(&value,zone).unwrap_or_default())),
+            Accumulator::Object(a,b) => {
+                let k = types::format_in(&value,zone).unwrap_or_default();
+                let v = types::format_in(&sep,zone).unwrap_or_default();
+                let key = crate::scalar::input(&value,&k);
+                let item = crate::scalar::input(&sep,&v);
+                return if *b { a.add_jsonb(key,item) } else { a.add(key,item) };
+            }
+            _ => {}
+        }
+        if spec.func == AggFunc::Avg && spec.ty == Type::Float8 {
             self.count = self.count.checked_add(1).ok_or_else(overflow)?;
         }
         self.value.add(spec.func, value, sep)
     }
 
     pub fn finish(self) -> Result<Value, SqlError> {
-        let value = self.value.finish();
+        let value = self.value.finish()?;
         if self.count == 0 { return Ok(value); }
         match value {
             Value::Float8(x) => Ok(Value::Float8(x / self.count as f64)),
-            Value::Numeric(x) => x.div(&Decimal::from_i64(self.count)).map(Value::Numeric),
             v => Ok(v),
         }
     }
@@ -442,7 +369,9 @@ enum Accumulator {
     Strings(Option<String>),
     Count(i64),
     SumInt(Option<i64>),
-    SumDecimal(Option<Decimal>),
+    Numbers(numeric::Accumulator),
+    Array(json::ArrayAgg,bool),
+    Object(json::ObjectAgg,bool),
     SumFloat(Option<f64>),
     Extreme(Value),
 }
@@ -451,10 +380,14 @@ impl Accumulator {
     pub fn new(spec: &AggSpec) -> Accumulator {
         match spec.func {
             AggFunc::CountStar | AggFunc::Count => Accumulator::Count(0),
+            AggFunc::Stats(op) => Accumulator::Numbers(numeric::Accumulator::new(op)),
+            AggFunc::JsonArray(b) => Accumulator::Array(json::ArrayAgg::default(),b),
+            AggFunc::JsonObject(b) => Accumulator::Object(json::ObjectAgg::default(),b),
             AggFunc::Sum | AggFunc::Avg => match spec.ty {
                 Type::Int8 => Accumulator::SumInt(None),
                 Type::Float8 => Accumulator::SumFloat(None),
-                _ => Accumulator::SumDecimal(None),
+                _ => Accumulator::Numbers(numeric::Accumulator::new(
+                    if spec.func == AggFunc::Avg { numeric::Aggregate::Avg } else { numeric::Aggregate::Sum })),
             },
             AggFunc::StringAgg => Accumulator::Strings(None),
             AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr => Accumulator::Extreme(Value::Null),
@@ -494,19 +427,13 @@ impl Accumulator {
                 };
                 *sum = next;
             }
-            Accumulator::SumDecimal(sum) => {
-                let x = match value {
-                    Value::Int4(x) => Decimal::from_i64(x as i64),
-                    Value::Int8(x) => Decimal::from_i64(x),
-                    Value::Numeric(d) => d,
-                    _ => return Ok(()),
-                };
-                let next = match sum {
-                    None => x,
-                    Some(s) => s.add(&x)?,
-                };
-                *sum = Some(next);
+            Accumulator::Numbers(a) => match value {
+                Value::Int4(x) => a.add_i64(x as i64)?,
+                Value::Int8(x) => a.add_i64(x)?,
+                Value::Number(x) => a.add(&x)?,
+                _ => {}
             }
+            Accumulator::Array(..) | Accumulator::Object(..) => {}
             Accumulator::SumFloat(sum) => {
                 let x = match value {
                     Value::Float8(x) => x,
@@ -549,15 +476,19 @@ impl Accumulator {
         Ok(())
     }
 
-    pub fn finish(self) -> Value {
-        match self {
+    pub fn finish(self) -> Result<Value,SqlError> {
+        Ok(match self {
             Accumulator::Count(n) => Value::Int8(n),
             Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
-            Accumulator::SumDecimal(s) => s.map(Value::Numeric).unwrap_or(Value::Null),
+            Accumulator::Numbers(s) => s.finish()?.map(Value::Number).unwrap_or(Value::Null),
+            Accumulator::Array(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
+            Accumulator::Array(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
+            Accumulator::Object(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
+            Accumulator::Object(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
             Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
             Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
             Accumulator::Extreme(v) => v,
-        }
+        })
     }
 }
 
@@ -582,8 +513,10 @@ mod tests {
             ("abc", "a\\%c", false),
         ];
         for (text, pattern, expected) in cases {
-            assert!(like(text, pattern, Some('\\')) == Ok(expected));
+            assert!(regex::like(text, pattern, None, false, || false) == Ok(expected));
         }
-        assert!(like("a", "a\\", Some('\\')).is_err());
+        // PostgreSQL raises the escape error only if input remains.
+        assert!(regex::like("a", "a\\", None, false, || false) == Ok(false));
+        assert!(regex::like("ab", "a\\", None, false, || false).is_err());
     }
 }

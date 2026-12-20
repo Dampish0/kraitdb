@@ -22,7 +22,10 @@ pub fn receive(oid: u32, bytes: &[u8]) -> Result<String, WireError> {
         701 => f64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?).to_string(),
         19 if bytes.len() >= 64 => return Err(WireError::new("42622", "identifier too long")),
         19 | 25 | 1042 | 1043 => text(bytes)?,
-        _ => return Err(invalid()),
+        _ => {
+            let ty = types::Type::extended(oid).ok_or_else(invalid)?;
+            types::format_text(&types::receive(ty, bytes).map_err(|_| invalid())?).ok_or_else(invalid)?
+        }
     })
 }
 
@@ -36,41 +39,12 @@ pub fn send(oid: u32, value: &str) -> Result<Vec<u8>, WireError> {
         700 => value.parse::<f32>().map_err(|_| invalid())?.to_be_bytes().to_vec(),
         701 => value.parse::<f64>().map_err(|_| invalid())?.to_be_bytes().to_vec(),
         19 | 25 | 1042 | 1043 => value.as_bytes().to_vec(),
-        1700 => numeric(value)?,
+        _ if types::Type::extended(oid).is_some() => {
+            let ty = types::Type::extended(oid).ok_or_else(invalid)?;
+            types::send(&types::parse_text(ty, value).map_err(|_| invalid())?).map_err(|_| invalid())?
+        }
         _ => return Err(invalid()),
     })
-}
-
-/// The weight locates the first nonzero group relative to the decimal
-/// point. Omit zero groups at both ends, preserving the original scale.
-fn numeric(value: &str) -> Result<Vec<u8>, WireError> {
-    let digits = value.strip_prefix('-').unwrap_or(value);
-    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
-    let scale = i16::try_from(frac.len()).map_err(|_| invalid())?;
-    let mut groups = Vec::new();
-    let mut weight = i16::try_from(whole.len().saturating_add(3) / 4).map_err(|_| invalid())? - 1;
-    let padding = (4 - whole.len() % 4) % 4;
-    let mut part = 0i16;
-    let mut n = padding;
-    for byte in whole.bytes().chain(frac.bytes()).chain(std::iter::repeat(b'0').take((4 - frac.len() % 4) % 4)) {
-        if !byte.is_ascii_digit() { return Err(invalid()); }
-        part = part * 10 + (byte - b'0') as i16;
-        n += 1;
-        if n == 4 {
-            if groups.is_empty() && part == 0 { weight = weight.saturating_sub(1); }
-            else { groups.push(part); }
-            n = 0;
-            part = 0;
-        }
-    }
-    while groups.last() == Some(&0) { groups.pop(); }
-    let count = i16::try_from(groups.len()).map_err(|_| invalid())?;
-    let sign = if count > 0 && value.starts_with('-') { 0x4000 } else { 0 };
-    if count == 0 { weight = 0; }
-    let mut out = Vec::new();
-    for word in [count, weight, sign, scale] { out.extend_from_slice(&word.to_be_bytes()); }
-    for group in groups { out.extend_from_slice(&group.to_be_bytes()); }
-    Ok(out)
 }
 
 #[cfg(test)]

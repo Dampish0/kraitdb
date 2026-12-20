@@ -13,7 +13,7 @@ use types::{format_text, Type, Value};
 pub(crate) struct ColumnDef {
     pub name: String,
     pub ty: Type,
-    /// The `n` of `varchar(n)`.
+    /// Character count or packed numeric precision and scale, before VARHDRSZ.
     pub max_length: Option<usize>,
     pub not_null: bool,
     /// The `DEFAULT` expression, bound again each time it's used.
@@ -32,6 +32,10 @@ impl ColumnDef {
     /// The type as PostgreSQL's messages spell it: `character varying(3)`.
     pub fn type_display(&self) -> String {
         match self.max_length {
+            Some(n) if self.ty == Type::Numeric => {
+                let (p,s) = crate::bind::precision(n);
+                format!("numeric({},{})",p,s)
+            }
             Some(n) => format!("{}({})", self.ty.name(), n),
             None => String::from(self.ty.name()),
         }
@@ -137,7 +141,7 @@ impl Table {
             crate::params::check_cancel(cancel)?;
             if row.len() != self.columns.len() || self.columns.iter().zip(&row).any(|(c, v)| {
                 if v.is_null() { return c.not_null; }
-                !matches!((c.ty, v),
+                c.ty != types::type_of(v) && !matches!((c.ty, v),
                     (Type::Bool, Value::Bool(_)) | (Type::Int4, Value::Int4(_)) |
                     (Type::Int8, Value::Int8(_)) | (Type::Float8, Value::Float8(_)) |
                     (Type::Text | Type::Varchar, Value::Text(_)) | (Type::Bpchar, Value::Bpchar(_)))
@@ -194,16 +198,14 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
             out.extend_from_slice(&(s.len() as u64).to_be_bytes());
             out.extend_from_slice(s.as_bytes());
         }
-        Value::Numeric(d) => {
-            out.push(5);
-            let mut mantissa = d.mantissa;
-            let mut scale = d.scale;
-            while scale > 0 && mantissa % 10 == 0 {
-                mantissa /= 10;
-                scale -= 1;
-            }
-            out.extend_from_slice(&mantissa.to_be_bytes());
-            out.extend_from_slice(&scale.to_be_bytes());
+        Value::Number(d) => { out.push(5); out.extend_from_slice(&d.key()); }
+        Value::Temporal(t) => { out.push(7); out.extend_from_slice(&t.key()); }
+        Value::Jsonb(j) => { out.push(8); out.extend_from_slice(&j.key()); }
+        other => {
+            out.push(9);
+            let text = format_text(other).unwrap_or_default();
+            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
         }
     }
 }

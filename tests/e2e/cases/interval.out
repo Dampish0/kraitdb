@@ -1,0 +1,106 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_span;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_span(i interval);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_span VALUES ('1 month'),('1 day 02:03:04.5');
+--
+tag: INSERT 0 2
+
+=== #4 (line 6)
+UPDATE m_span SET i=i+interval '1 hour';
+--
+tag: UPDATE 2
+
+=== #5 (line 7)
+SELECT i,i*2,i/2,date '2024-01-31'+i,justify_interval(i) FROM m_span ORDER BY i;
+--
+columns: i (? 1186) | ?column? (? 1186) | ?column? (? 1186) | ?column? (timestamp 1114) | justify_interval (? 1186)
+row: 1 day 03:03:04.5 | 2 days 06:06:09 | 13:31:32.25 | 2024-02-01 03:03:04.5 | 1 day 03:03:04.5
+row: 1 mon 01:00:00 | 2 mons 02:00:00 | 15 days 00:30:00 | 2024-02-29 01:00:00 | 1 mon 01:00:00
+tag: SELECT 2
+
+=== #6 (line 8)
+SELECT make_interval(1,2,3,4,5,6,7.5),justify_hours(interval '26 hours'),justify_days(interval '35 days');
+--
+columns: make_interval (? 1186) | justify_hours (? 1186) | justify_days (? 1186)
+row: 1 year 2 mons 25 days 05:06:07.5 | 1 day 02:00:00 | 1 mon 5 days
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT date_bin(interval '15 minutes',timestamp '2024-03-01 10:17',timestamp '2000-01-01');
+--
+columns: date_bin (timestamp 1114)
+row: 2024-03-01 10:15:00
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT interval '1 day'/0;
+--
+ERROR 22012 division by zero
+
+=== #9 (line 11)
+SET IntervalStyle = 'iso_8601';
+--
+tag: SET
+
+=== #10 (line 12)
+SELECT i, i::text FROM m_span ORDER BY m_span.i;
+--
+columns: i (? 1186) | i (text 25)
+row: P1DT3H3M4.5S | P1DT3H3M4.5S
+row: P1MT1H | P1MT1H
+tag: SELECT 2
+
+=== #11 (line 13)
+SET IntervalStyle = 'sql_standard';
+--
+tag: SET
+
+=== #12 (line 14)
+SELECT i FROM m_span ORDER BY i;
+--
+columns: i (? 1186)
+row: 1 3:03:04.5
+row: +0-1 +0 +1:00:00
+tag: SELECT 2
+
+=== #13 (line 15)
+SET IntervalStyle = 'postgres_verbose';
+--
+tag: SET
+
+=== #14 (line 16)
+SELECT i FROM m_span ORDER BY i;
+--
+columns: i (? 1186)
+row: @ 1 day 3 hours 3 mins 4.5 secs
+row: @ 1 mon 1 hour
+tag: SELECT 2
+
+=== #15 (line 17)
+RESET IntervalStyle;
+--
+tag: RESET
+
+=== #16 (line 18)
+SELECT make_interval(days => 4, hours => 2, secs => 0.5);
+--
+columns: make_interval (? 1186)
+row: 4 days 02:00:00.5
+tag: SELECT 1
+
+=== #17 (line 19)
+DROP TABLE m_span;
+--
+tag: DROP TABLE

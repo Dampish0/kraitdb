@@ -15,6 +15,7 @@ pub enum Statement {
     Execute(String, Vec<Expr>),
     Deallocate(Option<String>),
     Copy(CopyStatement),
+    Setting { command: String, name: String, value: Option<String> },
     Begin,
     Commit,
     Rollback,
@@ -93,6 +94,7 @@ pub struct Insert {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRef {
+    pub function: Option<(Expr, bool)>,
     pub derived: Option<Box<Select>>,
     pub name: QualifiedName,
     pub alias: Option<String>,

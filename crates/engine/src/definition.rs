@@ -7,7 +7,7 @@ use sql::{BinaryOp, Expr, ExprKind, TypeName, UnaryOp, WhenClause};
 use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in Krait catalog".to_string())
@@ -197,7 +197,8 @@ impl<'a> Reader<'a> {
     }
 
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
-        if self.byte()? != VERSION { return Err(invalid()); }
+        let version = self.byte()?;
+        if version != 1 && version != VERSION { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -211,12 +212,19 @@ impl<'a> Reader<'a> {
             let ty = match self.short()? {
                 16 => Type::Bool, 20 => Type::Int8, 23 => Type::Int4, 25 => Type::Text,
                 701 => Type::Float8, 1042 => Type::Bpchar, 1043 => Type::Varchar,
+                oid if version == VERSION => Type::extended(oid as u32).ok_or_else(invalid)?,
                 _ => return Err(invalid()),
             };
             let mut buf = [0; 4];
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
+                n if n >= 4 && ty == Type::Numeric => {
+                    let raw = (n - 4) as usize;
+                    let (p, s) = crate::bind::precision(raw);
+                    if !(1..=1000).contains(&p) || s.abs() > 1000 || raw & 0xf800 != 0 { return Err(invalid()); }
+                    Some(raw)
+                }
                 n if n >= 5 && n <= 10485764 && matches!(ty, Type::Bpchar | Type::Varchar) =>
                     Some((n - 4) as usize),
                 _ => return Err(invalid()),
@@ -260,6 +268,8 @@ impl<'a> Reader<'a> {
             "<" => Ok(Lt), "<=" => Ok(LtEq), ">" => Ok(Gt), ">=" => Ok(GtEq),
             "+" => Ok(Add), "-" => Ok(Sub), "*" => Ok(Mul), "/" => Ok(Div),
             "%" => Ok(Mod), "^" => Ok(Pow), "||" => Ok(Concat),
+            s @ ("->" | "->>" | "#>" | "#>>" | "@>" | "<@" | "?" | "?|" | "?&" |
+                "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*") => Ok(Other(s.to_string())),
             _ => Err(invalid()),
         }
     }
@@ -318,5 +328,17 @@ impl<'a> Reader<'a> {
         };
         let height = kind.child_height().checked_add(1).ok_or_else(invalid)?;
         Ok(Expr { kind, height, position: 0 })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_one_catalog() {
+        // t(x int4), no default or primary key.
+        let b = [1,1,0,b't',0,0,1,0,1,0,b'x',23,0,255,255,255,255,0,0,0,0];
+        assert!(Reader(&b).table(100).is_ok());
     }
 }

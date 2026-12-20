@@ -23,7 +23,7 @@ pub fn make_date(year: i32, month: i32, day: i32) -> Res<Temporal> {
 fn hms(h: i32, m: i32, s: f64) -> String {
     let sec = if s >= 0.0 && s < 10.0 && s.fract() == 0.0 {
         format!("0{}",s as i32)
-    } else { types::format_float8(s) };
+    } else { sqlbase::format_float8(s) };
     format!("{}:{:02}:{}", h,m,sec)
 }
 
@@ -58,7 +58,7 @@ pub fn to_timestamp(seconds: f64) -> Res<Temporal> {
     if us >= (-JULIAN * DAY) as f64 && us < END_TS as f64 {
         return stamp(Timestamptz, us as i128);
     }
-    Err(SqlError::new("22008", format!("timestamp out of range: \"{}\"",types::format_float8(seconds))))
+    Err(SqlError::new("22008", format!("timestamp out of range: \"{}\"",sqlbase::format_float8(seconds))))
 }
 
 impl Temporal {

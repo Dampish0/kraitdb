@@ -29,12 +29,7 @@ while the reference is running.
 
 The runner exercises psql's `\bind` and `\copy` in both CSV directions,
 then `cancel.py` checks CancelRequest with wrong and correct keys and
-reuses the connection. For Krait it finishes with `compat.sh`, which
-can also be run separately with the same environment. The reference
-mode (`sh tests/clients/run.sh reference`) uses stock pgbench instead.
-
-Krait lacks timestamp columns and CURRENT_TIMESTAMP. The adjusted run
-uses text for history.mtime and NULL in place of CURRENT_TIMESTAMP,
-with the stock COPY generator, VACUUM and primary key steps. Both
-extended and prepared modes run four clients with 200 transactions each
-at scale one. Report the adjusted results separately from stock pgbench.
+reuses the connection. Both targets run stock pgbench at scale one,
+with four clients and 200 transactions per client in simple, extended
+and prepared mode. Use the same environment with
+`sh tests/clients/run.sh reference` for PostgreSQL.

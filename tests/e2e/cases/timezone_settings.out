@@ -1,0 +1,70 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_zone;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #3 (line 5)
+CREATE TABLE m_zone(z timestamptz);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+INSERT INTO m_zone VALUES ('2024-01-01 02:00:00+02'),('2024-02-01');
+--
+tag: INSERT 0 2
+
+=== #5 (line 7)
+SET TIME ZONE 'UTC+03';
+--
+tag: SET
+
+=== #6 (line 8)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: UTC+03
+tag: SHOW
+
+=== #7 (line 9)
+UPDATE m_zone SET z=z+interval '1 hour';
+--
+tag: UPDATE 2
+
+=== #8 (line 10)
+SELECT z,z AT TIME ZONE 'UTC',z::date FROM m_zone ORDER BY m_zone.z;
+--
+columns: z (timestamptz 1184) | timezone (timestamp 1114) | z (date 1082)
+row: 2023-12-31 22:00:00-03 | 2024-01-01 01:00:00 | 2023-12-31
+row: 2024-01-31 22:00:00-03 | 2024-02-01 01:00:00 | 2024-01-31
+tag: SELECT 2
+
+=== #9 (line 11)
+RESET TimeZone;
+--
+tag: RESET
+
+=== #10 (line 12)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: UTC
+tag: SHOW
+
+=== #11 (line 13)
+SET TimeZone='Bad/Zone';
+--
+ERROR 22023 invalid value for parameter "TimeZone": "Bad/Zone"
+
+=== #12 (line 14)
+DROP TABLE m_zone;
+--
+tag: DROP TABLE

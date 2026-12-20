@@ -7,7 +7,7 @@ rattle_library(
         "//crates/sql",
         "//crates/store",
         "//crates/types",
-        "@rattle//library/std",
+        "//crates/numeric", "//crates/datetime", "//crates/json", "//crates/regex", "@rattle//library/std",
     ],
 )
 

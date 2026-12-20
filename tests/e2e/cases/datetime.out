@@ -1,0 +1,107 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_date;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #3 (line 5)
+CREATE TABLE m_date(d date,t time,s timestamp,z timestamptz);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+INSERT INTO m_date VALUES ('2024-02-29','12:34:56.123','2024-02-29 12:00','2024-02-29 12:00+02'),('2023-01-31','00:01','2023-01-31','2023-01-31 00:00+00');
+--
+tag: INSERT 0 2
+
+=== #5 (line 7)
+UPDATE m_date SET s=d+t;
+--
+tag: UPDATE 2
+
+=== #6 (line 8)
+SELECT d,t,s,z,d+2,d-DATE '2000-01-01',s::date,z::timestamp FROM m_date ORDER BY m_date.s;
+--
+columns: d (date 1082) | t (time 1083) | s (timestamp 1114) | z (timestamptz 1184) | ?column? (date 1082) | ?column? (int4 23) | s (date 1082) | z (timestamp 1114)
+row: 2023-01-31 | 00:01:00 | 2023-01-31 00:01:00 | 2023-01-31 00:00:00+00 | 2023-02-02 | 8431 | 2023-01-31 | 2023-01-31 00:00:00
+row: 2024-02-29 | 12:34:56.123 | 2024-02-29 12:34:56.123 | 2024-02-29 10:00:00+00 | 2024-03-02 | 8825 | 2024-02-29 | 2024-02-29 10:00:00
+tag: SELECT 2
+
+=== #7 (line 9)
+SELECT extract(year FROM d), date_part('hour',t),date_trunc('month',s),age(s,timestamp '2023-01-01'),to_char(s,'YYYY-MM-DD') FROM m_date ORDER BY d;
+--
+columns: extract (numeric 1700) | date_part (float8 701) | date_trunc (timestamp 1114) | age (? 1186) | to_char (text 25)
+row: 2023 | 0 | 2023-01-01 00:00:00 | 30 days 00:01:00 | 2023-01-31
+row: 2024 | 12 | 2024-02-01 00:00:00 | 1 year 1 mon 28 days 12:34:56.123 | 2024-02-29
+tag: SELECT 2
+
+=== #8 (line 10)
+SELECT make_date(2001,2,3),make_time(1,2,3.5),make_timestamp(2000,1,1,0,0,1),make_timestamptz(2000,1,1,0,0,1,'UTC');
+--
+columns: make_date (date 1082) | make_time (time 1083) | make_timestamp (timestamp 1114) | make_timestamptz (timestamptz 1184)
+row: 2001-02-03 | 01:02:03.5 | 2000-01-01 00:00:01 | 2000-01-01 00:00:01+00
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT to_timestamp(0),to_date('20000101','YYYYMMDD'),to_timestamp('2000-01-01','YYYY-MM-DD'),isfinite('infinity'::date);
+--
+columns: to_timestamp (timestamptz 1184) | to_date (date 1082) | to_timestamp (timestamptz 1184) | isfinite (bool 16)
+row: 1970-01-01 00:00:00+00 | 2000-01-01 | 2000-01-01 00:00:00+00 | f
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT CURRENT_TIME::time=LOCALTIME, time with time zone '03:30:00+02';
+--
+columns: ?column? (bool 16) | timetz (? 1266)
+row: t | 03:30:00+02
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT now()=transaction_timestamp(),CURRENT_TIMESTAMP=now(),CURRENT_DATE=now()::date,LOCALTIMESTAMP=now()::timestamp,statement_timestamp()<=clock_timestamp();
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t | t
+tag: SELECT 1
+
+=== #12 (line 14)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #13 (line 15)
+INSERT INTO m_date(z) VALUES (now());
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #14 (line 16)
+SELECT z=now() FROM m_date WHERE d IS NULL;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+transaction status: T
+
+=== #15 (line 17)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #16 (line 18)
+SELECT date '2024-02-30';
+--
+ERROR 22008 date/time field value out of range: "2024-02-30" [position 13]
+
+=== #17 (line 19)
+DROP TABLE m_date;
+--
+tag: DROP TABLE

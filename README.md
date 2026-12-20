@@ -29,7 +29,7 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M5: available | Replication, hot standby, promotion | |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([configurable authentication](docs/auth.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md) and [the SQL extensions](docs/milestones/M3-sql.md) for the SQL subset. The [end-to-end suite](tests/e2e) compares 939 statements and 36 wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([configurable authentication](docs/auth.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md) and [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) for the SQL subset. The [end-to-end suite](tests/e2e) compares 1091 statements and 48 wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
 
 ## Building
 

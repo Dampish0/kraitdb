@@ -13,6 +13,10 @@ mod eval;
 mod query;
 mod alter;
 mod functions;
+mod scalar;
+mod settings;
+mod srf;
+pub use settings::{Settings, micros};
 mod md5;
 mod join;
 use query::Execution;
@@ -64,6 +68,9 @@ pub struct QueryResult {
     pub columns: Option<Vec<Column>>,
     /// Each value in text format; `None` is SQL `NULL`.
     pub rows: Vec<Vec<Option<String>>>,
+    /// Retain the source for binary portals so formatting settings cannot
+    /// alter a timestamp, interval or JSON payload.
+    pub typed_rows: Vec<Vec<Value>>,
     /// The `CommandComplete` tag, such as `SELECT 3` or `INSERT 0 1`.
     pub tag: String,
     pub notices: Vec<Notice>,
@@ -71,7 +78,7 @@ pub struct QueryResult {
 
 impl QueryResult {
     fn command(tag: String) -> QueryResult {
-        QueryResult { columns: None, rows: Vec::new(), tag, notices: Vec::new() }
+        QueryResult { columns: None, rows: Vec::new(), typed_rows: Vec::new(), tag, notices: Vec::new() }
     }
 
     fn with_notice(mut self, severity: &'static str, error: SqlError) -> QueryResult {
@@ -81,6 +88,10 @@ impl QueryResult {
 }
 
 pub struct Engine {
+    pub settings: Settings,
+    patterns: std::sync::Mutex<regex::Cache>,
+    tx_start: i64,
+    stmt_start: i64,
     tables: BTreeMap<String, Table>,
     store: Option<Store>,
     batch: Option<Txn>,
@@ -232,6 +243,10 @@ fn default_binder() -> Binder<'static> {
 fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
     for (i, column) in table.columns.iter().enumerate() {
         if let (Some(n), Some(v)) = (column.max_length, row.get_mut(i)) {
+            if let Value::Number(x) = v {
+                let (p,s) = bind::precision(n);
+                *x = x.coerce(p,s)?;
+            }
             if let Value::Bpchar(s) = v { *v = types::bpchar(s, n, false)?; }
         }
         if let (Some(n), Some(Value::Text(s))) = (column.max_length, row.get_mut(i)) {
@@ -272,8 +287,8 @@ fn duplicate_key(table: &Table, row: &[Value]) -> SqlError {
     .with_detail(table.duplicate_detail(row))
 }
 
-fn format_row(values: &[Value]) -> Vec<Option<String>> {
-    values.iter().map(format_text).collect()
+fn format_row(values: &[Value], settings: &Settings) -> Vec<Option<String>> {
+    values.iter().map(|v| settings.format(v)).collect()
 }
 
 impl Engine {
@@ -283,7 +298,8 @@ impl Engine {
         let mut tx = store.begin()?;
         let tables = definition::load(&tx, None)?;
         tx.commit()?;
-        Ok(Engine { tables, store: Some(store), batch: None, explicit: false, stale: false, dirty: false, params: None, cancel: None })
+        Ok(Engine { settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), tables, store: Some(store), batch: None, explicit: false, stale: false, dirty: false, params: None, cancel: None })
     }
 
     pub fn close(&mut self) -> Result<(), SqlError> {
@@ -311,6 +327,7 @@ impl Engine {
     pub fn begin_batch(&mut self) -> Result<(), SqlError> {
         if self.batch.is_none() {
             let store = self.store.as_ref().ok_or_else(|| SqlError::new("57P01", "server is shutting down".to_string()))?;
+            self.tx_start = micros()?;
             self.batch = Some(store.begin()?);
         }
         if self.stale {
@@ -342,6 +359,8 @@ impl Engine {
     /// A mark covers heap, registry and catalog edits together. After rollback
     /// the next statement sees the restored definitions and uniqueness sets.
     pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        self.stmt_start = micros()?;
+        self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
         let standalone = self.batch.is_none();
         self.begin_batch()?;
         let mark = self.tx()?.mark();
@@ -355,9 +374,12 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::Maintenance { .. } | Statement::Begin);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::Setting { .. } | Statement::Maintenance { .. } | Statement::Begin);
         self.dirty |= writes;
-        let result = self.run(statement);
+        let result = self.run(statement).and_then(|result| {
+            self.check_cancel()?;
+            Ok(result)
+        });
         if result.is_err() {
             self.stale |= writes;
             if let Err(e) = self.batch.as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
@@ -371,6 +393,7 @@ impl Engine {
 
     fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
         match statement {
+            Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
             Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),

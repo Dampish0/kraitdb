@@ -3,11 +3,11 @@
 
 use super::*;
 use bind::{Func, implicit_cast, not_exist_function};
-use types::{ArithmeticOp, Decimal};
+use types::ArithmeticOp;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Builtin {
-    Substring, Pattern, Position, Trim, Ltrim, Rtrim, Replace, Concat, ConcatWs,
+    Substring, Position, Trim, Ltrim, Rtrim, Replace, Concat, ConcatWs,
     Left, Right, Repeat, Reverse, Initcap, Lpad, Rpad, Split, Md5,
     Round, Trunc, Ceil, Floor, Sqrt, Mod, Sign, Power, Div,
 }
@@ -18,9 +18,12 @@ pub(super) fn bind(binder: &mut Binder, name: &str, args: Vec<Bound>, at: usize)
     let n = args.len();
     let first = args.first().map_or(Unknown, |a| a.ty);
     let second = args.get(1).map_or(Unknown, |a| a.ty);
+    if let Some((params,ty)) = scalar::signature(name, &args) {
+        return scalar::bind(binder, name, args, params, ty, at);
+    }
     let label = if name == "position" { "pg_catalog.position" } else { name };
     let (func, params, result) = match (name, n) {
-        ("substring", 2) if second.is_text() => (Pattern, vec![Text, Text], Text),
+
         ("substring" | "substr", 2) => (Substring, vec![Text, Int4], Text),
         ("substring" | "substr", 3) => (Substring, vec![Text, Int4, Int4], Text),
         ("position" | "strpos", 2) => (Position, vec![Text, Text], Int4),
@@ -108,7 +111,7 @@ fn append(out: &mut String, s: &str) -> Result<(), SqlError> {
     Ok(())
 }
 
-fn concat(values: &[Value], with_separator: bool) -> Result<Value, SqlError> {
+fn concat(values: &[Value], with_separator: bool, settings: &Settings) -> Result<Value, SqlError> {
     let mut iter = values.iter();
     let sep = if with_separator {
         match iter.next() {
@@ -119,7 +122,7 @@ fn concat(values: &[Value], with_separator: bool) -> Result<Value, SqlError> {
     let mut out = String::new();
     let mut first = true;
     for v in iter {
-        if let Some(s) = format_text(v) {
+        if let Some(s) = settings.format(v) {
             if !first { append(&mut out, sep)?; }
             append(&mut out, &s)?;
             first = false;
@@ -180,9 +183,9 @@ fn initcap(s: &str) -> String {
     }).collect()
 }
 
-pub(super) fn apply(func: Builtin, args: &[Value]) -> Result<Value, SqlError> {
+pub(super) fn apply(func: Builtin, args: &[Value], settings: &Settings) -> Result<Value, SqlError> {
     use Builtin::*;
-    if matches!(func, Concat | ConcatWs) { return concat(args, func == ConcatWs); }
+    if matches!(func, Concat | ConcatWs) { return concat(args, func == ConcatWs, settings); }
     if args.iter().any(Value::is_null) { return Ok(Value::Null); }
     let s = match args.first() {
         Some(Value::Text(text)) => text.as_str(),
@@ -196,14 +199,6 @@ pub(super) fn apply(func: Builtin, args: &[Value]) -> Result<Value, SqlError> {
     let n = int(1).unwrap_or(0);
     let value = match func {
         Substring => substring(s, n, int(2))?,
-        Pattern => {
-            let pattern = text(1, "");
-            if pattern.chars().any(|c| ".^$*+?()[]{}|\\".contains(c)) {
-                return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, String::from("regular expressions are not supported yet")));
-            }
-            if !s.contains(pattern) { return Ok(Value::Null); }
-            String::from(pattern)
-        }
         Position => {
             let index = s.find(text(1, "")).and_then(|i| s.get(..i)).map_or(0, |p| p.chars().count().saturating_add(1));
             return Ok(Value::Int4(i32::try_from(index).unwrap_or(i32::MAX)));
@@ -273,26 +268,23 @@ fn math(func: Builtin, args: &[Value]) -> Result<Value, SqlError> {
             };
             Ok(Value::Float8(result))
         }
-        Value::Numeric(x) => {
+        Value::Number(x) => {
             let places = match second { Some(Value::Int4(p)) => *p, _ => 0 };
             let d = match func {
-                Round | Trunc => x.adjust(places, func == Round)?,
-                Sign => Decimal::from_i64(x.mantissa.signum() as i64),
-                Floor | Ceil => {
-                    let whole = x.adjust(0, false)?;
-                    if whole.compare(x) != Ordering::Equal && (func == Ceil) == (x.mantissa > 0) {
-                        whole.add(&Decimal::from_i64(if func == Ceil { 1 } else { -1 }))?
-                    } else { whole }
-                }
+                Round => x.round(places)?,
+                Trunc => x.trunc(places),
+                Sign => x.sign(),
+                Floor => x.floor()?,
+                Ceil => x.ceil()?,
                 Sqrt => x.sqrt()?,
                 Div | Power => match second {
-                    Some(Value::Numeric(y)) if func == Div => x.quotient(y, 0, false)?,
-                    Some(Value::Numeric(y)) => x.power(y)?,
+                    Some(Value::Number(y)) if func == Div => x.div_trunc(y)?,
+                    Some(Value::Number(y)) => x.power(y)?,
                     _ => return Err(bad()),
                 },
                 _ => return Err(bad()),
             };
-            Ok(Value::Numeric(d))
+            Ok(Value::Number(d))
         }
         _ => Err(bad()),
     }
