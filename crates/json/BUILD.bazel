@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "json",
+    # Limit concurrent theorem workers for the reference tables.
+    large = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/numeric",
+        "//crates/types",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "json_test",
+    size = "small",
+    crate = ":json",
+)
