@@ -29,7 +29,7 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M5: available | Replication, hot standby, promotion | |
 | M6: proven core | Functional proofs of the core | |
 
-What M1 does today: `psql` and other clients connect to `kraitd` (trust authentication, no TLS) and use the simple query protocol. `CREATE TABLE` and `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and `SELECT` with `WHERE`, `ORDER BY`, `LIMIT`/`OFFSET` and aggregates work on `boolean`, `integer`, `bigint`, `double precision`, `text` and `varchar(n)` columns, with `NOT NULL` and `PRIMARY KEY`. Results, column types, command tags, error codes, messages and positions match PostgreSQL 17 on the 680 statements in [`tests/e2e`](tests/e2e), which were recorded from a real PostgreSQL. [M1's plan](docs/milestones/M1.md) lists the subset and the deliberate differences. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+What M1 does today: `psql` and other clients connect to `kraitd` ([configurable authentication](docs/auth.md), no TLS) and use the simple query protocol. `CREATE TABLE` and `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and `SELECT` with `WHERE`, `ORDER BY`, `LIMIT`/`OFFSET` and aggregates work on `boolean`, `integer`, `bigint`, `double precision`, `text` and `varchar(n)` columns, with `NOT NULL` and `PRIMARY KEY`. Results, column types, command tags, error codes, messages and positions match PostgreSQL 17 on the 680 statements in [`tests/e2e`](tests/e2e), which were recorded from a real PostgreSQL. [M1's plan](docs/milestones/M1.md) lists the subset and the deliberate differences. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
 
 ## Building
 
@@ -49,6 +49,13 @@ The first build checks the standard library's proofs, which takes several minute
 ```sh
 bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432
 psql -h 127.0.0.1 -U postgres -c "SELECT version()"
+```
+
+**Without `--hba`, anyone who can reach the server can log in as any user.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then start the server with both files.
+
+```sh
+bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432 \
+    --hba krait_hba.conf --users krait_users.conf
 ```
 
 The end-to-end tests compare a running `kraitd` with PostgreSQL 17. See [tests/e2e](tests/e2e/README.md).

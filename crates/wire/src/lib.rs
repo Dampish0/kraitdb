@@ -2,6 +2,8 @@
 //!
 //! Every decoder here takes untrusted bytes from the network, so none of them may panic.
 
+pub mod auth;
+
 /// The protocol version that a `StartupMessage` asks for, 3.0.
 pub const PROTOCOL_3_0: u32 = 196608;
 /// The code of an `SSLRequest`, which takes the place of a version.
@@ -31,10 +33,7 @@ pub enum Startup {
 
 /// Reads a big-endian `u32` at the start of `bytes`, or `None` if there are fewer than four.
 pub fn read_u32(bytes: &[u8]) -> Option<u32> {
-    if bytes.len() < 4 {
-        return None;
-    }
-    Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    Some(u32::from_be_bytes([*bytes.first()?, *bytes.get(1)?, *bytes.get(2)?, *bytes.get(3)?]))
 }
 
 /// The length of a startup packet whose first four bytes are `header`, counting those four.
@@ -161,7 +160,9 @@ pub fn startup_params(body: &[u8]) -> Result<Vec<(String, String)>, WireError> {
         params.push((name, value));
         rest = after_value;
     }
-    let has_user = params.iter().any(|(name, value)| name == "user" && !value.is_empty());
+    // The last occurrence wins in the session, including for a repeated user parameter.
+    let has_user = params.iter().rev().find(|(name, _)| name == "user")
+        .map(|(_, value)| !value.is_empty()).unwrap_or(false);
     if !has_user {
         return Err(WireError::new(INVALID_AUTHORIZATION_SPECIFICATION, "no user name specified in startup packet"));
     }
