@@ -11,6 +11,10 @@ fn expression(table: &Table, b: &Bound, depth: usize) -> String {
     if depth == 0 { return "...".to_string(); }
     let child = |c: &Bound| expression(table, c, depth - 1);
     match &b.kind {
+        Kind::Func(bind::Func::Lower,args) | Kind::Func(bind::Func::Upper,args) => {
+            let name = if matches!(b.kind,Kind::Func(bind::Func::Lower,_)) { "lower" } else { "upper" };
+            format!("{}({})",name,args.first().map(child).unwrap_or_default())
+        }
         Kind::Param(n) => format!("${}", n),
         Kind::Column(i) => table.columns.get(*i).map(|c| c.name.clone()).unwrap_or_default(),
         Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) =>
@@ -60,6 +64,9 @@ pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access:
     for (used, name) in [(true, "Index Cond"), (false, "Filter")] {
         let mut parts = Vec::new();
         for (i, b) in access::terms(filter).into_iter().enumerate() {
+            if let Some((_,predicate)) = path.index.and_then(|x|x.extra.predicate.as_ref()) {
+                if access::terms(Some(predicate)).contains(&b) { continue; }
+            }
             if path.used.contains(&i) == used { parts.push(expression(table, b, sql::MAX_HEIGHT)); }
         }
         if !parts.is_empty() {

@@ -22,6 +22,13 @@ execution's plan. The complete predicate remains a scan recheck.
 Clock reads that change per call, UUID generation and replication functions
 are excluded from folding.
 
+Expression keys match the bound expression tree without source positions.
+For a partial index the planner requires every predicate conjunct in the
+query. A weaker filter falls back to another index or a sequential scan.
+EXPLAIN (COSTS OFF) uses the same path selection as execution.
+FETCH FIRST or NEXT WITH TIES requires ORDER BY and extends the requested
+page through the last peer group using all sort keys and NULL ordering.
+
 ## Aggregates and grouping
 
 FILTER runs before the aggregate argument. DISTINCT uses the same canonical
@@ -38,6 +45,12 @@ includes the grouping set number so real NULL values, omitted columns and
 duplicate grouping sets stay separate. An empty set starts with one group,
 even on empty input. GROUPING reads the omitted keys, with its last
 argument in the low bit.
+
+An SRF used as a grouping key expands before aggregate transition. Its
+output slot is retained with the representative group row. Other target
+SRFs expand during projection. Aggregates in scalar subqueries whose
+arguments refer exclusively to the immediately enclosing SELECT are
+computed by that SELECT and passed down as finished values.
 
 ## Windows
 
@@ -72,6 +85,14 @@ and never expanded. Each iteration checks cancellation and charges the
 retained rows against an estimated 128 MiB budget. A direct, unsorted
 LIMIT can stop the iteration early.
 
+A top-level WITH may contain INSERT, UPDATE or DELETE and feed another
+write or SELECT. The executor checks the statement before running its
+writers once in definition order. RETURNING supplies typed rows even
+when used more than once. Reading the changed table directly uses a
+materialized pre-write image. The statement shares one rollback mark.
+The image costs memory proportional to the modified tables. Avoid writing
+the same row twice in sibling commands. Recursive writes are unsupported.
+
 A lateral subquery or table function receives the preceding row as its
 outer scope. LEFT JOIN pads an empty or filtered result with NULLs.
 ROWS FROM and multiple target SRFs zip by position, padding shorter sets.
@@ -83,7 +104,7 @@ WITH ORDINALITY numbers the zipped result from one.
   are bounded by the parser. Grouping expansion allows up to 4096 sets
   and 512 input keys. Inline VALUES uses a bounded UNION ALL tree.
 - Recursive planning covers a direct self-reference in the right arm of
-  UNION. Mutual recursion and data-changing CTEs are outside this subset.
+  UNION. Mutual recursion is outside this subset.
 - SEARCH and CYCLE compare typed record fields and paths. General
   composite operations remain limited. Record, record array and regtype
   results support text output only.
@@ -117,6 +138,23 @@ SELECT x%100,count(*) FROM generate_series(1,1000000) x GROUP BY ROLLUP(x%100);
 WITH RECURSIVE q(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM q WHERE x<100000)
   SELECT count(*) FROM q;
 ```
+
+### Stored expression and partial index lookups
+
+Run [stored.py](../tests/crash/stored.py) from a WSL build copy with
+TEST_TMPDIR and KRAIT_PORT set. It loads a million rows into a fresh
+durable database, builds both unique indexes, checks both plans and
+compares results with and without the partial predicate. The client
+times 100 simple queries per index after one warm-up. On this shared
+WSL host the median round trips were 0.360 ms and 0.340 ms respectively.
+
+    SELECT id FROM million WHERE lower(email)='user765432';
+    Index Scan using folded_email on million
+      Index Cond: (lower(email) = 'user765432'::text)
+
+    SELECT id FROM million WHERE email='User765432' AND deleted_at IS NULL;
+    Index Scan using live_email on million
+      Index Cond: (email = 'User765432'::text)
 
 ### Local measurements
 

@@ -121,11 +121,11 @@ fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
     compatible(v, ty)
 }
 
-fn comparison(engine: &Execution, b: &Bound, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
+fn comparison(engine: &Execution, b: &Bound, index:&Index, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
     use CmpOp::*;
     if let Kind::Cmp(op, a, c) = &b.kind {
-        if column(a) == Some(i) { return Some((*op, literal(engine, c, ty)?)); }
-        if column(c) == Some(i) {
+        if index.matches(i,a) { return Some((*op, literal(engine, c, ty)?)); }
+        if index.matches(i,c) {
             let reverse = match op { Lt => Gt, Gt => Lt, LtEq => GtEq, GtEq => LtEq, other => *other };
             return Some((reverse, literal(engine, a, ty)?));
         }
@@ -136,8 +136,8 @@ fn comparison(engine: &Execution, b: &Bound, i: usize, ty: Type) -> Option<(CmpO
 fn direction(index: &Index, sort: &[SortKey], skip: usize) -> Option<bool> {
     if sort.is_empty() || sort.len() > index.keys.len().saturating_sub(skip) { return None; }
     for reverse in [false, true] {
-        let keys = index.keys.iter().zip(&index.spec.columns).skip(skip);
-        if sort.iter().zip(keys).all(|(s, (&i, c))| column(&s.bound) == Some(i)
+        let keys = index.spec.columns.iter().enumerate().skip(skip);
+        if sort.iter().zip(keys).all(|(s, (i, c))| index.matches(i,&s.bound)
             && (s.descending != c.desc) == reverse && (s.nulls_first != c.nulls_first) == reverse) {
             return Some(reverse);
         }
@@ -150,9 +150,10 @@ impl<'a> Path<'a> {
         let mut best = Path::default();
         let tests = terms(filter);
         for index in &table.indexes {
+            if !index.implied(&tests) { continue; }
             let mut path = Path { index: Some(index), ..Path::default() };
             let mut prefix = Vec::new();
-            for (&i, c) in index.keys.iter().zip(&index.spec.columns) {
+            for (i,c) in index.spec.columns.iter().enumerate() {
                 let mut eq = None;
                 let mut low = None;
                 let mut high = None;
@@ -160,13 +161,13 @@ impl<'a> Path<'a> {
                 for (n, b) in tests.iter().enumerate() {
                     use CmpOp::*;
                     match &b.kind {
-                        Kind::IsNull { operand, negated: false } if column(operand) == Some(i) => {
+                        Kind::IsNull { operand, negated: false } if index.matches(i,operand) => {
                             eq = Some((n, Value::Null));
                         }
                         Kind::InList { tests, negated: false } => {
                             let mut values = BTreeMap::new();
                             for test in tests {
-                                if let Some((Eq, value)) = comparison(engine, test, i, c.ty) {
+                                if let Some((Eq, value)) = comparison(engine, test, index,i, c.ty) {
                                     if let Ok(k) = btree::encode(&[*c], &[value.clone()]) {
                                         values.insert(k, value);
                                         continue;
@@ -178,7 +179,7 @@ impl<'a> Path<'a> {
                             if !values.is_empty() { list = Some((n, values)); }
                         }
                         _ => {
-                            if let Some((op, v)) = comparison(engine, b, i, c.ty) {
+                            if let Some((op, v)) = comparison(engine, b, index,i, c.ty) {
                                 match op {
                                     Eq => eq = Some((n, v)),
                                     NotEq => {}

@@ -18,30 +18,49 @@ impl Engine {
         let Some(c) = &s.conflict else { return Ok(None); };
         let table = self.lookup(&s.table)?;
         let mut keys = BTreeSet::new();
-        for id in &c.columns {
-            keys.insert(table.column_index(&id.name).ok_or_else(||
-                SqlError::at("42703",format!("column \"{}\" does not exist",id.name),id.position))?);
+        let mut expressions = Vec::new();
+        for e in &c.columns {
+            if let ExprKind::Column {name,..} = &e.kind {
+                keys.insert(table.column_index(name).ok_or_else(||
+                    SqlError::at("42703",format!("column \"{}\" does not exist",name),e.position))?);
+            } else { expressions.push(table.stored(e,"index expression",None)?); }
         }
+        let predicate = match &c.predicate {
+            Some(e) => Some(table.stored(e,"index predicate",None)?),
+            None => None,
+        };
         let mut indexes = Vec::new();
         let (base,inferred) = if c.constraint.is_none() && table.view.is_some() {
             self.arbiters(table,keys.clone())?
         } else { (table,keys.clone()) };
         for x in &base.indexes {
-            if !x.spec.unique { continue; }
+            if !x.unique() { continue; }
             if let Some(id) = &c.constraint {
                 if x.owner == index::Owner::None || x.spec.name != id.name { continue; }
             }
-            if !inferred.is_empty() && (x.keys.len() != inferred.len() || !x.keys.iter().all(|i| inferred.contains(i))) { continue; }
+            if !c.columns.is_empty() {
+                if x.extra.options.exclude || !x.implied(&access::terms(predicate.as_ref())) ||
+                    x.keys.len()!=inferred.len().saturating_add(expressions.len()) ||
+                    !inferred.iter().all(|i|x.keys.contains(i)) ||
+                    !expressions.iter().all(|e|x.extra.expressions.values().any(|(_,b)|b==e)) { continue; }
+            }
+            if x.extra.options.mode.is_some() {
+                return Err(SqlError::new("55000","ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters".to_string()));
+            }
+            if x.extra.options.exclude && !c.assignments.is_empty() {
+                return Err(SqlError::new("42809","ON CONFLICT DO UPDATE not supported with exclusion constraints".to_string()));
+            }
             indexes.push(x.clone());
         }
         if indexes.is_empty() {
             if let Some(id) = &c.constraint {
                 return Err(SqlError::new("42704",format!("constraint \"{}\" for table \"{}\" does not exist",id.name,table.name)));
             }
-            if !keys.is_empty() {
+            if !c.columns.is_empty() {
                 return Err(SqlError::new("42P10","there is no unique or exclusion constraint matching the ON CONFLICT specification".to_string()));
             }
         }
+        for b in expressions.iter().chain(predicate.iter()) { keys.extend(constraints::references(b)); }
         if c.constraint.is_some() {
             for x in &indexes { keys.extend(x.keys.iter().copied()); }
         }
@@ -64,10 +83,10 @@ impl Engine {
 }
 
 impl Conflict {
-    pub fn find(&self, tx: &Txn, row: &[Value]) -> Result<Option<store::Tid>,SqlError> {
+    pub fn find(&self, db:&Engine,tx: &Txn, row: &[Value]) -> Result<Option<store::Tid>,SqlError> {
         for x in &self.indexes {
-            let key = x.key(row)?;
-            if key.iter().any(Value::is_null) { continue; }
+            let Some(key) = x.key(db,row)? else { continue; };
+            if !x.extra.options.nulls_equal && key.iter().any(Value::is_null) { continue; }
             let mut found = None;
             tx.range(x.oid,btree::Bound::Included(&key),btree::Bound::Included(&key),
                 btree::Direction::Forward,|_,tid| { found = Some(tid); Ok(false) })?;

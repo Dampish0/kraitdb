@@ -85,6 +85,7 @@ pub(crate) enum Kind {
     Column(usize),
     WireColumn(usize,u32),
     Agg(usize),
+    OuterAgg(usize),
     Extra(usize),
     Grouping(Vec<Bound>),
     TypeOf(Box<Bound>),
@@ -160,7 +161,7 @@ impl Bound {
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
         match &self.kind {
-            Extra(_) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Extra(_) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
             Stable(operand,_) | TypeOf(operand) | Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
@@ -385,6 +386,7 @@ pub(crate) struct Binder<'a> {
     pub column_ban: Option<(&'static str, &'static str)>,
     in_aggregate: bool,
     pub aggregates: Vec<AggSpec>,
+    pub lifted: Vec<AggSpec>,
     pub named: Vec<(sql::Ident, sql::Window)>,
     pub windows: Vec<crate::window::Call>,
     pub srfs: Vec<(usize, crate::srf::Function)>,
@@ -448,7 +450,7 @@ impl<'a> Binder<'a> {
         b
     }
 
-    fn subplan(&self, q: &sql::Select, at: usize) -> Result<Box<crate::query::Plan>, SqlError> {
+    fn subplan(&mut self, q: &sql::Select, at: usize) -> Result<Box<crate::query::Plan>, SqlError> {
         if self.clause=="DEFAULT expression" {
             return Err(SqlError::at("0A000","cannot use subquery in DEFAULT expression".to_string(),at));
         }
@@ -457,7 +459,17 @@ impl<'a> Binder<'a> {
         }
         let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
             format!("cannot use subquery in {}", self.clause), at))?;
-        Ok(Box::new(engine.plan(q, self.scope, None)?))
+        let mut plan = engine.plan(q,self.scope,None)?;
+        if !plan.lifted.is_empty() {
+            if !self.aggregates_allowed || self.in_aggregate {
+                return Err(SqlError::at("42803",format!("aggregate functions are not allowed in {}",self.clause),at));
+            }
+            for spec in std::mem::take(&mut plan.lifted) {
+                plan.outer_slots.push(self.aggregates.len());
+                self.aggregates.push(spec);
+            }
+        }
+        Ok(Box::new(plan))
     }
 
     pub fn new(scope: Option<&'a Scope>, clause: &'static str) -> Binder<'a> {
@@ -468,7 +480,7 @@ impl<'a> Binder<'a> {
             aggregates_allowed: false,
             column_ban: None,
             in_aggregate: false,
-            aggregates: Vec::new(),
+            aggregates: Vec::new(), lifted: Vec::new(),
             named: Vec::new(), windows: Vec::new(), srfs: Vec::new(),
             extra: 0, in_window: false, grouping: Vec::new(),
         }
@@ -1165,8 +1177,11 @@ impl<'a> Binder<'a> {
             let what = if self.in_aggregate { "aggregate" } else { "window" };
             return Err(SqlError::at("0A000",format!("{} function calls cannot contain set-returning function calls",what),pos));
         }
-        if !matches!(self.clause,"SELECT"|"ORDER BY") {
+        if !matches!(self.clause,"SELECT"|"ORDER BY"|"GROUP BY") {
             return Err(SqlError::at("0A000",format!("set-returning functions are not allowed in {}",self.clause),pos));
+        }
+        if let Some((slot,_)) = self.srfs.iter().find(|(_,old)|old.name==f.name && old.args==f.args && old.user==f.user) {
+            return Ok(Bound::new(Kind::Extra(*slot),ty,pos));
         }
         let slot = self.extra;
         self.extra = slot.saturating_add(1);
@@ -1182,6 +1197,10 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
+        if name=="random" && args.is_empty() && matches!(self.clause,
+            "column generation expression"|"index expression"|"index predicate") {
+            return Err(crate::stored::volatility_error(self.clause));
+        }
         if name == "row" {
             let fields = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));
@@ -1355,6 +1374,27 @@ impl<'a> Binder<'a> {
             }
             let spec = AggSpec { func, arg, ty, separator, distinct, filter, order, direct };
             if let Some(w) = &opts.over { return self.window_call(name,Vec::new(),Some(spec),w,at); }
+            // An aggregate with exclusively outer variables belongs to
+            // that level. Rebind there so input ordinals are relative to it.
+            if let (Some(db),Some(scope)) = (self.engine,self.scope) {
+                if let Some(outer) = &scope.outer {
+                    let width = scope.columns.len().saturating_sub(outer.columns.len());
+                    let mut reads = std::collections::BTreeSet::new();
+                    for b in spec.arg.iter().chain(spec.separator.iter()).chain(spec.filter.iter())
+                        .chain(spec.order.iter().map(|k|&k.bound)) {
+                        b.read_columns(scope.columns.len(),&mut reads);
+                    }
+                    if !reads.is_empty() && reads.iter().all(|i|*i>=width) {
+                        let mut parent = Binder::query(db,Some(outer),"SELECT");
+                        parent.aggregates_allowed = true;
+                        parent.function(name,args,star,distinct,at,pos,opts)?;
+                        let lifted = parent.aggregates.pop().ok_or_else(crate::scalar::bad)?;
+                        let slot = self.lifted.len();
+                        self.lifted.push(lifted);
+                        return Ok(Bound::new(Kind::OuterAgg(slot),ty,pos));
+                    }
+                }
+            }
             let index = match self.aggregates.iter().position(|a| a == &spec) {
                 Some(i) => i,
                 None => {

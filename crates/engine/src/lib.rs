@@ -2,6 +2,7 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod conflict;
+mod changes;
 mod sequence;
 mod constraints;
 mod definition;
@@ -22,6 +23,7 @@ mod system;
 mod builtin;
 mod metadata;
 mod index;
+mod stored;
 mod access;
 mod explain;
 use store::{Options, Store, Txn};
@@ -140,7 +142,9 @@ pub struct Engine {
     sql_arguments: bool,
     plans: Plans,
     explicit: bool,
-    savepoints: Vec<(String, store::Mark, Settings)>,
+    changes: RefCell<changes::Changes>,
+    timing: constraints::Timing,
+    savepoints: Vec<(String, store::Mark, Settings, constraints::Timing)>,
     /// Rebuild the derived catalog before another statement after undo.
     stale: bool,
     dirty: bool,
@@ -397,7 +401,7 @@ impl Engine {
             defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, reserved, admin: false, changed_catalog:false,
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
-            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), savepoints: Vec::new(), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, stale: false, dirty: false, params: None, cancel: None };
         engine.upgrade_owners()?;
         engine.upgrade_triggers()?;
         engine.upgrade_keys()?;
@@ -405,13 +409,13 @@ impl Engine {
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
         for mut table in legacy {
-            engine.primary(&mut table)?;
+            engine.primary(&mut table,None)?;
             table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.key(), table);
         }
         if std::env::var("KRAIT_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
-                for index in &table.indexes { index.check(table, &engine.tx()?)?; }
+                for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }
             }
         }
         engine.end_batch(true)?;
@@ -433,6 +437,7 @@ impl Engine {
         self.tables = tables;
         self.spaces = spaces;
         self.objects = objects;
+        self.restore_counters();
         self.invalidate();
         self.stale = false;
         Ok(())
@@ -454,16 +459,16 @@ impl Engine {
         self.tables = tables;
         self.spaces = spaces;
         self.objects = objects;
+        self.restore_counters();
         self.invalidate();
         self.stale = false;
         Ok(())
     }
 
-    fn writer(&mut self, name: &str) -> Result<(&mut Table, &mut Txn, &Settings), SqlError> {
-        let t = self.tables.get_mut(name).ok_or_else(|| {
-            SqlError::new(codes::INTERNAL_ERROR, "table disappeared".to_string())
-        })?;
-        Ok((t, self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &self.settings))
+    fn writer(&self,name:&str) -> Result<(&Table,std::cell::RefMut<'_,Option<Txn>>),SqlError> {
+        let table = self.tables.get(name).ok_or_else(no_transaction)?;
+        let slot = self.batch.try_borrow_mut().map_err(|_|no_transaction())?;
+        Ok((table,slot))
     }
 
     pub fn in_block(&self) -> bool {
@@ -488,6 +493,13 @@ impl Engine {
 
     /// Final success waits for the synchronous commit barrier.
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
+        if commit {
+            if let Err(e) = self.recheck(true) {
+                self.end_batch(false)?;
+                return Err(e);
+            }
+        }
+        self.timing = constraints::Timing::default();
         self.savepoints.clear();
         self.explicit = false;
         if let Some(mut tx) = self.batch.get_mut().take() {
@@ -582,18 +594,19 @@ impl Engine {
         }
         if command == "SAVEPOINT" {
             let mark = self.tx()?.mark();
-            self.savepoints.push((name.to_string(), mark, self.settings.clone()));
+            self.savepoints.push((name.to_string(), mark, self.settings.clone(),self.timing.clone()));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
         }
-        let i = self.savepoints.iter().rposition(|(n,_,_)| n == name)
+        let i = self.savepoints.iter().rposition(|(n,_,_,_)| n == name)
             .ok_or_else(|| SqlError::new("3B001", format!("savepoint \"{}\" does not exist", name)))?;
         if command == "RELEASE SAVEPOINT" {
             self.savepoints.truncate(i);
             return Ok(QueryResult::command("RELEASE".to_string()));
         }
-        let (_, mark, settings) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
+        let (_, mark, settings,timing) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
         self.savepoints.truncate(i.saturating_add(1));
+        self.timing = timing;
         self.settings = settings;
         self.settings.start()?;
         self.stale = true;
@@ -708,6 +721,8 @@ impl Engine {
             Statement::Update(s) => self.update(s),
             Statement::Delete(s) => self.delete(s),
             Statement::Alter(name, action) => self.alter(name, action),
+            Statement::With(ctes,body) => self.with_changes(ctes,body),
+            Statement::SetConstraints(ids,mode) => self.set_constraints(ids,*mode),
             Statement::Savepoint(name) => self.savepoint(name,"SAVEPOINT"),
             Statement::Release(name) => self.savepoint(name,"RELEASE SAVEPOINT"),
             Statement::RollbackTo(name) => self.savepoint(name,"ROLLBACK TO SAVEPOINT"),
@@ -1007,6 +1022,7 @@ impl Engine {
                 }
             };
             let b = match value {
+                Some(_) if def.generated.is_some() => return Err(stored::write_error(def,false)),
                 Some(_) if def.identity == Some(true) => return Err(sequence::identity_error(def,false)),
                 Some(b) => binder.assign(b, def)?,
                 None => self.column_default(def)?,
@@ -1206,12 +1222,18 @@ impl Engine {
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
-        if !table.primary_key.is_empty() { self.primary(&mut table)?; }
-        for c in &s.columns {
-            if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
+        let mut table = Table { generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        table.bind_generated()?;
+        for (_,b) in &table.generated {
+            if constraints::references(b).is_empty() { eval(&Execution::new(self),b,&[],&[])?; }
         }
-        for (constraint, ids) in &s.unique { self.unique(&mut table, constraint.clone(), ids)?; }
+        if !table.primary_key.is_empty() {
+            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
+        }
+        for c in &s.columns {
+            if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()],&c.options)?; }
+        }
+        for (constraint, ids, opts) in &s.unique { self.unique(&mut table, constraint.clone(), ids,opts)?; }
         for rule in s.columns.iter().flat_map(|c| c.constraints.iter()).chain(s.constraints.iter()) {
             self.add_rule(&mut table, rule, false)?;
         }
@@ -1496,6 +1518,16 @@ mod tests {
         assert!(e.end_batch(false).is_ok());
         assert!(rows(&mut e, "SELECT * FROM t") == Vec::<Vec<Option<String>>>::new());
         assert!(code(&mut e, "SELECT x FROM t") == codes::UNDEFINED_COLUMN);
+    }
+
+    #[test]
+    fn stored_immutability() {
+        let mut e = database("stored_immutability");
+        assert!(run(&mut e,"CREATE TABLE events(t timestamptz, label text)").is_ok());
+        assert!(code(&mut e,"CREATE INDEX local_day ON events ((t::date))") == "42P17");
+        assert!(code(&mut e,"CREATE INDEX sample ON events(label) WHERE random() < 0.1") == "42P17");
+        assert!(code(&mut e,"ALTER TABLE events ADD COLUMN d date GENERATED ALWAYS AS (t::date) STORED") == "42P17");
+        assert!(run(&mut e,"CREATE INDEX event_label ON events (lower(label)) WHERE t IS NULL").is_ok());
     }
 
     #[test]

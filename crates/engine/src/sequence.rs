@@ -13,8 +13,11 @@ pub(super) struct Session {
     cached_read: bool,
 }
 
+pub(super) type Counter = std::sync::Arc<std::sync::Mutex<(i64,bool)>>;
+
 #[derive(Clone)]
 pub(super) struct Sequence {
+    pub local: Option<Counter>,
     pub name: String,
     pub schema: u32,
     pub id: u32,
@@ -57,11 +60,12 @@ impl Sequence {
             return Err(invalid());
         }
         let owner = if table.is_empty() { None } else { Some((table.clone(),col.clone())) };
-        Ok(Self { schema,id, name:name.clone(), heap:u32::try_from(*heap).map_err(|_| invalid())?, width:*width,
+        Ok(Self { local:None,schema,id, name:name.clone(), heap:u32::try_from(*heap).map_err(|_| invalid())?, width:*width,
             step:*step, start:*start, min:*min, max:*max, cycle:*cycle, cache:*cache, owner })
     }
 
     pub fn state(&self, tx: &Txn) -> Result<(i64,bool),SqlError> {
+        if let Some(counter) = &self.local { return Ok(*counter.lock().map_err(|_|invalid())?); }
         let row = tx.get(self.heap,(0,0))?.ok_or_else(invalid)?;
         match row.as_slice() {
             [Value::Int8(n), Value::Bool(called)] => Ok((*n,*called)),
@@ -126,6 +130,13 @@ impl Sequence {
 
     /// Reserve up to CACHE values without stepping past a cycle boundary.
     /// i128 holds the distance between either pair of i64 endpoints.
+    fn set(&self,tx:&Txn,n:i64,called:bool) -> Result<(),SqlError> {
+        if let Some(counter) = &self.local {
+            *counter.lock().map_err(|_|invalid())? = (n,called);
+            Ok(())
+        } else { tx.sequence_set(self.heap,n,called) }
+    }
+
     fn reserve(&self, tx: &Txn, session: &mut Session) -> Result<i64,SqlError> {
         if let Some((heap,prev,left)) = session.cached.get_mut(&self.id) {
             if *heap == self.heap && *left > 0 {
@@ -145,7 +156,7 @@ impl Sequence {
         let count = space.min(self.cache.saturating_sub(1) as i128);
         let last = count.checked_mul(step).and_then(|d| d.checked_add(first as i128))
             .and_then(|v| i64::try_from(v).ok()).ok_or_else(invalid)?;
-        tx.sequence_set(self.heap,last,true)?;
+        self.set(tx,last,true)?;
         if count > 0 { session.cached.insert(self.id,(self.heap,first,i64::try_from(count).map_err(|_| invalid())?)); }
         Ok(first)
     }
@@ -220,7 +231,7 @@ impl Engine {
                     n,name,seq.min,seq.max)));
             }
             let called = !matches!(values.get(2),Some(Bool(false)));
-            tx.sequence_set(seq.heap,*n,called)?;
+            seq.set(&tx,*n,called)?;
             session.cached.remove(&seq.id);
             (*n,called)
         } else {
@@ -233,7 +244,7 @@ impl Engine {
 
     pub(super) fn sequence(&mut self, name: &QualifiedName, alter: bool, missing: bool, o: &SequenceOptions)
         -> Result<QueryResult,SqlError> {
-        let schema = if alter { self.resolve_schema(name) } else { self.creation_schema(name)? };
+        let schema = if alter { self.resolve_schema(name) } else if o.temporary { self.temp_schema(name)? } else { self.creation_schema(name)? };
         let key = &name.name;
         let result = QueryResult::command(if alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" }.to_string());
         let mut seq = if alter {
@@ -248,11 +259,11 @@ impl Engine {
                 if missing { return Ok(result.with_notice("NOTICE",SqlError::new("42P07",format!("relation \"{}\" already exists, skipping",key)))); }
                 return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",key)));
             }
-            let id = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_oid()?;
-            Sequence { schema,id, heap:0, name:key.clone(), width:8, start:1, min:1, max:i64::MAX, step:1, cycle:false, cache:1, owner:None }
+            let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+            let id = if schema==temporary::TEMP { tx.temp.create()? } else { tx.catalog_oid()? };
+            Sequence { local:None,schema,id, heap:0, name:key.clone(), width:8, start:1, min:1, max:i64::MAX, step:1, cycle:false, cache:1, owner:None }
         };
         if alter { self.require_owner(seq.id,"sequence",key)?; }
-        if schema==temporary::TEMP { return Err(SqlError::new("0A000","temporary sequences are not supported".to_string())); }
         seq.configure(o,!alter)?;
         if let Some(owner) = &o.owner {
             seq.owner = match owner {
@@ -277,8 +288,15 @@ impl Engine {
                 else { (o.restart.flatten().unwrap_or(seq.start),false) };
             seq.check("RESTART",n)?;
             if alter { tx.drop_relation(seq.heap)?; }
-            seq.heap = tx.create_relation()?;
-            tx.insert(seq.heap,&[Value::Int8(n),Value::Bool(called)])?;
+            if schema==temporary::TEMP {
+                seq.heap = tx.temp.create()?;
+                let counter = std::sync::Arc::new(std::sync::Mutex::new((n,called)));
+                self.temporary.counters.insert(seq.heap,counter.clone());
+                seq.local = Some(counter);
+            } else {
+                seq.heap = tx.create_relation()?;
+                tx.insert(seq.heap,&[Value::Int8(n),Value::Bool(called)])?;
+            }
         } else {
             seq.check("RESTART",seq.state(tx)?.0)?;
         }
@@ -350,6 +368,7 @@ impl Engine {
             Type::Int8 => "bigint",
             _ => return Err(SqlError::new("22023","identity column type must be smallint, integer, or bigint".to_string())),
         };
+        options.temporary = schema==temporary::TEMP;
         options.ty = Some(ty.to_string());
         let id = QualifiedName { name:name.clone(), schema:Some(self.space_name(schema).to_string()), position:0 };
         self.sequence(&id,false,false,&options)?;
@@ -417,8 +436,11 @@ impl Engine {
         let (ty,max_length,domain) = if small || serial {
             (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None,0)
         } else { self.declared_column(&src.type_name)? };
-        let mut c = ColumnDef { domain, name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
+        let mut c = ColumnDef { generated:src.generated.clone(), domain, name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
             identity:src.identity.as_ref().map(|(always,_)| *always), not_null:serial || src.not_null,default:src.default.clone() };
+        if c.generated.is_some() && (serial || c.identity.is_some() || c.default.is_some()) {
+            return Err(SqlError::new("42601",format!("both default and generation expression specified for column \"{}\" of table \"{}\"",c.name,table)));
+        }
         if serial || c.identity.is_some() {
             if c.default.is_some() {
                 return Err(SqlError::new("42601",format!("both default and identity specified for column \"{}\" of table \"{}\"",c.name,table)));
@@ -430,6 +452,7 @@ impl Engine {
     }
 
     pub(super) fn override_identity(&self, column: &ColumnDef, mode: Option<bool>) -> Result<bool,SqlError> {
+        if column.generated.is_some() { return Err(stored::write_error(column,true)); }
         if column.identity == Some(true) && mode.is_none() { return Err(identity_error(column,true)); }
         Ok(column.identity.is_some() && mode == Some(false))
     }

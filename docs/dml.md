@@ -28,6 +28,11 @@ values even for supplied inputs. ALTER COLUMN supports ADD GENERATED,
 SET GENERATED, DROP IDENTITY and RESTART. TRUNCATE RESTART IDENTITY
 restarts owned sequences. Explicit inserts do not advance them.
 
+CREATE TEMP SEQUENCE and serial or identity columns on temporary tables
+use the owning connection's namespace. Each temporary counter lives in
+memory and advances across rollback. RESTART allocates another local
+counter so rollback can restore the previous one.
+
 ### Durability and replication
 
 A catalog entry with tag 244, version 2 holds the permanent sequence OID
@@ -56,14 +61,48 @@ published end with the position at batch acquisition. Promote a standby
 that acknowledged the commit or has replayed through it. An asynchronous
 standby behind the primary can lose both rows and counter advances.
 
+## Stored columns and indexes
+
+    CREATE TABLE contacts (
+        id int PRIMARY KEY,
+        email text,
+        deleted_at timestamptz,
+        folded text GENERATED ALWAYS AS (lower(email)) STORED
+    );
+    CREATE UNIQUE INDEX live_email ON contacts (lower(email))
+        INCLUDE (id) WHERE deleted_at IS NULL;
+    INSERT INTO contacts(id,email) VALUES (1,'Ada')
+        ON CONFLICT (lower(email)) WHERE deleted_at IS NULL DO NOTHING;
+
+The catalog binds generation expressions against the complete column list.
+They may use ordinary columns and immutable scalar expressions from the
+stored-expression subset. A generated input, a subquery or a volatile
+counter is rejected. DEFAULT requests generation. Direct values fail with
+428C9. COPY of a table skips generated slots in both directions. Use COPY
+of a SELECT to export them. BEFORE ROW triggers run before generation, so
+constraints, excluded and RETURNING see the recomputed values.
+
+A partial index contains only rows whose predicate evaluates to true.
+Updates remove the old entry and reconsider the new row. The same key
+projection drives initial builds, uniqueness checks and startup audits.
+INCLUDE columns appear in the definition and dependency checks. Scans
+still fetch the heap tuple and the tree stores only key bytes and TIDs.
+The engine accepts fillfactor as metadata and uses its normal page layout.
+ALTER TABLE supports compound actions, ADD COLUMN IF NOT EXISTS, DROP
+COLUMN IF EXISTS, ALTER COLUMN TYPE with USING, and RENAME CONSTRAINT.
+A type change evaluates USING against each old tuple and rebuilds indexes.
+REINDEX and type changes allocate replacement tree OIDs.
+
 ## DML
 
 INSERT VALUES and INSERT SELECT accept ON CONFLICT with a column list
 or ON CONSTRAINT. DO NOTHING also works without a target. DO UPDATE
 uses the final BEFORE INSERT tuple as excluded. A WHERE predicate can
 reject a candidate. The executor tracks resulting TIDs to reject a
-second change to a row in one command (21000). Partial and expression
-index inference and exclusion constraints are outside this subset.
+second change to a row in one command (21000). Inference compares bound
+expressions and requires the index predicate's
+conjuncts in the inference WHERE. An omitted target considers partial
+indexes only when the proposed tuple qualifies.
 
 INSERT, UPDATE and DELETE support RETURNING expressions, including binary
 portals and PL/pgSQL INTO. UPDATE FROM and DELETE USING materialize the
@@ -85,7 +124,14 @@ column, plus a primary key or a matching unique index. They
 support composite keys, MATCH SIMPLE and FULL, NO ACTION, RESTRICT,
 CASCADE, SET NULL and SET DEFAULT. DELETE actions may name a subset
 of columns for SET NULL or SET DEFAULT. Checks run at statement end.
-Only NOT DEFERRABLE is supported. SET CONSTRAINTS is unavailable.
+PRIMARY KEY, UNIQUE, btree exclusion and foreign keys support DEFERRABLE
+and SET CONSTRAINTS. INITIALLY DEFERRED allows a transaction to repair a
+violation before COMMIT or SET CONSTRAINTS IMMEDIATE. Savepoints preserve
+the modes and pending checks. Deferrable unique and exclusion checks
+scan the affected table under the writer reservation. Deferred foreign
+keys recheck only keys touched by writes or parent removals. RESTRICT and cascading actions run immediately.
+UNIQUE NULLS NOT DISTINCT compares NULLs as equal. EXCLUDE supports only
+USING btree with equality operators. GiST is unavailable.
 Key probes and direct referential actions see all rows even under FORCE
 ROW LEVEL SECURITY. Actions run as the child owner, including queued
 triggers. SQL inside a trigger gets ordinary policy checks. A trigger
@@ -96,21 +142,18 @@ for every changed parent key. DROP TABLE CASCADE removes dependent keys.
 Drop dependent constraints before renaming or dropping their columns.
 
 See [catalog formats](catalog.md#persistence-and-visibility) for table
-version 6 and the legacy readers. Primary and unique index names must be
+version 6, extended tag 160 and the legacy readers. Primary and unique index names must be
 free in the schema. PostgreSQL 17 allows CHECK and foreign key names to
 repeat across tables. PL/pgSQL handlers can retrieve SCHEMA_NAME,
 TABLE_NAME and CONSTRAINT_NAME for row constraint violations.
 
 TRUNCATE CASCADE emits a notice for each additional table. All target
 tables must pass TRUNCATE checks before the first BEFORE trigger fires.
-Data-modifying
-CTEs remain unsupported. They need a statement snapshot shared by the
-writes and the outer SELECT, plus eager execution even for unused results.
-The current SELECT CTE cache evaluates a query on demand.
+See [query execution](query.md#ctes-and-from) for data-modifying CTEs.
 
 ## Savepoints
 
-SAVEPOINT records a store mark and settings. The newest matching name
+SAVEPOINT records a store mark, settings and constraint state. The newest matching name
 wins. RELEASE removes that mark and all newer marks. ROLLBACK TO undoes
 newer work, restores settings, reloads catalog and index definitions and
 retains the target mark. Failed blocks with a savepoint retain the writer

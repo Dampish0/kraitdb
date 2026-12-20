@@ -437,7 +437,62 @@ impl<'a> Lexer<'a> {
         TokenKind::Word { text: truncate_identifier(text), quoted: false }
     }
 
-    fn quoted_identifier(&mut self, start: usize) -> Result<TokenKind, SqlError> {
+    /// Decode after joining adjacent literals. A high surrogate must be
+    /// followed by a low surrogate, even when using the six-digit form.
+    fn unicode(&mut self, body:&str, start:usize) -> Result<String,SqlError> {
+        let save = self.pos;
+        self.skip_space()?;
+        let mut escape = '\\';
+        if self.text(self.pos,self.pos.saturating_add(7)).eq_ignore_ascii_case("uescape")
+            && !self.peek(7).map_or(false,is_ident_char) {
+            self.pos += 7;
+            self.skip_space()?;
+            let at = self.pos;
+            if self.peek(0)!=Some(b'\'') { return Err(syntax("UESCAPE must be followed by a simple string literal".to_string(),at)); }
+            if let TokenKind::String(s) = self.string(at,false)? {
+                let mut chars = s.chars();
+                escape = match chars.next() {
+                    Some(c) if chars.next().is_none() && !c.is_ascii_hexdigit() && !c.is_whitespace()
+                        && !matches!(c,'+'|'\''|'"') => c,
+                    _ => return Err(syntax("invalid Unicode escape character".to_string(),at)),
+                };
+            }
+        } else { self.pos = save; }
+        let mut out = String::new();
+        let mut chars = body.char_indices();
+        let mut high = None;
+        let pair = |at| syntax("invalid Unicode surrogate pair".to_string(),at);
+        while let Some((i,ch)) = chars.next() {
+            let at = start.saturating_add(i);
+            let mut value = ch as u32;
+            if ch == escape {
+                let (_,first) = chars.next().ok_or_else(||syntax("invalid Unicode escape".to_string(),at))?;
+                if first!=escape {
+                    let bad = ||syntax("invalid Unicode escape".to_string(),at);
+                    let digits = if first=='+' { value=0; 6 } else { value=first.to_digit(16).ok_or_else(bad)?; 3 };
+                    for _ in 0..digits {
+                        let digit = chars.next().and_then(|(_,c)| c.to_digit(16)).ok_or_else(bad)?;
+                        value = (value << 4) | digit;
+                    }
+                }
+            }
+            if let Some(h) = high.take() {
+                if !(0xdc00..=0xdfff).contains(&value) { return Err(pair(at)); }
+                value = 0x10000 + ((h - 0xd800) << 10) + (value - 0xdc00);
+            } else if (0xd800..=0xdbff).contains(&value) {
+                high = Some(value);
+                continue;
+            } else if (0xdc00..=0xdfff).contains(&value) { return Err(pair(at)); }
+            match char::from_u32(value) {
+                Some(c) if c!='\0' => out.push(c),
+                _ => return Err(syntax("invalid Unicode escape value".to_string(),at)),
+            }
+        }
+        if high.is_some() { return Err(pair(start.saturating_add(body.len()))); }
+        Ok(out)
+    }
+
+    fn quoted_identifier(&mut self, start: usize, unicode:bool) -> Result<TokenKind, SqlError> {
         self.pos += 1;
         let mut out = String::new();
         loop {
@@ -472,6 +527,7 @@ impl<'a> Lexer<'a> {
         if out.is_empty() {
             return Err(syntax(String::from("zero-length delimited identifier at or near \"\"\"\""), start));
         }
+        if unicode { out = self.unicode(&out,start.saturating_add(3))?; }
         Ok(TokenKind::Word { text: truncate_identifier(out), quoted: true })
     }
 
@@ -501,13 +557,13 @@ impl<'a> Lexer<'a> {
                 ));
             }
             b'u' | b'U' if next == Some(b'&') && matches!(self.peek(2), Some(b'\'') | Some(b'"')) => {
-                return Err(SqlError::at(
-                    codes::FEATURE_NOT_SUPPORTED,
-                    String::from("Unicode escapes with U& are not supported yet"),
-                    start,
-                ));
+                self.pos += 2;
+                if self.peek(0)==Some(b'"') { self.quoted_identifier(start,true)? }
+                else if let TokenKind::String(s) = self.string(start,false)? {
+                    TokenKind::String(self.unicode(&s,start.saturating_add(3))?)
+                } else { return Err(syntax("invalid Unicode escape".to_string(),start)); }
             }
-            b'"' => self.quoted_identifier(start)?,
+            b'"' => self.quoted_identifier(start,false)?,
             b'$' => {
                 if next.map_or(false, |d| d.is_ascii_digit()) {
                     self.pos += 1;
@@ -625,6 +681,14 @@ mod tests {
             TokenKind::Semicolon,
             TokenKind::Eof,
         ]);
+    }
+
+    #[test]
+    fn lexes_unicode() {
+        assert!(kinds("U&'d\\0061t'") == vec![TokenKind::String("dat".to_string()),TokenKind::Eof]);
+        assert!(kinds("U&'!!+!+000061' UESCAPE '!'") == vec![TokenKind::String("!+a".to_string()),TokenKind::Eof]);
+        assert!(kinds("U&'\\d800\\dc00'") == kinds("U&'\\+010000'"));
+        assert!(tokenize("U&'\\d800x'").is_err());
     }
 
     #[test]

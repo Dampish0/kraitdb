@@ -1,0 +1,970 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE c14(id int PRIMARY KEY,k int CONSTRAINT uq14 UNIQUE NULLS NOT DISTINCT);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+INSERT INTO c14 VALUES(1,NULL),(2,3);
+--
+tag: INSERT 0 2
+
+=== #3 (line 3)
+INSERT INTO c14 VALUES(3,NULL);
+--
+ERROR 23505 duplicate key value violates unique constraint "uq14" [DETAIL: Key (k)=(null) already exists.]
+
+=== #4 (line 4)
+INSERT INTO c14 VALUES(4,3);
+--
+ERROR 23505 duplicate key value violates unique constraint "uq14" [DETAIL: Key (k)=(3) already exists.]
+
+=== #5 (line 5)
+INSERT INTO c14 VALUES(5,NULL) ON CONFLICT(k) DO UPDATE SET id=excluded.id RETURNING *;
+--
+columns: id (int4 23) | k (int4 23)
+row: 5 | NULL
+tag: INSERT 0 1
+
+=== #6 (line 6)
+ALTER TABLE c14 RENAME CONSTRAINT uq14 TO un14;
+--
+tag: ALTER TABLE
+
+=== #7 (line 7)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='un14';
+--
+columns: pg_get_constraintdef (text 25)
+row: UNIQUE NULLS NOT DISTINCT (k)
+tag: SELECT 1
+
+=== #8 (line 8)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #9 (line 9)
+CREATE TABLE c14(x int,y int, CONSTRAINT ex14 EXCLUDE USING btree(x WITH =,y WITH =));
+--
+tag: CREATE TABLE
+
+=== #10 (line 10)
+INSERT INTO c14 VALUES (1,1),(1,2),(NULL,1),(NULL,1);
+--
+tag: INSERT 0 4
+
+=== #11 (line 11)
+INSERT INTO c14 VALUES (1,1);
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ex14"
+
+=== #12 (line 12)
+UPDATE c14 SET y=1 WHERE y=2;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ex14"
+
+=== #13 (line 13)
+INSERT INTO c14 VALUES(1,1) ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #14 (line 14)
+SELECT * FROM c14 ORDER BY x,y;
+--
+columns: x (int4 23) | y (int4 23)
+row: 1 | 1
+row: 1 | 2
+row: NULL | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #15 (line 15)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='ex14';
+--
+columns: pg_get_constraintdef (text 25)
+row: EXCLUDE USING btree (x WITH =, y WITH =)
+tag: SELECT 1
+
+=== #16 (line 16)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #17 (line 17)
+CREATE TABLE parent14(id int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #18 (line 18)
+CREATE TABLE c14(id int PRIMARY KEY,p int, CONSTRAINT fk14 FOREIGN KEY(p) REFERENCES parent14(id) DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #19 (line 19)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #20 (line 20)
+INSERT INTO c14 VALUES(1,1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #21 (line 21)
+INSERT INTO parent14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #22 (line 22)
+COMMIT;
+--
+tag: COMMIT
+
+=== #23 (line 23)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #24 (line 24)
+INSERT INTO c14 VALUES(2,2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #25 (line 25)
+SET CONSTRAINTS fk14 IMMEDIATE;
+--
+ERROR 23503 insert or update on table "c14" violates foreign key constraint "fk14"
+transaction status: E
+
+=== #26 (line 26)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #27 (line 27)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #28 (line 28)
+INSERT INTO c14 VALUES(2,2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #29 (line 29)
+COMMIT;
+--
+ERROR 23503 insert or update on table "c14" violates foreign key constraint "fk14"
+
+=== #30 (line 30)
+SELECT * FROM c14 ORDER BY id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+tag: SELECT 1
+
+=== #31 (line 31)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #32 (line 32)
+DELETE FROM parent14;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #33 (line 33)
+DELETE FROM c14;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #34 (line 34)
+COMMIT;
+--
+tag: COMMIT
+
+=== #35 (line 35)
+DROP TABLE c14,parent14;
+--
+tag: DROP TABLE
+
+=== #36 (line 37)
+CREATE TABLE c14(k int,CONSTRAINT rule14 UNIQUE(k) DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #37 (line 38)
+SELECT conname,contype,condeferrable,condeferred,pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='rule14';
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | pg_get_constraintdef (text 25)
+row: rule14 | u | t | t | UNIQUE (k) DEFERRABLE INITIALLY DEFERRED
+tag: SELECT 1
+
+=== #38 (line 39)
+INSERT INTO c14 VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #39 (line 40)
+UPDATE c14 SET k=3-k;
+--
+tag: UPDATE 2
+
+=== #40 (line 41)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #41 (line 42)
+SET CONSTRAINTS rule14 DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #42 (line 43)
+INSERT INTO c14 VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #43 (line 44)
+SAVEPOINT ck;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #44 (line 45)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(2) already exists.]
+transaction status: E
+
+=== #45 (line 46)
+ROLLBACK TO ck;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #46 (line 47)
+DELETE FROM c14 WHERE k=2;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #47 (line 48)
+SET CONSTRAINTS rule14 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #48 (line 49)
+COMMIT;
+--
+tag: COMMIT
+
+=== #49 (line 50)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #50 (line 51)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #51 (line 52)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #52 (line 53)
+COMMIT;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(1) already exists.]
+
+=== #53 (line 54)
+SELECT * FROM c14 ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #54 (line 55)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #55 (line 57)
+CREATE TABLE c14(k int,CONSTRAINT rule14 UNIQUE(k) DEFERRABLE INITIALLY IMMEDIATE);
+--
+tag: CREATE TABLE
+
+=== #56 (line 58)
+SELECT conname,contype,condeferrable,condeferred,pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='rule14';
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | pg_get_constraintdef (text 25)
+row: rule14 | u | t | f | UNIQUE (k) DEFERRABLE
+tag: SELECT 1
+
+=== #57 (line 59)
+INSERT INTO c14 VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #58 (line 60)
+UPDATE c14 SET k=3-k;
+--
+tag: UPDATE 2
+
+=== #59 (line 61)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #60 (line 62)
+SET CONSTRAINTS rule14 DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #61 (line 63)
+INSERT INTO c14 VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #62 (line 64)
+SAVEPOINT ck;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #63 (line 65)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(2) already exists.]
+transaction status: E
+
+=== #64 (line 66)
+ROLLBACK TO ck;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #65 (line 67)
+DELETE FROM c14 WHERE k=2;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #66 (line 68)
+SET CONSTRAINTS rule14 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #67 (line 69)
+COMMIT;
+--
+tag: COMMIT
+
+=== #68 (line 70)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #69 (line 71)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #70 (line 72)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #71 (line 73)
+COMMIT;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(1) already exists.]
+
+=== #72 (line 74)
+SELECT * FROM c14 ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #73 (line 75)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #74 (line 77)
+CREATE TABLE c14(k int,CONSTRAINT rule14 PRIMARY KEY(k) DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #75 (line 78)
+SELECT conname,contype,condeferrable,condeferred,pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='rule14';
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | pg_get_constraintdef (text 25)
+row: rule14 | p | t | t | PRIMARY KEY (k) DEFERRABLE INITIALLY DEFERRED
+tag: SELECT 1
+
+=== #76 (line 79)
+INSERT INTO c14 VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #77 (line 80)
+UPDATE c14 SET k=3-k;
+--
+tag: UPDATE 2
+
+=== #78 (line 81)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #79 (line 82)
+SET CONSTRAINTS rule14 DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #80 (line 83)
+INSERT INTO c14 VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #81 (line 84)
+SAVEPOINT ck;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #82 (line 85)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(2) already exists.]
+transaction status: E
+
+=== #83 (line 86)
+ROLLBACK TO ck;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #84 (line 87)
+DELETE FROM c14 WHERE k=2;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #85 (line 88)
+SET CONSTRAINTS rule14 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #86 (line 89)
+COMMIT;
+--
+tag: COMMIT
+
+=== #87 (line 90)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #88 (line 91)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #89 (line 92)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #90 (line 93)
+COMMIT;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(1) already exists.]
+
+=== #91 (line 94)
+SELECT * FROM c14 ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #92 (line 95)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #93 (line 97)
+CREATE TABLE c14(k int,CONSTRAINT rule14 PRIMARY KEY(k) DEFERRABLE INITIALLY IMMEDIATE);
+--
+tag: CREATE TABLE
+
+=== #94 (line 98)
+SELECT conname,contype,condeferrable,condeferred,pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='rule14';
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | pg_get_constraintdef (text 25)
+row: rule14 | p | t | f | PRIMARY KEY (k) DEFERRABLE
+tag: SELECT 1
+
+=== #95 (line 99)
+INSERT INTO c14 VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #96 (line 100)
+UPDATE c14 SET k=3-k;
+--
+tag: UPDATE 2
+
+=== #97 (line 101)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #98 (line 102)
+SET CONSTRAINTS rule14 DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #99 (line 103)
+INSERT INTO c14 VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #100 (line 104)
+SAVEPOINT ck;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #101 (line 105)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(2) already exists.]
+transaction status: E
+
+=== #102 (line 106)
+ROLLBACK TO ck;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #103 (line 107)
+DELETE FROM c14 WHERE k=2;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #104 (line 108)
+SET CONSTRAINTS rule14 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #105 (line 109)
+COMMIT;
+--
+tag: COMMIT
+
+=== #106 (line 110)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #107 (line 111)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #108 (line 112)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #109 (line 113)
+COMMIT;
+--
+ERROR 23505 duplicate key value violates unique constraint "rule14" [DETAIL: Key (k)=(1) already exists.]
+
+=== #110 (line 114)
+SELECT * FROM c14 ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #111 (line 115)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #112 (line 117)
+CREATE TABLE c14(k int,CONSTRAINT rule14 EXCLUDE USING btree(k WITH =) DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #113 (line 118)
+SELECT conname,contype,condeferrable,condeferred,pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='rule14';
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | pg_get_constraintdef (text 25)
+row: rule14 | x | t | t | EXCLUDE USING btree (k WITH =) DEFERRABLE INITIALLY DEFERRED
+tag: SELECT 1
+
+=== #114 (line 119)
+INSERT INTO c14 VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #115 (line 120)
+UPDATE c14 SET k=3-k;
+--
+tag: UPDATE 2
+
+=== #116 (line 121)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #117 (line 122)
+SET CONSTRAINTS rule14 DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #118 (line 123)
+INSERT INTO c14 VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #119 (line 124)
+SAVEPOINT ck;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #120 (line 125)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "rule14"
+transaction status: E
+
+=== #121 (line 126)
+ROLLBACK TO ck;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #122 (line 127)
+DELETE FROM c14 WHERE k=2;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #123 (line 128)
+SET CONSTRAINTS rule14 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #124 (line 129)
+COMMIT;
+--
+tag: COMMIT
+
+=== #125 (line 130)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #126 (line 131)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #127 (line 132)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #128 (line 133)
+COMMIT;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "rule14"
+
+=== #129 (line 134)
+SELECT * FROM c14 ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #130 (line 135)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #131 (line 137)
+CREATE TABLE c14(k int,CONSTRAINT rule14 EXCLUDE USING btree(k WITH =) DEFERRABLE INITIALLY IMMEDIATE);
+--
+tag: CREATE TABLE
+
+=== #132 (line 138)
+SELECT conname,contype,condeferrable,condeferred,pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='rule14';
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | pg_get_constraintdef (text 25)
+row: rule14 | x | t | f | EXCLUDE USING btree (k WITH =) DEFERRABLE
+tag: SELECT 1
+
+=== #133 (line 139)
+INSERT INTO c14 VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #134 (line 140)
+UPDATE c14 SET k=3-k;
+--
+tag: UPDATE 2
+
+=== #135 (line 141)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #136 (line 142)
+SET CONSTRAINTS rule14 DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #137 (line 143)
+INSERT INTO c14 VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #138 (line 144)
+SAVEPOINT ck;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #139 (line 145)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "rule14"
+transaction status: E
+
+=== #140 (line 146)
+ROLLBACK TO ck;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #141 (line 147)
+DELETE FROM c14 WHERE k=2;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #142 (line 148)
+SET CONSTRAINTS rule14 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #143 (line 149)
+COMMIT;
+--
+tag: COMMIT
+
+=== #144 (line 150)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #145 (line 151)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #146 (line 152)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #147 (line 153)
+COMMIT;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "rule14"
+
+=== #148 (line 154)
+SELECT * FROM c14 ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #149 (line 155)
+DROP TABLE c14;
+--
+tag: DROP TABLE
+
+=== #150 (line 157)
+CREATE TABLE p14(id int primary key);
+--
+tag: CREATE TABLE
+
+=== #151 (line 158)
+CREATE TABLE c14(id int);
+--
+tag: CREATE TABLE
+
+=== #152 (line 159)
+INSERT INTO c14 VALUES(90);
+--
+tag: INSERT 0 1
+
+=== #153 (line 160)
+ALTER TABLE c14 ADD CONSTRAINT delayed14 FOREIGN KEY(id) REFERENCES p14(id) DEFERRABLE INITIALLY DEFERRED NOT VALID;
+--
+tag: ALTER TABLE
+
+=== #154 (line 161)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #155 (line 162)
+INSERT INTO c14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #156 (line 163)
+INSERT INTO p14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #157 (line 164)
+COMMIT;
+--
+tag: COMMIT
+
+=== #158 (line 165)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #159 (line 166)
+DELETE FROM p14;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #160 (line 167)
+COMMIT;
+--
+ERROR 23503 update or delete on table "p14" violates foreign key constraint "delayed14" on table "c14"
+
+=== #161 (line 168)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #162 (line 169)
+DELETE FROM p14;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #163 (line 170)
+INSERT INTO p14 VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #164 (line 171)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #165 (line 172)
+COMMIT;
+--
+tag: COMMIT
+
+=== #166 (line 173)
+ALTER TABLE c14 VALIDATE CONSTRAINT delayed14;
+--
+ERROR 23503 insert or update on table "c14" violates foreign key constraint "delayed14"
+
+=== #167 (line 174)
+DELETE FROM c14 WHERE id=90;
+--
+tag: DELETE 1
+
+=== #168 (line 175)
+ALTER TABLE c14 VALIDATE CONSTRAINT delayed14;
+--
+tag: ALTER TABLE
+
+=== #169 (line 176)
+DROP TABLE c14,p14;
+--
+tag: DROP TABLE

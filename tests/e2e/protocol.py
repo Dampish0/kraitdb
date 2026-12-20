@@ -218,6 +218,12 @@ def cases():
     yield 'referenced parent detail', parse("delete from proto_data where a=1 returning a"), bind(), execute(), sync
     yield 'rollback to', parse("rollback to s"), bind(), execute(), sync
     yield 'constraint cleanup', simple("commit; drop table proto_child")
+    yield 'generated setup', simple("create temp table proto_stored(a int, b int generated always as (a*2) stored, c text)")
+    yield 'generated copy', parse('copy proto_stored from stdin'), bind(), execute(), (b'd', b'4\tfour\n5\tfive\n'), done, sync
+    yield 'generated projection', simple('select * from proto_stored order by a')
+    yield 'generated copy out', simple('copy proto_stored to stdout')
+    yield 'generated explicit input', simple('copy proto_stored(b) from stdin')
+    yield 'generated explicit output', simple('copy proto_stored(b) to stdout')
     yield 'disconnect during copy', None
     yield 'routine setup', simple("create function proto_inc(x int) returns int language sql return x+1; "
                                   "create function proto_change() returns trigger language plpgsql as $$ "

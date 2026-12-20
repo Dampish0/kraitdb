@@ -31,7 +31,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 3 | Table with mandatory index list |
 | 4 | Legacy only. DML stored a small-key flag and identity mode per column and a mandatory rule list. Types/PL ended after indexes. Catalog appended a namespace trailer. |
 | 5 | Ranked columns with element typmods and namespace trailer, without DML flags or rules |
-| 6 | Current table. Ranked columns, legacy small-key flag, identity mode, defaults, indexes, named constraints and namespace trailer |
+| 6 | Ordinary table. Ranked columns, legacy small-key flag, identity mode, defaults, indexes, named constraints and namespace trailer |
 | 83 | Namespace |
 | 120 | View envelope followed by the relation definition |
 | 121 | Materialized view envelope followed by the relation definition |
@@ -45,12 +45,29 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 142 | Object ACL, owner OID and row security flags |
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
+| 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 241 | Routine, versions 1 through 3 |
 | 242 | Enabled trigger, versions 1 through 3 |
 | 243 | Disabled trigger, versions 1 through 3 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
 
-New tables use tag 6. Sequences use version 2. Routines and triggers use
+Tag 160 extends the v6 table layout. Views and named types still use their
+existing envelopes. Tables without the new features continue to use tag 6.
+Each column adds a presence flag and optional expression after the default.
+After the owner byte each index stores timing (0 immediate only, 1 initially
+immediate, 2 initially deferred), NULL equality and exclusion flags, a byte
+for fillfactor (0 means default), counted included ordinals, an optional
+predicate and pairs of byte key position and expression terminated by 255.
+Key ordinal 65535 selects the expression at that position. The tree's
+unique bit records physical enforcement. A deferrable key uses a non-unique
+tree and its constraint owner records logical uniqueness. A foreign key
+adds the timing byte before the parent name.
+
+The loader accepts the older formats unchanged and rebinds expressions
+against the recovered column list before opening each tree. No eager rewrite
+or new WAL record is needed. A server without tag 160 support cannot open a
+directory after an extended definition is saved. The session-only temporary
+catalog also uses this format. Sequence records use version 2. Routines and triggers use
 version 3 with expression bindings and version 2 otherwise.
 For tag 4 the reader tries the complete DML layout, including the rule
 count and end-of-record check, then the two earlier layouts. The v6
@@ -145,7 +162,12 @@ Writes to system relations are rejected. The committed snapshot used by
 extended Parse includes namespaces. Inside a transaction the writer sees
 its uncommitted changes.
 
-`pg_constraint` exposes PRIMARY KEY, UNIQUE, CHECK and foreign keys. NOT NULL is an attribute
+`pg_constraint` exposes PRIMARY KEY, UNIQUE, btree exclusion, CHECK and foreign keys.
+Stored columns have attgenerated = 's' and a pg_attrdef entry. For indexes,
+indkey contains zero for expression positions and ends with the included
+columns. indnkeyatts excludes those columns. indexprs and indpred expose
+deparsed SQL through pg_get_expr. They do not encode PostgreSQL's private
+parse tree representation. NOT NULL is an attribute
 flag in PostgreSQL 17. The information schema also represents it as CHECK.
 Ordinals follow Krait's dense physical column list. DROP COLUMN leaves no
 dropped-column placeholder. The pg_class estimate is -1 until statistics
@@ -204,10 +226,11 @@ python -B tests/clients/pgdump.py
 The fixture includes SQL and trigger functions, a row trigger, array, range,
 network and UUID columns, two schemas, comments, a standalone sequence,
 serial and identity columns, CHECK, UNIQUE, a cascading foreign key, a view, a materialized view,
-an enum, a domain and a composite column. Each restore checks the
+an enum, a domain, a composite column and a directory table with a generated
+column, partial expression index, deferred UNIQUE and btree exclusion key. Each restore checks the
 function result, trigger effect, table comment, ownership, grants and
 policy visibility. The full restore also compares ordered COPY checksums.
 Full restores check three sequence values and a cascading delete.
-Of 33 commands, 32 match. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
-and reports 16 kB for goods and shipments. Krait has one 8192-byte heap page. Both
+Of 34 commands, 33 match, including `\d directory`. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
+and reports 16 kB for directory, goods and shipments. Krait has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.

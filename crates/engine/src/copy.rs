@@ -1,6 +1,11 @@
 //! COPY FROM shares INSERT constraints and one store mark across all frames.
 use super::*;
 
+fn generated(name:&str) -> SqlError {
+    SqlError::new("42P10",format!("column \"{}\" is a generated column",name))
+        .with_detail("Generated columns cannot be used in COPY.".to_string())
+}
+
 pub struct CopyTarget {
     mark: store::Mark,
     events: trigger::Events,
@@ -19,13 +24,14 @@ impl Engine {
             for id in list {
                 let i = table.column_index(&id.name).ok_or_else(|| SqlError::new("42703",
                     format!("column \"{}\" of relation \"{}\" does not exist", id.name, table.name)))?;
+                if table.columns.get(i).map_or(false,|c|c.generated.is_some()) { return Err(generated(&id.name)); }
                 if slots.contains(&i) {
                     return Err(SqlError::new("42701", format!("column \"{}\" specified more than once", id.name)));
                 }
                 slots.push(i);
             }
         } else {
-            slots.extend(0..table.columns.len());
+            slots.extend(table.columns.iter().enumerate().filter(|(_,c)|c.generated.is_none()).map(|(i,_)|i));
         }
         self.table_right(table,"insert",&slots)?;
         if self.protected(table) { return Err(SqlError::new("0A000","COPY FROM not supported with row-level security".to_string())); }
@@ -79,9 +85,11 @@ impl Engine {
                 let mut query = Select::default();
                 let first = sql::TableRef { lateral: false, rows_from: Vec::new(), function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None };
                 query.from.push(sql::FromItem { first, joins: Vec::new() });
+                let table = self.lookup(name)?;
                 if let Some(list) = list {
                     let mut seen = BTreeSet::new();
                     for id in list {
+                        if table.columns.iter().any(|c|c.name==id.name && c.generated.is_some()) { return Err(generated(&id.name)); }
                         if !seen.insert(id.name.clone()) {
                             return Err(SqlError::new("42701", format!("column \"{}\" specified more than once", id.name)));
                         }
@@ -90,7 +98,11 @@ impl Engine {
                         query.items.push(SelectItem::Expr { expr, alias: None });
                     }
                 } else {
-                    query.items.push(SelectItem::Wildcard { position: name.position });
+                    for c in table.columns.iter().filter(|c|c.generated.is_none()) {
+                        let kind = ExprKind::Column { table:None,name:c.name.clone() };
+                        let expr = sql::Expr { kind,position:name.position,height:1 };
+                        query.items.push(SelectItem::Expr {expr,alias:None});
+                    }
                 }
                 self.select(&query)
             }

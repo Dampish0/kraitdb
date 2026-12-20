@@ -1,6 +1,7 @@
                   List of relations
  Schema |      Name      |       Type        | Owner 
 --------+----------------+-------------------+-------
+ public | directory      | table             | krait
  public | goods          | table             | krait
  public | goods_saved    | materialized view | krait
  public | goods_view     | view              | krait
@@ -8,23 +9,25 @@
  public | orders_id_seq  | sequence          | krait
  public | orders_ref_seq | sequence          | krait
  public | shipments      | table             | krait
-(7 rows)
+(8 rows)
 
          List of relations
  Schema |   Name    | Type  | Owner 
 --------+-----------+-------+-------
+ public | directory | table | krait
  public | goods     | table | krait
  public | orders    | table | krait
  public | shipments | table | krait
-(3 rows)
+(4 rows)
 
                                          List of relations
  Schema |   Name    | Type  | Owner | Persistence | Access method |    Size    |    Description    
 --------+-----------+-------+-------+-------------+---------------+------------+-------------------
+ public | directory | table | krait | permanent   | heap          | 16 kB      | 
  public | goods     | table | krait | permanent   | heap          | 16 kB      | Product directory
  public | orders    | table | krait | permanent   | heap          | 8192 bytes | 
  public | shipments | table | krait | permanent   | heap          | 16 kB      | 
-(3 rows)
+(4 rows)
 
                           Table "public.goods"
  Column  |         Type          | Collation | Nullable |    Default     
@@ -63,15 +66,18 @@ Triggers:
     stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
 Access method: heap
 
-                List of relations
- Schema |      Name      | Type  | Owner | Table  
---------+----------------+-------+-------+--------
+                  List of relations
+ Schema |      Name      | Type  | Owner |   Table   
+--------+----------------+-------+-------+-----------
+ public | directory_ex   | index | krait | directory
+ public | directory_id   | index | krait | directory
+ public | directory_live | index | krait | directory
  public | goods_code_key | index | krait | goods
  public | goods_label    | index | krait | goods
  public | goods_pkey     | index | krait | goods
  public | orders_pkey    | index | krait | orders
  public | orders_ref_key | index | krait | orders
-(5 rows)
+(8 rows)
 
         List of schemas
    Name    |       Owner       
@@ -89,6 +95,7 @@ Access method: heap
                                                    Access privileges
  Schema |      Name      |       Type        |   Access privileges    |    Column privileges     |       Policies       
 --------+----------------+-------------------+------------------------+--------------------------+----------------------
+ public | directory      | table             |                        |                          | 
  public | goods          | table             | krait=arwdDxtm/krait  +| label:                  +| view_goods:         +
         |                |                   | catalog_reader=r/krait |   catalog_reader=w/krait |   (u): (id > 0)     +
         |                |                   |                        |                          |   to: catalog_reader
@@ -100,7 +107,7 @@ Access method: heap
  public | orders_id_seq  | sequence          |                        |                          | 
  public | orders_ref_seq | sequence          |                        |                          | 
  public | shipments      | table             |                        |                          | 
-(7 rows)
+(8 rows)
 
              Default access privileges
  Owner |  Schema   | Type  |   Access privileges    
@@ -175,6 +182,18 @@ Check constraints:
     "orders_qty_check" CHECK (qty > 0)
 Foreign-key constraints:
     "orders_sku_fk" FOREIGN KEY (sku) REFERENCES warehouse.stock(sku) ON UPDATE CASCADE ON DELETE CASCADE
+
+                               Table "public.directory"
+ Column  |  Type   | Collation | Nullable |                  Default                  
+---------+---------+-----------+----------+-------------------------------------------
+ id      | integer |           |          | 
+ email   | text    |           |          | 
+ removed | integer |           |          | 
+ folded  | text    |           |          | generated always as (lower(email)) stored
+Indexes:
+    "directory_ex" EXCLUDE USING btree (id WITH =, email WITH =)
+    "directory_id" UNIQUE CONSTRAINT, btree (id) DEFERRABLE INITIALLY DEFERRED
+    "directory_live" UNIQUE, btree (lower(email)) INCLUDE (id) WHERE removed IS NULL
 
              List of relations
  Schema |      Name      |   Type   | Owner 

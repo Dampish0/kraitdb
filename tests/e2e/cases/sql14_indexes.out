@@ -1,0 +1,962 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE ix14(id int PRIMARY KEY,email text,deleted_at int,n int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+CREATE UNIQUE INDEX ix14_live ON ix14(lower(email)) INCLUDE(n) WHERE deleted_at IS NULL;
+--
+tag: CREATE INDEX
+
+=== #3 (line 4)
+CREATE INDEX ix14_plus ON ix14 ((n+1));
+--
+tag: CREATE INDEX
+
+=== #4 (line 5)
+EXPLAIN (COSTS OFF) SELECT * FROM ix14 WHERE lower(email)='a' AND deleted_at IS NULL;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ix14_live on ix14
+row: "  Index Cond: (lower(email) = 'a'::text)"
+tag: EXPLAIN
+
+=== #5 (line 6)
+EXPLAIN (COSTS OFF) SELECT * FROM ix14 WHERE lower(email)='a';
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on ix14
+row: "  Filter: (lower(email) = 'a'::text)"
+tag: EXPLAIN
+
+=== #6 (line 7)
+SELECT indexname,indexdef FROM pg_indexes WHERE tablename='ix14' ORDER BY 1;
+--
+columns: indexname (name 19) | indexdef (text 25)
+row: ix14_live | CREATE UNIQUE INDEX ix14_live ON public.ix14 USING btree (lower(email)) INCLUDE (n) WHERE (deleted_at IS NULL)
+row: ix14_pkey | CREATE UNIQUE INDEX ix14_pkey ON public.ix14 USING btree (id)
+row: ix14_plus | CREATE INDEX ix14_plus ON public.ix14 USING btree (((n + 1)))
+tag: SELECT 3
+
+=== #7 (line 8)
+SELECT indnatts,indnkeyatts,indkey::text,indexprs IS NULL,indpred IS NULL,pg_get_expr(indexprs,indrelid),pg_get_expr(indpred,indrelid) FROM pg_index WHERE indrelid='ix14'::regclass ORDER BY 3;
+--
+columns: indnatts (int2 21) | indnkeyatts (int2 21) | indkey (text 25) | ?column? (bool 16) | ?column? (bool 16) | pg_get_expr (text 25) | pg_get_expr (text 25)
+row: 1 | 1 | 0 | f | t | "(n + 1)" | NULL
+row: 2 | 1 | 0 4 | f | f | lower(email) | "(deleted_at IS NULL)"
+row: 1 | 1 | 1 | t | t | NULL | NULL
+tag: SELECT 3
+
+=== #8 (line 9)
+INSERT INTO ix14 VALUES (1,'One',NULL,5),(2,'ONE',2,6),(3,NULL,NULL,7),(4,NULL,NULL,8);
+--
+tag: INSERT 0 4
+
+=== #9 (line 10)
+INSERT INTO ix14 VALUES (5,'oNe',NULL,9);
+--
+ERROR 23505 duplicate key value violates unique constraint "ix14_live" [DETAIL: Key (lower(email))=(one) already exists.]
+
+=== #10 (line 11)
+INSERT INTO ix14 VALUES (5,'oNe',NULL,9) ON CONFLICT(lower(email)) DO NOTHING;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #11 (line 12)
+INSERT INTO ix14 VALUES (5,'oNe',NULL,9) ON CONFLICT(lower(email)) WHERE deleted_at IS NULL DO UPDATE SET n=excluded.n RETURNING *;
+--
+columns: id (int4 23) | email (text 25) | deleted_at (int4 23) | n (int4 23)
+row: 1 | One | NULL | 9
+tag: INSERT 0 1
+
+=== #12 (line 13)
+INSERT INTO ix14 VALUES (6,'oNe',NULL,9) ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #13 (line 14)
+UPDATE ix14 SET deleted_at=NULL WHERE id=2;
+--
+ERROR 23505 duplicate key value violates unique constraint "ix14_live" [DETAIL: Key (lower(email))=(one) already exists.]
+
+=== #14 (line 15)
+UPDATE ix14 SET deleted_at=5 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #15 (line 16)
+UPDATE ix14 SET deleted_at=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #16 (line 17)
+SELECT * FROM ix14 WHERE lower(email)='one' AND deleted_at IS NULL;
+--
+columns: id (int4 23) | email (text 25) | deleted_at (int4 23) | n (int4 23)
+row: 2 | ONE | NULL | 6
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT * FROM ix14 WHERE lower(email)='one' ORDER BY id;
+--
+columns: id (int4 23) | email (text 25) | deleted_at (int4 23) | n (int4 23)
+row: 1 | One | 5 | 9
+row: 2 | ONE | NULL | 6
+tag: SELECT 2
+
+=== #18 (line 19)
+CREATE UNIQUE INDEX ix14_dup ON ix14(lower(email));
+--
+ERROR 23505 could not create unique index "ix14_dup" [DETAIL: Key (lower(email))=(one) is duplicated.]
+
+=== #19 (line 20)
+CREATE INDEX ix14_now ON ix14(now());
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #20 (line 21)
+CREATE INDEX ix14_time ON ix14(id) WHERE now() IS NOT NULL;
+--
+ERROR 42P17 functions in index predicate must be marked IMMUTABLE
+
+=== #21 (line 22)
+CREATE INDEX ix14_bad ON ix14(id) INCLUDE(id);
+--
+tag: CREATE INDEX
+
+=== #22 (line 23)
+ALTER TABLE ix14 RENAME COLUMN email TO addr;
+--
+tag: ALTER TABLE
+
+=== #23 (line 24)
+SELECT * FROM ix14 WHERE lower(addr)='one' AND deleted_at IS NULL;
+--
+columns: id (int4 23) | addr (text 25) | deleted_at (int4 23) | n (int4 23)
+row: 2 | ONE | NULL | 6
+tag: SELECT 1
+
+=== #24 (line 25)
+REINDEX INDEX ix14_live;
+--
+tag: REINDEX
+
+=== #25 (line 26)
+ALTER INDEX ix14_live RENAME TO ix14_renamed;
+--
+tag: ALTER INDEX
+
+=== #26 (line 27)
+SELECT pg_get_indexdef('ix14_renamed'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE UNIQUE INDEX ix14_renamed ON public.ix14 USING btree (lower(addr)) INCLUDE (n) WHERE (deleted_at IS NULL)
+tag: SELECT 1
+
+=== #27 (line 28)
+ALTER TABLE ix14 DROP COLUMN addr;
+--
+tag: ALTER TABLE
+
+=== #28 (line 29)
+SELECT indexname FROM pg_indexes WHERE tablename='ix14' ORDER BY 1;
+--
+columns: indexname (name 19)
+row: ix14_bad
+row: ix14_pkey
+row: ix14_plus
+tag: SELECT 3
+
+=== #29 (line 30)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #30 (line 32)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #31 (line 33)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #32 (line 34)
+CREATE INDEX ix14_key ON ix14(lower(s)) INCLUDE(id) WHERE gone IS NULL;
+--
+tag: CREATE INDEX
+
+=== #33 (line 35)
+SELECT id FROM ix14 WHERE lower(s)='a' AND gone IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT id FROM ix14 WHERE lower(s)='a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #35 (line 37)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #36 (line 38)
+SELECT id FROM ix14 WHERE gone IS NULL AND lower(s)='a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #37 (line 39)
+DELETE FROM ix14 WHERE lower(s)='a' AND gone IS NULL;
+--
+tag: DELETE 2
+
+=== #38 (line 40)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #39 (line 41)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #40 (line 42)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #41 (line 44)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #42 (line 45)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #43 (line 46)
+CREATE INDEX ix14_key ON ix14(lower(s)) INCLUDE(id) WHERE n > 0;
+--
+tag: CREATE INDEX
+
+=== #44 (line 47)
+SELECT id FROM ix14 WHERE lower(s)='a' AND n > 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT id FROM ix14 WHERE lower(s)='a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #46 (line 49)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #47 (line 50)
+SELECT id FROM ix14 WHERE n > 0 AND lower(s)='a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #48 (line 51)
+DELETE FROM ix14 WHERE lower(s)='a' AND n > 0;
+--
+tag: DELETE 2
+
+=== #49 (line 52)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #50 (line 53)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #51 (line 54)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #52 (line 56)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #53 (line 57)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #54 (line 58)
+CREATE INDEX ix14_key ON ix14(upper(s)) INCLUDE(id) WHERE gone IS NULL;
+--
+tag: CREATE INDEX
+
+=== #55 (line 59)
+SELECT id FROM ix14 WHERE upper(s)='A' AND gone IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #56 (line 60)
+SELECT id FROM ix14 WHERE upper(s)='A' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #57 (line 61)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #58 (line 62)
+SELECT id FROM ix14 WHERE gone IS NULL AND upper(s)='A' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #59 (line 63)
+DELETE FROM ix14 WHERE upper(s)='A' AND gone IS NULL;
+--
+tag: DELETE 2
+
+=== #60 (line 64)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #61 (line 65)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #62 (line 66)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #63 (line 68)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #64 (line 69)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #65 (line 70)
+CREATE INDEX ix14_key ON ix14(upper(s)) INCLUDE(id) WHERE n > 0;
+--
+tag: CREATE INDEX
+
+=== #66 (line 71)
+SELECT id FROM ix14 WHERE upper(s)='A' AND n > 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #67 (line 72)
+SELECT id FROM ix14 WHERE upper(s)='A' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #68 (line 73)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #69 (line 74)
+SELECT id FROM ix14 WHERE n > 0 AND upper(s)='A' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #70 (line 75)
+DELETE FROM ix14 WHERE upper(s)='A' AND n > 0;
+--
+tag: DELETE 2
+
+=== #71 (line 76)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #72 (line 77)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #73 (line 78)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #74 (line 80)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #75 (line 81)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #76 (line 82)
+CREATE INDEX ix14_key ON ix14(length(s)) INCLUDE(id) WHERE gone IS NULL;
+--
+tag: CREATE INDEX
+
+=== #77 (line 83)
+SELECT id FROM ix14 WHERE length(s)=1 AND gone IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #78 (line 84)
+SELECT id FROM ix14 WHERE length(s)=1 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #79 (line 85)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #80 (line 86)
+SELECT id FROM ix14 WHERE gone IS NULL AND length(s)=1 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #81 (line 87)
+DELETE FROM ix14 WHERE length(s)=1 AND gone IS NULL;
+--
+tag: DELETE 2
+
+=== #82 (line 88)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #83 (line 89)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #84 (line 90)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #85 (line 92)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #86 (line 93)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #87 (line 94)
+CREATE INDEX ix14_key ON ix14(length(s)) INCLUDE(id) WHERE n > 0;
+--
+tag: CREATE INDEX
+
+=== #88 (line 95)
+SELECT id FROM ix14 WHERE length(s)=1 AND n > 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #89 (line 96)
+SELECT id FROM ix14 WHERE length(s)=1 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #90 (line 97)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #91 (line 98)
+SELECT id FROM ix14 WHERE n > 0 AND length(s)=1 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #92 (line 99)
+DELETE FROM ix14 WHERE length(s)=1 AND n > 0;
+--
+tag: DELETE 2
+
+=== #93 (line 100)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #94 (line 101)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #95 (line 102)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #96 (line 104)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #97 (line 105)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #98 (line 106)
+CREATE INDEX ix14_key ON ix14((n+1)) INCLUDE(id) WHERE gone IS NULL;
+--
+tag: CREATE INDEX
+
+=== #99 (line 107)
+SELECT id FROM ix14 WHERE (n+1)=3 AND gone IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #100 (line 108)
+SELECT id FROM ix14 WHERE (n+1)=3 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #101 (line 109)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #102 (line 110)
+SELECT id FROM ix14 WHERE gone IS NULL AND (n+1)=3 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #103 (line 111)
+DELETE FROM ix14 WHERE (n+1)=3 AND gone IS NULL;
+--
+tag: DELETE 2
+
+=== #104 (line 112)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #105 (line 113)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #106 (line 114)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #107 (line 116)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #108 (line 117)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #109 (line 118)
+CREATE INDEX ix14_key ON ix14((n+1)) INCLUDE(id) WHERE n > 0;
+--
+tag: CREATE INDEX
+
+=== #110 (line 119)
+SELECT id FROM ix14 WHERE (n+1)=3 AND n > 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #111 (line 120)
+SELECT id FROM ix14 WHERE (n+1)=3 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #112 (line 121)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #113 (line 122)
+SELECT id FROM ix14 WHERE n > 0 AND (n+1)=3 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #114 (line 123)
+DELETE FROM ix14 WHERE (n+1)=3 AND n > 0;
+--
+tag: DELETE 2
+
+=== #115 (line 124)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #116 (line 125)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #117 (line 126)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #118 (line 128)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #119 (line 129)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #120 (line 130)
+CREATE INDEX ix14_key ON ix14((n*2)) INCLUDE(id) WHERE gone IS NULL;
+--
+tag: CREATE INDEX
+
+=== #121 (line 131)
+SELECT id FROM ix14 WHERE (n*2)=4 AND gone IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #122 (line 132)
+SELECT id FROM ix14 WHERE (n*2)=4 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #123 (line 133)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #124 (line 134)
+SELECT id FROM ix14 WHERE gone IS NULL AND (n*2)=4 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #125 (line 135)
+DELETE FROM ix14 WHERE (n*2)=4 AND gone IS NULL;
+--
+tag: DELETE 2
+
+=== #126 (line 136)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #127 (line 137)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #128 (line 138)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #129 (line 140)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #130 (line 141)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #131 (line 142)
+CREATE INDEX ix14_key ON ix14((n*2)) INCLUDE(id) WHERE n > 0;
+--
+tag: CREATE INDEX
+
+=== #132 (line 143)
+SELECT id FROM ix14 WHERE (n*2)=4 AND n > 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #133 (line 144)
+SELECT id FROM ix14 WHERE (n*2)=4 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #134 (line 145)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #135 (line 146)
+SELECT id FROM ix14 WHERE n > 0 AND (n*2)=4 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #136 (line 147)
+DELETE FROM ix14 WHERE (n*2)=4 AND n > 0;
+--
+tag: DELETE 2
+
+=== #137 (line 148)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #138 (line 149)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #139 (line 150)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #140 (line 152)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #141 (line 153)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #142 (line 154)
+CREATE INDEX ix14_key ON ix14(abs(n)) INCLUDE(id) WHERE gone IS NULL;
+--
+tag: CREATE INDEX
+
+=== #143 (line 155)
+SELECT id FROM ix14 WHERE abs(n)=2 AND gone IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #144 (line 156)
+SELECT id FROM ix14 WHERE abs(n)=2 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #145 (line 157)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #146 (line 158)
+SELECT id FROM ix14 WHERE gone IS NULL AND abs(n)=2 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #147 (line 159)
+DELETE FROM ix14 WHERE abs(n)=2 AND gone IS NULL;
+--
+tag: DELETE 2
+
+=== #148 (line 160)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #149 (line 161)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #150 (line 162)
+DROP TABLE ix14;
+--
+tag: DROP TABLE
+
+=== #151 (line 164)
+CREATE TABLE ix14(id int,s text,n int,gone int);
+--
+tag: CREATE TABLE
+
+=== #152 (line 165)
+INSERT INTO ix14 VALUES (1,'A',2,NULL),(2,'a',-3,1),(3,'Bee',5,NULL),(4,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #153 (line 166)
+CREATE INDEX ix14_key ON ix14(abs(n)) INCLUDE(id) WHERE n > 0;
+--
+tag: CREATE INDEX
+
+=== #154 (line 167)
+SELECT id FROM ix14 WHERE abs(n)=2 AND n > 0 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #155 (line 168)
+SELECT id FROM ix14 WHERE abs(n)=2 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #156 (line 169)
+UPDATE ix14 SET n=2,s='A',gone=NULL WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #157 (line 170)
+SELECT id FROM ix14 WHERE n > 0 AND abs(n)=2 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #158 (line 171)
+DELETE FROM ix14 WHERE abs(n)=2 AND n > 0;
+--
+tag: DELETE 2
+
+=== #159 (line 172)
+REINDEX INDEX ix14_key;
+--
+tag: REINDEX
+
+=== #160 (line 173)
+SELECT * FROM ix14 ORDER BY id;
+--
+columns: id (int4 23) | s (text 25) | n (int4 23) | gone (int4 23)
+row: 3 | Bee | 5 | NULL
+row: 4 | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #161 (line 174)
+DROP TABLE ix14;
+--
+tag: DROP TABLE

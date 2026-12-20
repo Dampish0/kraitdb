@@ -12,6 +12,7 @@ type CachedRows = Arc<Mutex<Option<Vec<Row>>>>;
 pub(crate) struct Execution<'a> {
     pub engine: &'a Engine,
     pub missing: Vec<Bound>,
+    pub outer: Row,
     working: BTreeMap<usize,Arc<Vec<Row>>>,
     work_budget: Option<Arc<Mutex<usize>>>,
     ctes: BTreeMap<usize, (&'a Plan, &'a [Value], CachedRows)>,
@@ -19,7 +20,7 @@ pub(crate) struct Execution<'a> {
 
 impl<'a> Execution<'a> {
     pub fn new(engine: &'a Engine) -> Execution<'a> {
-        Execution { engine, work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
+        Execution { engine, outer:Vec::new(), work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
     }
 
     /// A branching recursive join can exhaust memory in one iteration,
@@ -84,14 +85,14 @@ fn resolve_key(binder: &mut Binder, e: &sql::Expr, targets: &[Target]) -> Result
     binder.bind(e)
 }
 
-fn check_key(b: &Bound) -> Result<(), SqlError> {
-    if matches!(b.kind, Kind::Extra(_)) {
+fn check_key(b: &Bound,srfs:&[(usize,srf::Function)]) -> Result<(), SqlError> {
+    if matches!(b.kind, Kind::Extra(i) if !srfs.iter().any(|(slot,_)|i==*slot)) {
         return Err(SqlError::at("42P20","window functions are not allowed in GROUP BY".to_string(),b.pos));
     }
     if matches!(b.kind, Kind::Agg(_)) {
         return Err(SqlError::at(codes::GROUPING_ERROR, String::from("aggregate functions are not allowed in GROUP BY"), b.pos));
     }
-    for c in b.children() { check_key(c)?; }
+    for c in b.children() { check_key(c,srfs)?; }
     Ok(())
 }
 
@@ -198,13 +199,14 @@ fn bind_distinct(
 }
 
 struct Group {
+    extras:Row,
     row: Row,
     states: Vec<AggState>,
 }
 
 impl Group {
     fn new(row: &[Value], specs: &[AggSpec]) -> Group {
-        Group { row: row.to_vec(), states: specs.iter().map(AggState::new).collect() }
+        Group { extras:Vec::new(),row: row.to_vec(), states: specs.iter().map(AggState::new).collect() }
     }
 }
 
@@ -224,11 +226,15 @@ pub(crate) struct Plan {
     sets: Vec<Vec<usize>>,
     windows: Vec<window::Call>,
     srfs: Vec<(usize,srf::Function)>,
+    group_srfs: Vec<(usize,srf::Function)>,
+    pub lifted: Vec<AggSpec>,
+    pub outer_slots: Vec<usize>,
     extra: usize,
     aggregates: Vec<AggSpec>,
     having: Option<Bound>,
     sort: Vec<SortKey>,
     distinct: Option<Vec<usize>>,
+    with_ties: bool,
     limit: Option<Bound>,
     offset: Option<Bound>,
 }
@@ -373,6 +379,16 @@ impl Plan {
         access::Path::choose(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] })
     }
 
+    pub fn subquery(&self,engine:&Execution,row:&[Value],aggregates:&[Value]) -> Result<Vec<Row>,SqlError> {
+        if self.outer_slots.is_empty() { return self.execute(engine,row); }
+        let mut nested = engine.clone();
+        nested.outer.clear();
+        for &i in &self.outer_slots {
+            nested.outer.push(aggregates.get(i).ok_or_else(scalar::bad)?.clone());
+        }
+        self.execute(&nested,row)
+    }
+
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut nested;
         let engine = if self.ctes.is_empty() && engine.missing.is_empty() {
@@ -409,7 +425,7 @@ impl Plan {
         let base = self.base(engine.engine)?;
         let path = base.map(|t| self.path(engine, t)).unwrap_or_default();
         let sort = !self.sort.is_empty() && !path.ordered;
-        let early = !grouped && self.windows.is_empty() && !sort && self.distinct.is_none();
+        let early = !self.with_ties && !grouped && self.windows.is_empty() && !sort && self.distinct.is_none();
         // Volatile targets such as nextval must see the final order and
         // only the rows surviving OFFSET and LIMIT. For plain scans keep
         // the input until then, unless sorting itself needs a volatile key.
@@ -425,16 +441,39 @@ impl Plan {
                 if !is_true(&eval(engine, f, row, &[])?) { return Ok(true); }
             }
             if grouped {
+                let mut expand = |extras:&[Value]| -> Result<(),SqlError> {
                 let mut values = Vec::new();
-                for b in &self.group { values.push(eval(engine,b,row,&[])?); }
+                for b in &self.group { values.push(eval(engine,b,row,extras)?); }
                 for (id,set) in self.sets.iter().enumerate() {
                     let mut key = Vec::new();
                     for i in set {
                         catalog::encode_key_part(values.get(*i).ok_or_else(scalar::bad)?,&mut key);
                     }
                     let g = groups.entry((id,key)).or_insert_with(|| Group::new(row, &self.aggregates));
+                    if !extras.is_empty() { g.extras = extras.to_vec(); }
                     for (spec, state) in self.aggregates.iter().zip(g.states.iter_mut()) {
-                        state.step(engine, spec, row,&[])?;
+                        state.step(engine, spec, row,extras)?;
+                    }
+                }
+                Ok(())
+                };
+                if self.group_srfs.is_empty() { expand(&[])?; }
+                else {
+                    let mut sets = Vec::new();
+                    let mut count = 0usize;
+                    for (slot,f) in &self.group_srfs {
+                        let rows = f.rows(engine,row,&[])?;
+                        count = count.max(rows.len());
+                        sets.push((*slot,rows));
+                    }
+                    let mut extra = vec![Value::Null;self.extra];
+                    for n in 0..count {
+                        engine.engine.check_cancel()?;
+                        for (slot,rows) in &sets {
+                            let v = rows.get(n).and_then(|r|r.first()).cloned().unwrap_or(Value::Null);
+                            window::put(&mut extra,*slot,v)?;
+                        }
+                        expand(&extra)?;
                     }
                 }
             } else if !self.windows.is_empty() {
@@ -495,7 +534,8 @@ impl Plan {
             for (spec,state) in self.aggregates.iter().zip(g.states) {
                 finished.push(state.finish(engine,spec,&g.row)?);
             }
-            finished.resize(finished.len().saturating_add(self.extra),Value::Null);
+            if g.extras.is_empty() { finished.resize(finished.len().saturating_add(self.extra),Value::Null); }
+            else { finished.extend(g.extras); }
             if let Some(h) = &self.having {
                 if !is_true(&eval(context,h,&g.row,&finished)?) { continue; }
             }
@@ -530,7 +570,18 @@ impl Plan {
                 seen.insert(key)
             });
         }
-        let rows = output.into_iter().skip(offset).take(limit).map(|(values, _)| values);
+        // Peers are determined by the complete ORDER BY tuple, including NULLs.
+        let mut count = limit;
+        if self.with_ties {
+            let end = offset.saturating_add(limit);
+            if let Some((_,last)) = output.get(end.saturating_sub(1)) {
+                for (_,next) in output.iter().skip(end) {
+                    if compare_keys(last,next,&self.sort) != Ordering::Equal { break; }
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        let rows = output.into_iter().skip(offset).take(count).map(|(values, _)| values);
         if late {
             return rows.map(|row| {
                 engine.engine.check_cancel()?;
@@ -723,7 +774,7 @@ impl Engine {
         let mut group = Vec::new();
         for e in &s.group_by {
             let b = resolve_key(&mut binder, e, &targets)?;
-            check_key(&b)?;
+            check_key(&b,&binder.srfs)?;
             group.push(b);
         }
         binder.aggregates_allowed = true;
@@ -755,7 +806,18 @@ impl Engine {
         }
         let aggregates = binder.aggregates;
         let windows = binder.windows;
-        let srfs = binder.srfs;
+        let mut slots = BTreeSet::new();
+        let mut pending:Vec<_> = group.iter().collect();
+        while let Some(b) = pending.pop() {
+            if let Kind::Extra(i) = b.kind { slots.insert(i); }
+            pending.extend(b.children());
+        }
+        let mut srfs = Vec::new();
+        let mut group_srfs = Vec::new();
+        for (i,f) in binder.srfs {
+            if slots.contains(&i) { group_srfs.push((i,f)); }
+            else { srfs.push((i,f)); }
+        }
         let extra = binder.extra;
         if !aggregates.is_empty() || !sets.is_empty() || having.is_some() {
             if sets.is_empty() { sets.push(Vec::new()); }
@@ -777,7 +839,7 @@ impl Engine {
         if let ([input],Some(f)) = (inputs.as_mut_slice(),filter.as_ref()) {
             if let Some(p) = input.projection() { p.push_filter(f); }
         }
-        Ok(Plan { inputs, ctes, recursive:None, inline:false, set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
+        Ok(Plan { group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
@@ -1032,22 +1094,40 @@ impl Engine {
         let mut local = env.clone();
         let mut recursive = false;
         if c.recursive {
+            let references = |s:&Select| {
+                let mut refs = Vec::new();
+                for f in &s.from {
+                    for r in std::iter::once(&f.first).chain(f.joins.iter().map(|j|&j.table)) {
+                        if r.function.is_none() && r.name.schema.is_none() && r.name.name==c.name.name {
+                            refs.push(r.name.position);
+                        }
+                    }
+                }
+                refs
+            };
+            let shape = || SqlError::at("42P19",format!(
+                "recursive query \"{}\" does not have the form non-recursive-term UNION [ALL] recursive-term",c.name.name),c.name.position);
             if let Some(set) = &c.query.set {
-                let refers = |r: &sql::TableRef| r.function.is_none() && r.name.schema.is_none() && r.name.name == c.name.name;
-                let mut uses = 0usize;
-                for from in &set.right.from {
-                    if refers(&from.first) { uses = uses.saturating_add(1); }
-                    for j in &from.joins { if refers(&j.table) { uses = uses.saturating_add(1); } }
+                let left = references(&set.left);
+                let right = references(&set.right);
+                if (!left.is_empty() || !right.is_empty()) && set.op!=sql::SetOp::Union { return Err(shape()); }
+                if let Some(&at) = left.first() {
+                    return Err(SqlError::at("42P19",format!("recursive reference to query \"{}\" must not appear within its non-recursive term",c.name.name),at));
                 }
-                if uses > 1 {
-                    return Err(SqlError::at("42P19",format!("recursive reference to query \"{}\" must not appear more than once",c.name.name),c.name.position));
+                if let Some(&at) = right.get(1) {
+                    return Err(SqlError::at("42P19",format!("recursive reference to query \"{}\" must not appear more than once",c.name.name),at));
                 }
-                if uses == 1 && set.op == sql::SetOp::Union {
+                if !right.is_empty() {
+                    for (label,e) in [("ORDER BY",c.query.order_by.first().map(|k|&k.expr)),("OFFSET",c.query.offset.as_ref()),("LIMIT",c.query.limit.as_ref())] {
+                        if let Some(expr) = e {
+                            return Err(SqlError::at("0A000",format!("{} in a recursive query is not implemented",label),expr.position));
+                        }
+                    }
                     let seed = self.plan(&set.left,outer,Some(env))?;
                     local.ctes.insert(c.name.name.clone(),(c.name.position,slots(c,&seed)?));
                     recursive = true;
                 }
-            }
+            } else if !references(&c.query).is_empty() { return Err(shape()); }
         }
         let mut plan = self.plan(&c.query,outer,Some(&local))?;
         // Pure projections over a base source can be evaluated at each
@@ -1062,7 +1142,17 @@ impl Engine {
             let set = plan.set.as_ref().ok_or_else(scalar::bad)?;
             if let Some(a) = set.right.aggregates.first() {
                 return Err(SqlError::at("42P19","aggregate functions are not allowed in a recursive query's recursive term".to_string(),
-                    a.arg.as_ref().map_or(c.name.position,|b| b.pos)));
+                    set.right.targets.iter().find(|t|matches!(t.bound.kind,Kind::Agg(_))).map_or_else(||
+                        a.arg.as_ref().map_or(c.name.position,|b|b.pos),|t|t.bound.pos)));
+            }
+            for (i,(seed,ty)) in set.left.targets.iter().zip(&set.types).enumerate() {
+                if seed.bound.ty!=*ty && seed.bound.ty!=Type::Unknown {
+                    let mut e = SqlError::at("42804",format!(
+                        "recursive query \"{}\" column {} has type {} in non-recursive term but type {} overall",
+                        c.name.name,i.saturating_add(1),seed.bound.ty.name(),ty.name()),seed.bound.pos);
+                    e.hint = Some("Cast the output of the non-recursive term to the correct type.".to_string());
+                    return Err(e);
+                }
             }
             let mut rec = Recursive { id:c.name.position, search:None,cycle:None };
             let generated = |id: &sql::Ident,ty,wire| join::Slot { wire,

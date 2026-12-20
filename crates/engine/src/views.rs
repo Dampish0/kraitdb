@@ -174,7 +174,7 @@ pub(super) fn columns(plan: &query::Plan, names: &[sql::Ident]) -> Result<Vec<Co
         let name = names.get(i).map_or_else(|| t.name.clone(),|n| n.name.clone());
         if !seen.insert(name.clone()) { return Err(SqlError::new("42701",format!("column \"{}\" specified more than once",name))); }
         let ty = t.bound.ty;
-        out.push(ColumnDef { identity:None,small:false,domain:0,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
+        out.push(ColumnDef { generated:None, identity:None,small:false,domain:0,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
             max_length: usize::try_from(t.bound.typmod).ok().and_then(|n| n.checked_sub(4)),default: None });
     }
     Ok(out)
@@ -319,7 +319,7 @@ impl Engine {
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
             self.initial_acl(oid,"table",schema,self.uid())?;
-            Table { rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
+            Table { generated:Vec::new(), rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
                 key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new() }
         };
         table.columns = cols;
@@ -338,7 +338,7 @@ impl Engine {
         let count = rows.len();
         for row in rows {
             self.check_cancel()?;
-            table.insert(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,row,&Visibility::default())?;
+            table.insert(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,row,&Visibility::default())?;
         }
         Ok(count)
     }
@@ -371,7 +371,7 @@ impl Engine {
         if concurrent && !data {
             return Err(SqlError::new("42601","CONCURRENTLY and WITH NO DATA options cannot be used together".to_string()));
         }
-        if concurrent && !table.indexes.iter().any(|x| x.spec.unique) {
+        if concurrent && !table.indexes.iter().any(|x| x.spec.unique && x.eligible()) {
             return Err(SqlError::new("55000",format!("cannot refresh materialized view \"{}.{}\" concurrently",self.space_name(table.schema),table.name)));
         }
         v.populated = data;
@@ -379,7 +379,7 @@ impl Engine {
         let old = table.scan(&self.tx()?,self.cancel.as_deref())?;
         for (tid,row) in old {
             self.check_cancel()?;
-            table.delete(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,tid,&row)?;
+            table.delete(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,tid,&row)?;
         }
         if let Some(plan)=plan { self.populate(&table,&plan)?; }
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;

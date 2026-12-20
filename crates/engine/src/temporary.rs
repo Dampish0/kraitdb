@@ -6,6 +6,10 @@ use super::*;
 pub struct Temporary {
     pub(super) data: store::Temporary,
     tables: BTreeMap<String,Table>,
+    sequences: BTreeMap<String,sequence::Sequence>,
+    /// Counter advances survive rollback. A transactional restart allocates
+    /// another heap identity, so undo reattaches the old counter.
+    pub(super) counters: BTreeMap<u32,sequence::Counter>,
     acls: BTreeMap<u32,grants::Acl>,
     space: Option<namespace::Namespace>,
     actions: BTreeMap<u32,sql::OnCommit>,
@@ -15,10 +19,17 @@ pub struct Temporary {
 pub(super) const TEMP: u32 = u32::MAX;
 
 impl Engine {
+    pub(super) fn restore_counters(&mut self) {
+        for seq in self.objects.sequences.values_mut().filter(|s|s.schema==TEMP) {
+            seq.local = self.temporary.counters.get(&seq.heap).cloned();
+        }
+    }
+
     fn mount(&mut self, local: &Temporary) {
         if let Some(space) = &local.space {
             self.spaces.insert(TEMP,space.clone());
             self.tables.extend(local.tables.clone());
+            self.objects.sequences.extend(local.sequences.clone());
             self.objects.security.acls.extend(local.acls.clone());
         }
     }
@@ -27,6 +38,8 @@ impl Engine {
         if self.spaces.remove(&TEMP).is_some() {
             for t in self.tables.values().filter(|t|t.schema==TEMP) { self.objects.security.acls.remove(&t.oid); }
             self.tables.retain(|_,t| t.schema != TEMP);
+            for s in self.objects.sequences.values().filter(|s|s.schema==TEMP) { self.objects.security.acls.remove(&s.id); }
+            self.objects.sequences.retain(|_,s|s.schema!=TEMP);
         }
     }
 
@@ -65,6 +78,7 @@ impl Engine {
             for key in drop { self.tables.remove(&key); }
             data.commit();
             self.temporary.tables = self.tables.iter().filter(|(_,t)| t.schema == TEMP).map(|(k,t)| (k.clone(),t.clone())).collect();
+            self.temporary.sequences = self.objects.sequences.iter().filter(|(_,s)|s.schema==TEMP).map(|(k,s)|(k.clone(),s.clone())).collect();
             self.temporary.acls = self.objects.security.acls.iter().filter(|(_,a)|data.contains(a.id))
                 .map(|(&id,a)|(id,a.clone())).collect();
             self.temporary.space = self.spaces.get(&TEMP).cloned();
@@ -75,6 +89,7 @@ impl Engine {
             self.mount(&saved);
             self.temporary = saved;
         }
+        self.temporary.counters.retain(|id,_|data.contains(*id));
         self.temporary.actions.retain(|id,_| data.contains(*id));
         self.temporary.data = data;
         Ok(())

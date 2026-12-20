@@ -563,6 +563,34 @@ Z 54
 C 434f4d4d495400
 C 44524f50205441424c4500
 Z 49
+-- generated setup
+C 435245415445205441424c4500
+Z 49
+-- generated copy
+1
+2
+G 00000200000000
+C 434f5059203200
+Z 49
+-- generated projection
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 23, 4, -1, 0), ('c', True, 3, 25, -1, -1, 0)]
+D 00030000000134000000013800000004666f7572
+D 000300000001350000000231300000000466697665
+C 53454c454354203200
+Z 49
+-- generated copy out
+H 00000200000000
+d 3409666f75720a
+d 3509666976650a
+c
+C 434f5059203200
+Z 49
+-- generated explicit input
+E {'S': 'ERROR', 'C': '42P10', 'M': 'column "b" is a generated column', 'D': 'Generated columns cannot be used in COPY.'}
+Z 49
+-- generated explicit output
+E {'S': 'ERROR', 'C': '42P10', 'M': 'column "b" is a generated column', 'D': 'Generated columns cannot be used in COPY.'}
+Z 49
 -- disconnect during copy
 disconnected
 -- routine setup
