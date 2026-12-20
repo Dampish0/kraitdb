@@ -39,6 +39,7 @@ fn three_valued(value: Option<bool>) -> Value {
 /// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
 pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
     match &b.kind {
+        Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
         Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Decimal::parse(text).map(Value::Numeric),
         Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),

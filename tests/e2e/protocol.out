@@ -1,0 +1,197 @@
+-- table
+C 435245415445205441424c4500
+Z 49
+-- insert
+1
+t 00020000001700000019
+n
+2
+n
+C 494e534552542030203100
+Z 49
+-- infer
+1
+t 0003000000170000001400000019
+T [('b', True, 2, 25, -1, -1, 0), ('int8', False, 0, 20, 8, -1, 0), ('?column?', False, 0, 25, -1, -1, 0)]
+2
+T [('b', True, 2, 25, -1, -1, 0), ('int8', False, 0, 20, 8, -1, 0), ('?column?', False, 0, 25, -1, -1, 0)]
+D 00030000000769742773202431000000023432ffffffff
+C 53454c454354203100
+Z 49
+-- describe only
+1
+t 0000
+T [('?column?', False, 0, 23, 4, -1, 0)]
+Z 49
+-- ambiguous
+E {'S': 'ERROR', 'C': '42P18', 'M': 'could not determine data type of parameter $1'}
+Z 49
+-- pipeline rollback
+2
+C 494e534552542030203100
+1
+2
+E {'S': 'ERROR', 'C': '22012', 'M': 'division by zero'}
+Z 49
+-- bind error
+E {'S': 'ERROR', 'C': '08P01', 'M': 'bind message supplies 0 parameters, but prepared statement "ins" requires 2'}
+Z 49
+-- after error
+1
+2
+D 00010000000133
+C 53454c454354203100
+Z 49
+-- empty
+1
+t 0000
+n
+2
+n
+I
+Z 49
+-- multi
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot insert multiple commands into a prepared statement'}
+Z 49
+-- rolled back
+T [('count', False, 0, 20, 8, -1, 0)]
+D 00010000000131
+C 53454c454354203100
+Z 49
+-- prepare
+C 5052455041524500
+T [('?column?', False, 0, 23, 4, -1, 0)]
+D 00010000000138
+C 53454c454354203100
+Z 49
+-- sql to wire
+2
+D 00010000000133
+C 53454c454354203100
+3
+Z 49
+-- wire to sql
+C 494e534552542030203100
+C 4445414c4c4f4341544500
+C 4445414c4c4f4341544520414c4c00
+Z 49
+-- suspend
+1
+2
+T [('a', True, 1, 23, 4, -1, 0)]
+D 00010000000131
+s
+D 00010000000132
+s
+C 53454c454354203000
+3
+Z 49
+-- begin
+C 424547494e00
+Z 54
+-- hold
+1
+2
+D 00010000000131
+s
+Z 54
+-- resume
+D 00010000000132
+C 53454c454354203100
+Z 54
+-- failed
+1
+2
+E {'S': 'ERROR', 'C': '22012', 'M': 'division by zero'}
+Z 45
+-- aborted
+E {'S': 'ERROR', 'C': '25P02', 'M': 'current transaction is aborted, commands ignored until end of transaction block'}
+Z 45
+-- end
+C 524f4c4c4241434b00
+Z 49
+-- binary
+1
+t 000b00000010000000150000001700000014000002bc000002bd000000190000041300000412000000130000001a
+T [('?column?', False, 0, 16, 1, -1, 0), ('?column?', False, 0, 21, 2, -1, 0), ('?column?', False, 0, 23, 4, -1, 0), ('?column?', False, 0, 20, 8, -1, 0), ('?column?', False, 0, 700, 4, -1, 0), ('?column?', False, 0, 701, 8, -1, 0), ('?column?', False, 0, 25, -1, -1, 0), ('?column?', False, 0, 1043, -1, -1, 0), ('?column?', False, 0, 1042, -1, -1, 0), ('?column?', False, 0, 19, 64, -1, 0), ('?column?', False, 0, 26, 4, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0)]
+2
+T [('?column?', False, 0, 16, 1, -1, 1), ('?column?', False, 0, 21, 2, -1, 1), ('?column?', False, 0, 23, 4, -1, 1), ('?column?', False, 0, 20, 8, -1, 1), ('?column?', False, 0, 700, 4, -1, 1), ('?column?', False, 0, 701, 8, -1, 1), ('?column?', False, 0, 25, -1, -1, 1), ('?column?', False, 0, 1043, -1, -1, 1), ('?column?', False, 0, 1042, -1, -1, 1), ('?column?', False, 0, 19, 64, -1, 1), ('?column?', False, 0, 26, 4, -1, 1), ('?column?', False, 0, 1700, -1, -1, 1)]
+D 000c000000010100000002fffd00000004fffffff9000000080000010000000000000000043fc0000000000008c00a00000000000000000002686900000002796f00000002612000000002696400000004ee6b28000000000a0001fffe4000000804b0
+C 53454c454354203100
+Z 49
+-- mixed
+1
+2
+T [('int4', False, 0, 23, 4, -1, 1), ('text', False, 0, 25, -1, -1, 0)]
+D 000200000004000000050000000178
+C 53454c454354203100
+Z 49
+-- copy text
+G 00000200000000
+C 434f5059203200
+Z 49
+-- text out
+H 00000200000000
+d 6974277320243109310a
+d 74776f09320a
+d 41425c745c5c09330a
+d 5c4e09340a
+c
+C 434f5059203400
+Z 49
+-- csv
+G 00000200000000
+C 434f5059203200
+Z 49
+-- csv out
+H 00000200000000
+d 612c620a
+d 312c2269742773202431220a
+d 322c2274776f220a
+d 332c224142095c220a
+d 342c0a
+d 352c226d756c74690a6c696e65222221220a
+d 362c0a
+c
+C 434f5059203600
+Z 49
+-- bad row
+G 00000200000000
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "x"', 'W': 'COPY proto_data, line 2, column a: "x"'}
+Z 49
+-- short row
+G 00000200000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'missing data for column "b"', 'W': 'COPY proto_data, line 1: "7"'}
+Z 49
+-- bad csv
+G 00000200000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unterminated CSV quoted field', 'W': 'COPY proto_data, line 1: "7,"oops"'}
+Z 49
+-- fail
+G 00000200000000
+E {'S': 'ERROR', 'C': '57014', 'M': 'COPY from stdin failed: stop', 'W': 'COPY proto_data, line 1'}
+Z 49
+-- extended copy
+1
+2
+G 00000200000000
+C 434f5059203100
+Z 49
+-- custom csv
+G 00000200000000
+C 434f5059203100
+Z 49
+-- force all
+H 0000010000
+d 7c78217c2121797c0a
+c
+C 434f5059203100
+Z 49
+-- disconnect during copy
+disconnected
+-- atomic
+T [('count', False, 0, 20, 8, -1, 0)]
+D 00010000000138
+C 53454c454354203100
+C 44524f50205441424c4500
+Z 49

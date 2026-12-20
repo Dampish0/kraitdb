@@ -8,6 +8,10 @@
 //! when one fails, the server ends the batch without committing and the earlier ones are undone.
 
 mod bind;
+mod params;
+mod copy;
+pub use params::{parameter_type, parameter_oid, Description, Schema};
+pub use copy::CopyTarget;
 mod catalog;
 mod eval;
 mod query;
@@ -98,6 +102,8 @@ pub struct Engine {
     next_oid: u32,
     /// The undo log of the batch in progress, if any.
     batch: Option<Vec<Undo>>,
+    params: Option<params::Parameters>,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// A column of a `SELECT`'s result.
@@ -282,7 +288,7 @@ fn format_row(values: &[Value]) -> Vec<Option<String>> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { tables: BTreeMap::new(), next_oid: FIRST_USER_OID, batch: None }
+        Engine { tables: BTreeMap::new(), next_oid: FIRST_USER_OID, batch: None, params: None, cancel: None }
     }
 
     /// Starts a batch: the statements of one Query message, which commit or roll back together.
@@ -355,6 +361,8 @@ impl Engine {
             }
             Statement::CreateTable(s) => self.create_table(s, undo),
             Statement::DropTable(s) => self.drop_table(s, undo),
+            Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
+                Err(SqlError::new("0A000", String::from("statement needs a session"))),
             Statement::Begin => Err(SqlError::new(
                 codes::FEATURE_NOT_SUPPORTED,
                 String::from("transaction blocks are not supported yet: each statement commits on its own"),
@@ -390,7 +398,7 @@ impl Engine {
         }
     }
 
-    fn insert(&mut self, s: &Insert, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn bind_insert(&self, s: &Insert) -> Result<Vec<Vec<Bound>>, SqlError> {
         let table = self.lookup(&s.table)?;
         // The columns given values, in the order the values come.
         let mut targets: Vec<usize> = Vec::new();
@@ -495,8 +503,15 @@ impl Engine {
             }
         }
 
+        Ok(bound_rows)
+    }
+
+    fn insert(&mut self, s: &Insert, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+        let bound_rows = self.bind_insert(s)?;
+        let table = self.lookup(&s.table)?;
         let mut pending = Vec::new();
         for bound in &bound_rows {
+            self.check_cancel()?;
             let mut row = Vec::new();
             for b in bound { row.push(eval(&Execution::new(self), b, &[], &[])?); }
             pending.push(row);
@@ -516,7 +531,7 @@ impl Engine {
         Ok(QueryResult::command(format!("INSERT 0 {}", count)))
     }
 
-    fn update(&mut self, s: &Update, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn bind_update(&self, s: &Update) -> Result<(Option<Bound>, Vec<(usize, Bound)>), SqlError> {
         let table = self.lookup(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
@@ -565,11 +580,18 @@ impl Engine {
             }
         }
 
+        Ok((filter, assignments))
+    }
+
+    fn update(&mut self, s: &Update, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+        let (filter, assignments) = self.bind_update(s)?;
+        let table = self.lookup(&s.table.name)?;
         let name = table.name.clone();
         let mut new_rows: Vec<Row> = Vec::new();
         let mut keys = table.keys.clone();
         let mut count: u64 = 0;
         for old in table.scan() {
+            self.check_cancel()?;
             if let Some(f) = &filter {
                 if !is_true(&eval(&Execution::new(self), f, old, &[])?) {
                     new_rows.push(old.clone());
@@ -609,7 +631,7 @@ impl Engine {
         Ok(QueryResult::command(format!("UPDATE {}", count)))
     }
 
-    fn delete(&mut self, s: &Delete, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn bind_delete(&self, s: &Delete) -> Result<Option<Bound>, SqlError> {
         let table = self.lookup(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
@@ -620,9 +642,16 @@ impl Engine {
             }
             None => None,
         };
+        Ok(filter)
+    }
+
+    fn delete(&mut self, s: &Delete, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+        let filter = self.bind_delete(s)?;
+        let table = self.lookup(&s.table.name)?;
         let mut kept: Vec<Row> = Vec::new();
         let mut count: u64 = 0;
         for row in table.scan() {
+            self.check_cancel()?;
             let matches = match &filter {
                 Some(f) => is_true(&eval(&Execution::new(self), f, row, &[])?),
                 None => true,

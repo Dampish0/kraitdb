@@ -1,0 +1,152 @@
+"""Record/compare PostgreSQL v3 transcripts. Preserve binary payloads and ordering."""
+import argparse
+import difflib
+from pathlib import Path
+from struct import pack
+import pgclient
+
+
+def z(s):
+    return s.encode() + b'\0'
+
+
+def vector(fmt, items):
+    return pack('!H', len(items)) + b''.join(pack('!' + fmt, v) for v in items)
+
+
+def parse(sql, name='', types=()):
+    return b'P', z(name) + z(sql) + vector('I', types)
+
+
+def bind(values=(), stmt='', portal='', formats=(), results=()):
+    body = z(portal) + z(stmt) + vector('h', formats) + pack('!H', len(values))
+    for value in values:
+        body += pack('!i', -1) if value is None else pack('!i', len(value)) + value
+    return b'B', body + vector('h', results)
+
+
+def execute(portal='', limit=0):
+    return b'E', z(portal) + pack('!i', limit)
+
+
+def simple(sql):
+    return b'Q', z(sql)
+
+
+sync = b'S', b''
+describe = b'D', b'S\0'
+portal = b'D', b'P\0'
+done = b'c', b''
+
+
+def cases():
+    yield 'table', simple('create table proto_data(a int primary key,b text)')
+    yield 'insert', parse('insert into proto_data values ($1,$2)', 'ins'), (b'D', b'Sins\0'), \
+        bind([b'1', b"it's $1"], 'ins'), portal, execute(), sync
+    yield 'infer', parse('select b, $2::int8, $3 from proto_data where a=$1'), describe, \
+        bind([b'1', b'42', None]), portal, execute(), sync
+    yield 'describe only', parse('select 1/0'), describe, sync
+    yield 'ambiguous', parse('select $1 is null'), describe, sync
+    yield 'pipeline rollback', bind([b'2', b'lose'], 'ins'), execute(), parse('select 1/(a-1) from proto_data'), bind(), \
+        execute(), parse('select 4'), execute(), sync
+    yield 'bind error', bind([], 'ins'), execute(), sync
+    yield 'after error', parse('select 3'), bind(), execute(), sync
+    yield 'empty', parse(''), describe, bind(), portal, execute(), sync
+    yield 'multi', parse('select 1; select 2'), bind(), sync
+    yield 'rolled back', simple('select count(*) from proto_data')
+    yield 'prepare', simple('prepare plusone (int) as select $1 + 1; execute plusone(3+4)')
+    yield 'sql to wire', bind([b'2'], 'plusone'), execute(), (b'C', b'Splusone\0'), sync
+    yield 'wire to sql', simple("execute ins(2,'two'); deallocate prepare ins; deallocate all")
+    yield 'suspend', parse('select a from proto_data order by a'), bind(portal='p'), \
+        (b'D', b'Pp\0'), execute('p', 1), execute('p', 1), execute('p', 1), (b'C', b'Pp\0'), sync
+    yield 'begin', simple('begin')
+    yield 'hold', parse('select a from proto_data order by a'), bind(portal='p'), execute('p', 1), sync
+    yield 'resume', execute('p'), sync
+    yield 'failed', parse('select 1/(a-1) from proto_data'), bind(), execute(), sync
+    yield 'aborted', simple('select 1')
+    yield 'end', simple('rollback')
+    types = (16, 21, 23, 20, 700, 701, 25, 1043, 1042, 19, 26)
+    vals = [b'\1', pack('!h', -3), pack('!i', -7), pack('!q', 2**40), pack('!f', 1.5),
+            pack('!d', -3.25), b'hi', b'yo', b'a ', b'id', pack('!I', 4000000000)]
+    sql = 'select ' + ','.join('$%d' % i for i in range(1,12)) + ', -0.00001200'
+    yield 'binary', parse(sql, types=types), describe, bind(vals, formats=[1], results=[1]), portal, execute(), sync
+    yield 'mixed', parse('select $1::int, $2::text'), bind([pack('!i', 5), b'x'], formats=[1,0], results=[1,0]), portal, execute(), sync
+    yield 'copy text', simple('copy proto_data from stdin'), (b'd', b'3\t\\1'), (b'd', b'01\\x42\\t\\\\\n4\t\\N\n'), done
+    yield 'text out', simple('copy proto_data (b,a) to stdout')
+    yield 'csv', simple("copy proto_data from stdin with (format csv, header, delimiter ';', null 'NA')"), \
+        (b'd', b'a;b\n5;"multi\nline"'), (b'd', b'"!"\n6;NA\n'), done
+    yield 'csv out', simple("copy (select a,b from proto_data order by a) to stdout with (format csv, header, force_quote (b))")
+    yield 'bad row', simple('copy proto_data from stdin'), (b'd', b'7\tgood\nx\tbad\n'), done
+    yield 'short row', simple('copy proto_data from stdin'), (b'd', b'7\n'), done
+    yield 'bad csv', simple('copy proto_data from stdin csv'), (b'd', b'7,"oops'), done
+    yield 'fail', simple('copy proto_data from stdin'), (b'f', z('stop'))
+    yield 'extended copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'7\tlast\n'), done, sync
+    yield 'custom csv', simple("copy proto_data from stdin with (format csv, quote '|', escape '!', delimiter ';')"), (b'd', b'8;|x!|!!y|\r\n'), done
+    yield 'force all', simple("copy (select b from proto_data where a=8) to stdout with (format csv, quote '|', escape '!', force_quote *)")
+    yield 'disconnect during copy', None
+    yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
+
+
+def transcript(conn, messages):
+    for kind, body in messages:
+        conn._send(kind, body)
+    while True:
+        kind, r = conn._read_message()
+        if kind in ('E', 'N'):
+            fields = pgclient._fields(r)
+            yield kind + ' ' + repr({k: fields[k] for k in 'SCMDPW' if k in fields})
+        elif kind == 'T':
+            cols = []
+            for _ in range(r.int16()):
+                cols.append((r.cstring(), bool(r.uint32()), r.int16(), r.uint32(), r.int16(), r.int32(), r.int16()))
+            r.done()
+            yield 'T ' + repr(cols)
+        else:
+            yield (kind + ' ' + r.body.hex()).rstrip()
+        if kind == 'Z':
+            break
+
+
+def disconnect(port):
+    """Terminate during COPY must undo even records in earlier packets."""
+    with pgclient.connect('127.0.0.1', port) as c:
+        c._send(*simple('copy proto_data from stdin'))
+        kind, _ = c._read_message()
+        assert kind == 'G'
+        c._send(b'd', b'9\tdiscard\n')
+        c._send(b'X', b'')
+        # Wait until this backend has processed Terminate. The next transcript
+        # checks that row 9 was rolled back.
+        while c.sock.recv(4096):
+            pass
+    return 'disconnected'
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--port', type=int, required=True)
+    parser.add_argument('--record', action='store_true')
+    args = parser.parse_args()
+    path = Path(__file__).with_suffix('.out')
+    lines = []
+    with pgclient.connect('127.0.0.1', args.port) as c:
+        if args.record and 'Krait' in c.parameters['server_version']:
+            parser.error('record only against PostgreSQL')
+        c.query('drop table if exists proto_data')
+        for label, *messages in cases():
+            lines.append('-- ' + label)
+            if messages == [None]:
+                lines.append(disconnect(args.port))
+            else:
+                lines.extend(transcript(c, messages))
+    actual = '\n'.join(lines) + '\n'
+    if args.record:
+        path.write_text(actual, encoding='utf8', newline='\n')
+    elif actual != path.read_text(encoding='utf8'):
+        print('\n'.join(difflib.unified_diff(path.read_text().splitlines(), lines, lineterm='')))
+        raise SystemExit(1)
+    print(sum(1 for _ in cases()), 'transcripts', 'recorded' if args.record else 'passed')
+
+
+if __name__ == '__main__':
+    main()

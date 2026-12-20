@@ -1,0 +1,182 @@
+//! Parse analysis shares a parameter type vector between all binders in a
+//! statement (including subqueries). Execute supplies values separately.
+use super::*;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+
+pub(super) struct Parameters {
+    oids: Mutex<Vec<u32>>,
+    values: Vec<Value>,
+}
+
+#[derive(Clone)]
+pub struct Description {
+    pub parameters: Vec<u32>,
+    pub columns: Option<Vec<Column>>,
+}
+
+/// The four extra wire types use wider engine values until the corresponding
+/// column types land. Their wire widths must survive a direct projection.
+pub(super) fn wire_alias(name: &str) -> Option<u32> {
+    match name {
+        "int2" | "smallint" => Some(21),
+        "float4" | "real" => Some(700),
+        "oid" => Some(26),
+        "name" => Some(19),
+        _ => None,
+    }
+}
+
+pub fn parameter_oid(t: &sql::TypeName) -> Result<u32, SqlError> {
+    if let Some(oid) = wire_alias(&t.name) { return Ok(oid); }
+    Ok(resolve_type(t)?.0.oid())
+}
+
+pub fn parameter_type(oid: u32) -> Result<Type, SqlError> {
+    Ok(match oid {
+        0 | 705 => Type::Unknown,
+        16 => Type::Bool,
+        20 | 26 => Type::Int8,
+        21 | 23 => Type::Int4,
+        19 | 25 => Type::Text,
+        700 | 701 => Type::Float8,
+        1042 => Type::Bpchar,
+        1043 => Type::Varchar,
+        1700 => Type::Numeric,
+        _ => return Err(SqlError::new("42704", format!("type with OID {} does not exist", oid))),
+    })
+}
+
+pub(super) fn missing(n: usize, pos: usize) -> SqlError {
+    SqlError::at("42P02", format!("there is no parameter ${}", n), pos)
+}
+
+impl Parameters {
+    fn new(oids: Vec<u32>, values: Vec<Value>) -> Parameters {
+        Parameters { oids: Mutex::new(oids), values }
+    }
+}
+
+/// Only relation definitions are needed for Parse. A client can prepare
+/// synchronously while another connection has an open write transaction.
+pub struct Schema(Engine);
+
+impl Schema {
+    pub fn describe(&mut self, stmt: &Statement, declared: &[u32]) -> Result<Description, SqlError> {
+        self.0.describe(stmt, declared)
+    }
+}
+
+impl Engine {
+    /// Publish at DDL commit. No row or index contents enter this snapshot.
+    pub fn schema(&self) -> Schema {
+        let mut schema = Engine::new();
+        for (name, table) in &self.tables {
+            schema.tables.insert(name.clone(), Table {
+                name: name.clone(), oid: table.oid, columns: table.columns.clone(),
+                primary_key: table.primary_key.clone(), key_name: table.key_name.clone(),
+                rows: Vec::new(), keys: BTreeSet::new(),
+            });
+        }
+        Schema(schema)
+    }
+
+    pub fn set_cancel(&mut self, flag: Option<Arc<AtomicBool>>) { self.cancel = flag; }
+
+    pub fn check_cancel(&self) -> Result<(), SqlError> {
+        if self.cancel.as_ref().map_or(false, |f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(SqlError::new("57014", String::from("canceling statement due to user request")));
+        }
+        Ok(())
+    }
+
+    pub(super) fn result_type(&self, b: &Bound) -> (u32, i16) {
+        if let Kind::Param(n) = b.kind {
+            if let Some(p) = &self.params {
+                let oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
+                match oids.get(n.saturating_sub(1)).copied() {
+                    Some(19) => return (19,64),
+                    Some(21) => return (21,2),
+                    Some(26) => return (26,4),
+                    Some(700) => return (700,4),
+                    _ => {}
+                }
+            }
+        }
+        (b.ty.oid(), b.ty.size())
+    }
+
+    pub(super) fn parameter(&self, n: usize, pos: usize) -> Result<Bound, SqlError> {
+        let p = self.params.as_ref().ok_or_else(|| missing(n,pos))?;
+        let i = n.checked_sub(1).filter(|_| n <= 65535).ok_or_else(|| missing(n,pos))?;
+        let mut oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
+        if n > oids.len() { oids.resize(n, 0); }
+        let oid = *oids.get(i).ok_or_else(|| missing(n,pos))?;
+        Ok(Bound::new(Kind::Param(n), parameter_type(oid)?, pos))
+    }
+
+    pub(super) fn infer(&self, n: usize, oid: u32, pos: usize) -> Result<(), SqlError> {
+        let p = self.params.as_ref().ok_or_else(|| missing(n,pos))?;
+        let mut oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = oids.get_mut(n.saturating_sub(1)).ok_or_else(|| missing(n,pos))?;
+        if *slot != 0 && *slot != 705 && *slot != oid {
+            return Err(SqlError::at("42P08", format!("inconsistent types deduced for parameter ${}", n), pos));
+        }
+        *slot = oid;
+        Ok(())
+    }
+
+    pub(super) fn parameter_value(&self, n: usize, pos: usize) -> Result<Value, SqlError> {
+        self.params.as_ref().and_then(|p| p.values.get(n.saturating_sub(1))).cloned().ok_or_else(|| missing(n,pos))
+    }
+
+    /// Bind without evaluating even a constant or opening a scan.
+    pub fn describe(&mut self, statement: &Statement, declared: &[u32]) -> Result<Description, SqlError> {
+        for &oid in declared { parameter_type(oid)?; }
+        self.params = Some(Parameters::new(declared.to_vec(), Vec::new()));
+        let columns = self.analyze(statement);
+        let params = self.params.take().ok_or_else(|| missing(0,0))?;
+        let columns = columns?;
+        let parameters = params.oids.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for (i, &oid) in parameters.iter().enumerate() {
+            if oid == 0 || oid == 705 {
+                return Err(SqlError::new("42P18", format!("could not determine data type of parameter ${}", i.saturating_add(1))));
+            }
+        }
+        Ok(Description { parameters, columns })
+    }
+
+    fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
+        match statement {
+            Statement::Select(s) => return Ok(Some(self.result_columns(&self.plan(s, None, None)?))),
+            Statement::Insert(s) => { self.bind_insert(s)?; }
+            Statement::Delete(s) => { self.bind_delete(s)?; }
+            Statement::Update(s) => { self.bind_update(s)?; }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    pub fn execute_params(&mut self, s: &Statement, oids: &[u32], values: Vec<Value>) -> Result<QueryResult, SqlError> {
+        self.params = Some(Parameters::new(oids.to_vec(), values));
+        let result = self.execute(s);
+        self.params = None;
+        result
+    }
+
+    /// SQL EXECUTE permits expressions and uses assignment coercion.
+    pub fn arguments(&self, args: &[sql::Expr], oids: &[u32]) -> Result<Vec<Value>, SqlError> {
+        let mut binder = Binder::query(self, None, "EXECUTE");
+        let mut values = Vec::new();
+        for (i, (expr, &oid)) in args.iter().zip(oids).enumerate() {
+            let b = binder.bind(expr)?;
+            let ty = parameter_type(oid)?;
+            let from = b.ty;
+            let cast = binder.try_coerce(b, ty, None, Coercion::Assignment, expr.position)?
+                .ok_or_else(|| SqlError::at("42804", format!("parameter ${} of type {} cannot be coerced to the expected type {}",
+                    i.saturating_add(1), from.name(), ty.name()), expr.position))?;
+            values.push(eval(&Execution::new(self), &cast, &[], &[])?);
+        }
+        Ok(values)
+    }
+}

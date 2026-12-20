@@ -6,13 +6,10 @@
 -- setup
 DROP TABLE IF EXISTS dev_t;
 
--- Transactions: BEGIN is not supported yet. COMMIT and ROLLBACK outside a
--- transaction behave as in PostgreSQL (WARNING 25P01).
--- expect: ERROR 0A000
+-- BEGIN now starts a transaction. A standalone ROLLBACK still warns.
 BEGIN;
 COMMIT;
 ROLLBACK;
--- expect: ERROR 0A000
 BEGIN TRANSACTION;
 SELECT 'not in a transaction' AS state;
 COMMIT;

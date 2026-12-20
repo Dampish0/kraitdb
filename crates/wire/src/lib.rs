@@ -3,6 +3,9 @@
 //! Every decoder here takes untrusted bytes from the network, so none of them may panic.
 
 pub mod auth;
+mod extended;
+pub use extended::*;
+pub mod binary;
 
 /// The protocol version that a `StartupMessage` asks for, 3.0.
 pub const PROTOCOL_3_0: u32 = 196608;
@@ -180,9 +183,14 @@ pub enum Frontend {
     Sync,
     /// `H`: a request to flush output.
     Flush,
-    /// `P`, `B`, `E`, `D`, `C` or `F` (Parse, Bind, Execute, Describe, Close, FunctionCall),
-    /// which M1 doesn't support.
-    Extended(u8),
+    Parse(String, String, Vec<u32>),
+    Bind(Binding),
+    Describe(bool, String),
+    Execute(String, i32),
+    Close(bool, String),
+    CopyData(Vec<u8>),
+    CopyDone,
+    CopyFail(String),
     /// Any other tag.
     Unknown(u8),
 }
@@ -213,7 +221,7 @@ pub fn decode(tag: u8, body: &[u8]) -> Result<Frontend, WireError> {
             }
             Ok(if tag == b'S' { Frontend::Sync } else { Frontend::Flush })
         }
-        b'P' | b'B' | b'E' | b'D' | b'C' | b'F' => Ok(Frontend::Extended(tag)),
+        b'P' | b'B' | b'E' | b'D' | b'C' | b'd' | b'c' | b'f' => extended::parse(tag, body),
         other => Ok(Frontend::Unknown(other)),
     }
 }
@@ -315,16 +323,21 @@ pub struct Field<'a> {
 
 /// Appends a `RowDescription`. Every column is in text format.
 pub fn put_row_description(out: &mut Vec<u8>, fields: &[Field]) {
+    put_description(out, fields, &[]);
+}
+
+/// A single result format applies to every column.
+pub fn put_description(out: &mut Vec<u8>, fields: &[Field], formats: &[i16]) {
     let start = begin(out, b'T');
     out.extend_from_slice(&count_i16(fields.len()).to_be_bytes());
-    for field in fields {
+    for (i, field) in fields.iter().enumerate() {
         put_cstr(out, field.name);
         out.extend_from_slice(&field.table_oid.to_be_bytes());
         out.extend_from_slice(&field.column.to_be_bytes());
         out.extend_from_slice(&field.type_oid.to_be_bytes());
         out.extend_from_slice(&field.type_size.to_be_bytes());
         out.extend_from_slice(&field.type_modifier.to_be_bytes());
-        out.extend_from_slice(&0i16.to_be_bytes());
+        out.extend_from_slice(&format_at(formats, i).to_be_bytes());
     }
     end(out, start);
 }
@@ -376,6 +389,10 @@ pub struct Notice<'a> {
 }
 
 fn put_notice_fields(out: &mut Vec<u8>, tag: u8, notice: &Notice) {
+    diagnostic(out, tag, notice, None);
+}
+
+pub fn diagnostic(out: &mut Vec<u8>, tag: u8, notice: &Notice, context: Option<&str>) {
     let start = begin(out, tag);
     push_field(out, b'S', notice.severity);
     push_field(out, b'V', notice.severity);
@@ -390,6 +407,7 @@ fn put_notice_fields(out: &mut Vec<u8>, tag: u8, notice: &Notice) {
     if let Some(position) = notice.position {
         push_field(out, b'P', &position.to_string());
     }
+    if let Some(line) = context { push_field(out, b'W', line); }
     out.push(0);
     end(out, start);
 }
@@ -734,16 +752,8 @@ mod tests {
     }
 
     #[test]
-    fn decodes_extended_messages() {
-        for tag in [b'P', b'B', b'E', b'D', b'C', b'F'] {
-            assert!(decode(tag, b"") == Ok(Frontend::Extended(tag)));
-            assert!(decode(tag, b"\0\x01\x02") == Ok(Frontend::Extended(tag)));
-        }
-    }
-
-    #[test]
     fn decodes_unknown_messages() {
-        for tag in [0u8, b'q', b'd', b'c', b'f', b'p', b'Z', 0xff] {
+        for tag in [0u8, b'q', b'p', b'Z', 0xff] {
             assert!(decode(tag, b"") == Ok(Frontend::Unknown(tag)));
         }
     }

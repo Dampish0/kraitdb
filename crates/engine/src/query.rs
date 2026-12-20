@@ -250,6 +250,7 @@ impl Plan {
             None => join::scan(engine, &self.inputs, outer)?,
         };
         for row in &mut source {
+            engine.engine.check_cancel()?;
             row.extend_from_slice(outer);
             if self.distinct.is_none() && self.sort.is_empty() && output.len() >= offset.saturating_add(limit) { break; }
             if let Some(f) = &self.filter {
@@ -269,6 +270,7 @@ impl Plan {
             }
         }
         for (_, g) in groups {
+            engine.engine.check_cancel()?;
             let mut finished = Vec::new();
             for state in g.states { finished.push(state.finish()?); }
             if let Some(h) = &self.having {
@@ -278,6 +280,7 @@ impl Plan {
         }
         if !self.sort.is_empty() {
             output.sort_by(|a, b| compare_keys(&a.1, &b.1, &self.sort));
+            engine.engine.check_cancel()?;
         }
         if let Some(indices) = &self.distinct {
             let mut seen = BTreeSet::new();
@@ -455,22 +458,23 @@ impl Engine {
         Ok(Plan { inputs, ctes, set, width, targets, filter, group, aggregates, having, sort, distinct, limit, offset })
     }
 
+    pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
+        plan.targets.iter().map(|t| {
+            let (type_oid, type_size) = self.result_type(&t.bound);
+            Column {
+                name: t.name.clone(), type_oid, type_size,
+                type_modifier: t.bound.typmod,
+                table_oid: t.origin.map_or(0, |o| o.0),
+                column_number: t.origin.map_or(0, |o| o.1),
+            }
+        }).collect()
+    }
+
     pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
         let plan = self.plan(s, None, None)?;
         let values = plan.execute(&Execution::new(self), &[])?;
         let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| format_row(r)).collect();
-        let targets = &plan.targets;
-        let columns = targets
-            .iter()
-            .map(|t| Column {
-                name: t.name.clone(),
-                type_oid: t.bound.ty.oid(),
-                type_size: t.bound.ty.size(),
-                type_modifier: t.bound.typmod,
-                table_oid: t.origin.map_or(0, |o| o.0),
-                column_number: t.origin.map_or(0, |o| o.1),
-            })
-            .collect();
+        let columns = self.result_columns(&plan);
         let tag = format!("SELECT {}", rows.len());
         Ok(QueryResult { columns: Some(columns), rows, tag, notices: Vec::new() })
     }
@@ -500,7 +504,7 @@ impl Engine {
         }
         let mut types = Vec::new();
         let mut targets = Vec::new();
-        let mut binder = Binder::new(None, "set operation");
+        let mut binder = Binder::query(self, None, "set operation");
         for (i, (a, b)) in left.targets.iter_mut().zip(right.targets.iter_mut()).enumerate() {
             let ty = bind::common_type(&[a.bound.clone(), b.bound.clone()], name)?;
             let typmod = if a.bound.ty == b.bound.ty && a.bound.typmod == b.bound.typmod { a.bound.typmod } else { -1 };
