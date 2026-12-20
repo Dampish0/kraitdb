@@ -1,0 +1,391 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE SEQUENCE rg_seq MINVALUE 1 MAXVALUE 5 START 2 INCREMENT 2;
+--
+tag: CREATE SEQUENCE
+
+=== #2 (line 5)
+SELECT currval('rg_seq');
+--
+ERROR 55000 currval of sequence "rg_seq" is not yet defined in this session
+
+=== #3 (line 6)
+SELECT nextval('rg_seq');
+--
+columns: nextval (int8)
+row: 2
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT currval('rg_seq');
+--
+columns: currval (int8)
+row: 2
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT lastval();
+--
+columns: lastval (int8)
+row: 2
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT nextval('rg_seq');
+--
+columns: nextval (int8)
+row: 4
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT nextval('rg_seq');
+--
+ERROR 2200H nextval: reached maximum value of sequence "rg_seq" (5)
+
+=== #8 (line 11)
+SELECT setval('rg_seq',3,false);
+--
+columns: setval (int8)
+row: 3
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT nextval('rg_seq');
+--
+columns: nextval (int8)
+row: 3
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT setval('rg_seq',1);
+--
+columns: setval (int8)
+row: 1
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT nextval('rg_seq');
+--
+columns: nextval (int8)
+row: 3
+tag: SELECT 1
+
+=== #12 (line 15)
+ALTER SEQUENCE rg_seq RESTART WITH 5 CYCLE;
+--
+tag: ALTER SEQUENCE
+
+=== #13 (line 16)
+SELECT nextval('rg_seq');
+--
+columns: nextval (int8)
+row: 5
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT nextval('rg_seq');
+--
+columns: nextval (int8)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 18)
+DROP SEQUENCE rg_seq;
+--
+tag: DROP SEQUENCE
+
+=== #16 (line 19)
+CREATE TABLE rg_auto (id serial PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #17 (line 20)
+INSERT INTO rg_auto(v) VALUES ('a'),('b');
+--
+tag: INSERT 0 2
+
+=== #18 (line 21)
+INSERT INTO rg_auto VALUES (10,'c');
+--
+tag: INSERT 0 1
+
+=== #19 (line 22)
+INSERT INTO rg_auto OVERRIDING SYSTEM VALUE VALUES (11,'d');
+--
+tag: INSERT 0 1
+
+=== #20 (line 23)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | a
+row: 2 | b
+row: 10 | c
+row: 11 | d
+tag: SELECT 4
+
+=== #21 (line 24)
+SELECT pg_get_serial_sequence('rg_auto','id');
+--
+columns: pg_get_serial_sequence (text)
+row: public.rg_auto_id_seq
+tag: SELECT 1
+
+=== #22 (line 25)
+TRUNCATE rg_auto RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #23 (line 26)
+INSERT INTO rg_auto DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #24 (line 27)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #25 (line 28)
+DROP TABLE rg_auto;
+--
+tag: DROP TABLE
+
+=== #26 (line 29)
+CREATE TABLE rg_auto (id bigserial PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #27 (line 30)
+INSERT INTO rg_auto(v) VALUES ('a'),('b');
+--
+tag: INSERT 0 2
+
+=== #28 (line 31)
+INSERT INTO rg_auto VALUES (10,'c');
+--
+tag: INSERT 0 1
+
+=== #29 (line 32)
+INSERT INTO rg_auto OVERRIDING SYSTEM VALUE VALUES (11,'d');
+--
+tag: INSERT 0 1
+
+=== #30 (line 33)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int8) | v (text)
+row: 1 | a
+row: 2 | b
+row: 10 | c
+row: 11 | d
+tag: SELECT 4
+
+=== #31 (line 34)
+SELECT pg_get_serial_sequence('rg_auto','id');
+--
+columns: pg_get_serial_sequence (text)
+row: public.rg_auto_id_seq
+tag: SELECT 1
+
+=== #32 (line 35)
+TRUNCATE rg_auto RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #33 (line 36)
+INSERT INTO rg_auto DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #34 (line 37)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int8) | v (text)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #35 (line 38)
+DROP TABLE rg_auto;
+--
+tag: DROP TABLE
+
+=== #36 (line 39)
+CREATE TABLE rg_auto (id smallserial PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #37 (line 40)
+INSERT INTO rg_auto(v) VALUES ('a'),('b');
+--
+tag: INSERT 0 2
+
+=== #38 (line 41)
+INSERT INTO rg_auto VALUES (10,'c');
+--
+tag: INSERT 0 1
+
+=== #39 (line 42)
+INSERT INTO rg_auto OVERRIDING SYSTEM VALUE VALUES (11,'d');
+--
+tag: INSERT 0 1
+
+=== #40 (line 43)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int2) | v (text)
+row: 1 | a
+row: 2 | b
+row: 10 | c
+row: 11 | d
+tag: SELECT 4
+
+=== #41 (line 44)
+SELECT pg_get_serial_sequence('rg_auto','id');
+--
+columns: pg_get_serial_sequence (text)
+row: public.rg_auto_id_seq
+tag: SELECT 1
+
+=== #42 (line 45)
+TRUNCATE rg_auto RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #43 (line 46)
+INSERT INTO rg_auto DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #44 (line 47)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int2) | v (text)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #45 (line 48)
+DROP TABLE rg_auto;
+--
+tag: DROP TABLE
+
+=== #46 (line 49)
+CREATE TABLE rg_auto (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #47 (line 50)
+INSERT INTO rg_auto(v) VALUES ('a'),('b');
+--
+tag: INSERT 0 2
+
+=== #48 (line 51)
+INSERT INTO rg_auto VALUES (10,'c');
+--
+ERROR 428C9 cannot insert a non-DEFAULT value into column "id"
+
+=== #49 (line 52)
+INSERT INTO rg_auto OVERRIDING SYSTEM VALUE VALUES (11,'d');
+--
+tag: INSERT 0 1
+
+=== #50 (line 53)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | a
+row: 2 | b
+row: 11 | d
+tag: SELECT 3
+
+=== #51 (line 54)
+SELECT pg_get_serial_sequence('rg_auto','id');
+--
+columns: pg_get_serial_sequence (text)
+row: public.rg_auto_id_seq
+tag: SELECT 1
+
+=== #52 (line 55)
+TRUNCATE rg_auto RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #53 (line 56)
+INSERT INTO rg_auto DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #54 (line 57)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #55 (line 58)
+DROP TABLE rg_auto;
+--
+tag: DROP TABLE
+
+=== #56 (line 59)
+CREATE TABLE rg_auto (id int GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #57 (line 60)
+INSERT INTO rg_auto(v) VALUES ('a'),('b');
+--
+tag: INSERT 0 2
+
+=== #58 (line 61)
+INSERT INTO rg_auto VALUES (10,'c');
+--
+tag: INSERT 0 1
+
+=== #59 (line 62)
+INSERT INTO rg_auto OVERRIDING SYSTEM VALUE VALUES (11,'d');
+--
+tag: INSERT 0 1
+
+=== #60 (line 63)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | a
+row: 2 | b
+row: 10 | c
+row: 11 | d
+tag: SELECT 4
+
+=== #61 (line 64)
+SELECT pg_get_serial_sequence('rg_auto','id');
+--
+columns: pg_get_serial_sequence (text)
+row: public.rg_auto_id_seq
+tag: SELECT 1
+
+=== #62 (line 65)
+TRUNCATE rg_auto RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #63 (line 66)
+INSERT INTO rg_auto DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #64 (line 67)
+SELECT * FROM rg_auto ORDER BY id;
+--
+columns: id (int4) | v (text)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #65 (line 68)
+DROP TABLE rg_auto;
+--
+tag: DROP TABLE

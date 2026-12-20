@@ -1,0 +1,363 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_with (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_with VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+WITH a AS (SELECT id,n FROM rg_with) SELECT * FROM a ORDER BY id;
+--
+columns: id (int4) | n (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #4 (line 9)
+WITH a AS (SELECT id,n FROM rg_with) SELECT n FROM a ORDER BY n;
+--
+columns: n (int4)
+row: 0
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+tag: SELECT 6
+
+=== #5 (line 10)
+WITH a AS (SELECT id,n FROM rg_with) SELECT count(*) FROM a;
+--
+columns: count (int8)
+row: 6
+tag: SELECT 1
+
+=== #6 (line 11)
+WITH a AS (SELECT id,n FROM rg_with) SELECT max(n) FROM a;
+--
+columns: max (int4)
+row: 4
+tag: SELECT 1
+
+=== #7 (line 12)
+WITH a AS (SELECT id,n FROM rg_with) SELECT x.id,y.id FROM a x JOIN a y USING(id) ORDER BY 1,2;
+--
+columns: id (int4) | id (int4)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #8 (line 13)
+WITH a AS (SELECT id,n FROM rg_with) SELECT * FROM a UNION SELECT * FROM a ORDER BY 1,2;
+--
+columns: id (int4) | n (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #9 (line 14)
+WITH a AS (SELECT id,n FROM rg_with) SELECT (SELECT min(n) FROM a);
+--
+columns: min (int4)
+row: 0
+tag: SELECT 1
+
+=== #10 (line 15)
+WITH a AS (SELECT id,n FROM rg_with) SELECT id FROM a WHERE n IN (SELECT n FROM a) ORDER BY id;
+--
+columns: id (int4)
+row: 1
+row: 2
+row: 4
+row: 5
+row: 6
+tag: SELECT 5
+
+=== #11 (line 16)
+WITH a(k,v) AS (SELECT id,n FROM rg_with), b AS (SELECT v,k FROM a) SELECT * FROM b ORDER BY k,v;
+--
+columns: v (int4) | k (int4)
+row: 4 | 1
+row: 2 | 2
+row: NULL | 3
+row: 4 | 4
+row: 0 | 5
+row: 2 | 6
+tag: SELECT 6
+
+=== #12 (line 17)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT * FROM a ORDER BY id;
+--
+columns: id (int4) | n (int4)
+row: 1 | 4
+row: 2 | 2
+row: 6 | 2
+tag: SELECT 3
+
+=== #13 (line 18)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT n FROM a ORDER BY n;
+--
+columns: n (int4)
+row: 2
+row: 2
+row: 4
+tag: SELECT 3
+
+=== #14 (line 19)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT count(*) FROM a;
+--
+columns: count (int8)
+row: 3
+tag: SELECT 1
+
+=== #15 (line 20)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT max(n) FROM a;
+--
+columns: max (int4)
+row: 4
+tag: SELECT 1
+
+=== #16 (line 21)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT x.id,y.id FROM a x JOIN a y USING(id) ORDER BY 1,2;
+--
+columns: id (int4) | id (int4)
+row: 1 | 1
+row: 2 | 2
+row: 6 | 6
+tag: SELECT 3
+
+=== #17 (line 22)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT * FROM a UNION SELECT * FROM a ORDER BY 1,2;
+--
+columns: id (int4) | n (int4)
+row: 1 | 4
+row: 2 | 2
+row: 6 | 2
+tag: SELECT 3
+
+=== #18 (line 23)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT (SELECT min(n) FROM a);
+--
+columns: min (int4)
+row: 2
+tag: SELECT 1
+
+=== #19 (line 24)
+WITH a AS (SELECT id,n FROM rg_with WHERE g=1) SELECT id FROM a WHERE n IN (SELECT n FROM a) ORDER BY id;
+--
+columns: id (int4)
+row: 1
+row: 2
+row: 6
+tag: SELECT 3
+
+=== #20 (line 25)
+WITH a(k,v) AS (SELECT id,n FROM rg_with WHERE g=1), b AS (SELECT v,k FROM a) SELECT * FROM b ORDER BY k,v;
+--
+columns: v (int4) | k (int4)
+row: 4 | 1
+row: 2 | 2
+row: 2 | 6
+tag: SELECT 3
+
+=== #21 (line 26)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT * FROM a ORDER BY id;
+--
+columns: id (int4) | n (int8)
+row: 1 | 8
+row: 2 | 4
+row: NULL | 0
+tag: SELECT 3
+
+=== #22 (line 27)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT n FROM a ORDER BY n;
+--
+columns: n (int8)
+row: 0
+row: 4
+row: 8
+tag: SELECT 3
+
+=== #23 (line 28)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT count(*) FROM a;
+--
+columns: count (int8)
+row: 3
+tag: SELECT 1
+
+=== #24 (line 29)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT max(n) FROM a;
+--
+columns: max (int8)
+row: 8
+tag: SELECT 1
+
+=== #25 (line 30)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT x.id,y.id FROM a x JOIN a y USING(id) ORDER BY 1,2;
+--
+columns: id (int4) | id (int4)
+row: 1 | 1
+row: 2 | 2
+tag: SELECT 2
+
+=== #26 (line 31)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT * FROM a UNION SELECT * FROM a ORDER BY 1,2;
+--
+columns: id (int4) | n (int8)
+row: 1 | 8
+row: 2 | 4
+row: NULL | 0
+tag: SELECT 3
+
+=== #27 (line 32)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT (SELECT min(n) FROM a);
+--
+columns: min (int8)
+row: 0
+tag: SELECT 1
+
+=== #28 (line 33)
+WITH a AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g) SELECT id FROM a WHERE n IN (SELECT n FROM a) ORDER BY id;
+--
+columns: id (int4)
+row: 1
+row: 2
+row: NULL
+tag: SELECT 3
+
+=== #29 (line 34)
+WITH a(k,v) AS (SELECT g AS id,sum(n) AS n FROM rg_with GROUP BY g), b AS (SELECT v,k FROM a) SELECT * FROM b ORDER BY k,v;
+--
+columns: v (int8) | k (int4)
+row: 8 | 1
+row: 4 | 2
+row: 0 | NULL
+tag: SELECT 3
+
+=== #30 (line 35)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT * FROM a ORDER BY id;
+--
+columns: id (int4) | n (int4)
+row: 1 | 2
+tag: SELECT 1
+
+=== #31 (line 36)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT n FROM a ORDER BY n;
+--
+columns: n (int4)
+row: 2
+tag: SELECT 1
+
+=== #32 (line 37)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT count(*) FROM a;
+--
+columns: count (int8)
+row: 1
+tag: SELECT 1
+
+=== #33 (line 38)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT max(n) FROM a;
+--
+columns: max (int4)
+row: 2
+tag: SELECT 1
+
+=== #34 (line 39)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT x.id,y.id FROM a x JOIN a y USING(id) ORDER BY 1,2;
+--
+columns: id (int4) | id (int4)
+row: 1 | 1
+tag: SELECT 1
+
+=== #35 (line 40)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT * FROM a UNION SELECT * FROM a ORDER BY 1,2;
+--
+columns: id (int4) | n (int4)
+row: 1 | 2
+tag: SELECT 1
+
+=== #36 (line 41)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT (SELECT min(n) FROM a);
+--
+columns: min (int4)
+row: 2
+tag: SELECT 1
+
+=== #37 (line 42)
+WITH a AS (SELECT 1 AS id,2 AS n) SELECT id FROM a WHERE n IN (SELECT n FROM a) ORDER BY id;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #38 (line 43)
+WITH a(k,v) AS (SELECT 1 AS id,2 AS n), b AS (SELECT v,k FROM a) SELECT * FROM b ORDER BY k,v;
+--
+columns: v (int4) | k (int4)
+row: 2 | 1
+tag: SELECT 1
+
+=== #39 (line 46)
+WITH a AS MATERIALIZED (SELECT * FROM rg_with) SELECT * FROM a ORDER BY id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 3 | 2 | NULL | a
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+row: 6 | 1 | 2 | b
+tag: SELECT 6
+
+=== #40 (line 47)
+WITH a AS NOT MATERIALIZED (SELECT * FROM rg_with) SELECT * FROM a ORDER BY id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 3 | 2 | NULL | a
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+row: 6 | 1 | 2 | b
+tag: SELECT 6
+
+=== #41 (line 48)
+WITH RECURSIVE a(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM a WHERE i<5) SELECT * FROM a ORDER BY i;
+--
+columns: i (int4)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: SELECT 5
+
+=== #42 (line 49)
+WITH changed AS (DELETE FROM rg_with WHERE id=2 RETURNING *) SELECT * FROM changed ORDER BY id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 2 | 1 | 2 | b
+tag: SELECT 1
+
+=== #43 (line 52)
+DROP TABLE rg_with;
+--
+tag: DROP TABLE

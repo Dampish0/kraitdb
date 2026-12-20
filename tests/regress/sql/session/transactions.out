@@ -1,0 +1,605 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_tx (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #3 (line 6)
+INSERT INTO rg_tx VALUES (0);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #4 (line 7)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #5 (line 8)
+COMMIT;
+--
+tag: COMMIT
+
+=== #6 (line 9)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 1
+tag: SELECT 1
+
+=== #7 (line 10)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 11)
+INSERT INTO rg_tx VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #9 (line 12)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #10 (line 13)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #11 (line 14)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 1
+tag: SELECT 1
+
+=== #12 (line 15)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #13 (line 16)
+INSERT INTO rg_tx VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #14 (line 17)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #15 (line 18)
+END;
+--
+tag: COMMIT
+
+=== #16 (line 19)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 2
+tag: SELECT 1
+
+=== #17 (line 20)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #18 (line 21)
+INSERT INTO rg_tx VALUES (3);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #19 (line 22)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 3
+tag: SELECT 1
+transaction status: T
+
+=== #20 (line 23)
+ABORT;
+--
+tag: ROLLBACK
+
+=== #21 (line 24)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 2
+tag: SELECT 1
+
+=== #22 (line 25)
+START TRANSACTION;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #23 (line 26)
+INSERT INTO rg_tx VALUES (10);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #24 (line 27)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 3
+tag: SELECT 1
+transaction status: T
+
+=== #25 (line 28)
+COMMIT;
+--
+tag: COMMIT
+
+=== #26 (line 29)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 3
+tag: SELECT 1
+
+=== #27 (line 30)
+START TRANSACTION;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #28 (line 31)
+INSERT INTO rg_tx VALUES (11);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #29 (line 32)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 4
+tag: SELECT 1
+transaction status: T
+
+=== #30 (line 33)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #31 (line 34)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 3
+tag: SELECT 1
+
+=== #32 (line 35)
+START TRANSACTION;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #33 (line 36)
+INSERT INTO rg_tx VALUES (12);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #34 (line 37)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 4
+tag: SELECT 1
+transaction status: T
+
+=== #35 (line 38)
+END;
+--
+tag: COMMIT
+
+=== #36 (line 39)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 4
+tag: SELECT 1
+
+=== #37 (line 40)
+START TRANSACTION;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #38 (line 41)
+INSERT INTO rg_tx VALUES (13);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #39 (line 42)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 5
+tag: SELECT 1
+transaction status: T
+
+=== #40 (line 43)
+ABORT;
+--
+tag: ROLLBACK
+
+=== #41 (line 44)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 4
+tag: SELECT 1
+
+=== #42 (line 45)
+BEGIN WORK;
+--
+tag: BEGIN
+transaction status: T
+
+=== #43 (line 46)
+INSERT INTO rg_tx VALUES (20);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #44 (line 47)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 5
+tag: SELECT 1
+transaction status: T
+
+=== #45 (line 48)
+COMMIT;
+--
+tag: COMMIT
+
+=== #46 (line 49)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 5
+tag: SELECT 1
+
+=== #47 (line 50)
+BEGIN WORK;
+--
+tag: BEGIN
+transaction status: T
+
+=== #48 (line 51)
+INSERT INTO rg_tx VALUES (21);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #49 (line 52)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 6
+tag: SELECT 1
+transaction status: T
+
+=== #50 (line 53)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #51 (line 54)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 5
+tag: SELECT 1
+
+=== #52 (line 55)
+BEGIN WORK;
+--
+tag: BEGIN
+transaction status: T
+
+=== #53 (line 56)
+INSERT INTO rg_tx VALUES (22);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #54 (line 57)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 6
+tag: SELECT 1
+transaction status: T
+
+=== #55 (line 58)
+END;
+--
+tag: COMMIT
+
+=== #56 (line 59)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 6
+tag: SELECT 1
+
+=== #57 (line 60)
+BEGIN WORK;
+--
+tag: BEGIN
+transaction status: T
+
+=== #58 (line 61)
+INSERT INTO rg_tx VALUES (23);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #59 (line 62)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 7
+tag: SELECT 1
+transaction status: T
+
+=== #60 (line 63)
+ABORT;
+--
+tag: ROLLBACK
+
+=== #61 (line 64)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 6
+tag: SELECT 1
+
+=== #62 (line 65)
+BEGIN TRANSACTION;
+--
+tag: BEGIN
+transaction status: T
+
+=== #63 (line 66)
+INSERT INTO rg_tx VALUES (30);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #64 (line 67)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 7
+tag: SELECT 1
+transaction status: T
+
+=== #65 (line 68)
+COMMIT;
+--
+tag: COMMIT
+
+=== #66 (line 69)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 7
+tag: SELECT 1
+
+=== #67 (line 70)
+BEGIN TRANSACTION;
+--
+tag: BEGIN
+transaction status: T
+
+=== #68 (line 71)
+INSERT INTO rg_tx VALUES (31);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #69 (line 72)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 8
+tag: SELECT 1
+transaction status: T
+
+=== #70 (line 73)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #71 (line 74)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 7
+tag: SELECT 1
+
+=== #72 (line 75)
+BEGIN TRANSACTION;
+--
+tag: BEGIN
+transaction status: T
+
+=== #73 (line 76)
+INSERT INTO rg_tx VALUES (32);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #74 (line 77)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 8
+tag: SELECT 1
+transaction status: T
+
+=== #75 (line 78)
+END;
+--
+tag: COMMIT
+
+=== #76 (line 79)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 8
+tag: SELECT 1
+
+=== #77 (line 80)
+BEGIN TRANSACTION;
+--
+tag: BEGIN
+transaction status: T
+
+=== #78 (line 81)
+INSERT INTO rg_tx VALUES (33);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #79 (line 82)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 9
+tag: SELECT 1
+transaction status: T
+
+=== #80 (line 83)
+ABORT;
+--
+tag: ROLLBACK
+
+=== #81 (line 84)
+SELECT count(*) FROM rg_tx;
+--
+columns: count (int8)
+row: 8
+tag: SELECT 1
+
+=== #82 (line 85)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #83 (line 86)
+INSERT INTO rg_tx VALUES (100),(100);
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_tx_pkey"
+transaction status: E
+
+=== #84 (line 87)
+SELECT 1;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #85 (line 88)
+COMMIT;
+--
+tag: ROLLBACK
+
+=== #86 (line 89)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #87 (line 90)
+BEGIN;
+--
+notice: WARNING 25001 there is already a transaction in progress
+tag: BEGIN
+transaction status: T
+
+=== #88 (line 91)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #89 (line 92)
+COMMIT;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: COMMIT
+
+=== #90 (line 93)
+ROLLBACK;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: ROLLBACK
+
+=== #91 (line 94)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #92 (line 95)
+CREATE TABLE rg_rolled (n int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #93 (line 96)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #94 (line 97)
+SELECT * FROM rg_rolled ORDER BY n;
+--
+ERROR 42P01 relation "rg_rolled" does not exist [position 15]
+
+=== #95 (line 98)
+DROP TABLE IF EXISTS rg_rolled;
+--
+notice: NOTICE 00000 table "rg_rolled" does not exist, skipping
+tag: DROP TABLE
+
+=== #96 (line 101)
+DROP TABLE rg_tx;
+--
+tag: DROP TABLE

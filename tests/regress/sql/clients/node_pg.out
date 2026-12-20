@@ -1,0 +1,145 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT 1 AS ok;
+--
+columns: ok (int4)
+row: 1
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT version();
+--
+columns: version (text)
+row: PostgreSQL 17.11 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+tag: SELECT 1
+
+=== #3 (line 8)
+SET application_name TO 'node-postgres';
+--
+tag: SET
+
+=== #4 (line 9)
+SHOW client_encoding;
+--
+columns: client_encoding (text)
+row: UTF8
+tag: SHOW
+
+=== #5 (line 10)
+SHOW search_path;
+--
+columns: search_path (text)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #6 (line 11)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: read committed
+tag: SHOW
+
+=== #7 (line 12)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text)
+row: on
+tag: SHOW
+
+=== #8 (line 15)
+SELECT current_schema();
+--
+columns: current_schema (name)
+row: public
+tag: SELECT 1
+
+=== #9 (line 16)
+SELECT current_database();
+--
+columns: current_database (name)
+row: krait
+tag: SELECT 1
+
+=== #10 (line 17)
+SELECT current_user;
+--
+columns: current_user (name)
+row: krait
+tag: SELECT 1
+
+=== #11 (line 18)
+SELECT session_user;
+--
+columns: session_user (name)
+row: krait
+tag: SELECT 1
+
+=== #12 (line 19)
+SELECT current_schemas(false);
+--
+columns: current_schemas (name[])
+row: {public}
+tag: SELECT 1
+
+=== #13 (line 20)
+SELECT current_setting('server_version_num');
+--
+columns: current_setting (text)
+row: 170011
+tag: SELECT 1
+
+=== #14 (line 21)
+SELECT pg_backend_pid() > 0;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #15 (line 24)
+SELECT typname FROM pg_type WHERE typname IN ('int8','numeric','timestamp','timestamptz','jsonb') ORDER BY 1;
+--
+columns: typname (name)
+row: int8
+row: jsonb
+row: numeric
+row: timestamp
+row: timestamptz
+tag: SELECT 5
+
+=== #16 (line 25)
+SELECT typname,typarray::regtype::text FROM pg_catalog.pg_type WHERE typname='text';
+--
+columns: typname (name) | typarray (text)
+row: text | text[]
+tag: SELECT 1
+
+=== #17 (line 26)
+SELECT typname FROM pg_catalog.pg_type WHERE oid IN (16,20,23,25) ORDER BY 1;
+--
+columns: typname (name)
+row: bool
+row: int4
+row: int8
+row: text
+tag: SELECT 4
+
+=== #18 (line 29)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 30)
+SELECT 42 AS answer;
+--
+columns: answer (int4)
+row: 42
+tag: SELECT 1
+transaction status: T
+
+=== #20 (line 31)
+ROLLBACK;
+--
+tag: ROLLBACK

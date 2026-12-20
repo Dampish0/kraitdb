@@ -1,0 +1,372 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_sv (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+SAVEPOINT a;
+--
+ERROR 25P01 SAVEPOINT can only be used in transaction blocks
+
+=== #3 (line 6)
+RELEASE SAVEPOINT a;
+--
+ERROR 25P01 RELEASE SAVEPOINT can only be used in transaction blocks
+
+=== #4 (line 7)
+ROLLBACK TO a;
+--
+ERROR 25P01 ROLLBACK TO SAVEPOINT can only be used in transaction blocks
+
+=== #5 (line 8)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #6 (line 9)
+INSERT INTO rg_sv VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #7 (line 10)
+SAVEPOINT a;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #8 (line 11)
+INSERT INTO rg_sv VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #9 (line 12)
+SAVEPOINT b;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #10 (line 13)
+SELECT 1/0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #11 (line 14)
+ROLLBACK TO SAVEPOINT b;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #12 (line 15)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+row: 2
+tag: SELECT 2
+transaction status: T
+
+=== #13 (line 16)
+RELEASE b;
+--
+tag: RELEASE
+transaction status: T
+
+=== #14 (line 17)
+ROLLBACK TO a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #15 (line 18)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #16 (line 19)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #17 (line 20)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #18 (line 21)
+INSERT INTO rg_sv VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #19 (line 22)
+SAVEPOINT a;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #20 (line 23)
+INSERT INTO rg_sv VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #21 (line 24)
+SAVEPOINT b;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #22 (line 25)
+INSERT INTO rg_sv VALUES (1);
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_sv_pkey"
+transaction status: E
+
+=== #23 (line 26)
+ROLLBACK TO SAVEPOINT b;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #24 (line 27)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+row: 2
+tag: SELECT 2
+transaction status: T
+
+=== #25 (line 28)
+RELEASE b;
+--
+tag: RELEASE
+transaction status: T
+
+=== #26 (line 29)
+ROLLBACK TO a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #27 (line 30)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #28 (line 31)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #29 (line 32)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 33)
+INSERT INTO rg_sv VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #31 (line 34)
+SAVEPOINT a;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #32 (line 35)
+INSERT INTO rg_sv VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #33 (line 36)
+SAVEPOINT b;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #34 (line 37)
+SELECT bad FROM rg_sv;
+--
+ERROR 42703 column "bad" does not exist [position 8]
+transaction status: E
+
+=== #35 (line 38)
+ROLLBACK TO SAVEPOINT b;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #36 (line 39)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+row: 2
+tag: SELECT 2
+transaction status: T
+
+=== #37 (line 40)
+RELEASE b;
+--
+tag: RELEASE
+transaction status: T
+
+=== #38 (line 41)
+ROLLBACK TO a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #39 (line 42)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #40 (line 43)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #41 (line 44)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #42 (line 45)
+INSERT INTO rg_sv VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #43 (line 46)
+SAVEPOINT a;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #44 (line 47)
+INSERT INTO rg_sv VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #45 (line 48)
+SAVEPOINT b;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #46 (line 49)
+UPDATE rg_sv SET i=5;
+--
+ERROR 23505 duplicate key value violates unique constraint "rg_sv_pkey"
+transaction status: E
+
+=== #47 (line 50)
+ROLLBACK TO SAVEPOINT b;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #48 (line 51)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+row: 2
+tag: SELECT 2
+transaction status: T
+
+=== #49 (line 52)
+RELEASE b;
+--
+tag: RELEASE
+transaction status: T
+
+=== #50 (line 53)
+ROLLBACK TO a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #51 (line 54)
+SELECT * FROM rg_sv ORDER BY i;
+--
+columns: i (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #52 (line 55)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #53 (line 56)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #54 (line 57)
+SAVEPOINT x;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #55 (line 58)
+SAVEPOINT x;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #56 (line 59)
+RELEASE x;
+--
+tag: RELEASE
+transaction status: T
+
+=== #57 (line 60)
+ROLLBACK TO x;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #58 (line 61)
+ROLLBACK TO missing;
+--
+ERROR 3B001 savepoint "missing" does not exist
+transaction status: E
+
+=== #59 (line 62)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #60 (line 65)
+DROP TABLE rg_sv;
+--
+tag: DROP TABLE

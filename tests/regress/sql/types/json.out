@@ -1,0 +1,405 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '{}'::json AS value;
+--
+columns: value (json)
+row: {}
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '[]'::json AS value;
+--
+columns: value (json)
+row: []
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT 'true'::json AS value;
+--
+columns: value (json)
+row: true
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT 'null'::json AS value;
+--
+columns: value (json)
+row: null
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT '"foo"'::json AS value;
+--
+columns: value (json)
+row: "\"foo\""
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT '-1.20e2'::json AS value;
+--
+columns: value (json)
+row: -1.20e2
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT '{"x":1,"x":2}'::json AS value;
+--
+columns: value (json)
+row: "{\"x\":1,\"x\":2}"
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT '[null,true,3]'::json AS value;
+--
+columns: value (json)
+row: [null,true,3]
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT '[1,]'::json AS value;
+--
+ERROR 22P02 invalid input syntax for type json [position 8]
+
+=== #10 (line 13)
+SELECT '01'::json AS value;
+--
+ERROR 22P02 invalid input syntax for type json [position 8]
+
+=== #11 (line 14)
+SELECT 'NaN'::json AS value;
+--
+ERROR 22P02 invalid input syntax for type json [position 8]
+
+=== #12 (line 15)
+SELECT '{x:1}'::json AS value;
+--
+ERROR 22P02 invalid input syntax for type json [position 8]
+
+=== #13 (line 16)
+SELECT '"\u0000"'::json AS value;
+--
+columns: value (json)
+row: "\"\\u0000\""
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT ''::json AS value;
+--
+ERROR 22P02 invalid input syntax for type json [position 8]
+
+=== #15 (line 18)
+SELECT '{"a":[1,2],"b":null}'::json -> 'a';
+--
+columns: ?column? (json)
+row: [1,2]
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT '{"a":[1,2],"b":null}'::json ->> 'b';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT '{"a":[1,2],"b":null}'::json -> 0;
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT '{"a":[1,2],"b":null}'::json ->> -1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT '{"a":[1,2],"b":null}'::json #> '{a,0}';
+--
+columns: ?column? (json)
+row: 1
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT '{"a":[1,2],"b":null}'::json #>> '{a,1}';
+--
+columns: ?column? (text)
+row: 2
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT '{"a":[1,2],"b":null}'::json -> 'missing';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT '{"a":[1,2],"b":null}'::json = 'null';
+--
+ERROR 42883 operator does not exist: json = unknown [position 37]
+
+=== #23 (line 26)
+SELECT json_typeof('{"a":[1,2],"b":null}'::json);
+--
+columns: json_typeof (text)
+row: object
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT json_array_length('{"a":[1,2],"b":null}'::json);
+--
+ERROR 22023 cannot get array length of a non-array
+
+=== #25 (line 28)
+SELECT '{"a":[1,2],"b":null}'::json IS NULL;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT '[1,"x",null]'::json -> 'a';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT '[1,"x",null]'::json ->> 'b';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT '[1,"x",null]'::json -> 0;
+--
+columns: ?column? (json)
+row: 1
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT '[1,"x",null]'::json ->> -1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT '[1,"x",null]'::json #> '{a,0}';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT '[1,"x",null]'::json #>> '{a,1}';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT '[1,"x",null]'::json -> 'missing';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT '[1,"x",null]'::json = 'null';
+--
+ERROR 42883 operator does not exist: json = unknown [position 29]
+
+=== #34 (line 37)
+SELECT json_typeof('[1,"x",null]'::json);
+--
+columns: json_typeof (text)
+row: array
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT json_array_length('[1,"x",null]'::json);
+--
+columns: json_array_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT '[1,"x",null]'::json IS NULL;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT '{}'::json -> 'a';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT '{}'::json ->> 'b';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT '{}'::json -> 0;
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT '{}'::json ->> -1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT '{}'::json #> '{a,0}';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT '{}'::json #>> '{a,1}';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT '{}'::json -> 'missing';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT '{}'::json = 'null';
+--
+ERROR 42883 operator does not exist: json = unknown [position 19]
+
+=== #45 (line 48)
+SELECT json_typeof('{}'::json);
+--
+columns: json_typeof (text)
+row: object
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT json_array_length('{}'::json);
+--
+ERROR 22023 cannot get array length of a non-array
+
+=== #47 (line 50)
+SELECT '{}'::json IS NULL;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT 'null'::json -> 'a';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT 'null'::json ->> 'b';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT 'null'::json -> 0;
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT 'null'::json ->> -1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT 'null'::json #> '{a,0}';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT 'null'::json #>> '{a,1}';
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT 'null'::json -> 'missing';
+--
+columns: ?column? (json)
+row: NULL
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT 'null'::json = 'null';
+--
+ERROR 42883 operator does not exist: json = unknown [position 21]
+
+=== #56 (line 59)
+SELECT json_typeof('null'::json);
+--
+columns: json_typeof (text)
+row: null
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT json_array_length('null'::json);
+--
+ERROR 22023 cannot get array length of a scalar
+
+=== #58 (line 61)
+SELECT 'null'::json IS NULL;
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT json_build_object('id',1,'name',NULL);
+--
+columns: json_build_object (json)
+row: "{\"id\" : 1, \"name\" : null}"
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT json_build_array(1,'x',true);
+--
+columns: json_build_array (json)
+row: "[1, \"x\", true]"
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT to_json(42);
+--
+columns: to_json (json)
+row: 42
+tag: SELECT 1

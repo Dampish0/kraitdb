@@ -1,0 +1,48 @@
+-- Derived from the PostgreSQL regression tests (PostgreSQL License)
+
+-- feature SQL PREPARE
+PREPARE rg_stmt(int) AS SELECT $1+1;
+EXECUTE rg_stmt(1);
+EXECUTE rg_stmt(0);
+EXECUTE rg_stmt(NULL);
+EXECUTE rg_stmt('a');
+EXECUTE rg_stmt('42');
+EXECUTE rg_stmt(1,2);
+DEALLOCATE rg_stmt;
+EXECUTE rg_stmt(1);
+PREPARE rg_stmt AS SELECT $1::text;
+EXECUTE rg_stmt(1);
+EXECUTE rg_stmt(0);
+EXECUTE rg_stmt(NULL);
+EXECUTE rg_stmt('a');
+EXECUTE rg_stmt('42');
+EXECUTE rg_stmt(1,2);
+DEALLOCATE rg_stmt;
+EXECUTE rg_stmt(1);
+PREPARE rg_stmt(text) AS SELECT upper($1);
+EXECUTE rg_stmt(1);
+EXECUTE rg_stmt(0);
+EXECUTE rg_stmt(NULL);
+EXECUTE rg_stmt('a');
+EXECUTE rg_stmt('42');
+EXECUTE rg_stmt(1,2);
+DEALLOCATE rg_stmt;
+EXECUTE rg_stmt(1);
+PREPARE rg_stmt(bigint) AS SELECT $1*$1;
+EXECUTE rg_stmt(1);
+EXECUTE rg_stmt(0);
+EXECUTE rg_stmt(NULL);
+EXECUTE rg_stmt('a');
+EXECUTE rg_stmt('42');
+EXECUTE rg_stmt(1,2);
+DEALLOCATE rg_stmt;
+EXECUTE rg_stmt(1);
+PREPARE rg_stmt(int) AS SELECT 1/$1;
+EXECUTE rg_stmt(1);
+EXECUTE rg_stmt(0);
+EXECUTE rg_stmt(NULL);
+EXECUTE rg_stmt('a');
+EXECUTE rg_stmt('42');
+EXECUTE rg_stmt(1,2);
+DEALLOCATE rg_stmt;
+EXECUTE rg_stmt(1);

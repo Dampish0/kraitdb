@@ -1,0 +1,384 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_iso (id int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_iso VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #3 (line 6)
+BEGIN ISOLATION LEVEL READ UNCOMMITTED;
+--
+tag: BEGIN
+transaction status: T
+
+=== #4 (line 7)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: read uncommitted
+tag: SHOW
+transaction status: T
+
+=== #5 (line 8)
+SELECT * FROM rg_iso WHERE id=1;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #6 (line 9)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #7 (line 10)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 11)
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+--
+tag: SET
+transaction status: T
+
+=== #9 (line 12)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: read uncommitted
+tag: SHOW
+transaction status: T
+
+=== #10 (line 13)
+COMMIT;
+--
+tag: COMMIT
+
+=== #11 (line 14)
+BEGIN ISOLATION LEVEL READ COMMITTED;
+--
+tag: BEGIN
+transaction status: T
+
+=== #12 (line 15)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: read committed
+tag: SHOW
+transaction status: T
+
+=== #13 (line 16)
+SELECT * FROM rg_iso WHERE id=1;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #14 (line 17)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #15 (line 18)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #16 (line 19)
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+--
+tag: SET
+transaction status: T
+
+=== #17 (line 20)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: read committed
+tag: SHOW
+transaction status: T
+
+=== #18 (line 21)
+COMMIT;
+--
+tag: COMMIT
+
+=== #19 (line 22)
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+--
+tag: BEGIN
+transaction status: T
+
+=== #20 (line 23)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: repeatable read
+tag: SHOW
+transaction status: T
+
+=== #21 (line 24)
+SELECT * FROM rg_iso WHERE id=1;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #22 (line 25)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #23 (line 26)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #24 (line 27)
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+--
+tag: SET
+transaction status: T
+
+=== #25 (line 28)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: repeatable read
+tag: SHOW
+transaction status: T
+
+=== #26 (line 29)
+COMMIT;
+--
+tag: COMMIT
+
+=== #27 (line 30)
+BEGIN ISOLATION LEVEL SERIALIZABLE;
+--
+tag: BEGIN
+transaction status: T
+
+=== #28 (line 31)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: serializable
+tag: SHOW
+transaction status: T
+
+=== #29 (line 32)
+SELECT * FROM rg_iso WHERE id=1;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #30 (line 33)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #31 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #32 (line 35)
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+--
+tag: SET
+transaction status: T
+
+=== #33 (line 36)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text)
+row: serializable
+tag: SHOW
+transaction status: T
+
+=== #34 (line 37)
+COMMIT;
+--
+tag: COMMIT
+
+=== #35 (line 38)
+START TRANSACTION READ ONLY;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #36 (line 39)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #37 (line 40)
+UPDATE rg_iso SET id=2;
+--
+ERROR 25006 cannot execute UPDATE in a read-only transaction
+transaction status: E
+
+=== #38 (line 41)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #39 (line 42)
+START TRANSACTION READ WRITE;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #40 (line 43)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text)
+row: off
+tag: SHOW
+transaction status: T
+
+=== #41 (line 44)
+UPDATE rg_iso SET id=2;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #42 (line 45)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #43 (line 46)
+START TRANSACTION ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #44 (line 47)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #45 (line 48)
+UPDATE rg_iso SET id=2;
+--
+ERROR 25006 cannot execute UPDATE in a read-only transaction
+transaction status: E
+
+=== #46 (line 49)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #47 (line 50)
+SELECT * FROM rg_iso WHERE id=1 FOR UPDATE;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT * FROM rg_iso WHERE id=1 FOR UPDATE NOWAIT;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT * FROM rg_iso WHERE id=1 FOR UPDATE SKIP LOCKED;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT * FROM rg_iso WHERE id=1 FOR NO KEY UPDATE;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT * FROM rg_iso WHERE id=1 FOR NO KEY UPDATE NOWAIT;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT * FROM rg_iso WHERE id=1 FOR NO KEY UPDATE SKIP LOCKED;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT * FROM rg_iso WHERE id=1 FOR SHARE;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT * FROM rg_iso WHERE id=1 FOR SHARE NOWAIT;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT * FROM rg_iso WHERE id=1 FOR SHARE SKIP LOCKED;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT * FROM rg_iso WHERE id=1 FOR KEY SHARE;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT * FROM rg_iso WHERE id=1 FOR KEY SHARE NOWAIT;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT * FROM rg_iso WHERE id=1 FOR KEY SHARE SKIP LOCKED;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #59 (line 64)
+DROP TABLE rg_iso;
+--
+tag: DROP TABLE

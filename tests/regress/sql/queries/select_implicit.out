@@ -1,0 +1,435 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_select_implicit (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_select_implicit VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT g AS bucket,count(*) FROM rg_select_implicit GROUP BY 1 ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #4 (line 9)
+SELECT g AS bucket FROM rg_select_implicit ORDER BY 1,id;
+--
+columns: bucket (int4)
+row: 1
+row: 1
+row: 1
+row: 2
+row: 2
+row: NULL
+tag: SELECT 6
+
+=== #5 (line 10)
+SELECT g AS bucket,count(*) FROM rg_select_implicit GROUP BY bucket ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #6 (line 11)
+SELECT g AS bucket FROM rg_select_implicit ORDER BY bucket,id;
+--
+columns: bucket (int4)
+row: 1
+row: 1
+row: 1
+row: 2
+row: 2
+row: NULL
+tag: SELECT 6
+
+=== #7 (line 12)
+SELECT g AS bucket,count(*) FROM rg_select_implicit GROUP BY g ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 1 | 3
+row: 2 | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #8 (line 13)
+SELECT g AS bucket FROM rg_select_implicit ORDER BY g,id;
+--
+columns: bucket (int4)
+row: 1
+row: 1
+row: 1
+row: 2
+row: 2
+row: NULL
+tag: SELECT 6
+
+=== #9 (line 14)
+SELECT n AS bucket,count(*) FROM rg_select_implicit GROUP BY 1 ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 0 | 1
+row: 2 | 2
+row: 4 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #10 (line 15)
+SELECT n AS bucket FROM rg_select_implicit ORDER BY 1,id;
+--
+columns: bucket (int4)
+row: 0
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+tag: SELECT 6
+
+=== #11 (line 16)
+SELECT n AS bucket,count(*) FROM rg_select_implicit GROUP BY bucket ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 0 | 1
+row: 2 | 2
+row: 4 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #12 (line 17)
+SELECT n AS bucket FROM rg_select_implicit ORDER BY bucket,id;
+--
+columns: bucket (int4)
+row: 0
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+tag: SELECT 6
+
+=== #13 (line 18)
+SELECT n AS bucket,count(*) FROM rg_select_implicit GROUP BY n ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 0 | 1
+row: 2 | 2
+row: 4 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #14 (line 19)
+SELECT n AS bucket FROM rg_select_implicit ORDER BY n,id;
+--
+columns: bucket (int4)
+row: 0
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+tag: SELECT 6
+
+=== #15 (line 20)
+SELECT s AS bucket,count(*) FROM rg_select_implicit GROUP BY 1 ORDER BY 1;
+--
+columns: bucket (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #16 (line 21)
+SELECT s AS bucket FROM rg_select_implicit ORDER BY 1,id;
+--
+columns: bucket (text)
+row: a
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 6
+
+=== #17 (line 22)
+SELECT s AS bucket,count(*) FROM rg_select_implicit GROUP BY bucket ORDER BY 1;
+--
+columns: bucket (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #18 (line 23)
+SELECT s AS bucket FROM rg_select_implicit ORDER BY bucket,id;
+--
+columns: bucket (text)
+row: a
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 6
+
+=== #19 (line 24)
+SELECT s AS bucket,count(*) FROM rg_select_implicit GROUP BY s ORDER BY 1;
+--
+columns: bucket (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #20 (line 25)
+SELECT s AS bucket FROM rg_select_implicit ORDER BY s,id;
+--
+columns: bucket (text)
+row: a
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 6
+
+=== #21 (line 26)
+SELECT n+1 AS bucket,count(*) FROM rg_select_implicit GROUP BY 1 ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 1 | 1
+row: 3 | 2
+row: 5 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #22 (line 27)
+SELECT n+1 AS bucket FROM rg_select_implicit ORDER BY 1,id;
+--
+columns: bucket (int4)
+row: 1
+row: 3
+row: 3
+row: 5
+row: 5
+row: NULL
+tag: SELECT 6
+
+=== #23 (line 28)
+SELECT n+1 AS bucket,count(*) FROM rg_select_implicit GROUP BY bucket ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 1 | 1
+row: 3 | 2
+row: 5 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #24 (line 29)
+SELECT n+1 AS bucket FROM rg_select_implicit ORDER BY bucket,id;
+--
+columns: bucket (int4)
+row: 1
+row: 3
+row: 3
+row: 5
+row: 5
+row: NULL
+tag: SELECT 6
+
+=== #25 (line 30)
+SELECT n+1 AS bucket,count(*) FROM rg_select_implicit GROUP BY n+1 ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 1 | 1
+row: 3 | 2
+row: 5 | 2
+row: NULL | 1
+tag: SELECT 4
+
+=== #26 (line 31)
+SELECT n+1 AS bucket FROM rg_select_implicit ORDER BY n+1,id;
+--
+columns: bucket (int4)
+row: 1
+row: 3
+row: 3
+row: 5
+row: 5
+row: NULL
+tag: SELECT 6
+
+=== #27 (line 32)
+SELECT lower(s) AS bucket,count(*) FROM rg_select_implicit GROUP BY 1 ORDER BY 1;
+--
+columns: bucket (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #28 (line 33)
+SELECT lower(s) AS bucket FROM rg_select_implicit ORDER BY 1,id;
+--
+columns: bucket (text)
+row: a
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 6
+
+=== #29 (line 34)
+SELECT lower(s) AS bucket,count(*) FROM rg_select_implicit GROUP BY bucket ORDER BY 1;
+--
+columns: bucket (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #30 (line 35)
+SELECT lower(s) AS bucket FROM rg_select_implicit ORDER BY bucket,id;
+--
+columns: bucket (text)
+row: a
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 6
+
+=== #31 (line 36)
+SELECT lower(s) AS bucket,count(*) FROM rg_select_implicit GROUP BY lower(s) ORDER BY 1;
+--
+columns: bucket (text) | count (int8)
+row: a | 2
+row: b | 2
+row: c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #32 (line 37)
+SELECT lower(s) AS bucket FROM rg_select_implicit ORDER BY lower(s),id;
+--
+columns: bucket (text)
+row: a
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 6
+
+=== #33 (line 38)
+SELECT g+n AS bucket,count(*) FROM rg_select_implicit GROUP BY 1 ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 3 | 2
+row: 5 | 1
+row: 6 | 1
+row: NULL | 2
+tag: SELECT 4
+
+=== #34 (line 39)
+SELECT g+n AS bucket FROM rg_select_implicit ORDER BY 1,id;
+--
+columns: bucket (int4)
+row: 3
+row: 3
+row: 5
+row: 6
+row: NULL
+row: NULL
+tag: SELECT 6
+
+=== #35 (line 40)
+SELECT g+n AS bucket,count(*) FROM rg_select_implicit GROUP BY bucket ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 3 | 2
+row: 5 | 1
+row: 6 | 1
+row: NULL | 2
+tag: SELECT 4
+
+=== #36 (line 41)
+SELECT g+n AS bucket FROM rg_select_implicit ORDER BY bucket,id;
+--
+columns: bucket (int4)
+row: 3
+row: 3
+row: 5
+row: 6
+row: NULL
+row: NULL
+tag: SELECT 6
+
+=== #37 (line 42)
+SELECT g+n AS bucket,count(*) FROM rg_select_implicit GROUP BY g+n ORDER BY 1;
+--
+columns: bucket (int4) | count (int8)
+row: 3 | 2
+row: 5 | 1
+row: 6 | 1
+row: NULL | 2
+tag: SELECT 4
+
+=== #38 (line 43)
+SELECT g+n AS bucket FROM rg_select_implicit ORDER BY g+n,id;
+--
+columns: bucket (int4)
+row: 3
+row: 3
+row: 5
+row: 6
+row: NULL
+row: NULL
+tag: SELECT 6
+
+=== #39 (line 44)
+SELECT n AS g, count(*) FROM rg_select_implicit GROUP BY g ORDER BY g;
+--
+ERROR 42803 column "rg_select_implicit.n" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #40 (line 45)
+SELECT id AS key,id+1 AS key FROM rg_select_implicit ORDER BY key;
+--
+ERROR 42702 ORDER BY "key" is ambiguous [position 63]
+
+=== #41 (line 46)
+SELECT s,count(*) FROM rg_select_implicit;
+--
+ERROR 42803 column "rg_select_implicit.s" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #42 (line 47)
+SELECT count(*) FROM rg_select_implicit GROUP BY 1;
+--
+ERROR 42803 aggregate functions are not allowed in GROUP BY [position 8]
+
+=== #43 (line 48)
+SELECT count(*) FROM rg_select_implicit WHERE sum(n)>1;
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 47]
+
+=== #44 (line 51)
+DROP TABLE rg_select_implicit;
+--
+tag: DROP TABLE

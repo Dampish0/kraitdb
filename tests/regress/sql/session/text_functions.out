@@ -1,0 +1,871 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT lower(' abA,b ');
+--
+columns: lower (text)
+row: " aba,b "
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT lower('é😀abc');
+--
+columns: lower (text)
+row: é😀abc
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT lower('');
+--
+columns: lower (text)
+row: ""
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT lower(NULL::text);
+--
+columns: lower (text)
+row: NULL
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT upper(' abA,b ');
+--
+columns: upper (text)
+row: " ABA,B "
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT upper('é😀abc');
+--
+columns: upper (text)
+row: é😀ABC
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT upper('');
+--
+columns: upper (text)
+row: ""
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT upper(NULL::text);
+--
+columns: upper (text)
+row: NULL
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT initcap(' abA,b ');
+--
+columns: initcap (text)
+row: " Aba,B "
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT initcap('é😀abc');
+--
+columns: initcap (text)
+row: é😀Abc
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT initcap('');
+--
+columns: initcap (text)
+row: ""
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT initcap(NULL::text);
+--
+columns: initcap (text)
+row: NULL
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT length(' abA,b ');
+--
+columns: length (int4)
+row: 7
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT length('é😀abc');
+--
+columns: length (int4)
+row: 5
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT length('');
+--
+columns: length (int4)
+row: 0
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT length(NULL::text);
+--
+columns: length (int4)
+row: NULL
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT char_length(' abA,b ');
+--
+columns: char_length (int4)
+row: 7
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT char_length('é😀abc');
+--
+columns: char_length (int4)
+row: 5
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT char_length('');
+--
+columns: char_length (int4)
+row: 0
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT char_length(NULL::text);
+--
+columns: char_length (int4)
+row: NULL
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT octet_length(' abA,b ');
+--
+columns: octet_length (int4)
+row: 7
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT octet_length('é😀abc');
+--
+columns: octet_length (int4)
+row: 9
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT octet_length('');
+--
+columns: octet_length (int4)
+row: 0
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT octet_length(NULL::text);
+--
+columns: octet_length (int4)
+row: NULL
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT bit_length(' abA,b ');
+--
+columns: bit_length (int4)
+row: 56
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT bit_length('é😀abc');
+--
+columns: bit_length (int4)
+row: 72
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT bit_length('');
+--
+columns: bit_length (int4)
+row: 0
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT bit_length(NULL::text);
+--
+columns: bit_length (int4)
+row: NULL
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT reverse(' abA,b ');
+--
+columns: reverse (text)
+row: " b,Aba "
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT reverse('é😀abc');
+--
+columns: reverse (text)
+row: cba😀é
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT reverse('');
+--
+columns: reverse (text)
+row: ""
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT reverse(NULL::text);
+--
+columns: reverse (text)
+row: NULL
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT ascii(' abA,b ');
+--
+columns: ascii (int4)
+row: 32
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT ascii('é😀abc');
+--
+columns: ascii (int4)
+row: 233
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT ascii('');
+--
+columns: ascii (int4)
+row: 0
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT ascii(NULL::text);
+--
+columns: ascii (int4)
+row: NULL
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT md5(' abA,b ');
+--
+columns: md5 (text)
+row: 6b863f71241a7e7cac2ce79c8faf8c46
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT md5('é😀abc');
+--
+columns: md5 (text)
+row: 085677f7f5b277341a906fbce916051e
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT md5('');
+--
+columns: md5 (text)
+row: d41d8cd98f00b204e9800998ecf8427e
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT md5(NULL::text);
+--
+columns: md5 (text)
+row: NULL
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT concat(' abA,b ',NULL,'z');
+--
+columns: concat (text)
+row: " abA,b z"
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT concat('é😀abc',NULL,'z');
+--
+columns: concat (text)
+row: é😀abcz
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT concat('',NULL,'z');
+--
+columns: concat (text)
+row: z
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT concat(NULL::text,NULL,'z');
+--
+columns: concat (text)
+row: z
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT concat_ws(':',' abA,b ','x');
+--
+columns: concat_ws (text)
+row: " abA,b :x"
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT concat_ws(':','é😀abc','x');
+--
+columns: concat_ws (text)
+row: é😀abc:x
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT concat_ws(':','','x');
+--
+columns: concat_ws (text)
+row: :x
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT concat_ws(':',NULL::text,'x');
+--
+columns: concat_ws (text)
+row: x
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT replace(' abA,b ','a','xy');
+--
+columns: replace (text)
+row: " xybA,b "
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT replace('é😀abc','a','xy');
+--
+columns: replace (text)
+row: é😀xybc
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT replace('','a','xy');
+--
+columns: replace (text)
+row: ""
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT replace(NULL::text,'a','xy');
+--
+columns: replace (text)
+row: NULL
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT translate(' abA,b ','ab','X');
+--
+columns: translate (text)
+row: " XA, "
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT translate('é😀abc','ab','X');
+--
+columns: translate (text)
+row: é😀Xc
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT translate('','ab','X');
+--
+columns: translate (text)
+row: ""
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT translate(NULL::text,'ab','X');
+--
+columns: translate (text)
+row: NULL
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT split_part(' abA,b ',',',2);
+--
+columns: split_part (text)
+row: "b "
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT split_part('é😀abc',',',2);
+--
+columns: split_part (text)
+row: ""
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT split_part('',',',2);
+--
+columns: split_part (text)
+row: ""
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT split_part(NULL::text,',',2);
+--
+columns: split_part (text)
+row: NULL
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT strpos(' abA,b ','b');
+--
+columns: strpos (int4)
+row: 3
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT strpos('é😀abc','b');
+--
+columns: strpos (int4)
+row: 4
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT strpos('','b');
+--
+columns: strpos (int4)
+row: 0
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT strpos(NULL::text,'b');
+--
+columns: strpos (int4)
+row: NULL
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT position('é' IN ' abA,b ');
+--
+columns: position (int4)
+row: 0
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT position('é' IN 'é😀abc');
+--
+columns: position (int4)
+row: 1
+tag: SELECT 1
+
+=== #67 (line 70)
+SELECT position('é' IN '');
+--
+columns: position (int4)
+row: 0
+tag: SELECT 1
+
+=== #68 (line 71)
+SELECT position('é' IN NULL::text);
+--
+columns: position (int4)
+row: NULL
+tag: SELECT 1
+
+=== #69 (line 72)
+SELECT substr(' abA,b ',0,3);
+--
+columns: substr (text)
+row: " a"
+tag: SELECT 1
+
+=== #70 (line 73)
+SELECT substr('é😀abc',0,3);
+--
+columns: substr (text)
+row: é😀
+tag: SELECT 1
+
+=== #71 (line 74)
+SELECT substr('',0,3);
+--
+columns: substr (text)
+row: ""
+tag: SELECT 1
+
+=== #72 (line 75)
+SELECT substr(NULL::text,0,3);
+--
+columns: substr (text)
+row: NULL
+tag: SELECT 1
+
+=== #73 (line 76)
+SELECT substring(' abA,b ' FROM -1 FOR 4);
+--
+columns: substring (text)
+row: " a"
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT substring('é😀abc' FROM -1 FOR 4);
+--
+columns: substring (text)
+row: é😀
+tag: SELECT 1
+
+=== #75 (line 78)
+SELECT substring('' FROM -1 FOR 4);
+--
+columns: substring (text)
+row: ""
+tag: SELECT 1
+
+=== #76 (line 79)
+SELECT substring(NULL::text FROM -1 FOR 4);
+--
+columns: substring (text)
+row: NULL
+tag: SELECT 1
+
+=== #77 (line 80)
+SELECT left(' abA,b ',-1);
+--
+columns: left (text)
+row: " abA,b"
+tag: SELECT 1
+
+=== #78 (line 81)
+SELECT left('é😀abc',-1);
+--
+columns: left (text)
+row: é😀ab
+tag: SELECT 1
+
+=== #79 (line 82)
+SELECT left('',-1);
+--
+columns: left (text)
+row: ""
+tag: SELECT 1
+
+=== #80 (line 83)
+SELECT left(NULL::text,-1);
+--
+columns: left (text)
+row: NULL
+tag: SELECT 1
+
+=== #81 (line 84)
+SELECT right(' abA,b ',2);
+--
+columns: right (text)
+row: "b "
+tag: SELECT 1
+
+=== #82 (line 85)
+SELECT right('é😀abc',2);
+--
+columns: right (text)
+row: bc
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT right('',2);
+--
+columns: right (text)
+row: ""
+tag: SELECT 1
+
+=== #84 (line 87)
+SELECT right(NULL::text,2);
+--
+columns: right (text)
+row: NULL
+tag: SELECT 1
+
+=== #85 (line 88)
+SELECT lpad(' abA,b ',5,'xy');
+--
+columns: lpad (text)
+row: " abA,"
+tag: SELECT 1
+
+=== #86 (line 89)
+SELECT lpad('é😀abc',5,'xy');
+--
+columns: lpad (text)
+row: é😀abc
+tag: SELECT 1
+
+=== #87 (line 90)
+SELECT lpad('',5,'xy');
+--
+columns: lpad (text)
+row: xyxyx
+tag: SELECT 1
+
+=== #88 (line 91)
+SELECT lpad(NULL::text,5,'xy');
+--
+columns: lpad (text)
+row: NULL
+tag: SELECT 1
+
+=== #89 (line 92)
+SELECT rpad(' abA,b ',5,'AB');
+--
+columns: rpad (text)
+row: " abA,"
+tag: SELECT 1
+
+=== #90 (line 93)
+SELECT rpad('é😀abc',5,'AB');
+--
+columns: rpad (text)
+row: é😀abc
+tag: SELECT 1
+
+=== #91 (line 94)
+SELECT rpad('',5,'AB');
+--
+columns: rpad (text)
+row: ABABA
+tag: SELECT 1
+
+=== #92 (line 95)
+SELECT rpad(NULL::text,5,'AB');
+--
+columns: rpad (text)
+row: NULL
+tag: SELECT 1
+
+=== #93 (line 96)
+SELECT trim(' abA,b ');
+--
+columns: btrim (text)
+row: abA,b
+tag: SELECT 1
+
+=== #94 (line 97)
+SELECT trim('é😀abc');
+--
+columns: btrim (text)
+row: é😀abc
+tag: SELECT 1
+
+=== #95 (line 98)
+SELECT trim('');
+--
+columns: btrim (text)
+row: ""
+tag: SELECT 1
+
+=== #96 (line 99)
+SELECT trim(NULL::text);
+--
+columns: btrim (text)
+row: NULL
+tag: SELECT 1
+
+=== #97 (line 100)
+SELECT btrim(' abA,b ','a');
+--
+columns: btrim (text)
+row: " abA,b "
+tag: SELECT 1
+
+=== #98 (line 101)
+SELECT btrim('é😀abc','a');
+--
+columns: btrim (text)
+row: é😀abc
+tag: SELECT 1
+
+=== #99 (line 102)
+SELECT btrim('','a');
+--
+columns: btrim (text)
+row: ""
+tag: SELECT 1
+
+=== #100 (line 103)
+SELECT btrim(NULL::text,'a');
+--
+columns: btrim (text)
+row: NULL
+tag: SELECT 1
+
+=== #101 (line 104)
+SELECT overlay(' abA,b ' placing 'X' from 2 for 1);
+--
+columns: overlay (text)
+row: " XbA,b "
+tag: SELECT 1
+
+=== #102 (line 105)
+SELECT overlay('é😀abc' placing 'X' from 2 for 1);
+--
+columns: overlay (text)
+row: éXabc
+tag: SELECT 1
+
+=== #103 (line 106)
+SELECT overlay('' placing 'X' from 2 for 1);
+--
+columns: overlay (text)
+row: X
+tag: SELECT 1
+
+=== #104 (line 107)
+SELECT overlay(NULL::text placing 'X' from 2 for 1);
+--
+columns: overlay (text)
+row: NULL
+tag: SELECT 1
+
+=== #105 (line 108)
+SELECT repeat(' abA,b ',2);
+--
+columns: repeat (text)
+row: " abA,b  abA,b "
+tag: SELECT 1
+
+=== #106 (line 109)
+SELECT repeat('é😀abc',2);
+--
+columns: repeat (text)
+row: é😀abcé😀abc
+tag: SELECT 1
+
+=== #107 (line 110)
+SELECT repeat('',2);
+--
+columns: repeat (text)
+row: ""
+tag: SELECT 1
+
+=== #108 (line 111)
+SELECT repeat(NULL::text,2);
+--
+columns: repeat (text)
+row: NULL
+tag: SELECT 1
+
+=== #109 (line 112)
+SELECT quote_ident(' abA,b ');
+--
+columns: quote_ident (text)
+row: "\" abA,b \""
+tag: SELECT 1
+
+=== #110 (line 113)
+SELECT quote_ident('é😀abc');
+--
+columns: quote_ident (text)
+row: "\"é😀abc\""
+tag: SELECT 1
+
+=== #111 (line 114)
+SELECT quote_ident('');
+--
+columns: quote_ident (text)
+row: "\"\""
+tag: SELECT 1
+
+=== #112 (line 115)
+SELECT quote_ident(NULL::text);
+--
+columns: quote_ident (text)
+row: NULL
+tag: SELECT 1
+
+=== #113 (line 116)
+SELECT quote_nullable(' abA,b ');
+--
+columns: quote_nullable (text)
+row: ' abA,b '
+tag: SELECT 1
+
+=== #114 (line 117)
+SELECT quote_nullable('é😀abc');
+--
+columns: quote_nullable (text)
+row: 'é😀abc'
+tag: SELECT 1
+
+=== #115 (line 118)
+SELECT quote_nullable('');
+--
+columns: quote_nullable (text)
+row: ''
+tag: SELECT 1
+
+=== #116 (line 119)
+SELECT quote_nullable(NULL::text);
+--
+columns: quote_nullable (text)
+row: "NULL"
+tag: SELECT 1
+
+=== #117 (line 120)
+SELECT format('%s',' abA,b ');
+--
+columns: format (text)
+row: " abA,b "
+tag: SELECT 1
+
+=== #118 (line 121)
+SELECT format('%s','é😀abc');
+--
+columns: format (text)
+row: é😀abc
+tag: SELECT 1
+
+=== #119 (line 122)
+SELECT format('%s','');
+--
+columns: format (text)
+row: ""
+tag: SELECT 1
+
+=== #120 (line 123)
+SELECT format('%s',NULL::text);
+--
+columns: format (text)
+row: ""
+tag: SELECT 1
+
+=== #121 (line 124)
+SELECT chr(65);
+--
+columns: chr (text)
+row: A
+tag: SELECT 1
+
+=== #122 (line 125)
+SELECT chr(0);
+--
+ERROR 54000 null character not permitted
+
+=== #123 (line 126)
+SELECT chr(128512);
+--
+columns: chr (text)
+row: 😀
+tag: SELECT 1
+
+=== #124 (line 127)
+SELECT substring('abc',2,-1);
+--
+ERROR 22011 negative substring length not allowed
+
+=== #125 (line 128)
+SELECT split_part('a',',',0);
+--
+ERROR 22023 field position must not be zero

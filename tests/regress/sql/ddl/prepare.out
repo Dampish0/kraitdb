@@ -1,0 +1,269 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+PREPARE rg_stmt(int) AS SELECT $1+1;
+--
+tag: PREPARE
+
+=== #2 (line 5)
+EXECUTE rg_stmt(1);
+--
+columns: ?column? (int4)
+row: 2
+tag: SELECT 1
+
+=== #3 (line 6)
+EXECUTE rg_stmt(0);
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #4 (line 7)
+EXECUTE rg_stmt(NULL);
+--
+columns: ?column? (int4)
+row: NULL
+tag: SELECT 1
+
+=== #5 (line 8)
+EXECUTE rg_stmt('a');
+--
+ERROR 22P02 invalid input syntax for type integer: "a" [position 17]
+
+=== #6 (line 9)
+EXECUTE rg_stmt('42');
+--
+columns: ?column? (int4)
+row: 43
+tag: SELECT 1
+
+=== #7 (line 10)
+EXECUTE rg_stmt(1,2);
+--
+ERROR 42601 wrong number of parameters for prepared statement "rg_stmt"
+
+=== #8 (line 11)
+DEALLOCATE rg_stmt;
+--
+tag: DEALLOCATE
+
+=== #9 (line 12)
+EXECUTE rg_stmt(1);
+--
+ERROR 26000 prepared statement "rg_stmt" does not exist
+
+=== #10 (line 13)
+PREPARE rg_stmt AS SELECT $1::text;
+--
+tag: PREPARE
+
+=== #11 (line 14)
+EXECUTE rg_stmt(1);
+--
+columns: text (text)
+row: 1
+tag: SELECT 1
+
+=== #12 (line 15)
+EXECUTE rg_stmt(0);
+--
+columns: text (text)
+row: 0
+tag: SELECT 1
+
+=== #13 (line 16)
+EXECUTE rg_stmt(NULL);
+--
+columns: text (text)
+row: NULL
+tag: SELECT 1
+
+=== #14 (line 17)
+EXECUTE rg_stmt('a');
+--
+columns: text (text)
+row: a
+tag: SELECT 1
+
+=== #15 (line 18)
+EXECUTE rg_stmt('42');
+--
+columns: text (text)
+row: 42
+tag: SELECT 1
+
+=== #16 (line 19)
+EXECUTE rg_stmt(1,2);
+--
+ERROR 42601 wrong number of parameters for prepared statement "rg_stmt"
+
+=== #17 (line 20)
+DEALLOCATE rg_stmt;
+--
+tag: DEALLOCATE
+
+=== #18 (line 21)
+EXECUTE rg_stmt(1);
+--
+ERROR 26000 prepared statement "rg_stmt" does not exist
+
+=== #19 (line 22)
+PREPARE rg_stmt(text) AS SELECT upper($1);
+--
+tag: PREPARE
+
+=== #20 (line 23)
+EXECUTE rg_stmt(1);
+--
+columns: upper (text)
+row: 1
+tag: SELECT 1
+
+=== #21 (line 24)
+EXECUTE rg_stmt(0);
+--
+columns: upper (text)
+row: 0
+tag: SELECT 1
+
+=== #22 (line 25)
+EXECUTE rg_stmt(NULL);
+--
+columns: upper (text)
+row: NULL
+tag: SELECT 1
+
+=== #23 (line 26)
+EXECUTE rg_stmt('a');
+--
+columns: upper (text)
+row: A
+tag: SELECT 1
+
+=== #24 (line 27)
+EXECUTE rg_stmt('42');
+--
+columns: upper (text)
+row: 42
+tag: SELECT 1
+
+=== #25 (line 28)
+EXECUTE rg_stmt(1,2);
+--
+ERROR 42601 wrong number of parameters for prepared statement "rg_stmt"
+
+=== #26 (line 29)
+DEALLOCATE rg_stmt;
+--
+tag: DEALLOCATE
+
+=== #27 (line 30)
+EXECUTE rg_stmt(1);
+--
+ERROR 26000 prepared statement "rg_stmt" does not exist
+
+=== #28 (line 31)
+PREPARE rg_stmt(bigint) AS SELECT $1*$1;
+--
+tag: PREPARE
+
+=== #29 (line 32)
+EXECUTE rg_stmt(1);
+--
+columns: ?column? (int8)
+row: 1
+tag: SELECT 1
+
+=== #30 (line 33)
+EXECUTE rg_stmt(0);
+--
+columns: ?column? (int8)
+row: 0
+tag: SELECT 1
+
+=== #31 (line 34)
+EXECUTE rg_stmt(NULL);
+--
+columns: ?column? (int8)
+row: NULL
+tag: SELECT 1
+
+=== #32 (line 35)
+EXECUTE rg_stmt('a');
+--
+ERROR 22P02 invalid input syntax for type bigint: "a" [position 17]
+
+=== #33 (line 36)
+EXECUTE rg_stmt('42');
+--
+columns: ?column? (int8)
+row: 1764
+tag: SELECT 1
+
+=== #34 (line 37)
+EXECUTE rg_stmt(1,2);
+--
+ERROR 42601 wrong number of parameters for prepared statement "rg_stmt"
+
+=== #35 (line 38)
+DEALLOCATE rg_stmt;
+--
+tag: DEALLOCATE
+
+=== #36 (line 39)
+EXECUTE rg_stmt(1);
+--
+ERROR 26000 prepared statement "rg_stmt" does not exist
+
+=== #37 (line 40)
+PREPARE rg_stmt(int) AS SELECT 1/$1;
+--
+tag: PREPARE
+
+=== #38 (line 41)
+EXECUTE rg_stmt(1);
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #39 (line 42)
+EXECUTE rg_stmt(0);
+--
+ERROR 22012 division by zero
+
+=== #40 (line 43)
+EXECUTE rg_stmt(NULL);
+--
+columns: ?column? (int4)
+row: NULL
+tag: SELECT 1
+
+=== #41 (line 44)
+EXECUTE rg_stmt('a');
+--
+ERROR 22P02 invalid input syntax for type integer: "a" [position 17]
+
+=== #42 (line 45)
+EXECUTE rg_stmt('42');
+--
+columns: ?column? (int4)
+row: 0
+tag: SELECT 1
+
+=== #43 (line 46)
+EXECUTE rg_stmt(1,2);
+--
+ERROR 42601 wrong number of parameters for prepared statement "rg_stmt"
+
+=== #44 (line 47)
+DEALLOCATE rg_stmt;
+--
+tag: DEALLOCATE
+
+=== #45 (line 48)
+EXECUTE rg_stmt(1);
+--
+ERROR 26000 prepared statement "rg_stmt" does not exist

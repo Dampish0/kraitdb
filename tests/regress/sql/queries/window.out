@@ -1,0 +1,706 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_window (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_window VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT id,row_number() OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | row_number (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #4 (line 9)
+SELECT id,row_number() OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | row_number (int8)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #5 (line 10)
+SELECT id,row_number() OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | row_number (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #6 (line 11)
+SELECT id,row_number() OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | row_number (int8)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #7 (line 12)
+SELECT id,rank() OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | rank (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #8 (line 13)
+SELECT id,rank() OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | rank (int8)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #9 (line 14)
+SELECT id,rank() OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | rank (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #10 (line 15)
+SELECT id,rank() OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | rank (int8)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #11 (line 16)
+SELECT id,dense_rank() OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | dense_rank (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #12 (line 17)
+SELECT id,dense_rank() OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | dense_rank (int8)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #13 (line 18)
+SELECT id,dense_rank() OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | dense_rank (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #14 (line 19)
+SELECT id,dense_rank() OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | dense_rank (int8)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #15 (line 20)
+SELECT id,percent_rank() OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | percent_rank (float8)
+row: 1 | 0
+row: 2 | 0.2
+row: 3 | 0.4
+row: 4 | 0.6
+row: 5 | 0.8
+row: 6 | 1
+tag: SELECT 6
+
+=== #16 (line 21)
+SELECT id,percent_rank() OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | percent_rank (float8)
+row: 1 | 1
+row: 2 | 0
+row: 3 | 1
+row: 4 | 0
+row: 5 | 0
+row: 6 | 0.5
+tag: SELECT 6
+
+=== #17 (line 22)
+SELECT id,percent_rank() OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | percent_rank (float8)
+row: 1 | 0
+row: 2 | 0.2
+row: 3 | 0.4
+row: 4 | 0.6
+row: 5 | 0.8
+row: 6 | 1
+tag: SELECT 6
+
+=== #18 (line 23)
+SELECT id,percent_rank() OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | percent_rank (float8)
+row: 1 | 0
+row: 2 | 0
+row: 3 | 1
+row: 4 | 0
+row: 5 | 0
+row: 6 | 1
+tag: SELECT 6
+
+=== #19 (line 24)
+SELECT id,cume_dist() OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | cume_dist (float8)
+row: 1 | 0.16666666666666666
+row: 2 | 0.3333333333333333
+row: 3 | 0.5
+row: 4 | 0.6666666666666666
+row: 5 | 0.8333333333333334
+row: 6 | 1
+tag: SELECT 6
+
+=== #20 (line 25)
+SELECT id,cume_dist() OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | cume_dist (float8)
+row: 1 | 1
+row: 2 | 0.3333333333333333
+row: 3 | 1
+row: 4 | 0.5
+row: 5 | 1
+row: 6 | 0.6666666666666666
+tag: SELECT 6
+
+=== #21 (line 26)
+SELECT id,cume_dist() OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | cume_dist (float8)
+row: 1 | 0.16666666666666666
+row: 2 | 0.3333333333333333
+row: 3 | 0.5
+row: 4 | 0.6666666666666666
+row: 5 | 0.8333333333333334
+row: 6 | 1
+tag: SELECT 6
+
+=== #22 (line 27)
+SELECT id,cume_dist() OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | cume_dist (float8)
+row: 1 | 0.5
+row: 2 | 0.5
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #23 (line 28)
+SELECT id,ntile(3) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | ntile (int4)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #24 (line 29)
+SELECT id,ntile(3) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | ntile (int4)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #25 (line 30)
+SELECT id,ntile(3) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | ntile (int4)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+row: 5 | 3
+row: 6 | 3
+tag: SELECT 6
+
+=== #26 (line 31)
+SELECT id,ntile(3) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | ntile (int4)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #27 (line 32)
+SELECT id,lag(n) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lag (int4)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 2
+row: 4 | NULL
+row: 5 | 4
+row: 6 | 0
+tag: SELECT 6
+
+=== #28 (line 33)
+SELECT id,lag(n) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lag (int4)
+row: 1 | 2
+row: 2 | NULL
+row: 3 | 4
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | 2
+tag: SELECT 6
+
+=== #29 (line 34)
+SELECT id,lag(n) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lag (int4)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 2
+row: 4 | NULL
+row: 5 | 4
+row: 6 | 0
+tag: SELECT 6
+
+=== #30 (line 35)
+SELECT id,lag(n) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lag (int4)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | 4
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | 2
+tag: SELECT 6
+
+=== #31 (line 36)
+SELECT id,lead(n,2,-1) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lead (int4)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 0
+row: 4 | 2
+row: 5 | -1
+row: 6 | -1
+tag: SELECT 6
+
+=== #32 (line 37)
+SELECT id,lead(n,2,-1) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lead (int4)
+row: 1 | -1
+row: 2 | 4
+row: 3 | -1
+row: 4 | -1
+row: 5 | -1
+row: 6 | -1
+tag: SELECT 6
+
+=== #33 (line 38)
+SELECT id,lead(n,2,-1) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lead (int4)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 0
+row: 4 | 2
+row: 5 | -1
+row: 6 | -1
+tag: SELECT 6
+
+=== #34 (line 39)
+SELECT id,lead(n,2,-1) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | lead (int4)
+row: 1 | -1
+row: 2 | -1
+row: 3 | -1
+row: 4 | -1
+row: 5 | -1
+row: 6 | -1
+tag: SELECT 6
+
+=== #35 (line 40)
+SELECT id,first_value(n) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | first_value (int4)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 4
+tag: SELECT 6
+
+=== #36 (line 41)
+SELECT id,first_value(n) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | first_value (int4)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 4
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #37 (line 42)
+SELECT id,first_value(n) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | first_value (int4)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 2
+row: 4 | NULL
+row: 5 | 4
+row: 6 | 0
+tag: SELECT 6
+
+=== #38 (line 43)
+SELECT id,first_value(n) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | first_value (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | 4
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #39 (line 44)
+SELECT id,last_value(n) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | last_value (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #40 (line 45)
+SELECT id,last_value(n) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | last_value (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #41 (line 46)
+SELECT id,last_value(n) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | last_value (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #42 (line 47)
+SELECT id,last_value(n) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | last_value (int4)
+row: 1 | NULL
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #43 (line 48)
+SELECT id,nth_value(n,2) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | nth_value (int4)
+row: 1 | NULL
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 2
+tag: SELECT 6
+
+=== #44 (line 49)
+SELECT id,nth_value(n,2) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | nth_value (int4)
+row: 1 | 2
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | 2
+tag: SELECT 6
+
+=== #45 (line 50)
+SELECT id,nth_value(n,2) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | nth_value (int4)
+row: 1 | NULL
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #46 (line 51)
+SELECT id,nth_value(n,2) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | nth_value (int4)
+row: 1 | NULL
+row: 2 | 2
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | 2
+tag: SELECT 6
+
+=== #47 (line 52)
+SELECT id,count(*) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+row: 4 | 4
+row: 5 | 5
+row: 6 | 6
+tag: SELECT 6
+
+=== #48 (line 53)
+SELECT id,count(*) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #49 (line 54)
+SELECT id,count(*) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 2
+row: 4 | 2
+row: 5 | 2
+row: 6 | 2
+tag: SELECT 6
+
+=== #50 (line 55)
+SELECT id,count(*) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | count (int8)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 2
+row: 4 | 1
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #51 (line 56)
+SELECT id,sum(n) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | sum (int8)
+row: 1 | 4
+row: 2 | 6
+row: 3 | 6
+row: 4 | 10
+row: 5 | 10
+row: 6 | 12
+tag: SELECT 6
+
+=== #52 (line 57)
+SELECT id,sum(n) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | sum (int8)
+row: 1 | 8
+row: 2 | 2
+row: 3 | 4
+row: 4 | 4
+row: 5 | 0
+row: 6 | 4
+tag: SELECT 6
+
+=== #53 (line 58)
+SELECT id,sum(n) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | sum (int8)
+row: 1 | 4
+row: 2 | 6
+row: 3 | 2
+row: 4 | 4
+row: 5 | 4
+row: 6 | 2
+tag: SELECT 6
+
+=== #54 (line 59)
+SELECT id,sum(n) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | sum (int8)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 0
+row: 6 | 4
+tag: SELECT 6
+
+=== #55 (line 60)
+SELECT id,avg(n) OVER (ORDER BY id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | avg (numeric)
+row: 1 | 4.0000000000000000
+row: 2 | 3.0000000000000000
+row: 3 | 3.0000000000000000
+row: 4 | 3.3333333333333333
+row: 5 | 2.5000000000000000
+row: 6 | 2.4000000000000000
+tag: SELECT 6
+
+=== #56 (line 61)
+SELECT id,avg(n) OVER (PARTITION BY g ORDER BY n,id) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | avg (numeric)
+row: 1 | 2.6666666666666667
+row: 2 | 2.0000000000000000
+row: 3 | 4.0000000000000000
+row: 4 | 4.0000000000000000
+row: 5 | 0.00000000000000000000
+row: 6 | 2.0000000000000000
+tag: SELECT 6
+
+=== #57 (line 62)
+SELECT id,avg(n) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | avg (numeric)
+row: 1 | 4.0000000000000000
+row: 2 | 3.0000000000000000
+row: 3 | 2.0000000000000000
+row: 4 | 4.0000000000000000
+row: 5 | 2.0000000000000000
+row: 6 | 1.00000000000000000000
+tag: SELECT 6
+
+=== #58 (line 63)
+SELECT id,avg(n) OVER (PARTITION BY s ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM rg_window ORDER BY id;
+--
+columns: id (int4) | avg (numeric)
+row: 1 | 4.0000000000000000
+row: 2 | 2.0000000000000000
+row: 3 | 4.0000000000000000
+row: 4 | 4.0000000000000000
+row: 5 | 0.00000000000000000000
+row: 6 | 2.0000000000000000
+tag: SELECT 6
+
+=== #59 (line 64)
+SELECT id,rank() OVER w FROM rg_window WINDOW w AS (ORDER BY n) ORDER BY id;
+--
+columns: id (int4) | rank (int8)
+row: 1 | 4
+row: 2 | 2
+row: 3 | 6
+row: 4 | 4
+row: 5 | 1
+row: 6 | 2
+tag: SELECT 6
+
+=== #60 (line 65)
+SELECT id FROM rg_window WHERE row_number() OVER ()=1;
+--
+ERROR 42P20 window functions are not allowed in WHERE [position 32]
+
+=== #61 (line 68)
+DROP TABLE rg_window;
+--
+tag: DROP TABLE

@@ -1,0 +1,692 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_subselect (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_subselect VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | f
+row: 6 | t
+tag: SELECT 6
+
+=== #4 (line 9)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | t
+row: 6 | f
+tag: SELECT 6
+
+=== #5 (line 10)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | NULL
+row: 4 | t
+row: 5 | f
+row: 6 | t
+tag: SELECT 6
+
+=== #6 (line 11)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | NULL
+row: 4 | f
+row: 5 | t
+row: 6 | f
+tag: SELECT 6
+
+=== #7 (line 12)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | NULL
+row: 4 | t
+row: 5 | f
+row: 6 | t
+tag: SELECT 6
+
+=== #8 (line 13)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #9 (line 14)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #10 (line 15)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE b.g=a.g) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | NULL
+row: 6 | 4
+tag: SELECT 6
+
+=== #11 (line 16)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | f
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #12 (line 17)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | t
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #13 (line 18)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | f
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #14 (line 19)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | t
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #15 (line 20)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | f
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #16 (line 21)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | t
+row: 4 | f
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #17 (line 22)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #18 (line 23)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE b.n=a.n) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #19 (line 24)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | f
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #20 (line 25)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #21 (line 26)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | NULL
+row: 4 | t
+row: 5 | NULL
+row: 6 | t
+tag: SELECT 6
+
+=== #22 (line 27)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | NULL
+row: 4 | f
+row: 5 | NULL
+row: 6 | f
+tag: SELECT 6
+
+=== #23 (line 28)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | NULL
+row: 4 | t
+row: 5 | NULL
+row: 6 | t
+tag: SELECT 6
+
+=== #24 (line 29)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #25 (line 30)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #26 (line 31)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE b.id<a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | NULL
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 4
+tag: SELECT 6
+
+=== #27 (line 32)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #28 (line 33)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #29 (line 34)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #30 (line 35)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #31 (line 36)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #32 (line 37)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #33 (line 38)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | n (int4)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #34 (line 39)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE FALSE) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #35 (line 40)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #36 (line 41)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #37 (line 42)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #38 (line 43)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #39 (line 44)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #40 (line 45)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #41 (line 46)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | n (int4)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #42 (line 47)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE b.id=3) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | NULL
+row: 2 | NULL
+row: 3 | NULL
+row: 4 | NULL
+row: 5 | NULL
+row: 6 | NULL
+tag: SELECT 6
+
+=== #43 (line 48)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #44 (line 49)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #45 (line 50)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | f
+row: 3 | NULL
+row: 4 | t
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #46 (line 51)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | t
+row: 3 | NULL
+row: 4 | f
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #47 (line 52)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | f
+row: 3 | NULL
+row: 4 | t
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #48 (line 53)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #49 (line 54)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | n (int4)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 4
+tag: SELECT 6
+
+=== #50 (line 55)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE b.s IS NULL) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+row: 4 | 4
+row: 5 | 4
+row: 6 | 4
+tag: SELECT 6
+
+=== #51 (line 56)
+SELECT a.id,EXISTS (SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | exists (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #52 (line 57)
+SELECT a.id,NOT EXISTS (SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | f
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #53 (line 58)
+SELECT a.id,a.n IN (SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | NULL
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #54 (line 59)
+SELECT a.id,a.n NOT IN (SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | NULL
+row: 4 | f
+row: 5 | f
+row: 6 | f
+tag: SELECT 6
+
+=== #55 (line 60)
+SELECT a.id,a.n = ANY (SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | t
+row: 2 | t
+row: 3 | NULL
+row: 4 | t
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #56 (line 61)
+SELECT a.id,a.id > ALL (SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | ?column? (bool)
+row: 1 | f
+row: 2 | f
+row: 3 | NULL
+row: 4 | f
+row: 5 | t
+row: 6 | t
+tag: SELECT 6
+
+=== #57 (line 62)
+SELECT a.id,(SELECT b.n FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | n (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #58 (line 63)
+SELECT a.id,(SELECT max(b.n) FROM rg_subselect b WHERE b.id=a.id) FROM rg_subselect a ORDER BY a.id;
+--
+columns: id (int4) | max (int4)
+row: 1 | 4
+row: 2 | 2
+row: 3 | NULL
+row: 4 | 4
+row: 5 | 0
+row: 6 | 2
+tag: SELECT 6
+
+=== #59 (line 66)
+SELECT a.id,b.n FROM rg_subselect a CROSS JOIN LATERAL (SELECT a.n+1 AS n) b ORDER BY a.id;
+--
+columns: id (int4) | n (int4)
+row: 1 | 5
+row: 2 | 3
+row: 3 | NULL
+row: 4 | 5
+row: 5 | 1
+row: 6 | 3
+tag: SELECT 6
+
+=== #60 (line 67)
+SELECT a.id,b.id FROM rg_subselect a LEFT JOIN LATERAL (SELECT id FROM rg_subselect WHERE id<a.id ORDER BY id LIMIT 1) b ON TRUE ORDER BY a.id;
+--
+columns: id (int4) | id (int4)
+row: 1 | NULL
+row: 2 | 1
+row: 3 | 1
+row: 4 | 1
+row: 5 | 1
+row: 6 | 1
+tag: SELECT 6
+
+=== #61 (line 70)
+DROP TABLE rg_subselect;
+--
+tag: DROP TABLE
