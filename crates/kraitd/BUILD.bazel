@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//crates/auth",
         "//crates/engine",
+        "//crates/repl",
         "//crates/sql",
         "//crates/store",
         "//crates/types",

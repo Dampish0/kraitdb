@@ -26,6 +26,7 @@ pub(crate) enum Func {
     Length,
     Abs,
     Version,
+    Replication(&'static str),
     Builtin(crate::functions::Builtin),
 }
 
@@ -962,6 +963,29 @@ impl<'a> Binder<'a> {
                 };
                 let ty = arg.ty;
                 Ok(Bound::new(Kind::Func(Func::Abs, vec![arg]), ty, pos))
+            }
+            ("pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
+                | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "krait_replication_status", 0)
+            | ("pg_create_physical_replication_slot" | "pg_drop_replication_slot" | "nextval", 1)
+            | ("setval", 2 | 3) => {
+                let (func, ty) = match name {
+                    "pg_is_in_recovery" => ("pg_is_in_recovery", Type::Bool),
+                    "pg_promote" => ("pg_promote", Type::Bool),
+                    "pg_last_wal_receive_lsn" => ("pg_last_wal_receive_lsn", Type::Text),
+                    "pg_last_wal_replay_lsn" => ("pg_last_wal_replay_lsn", Type::Text),
+                    "pg_last_xact_replay_timestamp" => ("pg_last_xact_replay_timestamp", Type::Text),
+                    "pg_current_wal_lsn" => ("pg_current_wal_lsn", Type::Text),
+                    "pg_create_physical_replication_slot" => ("pg_create_physical_replication_slot", Type::Text),
+                    "pg_drop_replication_slot" => ("pg_drop_replication_slot", Type::Text),
+                    "nextval" => ("nextval", Type::Int8),
+                    "setval" => ("setval", Type::Int8),
+                    _ => ("krait_replication_status", Type::Text),
+                };
+                if bound.len() == 1 {
+                    let arg = bound.pop().ok_or_else(|| not_exist_function(name, &[], at))?;
+                    bound.push(self.coerce_implicit(arg, Type::Text)?);
+                }
+                Ok(Bound::new(Kind::Func(Func::Replication(func), bound), ty, pos))
             }
             ("version", 0) => Ok(Bound::new(Kind::Func(Func::Version, Vec::new()), Type::Text, pos)),
             ("coalesce", n) | ("greatest", n) | ("least", n) if n > 0 => {

@@ -958,8 +958,12 @@ impl<'a> Parser<'a> {
                 } else if !self.eat_kw("work") {
                     self.eat_kw("transaction");
                 }
-                self.skip_to_statement_end();
-                Ok(Statement::Begin)
+                let mut write = false;
+                while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
+                    write |= self.is_kw("read") && self.keyword_n(1) == Some("write");
+                    self.bump();
+                }
+                Ok(if write { Statement::BeginReadWrite } else { Statement::Begin })
             }
             "commit" | "end" => {
                 self.bump();
@@ -988,12 +992,6 @@ impl<'a> Parser<'a> {
             "with" => self.select().map(Statement::Select),
             w if is_unsupported_statement(w) => Err(unsupported(&w.to_ascii_uppercase(), position)),
             _ => Err(self.unexpected()),
-        }
-    }
-
-    fn skip_to_statement_end(&mut self) {
-        while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
-            self.bump();
         }
     }
 

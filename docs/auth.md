@@ -35,7 +35,7 @@ Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRE
 - Database and user fields accept literal case-sensitive names, `all` and comma lists. Database also accepts `sameuser`, meaning the requested database equals the startup username. An omitted or empty database defaults to that username.
 - Address accepts `all` or an IPv4 or IPv6 CIDR, including the prefix length. Families match separately. Krait uses the TCP peer, which may be a proxy.
 - Use double quotes around individual names with spaces, commas or `#`. Double a quote inside a quoted name. Quoted keywords such as `"all"` match literally. Outside quotes, `#` starts a comment. A final backslash joins the following physical line before comment processing.
-- Use unquoted type, address and method fields. The supported subset omits include files, role membership, regular expressions, special replication or group selectors, DNS names, separate netmasks and method options. Use only the keywords listed above. Other plain names are literal.
+- Use unquoted type, address and method fields. The supported subset omits include files, role membership, regular expressions, group selectors, DNS names, separate netmasks and method options. Use only the keywords listed above. Other plain names are literal.
 
 | Method | Effect |
 |---|---|
@@ -46,6 +46,27 @@ Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRE
 | `password` | Send a cleartext password request and check against either verifier type. Anyone observing the connection can read the password. |
 
 Failed authentication never falls through to another rule. Wrong passwords, unknown users and incompatible verifiers give `FATAL 28P01` for a completed exchange. Absent or unusable SCRAM credentials get a mock exchange with a per-user salt stable until restart. Missing users under `md5` also negotiate SCRAM. Mixed verifier types and nondefault iteration counts can therefore be visible during negotiation. Use consistent SCRAM settings for all users.
+
+## Replication
+
+Only the bootstrap user `postgres` and the single optional
+`--replication-user NAME` have replication permission. This attribute is
+configured at server startup. It does not create a password verifier.
+Only postgres can promote and administer slots through SQL. Replication
+connections can manage physical slots with replication commands.
+
+Both `replication=true` and `replication=database` require an explicit
+unquoted `replication` database selector in HBA. Ordinary `all` and
+`sameuser` rules never grant this access. A quoted `"replication"` matches
+only an ordinary database name. Without HBA, anyone can claim postgres,
+read all files via backup, or acknowledge synchronous commits.
+
+```text
+host replication standby 127.0.0.1/32 password
+host all         postgres 127.0.0.1/32 scram-sha-256
+```
+
+See [replication](replication.md) for client credentials and transport limits.
 
 ## Users and limits
 

@@ -151,9 +151,15 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, values: &[Option<String>], forma
 }
 
 impl<'a> Session<'a> {
-    fn finish(&mut self, commit: bool) -> Result<(), SqlError> {
+    fn finish(&mut self, commit: bool, out: &mut Vec<u8>) -> Result<(), SqlError> {
         self.portals.clear();
-        self.batch.finish(commit)
+        self.batch.finish(commit)?;
+        if std::mem::take(&mut self.batch.canceled_wait) {
+            let warning = SqlError::new("01000", "canceling wait for synchronous replication due to user request".to_string())
+                .with_detail("The transaction has already committed locally, but might not have been replicated to the standby.".to_string());
+            wire::put_notice(out, &diagnostic("WARNING", &warning, ""));
+        }
+        Ok(())
     }
 
     /// Rebind SELECT against the current catalog for fresh origins and
@@ -238,7 +244,7 @@ impl<'a> Session<'a> {
                 }
                 let commit = self.batch.status != b'E' && matches!(stmt, Statement::Commit);
                 self.batch.status = b'I';
-                self.finish(commit)?;
+                self.finish(commit, out)?;
                 if commit { "COMMIT" } else { "ROLLBACK" }
             }
             Statement::Prepare(name, types, inner) => {
@@ -264,7 +270,7 @@ impl<'a> Session<'a> {
                         .with_detail(format!("Expected {} parameters but got {}.", oids.len(), args.len())).into());
                 }
                 let inner = p.statement.as_ref().ok_or_else(|| absent(id))?;
-                if matches!(inner, Statement::Begin | Statement::Commit | Statement::Rollback) {
+                if matches!(inner, Statement::Begin | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
                     return Err(SqlError::new("0A000", String::from("cannot EXECUTE transaction control")).into());
                 }
                 self.batch.note_statement(inner);
@@ -275,6 +281,9 @@ impl<'a> Session<'a> {
                 return Ok(result);
             }
             Statement::Copy(spec) => {
+                if spec.input && self.batch.standby() {
+                    return Err(SqlError::new("25006", "cannot execute COPY FROM in a read-only transaction".to_string()).into());
+                }
                 let mut context = None;
                 let result = copy::run(stream, out, &mut self.batch, spec, &mut context);
                 self.context = context;
@@ -313,7 +322,7 @@ impl<'a> Session<'a> {
         }
         // The last simple-query tag waits for commit. Delivery failures
         // before that point must still roll back earlier writes.
-        if simple && last && self.batch.status == b'I' { self.finish(true)?; }
+        if simple && last && self.batch.status == b'I' { self.finish(true, out)?; }
         *next = next.saturating_add(count);
         if count == max {
             wire::put_empty(out, b's');
@@ -333,7 +342,7 @@ impl<'a> Session<'a> {
                 self.text = text;
                 let statements = sql::parse(&self.text)?;
                 if statements.is_empty() {
-                    if self.batch.status == b'I' { self.finish(true)?; }
+                    if self.batch.status == b'I' { self.finish(true, out)?; }
                     wire::put_empty_query_response(out);
                 }
                 let mut statements = statements.iter().peekable();
@@ -396,7 +405,7 @@ impl<'a> Session<'a> {
             }
             Frontend::Sync => {
                 self.skip = false;
-                if self.batch.status == b'I' { self.finish(true)?; }
+                if self.batch.status == b'I' { self.finish(true, out)?; }
             }
             Frontend::Flush | Frontend::CopyDone | Frontend::CopyFail(_) | Frontend::CopyData(_) => {}
             Frontend::Terminate => return Err(Failure::End),
@@ -424,7 +433,7 @@ impl<'a> Session<'a> {
             let failed = match result {
                 Ok(()) => false,
                 Err(Failure::Sql(error)) => {
-                    let error = self.finish(false).err().unwrap_or(error);
+                    let error = self.finish(false, &mut out).err().unwrap_or(error);
                     if self.batch.status == b'T' { self.batch.status = b'E'; }
                     wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &error, &self.text), self.context.as_deref());
                     self.skip = tag != b'Q' && tag != b'S';
@@ -447,9 +456,9 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>) -> io::Result<()> {
+pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool) -> io::Result<()> {
     let mut session = Session {
-        batch: batch::Batch::new(shared, cancel), skip: false,
+        batch: batch::Batch::new(shared, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };
     // Batch::drop aborts on Terminate, EOF and short writes, even in COPY.

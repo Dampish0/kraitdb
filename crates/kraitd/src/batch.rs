@@ -13,14 +13,17 @@ pub struct Writer {
 }
 
 pub struct Shared {
+    pub node: Arc<repl::Node>,
+    pub replication_user: Option<String>,
     writer: Mutex<Writer>,
     available: Condvar,
     schema: Mutex<Schema>,
 }
 
 impl Shared {
-    pub fn new(engine: Engine) -> Shared {
+    pub fn new(engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>) -> Shared {
         Shared {
+            node, replication_user,
             schema: Mutex::new(engine.schema()),
             writer: Mutex::new(Writer { engine, reserved: false }),
             available: Condvar::new(),
@@ -31,8 +34,41 @@ impl Shared {
         self.writer.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn exclusive(&self) -> MutexGuard<'_, Writer> {
+        let mut writer = self.lock();
+        while writer.reserved {
+            writer = self.available.wait(writer).unwrap_or_else(|e| e.into_inner());
+        }
+        writer
+    }
+
+    pub fn promote(&self) -> Result<(), SqlError> {
+        self.node.promote(self.exclusive().engine.store()?)
+    }
+
     pub fn close(&self) -> Result<(), SqlError> {
         self.lock().engine.close()
+    }
+}
+
+impl repl::Host for Shared {
+    fn snapshot(&self, pid: u32) -> Result<repl::Snapshot, SqlError> {
+        self.node.snapshot(self.exclusive().engine.store()?, pid)
+    }
+
+    fn stop_backup(&self) -> Result<u64, SqlError> {
+        self.node.publish(self.exclusive().engine.store()?)
+    }
+
+    fn install(&self, history: &repl::History, input: &mut std::fs::File, start: u64, end: u64)
+        -> Result<(), SqlError> {
+        let mut writer = self.exclusive();
+        self.node.install(writer.engine.store()?, history, input, start, end)?;
+        if start != end {
+            writer.engine.reload()?;
+            *self.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
+        }
+        Ok(())
     }
 }
 
@@ -41,15 +77,19 @@ impl Shared {
 pub struct Batch<'a> {
     shared: &'a Shared,
     pub status: u8,
+    admin: bool,
+    pub canceled_wait: bool,
     active: bool,
     ddl: bool,
     pub cancel: Arc<AtomicBool>,
 }
 
 impl<'a> Batch<'a> {
-    pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>) -> Batch<'a> {
-        Batch { shared, status: b'I', active: false, ddl: false, cancel }
+    pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>, admin: bool) -> Batch<'a> {
+        Batch { shared, admin, canceled_wait: false, status: b'I', active: false, ddl: false, cancel }
     }
+
+    pub fn standby(&self) -> bool { self.shared.node.standby() }
 
     pub fn check_cancel(&self) -> Result<(), SqlError> {
         if self.cancel.load(Ordering::Relaxed) {
@@ -76,6 +116,7 @@ impl<'a> Batch<'a> {
             }
             writer.reserved = true;
             self.active = true;
+            writer.engine.set_admin(self.admin);
             writer.engine.set_cancel(Some(Arc::clone(&self.cancel)));
             writer.engine.begin_batch()?;
         }
@@ -99,14 +140,24 @@ impl<'a> Batch<'a> {
         let ddl = std::mem::take(&mut self.ddl);
         if !std::mem::take(&mut self.active) { return Ok(()); }
         let mut writer = self.shared.lock();
+        let before = writer.engine.store().and_then(|store| store.position());
         let result = writer.engine.end_batch(commit);
         writer.engine.set_cancel(None);
         if commit && ddl && result.is_ok() {
             *self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
         }
+        let published = result.and_then(|_| self.shared.node.publish(writer.engine.store()?));
         writer.reserved = false;
         self.shared.available.notify_all();
-        result
+        drop(writer);
+        // Keep the sender, backups and other transactions moving while we
+        // wait. Read-only transactions append no decision and never wait.
+        let end = published?;
+        if commit && end > before? && !self.shared.node.wait(end, &self.cancel)? {
+            self.cancel.store(false, Ordering::Relaxed);
+            self.canceled_wait = true;
+        }
+        Ok(())
     }
 }
 

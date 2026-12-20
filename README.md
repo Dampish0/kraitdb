@@ -26,10 +26,10 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
 | M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
-| M5: available | Replication, hot standby, promotion | |
+| M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([configurable authentication](docs/auth.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md) and [the SQL extensions](docs/milestones/M3-sql.md) for the SQL subset. The [end-to-end suite](tests/e2e) compares 939 statements and 36 wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([configurable authentication](docs/auth.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md) and [the SQL extensions](docs/milestones/M3-sql.md) for the SQL subset. The [end-to-end suite](tests/e2e) compares 1023 statements and 54 wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
 
 ## Building
 
@@ -71,6 +71,7 @@ The end-to-end tests compare a running `kraitd` with PostgreSQL 17. See [tests/e
 | `crates/sql` | The lexer, the parser and the syntax tree |
 | `crates/engine` | The catalog, binding and type resolution, evaluation, and statement execution |
 | `crates/store`, `crates/storage`, `crates/wal` | Transactions, heaps, buffer pool, WAL and recovery |
+| `crates/repl` | WAL streaming, online backup, retention, timelines and synchronous commit |
 | `crates/kraitd` | The server |
 | `tests/e2e` | End-to-end tests whose expected output is recorded from PostgreSQL 17 |
 | `docs/DESIGN.md` | Architecture, constraints, milestones, open questions |

@@ -226,18 +226,31 @@ fn fetch(dir: &str, size: u64, start: Lsn, xid: u64) -> Result<(Lsn, Record), Sq
 fn redo<H: RecoveryHandler>(
     dir: &str, size: u64, from: Lsn, first_page: Lsn, handler: &mut H, report: &mut RecoveryReport,
 ) -> Result<(), SqlError> {
+    let (redone, clrs) = replay_range(dir, size, from, first_page, handler, report.end_lsn)?;
+    report.redone = redone;
+    report.replayed_clrs = clrs;
+    Ok(())
+}
+
+/// Repeat history over a durable WAL prefix. The standby supplies an
+/// already decided range and therefore needs neither analysis nor undo.
+pub fn replay_range<H: RecoveryHandler>(
+    dir: &str, size: u64, from: Lsn, first_page: Lsn, handler: &mut H, end_lsn: Lsn,
+) -> Result<(u64, u64), SqlError> {
+    let mut redone = 0u64;
+    let mut clrs = 0u64;
     let mut scan = Reader::with_segment_size(dir, from, size)?;
-    while scan.position() < report.end_lsn {
+    while scan.position() < end_lsn {
         let start = scan.position();
         let (lsn, rec) = scan.next_record()?.ok_or_else(|| corrupt("gap in WAL redo range"))?;
-        if lsn > report.end_lsn {
+        if lsn > end_lsn {
             return Err(corrupt("invalid redo boundary"));
         }
         match &rec.kind {
             Kind::PageRedo { .. } if lsn < first_page => {}
             Kind::PageRedo { .. } | Kind::Logical { .. } => {
                 handler.redo(lsn, &rec)?;
-                report.redone = report.redone.saturating_add(1);
+                redone = redone.saturating_add(1);
             }
             Kind::Compensation { original_start, undo_next_lsn } => {
                 let (end, original) = fetch(dir, size, *original_start, rec.xid)?;
@@ -246,12 +259,12 @@ fn redo<H: RecoveryHandler>(
                     return Err(corrupt("invalid WAL compensation"));
                 }
                 handler.compensate(lsn, end, &original)?;
-                report.replayed_clrs = report.replayed_clrs.saturating_add(1);
+                clrs = clrs.saturating_add(1);
             }
             _ => {}
         }
     }
-    Ok(())
+    Ok((redone, clrs))
 }
 
 /// Force one bounded group before any callback can write its pages.

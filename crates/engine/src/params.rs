@@ -78,7 +78,7 @@ impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
         Schema(Engine {
-            tables: self.tables.clone(), store: None, batch: None, explicit: false,
+            tables: self.tables.clone(), store: None, replication: None, admin: false, batch: None, explicit: false,
             stale: false, dirty: false, params: None, cancel: None,
         })
     }

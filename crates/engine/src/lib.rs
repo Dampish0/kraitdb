@@ -86,6 +86,8 @@ impl QueryResult {
 pub struct Engine {
     tables: BTreeMap<String, Table>,
     store: Option<Store>,
+    replication: Option<std::sync::Arc<repl::Node>>,
+    admin: bool,
     batch: Option<Txn>,
     explicit: bool,
     /// Rebuild the derived catalog before another statement after undo.
@@ -280,10 +282,13 @@ fn format_row(values: &[Value]) -> Vec<Option<String>> {
 impl Engine {
     /// Store::open completes recovery before we inspect any definitions or keys.
     pub fn open(dir: &str, options: Options) -> Result<Engine, SqlError> {
-        let store = Store::open(dir, options)?;
+        Engine::from_store(Store::open(dir, options)?, None)
+    }
+
+    pub fn from_store(store: Store, replication: Option<std::sync::Arc<repl::Node>>) -> Result<Engine, SqlError> {
         let tx = store.begin()?;
         let tables = definition::load(&tx, None)?;
-        let mut engine = Engine { tables, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+        let mut engine = Engine { tables, replication, admin: false, store: Some(store), batch: Some(tx), explicit: false, stale: false, dirty: false, params: None, cancel: None };
         // Upgrade M2 primary keys once. A version-two definition always
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
@@ -299,6 +304,22 @@ impl Engine {
         }
         engine.end_batch(true)?;
         Ok(engine)
+    }
+
+    pub fn store(&self) -> Result<&Store, SqlError> {
+        self.store.as_ref().ok_or_else(no_transaction)
+    }
+
+    pub fn set_admin(&mut self, admin: bool) { self.admin = admin; }
+
+    /// The caller excludes readers until both the catalog and tree handles
+    /// reflect the same replay boundary. Failed reloads remain stale.
+    pub fn reload(&mut self) -> Result<(), SqlError> {
+        self.stale = true;
+        let tx = self.store()?.begin()?;
+        self.tables = definition::load(&tx, None)?;
+        self.stale = false;
+        Ok(())
     }
 
     pub fn close(&mut self) -> Result<(), SqlError> {
@@ -370,7 +391,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Begin | Statement::BeginReadWrite);
         self.dirty |= writes;
         let result = self.run(statement);
         if result.is_err() {
@@ -385,6 +406,26 @@ impl Engine {
     }
 
     fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        if self.replication.as_ref().map_or(false, |node| node.standby()) {
+            let name = match statement {
+                Statement::BeginReadWrite => return Err(SqlError::new("0A000",
+                    "cannot set transaction read-write mode during recovery".to_string())),
+                Statement::Insert(_) => "INSERT",
+                Statement::Update(_) => "UPDATE",
+                Statement::Delete(_) => "DELETE",
+                Statement::CreateTable(_) => "CREATE TABLE",
+                Statement::DropTable(_) => "DROP TABLE",
+                Statement::CreateIndex(_) => "CREATE INDEX",
+                Statement::DropIndex(_) => "DROP INDEX",
+                Statement::Alter(..) => "ALTER TABLE",
+                Statement::Truncate(_) => "TRUNCATE TABLE",
+                Statement::Maintenance { vacuum, .. } => if *vacuum { "VACUUM" } else { "ANALYZE" },
+                _ => "",
+            };
+            if !name.is_empty() {
+                return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
+            }
+        }
         match statement {
             Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
@@ -403,7 +444,7 @@ impl Engine {
             Statement::DropIndex(s) => self.drop_index(s),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
-            Statement::Begin => {
+            Statement::Begin | Statement::BeginReadWrite => {
                 let result = QueryResult::command("BEGIN".to_string());
                 if self.explicit {
                     return Ok(result.with_notice("WARNING",

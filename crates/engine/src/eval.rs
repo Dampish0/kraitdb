@@ -250,6 +250,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             for arg in args {
                 values.push(eval(engine, arg, row, aggregates)?);
             }
+            if let Func::Replication(name) = func {
+                let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
+                return node.function(engine.engine.store()?, engine.engine.admin, name, &values);
+            }
             function(*func, values)
         }
     }

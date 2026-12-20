@@ -26,6 +26,8 @@ const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn usage() -> ! {
     eprintln!("usage: kraitd --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
+    eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
     eprintln!("       kraitd --make-verifier USER");
     std::process::exit(2);
 }
@@ -49,7 +51,15 @@ fn make_verifier(user: &str) -> Result<String, String> {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let backup = args.peek().map_or(false, |s| s == "basebackup");
+    if backup { args.next(); }
+    let mut source = None;
+    let mut standby = None;
+    let mut slot = None;
+    let mut replication_user = None;
+    let mut required = None;
+    let mut cap = None;
     let mut data = None;
     let mut frames = None;
     let mut listen = None;
@@ -66,6 +76,18 @@ fn main() {
             "--buffers" if frames.is_none() => match value.parse::<usize>() {
                 Ok(n) if n >= 2 && n <= 1048576 => frames = Some(n),
                 _ => usage(),
+            },
+            "--from" if backup && source.is_none() => source = Some(value),
+            "--standby-of" if standby.is_none() => standby = Some(value),
+            "--slot" if slot.is_none() => slot = Some(value),
+            "--replication-user" if replication_user.is_none() && !value.is_empty() => replication_user = Some(value),
+            "--sync-standbys" if required.is_none() => match value.parse::<usize>() {
+                Ok(n) => required = Some(n),
+                Err(_) => usage(),
+            },
+            "--max-slot-wal-keep" if cap.is_none() => match value.parse::<u64>().ok().and_then(|n| n.checked_mul(1048576)) {
+                Some(n) => cap = Some(n),
+                None => usage(),
             },
             "--listen" if listen.is_none() => listen = Some(value),
             "--hba" if hba.is_none() => hba = Some(value),
@@ -89,6 +111,15 @@ fn main() {
         }
     }
     let dir = match data { Some(dir) => dir, None => usage() };
+    if backup {
+        let address = match source { Some(s) => s, None => usage() };
+        if let Err(e) = repl::basebackup(&address, &dir) {
+            eprintln!("kraitd: base backup failed: {} {}", e.code, e.message);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if slot.is_some() && standby.is_none() { usage(); }
     let mut options = store::Options::default();
     if let Some(n) = frames { options.frames = n; }
     let listen = listen.unwrap_or_else(|| String::from(DEFAULT_LISTEN));
@@ -100,15 +131,22 @@ fn main() {
         }
     };
     // Rattle blocks subscribed signals before any worker inherits the mask.
-    let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt]) {
+    let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::User1]) {
         Ok(signals) => signals,
         Err(e) => {
             eprintln!("kraitd: cannot subscribe to signals: {}", e);
             std::process::exit(1);
         }
     };
-    let engine = match Engine::open(&dir, options) {
-        Ok(engine) => Arc::new(Shared::new(engine)),
+    let opened = repl::Node::open(&dir, options, standby.is_some(), required.unwrap_or(0), cap)
+        .and_then(|(node, store)| {
+            let node = Arc::new(node);
+            let engine = Engine::from_store(store, Some(node.clone()))?;
+            if !node.standby() { node.publish(engine.store()?)?; }
+            Ok(Shared::new(engine, node, replication_user))
+        });
+    let engine = match opened {
+        Ok(shared) => Arc::new(shared),
         Err(e) => {
             eprintln!("kraitd: cannot open {}: {} {}", dir, e.code, e.message);
             std::process::exit(1);
@@ -116,8 +154,14 @@ fn main() {
     };
     let shutdown = Arc::clone(&engine);
     if let Err(e) = thread::Builder::new().spawn(move || {
-        if let Err(e) = signals.wait() {
-            eprintln!("kraitd: signal wait failed: {}", e);
+        loop {
+            match signals.wait() {
+                Ok(Signal::User1) => {
+                    if let Err(e) = shutdown.promote() { eprintln!("kraitd: promotion failed: {}", e.message); }
+                }
+                Ok(_) => break,
+                Err(e) => { eprintln!("kraitd: signal wait failed: {}", e); break; }
+            }
         }
         match shutdown.close() {
             Ok(()) => {
@@ -140,6 +184,15 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(address) = standby {
+        let host = engine.clone();
+        if let Err(e) = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            repl::follow(&host.node, host.as_ref(), &address, slot.as_deref());
+        }) {
+            eprintln!("kraitd: cannot start receiver: {}", e);
+            std::process::exit(1);
+        }
+    }
     println!("kraitd: listening on {}", listen);
 
     let sessions = Arc::new(Registry::new(BTreeMap::new()));
@@ -211,10 +264,12 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                 let mut user = "";
                 let mut application = "";
                 let mut database = None;
+                let mut replication = "false";
                 for (name, value) in &params {
                     match name.as_str() {
                         "user" => user = value.as_str(),
                         "application_name" => application = value.as_str(),
+                        "replication" => replication = value.as_str(),
                         "database" => database = Some(value.as_str()),
                         "client_encoding" if !session::supports_encoding(value) => {
                             let message = format!("invalid value for parameter \"client_encoding\": \"{}\"", value);
@@ -224,17 +279,34 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                     }
                 }
                 let database = database.filter(|name| !name.is_empty()).unwrap_or(user);
-                if !login::authenticate(stream, &deadline, policy, user, database)? {
+                let replicate = match replication {
+                    "true" | "1" | "on" | "database" => true,
+                    "false" | "0" | "off" => false,
+                    _ => return fatal(stream, "22023", "invalid value for parameter replication"),
+                };
+                if !login::authenticate(stream, &deadline, policy, user, database, replicate)? {
                     return Ok(());
                 }
                 deadline.clear(stream)?;
+                let admin = user == "postgres";
+                if replicate {
+                    if !admin && engine.replication_user.as_deref() != Some(user) {
+                        return fatal(stream, "42501", "must be superuser or replication role to start walsender");
+                    }
+                    welcome(stream, pid, 0, user, application, engine.node.standby())?;
+                    let db = if replication == "database" { Some(database) } else { None };
+                    if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
+                        return fatal(stream, e.code, &e.message);
+                    }
+                    return Ok(());
+                }
                 let mut bytes = [0u8; 4];
                 std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
                 let secret = u32::from_be_bytes(bytes);
                 let flag = Arc::new(AtomicBool::new(false));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, (secret, Arc::clone(&flag)));
-                let result = welcome(stream, pid, secret, user, application)
-                    .and_then(|_| protocol::messages(stream, engine, flag));
+                let result = welcome(stream, pid, secret, user, application, engine.node.standby())
+                    .and_then(|_| protocol::messages(stream, engine, flag, admin));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
                 return result;
             }
@@ -242,11 +314,16 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
     }
 }
 
-fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str) -> io::Result<()> {
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool) -> io::Result<()> {
     let mut out = Vec::new();
     wire::put_authentication_ok(&mut out);
     for (name, value) in session::parameter_status(user, application) {
-        wire::put_parameter_status(&mut out, name, value);
+        let setting = match name {
+            "in_hot_standby" | "default_transaction_read_only" if standby => "on",
+            "is_superuser" if user != "postgres" => "off",
+            _ => value,
+        };
+        wire::put_parameter_status(&mut out, name, setting);
     }
     wire::put_backend_key_data(&mut out, pid, secret);
     wire::put_ready_for_query(&mut out, b'I');

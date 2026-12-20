@@ -19,6 +19,7 @@ pub enum Statement {
     Deallocate(Option<String>),
     Copy(CopyStatement),
     Begin,
+    BeginReadWrite,
     Commit,
     Rollback,
 }

@@ -3,6 +3,7 @@
 mod codec;
 mod index;
 mod recovery;
+mod replication;
 mod txn;
 
 #[cfg(test)]
@@ -68,6 +69,7 @@ struct State {
     next_xid: u64,
     active: Option<(u64, u64)>,
     failed: bool,
+    replica: bool,
     checkpoint: u64,
     // At a quiescent writeback boundary there are no outstanding undo
     // references. Since then retain first dirties even across eviction.
@@ -78,6 +80,7 @@ struct State {
 struct Shared {
     dir: String,
     options: Options,
+    managed: bool,
     pool: Arc<BufferPool>,
     wal: Arc<Wal>,
     state: Mutex<State>,
@@ -133,6 +136,7 @@ impl Shared {
             if close && s.active.is_some() {
                 return Err(SqlError::new("25001", "transaction still active".to_string()));
             }
+            if s.replica { return Ok(()); }
             let (at, snapshot) = match self.snapshot(&mut s) {
                 Ok(pair) => pair,
                 Err(e) => {
@@ -143,7 +147,12 @@ impl Shared {
             // The WAL append compares the observed end. A concurrent edit
             // can win here, and can continue throughout checkpoint sync.
             drop(s);
-            match wal::checkpoint_and_prune(&self.wal, at, snapshot) {
+            let result = if self.managed {
+                wal::checkpoint(&self.wal, at, snapshot)
+            } else {
+                wal::checkpoint_and_prune(&self.wal, at, snapshot)
+            };
+            match result {
                 Err(e) if e.code == "40001" => continue,
                 Err(e) => return Err(e),
                 Ok(end) => self.lock()?.checkpoint = end,
@@ -181,6 +190,20 @@ impl Store {
     /// Acquire the cluster lock, replay history and finish every loser
     /// before making the writer or any heap available to clients.
     pub fn open(dir: &str, options: Options) -> Result<Store, SqlError> {
+        Store::open_inner(dir, options, false, || Ok(None))
+    }
+
+    /// The server owns retention. Read its durable receive boundary only
+    /// after acquiring the cluster lock, before recovery examines the tail.
+    pub fn open_managed<F: FnOnce() -> Result<Option<u64>, SqlError>>(
+        dir: &str, options: Options, frontier: F,
+    ) -> Result<Store, SqlError> {
+        Store::open_inner(dir, options, true, frontier)
+    }
+
+    fn open_inner<F: FnOnce() -> Result<Option<u64>, SqlError>>(
+        dir: &str, options: Options, managed: bool, frontier: F,
+    ) -> Result<Store, SqlError> {
         let start = Instant::now();
         // DataFiles creates base/ and a lock file. Check the cluster identity
         // before making any changes to a pre-existing, nonempty directory.
@@ -197,6 +220,11 @@ impl Store {
         }
         let files = Arc::new(DataFiles::open(dir)?);
         let control = Control::read(dir)?;
+        let received = frontier()?;
+        if let Some(end) = received {
+            if !control.map_or(false, |c| c.checkpoint_lsn < end) { return Err(corrupt()); }
+            wal::discard_suffix(dir, options.segment_size, end)?;
+        }
         let mut present = inventory(dir, &files)?;
         if !present.contains(&SYSTEM) {
             if control.is_some() || !present.is_empty() {
@@ -205,35 +233,23 @@ impl Store {
             files.create(SYSTEM)?;
             present.insert(SYSTEM);
         }
-        let mut handler = recovery::Restart::new(&files, &present);
+        let mut handler = recovery::Restart::new(&files, &mut present);
+        handler.replica = received.is_some();
         let report = wal::recover_with_segment_size(dir, options.segment_size, &mut handler)?;
         handler.flush()?;
+        if let Some(end) = received {
+            if report.end_lsn != end || report.in_flight != 0 { return Err(corrupt()); }
+        }
         let next_rel = report.next_rel.max(handler.next_rel);
         let inverses = handler.inverses;
         let wal = Arc::new(Wal::with_segment_size(dir, options.segment_size)?);
         let pool = Arc::new(BufferPool::new(files.clone(), options.frames, Arc::new(Barrier(wal.clone())))?);
         pool.set_redo_lsn(report.end_lsn);
-        let mut heaps = BTreeMap::new();
-        let system = Arc::new(Heap::new(pool.clone(), SYSTEM));
-        present.remove(&SYSTEM);
-        system.scan(|_, row| {
-            let (tag, id, _) = txn::entry(row)?;
-            if tag == 0 {
-                if id < FIRST_REL || id >= next_rel || !present.remove(&id) {
-                    return Err(corrupt());
-                }
-                heaps.insert(id, Arc::new(Heap::new(pool.clone(), id)));
-            }
-            Ok(())
-        })?;
-        heaps.insert(SYSTEM, system);
-        for rel in present {
-            files.drop_relation(rel)?;
-        }
+        let heaps = registry(&pool, &mut present, next_rel)?;
         let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, next_rel, next_xid: report.next_xid, active: None,
-            failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new() };
+            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new() };
         let store = Store { inner: Arc::new(Shared {
-            dir: dir.to_string(), options, pool, wal, state: Mutex::new(state),
+            dir: dir.to_string(), options, managed, pool, wal, state: Mutex::new(state),
             available: Condvar::new(), checkpointer: Mutex::new(()),
         }) };
         store.inner.sync_base()?;
@@ -267,7 +283,7 @@ impl Store {
                 continue;
             }
             let limit = self.inner.options.checkpoint_bytes;
-            if limit != 0 && self.inner.wal.end_lsn()?.saturating_sub(s.checkpoint) >= limit {
+            if !s.replica && limit != 0 && self.inner.wal.end_lsn()?.saturating_sub(s.checkpoint) >= limit {
                 drop(s);
                 self.checkpoint()?;
                 s = self.inner.lock()?;
@@ -289,4 +305,28 @@ impl Store {
     pub fn close(self) -> Result<(), SqlError> {
         self.inner.checkpoint(true)
     }
+}
+
+/// Reconstruct both relation membership and fresh heap handles from the
+/// replayed system heap. Retire orphan files only at a decision boundary.
+fn registry(pool: &Arc<BufferPool>, present: &mut BTreeSet<u32>, next_rel: u32)
+    -> Result<BTreeMap<u32, Arc<Heap>>, SqlError> {
+    let mut heaps = BTreeMap::new();
+    let system = Arc::new(Heap::new(pool.clone(), SYSTEM));
+    present.remove(&SYSTEM);
+    system.scan(|_, row| {
+        let (tag, id, _) = txn::entry(row)?;
+        if tag == 0 {
+            if id < FIRST_REL || id >= next_rel || !present.remove(&id) {
+                return Err(corrupt());
+            }
+            heaps.insert(id, Arc::new(Heap::new(pool.clone(), id)));
+        }
+        Ok(())
+    })?;
+    heaps.insert(SYSTEM, system);
+    for &rel in present.iter() {
+        pool.files().drop_relation(rel)?;
+    }
+    Ok(heaps)
 }

@@ -230,8 +230,8 @@ fn replay_compensations_before_data_sync() {
     // still in the restart cache, before publishing any new checkpoint.
     {
         let files = ok(DataFiles::open(&dir));
-        let present = ok(inventory(&dir, &files));
-        let mut handler = recovery::Restart::new(&files, &present);
+        let mut present = ok(inventory(&dir, &files));
+        let mut handler = recovery::Restart::new(&files, &mut present);
         let report = ok(wal::recover_with_segment_size(&dir, 4096, &mut handler));
         assert!(report.undone == 301);
     }

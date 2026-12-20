@@ -141,13 +141,13 @@ impl Channel<'_> {
         }
     }
 
-    fn check(&mut self, policy: &Policy, user: &str, database: &str) -> Result<bool, Failure> {
+    fn check(&mut self, policy: &Policy, user: &str, database: &str, replication: bool) -> Result<bool, Failure> {
         let hba = match &policy.hba {
             None => return Ok(true),
             Some(hba) => hba,
         };
         let peer = self.stream.peer_addr()?.ip();
-        let method = match hba.method(peer, user, database) {
+        let method = match hba.access(peer, user, database, replication) {
             Some(Method::Trust) => return Ok(true),
             denied @ (None | Some(Method::Reject)) => {
                 let reason = if denied.is_none() { "no pg_hba.conf entry" } else { "pg_hba.conf rejects connection" };
@@ -173,11 +173,11 @@ impl Channel<'_> {
 }
 
 /// A sent FATAL is still a failed login. Only an explicit success reaches welcome().
-pub fn authenticate(stream: &mut TcpStream, deadline: &Deadline, policy: &Policy, user: &str, database: &str)
+pub fn authenticate(stream: &mut TcpStream, deadline: &Deadline, policy: &Policy, user: &str, database: &str, replication: bool)
     -> io::Result<bool>
 {
     let mut channel = Channel { stream, deadline };
-    match channel.check(policy, user, database) {
+    match channel.check(policy, user, database, replication) {
         Ok(true) => return Ok(true),
         Ok(false) => super::fatal(stream, "28P01", &format!("password authentication failed for user \"{}\"", user))?,
         Err(Failure::Fatal(code, text)) => super::fatal(stream, code, &text)?,

@@ -186,11 +186,21 @@ impl Hba {
 
     /// No match is distinct from an explicit reject, and both deny access.
     pub fn method(&self, peer: IpAddr, user: &str, database: &str) -> Option<Method> {
+        self.access(peer, user, database, false)
+    }
+
+    /// The unquoted replication selector is disjoint from ordinary
+    /// databases, including all and a literal database named replication.
+    pub fn access(&self, peer: IpAddr, user: &str, database: &str, replication: bool) -> Option<Method> {
         for rule in &self.0 {
             if rule.address.accepts(peer)
                 && rule.users.iter().any(|name| name.accepts(user))
                 && rule.databases.iter().any(|name| {
-                    if !name.quoted && name.text == "sameuser" {
+                    if !name.quoted && name.text == "replication" {
+                        replication
+                    } else if replication {
+                        false
+                    } else if !name.quoted && name.text == "sameuser" {
                         user == database
                     } else {
                         name.accepts(database)
@@ -233,6 +243,18 @@ mod tests {
         assert!(rules.method(ip("10.1.2.0"), "bob", "sameuser") == Some(Method::Md5));
         assert!(rules.method(ip("10.1.2.0"), "other", "demo") == Some(Method::Md5));
         assert!(rules.method(ip("::1"), "bob", "demo") == Some(Method::Trust));
+    }
+
+    #[test]
+    fn replication_is_separate() {
+        let rules = parse("host all all all reject\nhost replication alice all trust");
+        let peer = ip("::1");
+        assert!(rules.access(peer, "alice", "db", true) == Some(Method::Trust));
+        assert!(rules.access(peer, "bob", "db", true).is_none());
+        assert!(rules.method(peer, "alice", "replication") == Some(Method::Reject));
+        let quoted = parse("host \"replication\" alice all trust");
+        assert!(quoted.access(peer, "alice", "replication", true).is_none());
+        assert!(quoted.method(peer, "alice", "replication") == Some(Method::Trust));
     }
 
     #[test]

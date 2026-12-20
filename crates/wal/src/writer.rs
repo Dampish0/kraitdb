@@ -78,6 +78,11 @@ impl Wal {
         Ok(self.lock()?.end)
     }
 
+    /// Caller holds the replication registry lock across the retention decision.
+    pub fn prune(&self, before: Lsn) -> Result<(), SqlError> {
+        self.segments.prune(before)
+    }
+
     pub fn flushed_lsn(&self) -> Result<Lsn, SqlError> {
         Ok(self.lock()?.flushed)
     }

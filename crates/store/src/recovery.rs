@@ -75,15 +75,16 @@ impl Before {
 /// durable on entry, and the recovery writer forces each CLR group first.
 pub(crate) struct Restart<'a> {
     files: &'a DataFiles,
-    present: &'a BTreeSet<u32>,
+    present: &'a mut BTreeSet<u32>,
+    pub replica: bool,
     last: Option<(u32, u32, Box<Page>)>,
     pub inverses: Vec<Vec<u8>>,
     pub next_rel: u32,
 }
 
 impl<'a> Restart<'a> {
-    pub fn new(files: &'a DataFiles, present: &'a BTreeSet<u32>) -> Restart<'a> {
-        Restart { files, present, last: None, inverses: Vec::new(), next_rel: FIRST_REL }
+    pub fn new(files: &'a DataFiles, present: &'a mut BTreeSet<u32>) -> Restart<'a> {
+        Restart { files, present, replica: false, last: None, inverses: Vec::new(), next_rel: FIRST_REL }
     }
 
     pub fn flush(&mut self) -> Result<(), SqlError> {
@@ -120,7 +121,7 @@ impl RecoveryHandler for Restart<'_> {
             Kind::PageRedo { rel, page_no, payload } if self.present.contains(rel) => {
                 if let Some((&43, bytes)) = payload.split_first() {
                     if crate::index::relation(bytes)? != *rel { return Err(corrupt()); }
-                    self.inverses.push(bytes.to_vec());
+                    if !self.replica { self.inverses.push(bytes.to_vec()); }
                     return Ok(());
                 }
                 if matches!(payload.first(), Some(32..=42)) {
@@ -137,7 +138,14 @@ impl RecoveryHandler for Restart<'_> {
                 if input.byte()? != 0 || input.0.len() != 4 {
                     return Err(corrupt());
                 }
-                self.next_rel = self.next_rel.max(input.word()?.checked_add(1).ok_or_else(corrupt)?);
+                let rel = input.word()?;
+                if rel < FIRST_REL { return Err(corrupt()); }
+                self.next_rel = self.next_rel.max(rel.checked_add(1).ok_or_else(corrupt)?);
+                // A primary creates files outside WAL after forcing the reservation.
+                // A standby may only have that reservation on disk after a crash.
+                if self.replica && self.present.insert(rel) {
+                    self.files.create(rel)?;
+                }
             }
             _ => {}
         }
