@@ -6,9 +6,9 @@ use scalar::bad;
 #[derive(Clone,Debug,PartialEq)]
 pub(super) struct Function {
     pub pos: usize,
-    args: Vec<Bound>,
-    name: String,
-    user: Option<Bound>,
+    pub args: Vec<Bound>,
+    pub name: String,
+    pub user: Option<Bound>,
 }
 
 pub fn supported(name: &str) -> bool {

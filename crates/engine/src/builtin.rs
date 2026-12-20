@@ -333,7 +333,9 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
                     }
                     let n = a.get(1).and_then(number).unwrap_or(0);
                     if n > 0 {
-                        return Ok(S(system::index_columns(t,x,false).get((n-1) as usize).cloned().unwrap_or_default()));
+                        let mut names = system::index_columns(t,x,false);
+                        names.extend(x.extra.include.iter().filter_map(|&i| t.columns.get(i).map(|c| system::quote(&c.name))));
+                        return Ok(S(names.get((n-1) as usize).cloned().unwrap_or_default()));
                     }
                     return Ok(S(system::indexdef(db,t,x,matches!(a.get(2),Some(B(true))))));
                 }

@@ -23,7 +23,7 @@ pub(crate) struct Scope {
     pub visible: Vec<usize>,
     names: BTreeMap<String, Vec<usize>>,
     hidden: BTreeSet<String>,
-    outer: Option<Box<Scope>>,
+    pub outer: Option<Box<Scope>>,
     pub ctes: BTreeMap<String, (usize, Vec<Slot>)>,
     primary: BTreeMap<String, Vec<usize>>,
 }
@@ -148,6 +148,8 @@ impl Scope {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
+    Changed(String),
+    Prior(u32,u32),
     Sequence(u32),
     Function(srf::Zip),
     Lateral(Box<query::Plan>),
@@ -195,6 +197,18 @@ impl Source {
                 return Ok((scope, Source::Cte(*id)));
             }
         }
+        if r.name.schema.is_none() {
+            let frame = engine.changes.try_borrow().map_err(|_|no_transaction())?;
+            if let Some((cols,_)) = frame.results.get(&r.name.name) {
+                let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+                let mut scope = Scope::default();
+                let mut columns = cols.clone().ok_or_else(||SqlError::at("0A000",
+                    format!("WITH query \"{}\" does not have a RETURNING clause",r.name.name),r.name.position))?;
+                for c in &mut columns { c.table = name.clone(); }
+                scope.add(name,r,columns)?;
+                return Ok((scope,Source::Changed(r.name.name.clone())));
+            }
+        }
         let key = namespace::key(engine.resolve_schema(&r.name),&r.name.name);
         if let Some(seq) = engine.objects.sequences.get(&key) {
             if !engine.defining_view.get() && !engine.allowed(engine.relation_role(),seq.id,"sequence","select","",false) {
@@ -217,6 +231,9 @@ impl Source {
             if !v.materialized { return Ok((scope,Source::Derived(Box::new(engine.expand(t.oid,v)?)))); }
             if !v.populated { return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name))); }
         }
+        if engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&t.oid) {
+            return Ok((scope,Source::Prior(t.oid,engine.relation_role())));
+        }
         Ok((scope,Source::Table(t.oid,engine.relation_role())))
     }
 
@@ -224,6 +241,23 @@ impl Source {
 
     fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         match self {
+            Source::Changed(name) => {
+                let frame = engine.engine.changes.try_borrow().map_err(|_|no_transaction())?;
+                Ok(frame.results.get(name).ok_or_else(no_transaction)?.1.clone())
+            }
+            Source::Prior(id,who) => {
+                let db = engine.engine;
+                let table = db.input_table(*id)?;
+                let filter = db.row_filter_as(table,"select",false,*who)?;
+                let frame = db.changes.try_borrow().map_err(|_|no_transaction())?;
+                let mut rows = Vec::new();
+                for row in frame.prior.get(id).ok_or_else(no_transaction)? {
+                    db.check_cancel()?;
+                    if let Some(f) = &filter { if !f.passes(db,row)? { continue; } }
+                    rows.push(row.clone());
+                }
+                Ok(rows)
+            }
             Source::Sequence(oid) => {
                 let db = engine.engine;
                 let seq = db.objects.sequences.values().find(|s| s.id==*oid).ok_or_else(no_transaction)?;
@@ -363,7 +397,7 @@ impl Step {
                 let left = x.min(y);
                 if left >= self.left_width { continue; }
                 if let Some(i) = x.max(y).checked_sub(self.left_width) {
-                    if let Some(index) = table.indexes.iter().find(|idx| idx.keys.first() == Some(&i)) {
+                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.keys.first() == Some(&i)) {
                         return Ok(Some((table, index, left)));
                     }
                 }
@@ -519,7 +553,7 @@ impl Input {
             Source::Table(id,_) => format!("Seq Scan on {}", engine.input_table(*id).map_or("",|t|t.name.as_str())),
             Source::Function(_) => "Function Scan".to_string(),
             Source::Sequence(_) => "Sequence Scan".to_string(),
-            Source::Cte(_) => "CTE Scan".to_string(),
+            Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan".to_string(),
             Source::Lateral(_) | Source::Derived(_) => "Subquery Scan".to_string(),
         };
         for step in self.steps.iter().rev() {

@@ -427,11 +427,11 @@ impl Engine {
                 // Array equality uses enum ranks. A rename changes only the
                 // stored label, so compare the representation on that path.
                 if old != row || (matches!(a,TypeAction::RenameValue(..)) && old.iter().zip(&row).any(|(x,y)| display(x) != display(y))) {
-                    table.delete(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,tid,&old)?;
+                    table.delete(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,tid,&old)?;
                     replacements.push(row);
                 }
             }
-            for row in replacements { table.insert(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,row,&Visibility::default())?; }
+            for row in replacements { table.insert(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,row,&Visibility::default())?; }
         }
         Ok(())
     }

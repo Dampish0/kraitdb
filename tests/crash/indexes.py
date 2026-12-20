@@ -64,12 +64,14 @@ def fuzz(root, n):
                 return f"{col} {direction} nulls {nulls}, {other} {direction}, id {direction}"
 
             query(c, "create index on indexed (" + ordering(False) + ")")
+            query(c, "create index indexed_even on indexed ((id+1)) include(a) where id%2=0")
             for _ in range(12):
                 a, b = map(literal, sorted(rng.sample(range(-6, 7), 2)))
                 op = rng.choice(["=", "<", ">", "<=", ">="])
                 test = rng.choice([f"{col} {op} {a}", f"{a} {op} {col}",
                                    f"{col} between {a} and {b}", f"{col} in ({b},{a},{b})",
-                                   f"{col} is null", f"{col}={a} and {other} >= {b}", "true"])
+                                   f"{col} is null", f"{col}={a} and {other} >= {b}", "true",
+                                   "id+1>5 and id%2=0", "id+1=7", "id+1=9 and id%2=0"])
                 order = rng.choice([ordering(False), ordering(True), "id", "b desc,a,id"])
                 suffix = (f" where {test} order by {order} limit {rng.randrange(25)}"
                           f" offset {rng.randrange(5)}")
@@ -127,6 +129,7 @@ def crash(root, n):
             with server(work) as proc, connect() as c:
                 query(c, "create table t(i int primary key, v text); insert into t values " + values)
                 query(c, "create unique index tv on t(v,i)")
+                query(c, "create unique index tv_expr on t(lower(v),i) include(v) where i>0")
                 query(c, "begin; delete from t where i=12; update t set i=-1 where i=8", "T")
                 if i % 3 == 0:
                     kill_at(work, proc, c, "create index building on t(v desc,i)", 33)

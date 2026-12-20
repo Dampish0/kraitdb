@@ -15,6 +15,7 @@
 \df warehouse.*
 \d warehouse.stock
 \d orders
+\d directory
 \ds
 \ds warehouse.*
 \dv

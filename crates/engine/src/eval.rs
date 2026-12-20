@@ -89,6 +89,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Stable(_,v) | Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Numeric::parse(text).map(Value::Number),
         Kind::WireColumn(i,_) | Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),
+        Kind::OuterAgg(i) => engine.outer.get(*i).cloned().ok_or_else(crate::no_transaction),
         Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Cast { operand, truncate } => {
             let v = eval(engine, operand, row, aggregates)?;
@@ -126,24 +127,24 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             Ok(three_valued(compare(&lv, &rv)?.map(|o| matches_order(*op, o))))
         }
         Kind::ArrayQuery(plan) => {
-            let values: Vec<_> = plan.execute(engine,row)?.into_iter()
+            let values: Vec<_> = plan.subquery(engine,row,aggregates)?.into_iter()
                 .map(|r| r.into_iter().next().unwrap_or(Value::Null)).collect();
             let nested = plan.targets.first().map_or(false,|t| t.bound.ty.element().is_some());
             crate::arrays::construct(b.ty,&values,nested)
         }
         Kind::Scalar(plan) => {
-            let result = plan.execute(engine, row)?;
+            let result = plan.subquery(engine,row,aggregates)?;
             if result.len() > 1 {
                 return Err(SqlError::new("21000", String::from("more than one row returned by a subquery used as an expression")));
             }
             Ok(result.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null))
         }
-        Kind::Exists(plan) => Ok(Value::Bool(!plan.execute(engine, row)?.is_empty())),
+        Kind::Exists(plan) => Ok(Value::Bool(!plan.subquery(engine,row,aggregates)?.is_empty())),
         Kind::Quantified { left, op, ty, all, plan } => {
             let lhs = eval(engine, left, row, aggregates)?;
             let from = plan.targets.first().map_or(*ty, |t| t.bound.ty);
             let mut answer = Value::Bool(*all);
-            for r in plan.execute(engine, row)? {
+            for r in plan.subquery(engine,row,aggregates)? {
                 let rhs = types::cast_in(r.first().unwrap_or(&Value::Null), from, *ty, engine.engine.clock()?)?;
                 match compare(&lhs, &rhs)? {
                     None => answer = Value::Null,

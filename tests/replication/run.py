@@ -346,6 +346,17 @@ def converge():
                 query(p, "delete from after_backup where i=43")
                 caught_up(p, r)
                 assert scalar(r, "i from history.items") == "87"
+                query(p, """create table directory(id int primary key, email text, gone int,
+                    folded text generated always as (lower(email)) stored,
+                    constraint reserved unique(id,email) deferrable initially deferred,
+                    exclude using btree(id with =));
+                    create unique index active_email on directory(lower(email)) include(id) where gone is null;
+                    insert into directory(id,email) values(1,'Bee'),(2,'Sea');
+                    update directory set gone=1 where id=2""")
+                caught_up(p, r)
+                assert scalar(r, "folded from directory where lower(email)='bee' and gone is null") == "bee"
+                assert scalar(r, "count(*) from directory where lower(email)='sea' and gone is null") == "0"
+                assert scalar(r, "pg_get_indexdef('active_email'::regclass)") == scalar(p, "pg_get_indexdef('active_email'::regclass)")
                 query(p, """create type temperature as enum ('cold','warm');
                     create domain positive as integer check (value > 0);
                     create table readings(seq positive, state temperature);

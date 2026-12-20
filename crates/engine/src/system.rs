@@ -32,10 +32,10 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
-                columns.push(ColumnDef { domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
+                columns.push(ColumnDef { generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
-        let table = Table { view:None, rules: Vec::new(),name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
+        let table = Table { generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
             primary_key: Vec::new(), indexes: Vec::new(), comments: BTreeMap::new() };
         out.insert(table.key(),table);
     }
@@ -90,26 +90,57 @@ pub(super) fn quote(s: &str) -> String {
 }
 
 pub(super) fn index_columns(t: &Table,x: &Index,order: bool) -> Vec<String> {
-    x.keys.iter().zip(&x.spec.columns).filter_map(|(&k,col)| {
-        let mut name = quote(&t.columns.get(k)?.name);
+    let mut keys = Vec::new();
+    for (n,(&k,col)) in x.keys.iter().zip(&x.spec.columns).enumerate() {
+        let mut name = if let Some((e,_)) = x.extra.expressions.get(&n) {
+            let sql = expression(e).unwrap_or_default();
+            if matches!(e.kind,ExprKind::Function {..}) { sql } else { format!("({})",sql) }
+        } else { t.columns.get(k).map(|c|quote(&c.name)).unwrap_or_default() };
         if order {
             if col.desc { name.push_str(" DESC"); }
             if col.nulls_first != col.desc { name.push_str(if col.nulls_first { " NULLS FIRST" } else { " NULLS LAST" }); }
         }
-        Some(name)
-    }).collect()
+        keys.push(name);
+    }
+    keys
+}
+
+fn timing(mode:Option<bool>) -> &'static str {
+    match mode { None=>"",Some(false)=>" DEFERRABLE",Some(true)=>" DEFERRABLE INITIALLY DEFERRED" }
 }
 
 pub(super) fn constraint(t: &Table,x: &Index) -> String {
-    format!("{} ({})",if x.owner == Owner::Primary { "PRIMARY KEY" } else { "UNIQUE" },
-        index_columns(t,x,false).join(", "))
+    let opts = &x.extra.options;
+    let mut keys = index_columns(t,x,false);
+    let kind = if opts.exclude {
+        for k in &mut keys { k.push_str(" WITH ="); }
+        "EXCLUDE USING btree"
+    } else if x.owner == Owner::Primary { "PRIMARY KEY" }
+    else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
+    format!("{} ({}){}",kind,keys.join(", "),timing(opts.mode))
 }
 
 pub(super) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     let table = if pretty && db.visible(t.oid) { quote(&t.name) }
-        else { format!("{}.{}",quote(db.space_name(t.schema)),quote(&t.name)) };
-    format!("CREATE {}INDEX {} ON {} USING btree ({})",if x.spec.unique { "UNIQUE " } else { "" },
-        quote(&x.spec.name),table,index_columns(t,x,true).join(", "))
+        else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
+    let mut out = format!("CREATE {}INDEX {} ON {} USING btree ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
+        quote(&x.spec.name),table,index_columns(t,x,true).join(", "));
+    if !x.extra.include.is_empty() {
+        let cols:Vec<_> = x.extra.include.iter().filter_map(|&i|t.columns.get(i).map(|c|quote(&c.name))).collect();
+        out.push_str(&format!(" INCLUDE ({})",cols.join(", ")));
+    }
+    if x.extra.options.nulls_equal { out.push_str(" NULLS NOT DISTINCT"); }
+    if let Some(n) = x.extra.fillfactor { out.push_str(&format!(" WITH (fillfactor='{}')",n)); }
+    if let Some((e,_)) = &x.extra.predicate {
+        if let Some(p) = expression(e) {
+            let clause = if pretty && matches!(e.kind,ExprKind::Binary {..} | ExprKind::IsNull {..} | ExprKind::IsBool {..}) {
+                p.strip_prefix('(').and_then(|s|s.strip_suffix(')')).unwrap_or(&p)
+            } else { p.as_str() };
+            out.push_str(" WHERE ");
+            out.push_str(clause);
+        }
+    }
+    out
 }
 
 /// Stored expressions have already passed the parser and catalog depth checks.
@@ -125,8 +156,31 @@ pub(super) fn expression(e: &sql::Expr) -> Option<String> {
         },expression(operand)?),
         Binary {op,left,right} => format!("({} {} {})",expression(left)?,op.symbol(),expression(right)?),
         Cast {operand,type_name} => format!("{}::{}",expression(operand)?,type_name.name),
-        Column {name,..} => quote(name),
-        IsNull {operand,negated} => format!("({} IS {}NULL)",expression(operand)?,if *negated { "NOT " } else { "" }),
+        IsBool {operand,value,negated} => format!("({} IS {}{})",expression(operand)?,
+            if *negated {"NOT "} else {""},match value { Some(true)=>"TRUE",Some(false)=>"FALSE",None=>"UNKNOWN" }),
+        IsDistinctFrom {left,right,negated} => format!("({} IS {}DISTINCT FROM {})",
+            expression(left)?,if *negated {"NOT "} else {""},expression(right)?),
+        Between {operand,low,high,negated,symmetric} => format!("({} {}BETWEEN {}{} AND {})",
+            expression(operand)?,if *negated {"NOT "} else {""},if *symmetric {"SYMMETRIC "} else {""},expression(low)?,expression(high)?),
+        InList {operand,list,negated} => {
+            let items:Option<Vec<_>> = list.iter().map(expression).collect();
+            format!("({} {}IN ({}))",expression(operand)?,if *negated {"NOT "} else {""},items?.join(", "))
+        }
+        Like {operand,pattern,negated,case_insensitive,escape} => {
+            let mut s = format!("({} {}{}LIKE {}",expression(operand)?,if *negated {"NOT "} else {""},
+                if *case_insensitive {"I"} else {""},expression(pattern)?);
+            if let Some(e) = escape { s.push_str(&format!(" ESCAPE {}",expression(e)?)); }
+            s.push(')');
+            s
+        }
+        Case {operand,whens,else_result} => {
+            let mut s = "CASE".to_string();
+            if let Some(e) = operand { s.push_str(&format!(" {}",expression(e)?)); }
+            for w in whens { s.push_str(&format!(" WHEN {} THEN {}",expression(&w.condition)?,expression(&w.result)?)); }
+            if let Some(e) = else_result { s.push_str(&format!(" ELSE {}",expression(e)?)); }
+            s.push_str(" END");
+            s
+        }
         Function {name,star:true,..} => format!("{}(*)",name),
         Function {name,args,..} => {
             if name == "array" {
@@ -189,7 +243,7 @@ fn has_triggers(db:&Engine,t:&Table) -> bool {
 
 fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
     let (oid,name,kind,n,am) = match index {
-        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len(),403),
+        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len().saturating_add(x.extra.include.len()),403),
         None => {
             let kind = match &t.view {
                 Some(v) if v.materialized => "m",
@@ -223,8 +277,8 @@ fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: 
     rows.push(&[("attrelid",id(oid)),("attacl",db.acl_value(oid,"table",&c.name).unwrap_or(N)),("attname",text(&c.name)),("atttypid",id(ty)),("attnum",num(at)),
         ("attlen",I(i32::from(len))),("attcacheoff",I(-1)),("atttypmod",I(c.typmod())),("attndims",I(i32::from(c.dimensions))),
         ("attbyval",B(matches!(len,1|2|4|8))),("attalign",text(align)),("attstorage",text(storage)),
-        ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && c.default.is_some() && c.identity.is_none())),
-        ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text("")),("attislocal",B(true)),("attinhcount",I(0)),
+        ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && (c.default.is_some() || c.generated.is_some()) && c.identity.is_none())),
+        ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text(if !index && c.generated.is_some() {"s"} else {""})),("attislocal",B(true)),("attinhcount",I(0)),
         ("attcollation",id(if c.ty.is_text() { 100 } else { 0 }))]);
 }
 
@@ -245,25 +299,36 @@ fn opclass(ty:Type) -> u32 {
 
 fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
     let name = text(&x.spec.name);
-    let keys: Vec<_> = x.keys.iter().map(|i| i.saturating_add(1).to_string()).collect();
+    let keys: Vec<_> = x.keys.iter().chain(&x.extra.include).map(|&i| if i==index::EXPR {"0".to_string()} else {i.saturating_add(1).to_string()}).collect();
+    let opts = &x.extra.options;
     match rows.table.name.as_str() {
         "pg_class" => class(db,rows,t,Some(x)),
-        "pg_attribute" => for (n,&k) in x.keys.iter().enumerate() {
+        "pg_attribute" => for (n,&k) in x.keys.iter().chain(&x.extra.include).enumerate() {
             if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true); }
+            else if let Some((e,b)) = x.extra.expressions.get(&n) {
+                let name = match &e.kind { ExprKind::Function { name,.. }=>name.clone(),_=>"expr".to_string() };
+                attribute(db,rows,x.oid,n,&ColumnDef {generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
+                    dimensions:0,max_length:None,not_null:false,default:None},true);
+            }
         }
         "pg_indexes" => rows.push(&[("schemaname",text(db.space_name(t.schema))),("tablename",text(&t.name)),
             ("indexname",name),("indexdef",text(&indexdef(db,t,x,false)))]),
         "pg_index" => {
+            let exprs:Vec<_> = x.extra.expressions.values().filter_map(|(e,_)|expression(e)).collect();
             let opts: Vec<_> = x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect();
             rows.push(&[("indexrelid",id(x.oid)),("indrelid",id(t.oid)),("indnatts",num(keys.len())),
-                ("indnkeyatts",num(keys.len())),("indisunique",B(x.spec.unique)),("indisprimary",B(x.owner==Owner::Primary)),
-                ("indimmediate",B(true)),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
+                ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
+                ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
+                ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(e)).map_or(N,Value::Text)),
+                ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
+                ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
                 ("indclass",vector(Type::Int8,&x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect::<Vec<_>>().join(" "))),
                 ("indcollation",vector(Type::Int8,&x.spec.columns.iter().map(|c| if c.ty.is_text() {"100"} else {"0"}).collect::<Vec<_>>().join(" ")))]);
         }
         "pg_constraint" if x.owner != Owner::None => rows.push(&[("oid",id(x.oid)),("conname",name),
-            ("connamespace",id(t.schema)),("contype",text(if x.owner==Owner::Primary { "p" } else { "u" })),
+            ("connamespace",id(t.schema)),("contype",text(if opts.exclude {"x"} else if x.owner==Owner::Primary { "p" } else { "u" })),
+            ("condeferrable",B(opts.mode.is_some())),("condeferred",B(opts.mode==Some(true))),
             ("convalidated",B(true)),("conrelid",id(t.oid)),("contypid",id(0)),("conindid",id(x.oid)),
             ("conparentid",id(0)),("confrelid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),
             ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
@@ -351,7 +416,8 @@ fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
             ("character_maximum_length",len.map(num).unwrap_or(N)),
             ("character_octet_length",len.and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
             ("numeric_precision",precision),("numeric_scale",scale),("numeric_precision_radix",radix),
-            ("is_identity",yn(c.identity.is_some())),("is_generated",text("NEVER")),("is_updatable",yn(true)),
+            ("is_identity",yn(c.identity.is_some())),("is_generated",text(if c.generated.is_some() {"ALWAYS"} else {"NEVER"})),
+            ("generation_expression",c.generated.as_ref().and_then(expression).map_or(N,Value::Text)),("is_updatable",yn(true)),
             ("is_self_referencing",yn(false)),("dtd_identifier",text(&n.saturating_add(1).to_string()))]);
         rows.push(&fields);
     }
@@ -417,8 +483,12 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
                     }
                 }
             }
-            for x in t.indexes.iter().filter(|x| x.owner != Owner::None) {
+            for x in t.indexes.iter().filter(|x| x.owner != Owner::None && !x.extra.options.exclude) {
                 let mut fields = base.to_vec();
+                fields.retain(|(n,_)| !matches!(*n,"is_deferrable"|"initially_deferred"));
+                fields.push(("is_deferrable",yn(x.extra.options.mode.is_some())));
+                fields.push(("initially_deferred",yn(x.extra.options.mode==Some(true))));
+                if x.owner==Owner::Unique { fields.push(("nulls_distinct",yn(!x.extra.options.nulls_equal))); }
                 fields.push(("constraint_name",text(&x.spec.name)));
                 fields.push(("constraint_type",text(if x.owner == Owner::Primary { "PRIMARY KEY" } else { "UNIQUE" })));
                 if matches!(name,"table_constraints"|"constraint_table_usage") { rows.push(&fields); }
@@ -598,7 +668,7 @@ impl Engine {
                 "pg_class" => class(self,&mut rows,t,None),
                 "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
-                    if let Some(expr) = default_sql(self,c) {
+                    if let Some(expr) = c.generated.as_ref().and_then(expression).or_else(||default_sql(self,c)) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
                         rows.push(&[("oid",id(oid)),("adrelid",id(t.oid)),("adnum",num(n.saturating_add(1))),("adbin",text(&expr))]);
                     }
@@ -809,7 +879,7 @@ fn sequence_rows(db:&Engine, rows:&mut Rows, s:&sequence::Sequence) -> Result<()
         "pg_class" => rows.push(&[("oid",id(s.id)),("relname",text(&s.name)),("relnamespace",id(s.schema)),
             ("relkind",text("S")),("reltype",id(0)),("reloftype",id(0)),("relowner",id(db.owner_id(s.id))),("relacl",db.acl_value(s.id,"sequence","")?),("relam",id(0)),
             ("relfilenode",id(s.heap)),("reltablespace",id(0)),("relpages",I(1)),("reltuples",Value::Float8(1.0)),
-            ("relallvisible",I(0)),("reltoastrelid",id(0)),("relpersistence",text("p")),("relnatts",I(3)),
+            ("relallvisible",I(0)),("reltoastrelid",id(0)),("relpersistence",text(if s.schema==temporary::TEMP {"t"} else {"p"})),("relnatts",I(3)),
             ("relchecks",I(0)),("relispopulated",B(true)),("relreplident",text("n")),("relrewrite",id(0))]),
         "pg_sequence" => rows.push(&[("seqrelid",id(s.id)),("seqtypid",id(ty.oid())),("seqstart",L(s.start)),
             ("seqincrement",L(s.step)),("seqmax",L(s.max)),("seqmin",L(s.min)),("seqcache",L(s.cache)),("seqcycle",B(s.cycle))]),
@@ -869,6 +939,7 @@ pub(super) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<St
                     }
                 }
             }
+            def.push_str(timing(f.mode));
             def
         }
     };
@@ -899,8 +970,10 @@ fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlError> {
     for r in &t.rules {
         let mut fields = base.to_vec();
         let fk = matches!(r.test,constraints::Test::Foreign(_));
+        let mode = match &r.test { constraints::Test::Foreign(f)=>f.mode,_=>None };
         fields.extend([("constraint_name",text(&r.name)),("constraint_type",text(if fk {"FOREIGN KEY"} else {"CHECK"})),
-            ("is_deferrable",yn(false)),("initially_deferred",yn(false)),("enforced",yn(true))]);
+            ("condeferrable",B(mode.is_some())),("condeferred",B(mode==Some(true))),
+            ("is_deferrable",yn(mode.is_some())),("initially_deferred",yn(mode==Some(true))),("enforced",yn(true))]);
         if view=="table_constraints" { rows.push(&fields); continue; }
         fields.extend([("oid",id(r.oid)),("conname",text(&r.name)),("connamespace",id(t.schema)),
             ("contype",text(if fk {"f"} else {"c"})),("convalidated",B(r.valid)),("conrelid",id(t.oid)),
@@ -918,7 +991,7 @@ fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlError> {
                 let p = db.tables.get(&f.parent).ok_or_else(no_transaction)?;
                 let keys:Vec<_> = f.columns.iter().filter_map(|n| t.column_index(n)).collect();
                 let refs:Vec<_> = f.keys.iter().filter_map(|n| p.column_index(n)).collect();
-                let ix = p.indexes.iter().find(|x| x.spec.unique && x.keys.len()==refs.len() && x.keys.iter().all(|i| refs.contains(i)));
+                let ix = p.indexes.iter().find(|x| x.spec.unique && x.eligible() && x.keys.len()==refs.len() && x.keys.iter().all(|i| refs.contains(i)));
                 let (u,update) = action(&f.update);
                 let (d,delete) = action(&f.delete);
                 match view {
@@ -962,7 +1035,7 @@ impl Engine {
                     }
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
-                            attribute(self,rows,oid,i,&ColumnDef { identity:None,small:false,domain:0,name:field.clone(),ty:*ty,max_length:None,
+                            attribute(self,rows,oid,i,&ColumnDef { generated:None, identity:None,small:false,domain:0,name:field.clone(),ty:*ty,max_length:None,
                                 dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false);
                         }
                     }

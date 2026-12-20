@@ -22,11 +22,13 @@ pub enum Statement {
     RenameSchema(String, String),
     Comment(String, QualifiedName, Option<String>, Option<String>),
     Select(Select),
+    With(Vec<Cte>,Box<Statement>),
     Insert(Insert),
     Update(Update),
     Delete(Delete),
     Explain(Box<Statement>),
     CreateIndex(CreateIndex),
+    SetConstraints(Vec<Ident>, bool),
     DropIndex(DropTable),
     CreateTable(CreateTable),
     DropTable(DropTable),
@@ -54,8 +56,15 @@ pub enum Statement {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
     SetSchema(String),
-    PrimaryKey { name: Option<String>, columns: Vec<Ident>, position: usize },
-    Unique { name: Option<String>, columns: Vec<Ident> },
+    Multiple(Vec<Alter>),
+    AddMissing(ColumnDef),
+    DropExisting(Ident,bool),
+    ColumnType(Ident, TypeName, Option<Expr>),
+    RenameConstraint(Ident,Ident),
+    RenameIndex(Ident),
+    Reindex,
+    PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
+    Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
     DropConstraint(Ident),
     Constraint(Constraint, bool),
     Validate(Ident),
@@ -141,6 +150,7 @@ pub enum IdentityChange {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SequenceOptions {
+    pub temporary: bool,
     pub name: Option<QualifiedName>,
     pub ty: Option<String>,
     pub start: Option<i64>,
@@ -163,12 +173,15 @@ pub enum Constraint {
     Check(Option<String>, Expr),
     Foreign {
         name: Option<String>, columns: Vec<Ident>, parent: QualifiedName, keys: Vec<Ident>,
-        full: bool, delete: Action, update: Action,
+        mode: Option<bool>, full: bool, delete: Action, update: Action,
     },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnDef {
+    pub generated: Option<Expr>,
+    pub primary_mode: Option<bool>,
+    pub options: KeyOptions,
     pub constraints: Vec<Constraint>,
     pub identity: Option<(bool, SequenceOptions)>,
     pub name: Ident,
@@ -183,6 +196,7 @@ pub struct ColumnDef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateTable {
+    pub primary_mode: Option<bool>,
     pub constraints: Vec<Constraint>,
     pub name: QualifiedName,
     pub if_not_exists: bool,
@@ -191,17 +205,29 @@ pub struct CreateTable {
     /// A table constraint `PRIMARY KEY (a, b)`.
     pub primary_key: Option<Vec<Ident>>,
     pub key_name: Option<String>,
-    pub unique: Vec<(Option<String>, Vec<Ident>)>,
+    pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KeyOptions {
+    /// None means NOT DEFERRABLE. Otherwise store the initial mode.
+    pub mode: Option<bool>,
+    pub nulls_equal: bool,
+    pub exclude: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateIndex {
+    pub include: Vec<Ident>,
+    pub predicate: Option<Expr>,
+    pub nulls_equal: bool,
+    pub fillfactor: Option<i64>,
     pub name: Option<String>,
     pub table: QualifiedName,
     pub unique: bool,
     pub if_not_exists: bool,
     /// Column, descending, NULLS FIRST (defaults resolved by parser).
-    pub columns: Vec<(Ident, bool, bool)>,
+    pub columns: Vec<(Expr, bool, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,7 +246,8 @@ pub enum InsertSource {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conflict {
-    pub columns: Vec<Ident>,
+    pub predicate: Option<Expr>,
+    pub columns: Vec<Expr>,
     pub constraint: Option<Ident>,
     pub assignments: Vec<Assignment>,
     pub filter: Option<Expr>,
@@ -331,6 +358,7 @@ pub struct Cycle {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cte {
+    pub change: Option<Box<Statement>>,
     pub recursive: bool,
     pub materialized: Option<bool>,
     pub search: Option<Search>,
@@ -342,6 +370,7 @@ pub struct Cte {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Select {
+    pub with_ties: bool,
     pub ctes: Vec<Cte>,
     pub set: Option<Box<Compound>>,
     /// An empty list means plain DISTINCT, a nonempty one means DISTINCT ON.

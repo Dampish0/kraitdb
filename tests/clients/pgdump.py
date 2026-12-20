@@ -12,8 +12,8 @@ from psql.run import docker
 SOURCE = docker(os.getenv("KRAIT_PORT", "47391"))
 DEST = docker(os.getenv("KRAIT_RESTORE_PORT", "47392"))
 REF = ["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
-TABLES = ["public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved"]
-CLEAN = b"DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved"]
+CLEAN = b"DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
@@ -68,6 +68,9 @@ def main():
             for ddl in [b"TYPE public.shipping_state", b"DOMAIN public.item_count", b"TYPE public.location_pair",
                         b"VIEW public.goods_view", b"MATERIALIZED VIEW public.goods_saved"]:
                 assert ddl in data, ddl
+            for ddl in [b"GENERATED ALWAYS AS (lower(email)) STORED", b"CREATE UNIQUE INDEX directory_live",
+                        b"INCLUDE (id) WHERE (removed IS NULL)", b"DEFERRABLE INITIALLY DEFERRED", b"EXCLUDE USING btree"]:
+                assert ddl in data, (ddl, [line for line in data.splitlines() if b"directory" in line or b"folded" in line])
             assert b"ADD CONSTRAINT" in data and b"CREATE INDEX" in data
             assert b"CREATE SEQUENCE warehouse.batch_no" in data
             assert b"GENERATED ALWAYS AS IDENTITY" in data
@@ -93,6 +96,8 @@ def main():
                     assert sql(client, b"""SELECT pg_get_userbyid(g.grantor), g.privilege_type
                         FROM pg_class c CROSS JOIN aclexplode(c.relacl) g
                         WHERE c.relname='goods' AND pg_get_userbyid(g.grantee)='dump_reader';""") == b"dump_owner|SELECT\n"
+                    assert sql(client, b"""BEGIN; INSERT INTO public.directory(id,email) VALUES(3,'CHECK') RETURNING folded;
+                        SELECT count(*) FROM public.directory WHERE lower(email)='check' AND removed IS NULL; ROLLBACK;""") == b"check\n1\n"
                     restored = checksums(client, empty=bool(args))
                     if not args:
                         assert restored == original, (original, restored)

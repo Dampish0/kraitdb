@@ -8,6 +8,35 @@ SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
 `pg_stat_ssl` and `pg_stat_activity` cover the current session only.
 No TLS 1.2, RSA certificates, client certificates or session tickets.
 
+## SQL and DDL
+
+Durable Krait matches **3,819 of 3,919** PostgreSQL 17.11 statements.
+Comparing file, statement number and SQL against the combined trunk
+retains all 3,751 prior matches. Of the 68 gains, 21 are in constraints,
+20 in ALTER TABLE, 18 in CREATE INDEX and two in CREATE TABLE. Four more
+come from queries and three from Unicode escape strings.
+
+| Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
+|---|---:|---:|---:|---:|---:|
+| Clients | 132 | 136 | 4 | 0 | 0 |
+| DDL | 371 | 391 | 16 | 1 | 3 |
+| Queries | 960 | 962 | 2 | 0 | 0 |
+| Session | 787 | 844 | 16 | 24 | 17 |
+| Types | 1,569 | 1,586 | 3 | 14 | 0 |
+| Total | 3,819 | 3,919 | 41 | 39 | 20 |
+
+The largest remaining groups are transaction isolation and row locking
+(27), session settings (25), and temporal types (16). DDL gaps include
+hash indexes, unlogged and partitioned tables and prepared statement
+diagnostics. Thirteen differences involve SQLSTATE 23505. Krait retains
+key DETAIL even where the older transcript omitted it.
+
+The five sql14 files add 655 PostgreSQL-recorded statements covering
+[stored columns, indexes and constraints](dml.md), schema changes,
+temporary sequences and [query execution](query.md). See the
+[client checks](catalog.md#reproducing-client-checks) for the physical
+size difference in psql and the pg_dump restore fixtures.
+
 ## Combined trunk
 
 Durable Krait matched **3,751 of 3,919** PostgreSQL 17.11 regression statements.
@@ -37,7 +66,7 @@ Both PostgreSQL and durable Krait passed **5,008 statements in 72 files**
 and **102 protocol transcripts**. The [135 new statements](../tests/e2e/cases/merge_query_dml.sql)
 exercise window and aggregate inputs, recursive SEARCH and CYCLE, volatile
 sequence calls, lateral joins, lockstep routines and built-in SRFs, upserts,
-RETURNING, triggers, savepoints and PL/pgSQL. The CTE bodies use SELECT. [Data-changing CTEs](dml.md#constraints) remain unsupported.
+RETURNING, triggers, savepoints and PL/pgSQL. That recording predates [data-changing CTEs](query.md#ctes-and-from).
 
 The proved build passed 240 tests in 22 targets. With the standard prepared
 pgbench workload at scale one, four clients completed 200 transactions each

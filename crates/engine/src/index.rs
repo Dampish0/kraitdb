@@ -7,10 +7,23 @@ pub(super) enum Owner { None, Primary, Unique }
 
 #[derive(Clone)]
 pub(super) struct Index {
+    pub extra: Extra,
     pub oid: u32,
     pub keys: Vec<usize>,
     pub spec: btree::Spec,
     pub owner: Owner,
+}
+
+/// Reserved ordinal for a key supplied by an expression.
+pub(super) const EXPR: usize = 65535;
+
+#[derive(Clone,Default)]
+pub(super) struct Extra {
+    pub expressions: BTreeMap<usize,(sql::Expr,Bound)>,
+    pub predicate: Option<(sql::Expr,Bound)>,
+    pub include: Vec<usize>,
+    pub options: sql::KeyOptions,
+    pub fillfactor: Option<i64>,
 }
 
 fn invalid() -> SqlError {
@@ -18,8 +31,34 @@ fn invalid() -> SqlError {
 }
 
 impl Index {
-    pub(super) fn key(&self, row: &[Value]) -> Result<Row, SqlError> {
-        self.keys.iter().map(|&i| row.get(i).cloned().ok_or_else(invalid)).collect()
+    pub fn unique(&self) -> bool { self.spec.unique || self.owner != Owner::None }
+
+    pub fn eligible(&self) -> bool {
+        self.extra.predicate.is_none() && self.extra.expressions.is_empty() && !self.extra.options.exclude
+    }
+
+    pub fn matches(&self,n:usize,b:&Bound) -> bool {
+        if let Some((_,key)) = self.extra.expressions.get(&n) { return b == key; }
+        access::column(b) == self.keys.get(n).copied()
+    }
+
+    /// Require every predicate conjunct. The heap still rechecks the query.
+    pub fn implied(&self,terms:&[&Bound]) -> bool {
+        self.extra.predicate.as_ref().map_or(true,|(_,predicate)|
+            access::terms(Some(predicate)).iter().all(|term|terms.contains(term)))
+    }
+
+    pub fn key(&self,db:&Engine,row:&[Value]) -> Result<Option<Row>,SqlError> {
+        if let Some((_,p)) = &self.extra.predicate {
+            if !is_true(&eval(&Execution::new(db),p,row,&[])?) { return Ok(None); }
+        }
+        let mut values = Vec::new();
+        for (n,&i) in self.keys.iter().enumerate() {
+            if let Some((_,b)) = self.extra.expressions.get(&n) {
+                values.push(eval(&Execution::new(db),b,row,&[])?);
+            } else { values.push(row.get(i).ok_or_else(invalid)?.clone()); }
+        }
+        Ok(Some(values))
     }
 
     fn duplicate(&self, table: &Table, key: &[Value], settings: &Settings, building: bool, visible:&Visibility) -> SqlError {
@@ -28,29 +67,40 @@ impl Index {
         } else {
             format!("duplicate key value violates unique constraint \"{}\"", self.spec.name)
         };
-        if !visible.key(&self.keys) { return SqlError::new("23505",message); }
-        let names: Vec<_> = self.keys.iter().filter_map(|&i| table.columns.get(i).map(|c| c.name.clone())).collect();
-        let values: Vec<_> = key.iter().map(|v| settings.format(v).unwrap_or_default()).collect();
+        if !visible.key(&self.keys) {
+            let err = if self.extra.options.exclude {
+                SqlError::new("23P01",format!("conflicting key value violates exclusion constraint \"{}\"",self.spec.name))
+            } else { SqlError::new("23505",message) };
+            return err.with_constraint("",&table.name,&self.spec.name);
+        }
+        let names = system::index_columns(table,self,false);
+        let values: Vec<_> = key.iter().map(|v| settings.format(v).unwrap_or_else(||"null".to_string())).collect();
+        if self.extra.options.exclude {
+            let item = format!("({})=({})",names.join(", "),values.join(", "));
+            return SqlError::new("23P01",format!("conflicting key value violates exclusion constraint \"{}\"",self.spec.name))
+                .with_constraint("",&table.name,&self.spec.name)
+                .with_detail(format!("Key {} conflicts with existing key {}.",item,item));
+        }
         let reason = if building { "is duplicated" } else { "already exists" };
         SqlError::new("23505", message).with_constraint("",&table.name,&self.spec.name)
             .with_detail(format!("Key ({})=({}) {}.", names.join(", "), values.join(", "), reason))
     }
 
     /// Keep only sort bytes, projected keys and row locators during construction.
-    fn entries(&self, table: &Table, tx: &Txn, settings: &Settings, visible:&Visibility, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
+    fn entries(&self, table: &Table, tx: &Txn, db: &Engine, visible:&Visibility, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Vec<(Vec<u8>, Tid, Row)>, SqlError> {
         let mut entries = Vec::new();
         tx.visit(table.oid, |tid, row| {
             params::check_cancel(cancel)?;
-            let key = self.key(&row)?;
+            let Some(key) = self.key(db,&row)? else { return Ok(true); };
             entries.push((self.spec.key(&key)?, tid, key));
             Ok(true)
         })?;
         entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         params::check_cancel(cancel)?;
-        if self.spec.unique {
+        if self.unique() {
             for (prev, next) in entries.iter().zip(entries.iter().skip(1)) {
-                if prev.0 == next.0 && !next.2.iter().any(Value::is_null) {
-                    return Err(self.duplicate(table, &prev.2, settings, true,visible));
+                if prev.0 == next.0 && (self.extra.options.nulls_equal || !next.2.iter().any(Value::is_null)) {
+                    return Err(self.duplicate(table, &prev.2, &db.settings, true,visible));
                 }
             }
         }
@@ -67,10 +117,24 @@ impl Index {
         Ok(entries)
     }
 
+    pub fn validate_unique(&self,db:&Engine,t:&Table) -> Result<(),SqlError> {
+        let mut seen = BTreeSet::new();
+        let tx = db.tx()?;
+        tx.visit(t.oid,|_,row| {
+            db.check_cancel()?;
+            if let Some(key) = self.key(db,&row)? {
+                if (self.extra.options.nulls_equal || !key.iter().any(Value::is_null)) && !seen.insert(self.spec.key(&key)?) {
+                    return Err(self.duplicate(t,&key,&db.settings,false,&db.visibility(t,&[])));
+                }
+            }
+            Ok(true)
+        })
+    }
+
     /// Opt-in startup audit compares exact (encoded key,TID) pairs, including NULLs.
-    pub fn check(&self, table: &Table, tx: &Txn) -> Result<(), SqlError> {
+    pub fn check(&self, table: &Table, tx: &Txn, db:&Engine) -> Result<(), SqlError> {
         tx.check_index(self.oid)?;
-        let mut entries = self.entries(table, tx, &Settings::new(""), &Visibility::default(), None)?.into_iter();
+        let mut entries = self.entries(table, tx, db, &Visibility::default(), None)?.into_iter();
         tx.range(self.oid, btree::Bound::Unbounded, btree::Bound::Unbounded, btree::Direction::Forward, |k, t| {
             let (key, tid, _) = entries.next().ok_or_else(invalid)?;
             if k != key || t != tid { return Err(invalid()); }
@@ -82,11 +146,17 @@ impl Index {
 }
 
 impl Table {
-    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, settings: &Settings,visible:&Visibility) -> Result<(), SqlError> {
+    pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, db: &Engine,visible:&Visibility) -> Result<(), SqlError> {
         for index in &self.indexes {
-            let key = index.key(row)?;
+            let Some(key) = index.key(db,row)? else { continue; };
+            if insert && index.spec.unique && index.extra.options.nulls_equal && key.iter().any(Value::is_null) {
+                let mut found = false;
+                tx.range(index.oid,btree::Bound::Included(&key),btree::Bound::Included(&key),
+                    btree::Direction::Forward,|_,_| { found = true; Ok(false) })?;
+                if found { return Err(index.duplicate(self,&key,&db.settings,false,visible)); }
+            }
             if !tx.index_edit(index.oid, &key, tid, insert)? {
-                if insert { return Err(index.duplicate(self, &key, settings, false,visible)); }
+                if insert { return Err(index.duplicate(self, &key, &db.settings, false,visible)); }
                 return Err(invalid());
             }
         }
@@ -164,7 +234,7 @@ impl Engine {
             }
             for (i,index) in table.indexes.clone().into_iter().enumerate() {
                 if small.is_empty() && !index.spec.columns.iter().any(|c| c.ty == Type::Array(25)) { continue; }
-                let entries = index.entries(&table,&self.tx()?,&self.settings,&Visibility::default(),None)?;
+                let entries = index.entries(&table,&self.tx()?,self,&Visibility::default(),None)?;
                 let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)| (key,tid)).collect();
                 let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                 let tree = tx.build_index(index.spec.clone(),&rows)?;
@@ -183,12 +253,12 @@ impl Engine {
         Ok(())
     }
 
-    pub fn primary(&mut self, table: &mut Table) -> Result<(), SqlError> {
+    pub fn primary(&mut self, table: &mut Table,mode:Option<bool>) -> Result<(), SqlError> {
         let keys = table.primary_key.iter().map(|&i| (i, false, false)).collect();
-        self.build(table, table.key_name.clone(), keys, true, Owner::Primary)
+        self.build(table, table.key_name.clone(), keys, true, Owner::Primary,Extra { options:sql::KeyOptions {mode,..sql::KeyOptions::default()},..Extra::default() })
     }
 
-    pub fn unique(&mut self, table: &mut Table, name: Option<String>, ids: &[sql::Ident]) -> Result<(), SqlError> {
+    pub fn unique(&mut self, table: &mut Table, name: Option<String>, ids: &[sql::Ident],options:&sql::KeyOptions) -> Result<(), SqlError> {
         let mut keys = Vec::new();
         for id in ids {
             let i = table.column_index(&id.name).ok_or_else(|| SqlError::at("42703",
@@ -198,16 +268,22 @@ impl Engine {
             }
             keys.push((i, false, false));
         }
-        self.build(table, name, keys, true, Owner::Unique)
+        self.build(table, name, keys, true, Owner::Unique,Extra { options:options.clone(),..Extra::default() })
     }
 
     fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
-        unique: bool, owner: Owner) -> Result<(), SqlError> {
-        if order.len() > 32 { return Err(SqlError::new("54011", "cannot use more than 32 columns in an index".to_string())); }
+        unique: bool, owner: Owner, extra:Extra) -> Result<(), SqlError> {
+        if order.len().saturating_add(extra.include.len()) > 32 { return Err(SqlError::new("54011", "cannot use more than 32 columns in an index".to_string())); }
         let mut keys = Vec::new();
         let mut columns = Vec::new();
         let mut labels = Vec::new();
         for (i, desc, nulls_first) in order {
+            if let Some((e,b)) = extra.expressions.get(&keys.len()) {
+                keys.push(EXPR);
+                columns.push(btree::Column {ty:b.ty,desc,nulls_first});
+                labels.push(match &e.kind { ExprKind::Function {name,..}=>name.clone(),_=>"expr".to_string() });
+                continue;
+            }
             let c = table.columns.get(i).ok_or_else(invalid)?;
             if matches!(c.ty, Type::Json | Type::JsonPath) {
                 return Err(SqlError::new("42704", format!(
@@ -222,7 +298,7 @@ impl Engine {
             Some(n) if taken(&n) => return Err(SqlError::new("42P07", format!("relation \"{}\" already exists", n))),
             Some(n) => n,
             None => {
-                let base = match owner { Owner::Primary => "pkey", Owner::Unique => "key", Owner::None => "idx" };
+                let base = match owner { Owner::Primary => "pkey", Owner::Unique if extra.options.exclude => "excl", Owner::Unique => "key", Owner::None => "idx" };
                 let label = labels.join("_");
                 let mut n = generated(&table.name, &label, base);
                 let mut serial = 0u32;
@@ -234,9 +310,10 @@ impl Engine {
             }
         };
         if owner == Owner::Primary { table.key_name = Some(name.clone()); }
-        let spec = btree::Spec { name, unique, columns };
-        let mut index = Index { spec, oid: 0, owner, keys };
-        let entries = index.entries(table, &self.tx()?, &self.settings, &self.visibility(table,&[]),self.cancel.as_deref())?;
+        // Deferred checks allow transient duplicates in a non-unique physical tree.
+        let spec = btree::Spec { name, unique:unique && extra.options.mode.is_none(), columns };
+        let mut index = Index { extra, spec, oid: 0, owner, keys };
+        let entries = index.entries(table, &self.tx()?, self, &self.visibility(table,&[]),self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
         let cancel = self.cancel.clone();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
@@ -261,12 +338,33 @@ impl Engine {
             }
         }
         let mut keys = Vec::new();
-        for (id, desc, first) in &s.columns {
-            let i = table.column_index(&id.name).ok_or_else(|| SqlError::new("42703",
-                format!("column \"{}\" does not exist", id.name)))?;
-            keys.push((i, *desc, *first));
+        let mut extra = Extra::default();
+        extra.options.nulls_equal = s.nulls_equal;
+        extra.fillfactor = s.fillfactor;
+        if let Some(n) = s.fillfactor {
+            if !(10..=100).contains(&n) {
+                return Err(SqlError::new("22023",format!("value {} out of bounds for option \"fillfactor\"",n))
+                    .with_detail("Valid values are between \"10\" and \"100\".".to_string()));
+            }
         }
-        self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None)?;
+        for (e,desc,first) in &s.columns {
+            let i = if let ExprKind::Column {name,..} = &e.kind {
+                table.column_index(name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",name)))?
+            } else {
+                let b = table.stored(e,"index expression",None)?;
+                extra.expressions.insert(keys.len(),(e.clone(),b));
+                EXPR
+            };
+            keys.push((i,*desc,*first));
+        }
+        if let Some(e) = &s.predicate {
+            extra.predicate = Some((e.clone(),table.stored(e,"index predicate",None)?));
+        }
+        for id in &s.include {
+            let i = table.column_index(&id.name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",id.name)))?;
+            extra.include.push(i);
+        }
+        self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None,extra)?;
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(table.key(), table);
         Ok(result)
@@ -307,5 +405,42 @@ impl Engine {
             }
         }
         Ok(result)
+    }
+}
+
+impl Engine {
+    pub(super) fn rebuild(&mut self,t:&mut Table,n:usize) -> Result<(),SqlError> {
+        let x = t.indexes.get(n).ok_or_else(invalid)?;
+        let entries = x.entries(t,&self.tx()?,self,&self.visibility(t,&[]),self.cancel.as_deref())?;
+        let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)|(key,tid)).collect();
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        let oid = if t.schema==temporary::TEMP { tx.temp.build(x.spec.clone(),&rows)? }
+            else { tx.build_index(x.spec.clone(),&rows)? };
+        tx.drop_relation(x.oid)?;
+        self.timing.rebuilt(x.oid,oid);
+        if let Some(comment) = t.comments.remove(&(x.oid,0)) { t.comments.insert((oid,0),comment); }
+        t.indexes.get_mut(n).ok_or_else(invalid)?.oid = oid;
+        Ok(())
+    }
+
+    pub(super) fn alter_index(&mut self,name:&QualifiedName,action:&sql::Alter) -> Result<QueryResult,SqlError> {
+        let schema = self.resolve_schema(name);
+        let (mut t,n) = self.tables.values().filter(|t|t.schema==schema).find_map(|t|
+            t.indexes.iter().position(|x|x.spec.name==name.name).map(|n|(t.clone(),n)))
+            .ok_or_else(||SqlError::new("42P01",format!("relation \"{}\" does not exist",name.name)))?;
+        self.require_owner(t.oid,"index",&name.name)?;
+        let tag = if let sql::Alter::RenameIndex(id) = action {
+            if self.relation_exists(schema,&id.name) { return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",id.name))); }
+            let x = t.indexes.get_mut(n).ok_or_else(invalid)?;
+            x.spec.name = id.name.clone();
+            if x.owner==Owner::Primary { t.key_name = Some(id.name.clone()); }
+            "ALTER INDEX"
+        } else {
+            self.rebuild(&mut t,n)?;
+            "REINDEX"
+        };
+        t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+        self.tables.insert(t.key(),t);
+        Ok(QueryResult::command(tag.to_string()))
     }
 }

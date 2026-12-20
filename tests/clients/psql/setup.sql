@@ -21,3 +21,6 @@ CREATE VIEW public.goods_view AS SELECT id,label FROM public.goods;
 CREATE MATERIALIZED VIEW public.goods_saved AS SELECT id,label FROM public.goods;
 CREATE TABLE public.shipments(id integer, status shipping_state, qty item_count, spot location_pair);
 INSERT INTO public.shipments VALUES (1,'ready',2,'(4,top)');
+CREATE TABLE public.directory(id integer, email text, removed integer, folded text GENERATED ALWAYS AS (lower(email)) STORED, CONSTRAINT directory_id UNIQUE(id) DEFERRABLE INITIALLY DEFERRED, CONSTRAINT directory_ex EXCLUDE USING btree(id WITH =,email WITH =));
+CREATE UNIQUE INDEX directory_live ON public.directory(lower(email)) INCLUDE(id) WHERE removed IS NULL;
+INSERT INTO public.directory(id,email,removed) VALUES (1,'One',NULL),(2,'ONE',1);

@@ -12,6 +12,11 @@ use crate::constraints::{Rule, Test};
 use sql::Action;
 use crate::namespace::{Namespace, Spaces, key};
 const VERSION: u8 = 6;
+const EXTENDED: u8 = 160;
+
+fn timing(mode:Option<bool>) -> u8 {
+    match mode { None=>0,Some(false)=>1,Some(true)=>2 }
+}
 const SCHEMA: u8 = 83;
 
 impl crate::named::Named {
@@ -157,7 +162,12 @@ impl Table {
                 w.0.extend_from_slice(&id.to_le_bytes());
             }
         }
-        w.0.push(VERSION);
+        let extended = !self.generated.is_empty() || self.indexes.iter().any(|x| {
+            let e = &x.extra;
+            !e.include.is_empty() || !e.expressions.is_empty() || e.predicate.is_some() ||
+                e.options != sql::KeyOptions::default() || e.fillfactor.is_some()
+        }) || self.rules.iter().any(|r|matches!(&r.test,Test::Foreign(f) if f.mode.is_some()));
+        w.0.push(if extended { EXTENDED } else { VERSION });
         w.text(&self.name)?;
         w.text(self.key_name.as_deref().unwrap_or(""))?;
         w.short(self.columns.len())?;
@@ -173,6 +183,7 @@ impl Table {
             w.flag(c.small);
             w.0.push(match c.identity { None => 0, Some(false) => 1, Some(true) => 2 });
             w.optional(c.default.as_ref(), sql::MAX_HEIGHT)?;
+            if extended { w.optional(c.generated.as_ref(),sql::MAX_HEIGHT)?; }
         }
         w.short(self.primary_key.len())?;
         for &i in &self.primary_key { w.short(i)?; }
@@ -184,6 +195,21 @@ impl Table {
             w.0.extend_from_slice(&index.oid.to_le_bytes());
             w.flag(index.spec.unique);
             w.0.push(match index.owner { Owner::None => 0, Owner::Primary => 1, Owner::Unique => 2 });
+            if extended {
+                let e = &index.extra;
+                w.0.push(timing(e.options.mode));
+                w.flag(e.options.nulls_equal);
+                w.flag(e.options.exclude);
+                w.0.push(e.fillfactor.unwrap_or(0) as u8);
+                w.short(e.include.len())?;
+                for &i in &e.include { w.short(i)?; }
+                w.optional(e.predicate.as_ref().map(|(expr,_)|expr),sql::MAX_HEIGHT)?;
+                for (n,(expr,_)) in &e.expressions {
+                    w.0.push(u8::try_from(*n).map_err(|_|large())?);
+                    w.expr(expr,sql::MAX_HEIGHT)?;
+                }
+                w.0.push(255);
+            }
             w.short(index.keys.len())?;
             for (&i, col) in index.keys.iter().zip(&index.spec.columns) {
                 w.short(i)?;
@@ -200,6 +226,7 @@ impl Table {
                 Test::Check(expr) => { w.0.push(0); w.expr(expr,sql::MAX_HEIGHT)?; }
                 Test::Foreign(f) => {
                     w.0.push(1);
+                    if extended { w.0.push(timing(f.mode)); }
                     w.text(&f.parent)?;
                     w.flag(f.full);
                     w.short(f.columns.len())?;
@@ -404,6 +431,10 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn timing(&mut self) -> Result<Option<bool>,SqlError> {
+        match self.byte()? { 0=>Ok(None),1=>Ok(Some(false)),2=>Ok(Some(true)),_=>Err(invalid()) }
+    }
+
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
         self.decode(oid).map(|p| p.0)
     }
@@ -441,8 +472,9 @@ impl<'a> Reader<'a> {
             for _ in 0..self.short()? { types.push((self.word()?,self.word()?)); }
             version = self.byte()?;
         }
-        if !matches!(version, 1 | 2 | 3 | 4 | 5 | VERSION) { return Err(invalid()); }
-        let dml = dml || version == VERSION;
+        if !matches!(version, 1 | 2 | 3 | 4 | 5 | VERSION | EXTENDED) { return Err(invalid()); }
+        let extended = version == EXTENDED;
+        let dml = dml || version >= VERSION;
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -489,7 +521,9 @@ impl<'a> Reader<'a> {
                 (n,Type::Array(25)) if n >= 16384 => Type::Array(n),
                 _ => return Err(invalid()),
             };
-            let c = ColumnDef { domain, identity, small, dimensions, name, ty, max_length, not_null, default };
+            let generated = if extended && self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
+            if generated.is_some() && (identity.is_some() || default.is_some()) { return Err(invalid()); }
+            let c = ColumnDef { generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -501,6 +535,9 @@ impl<'a> Reader<'a> {
             }
             primary_key.push(i);
         }
+        let mut base = Table { view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
+            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new() };
+        base.bind_generated().map_err(|_|invalid())?;
         let mut indexes = Vec::new();
         let mut primary = false;
         // Types-v2 ends after the primary ordinals. Index-v2 always
@@ -514,28 +551,62 @@ impl<'a> Reader<'a> {
                 let unique = self.flag()?;
                 let owner = match self.byte()? {
                     0 => Owner::None,
-                    1 if unique && !primary => Owner::Primary,
-                    2 if unique => Owner::Unique,
+                    1 if (extended || unique) && !primary => Owner::Primary,
+                    2 if extended || unique => Owner::Unique,
                     _ => return Err(invalid()),
                 };
+                let mut extra = crate::index::Extra::default();
+                if extended {
+                    extra.options.mode = self.timing()?;
+                    extra.options.nulls_equal = self.flag()?;
+                    extra.options.exclude = self.flag()?;
+                    if owner!=Owner::None && unique==extra.options.mode.is_some() ||
+                        owner==Owner::None && extra.options.mode.is_some() ||
+                        extra.options.exclude && owner!=Owner::Unique { return Err(invalid()); }
+                    extra.fillfactor = match self.byte()? { 0=>None,n @ 10..=100=>Some(i64::from(n)),_=>return Err(invalid()) };
+                    for _ in 0..self.short()? {
+                        let i = self.short()?;
+                        if i>=count { return Err(invalid()); }
+                        extra.include.push(i);
+                    }
+                    if self.flag()? {
+                        let e = self.expr(sql::MAX_HEIGHT)?;
+                        let b = base.stored(&e,"index predicate",None).map_err(|_|invalid())?;
+                        extra.predicate = Some((e,b));
+                    }
+                    loop {
+                        let n = usize::from(self.byte()?);
+                        if n==255 { break; }
+                        if n>=32 { return Err(invalid()); }
+                        let e = self.expr(sql::MAX_HEIGHT)?;
+                        let b = base.stored(&e,"index expression",None).map_err(|_|invalid())?;
+                        if extra.expressions.insert(n,(e,b)).is_some() { return Err(invalid()); }
+                    }
+                }
                 let mut keys = Vec::new();
                 let mut order = Vec::new();
                 let width = self.short()?;
                 if width == 0 || width > 32 { return Err(invalid()); }
-                for _ in 0..width {
+                if width.saturating_add(extra.include.len())>32 || extra.expressions.keys().any(|&n|n>=width) { return Err(invalid()); }
+                for n in 0..width {
                     let i = self.short()?;
+                    let ty = match extra.expressions.get(&n) {
+                        Some((_,b)) if i==crate::index::EXPR => b.ty,
+                        None => base.columns.get(i).ok_or_else(invalid)?.ty,
+                        _ => return Err(invalid()),
+                    };
                     keys.push(i);
-                    order.push(btree::Column { ty: columns.get(i).ok_or_else(invalid)?.ty,
+                    order.push(btree::Column { ty,
                         desc: self.flag()?, nulls_first: self.flag()? });
                 }
                 if owner == Owner::Primary {
                     primary = true;
-                    if keys != primary_key || key_name.as_ref() != Some(&index_name) { return Err(invalid()); }
+                    if keys != base.primary_key || base.key_name.as_ref() != Some(&index_name) { return Err(invalid()); }
                 }
                 let spec = btree::Spec { name: index_name, unique, columns: order };
-                indexes.push(Index { oid: rel, keys, spec, owner });
+                indexes.push(Index { extra,oid: rel, keys, spec, owner });
             }
-            if primary == primary_key.is_empty() { return Err(invalid()); }
+            if primary == base.primary_key.is_empty() { return Err(invalid()); }
         }
         let mut rules = Vec::new();
         if dml {
@@ -547,6 +618,7 @@ impl<'a> Reader<'a> {
                 let test = match self.byte()? {
                     0 => Test::Check(self.expr(sql::MAX_HEIGHT)?),
                     1 => {
+                        let mode = if extended { self.timing()? } else { None };
                         let parent = self.text()?;
                         let full = self.flag()?;
                         let mut columns = Vec::new();
@@ -557,7 +629,7 @@ impl<'a> Reader<'a> {
                             columns.push(self.text()?);
                             keys.push(self.text()?);
                         }
-                        Test::Foreign(crate::constraints::Foreign { parent, columns, keys, full,
+                        Test::Foreign(crate::constraints::Foreign { mode,parent, columns, keys, full,
                             delete:self.action()?, update:self.action()? })
                     }
                     _ => return Err(invalid()),
@@ -580,8 +652,8 @@ impl<'a> Reader<'a> {
                 if comments.insert((relation,ordinal),self.text()?).is_some() { return Err(invalid()); }
             }
         }
-        if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok((Table { view, rules, schema, owner, comments, oid, name, columns, key_name, primary_key, indexes },old_keys))
+        if !self.0.is_empty() || (base.primary_key.is_empty() && base.key_name.is_some()) { return Err(invalid()); }
+        Ok((Table { rules, schema, owner, comments, indexes, ..base },old_keys))
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {

@@ -194,6 +194,7 @@ impl Events {
         if self.triggers.iter().any(|(t,_)| t.row && t.before) {
             if let Some(row) = new.as_mut() {
                 for (column,value) in db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.iter().zip(row) {
+                    if column.generated.is_some() { *value = Value::Null; }
                     apply_modifier(value,column.max_length)?;
                 }
             }
@@ -209,16 +210,20 @@ impl Events {
                 if new.is_some() { *new = Some(row); }
             }
         }
-        if let Some(row)=new.as_ref() {
-            for f in &self.checks {
-                if !f.passes(db,row)? {
-                    let t=db.tables.get(&self.table).ok_or_else(no_transaction)?;
-                    return Err(roles::denied(format!("new row violates row-level security policy for table \"{}\"",t.name)));
-                }
-            }
-        }
         if let Some(row) = new.as_mut() {
             let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
+            if !table.generated.is_empty() {
+                // Stored expressions see the assigned inputs, including scale.
+                for (column,value) in table.columns.iter().zip(row.iter_mut()) {
+                    if column.generated.is_none() { apply_modifier(value,column.max_length)?; }
+                }
+                table.generate(db,row)?;
+            }
+            for f in &self.checks {
+                if !f.passes(db,row)? {
+                    return Err(roles::denied(format!("new row violates row-level security policy for table \"{}\"",table.name)));
+                }
+            }
             for (c,v) in table.columns.iter().zip(row) {
                 if c.domain != 0 {
                     apply_modifier(v,c.max_length)?;
@@ -293,7 +298,7 @@ impl Events {
         if !self.before(db,&None,&mut candidate)? { return Ok(None); }
         if let Some(c) = conflict {
             let excluded = candidate.as_ref().ok_or_else(no_transaction)?;
-            let found = c.find(&db.tx()?,excluded)?;
+            let found = c.find(db,&db.tx()?,excluded)?;
             if let Some(id) = found {
                 let Some(u) = update else { return Ok(None); };
                 if affected.contains(&id) {
@@ -348,11 +353,12 @@ impl Events {
         let (changed,live) = if self.route.is_some() || self.instead {
             (new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?,None)
         } else {
-            let (table,tx,settings) = db.writer(&self.table)?;
+            let (table,mut slot) = db.writer(&self.table)?;
+            let tx = slot.as_mut().ok_or_else(no_transaction)?;
             match (tid,&old,&new) {
-            (None,None,Some(row)) => (row,Some(table.insert(tx,settings,row.clone(),visible).map_err(|e| db.unique_schema(schema,e))?)),
-            (Some(id),Some(prev),Some(row)) => (row,Some(table.update(tx,settings,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?)),
-            (Some(id),Some(prev),None) => { table.delete(tx,settings,id,prev)?; (prev,None) }
+            (None,None,Some(row)) => (row,Some(table.insert(tx,db,row.clone(),visible).map_err(|e| db.unique_schema(schema,e))?)),
+            (Some(id),Some(prev),Some(row)) => (row,Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?)),
+            (Some(id),Some(prev),None) => { table.delete(tx,db,id,prev)?; (prev,None) }
             _ => return Err(no_transaction()),
             }
         };
@@ -381,7 +387,13 @@ impl Events {
 
     fn fire_rows(&mut self, db: &mut Engine) -> Result<(),SqlError> {
         if let Some(route) = &mut self.route { route.base.fire(db)?; }
+        if let Some(t) = db.tables.get(&self.table) {
+            for x in &t.indexes {
+                if let Some(mode) = x.extra.options.mode { db.timing.mark(x.oid,mode); }
+            }
+        }
         db.foreign_changes(&self.table,&std::mem::take(&mut self.edits))?;
+        db.recheck(false)?;
         for (function,vars) in std::mem::take(&mut self.after) {
             db.invoke(function,Vec::new(),vars)?;
         }

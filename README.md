@@ -33,13 +33,13 @@ Clients use [simple and extended queries, prepared statements, COPY and cancella
 
 See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
 
-See [data changes and constraints](docs/dml.md) for generated keys, savepoints, upserts and foreign keys. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, recursive CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
+See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, savepoints, upserts, deferrable constraints and equality exclusions. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
 
-PostgreSQL 17.11 and durable Krait passed all 6,986 [end-to-end statements](tests/e2e) in 83 files and 117 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,751 of 3,919 statements, retaining every match from both parents.
+PostgreSQL 17.11 and durable Krait passed all 7,825 [end-to-end statements](tests/e2e) in 89 files and 123 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,819 of 3,919 statements, retaining all 3,751 prior matches.
 
 Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 
-See [objects](docs/objects.md) and [roles, privileges and row security](docs/roles.md) for views, named types and access control. Catalog v6 combines namespace, array, identity and constraint metadata. See [catalog formats](docs/catalog.md) for upgrade compatibility.
+See [objects](docs/objects.md) and [roles, privileges and row security](docs/roles.md) for views, named types and access control. Extended table records use tag 160 alongside the existing v6 layout. See [catalog formats](docs/catalog.md) for upgrade compatibility.
 
 ## Building
 

@@ -20,6 +20,7 @@ pub(super) enum Test {
 
 #[derive(Clone)]
 pub(super) struct Foreign {
+    pub mode: Option<bool>,
     pub parent: String,
     pub columns: Vec<String>,
     pub keys: Vec<String>,
@@ -41,11 +42,12 @@ fn project(table: &Table, names: &[String], row: &[Value]) -> Result<Row,SqlErro
 }
 
 fn prefix(index: &index::Index, key: &[usize]) -> bool {
-    index.keys.len() >= key.len() && index.keys.iter().take(key.len()).all(|i| key.contains(i))
+    index.eligible() && index.keys.len() >= key.len() && index.keys.iter().take(key.len()).all(|i| key.contains(i))
 }
 
 fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
     for (x,y) in a.iter().zip(b) {
+        if x.is_null() && y.is_null() { continue; }
         if types::compare(x,y)? != Some(Ordering::Equal) { return Ok(false); }
     }
     Ok(a.len() == b.len())
@@ -86,7 +88,7 @@ impl Engine {
                 self.pin_literals(&mut stored)?;
                 (name,label,"check",Test::Check(stored))
             }
-            Constraint::Foreign { name,columns,parent,keys,full,delete,update } => {
+            Constraint::Foreign { mode,name,columns,parent,keys,full,delete,update } => {
                 let schema = if parent.schema.is_none() && self.resolve_schema(parent) == 0 {
                     self.creation_schema(parent)?
                 } else { self.resolve_schema(parent) };
@@ -125,7 +127,7 @@ impl Engine {
                             "column \"{}\" referenced in ON DELETE SET action must be part of foreign key",id.name))); }
                     }
                 }
-                (name,cols.join("_"),"fkey",Test::Foreign(Foreign { parent:p.key(),columns:cols,keys:labels,
+                (name,cols.join("_"),"fkey",Test::Foreign(Foreign { mode:*mode,parent:p.key(),columns:cols,keys:labels,
                     full:*full,delete:delete.clone(),update:update.clone() }))
             }
         };
@@ -273,6 +275,16 @@ impl Engine {
         result
     }
 
+    fn referenced(&self,t:&Table,c:&Table,f:&Foreign,rule:&str,key:&[Value]) -> Result<SqlError,SqlError> {
+        let violation = SqlError::new("23503",format!(
+            "update or delete on table \"{}\" violates foreign key constraint \"{}\" on table \"{}\"",t.name,rule,c.name))
+            .with_constraint(self.space_name(c.schema),&c.name,rule);
+        let violation = if self.visibility(t,&[]).key(&slots(t,&f.keys)?) {
+            violation.with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,key),c.name))
+        } else { violation };
+        Ok(violation)
+    }
+
     fn apply_changes(&mut self, name: &str, edits: &[(Option<Tid>,Option<Row>)]) -> Result<(),SqlError> {
         let t = self.tables.get(name).ok_or_else(no_transaction)?.clone();
         let incoming = self.incoming(name);
@@ -291,14 +303,18 @@ impl Engine {
                     let action = if new.is_some() { &f.update } else { &f.delete };
                     if matches!(action,Action::NoAction) && !self.matches_key(&t,&f.keys,&key,true)?.is_empty() { continue; }
                     let c = self.tables.get(child).ok_or_else(no_transaction)?.clone();
+                    if let Some(initial) = f.mode {
+                        if matches!(action,Action::NoAction) {
+                            let r = c.rules.iter().find(|r|&r.name==rule).ok_or_else(no_transaction)?;
+                            if self.timing.deferred(r.oid,initial) {
+                                self.timing.foreign(r.oid,initial,true,key);
+                                continue;
+                            }
+                        }
+                    }
                     let matches = self.matches_key(&c,&f.columns,&key,false)?;
                     if matches.is_empty() { continue; }
-                    let violation = SqlError::new("23503",format!(
-                        "update or delete on table \"{}\" violates foreign key constraint \"{}\" on table \"{}\"",t.name,rule,c.name))
-                        .with_constraint(self.space_name(c.schema),&c.name,rule);
-                    let violation = if self.visibility(&t,&[]).key(&slots(&t,&f.keys)?) {
-                        violation.with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,&key),c.name))
-                    } else { violation };
+                    let violation = self.referenced(&t,&c,f,rule,&key)?;
                     if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
                     let delete = matches!(action,Action::Cascade) && new.is_none();
                     let columns = match action {
@@ -339,6 +355,12 @@ impl Engine {
                     if let Test::Foreign(f) = &rule.test {
                         if let Some(prev) = old {
                             if same(&project(&t,&f.columns,prev)?,&project(&t,&f.columns,&row)?)? { continue; }
+                        }
+                        if let Some(mode) = f.mode {
+                            if self.timing.deferred(rule.oid,mode) {
+                                self.timing.foreign(rule.oid,mode,false,project(&t,&f.columns,&row)?);
+                                continue;
+                            }
                         }
                         self.check_foreign(&t,&row,f,&rule.name)?;
                     }
@@ -415,5 +437,108 @@ impl Engine {
             i = i.saturating_add(1);
         }
         Ok(all)
+    }
+}
+
+/// Savepoint state records OIDs, never references into a reloadable catalog.
+#[derive(Clone,Default)]
+pub(super) struct Timing {
+    all:Option<bool>,
+    modes:BTreeMap<u32,bool>,
+    pending:BTreeMap<u32,bool>,
+    // Parent removals and child writes need different diagnostics. Keep
+    // keys instead of TIDs so later updates and repairs are visible.
+    foreign:BTreeMap<u32,Vec<(bool,Row)>>,
+}
+
+impl Timing {
+    pub fn mark(&mut self,id:u32,initial:bool) { self.pending.insert(id,initial); }
+
+    fn foreign(&mut self,oid:u32,initial:bool,parent:bool,key:Row) {
+        self.mark(oid,initial);
+        self.foreign.entry(oid).or_default().push((parent,key));
+    }
+
+    fn deferred(&self,id:u32,initial:bool) -> bool {
+        self.modes.get(&id).copied().or(self.all).unwrap_or(initial)
+    }
+
+    /// A replacement tree has already validated every existing key.
+    pub fn rebuilt(&mut self,old:u32,new:u32) {
+        self.pending.remove(&old);
+        if let Some(mode) = self.modes.remove(&old) { self.modes.insert(new,mode); }
+    }
+}
+
+impl Engine {
+    pub(super) fn set_constraints(&mut self,ids:&[sql::Ident],mode:bool) -> Result<QueryResult,SqlError> {
+        let mut found = BTreeSet::new();
+        let mut next = self.timing.clone();
+        if ids.is_empty() {
+            next.modes.clear();
+            next.all = Some(mode);
+        }
+        for table in self.tables.values() {
+            let keys = table.indexes.iter().filter(|x|x.owner!=index::Owner::None)
+                .map(|x|(x.oid,&x.spec.name,x.extra.options.mode));
+            let rules = table.rules.iter().map(|r|(r.oid,&r.name,match &r.test { Test::Foreign(f)=>f.mode,_=>None }));
+            for (oid,name,initial) in keys.chain(rules) {
+                if ids.is_empty() || !ids.iter().any(|id|&id.name==name) { continue; }
+                found.insert(name.clone());
+                if initial.is_some() { next.modes.insert(oid,mode); }
+                else if mode && !ids.is_empty() {
+                    return Err(SqlError::new("42809",format!("constraint \"{}\" is not deferrable",name)));
+                }
+            }
+        }
+        for id in ids {
+            if !found.contains(&id.name) { return Err(SqlError::new("42704",format!("constraint \"{}\" does not exist",id.name))); }
+        }
+        let saved = std::mem::replace(&mut self.timing,next);
+        if let Err(e) = self.recheck(false) { self.timing = saved; return Err(e); }
+        let mut result = QueryResult::command("SET CONSTRAINTS".to_string());
+        if !self.explicit {
+            result = result.with_notice("WARNING",SqlError::new("25P01","SET CONSTRAINTS can only be used in transaction blocks".to_string()));
+        }
+        Ok(result)
+    }
+
+    /// The single writer sees the final state after a swap or repair. A
+    /// constraint dropped before the check no longer appears in the catalog.
+    pub(super) fn recheck(&mut self,commit:bool) -> Result<(),SqlError> {
+        if self.timing.pending.is_empty() { return Ok(()); }
+        for (&oid,&initial) in &self.timing.pending {
+            if !commit && self.timing.deferred(oid,initial) { continue; }
+            for t in self.tables.values() {
+                if let Some(x) = t.indexes.iter().find(|x|x.oid==oid) {
+                    x.validate_unique(self,t)?;
+                }
+                if let Some(r) = t.rules.iter().find(|r|r.oid==oid) {
+                    if let Test::Foreign(f) = &r.test {
+                        // NOT VALID may have pre-existing orphans. Only
+                        // keys touched since the last check are pending.
+                        let parent = self.tables.get(&f.parent).ok_or_else(no_transaction)?;
+                        if let Some(keys) = self.timing.foreign.get(&oid) {
+                            for (removed,key) in keys {
+                                if key.iter().any(Value::is_null) {
+                                    if !f.full || key.iter().all(Value::is_null) { continue; }
+                                } else if !self.matches_key(parent,&f.keys,key,true)?.is_empty() { continue; }
+                                let rows = self.matches_key(t,&f.columns,key,false)?;
+                                if let Some((_,row)) = rows.first() {
+                                    if *removed { return Err(self.referenced(parent,t,f,&r.name,key)?); }
+                                    self.check_foreign(t,row,f,&r.name)?;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let modes = &self.timing.modes;
+        let all = self.timing.all;
+        self.timing.pending.retain(|id,initial|!commit && modes.get(id).copied().or(all).unwrap_or(*initial));
+        let pending = &self.timing.pending;
+        self.timing.foreign.retain(|id,_|pending.contains_key(id));
+        Ok(())
     }
 }
