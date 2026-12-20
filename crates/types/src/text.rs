@@ -11,7 +11,7 @@ pub fn format_text(value: &Value) -> Option<String> {
         Value::Int8(n) => Some(n.to_string()),
         Value::Numeric(d) => Some(d.to_string()),
         Value::Float8(f) => Some(format_float8(*f)),
-        Value::Text(s) => Some(s.clone()),
+        Value::Text(s) | Value::Bpchar(s) => Some(s.clone()),
     }
 }
 
@@ -228,6 +228,7 @@ pub fn parse_text(ty: Type, input: &str) -> Result<Value, SqlError> {
         Type::Int8 => parse_integer(input, Type::Int8).map(Value::Int8),
         Type::Numeric => Decimal::parse(input).map(Value::Numeric),
         Type::Float8 => parse_float8(input).map(Value::Float8),
+        Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
         Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
     }
 }

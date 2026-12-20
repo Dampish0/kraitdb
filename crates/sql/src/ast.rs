@@ -8,9 +8,20 @@ pub enum Statement {
     Delete(Delete),
     CreateTable(CreateTable),
     DropTable(DropTable),
+    Alter(QualifiedName, Alter),
+    Truncate(Vec<QualifiedName>),
+    Maintenance { vacuum: bool, table: Option<QualifiedName> },
     Begin,
     Commit,
     Rollback,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Alter {
+    PrimaryKey { name: Option<String>, columns: Vec<Ident>, position: usize },
+    Add(ColumnDef),
+    Drop(Ident),
+    Rename(Ident, Ident),
 }
 
 /// A name and where it appears.
@@ -50,6 +61,7 @@ pub struct ColumnDef {
 pub struct CreateTable {
     pub name: QualifiedName,
     pub if_not_exists: bool,
+    pub fillfactor: Option<i64>,
     pub columns: Vec<ColumnDef>,
     /// A table constraint `PRIMARY KEY (a, b)`.
     pub primary_key: Option<Vec<Ident>>,
@@ -77,8 +89,35 @@ pub struct Insert {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRef {
+    pub derived: Option<Box<Select>>,
     pub name: QualifiedName,
     pub alias: Option<String>,
+    pub columns: Vec<Ident>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JoinKind { Inner, Left, Right, Full }
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JoinCondition {
+    Cross,
+    On(Expr),
+    Using(Vec<Ident>),
+    Natural,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Join {
+    pub kind: JoinKind,
+    pub table: TableRef,
+    pub condition: JoinCondition,
+}
+
+/// Explicit joins bind more tightly than commas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FromItem {
+    pub first: TableRef,
+    pub joins: Vec<Join>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,11 +138,46 @@ pub struct OrderItem {
     pub nulls_first: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SetOp { Union, Intersect, Except }
+
+impl SetOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            SetOp::Union => "UNION",
+            SetOp::Intersect => "INTERSECT",
+            SetOp::Except => "EXCEPT",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
+pub struct Compound {
+    pub op: SetOp,
+    pub all: bool,
+    pub left: Select,
+    pub right: Select,
+    pub height: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cte {
+    pub name: Ident,
+    pub columns: Vec<Ident>,
+    pub query: Box<Select>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Select {
+    pub ctes: Vec<Cte>,
+    pub set: Option<Box<Compound>>,
+    /// An empty list means plain DISTINCT, a nonempty one means DISTINCT ON.
+    pub distinct: Option<Vec<Expr>>,
     pub items: Vec<SelectItem>,
-    pub from: Option<TableRef>,
+    pub from: Vec<FromItem>,
     pub filter: Option<Expr>,
+    pub group_by: Vec<Expr>,
+    pub having: Option<Expr>,
     pub order_by: Vec<OrderItem>,
     /// `None` for no limit; `LIMIT ALL` is also `None`.
     pub limit: Option<Expr>,
@@ -215,11 +289,14 @@ pub enum ExprKind {
     IsBool { operand: Box<Expr>, value: Option<bool>, negated: bool },
     IsDistinctFrom { left: Box<Expr>, right: Box<Expr>, negated: bool },
     Between { operand: Box<Expr>, low: Box<Expr>, high: Box<Expr>, negated: bool, symmetric: bool },
+    Scalar(Box<Select>),
+    Exists(Box<Select>),
+    Quantified { operand: Box<Expr>, op: BinaryOp, all: bool, query: Box<Select> },
     InList { operand: Box<Expr>, list: Vec<Expr>, negated: bool },
     Like { operand: Box<Expr>, pattern: Box<Expr>, escape: Option<Box<Expr>>, negated: bool, case_insensitive: bool },
     Cast { operand: Box<Expr>, type_name: TypeName },
     /// A function call; `star` is `count(*)`. The name is lower case without `pg_catalog.`.
-    Function { name: String, args: Vec<Expr>, star: bool },
+    Function { name: String, args: Vec<Expr>, star: bool, distinct: bool },
     Case { operand: Option<Box<Expr>>, whens: Vec<WhenClause>, else_result: Option<Box<Expr>> },
 }
 
@@ -237,7 +314,8 @@ impl ExprKind {
         }
         match self {
             ExprKind::Null | ExprKind::Bool(_) | ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Default => 0,
-            ExprKind::Column { .. } => 0,
+            ExprKind::Column { .. } | ExprKind::Scalar(_) | ExprKind::Exists(_) => 0,
+            ExprKind::Quantified { operand, .. } => h(operand),
             ExprKind::Unary { operand, .. } => h(operand),
             ExprKind::Binary { left, right, .. } => h(left).max(h(right)),
             ExprKind::IsNull { operand, .. } | ExprKind::IsBool { operand, .. } => h(operand),

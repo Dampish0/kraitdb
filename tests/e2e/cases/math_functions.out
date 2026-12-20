@@ -1,0 +1,194 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+SELECT round(15), trunc(15),ceil(15),ceiling(15),floor(15),sqrt(16),sign(-1),power(2,3),div(7,2),mod(7,2);
+--
+columns: round (float8 701) | trunc (float8 701) | ceil (float8 701) | ceiling (float8 701) | floor (float8 701) | sqrt (float8 701) | sign (float8 701) | power (float8 701) | div (numeric 1700) | mod (int4 23)
+row: 15 | 15 | 15 | 15 | 15 | 4 | -1 | 8 | 3 | 1
+tag: SELECT 1
+
+=== #2 (line 2)
+SELECT round(2.5), round(-2.5),round(125.1,-1),round(2.5,4),round(1,3),round(-0.4);
+--
+columns: round (numeric 1700) | round (numeric 1700) | round (numeric 1700) | round (numeric 1700) | round (numeric 1700) | round (numeric 1700)
+row: 3 | -3 | 130 | 2.5000 | 1.000 | 0
+tag: SELECT 1
+
+=== #3 (line 3)
+SELECT trunc(2.59,1),trunc(-129.9,-1),trunc(1.0,4),trunc(2.8),ceil(-1.9),ceiling(1.1),floor(-0.01),sign(-0.00);
+--
+columns: trunc (numeric 1700) | trunc (numeric 1700) | trunc (numeric 1700) | trunc (numeric 1700) | ceil (numeric 1700) | ceiling (numeric 1700) | floor (numeric 1700) | sign (numeric 1700)
+row: 2.5 | -120 | 1.0000 | 2 | -1 | 2 | -1 | 0
+tag: SELECT 1
+
+=== #4 (line 4)
+SELECT round(2.5::float8),trunc(-2.5::float8),ceil(-2.8::float8),floor(-0.1::float8),sqrt(2::float8),sign('NaN'::float8),power(2::float8,3);
+--
+columns: round (float8 701) | trunc (float8 701) | ceil (float8 701) | floor (float8 701) | sqrt (float8 701) | sign (float8 701) | power (float8 701)
+row: 2 | -2 | -2 | -1 | 1.4142135623730951 | 0 | 8
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT round('1.5'),trunc('2.5'),ceil('2.3'),sqrt('2'),sign('-2'),power('2','3');
+--
+ERROR 42725 function trunc(unknown) is not unique [position 21]
+
+=== #6 (line 6)
+SELECT sqrt(2.0),sqrt(4.00),sqrt(100.0),sqrt(10000.0),sqrt(0.0),sqrt(0.01),sqrt(0.00001);
+--
+columns: sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700)
+row: 1.414213562373095 | 2.000000000000000 | 10.000000000000000 | 100.0000000000000 | 0.000000000000000 | 0.10000000000000000 | 0.0031622776601683793
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT power(2.0,3),power(2,3.0),power(3.0,-2),power(2.25,0.5),power(10.0,4),power(0.0,0.0),power(2.0,0.5);
+--
+columns: power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700)
+row: 8.0000000000000000 | 8.0000000000000000 | 0.1111111111111111 | 1.5000000000000000 | 10000.000000000000 | 1.0000000000000000 | 1.4142135623730950
+tag: SELECT 1
+
+=== #8 (line 8)
+SELECT div(-7.5,2),div(7,-2),mod(-7,2),mod(-7.5,2),mod(7::bigint,3),mod(1.20,0.50);
+--
+columns: div (numeric 1700) | div (numeric 1700) | mod (int4 23) | mod (numeric 1700) | mod (int8 20) | mod (numeric 1700)
+row: -3 | -3 | -1 | -1.5 | 1 | 0.20
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT round(NULL),round(NULL,2),sqrt(NULL),mod(NULL,2),div(2,NULL),sign(NULL),power(3,NULL);
+--
+columns: round (float8 701) | round (numeric 1700) | sqrt (float8 701) | mod (int4 23) | div (numeric 1700) | sign (float8 701) | power (float8 701)
+row: NULL | NULL | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT round(1.0::float8,2);
+--
+ERROR 42883 function round(double precision, integer) does not exist [position 8]
+
+=== #11 (line 11)
+SELECT trunc(1.0::float8,2);
+--
+ERROR 42883 function trunc(double precision, integer) does not exist [position 8]
+
+=== #12 (line 12)
+SELECT mod(1::float8, 2);
+--
+ERROR 42883 function mod(double precision, integer) does not exist [position 8]
+
+=== #13 (line 13)
+SELECT div(1::float8,2);
+--
+ERROR 42883 function div(double precision, integer) does not exist [position 8]
+
+=== #14 (line 14)
+SELECT mod(1,0);
+--
+ERROR 22012 division by zero
+
+=== #15 (line 15)
+SELECT mod(1.0,0);
+--
+ERROR 22012 division by zero
+
+=== #16 (line 16)
+SELECT div(1,0);
+--
+ERROR 22012 division by zero
+
+=== #17 (line 17)
+SELECT sqrt(-1);
+--
+ERROR 2201F cannot take square root of a negative number
+
+=== #18 (line 18)
+SELECT sqrt(-1.0);
+--
+ERROR 2201F cannot take square root of a negative number
+
+=== #19 (line 19)
+SELECT power(-2,0.5);
+--
+ERROR 2201F a negative number raised to a non-integer power yields a complex result
+
+=== #20 (line 20)
+SELECT power(0,-1);
+--
+ERROR 2201F zero raised to a negative power is undefined
+
+=== #21 (line 21)
+SELECT power(0.0,-1);
+--
+ERROR 2201F zero raised to a negative power is undefined
+
+=== #22 (line 22)
+SELECT round(true);
+--
+ERROR 42883 function round(boolean) does not exist [position 8]
+
+=== #23 (line 23)
+SELECT round(3.14,2::bigint);
+--
+ERROR 42883 function round(numeric, bigint) does not exist [position 8]
+
+=== #24 (line 24)
+SELECT floor('Infinity'::float8),ceil('-Infinity'::float8),round('NaN'::float8),trunc('NaN'::float8);
+--
+columns: floor (float8 701) | ceil (float8 701) | round (float8 701) | trunc (float8 701)
+row: Infinity | -Infinity | NaN | NaN
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT greatest(1,3,NULL,2),least(NULL,1.2,3),greatest(NULL,NULL);
+--
+columns: greatest (int4 23) | least (numeric 1700) | greatest (text 25)
+row: 3 | 1.2 | NULL
+tag: SELECT 1
+
+=== #26 (line 26)
+SELECT power(2.0,10),power(2.0,-3),power(9.0,0.5),power(10.0,-4),power(0.1,2),power(2.0,1.5);
+--
+columns: power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700)
+row: 1024.0000000000000 | 0.1250000000000000 | 3.0000000000000000 | 0.00010000000000000000 | 0.010000000000000000 | 2.8284271247461901
+tag: SELECT 1
+
+=== #27 (line 27)
+SELECT sqrt(0.1),sqrt(0.0001),sqrt(123456.78),sqrt(9999.99),sqrt(1.00000000000000000000);
+--
+columns: sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700) | sqrt (numeric 1700)
+row: 0.31622776601683793 | 0.01000000000000000 | 351.3641700572214 | 99.999949999987500 | 1.00000000000000000000
+tag: SELECT 1
+
+=== #28 (line 28)
+SELECT round('1.5'),sqrt('2'),sign('-2'),power('2','3');
+--
+columns: round (float8 701) | sqrt (float8 701) | sign (float8 701) | power (float8 701)
+row: 2 | 1.4142135623730951 | -1 | 8
+tag: SELECT 1
+
+=== #29 (line 29)
+SELECT trunc(NULL);
+--
+ERROR 42725 function trunc(unknown) is not unique [position 8]
+
+=== #30 (line 30)
+SELECT round(1.0, -2147483648),trunc(-2.01,-20),mod(-2147483648,-1);
+--
+columns: round (numeric 1700) | trunc (numeric 1700) | mod (int4 23)
+row: 0 | 0 | 0
+tag: SELECT 1
+
+=== #31 (line 31)
+SELECT power(2.0,0),power(2.0,1),power(2.0,2),power(2.0,-1);
+--
+columns: power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700)
+row: 1.0000000000000000 | 2.0000000000000000 | 4.0000000000000000 | 0.5000000000000000
+tag: SELECT 1
+
+=== #32 (line 32)
+SELECT power(100.0,2),power(123.0,2),power(20.0,2),power(0.5,2);
+--
+columns: power (numeric 1700) | power (numeric 1700) | power (numeric 1700) | power (numeric 1700)
+row: 10000.000000000000 | 15129.000000000000 | 400.00000000000000 | 0.2500000000000000
+tag: SELECT 1

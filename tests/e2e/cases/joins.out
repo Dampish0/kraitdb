@@ -1,0 +1,201 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS j_a,j_b;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE j_a (x text, id int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+CREATE TABLE j_b (id int, y text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+INSERT INTO j_a VALUES ('aa',1),('bb',2),('cc',NULL);
+--
+tag: INSERT 0 3
+
+=== #5 (line 6)
+INSERT INTO j_b VALUES (1,'one'),(1,'uno'),(3,'three'),(NULL,'null');
+--
+tag: INSERT 0 4
+
+=== #6 (line 7)
+SELECT a.*, b.* FROM j_a a, j_b b WHERE a.id=b.id ORDER BY y;
+--
+columns: x (text 25) | id (int4 23) | id (int4 23) | y (text 25)
+row: aa | 1 | 1 | one
+row: aa | 1 | 1 | uno
+tag: SELECT 2
+
+=== #7 (line 8)
+SELECT x,y FROM j_a CROSS JOIN j_b ORDER BY 1,2;
+--
+columns: x (text 25) | y (text 25)
+row: aa | null
+row: aa | one
+row: aa | three
+row: aa | uno
+row: bb | null
+row: bb | one
+row: bb | three
+row: bb | uno
+row: cc | null
+row: cc | one
+row: cc | three
+row: cc | uno
+tag: SELECT 12
+
+=== #8 (line 9)
+SELECT * FROM j_a INNER JOIN j_b ON j_a.id=j_b.id ORDER BY y;
+--
+columns: x (text 25) | id (int4 23) | id (int4 23) | y (text 25)
+row: aa | 1 | 1 | one
+row: aa | 1 | 1 | uno
+tag: SELECT 2
+
+=== #9 (line 10)
+SELECT * FROM j_a LEFT OUTER JOIN j_b USING (id) ORDER BY x,y;
+--
+columns: id (int4 23) | x (text 25) | y (text 25)
+row: 1 | aa | one
+row: 1 | aa | uno
+row: 2 | bb | NULL
+row: NULL | cc | NULL
+tag: SELECT 4
+
+=== #10 (line 11)
+SELECT * FROM j_a NATURAL RIGHT JOIN j_b ORDER BY y;
+--
+columns: id (int4 23) | x (text 25) | y (text 25)
+row: NULL | NULL | null
+row: 1 | aa | one
+row: 3 | NULL | three
+row: 1 | aa | uno
+tag: SELECT 4
+
+=== #11 (line 12)
+SELECT *, a.id,b.id FROM j_a a FULL JOIN j_b b USING(id) ORDER BY x,y;
+--
+columns: id (int4 23) | x (text 25) | y (text 25) | id (int4 23) | id (int4 23)
+row: 1 | aa | one | 1 | 1
+row: 1 | aa | uno | 1 | 1
+row: 2 | bb | NULL | 2 | NULL
+row: NULL | cc | NULL | NULL | NULL
+row: NULL | NULL | null | NULL | NULL
+row: 3 | NULL | three | NULL | 3
+tag: SELECT 6
+
+=== #12 (line 13)
+SELECT * FROM j_a a FULL OUTER JOIN j_b b ON a.id=b.id ORDER BY x,y;
+--
+columns: x (text 25) | id (int4 23) | id (int4 23) | y (text 25)
+row: aa | 1 | 1 | one
+row: aa | 1 | 1 | uno
+row: bb | 2 | NULL | NULL
+row: cc | NULL | NULL | NULL
+row: NULL | NULL | NULL | null
+row: NULL | NULL | 3 | three
+tag: SELECT 6
+
+=== #13 (line 14)
+SELECT a.id,count(b.y) FROM j_a a LEFT JOIN j_b b ON a.id=b.id GROUP BY a.id ORDER BY 1;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 2
+row: 2 | 0
+row: NULL | 0
+tag: SELECT 3
+
+=== #14 (line 15)
+SELECT * FROM j_a AS t(n,k) JOIN j_b w(k) USING(k) ORDER BY y;
+--
+columns: k (int4 23) | n (text 25) | y (text 25)
+row: 1 | aa | one
+row: 1 | aa | uno
+tag: SELECT 2
+
+=== #15 (line 16)
+SELECT * FROM j_a a JOIN j_b b USING(id) JOIN j_a c USING(id) ORDER BY y;
+--
+columns: id (int4 23) | x (text 25) | y (text 25) | x (text 25)
+row: 1 | aa | one | aa
+row: 1 | aa | uno | aa
+tag: SELECT 2
+
+=== #16 (line 17)
+SELECT id FROM j_a,j_b;
+--
+ERROR 42702 column reference "id" is ambiguous [position 8]
+
+=== #17 (line 18)
+SELECT j_a.x FROM j_a a;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "j_a" [position 8]
+
+=== #18 (line 19)
+SELECT j_b.* FROM j_b abc;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "j_b" [position 8]
+
+=== #19 (line 20)
+SELECT f.id FROM j_a;
+--
+ERROR 42P01 missing FROM-clause entry for table "f" [position 8]
+
+=== #20 (line 21)
+SELECT j_a.foo FROM j_a;
+--
+ERROR 42703 column j_a.foo does not exist [position 8]
+
+=== #21 (line 22)
+SELECT * FROM j_a a,j_b a;
+--
+ERROR 42712 table name "a" specified more than once
+
+=== #22 (line 23)
+SELECT * FROM j_a t(i,j,k);
+--
+ERROR 42P10 table "t" has 2 columns available but 3 columns specified
+
+=== #23 (line 24)
+SELECT * FROM j_a JOIN j_b USING (q);
+--
+ERROR 42703 column "q" specified in USING clause does not exist in left table
+
+=== #24 (line 25)
+SELECT * FROM j_a JOIN j_b USING (id,id);
+--
+ERROR 42701 column name "id" appears more than once in USING clause
+
+=== #25 (line 26)
+SELECT * FROM j_a a, j_b b JOIN j_a c ON a.id=b.id;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "a" [position 42]
+
+=== #26 (line 27)
+SELECT * FROM j_a JOIN j_b ON j_a.id;
+--
+ERROR 42804 argument of JOIN/ON must be type boolean, not type integer [position 31]
+
+=== #27 (line 28)
+SELECT * FROM j_a JOIN j_b ON count(*)=1;
+--
+ERROR 42803 aggregate functions are not allowed in JOIN conditions [position 31]
+
+=== #28 (line 29)
+SELECT x FROM j_a t(x,x);
+--
+ERROR 42702 column reference "x" is ambiguous [position 8]
+
+=== #29 (line 30)
+DROP TABLE j_a,j_b;
+--
+tag: DROP TABLE

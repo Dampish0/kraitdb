@@ -1,0 +1,562 @@
+//! SELECT analysis and in-memory execution.
+
+use super::*;
+use bind::AggSpec;
+use std::sync::{Arc, Mutex};
+
+/// A CTE is evaluated at first use, once per invocation of its enclosing
+/// query. The defining name's offset identifies it even under shadowing.
+type CachedRows = Arc<Mutex<Option<Vec<Row>>>>;
+
+#[derive(Clone)]
+pub(crate) struct Execution<'a> {
+    pub engine: &'a Engine,
+    ctes: BTreeMap<usize, (&'a Plan, &'a [Value], CachedRows)>,
+}
+
+impl<'a> Execution<'a> {
+    pub fn new(engine: &'a Engine) -> Execution<'a> {
+        Execution { engine, ctes: BTreeMap::new() }
+    }
+
+    pub fn cte(&self, id: usize) -> Result<Vec<Row>, SqlError> {
+        let error = || SqlError::new(codes::INTERNAL_ERROR, String::from("CTE unavailable"));
+        let (plan, outer, cache) = self.ctes.get(&id).ok_or_else(error)?;
+        if let Some(rows) = &*cache.lock().map_err(|_| error())? {
+            return Ok(rows.clone());
+        }
+        let rows = plan.execute(self, outer)?;
+        *cache.lock().map_err(|_| error())? = Some(rows.clone());
+        Ok(rows)
+    }
+}
+
+/// GROUP BY prefers input columns, ORDER BY prefers output names. Positions
+/// refer to the target list after star expansion.
+fn resolve_key(binder: &mut Binder, e: &sql::Expr, targets: &[Target]) -> Result<Bound, SqlError> {
+    let clause = binder.clause;
+    if let ExprKind::Number(text) = &e.kind {
+        if let Ok(n) = text.parse::<i32>() {
+            let t = usize::try_from(n).ok().and_then(|n| n.checked_sub(1)).and_then(|i| targets.get(i));
+            return t.map(|t| t.bound.clone()).ok_or_else(|| SqlError::at(
+                codes::INVALID_COLUMN_REFERENCE, format!("{} position {} is not in select list", clause, n), e.position,
+            ));
+        }
+    }
+    if matches!(e.kind, ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null) {
+        return Err(SqlError::at(codes::SYNTAX_ERROR, format!("non-integer constant in {}", clause), e.position));
+    }
+    if let ExprKind::Column { table: None, name } = &e.kind {
+        if clause == "GROUP BY" && binder.scope.map_or(false, |s| s.columns.iter().any(|c| &c.name == name)) {
+            return binder.bind(e);
+        }
+        let mut matches = targets.iter().filter(|t| &t.name == name);
+        if let Some(first) = matches.next() {
+            if matches.any(|t| t.bound != first.bound) {
+                return Err(SqlError::at(codes::AMBIGUOUS_COLUMN, format!("{} \"{}\" is ambiguous", clause, name), e.position));
+            }
+            return Ok(first.bound.clone());
+        }
+    }
+    binder.bind(e)
+}
+
+fn check_key(b: &Bound) -> Result<(), SqlError> {
+    if matches!(b.kind, Kind::Agg(_)) {
+        return Err(SqlError::at(codes::GROUPING_ERROR, String::from("aggregate functions are not allowed in GROUP BY"), b.pos));
+    }
+    for c in b.children() { check_key(c)?; }
+    Ok(())
+}
+
+/// Stop at an entire grouped expression before checking any column beneath it.
+fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: Option<usize>) -> Result<(), SqlError> {
+    if offset.is_none() && keys.contains(b) { return Ok(()); }
+    match &b.kind {
+        Kind::Column(i) => {
+            let slot = match i.checked_sub(offset.unwrap_or(0)) {
+                Some(index) if index < width => index,
+                _ => return Ok(()),
+            };
+            if let Some(c) = scope.columns.get(slot) {
+                if scope.dependent(&c.table, keys) || keys.iter().any(|k| k.kind == Kind::Column(slot)) {
+                    return Ok(());
+                }
+                let message = if offset.is_some() {
+                    format!("subquery uses ungrouped column \"{}.{}\" from outer query", c.table, c.name)
+                } else {
+                    format!("column \"{}.{}\" must appear in the GROUP BY clause or be used in an aggregate function", c.table, c.name)
+                };
+                return Err(SqlError::at(codes::GROUPING_ERROR, message, b.pos));
+            }
+        }
+        Kind::Scalar(plan) | Kind::Exists(plan) | Kind::Quantified { plan, .. } => {
+            plan.check_outer(keys, scope, width, offset.unwrap_or(0))?;
+        }
+        _ => {}
+    }
+    for c in b.children() { check_group(c, keys, scope, width, offset)?; }
+    Ok(())
+}
+
+impl Plan {
+    /// Inner columns and outer columns share an evaluation row. Only slots
+    /// in the enclosing query's range are subject to its grouping rules.
+    fn check_outer(&self, keys: &[Bound], scope: &Scope, width: usize, base: usize) -> Result<(), SqlError> {
+        let offset = Some(base.saturating_add(self.width));
+        let check = |b: &Bound| check_group(b, keys, scope, width, offset);
+        for t in &self.targets { check(&t.bound)?; }
+        for k in &self.sort { check(&k.bound)?; }
+        for b in &self.group { check(b)?; }
+        if let Some(b) = &self.filter { check(b)?; }
+        if let Some(b) = &self.having { check(b)?; }
+        for spec in &self.aggregates {
+            if let Some(b) = &spec.arg { check(b)?; }
+            if let Some(b) = &spec.separator { check(b)?; }
+        }
+        for input in &self.inputs {
+            for (on, slots) in input.predicates() {
+                check_group(on, keys, scope, width, Some(base.saturating_add(slots)))?;
+            }
+        }
+        if let Some(set) = &self.set {
+            set.left.check_outer(keys, scope, width, base)?;
+            set.right.check_outer(keys, scope, width, base)?;
+        }
+        Ok(())
+    }
+}
+
+/// DISTINCT ON may permute its leading keys. Once an unrelated sort key
+/// occurs, every ON expression must already be accounted for.
+fn bind_distinct(
+    binder: &mut Binder, s: &Select, targets: &[Target], sort: &mut Vec<SortKey>,
+) -> Result<Option<Vec<usize>>, SqlError> {
+    let expressions = match &s.distinct {
+        Some(keys) => keys,
+        None => return Ok(None),
+    };
+    if expressions.is_empty() {
+        for (k, item) in sort.iter().zip(s.order_by.iter()) {
+            if !targets.iter().any(|t| t.bound == k.bound) {
+                return Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE,
+                    String::from("for SELECT DISTINCT, ORDER BY expressions must appear in select list"), leftmost(&item.expr)));
+            }
+        }
+        return Ok(Some(Vec::new()));
+    }
+    binder.clause = "DISTINCT ON";
+    let mut keys = Vec::new();
+    for e in expressions {
+        keys.push(resolve_key(binder, e, targets)?);
+    }
+    let mut indices = Vec::new();
+    let mut skipped = false;
+    let mismatch = |e: &sql::Expr| SqlError::at(codes::INVALID_COLUMN_REFERENCE,
+        String::from("SELECT DISTINCT ON expressions must match initial ORDER BY expressions"), leftmost(e));
+    for (i, k) in sort.iter().enumerate() {
+        match keys.iter().zip(expressions.iter()).find(|(b, _)| **b == k.bound) {
+            Some((_, e)) if skipped => return Err(mismatch(e)),
+            Some(_) => indices.push(i),
+            None => skipped = true,
+        }
+    }
+    for (bound, e) in keys.into_iter().zip(expressions.iter()) {
+        if !sort.iter().any(|k| k.bound == bound) {
+            if skipped { return Err(mismatch(e)); }
+            indices.push(sort.len());
+            sort.push(SortKey { bound, descending: false, nulls_first: false });
+        }
+    }
+    Ok(Some(indices))
+}
+
+struct Group {
+    row: Row,
+    states: Vec<AggState>,
+}
+
+impl Group {
+    fn new(row: &[Value], specs: &[AggSpec]) -> Group {
+        Group { row: row.to_vec(), states: specs.iter().map(AggState::new).collect() }
+    }
+}
+
+/// A group retains one representative row. Binding proves every non-aggregate
+/// expression has the same value throughout the group.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Plan {
+    inputs: Vec<join::Input>,
+    ctes: Vec<(usize, Plan)>,
+    set: Option<Box<SetPlan>>,
+    width: usize,
+    pub(super) targets: Vec<Target>,
+    filter: Option<Bound>,
+    group: Vec<Bound>,
+    aggregates: Vec<AggSpec>,
+    having: Option<Bound>,
+    sort: Vec<SortKey>,
+    distinct: Option<Vec<usize>>,
+    limit: Option<Bound>,
+    offset: Option<Bound>,
+}
+
+impl Plan {
+    /// EXISTS only needs the presence of a row. Its target expressions are
+    /// never evaluated, but a global aggregate still produces its empty group.
+    pub fn for_exists(&mut self) {
+        self.targets.clear();
+        if self.offset.is_none() {
+            self.sort.clear();
+            self.distinct = None;
+            if self.limit.is_none() {
+                self.limit = Some(Bound { kind: Kind::Const(Value::Int8(1)), ty: Type::Int8, typmod: -1, pos: 0 });
+            }
+        }
+    }
+
+    fn project(&self, engine: &Execution, row: &[Value], finished: &[Value]) -> Result<(Row, Row), SqlError> {
+        let mut values = Vec::new();
+        for t in &self.targets { values.push(eval(engine, &t.bound, row, finished)?); }
+        let mut keys = Vec::new();
+        for k in &self.sort { keys.push(eval(engine, &k.bound, row, finished)?); }
+        Ok((values, keys))
+    }
+
+    pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        let mut nested;
+        let engine = if self.ctes.is_empty() {
+            engine
+        } else {
+            nested = engine.clone();
+            for (id, plan) in &self.ctes {
+                nested.ctes.insert(*id, (plan, outer, Arc::new(Mutex::new(None))));
+            }
+            &nested
+        };
+        let offset = eval_limit(engine, &self.offset, "OFFSET")?.unwrap_or(0);
+        let limit = eval_limit(engine, &self.limit, "LIMIT")?.unwrap_or(usize::MAX);
+        if limit == 0 { return Ok(Vec::new()); }
+        let grouped = !self.aggregates.is_empty() || !self.group.is_empty() || self.having.is_some();
+        let mut empty = vec![Value::Null; self.width];
+        empty.extend_from_slice(outer);
+        let mut groups = BTreeMap::new();
+        if grouped && self.group.is_empty() {
+            groups.insert(Vec::new(), Group::new(&empty, &self.aggregates));
+        }
+        let mut output = Vec::new();
+        let mut source = match &self.set {
+            Some(set) => set.execute(engine, outer)?,
+            None => join::scan(engine, &self.inputs, outer)?,
+        };
+        for row in &mut source {
+            row.extend_from_slice(outer);
+            if self.distinct.is_none() && self.sort.is_empty() && output.len() >= offset.saturating_add(limit) { break; }
+            if let Some(f) = &self.filter {
+                if !is_true(&eval(engine, f, row, &[])?) { continue; }
+            }
+            if grouped {
+                let mut key = Vec::new();
+                for b in &self.group {
+                    catalog::encode_key_part(&eval(engine, b, row, &[])?, &mut key);
+                }
+                let g = groups.entry(key).or_insert_with(|| Group::new(row, &self.aggregates));
+                for (spec, state) in self.aggregates.iter().zip(g.states.iter_mut()) {
+                    state.step(engine, spec, row)?;
+                }
+            } else {
+                output.push(self.project(engine, row, &[])?);
+            }
+        }
+        for (_, g) in groups {
+            let mut finished = Vec::new();
+            for state in g.states { finished.push(state.finish()?); }
+            if let Some(h) = &self.having {
+                if !is_true(&eval(engine, h, &g.row, &finished)?) { continue; }
+            }
+            output.push(self.project(engine, &g.row, &finished)?);
+        }
+        if !self.sort.is_empty() {
+            output.sort_by(|a, b| compare_keys(&a.1, &b.1, &self.sort));
+        }
+        if let Some(indices) = &self.distinct {
+            let mut seen = BTreeSet::new();
+            output.retain(|(row, keys)| {
+                let mut key = Vec::new();
+                if indices.is_empty() {
+                    for v in row { catalog::encode_key_part(v, &mut key); }
+                } else {
+                    for &i in indices {
+                        if let Some(v) = keys.get(i) { catalog::encode_key_part(v, &mut key); }
+                    }
+                }
+                seen.insert(key)
+            });
+        }
+        Ok(output.into_iter().skip(offset).take(limit).map(|(values, _)| values).collect())
+    }
+}
+
+impl Engine {
+    pub(super) fn plan(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>) -> Result<Plan, SqlError> {
+        self.plan_branch(s, outer, hidden, true)
+    }
+
+    fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
+        let mut env = hidden.cloned().unwrap_or_default();
+        if hidden.is_none() {
+            if let Some(scope) = outer { env.ctes = scope.ctes.clone(); }
+        }
+        let mut ctes = Vec::new();
+        let mut names = BTreeSet::new();
+        for c in &s.ctes {
+            let at = c.name.position;
+            if !names.insert(c.name.name.clone()) {
+                return Err(SqlError::at("42712", format!("WITH query name \"{}\" specified more than once", c.name.name), at));
+            }
+            let plan = self.plan(&c.query, outer, Some(&env))?;
+            if c.columns.len() > plan.targets.len() {
+                return Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE, format!(
+                    "WITH query \"{}\" has {} columns available but {} columns specified",
+                    c.name.name, plan.targets.len(), c.columns.len()), at));
+            }
+            let mut slots = Vec::new();
+            for (i, t) in plan.targets.iter().enumerate() {
+                slots.push(join::Slot {
+                    name: c.columns.get(i).map_or_else(|| t.name.clone(), |a| a.name.clone()),
+                    table: c.name.name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
+                });
+            }
+            env.ctes.insert(c.name.name.clone(), (at, slots));
+            ctes.push((at, plan));
+        }
+        let (mut namespace, inputs) = join::bind_from(self, &env, &s.from, outer)?;
+        let mut set = None;
+        let mut targets = Vec::new();
+        if let Some(compound) = &s.set {
+            let (branches, columns) = self.plan_set(compound, outer, Some(&env))?;
+            set = Some(Box::new(branches));
+            targets = columns;
+            for (i, t) in targets.iter().enumerate() {
+                namespace.visible.push(i);
+                namespace.columns.push(join::Slot {
+                    name: t.name.clone(), table: String::new(), ty: t.bound.ty, typmod: t.bound.typmod, origin: None,
+                });
+            }
+        }
+        let width = namespace.columns.len();
+        namespace.enclose(outer, hidden);
+        let scope = Some(&namespace);
+        let mut binder = Binder::query(self, scope, "SELECT");
+        binder.aggregates_allowed = true;
+        for item in &s.items {
+            match item {
+                SelectItem::Wildcard { position } | SelectItem::TableWildcard { position, .. } => {
+                    let scope = match if s.from.is_empty() { None } else { scope } {
+                        Some(scope) => scope,
+                        None => {
+                            return Err(match item {
+                                SelectItem::TableWildcard { table, .. } => SqlError::at(
+                                    codes::UNDEFINED_TABLE,
+                                    format!("missing FROM-clause entry for table \"{}\"", table),
+                                    *position,
+                                ),
+                                _ => SqlError::at(
+                                    codes::SYNTAX_ERROR,
+                                    String::from("SELECT * with no tables specified is not valid"),
+                                    *position,
+                                ),
+                            })
+                        }
+                    };
+                    let slots = match item {
+                        SelectItem::TableWildcard { table, .. } => scope.star(table, *position)?,
+                        _ => scope.visible.as_slice(),
+                    };
+                    for &i in slots {
+                        if let Some(column) = scope.columns.get(i) {
+                            let bound = binder.column_at(i, *position)?;
+                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin });
+                        }
+                    }
+                }
+                SelectItem::Expr { expr, alias } => {
+                    let bound = binder.bind(expr)?;
+                    let bound = if resolve_unknown && bound.ty == Type::Unknown { binder.coerce_implicit(bound, Type::Text)? } else { bound };
+                    let origin = match bound.kind {
+                        Kind::Column(i) => namespace.columns.get(i).and_then(|c| c.origin),
+                        _ => None,
+                    };
+                    let name = match (alias, &bound.kind) {
+                        (Some(a), _) => a.clone(),
+                        (None, Kind::Scalar(plan)) => plan.targets.first().map_or_else(|| column_name(expr), |t| t.name.clone()),
+                        _ => column_name(expr),
+                    };
+                    targets.push(Target { bound, name, origin });
+                }
+            }
+        }
+
+        let filter = match &s.filter {
+            Some(e) => {
+                let mut where_binder = Binder::query(self, scope, "WHERE");
+                let b = where_binder.bind(e)?;
+                Some(where_binder.require_bool(b, "WHERE")?)
+            }
+            None => None,
+        };
+
+        binder.clause = "HAVING";
+        let having = match &s.having {
+            Some(e) => {
+                let b = binder.bind(e)?;
+                Some(binder.require_bool(b, "HAVING")?)
+            }
+            None => None,
+        };
+        binder.clause = "ORDER BY";
+        let mut sort = Vec::new();
+        for item in &s.order_by {
+            let bound = resolve_key(&mut binder, &item.expr, &targets)?;
+            if set.is_some() && !matches!(bound.kind, Kind::Column(_)) {
+                return Err(SqlError::at(codes::FEATURE_NOT_SUPPORTED,
+                    String::from("invalid UNION/INTERSECT/EXCEPT ORDER BY clause"), leftmost(&item.expr)));
+            }
+            sort.push(SortKey {
+                bound,
+                descending: item.descending,
+                nulls_first: item.nulls_first.unwrap_or(item.descending),
+            });
+        }
+        binder.clause = "GROUP BY";
+        binder.aggregates_allowed = false;
+        let mut group = Vec::new();
+        for e in &s.group_by {
+            let b = resolve_key(&mut binder, e, &targets)?;
+            check_key(&b)?;
+            group.push(b);
+        }
+        binder.aggregates_allowed = true;
+        let distinct = bind_distinct(&mut binder, s, &targets, &mut sort)?;
+        let offset = match &s.offset {
+            Some(e) => Some(bind_limit(self, &env, e, "OFFSET")?),
+            None => None,
+        };
+        let limit = match &s.limit {
+            Some(e) => Some(bind_limit(self, &env, e, "LIMIT")?),
+            None => None,
+        };
+        let aggregates = binder.aggregates;
+        if !aggregates.is_empty() || !group.is_empty() || having.is_some() {
+            for t in &targets { check_group(&t.bound, &group, &namespace, width, None)?; }
+            for k in &sort { check_group(&k.bound, &group, &namespace, width, None)?; }
+            if let Some(h) = &having { check_group(h, &group, &namespace, width, None)?; }
+        }
+        Ok(Plan { inputs, ctes, set, width, targets, filter, group, aggregates, having, sort, distinct, limit, offset })
+    }
+
+    pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
+        let plan = self.plan(s, None, None)?;
+        let values = plan.execute(&Execution::new(self), &[])?;
+        let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| format_row(r)).collect();
+        let targets = &plan.targets;
+        let columns = targets
+            .iter()
+            .map(|t| Column {
+                name: t.name.clone(),
+                type_oid: t.bound.ty.oid(),
+                type_size: t.bound.ty.size(),
+                type_modifier: t.bound.typmod,
+                table_oid: t.origin.map_or(0, |o| o.0),
+                column_number: t.origin.map_or(0, |o| o.1),
+            })
+            .collect();
+        let tag = format!("SELECT {}", rows.len());
+        Ok(QueryResult { columns: Some(columns), rows, tag, notices: Vec::new() })
+    }
+}
+
+/// Intermediate types are fixed pairwise. Unknown constants acquire the
+/// selected type in the leaf, before execution, preserving error locations.
+#[derive(Debug, Clone, PartialEq)]
+struct SetPlan {
+    op: sql::SetOp,
+    all: bool,
+    left: Plan,
+    right: Plan,
+    types: Vec<Type>,
+}
+
+impl Engine {
+    fn plan_set(&self, s: &sql::Compound, outer: Option<&Scope>, hidden: Option<&Scope>)
+        -> Result<(SetPlan, Vec<Target>), SqlError> {
+        let mut left = self.plan_branch(&s.left, outer, hidden, false)?;
+        let mut right = self.plan_branch(&s.right, outer, hidden, false)?;
+        let name = s.op.name();
+        if left.targets.len() != right.targets.len() {
+            let pos = right.targets.first().map_or(0, |t| t.bound.pos);
+            return Err(SqlError::at(codes::SYNTAX_ERROR,
+                format!("each {} query must have the same number of columns", name), pos));
+        }
+        let mut types = Vec::new();
+        let mut targets = Vec::new();
+        let mut binder = Binder::new(None, "set operation");
+        for (i, (a, b)) in left.targets.iter_mut().zip(right.targets.iter_mut()).enumerate() {
+            let ty = bind::common_type(&[a.bound.clone(), b.bound.clone()], name)?;
+            let typmod = if a.bound.ty == b.bound.ty && a.bound.typmod == b.bound.typmod { a.bound.typmod } else { -1 };
+            for col in [&mut a.bound, &mut b.bound] {
+                if col.ty == Type::Unknown { *col = binder.coerce_implicit(col.clone(), ty)?; }
+            }
+            types.push(ty);
+            let bound = Bound { kind: Kind::Column(i), ty, typmod, pos: a.bound.pos };
+            targets.push(Target { bound, name: a.name.clone(), origin: None });
+        }
+        Ok((SetPlan { op: s.op, all: s.all, left, right, types }, targets))
+    }
+}
+
+fn row_key(row: &[Value]) -> Vec<u8> {
+    let mut key = Vec::new();
+    for value in row { catalog::encode_key_part(value, &mut key); }
+    key
+}
+
+impl SetPlan {
+    fn rows(&self, engine: &Execution, plan: &Plan, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        let mut rows = plan.execute(engine, outer)?;
+        for row in &mut rows {
+            for ((v, target), &ty) in row.iter_mut().zip(plan.targets.iter()).zip(self.types.iter()) {
+                if target.bound.ty != ty { *v = types::cast(v, target.bound.ty, ty)?; }
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Count right-side occurrences. ALL consumes one occurrence per match,
+    /// while DISTINCT visits each left key once, including NULL.
+    fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        let mut left = self.rows(engine, &self.left, outer)?;
+        let right = self.rows(engine, &self.right, outer)?;
+        let mut seen = BTreeSet::new();
+        if self.op == sql::SetOp::Union {
+            left.extend(right);
+            if !self.all { left.retain(|row| seen.insert(row_key(row))); }
+            return Ok(left);
+        }
+        let mut counts = BTreeMap::new();
+        for row in right {
+            let n = counts.entry(row_key(&row)).or_insert(0usize);
+            *n = n.saturating_add(1);
+        }
+        left.retain(|row| {
+            let key = row_key(row);
+            if !self.all && !seen.insert(key.clone()) { return false; }
+            let found = match counts.get_mut(&key) {
+                Some(n) if *n > 0 => { *n -= 1; true }
+                _ => false,
+            };
+            found == (self.op == sql::SetOp::Intersect)
+        });
+        Ok(left)
+    }
+}

@@ -10,6 +10,12 @@
 mod bind;
 mod catalog;
 mod eval;
+mod query;
+mod alter;
+mod functions;
+mod md5;
+mod join;
+use query::Execution;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +26,8 @@ use sql::{
 };
 use types::{codes, format_text, SqlError, Type, Value};
 
-use bind::{column_name, leftmost, resolve_type, Binder, Bound, Coercion, Kind, Scope};
+use bind::{column_name, leftmost, resolve_type, Binder, Bound, Coercion, Kind};
+use join::Scope;
 use catalog::{display, ColumnDef, Row, Table};
 use eval::{eval, AggState};
 
@@ -94,6 +101,7 @@ pub struct Engine {
 }
 
 /// A column of a `SELECT`'s result.
+#[derive(Debug, Clone, PartialEq)]
 struct Target {
     bound: Bound,
     name: String,
@@ -101,6 +109,7 @@ struct Target {
     origin: Option<(u32, i16)>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
 struct SortKey {
     bound: Bound,
     descending: bool,
@@ -167,8 +176,8 @@ fn compare_keys(a: &[Value], b: &[Value], keys: &[SortKey]) -> Ordering {
 }
 
 /// Binds `LIMIT` or `OFFSET`, which must be a `bigint` that uses no columns.
-fn bind_limit(e: &sql::Expr, clause: &'static str) -> Result<Bound, SqlError> {
-    let mut binder = Binder::new(None, clause);
+fn bind_limit(engine: &Engine, scope: &Scope, e: &sql::Expr, clause: &'static str) -> Result<Bound, SqlError> {
+    let mut binder = Binder::query(engine, Some(scope), clause);
     binder.column_ban = Some((
         codes::INVALID_COLUMN_REFERENCE,
         if clause == "LIMIT" {
@@ -190,12 +199,12 @@ fn bind_limit(e: &sql::Expr, clause: &'static str) -> Result<Bound, SqlError> {
 }
 
 /// Evaluates a bound `LIMIT` or `OFFSET`; `None` means no limit.
-fn eval_limit(b: &Option<Bound>, clause: &str) -> Result<Option<usize>, SqlError> {
+fn eval_limit(engine: &Execution, b: &Option<Bound>, clause: &str) -> Result<Option<usize>, SqlError> {
     let b = match b {
         Some(b) => b,
         None => return Ok(None),
     };
-    match eval(b, &[], &[])? {
+    match eval(engine, b, &[], &[])? {
         Value::Int8(n) if n < 0 => Err(SqlError::new(
             if clause == "LIMIT" { codes::INVALID_ROW_COUNT_IN_LIMIT_CLAUSE } else { codes::INVALID_ROW_COUNT_IN_RESULT_OFFSET_CLAUSE },
             format!("{} must not be negative", clause),
@@ -226,6 +235,9 @@ fn default_binder() -> Binder<'static> {
 /// Applies a column's length limit and the table's `NOT NULL` constraints to a new row.
 fn check_row(table: &Table, mut row: Row) -> Result<Row, SqlError> {
     for (i, column) in table.columns.iter().enumerate() {
+        if let (Some(n), Some(v)) = (column.max_length, row.get_mut(i)) {
+            if let Value::Bpchar(s) = v { *v = types::bpchar(s, n, false)?; }
+        }
         if let (Some(n), Some(Value::Text(s))) = (column.max_length, row.get_mut(i)) {
             if s.chars().count() > n {
                 if s.chars().skip(n).all(|c| c == ' ') {
@@ -335,6 +347,12 @@ impl Engine {
             Statement::Insert(s) => self.insert(s, undo),
             Statement::Update(s) => self.update(s, undo),
             Statement::Delete(s) => self.delete(s, undo),
+            Statement::Alter(name, action) => self.alter(name, action, undo),
+            Statement::Truncate(names) => self.truncate(names, undo),
+            Statement::Maintenance { vacuum, table } => {
+                if let Some(name) = table { self.ddl_table(name)?; }
+                Ok(QueryResult::command(String::from(if *vacuum { "VACUUM" } else { "ANALYZE" })))
+            }
             Statement::CreateTable(s) => self.create_table(s, undo),
             Statement::DropTable(s) => self.drop_table(s, undo),
             Statement::Begin => Err(SqlError::new(
@@ -370,249 +388,6 @@ impl Engine {
                 name.position,
             )),
         }
-    }
-
-    fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
-        let table = match &s.from {
-            Some(r) => Some((self.lookup(&r.name)?, r.alias.as_deref())),
-            None => None,
-        };
-        let scope = table.map(|(t, alias)| Scope {
-            name: alias.unwrap_or(t.name.as_str()),
-            table_name: t.name.as_str(),
-            aliased: alias.is_some(),
-            columns: t.columns.as_slice(),
-        });
-        let table_oid = table.map_or(0, |(t, _)| t.oid);
-
-        let mut binder = Binder::new(scope, "SELECT");
-        binder.aggregates_allowed = true;
-        let mut targets: Vec<Target> = Vec::new();
-        for item in &s.items {
-            match item {
-                SelectItem::Wildcard { position } | SelectItem::TableWildcard { position, .. } => {
-                    let scope = match scope {
-                        Some(scope) => scope,
-                        None => {
-                            return Err(match item {
-                                SelectItem::TableWildcard { table, .. } => SqlError::at(
-                                    codes::UNDEFINED_TABLE,
-                                    format!("missing FROM-clause entry for table \"{}\"", table),
-                                    *position,
-                                ),
-                                _ => SqlError::at(
-                                    codes::SYNTAX_ERROR,
-                                    String::from("SELECT * with no tables specified is not valid"),
-                                    *position,
-                                ),
-                            })
-                        }
-                    };
-                    if let SelectItem::TableWildcard { table, .. } = item {
-                        if table != scope.name {
-                            let message = if scope.aliased && table == scope.table_name {
-                                format!("invalid reference to FROM-clause entry for table \"{}\"", table)
-                            } else {
-                                format!("missing FROM-clause entry for table \"{}\"", table)
-                            };
-                            return Err(SqlError::at(codes::UNDEFINED_TABLE, message, *position));
-                        }
-                    }
-                    for (i, column) in scope.columns.iter().enumerate() {
-                        let bound = binder.column_at(i, *position)?;
-                        targets.push(Target {
-                            bound,
-                            name: column.name.clone(),
-                            origin: Some((table_oid, column_number(i))),
-                        });
-                    }
-                }
-                SelectItem::Expr { expr, alias } => {
-                    let bound = binder.bind(expr)?;
-                    let bound = if bound.ty == Type::Unknown { binder.coerce_implicit(bound, Type::Text)? } else { bound };
-                    let origin = match bound.kind {
-                        Kind::Column(i) => Some((table_oid, column_number(i))),
-                        _ => None,
-                    };
-                    let name = match alias {
-                        Some(a) => a.clone(),
-                        None => column_name(expr),
-                    };
-                    targets.push(Target { bound, name, origin });
-                }
-            }
-        }
-
-        let filter = match &s.filter {
-            Some(e) => {
-                let mut where_binder = Binder::new(scope, "WHERE");
-                let b = where_binder.bind(e)?;
-                Some(where_binder.require_bool(b, "WHERE")?)
-            }
-            None => None,
-        };
-
-        binder.clause = "ORDER BY";
-        let mut sort_keys: Vec<SortKey> = Vec::new();
-        for item in &s.order_by {
-            let e = &item.expr;
-            let by_position = match &e.kind {
-                ExprKind::Number(text) => text.parse::<i32>().ok(),
-                _ => None,
-            };
-            let bound = if let Some(n) = by_position {
-                let target = usize::try_from(n).ok().and_then(|n| n.checked_sub(1)).and_then(|i| targets.get(i));
-                match target {
-                    Some(t) => t.bound.clone(),
-                    None => {
-                        return Err(SqlError::at(
-                            codes::INVALID_COLUMN_REFERENCE,
-                            format!("ORDER BY position {} is not in select list", n),
-                            e.position,
-                        ))
-                    }
-                }
-            } else {
-                let mut by_name: Option<&Target> = None;
-                if let ExprKind::Column { table: None, name } = &e.kind {
-                    for t in targets.iter().filter(|t| &t.name == name) {
-                        match by_name {
-                            None => by_name = Some(t),
-                            Some(first) => {
-                                let same = match (&first.bound.kind, &t.bound.kind) {
-                                    (Kind::Column(a), Kind::Column(b)) => a == b,
-                                    _ => false,
-                                };
-                                if !same {
-                                    return Err(SqlError::at(
-                                        codes::AMBIGUOUS_COLUMN,
-                                        format!("ORDER BY \"{}\" is ambiguous", name),
-                                        e.position,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                match by_name {
-                    Some(t) => t.bound.clone(),
-                    None => {
-                        let b = binder.bind(e)?;
-                        if b.ty == Type::Unknown {
-                            binder.coerce_implicit(b, Type::Text)?
-                        } else {
-                            b
-                        }
-                    }
-                }
-            };
-            sort_keys.push(SortKey {
-                bound,
-                descending: item.descending,
-                nulls_first: item.nulls_first.unwrap_or(item.descending),
-            });
-        }
-
-        let offset = match &s.offset {
-            Some(e) => Some(bind_limit(e, "OFFSET")?),
-            None => None,
-        };
-        let limit = match &s.limit {
-            Some(e) => Some(bind_limit(e, "LIMIT")?),
-            None => None,
-        };
-
-        let aggregates = std::mem::take(&mut binder.aggregates);
-        if !aggregates.is_empty() {
-            if let Some((name, position)) = binder.bare_column.take() {
-                return Err(SqlError::at(
-                    codes::GROUPING_ERROR,
-                    format!("column \"{}\" must appear in the GROUP BY clause or be used in an aggregate function", name),
-                    position,
-                ));
-            }
-        }
-
-        // Execution.
-        let offset = eval_limit(&offset, "OFFSET")?.unwrap_or(0);
-        let limit = eval_limit(&limit, "LIMIT")?;
-        let empty_row: Vec<Value> = Vec::new();
-        let one_empty_row = [empty_row];
-        let source: &[Row] = match table {
-            Some((t, _)) => t.rows.as_slice(),
-            None => &one_empty_row,
-        };
-        // Without ORDER BY, the scan can stop once the rows that will be returned are found.
-        let enough = match limit {
-            Some(l) if sort_keys.is_empty() && aggregates.is_empty() => Some(offset.saturating_add(l)),
-            _ => None,
-        };
-        let mut states: Vec<AggState> = aggregates.iter().map(AggState::new).collect();
-        let mut output: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
-        for row in source {
-            if enough.map_or(false, |n| output.len() >= n) {
-                break;
-            }
-            if let Some(f) = &filter {
-                if !is_true(&eval(f, row, &[])?) {
-                    continue;
-                }
-            }
-            if !aggregates.is_empty() {
-                for (spec, state) in aggregates.iter().zip(states.iter_mut()) {
-                    let value = match &spec.arg {
-                        Some(arg) => eval(arg, row, &[])?,
-                        None => Value::Null,
-                    };
-                    state.add(spec.func, value)?;
-                }
-                continue;
-            }
-            let mut values = Vec::new();
-            for t in &targets {
-                values.push(eval(&t.bound, row, &[])?);
-            }
-            let mut keys = Vec::new();
-            for k in &sort_keys {
-                keys.push(eval(&k.bound, row, &[])?);
-            }
-            output.push((values, keys));
-        }
-        if !aggregates.is_empty() {
-            let finished: Vec<Value> = states.into_iter().map(AggState::finish).collect();
-            let mut values = Vec::new();
-            for t in &targets {
-                values.push(eval(&t.bound, &[], &finished)?);
-            }
-            let mut keys = Vec::new();
-            for k in &sort_keys {
-                keys.push(eval(&k.bound, &[], &finished)?);
-            }
-            output.push((values, keys));
-        }
-        if !sort_keys.is_empty() {
-            output.sort_by(|a, b| compare_keys(&a.1, &b.1, &sort_keys));
-        }
-        let rows: Vec<Vec<Option<String>>> = output
-            .iter()
-            .skip(offset)
-            .take(limit.unwrap_or(usize::MAX))
-            .map(|(values, _)| format_row(values))
-            .collect();
-
-        let columns = targets
-            .iter()
-            .map(|t| Column {
-                name: t.name.clone(),
-                type_oid: t.bound.ty.oid(),
-                type_size: t.bound.ty.size(),
-                type_modifier: t.bound.typmod,
-                table_oid: t.origin.map_or(0, |o| o.0),
-                column_number: t.origin.map_or(0, |o| o.1),
-            })
-            .collect();
-        let tag = format!("SELECT {}", rows.len());
-        Ok(QueryResult { columns: Some(columns), rows, tag, notices: Vec::new() })
     }
 
     fn insert(&mut self, s: &Insert, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
@@ -666,7 +441,7 @@ impl Engine {
                             position,
                         ));
                     }
-                    let mut binder = Binder::new(None, "VALUES");
+                    let mut binder = Binder::query(self, None, "VALUES");
                     let mut exprs: Vec<Option<Bound>> = Vec::new();
                     for e in values {
                         if matches!(e.kind, ExprKind::Default) {
@@ -720,26 +495,22 @@ impl Engine {
             }
         }
 
+        let mut pending = Vec::new();
+        for bound in &bound_rows {
+            let mut row = Vec::new();
+            for b in bound { row.push(eval(&Execution::new(self), b, &[], &[])?); }
+            pending.push(row);
+        }
         let name = table.name.clone();
         let table = match self.tables.get_mut(&name) {
             Some(t) => t,
             None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
         };
-        undo.push(Undo::Appended { table: name, len: table.rows.len() });
+        undo.push(Undo::Appended { table: name, len: table.scan().len() });
         let mut count: u64 = 0;
-        for bound in &bound_rows {
-            let mut row = Vec::new();
-            for b in bound {
-                row.push(eval(b, &[], &[])?);
-            }
+        for row in pending {
             let row = check_row(table, row)?;
-            if let Some(key) = table.key_of(&row) {
-                if table.keys.contains(&key) {
-                    return Err(duplicate_key(table, &row));
-                }
-                table.keys.insert(key);
-            }
-            table.rows.push(row);
+            table.insert(row)?;
             count += 1;
         }
         Ok(QueryResult::command(format!("INSERT 0 {}", count)))
@@ -747,22 +518,16 @@ impl Engine {
 
     fn update(&mut self, s: &Update, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
         let table = self.lookup(&s.table.name)?;
-        let alias = s.table.alias.as_deref();
-        let scope = Scope {
-            name: alias.unwrap_or(table.name.as_str()),
-            table_name: table.name.as_str(),
-            aliased: alias.is_some(),
-            columns: table.columns.as_slice(),
-        };
+        let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
             Some(e) => {
-                let mut binder = Binder::new(Some(scope), "WHERE");
+                let mut binder = Binder::query(self, Some(&scope), "WHERE");
                 let b = binder.bind(e)?;
                 Some(binder.require_bool(b, "WHERE")?)
             }
             None => None,
         };
-        let mut binder = Binder::new(Some(scope), "UPDATE");
+        let mut binder = Binder::query(self, Some(&scope), "UPDATE");
         let mut values: Vec<Option<Bound>> = Vec::new();
         for assignment in &s.assignments {
             if matches!(assignment.value.kind, ExprKind::Default) {
@@ -801,23 +566,19 @@ impl Engine {
         }
 
         let name = table.name.clone();
-        let table = match self.tables.get_mut(&name) {
-            Some(t) => t,
-            None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
-        };
         let mut new_rows: Vec<Row> = Vec::new();
         let mut keys = table.keys.clone();
         let mut count: u64 = 0;
-        for old in &table.rows {
+        for old in table.scan() {
             if let Some(f) = &filter {
-                if !is_true(&eval(f, old, &[])?) {
+                if !is_true(&eval(&Execution::new(self), f, old, &[])?) {
                     new_rows.push(old.clone());
                     continue;
                 }
             }
             let mut row = old.clone();
             for (index, b) in &assignments {
-                let value = eval(b, old, &[])?;
+                let value = eval(&Execution::new(self), b, old, &[])?;
                 if let Some(slot) = row.get_mut(*index) {
                     *slot = value;
                 }
@@ -838,7 +599,11 @@ impl Engine {
             new_rows.push(row);
             count += 1;
         }
-        let old_rows = std::mem::replace(&mut table.rows, new_rows);
+        let table = match self.tables.get_mut(&name) {
+            Some(t) => t,
+            None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
+        };
+        let old_rows = table.replace(new_rows);
         let old_keys = std::mem::replace(&mut table.keys, keys);
         undo.push(Undo::Replaced { table: name, rows: old_rows, keys: old_keys });
         Ok(QueryResult::command(format!("UPDATE {}", count)))
@@ -846,16 +611,10 @@ impl Engine {
 
     fn delete(&mut self, s: &Delete, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
         let table = self.lookup(&s.table.name)?;
-        let alias = s.table.alias.as_deref();
-        let scope = Scope {
-            name: alias.unwrap_or(table.name.as_str()),
-            table_name: table.name.as_str(),
-            aliased: alias.is_some(),
-            columns: table.columns.as_slice(),
-        };
+        let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
             Some(e) => {
-                let mut binder = Binder::new(Some(scope), "WHERE");
+                let mut binder = Binder::query(self, Some(&scope), "WHERE");
                 let b = binder.bind(e)?;
                 Some(binder.require_bool(b, "WHERE")?)
             }
@@ -863,9 +622,9 @@ impl Engine {
         };
         let mut kept: Vec<Row> = Vec::new();
         let mut count: u64 = 0;
-        for row in &table.rows {
+        for row in table.scan() {
             let matches = match &filter {
-                Some(f) => is_true(&eval(f, row, &[])?),
+                Some(f) => is_true(&eval(&Execution::new(self), f, row, &[])?),
                 None => true,
             };
             if matches {
@@ -879,9 +638,8 @@ impl Engine {
             Some(t) => t,
             None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
         };
-        let old_rows = std::mem::replace(&mut table.rows, kept);
         let old_keys = table.keys.clone();
-        table.rebuild_keys();
+        let old_rows = table.delete(kept);
         undo.push(Undo::Replaced { table: name, rows: old_rows, keys: old_keys });
         Ok(QueryResult::command(format!("DELETE {}", count)))
     }
@@ -903,6 +661,14 @@ impl Engine {
                 "NOTICE",
                 SqlError::new(codes::DUPLICATE_OBJECT_NOTICE, format!("relation \"{}\" already exists, skipping", name)),
             ));
+        }
+
+        if let Some(n) = s.fillfactor {
+            if n < 10 || n > 100 {
+                return Err(SqlError::new(codes::INVALID_PARAMETER_VALUE,
+                    format!("value {} out of bounds for option \"fillfactor\"", n))
+                    .with_detail(String::from("Valid values are between \"10\" and \"100\".")));
+            }
         }
 
         // The primary key, from a column constraint or a table constraint.
@@ -964,28 +730,12 @@ impl Engine {
             return Err(SqlError::new(codes::DUPLICATE_TABLE, format!("relation \"{}\" already exists", name)));
         }
         for column in &columns {
-            if let Some(e) = &column.default {
-                let mut binder = default_binder();
-                let b = binder.bind(e)?;
-                let (from, pos) = (b.ty, b.pos);
-                if binder.try_coerce(b, column.ty, column.max_length, Coercion::Assignment, pos)?.is_none() {
-                    return Err(SqlError::at(
-                        codes::DATATYPE_MISMATCH,
-                        format!(
-                            "column \"{}\" is of type {} but default expression is of type {}",
-                            column.name,
-                            column.ty.name(),
-                            from.name()
-                        ),
-                        pos,
-                    ));
-                }
-            }
+            alter::validate_default(column)?;
         }
 
         let oid = self.next_oid;
         self.next_oid = self.next_oid.checked_add(1).unwrap_or(FIRST_USER_OID);
-        let table = Table { name: name.clone(), oid, columns, primary_key, rows: Vec::new(), keys: BTreeSet::new() };
+        let table = Table { key_name: None, name: name.clone(), oid, columns, primary_key, rows: Vec::new(), keys: BTreeSet::new() };
         self.tables.insert(name.clone(), table);
         undo.push(Undo::Created(name));
         Ok(QueryResult::command(String::from("CREATE TABLE")))
@@ -1119,5 +869,107 @@ mod tests {
         assert!(code(&mut e, "SELECT * FROM t WHERE a") == codes::DATATYPE_MISMATCH);
         assert!(code(&mut e, "SELECT 1/0") == codes::DIVISION_BY_ZERO);
         assert!(rows(&mut e, "SELECT 1 + 2.5::float8, 'a' || 1, 7 / 2") == vec![vec![s("3.5"), s("a1"), s("3")]]);
+    }
+
+    #[test]
+    fn groups_and_having() {
+        let mut e = Engine::new();
+        assert!(run(&mut e, "CREATE TABLE g(a int,b int); INSERT INTO g VALUES (1,1),(1,1),(2,NULL)").is_ok());
+        assert!(rows(&mut e, "SELECT a+1 AS k,count(distinct b),avg(b) FROM g GROUP BY k HAVING count(*)>1")
+            == vec![vec![s("2"),s("1"),s("1.00000000000000000000")]]);
+        assert!(rows(&mut e, "SELECT bool_and(a=1),bool_or(a=1),string_agg(a::text,',') FROM g")
+            == vec![vec![s("f"),s("t"),s("1,1,2")]]);
+        assert!(code(&mut e, "SELECT b FROM g GROUP BY a") == "42803");
+        assert!(code(&mut e, "SELECT a FROM g GROUP BY 1 HAVING b>0") == "42803");
+    }
+
+    #[test]
+    fn joins_keep_qualified_slots() {
+        let mut e = Engine::new();
+        assert!(run(&mut e, "CREATE TABLE a(i int); CREATE TABLE b(i int); INSERT INTO a VALUES(1),(2); INSERT INTO b VALUES(2),(3)").is_ok());
+        assert!(rows(&mut e, "SELECT *,a.i,b.i FROM a NATURAL FULL JOIN b ORDER BY 1")
+            == vec![vec![s("1"),s("1"),None],vec![s("2"),s("2"),s("2")],vec![s("3"),None,s("3")]]);
+        assert!(rows(&mut e, "SELECT count(*) FROM a x(j), b WHERE x.j=b.i") == vec![vec![s("1")]]);
+        assert!(code(&mut e, "SELECT i FROM a CROSS JOIN b") == "42702");
+        assert!(code(&mut e, "SELECT b.* FROM b t") == "42P01");
+    }
+
+    #[test]
+    fn distinct_before_limit() {
+        let mut e = Engine::new();
+        assert!(run(&mut e, "CREATE TABLE d(i int,j int); INSERT INTO d VALUES(1,1),(1,2),(2,1)").is_ok());
+        assert!(rows(&mut e, "SELECT DISTINCT i FROM d ORDER BY 1 LIMIT 1 OFFSET 1") == vec![vec![s("2")]]);
+        assert!(rows(&mut e, "SELECT DISTINCT ON (i) j FROM d ORDER BY i,j DESC") == vec![vec![s("2")],vec![s("1")]]);
+        assert!(code(&mut e, "SELECT DISTINCT ON (i) * FROM d ORDER BY j") == "42P10");
+    }
+
+    #[test]
+    fn subqueries_and_nulls() {
+        let mut e = Engine::new();
+        assert!(run(&mut e, "CREATE TABLE z(i int); INSERT INTO z VALUES (1),(NULL)").is_ok());
+        assert!(rows(&mut e, "SELECT 2 NOT IN (SELECT i FROM z), 1=ANY(SELECT i FROM z),2>ALL(SELECT i FROM z WHERE false)")
+            == vec![vec![None,s("t"),s("t")]]);
+        assert!(rows(&mut e, "SELECT (SELECT count(*) FROM z WHERE i=q.j) FROM (SELECT i FROM z) q(j) ORDER BY 1")
+            == vec![vec![s("0")],vec![s("1")]]);
+        assert!(code(&mut e, "SELECT (SELECT z.i),count(*) FROM z") == "42803");
+        assert!(rows(&mut e, "SELECT (SELECT z.i+count(*) FROM z t) FROM z WHERE i=1") == vec![vec![s("3")]]);
+        assert!(code(&mut e, "SELECT (SELECT i FROM z)") == "21000");
+        assert!(rows(&mut e, "SELECT EXISTS(SELECT 1/0 FROM z)") == vec![vec![s("t")]]);
+    }
+
+    #[test]
+    fn set_types_and_multiplicity() {
+        let mut e = Engine::new();
+        assert!(rows(&mut e, "SELECT '1' UNION ALL SELECT 1 EXCEPT ALL SELECT 1") == vec![vec![s("1")]]);
+        assert!(rows(&mut e, "SELECT 1 UNION SELECT 2 INTERSECT SELECT 3") == vec![vec![s("1")]]);
+        assert!(code(&mut e, "SELECT NULL UNION SELECT NULL UNION SELECT 1") == "42804");
+        assert!(code(&mut e, "SELECT 1 AS x UNION SELECT 2 ORDER BY x+1") == "0A000");
+    }
+
+    #[test]
+    fn cte_scope() {
+        let mut e = Engine::new();
+        assert!(rows(&mut e, "WITH q(n) AS (SELECT 1 UNION ALL SELECT 2) SELECT count(*) FROM q a,q b")
+            == vec![vec![s("4")]]);
+        assert!(rows(&mut e, "WITH q AS (SELECT 1/0) SELECT 42") == vec![vec![s("42")]]);
+        assert!(code(&mut e, "WITH q AS (SELECT 1), q AS (SELECT 2) SELECT * FROM q") == "42712");
+    }
+
+    #[test]
+    fn alter_and_truncate_undo() {
+        let mut e = Engine::new();
+        assert!(run(&mut e, "CREATE TABLE a(i int) WITH(fillfactor=75); INSERT INTO a VALUES(1),(1)").is_ok());
+        assert!(code(&mut e, "ALTER TABLE a ADD PRIMARY KEY(i)") == "23505");
+        e.begin_batch();
+        assert!(run(&mut e, "ALTER TABLE a ADD c char(3) DEFAULT 'x'; ALTER TABLE a RENAME c TO d").is_ok());
+        assert!(rows(&mut e, "SELECT d,length(d) FROM a LIMIT 1") == vec![vec![s("x  "),s("1")]]);
+        assert!(run(&mut e, "ALTER TABLE a DROP COLUMN i; TRUNCATE a").is_ok());
+        e.end_batch(false);
+        assert!(rows(&mut e, "SELECT count(i) FROM a") == vec![vec![s("2")]]);
+        assert!(run(&mut e, "VACUUM ANALYZE a; ANALYZE a").is_ok());
+    }
+
+    #[test]
+    fn string_functions() {
+        let mut e = Engine::new();
+        assert!(rows(&mut e, "SELECT substring('abc' FROM 0 FOR 3),position('b' IN 'abc'),trim(BOTH 'x' FROM 'xax'),replace('abc','b','B')")
+            == vec![vec![s("ab"),s("2"),s("a"),s("aBc")]]);
+        assert!(rows(&mut e, "SELECT concat(NULL,1,true),concat_ws('-',1,2),left('abc',-1),right('abc',-1),repeat('a',2),reverse('ab')")
+            == vec![vec![s("1t"),s("1-2"),s("ab"),s("bc"),s("aa"),s("ba")]]);
+        assert!(rows(&mut e, "SELECT initcap('a BC'),lpad('a',3,'-'),rpad('a',2),split_part('x,y',',',-1),md5(NULL)")
+            == vec![vec![s("A Bc"),s("--a"),s("a "),s("y"),None]]);
+        assert!(code(&mut e, "SELECT substr('x',1,-1)") == "22011");
+        assert!(code(&mut e, "SELECT split_part('a',',',0)") == "22023");
+    }
+
+    #[test]
+    fn math_functions() {
+        let mut e = Engine::new();
+        assert!(rows(&mut e, "SELECT round(2.5),round(2.5::float8),trunc(-129.9,-1),ceil(-1.5),floor(-1.1),sign(-1.0)")
+            == vec![vec![s("3"),s("2"),s("-120"),s("-1"),s("-2"),s("-1")]]);
+        assert!(rows(&mut e, "SELECT sqrt(4),power(2,3),div(-7,2),mod(1.20,0.5)")
+            == vec![vec![s("2"),s("8"),s("-3"),s("0.20")]]);
+        assert!(code(&mut e, "SELECT sqrt(-1)") == "2201F");
+        assert!(code(&mut e, "SELECT round(1::float8,2)") == "42883");
     }
 }

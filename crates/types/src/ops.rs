@@ -48,6 +48,7 @@ fn mismatch(op: &str, a: &Value, b: &Value) -> SqlError {
 /// The type of a non-null value, as seen by error messages.
 fn type_of(value: &Value) -> Type {
     match value {
+        Value::Bpchar(_) => Type::Bpchar,
         Value::Null | Value::Text(_) => Type::Text,
         Value::Bool(_) => Type::Bool,
         Value::Int4(_) => Type::Int4,
@@ -131,10 +132,8 @@ pub fn arithmetic(op: ArithmeticOp, a: &Value, b: &Value) -> Result<Value, SqlEr
             ArithmeticOp::Add => x.add(y).map(Value::Numeric),
             ArithmeticOp::Sub => x.sub(y).map(Value::Numeric),
             ArithmeticOp::Mul => x.mul(y).map(Value::Numeric),
-            ArithmeticOp::Div | ArithmeticOp::Mod => Err(SqlError::new(
-                codes::FEATURE_NOT_SUPPORTED,
-                String::from("division of numeric values is not supported yet"),
-            )),
+            ArithmeticOp::Div => x.div(y).map(Value::Numeric),
+            ArithmeticOp::Mod => x.modulo(y).map(Value::Numeric),
         },
         (Value::Float8(x), Value::Float8(y)) => float_op(op, *x, *y).map(Value::Float8),
         _ => Err(mismatch(op.symbol(), a, b)),
@@ -200,6 +199,7 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
     let ordering = match (a, b) {
         (Value::Null, _) | (_, Value::Null) => return Ok(None),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Bpchar(x), Value::Bpchar(y)) => x.trim_end_matches(' ').cmp(y.trim_end_matches(' ')),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
         (Value::Float8(_), _) | (_, Value::Float8(_)) => match (as_f64(a), as_f64(b)) {
             (Some(x), Some(y)) => compare_floats(x, y),
@@ -218,7 +218,7 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
 }
 
 /// Rounds to the nearest integer, with ties to even, as C's `rint` does by default.
-fn round_half_even(f: f64) -> f64 {
+pub fn round_half_even(f: f64) -> f64 {
     let rounded = f.round();
     if (f - f.trunc()).abs() == 0.5 {
         2.0 * (f / 2.0).round()
@@ -235,6 +235,17 @@ fn cannot_cast(from: Type, to: Type) -> SqlError {
 pub fn cast(value: &Value, from: Type, to: Type) -> Result<Value, SqlError> {
     if value.is_null() {
         return Ok(Value::Null);
+    }
+    if from != to {
+        if let Value::Bpchar(s) = value {
+            return parse_text(to, s.trim_end_matches(' '));
+        }
+        if to == Type::Bpchar {
+            return Ok(Value::Bpchar(match value {
+                Value::Bool(b) => String::from(if *b { "true" } else { "false" }),
+                other => format_text(other).unwrap_or_default(),
+            }));
+        }
     }
     if from == to || (from.is_text() && to.is_text()) {
         return Ok(value.clone());
@@ -343,5 +354,13 @@ mod tests {
         assert!(cast(&Value::Int4(0), Type::Int4, Type::Bool) == Ok(Value::Bool(false)));
         assert!(cast(&Value::Int8(1), Type::Int8, Type::Bool).is_err());
         assert!(cast(&Value::Float8(1.5), Type::Float8, Type::Text) == Ok(Value::Text(String::from("1.5"))));
+    }
+
+    #[test]
+    fn padded_strings() {
+        let v = Value::Bpchar(String::from("x  "));
+        assert!(compare(&v, &Value::Bpchar(String::from("x"))) == Ok(Some(Ordering::Equal)));
+        assert!(cast(&v, Type::Bpchar, Type::Text) == Ok(Value::Text(String::from("x"))));
+        assert!(crate::bpchar("xyz", 1, false).is_err());
     }
 }

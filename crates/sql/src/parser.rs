@@ -73,6 +73,8 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
+    query_depth: usize,
+    cte_count: usize,
     eof: Token,
 }
 
@@ -268,7 +270,10 @@ impl<'a> Parser<'a> {
         };
         self.bump();
         if !quoted && text == "pg_catalog" && self.eat(&TokenKind::Dot) {
-            return self.type_name().map(|t| TypeName { position, ..t });
+            self.enter()?;
+            let ty = self.type_name()?;
+            self.leave();
+            return Ok(TypeName { position, ..ty });
         }
         let (name, modifiers) = if quoted {
             (text, self.type_modifiers()?)
@@ -430,6 +435,14 @@ impl<'a> Parser<'a> {
             None => return Ok(left),
         };
         let position = self.bump().start;
+        if matches!(self.keyword(), Some("any" | "some" | "all")) {
+            let all = self.is_kw("all");
+            self.bump();
+            self.expect(&TokenKind::LParen)?;
+            if !self.query_start() { return Err(unsupported("array comparisons", self.start())); }
+            let query = self.subquery()?;
+            return self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position);
+        }
         let right = self.like_expr()?;
         if self.comparison_op().is_some() {
             return Err(self.unexpected());
@@ -470,8 +483,10 @@ impl<'a> Parser<'a> {
             Some("in") => {
                 self.bump();
                 self.expect(&TokenKind::LParen)?;
-                if matches!(self.keyword(), Some("select") | Some("with") | Some("values")) {
-                    return Err(unsupported("subqueries", self.start()));
+                if self.query_start() {
+                    let query = self.subquery()?;
+                    let op = if negated { BinaryOp::NotEq } else { BinaryOp::Eq };
+                    return self.node(ExprKind::Quantified { operand, op, all: negated, query }, position);
                 }
                 let mut list = Vec::new();
                 loop {
@@ -590,19 +605,64 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Normalize SQL's keyword forms into ordinary calls. POSITION takes
+    /// the haystack first internally, just like strpos.
+    fn special_call(&mut self, name: &str, position: usize) -> Result<Expr, SqlError> {
+        let mut args = Vec::new();
+        let mut function = name;
+        if name == "position" {
+            let needle = self.other_expr()?;
+            self.expect_kw("in")?;
+            args.push(self.expr()?);
+            args.push(needle);
+        } else if name == "trim" {
+            function = if self.eat_kw("leading") { "ltrim" }
+                else if self.eat_kw("trailing") { "rtrim" }
+                else { self.eat_kw("both"); "btrim" };
+            if self.eat_kw("from") {
+                args.push(self.expr()?);
+            } else {
+                let first = self.expr()?;
+                if self.eat_kw("from") { args.push(self.expr()?); }
+                args.push(first);
+            }
+            while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
+        } else {
+            args.push(self.expr()?);
+            if self.eat_kw("from") {
+                args.push(self.expr()?);
+                if self.eat_kw("for") { args.push(self.expr()?); }
+            } else if self.eat_kw("for") {
+                let len = self.expr()?;
+                if self.eat_kw("from") { args.push(self.expr()?); }
+                else { args.push(self.node(ExprKind::Number(String::from("1")), position)?); }
+                args.push(len);
+            } else {
+                while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
+            }
+        }
+        self.expect(&TokenKind::RParen)?;
+        if self.is_kw("over") { return Err(unsupported("window functions", self.start())); }
+        self.node(ExprKind::Function { name: String::from(function), args, star: false, distinct: false }, position)
+    }
+
     fn function_call(&mut self, name: String, position: usize) -> Result<Expr, SqlError> {
         self.expect(&TokenKind::LParen)?;
+        if matches!(name.as_str(), "substring" | "trim" | "position") {
+            return self.special_call(&name, position);
+        }
         let mut args = Vec::new();
         let mut star = false;
+        let mut distinct = false;
         if self.is_op("*") {
             self.bump();
             star = true;
             self.expect(&TokenKind::RParen)?;
         } else if !self.eat(&TokenKind::RParen) {
-            if self.is_kw("distinct") {
-                return Err(unsupported("DISTINCT in function calls", self.start()));
+            distinct = self.eat_kw("distinct");
+            if !distinct {
+                self.eat_kw("all");
             }
-            self.eat_kw("all");
             loop {
                 args.push(self.expr()?);
                 if self.eat(&TokenKind::Comma) {
@@ -618,7 +678,7 @@ impl<'a> Parser<'a> {
         if matches!(self.keyword(), Some("filter") | Some("over") | Some("within")) {
             return Err(unsupported("window functions and aggregate options", self.start()));
         }
-        self.node(ExprKind::Function { name, args, star }, position)
+        self.node(ExprKind::Function { name, args, star, distinct }, position)
     }
 
     fn case_expr(&mut self) -> Result<Expr, SqlError> {
@@ -679,8 +739,9 @@ impl<'a> Parser<'a> {
             }
             TokenKind::LParen => {
                 self.bump();
-                if matches!(self.keyword(), Some("select") | Some("with") | Some("values")) {
-                    return Err(unsupported("subqueries", self.start()));
+                if self.query_start() {
+                    let q = self.subquery()?;
+                    return self.node(ExprKind::Scalar(q), position);
                 }
                 let inner = self.expr()?;
                 if self.is(&TokenKind::Comma) {
@@ -713,7 +774,12 @@ impl<'a> Parser<'a> {
                     self.expect(&TokenKind::RParen)?;
                     return self.node(ExprKind::Cast { operand: Box::new(operand), type_name }, position);
                 }
-                "exists" => return Err(unsupported("EXISTS", position)),
+                "exists" => {
+                    self.bump();
+                    self.expect(&TokenKind::LParen)?;
+                    let q = self.subquery()?;
+                    return self.node(ExprKind::Exists(q), position);
+                }
                 "array" => return Err(unsupported("arrays", position)),
                 "row" if self.peek_n(1).kind == TokenKind::LParen => return Err(unsupported("row constructors", position)),
                 "current_date" | "current_time" | "current_timestamp" | "localtime" | "localtimestamp" => {
@@ -785,7 +851,7 @@ impl<'a> Parser<'a> {
             Some(w) => String::from(w),
             None => {
                 if self.is(&TokenKind::LParen) {
-                    return Err(unsupported("parenthesized queries", position));
+                    return self.select().map(Statement::Select);
                 }
                 return Err(self.unexpected());
             }
@@ -796,9 +862,17 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let name = self.qualified_name()?;
                 Ok(Statement::Select(Select {
+                    ctes: Vec::new(),
+                    set: None,
+                    distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
-                    from: Some(TableRef { name, alias: None }),
+                    from: vec![FromItem {
+                        first: TableRef { name, derived: None, alias: None, columns: Vec::new() },
+                        joins: Vec::new(),
+                    }],
                     filter: None,
+                    group_by: Vec::new(),
+                    having: None,
                     order_by: Vec::new(),
                     limit: None,
                     offset: None,
@@ -808,6 +882,25 @@ impl<'a> Parser<'a> {
             "update" => self.update().map(Statement::Update),
             "delete" => self.delete().map(Statement::Delete),
             "create" => self.create(),
+            "alter" => self.alter(),
+            "truncate" => {
+                self.bump();
+                self.eat_kw("table");
+                let mut names = vec![self.qualified_name()?];
+                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                Ok(Statement::Truncate(names))
+            }
+            "vacuum" | "analyze" | "analyse" => {
+                self.bump();
+                let vacuum = word == "vacuum";
+                if vacuum && !self.eat_kw("analyze") { self.eat_kw("analyse"); }
+                let table = if self.at_eof() || self.is(&TokenKind::Semicolon) {
+                    None
+                } else {
+                    Some(self.qualified_name()?)
+                };
+                Ok(Statement::Maintenance { vacuum, table })
+            }
             "drop" => self.drop().map(Statement::DropTable),
             "begin" | "start" => {
                 self.bump();
@@ -843,7 +936,7 @@ impl<'a> Parser<'a> {
                 Ok(Statement::Rollback)
             }
             "values" => Err(unsupported("VALUES as a statement", position)),
-            "with" => Err(unsupported("WITH", position)),
+            "with" => self.select().map(Statement::Select),
             w if is_unsupported_statement(w) => Err(unsupported(&w.to_ascii_uppercase(), position)),
             _ => Err(self.unexpected()),
         }
@@ -901,13 +994,19 @@ impl<'a> Parser<'a> {
     /// A table in `FROM`, `UPDATE` or `DELETE`, with an optional alias. In `UPDATE` and
     /// `DELETE` a bare alias can't be `set`, which would start the next clause.
     fn table_ref(&mut self, dml: bool) -> Result<TableRef, SqlError> {
-        if self.is(&TokenKind::LParen) {
-            return Err(unsupported("subqueries in FROM", self.start()));
+        if self.is_kw("lateral") {
+            return Err(unsupported("LATERAL", self.start()));
         }
+        let position = self.start();
+        let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
         if self.is_kw("only") {
             return Err(unsupported("ONLY", self.start()));
         }
-        let name = self.qualified_name()?;
+        let name = if derived.is_some() {
+            QualifiedName { schema: None, name: String::new(), position }
+        } else {
+            self.qualified_name()?
+        };
         if self.is(&TokenKind::LParen) {
             return Err(unsupported("functions in FROM", self.start()));
         }
@@ -924,18 +1023,93 @@ impl<'a> Parser<'a> {
                 _ => None,
             }
         };
-        if self.is(&TokenKind::LParen) {
-            return Err(unsupported("column aliases in FROM", self.start()));
-        }
-        Ok(TableRef { name, alias })
+        let columns = if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
+            self.name_list()?
+        } else {
+            Vec::new()
+        };
+        Ok(TableRef { name, alias, columns, derived })
     }
 
-    fn select(&mut self) -> Result<Select, SqlError> {
-        self.bump();
-        if self.is_kw("distinct") {
-            return Err(unsupported("SELECT DISTINCT", self.start()));
+    fn name_list(&mut self) -> Result<Vec<Ident>, SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut names = vec![self.col_id()?];
+        while self.eat(&TokenKind::Comma) { names.push(self.col_id()?); }
+        self.expect(&TokenKind::RParen)?;
+        Ok(names)
+    }
+
+    fn from_item(&mut self) -> Result<FromItem, SqlError> {
+        let first = self.table_ref(false)?;
+        let mut joins = Vec::new();
+        while matches!(self.keyword(), Some("join" | "natural" | "cross" | "inner" | "left" | "right" | "full")) {
+            let natural = self.eat_kw("natural");
+            let cross = !natural && self.eat_kw("cross");
+            let kind = if cross {
+                JoinKind::Inner
+            } else if self.eat_kw("left") {
+                JoinKind::Left
+            } else if self.eat_kw("right") {
+                JoinKind::Right
+            } else if self.eat_kw("full") {
+                JoinKind::Full
+            } else {
+                self.eat_kw("inner");
+                JoinKind::Inner
+            };
+            if kind != JoinKind::Inner { self.eat_kw("outer"); }
+            self.expect_kw("join")?;
+            let table = self.table_ref(false)?;
+            let condition = if natural {
+                JoinCondition::Natural
+            } else if cross {
+                JoinCondition::Cross
+            } else if self.eat_kw("using") {
+                JoinCondition::Using(self.name_list()?)
+            } else {
+                self.expect_kw("on")?;
+                JoinCondition::On(self.expr()?)
+            };
+            joins.push(Join { kind, table, condition });
         }
-        self.eat_kw("all");
+        Ok(FromItem { first, joins })
+    }
+
+    fn query_start(&self) -> bool {
+        matches!(self.keyword(), Some("select" | "with" | "values"))
+    }
+
+    /// The caller consumed '('. Keep query recursion bounded independently
+    /// of expression recursion, including subqueries in FROM.
+    fn subquery(&mut self) -> Result<Box<Select>, SqlError> {
+        if self.query_depth >= 16 { return Err(too_deep(self.start())); }
+        if !self.is_kw("with") && !self.is_kw("select") && !self.is(&TokenKind::LParen) { return Err(unsupported("non-SELECT subqueries", self.start())); }
+        self.enter()?;
+        self.query_depth += 1;
+        let q = self.select()?;
+        self.query_depth -= 1;
+        self.leave();
+        self.expect(&TokenKind::RParen)?;
+        Ok(Box::new(q))
+    }
+
+    fn branch(&mut self) -> Result<Select, SqlError> {
+        if self.eat(&TokenKind::LParen) { return Ok(*self.subquery()?); }
+        self.expect_kw("select")?;
+        let distinct = if self.eat_kw("distinct") {
+            let mut keys = Vec::new();
+            if self.eat_kw("on") {
+                self.expect(&TokenKind::LParen)?;
+                keys.push(self.expr()?);
+                while self.eat(&TokenKind::Comma) { keys.push(self.expr()?); }
+                self.expect(&TokenKind::RParen)?;
+            }
+            if self.at_targets_end() { return Err(self.unexpected()); }
+            Some(keys)
+        } else {
+            self.eat_kw("all");
+            None
+        };
         let mut items = Vec::new();
         if !self.at_targets_end() {
             loop {
@@ -948,31 +1122,75 @@ impl<'a> Parser<'a> {
         if self.is_kw("into") {
             return Err(unsupported("SELECT INTO", self.start()));
         }
-        let from = if self.eat_kw("from") {
-            let table = self.table_ref(false)?;
-            if self.is(&TokenKind::Comma) {
-                return Err(unsupported("selecting from more than one table", self.start()));
-            }
-            if matches!(
-                self.keyword(),
-                Some("join") | Some("inner") | Some("left") | Some("right") | Some("full") | Some("cross") | Some("natural")
-            ) {
-                return Err(unsupported("JOIN", self.start()));
-            }
-            Some(table)
-        } else {
-            None
-        };
-        let filter = if self.eat_kw("where") { Some(self.expr()?) } else { None };
-        match self.keyword() {
-            Some("group") => return Err(unsupported("GROUP BY", self.start())),
-            Some("having") => return Err(unsupported("HAVING", self.start())),
-            Some("window") => return Err(unsupported("WINDOW", self.start())),
-            Some(w @ ("union" | "intersect" | "except")) => {
-                return Err(unsupported(&w.to_ascii_uppercase(), self.start()))
-            }
-            _ => {}
+        let mut from = Vec::new();
+        if self.eat_kw("from") {
+            from.push(self.from_item()?);
+            while self.eat(&TokenKind::Comma) { from.push(self.from_item()?); }
         }
+        let filter = if self.eat_kw("where") { Some(self.expr()?) } else { None };
+        let mut group_by = Vec::new();
+        if self.eat_kw("group") {
+            self.expect_kw("by")?;
+            self.eat_kw("all");
+            loop {
+                if self.is_kw("grouping") && self.is_kw_n(1, "sets") {
+                    return Err(unsupported("GROUPING SETS", self.start()));
+                }
+                group_by.push(self.expr()?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        let having = if self.eat_kw("having") { Some(self.expr()?) } else { None };
+        if self.is_kw("window") { return Err(unsupported("WINDOW", self.start())); }
+        Ok(Select { distinct, items, from, filter, group_by, having, ..Select::default() })
+    }
+
+    /// The upper tier consumes only INTERSECT. Each tier folds to the left.
+    fn set_expr(&mut self, upper: bool) -> Result<Select, SqlError> {
+        let mut left = if upper { self.branch()? } else { self.set_expr(true)? };
+        loop {
+            let op = match self.keyword() {
+                Some("union") if !upper => SetOp::Union,
+                Some("except") if !upper => SetOp::Except,
+                Some("intersect") if upper => SetOp::Intersect,
+                _ => break,
+            };
+            let at = self.bump().start;
+            let all = self.eat_kw("all");
+            if !all { self.eat_kw("distinct"); }
+            let right = if upper { self.branch()? } else { self.set_expr(true)? };
+            let height = left.set.as_ref().map_or(0, |s| s.height)
+                .max(right.set.as_ref().map_or(0, |s| s.height)).saturating_add(1);
+            if height > 64 { return Err(too_deep(at)); }
+            let set = Some(Box::new(Compound { op, all, left, right, height }));
+            left = Select { set, ..Select::default() };
+        }
+        Ok(left)
+    }
+
+    fn select(&mut self) -> Result<Select, SqlError> {
+        let mut ctes = Vec::new();
+        if self.eat_kw("with") {
+            if self.is_kw("recursive") { return Err(unsupported("WITH RECURSIVE", self.start())); }
+            loop {
+                // A long dependency chain can recurse even without nested parentheses.
+                if self.cte_count >= 32 { return Err(too_deep(self.start())); }
+                self.cte_count += 1;
+                let name = self.col_id()?;
+                let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+                self.expect_kw("as")?;
+                if self.eat_kw("not") { self.expect_kw("materialized")?; }
+                else { self.eat_kw("materialized"); }
+                self.expect(&TokenKind::LParen)?;
+                let query = self.subquery()?;
+                ctes.push(Cte { name, columns, query });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        let mut query = self.set_expr(false)?;
+        if !ctes.is_empty() { query.ctes = ctes; }
         let mut order_by = Vec::new();
         if self.eat_kw("order") {
             self.expect_kw("by")?;
@@ -1050,7 +1268,10 @@ impl<'a> Parser<'a> {
         if self.is_kw("for") {
             return Err(unsupported("row locking clauses", self.start()));
         }
-        Ok(Select { items, from, filter, order_by, limit: limit.unwrap_or(None), offset })
+        if !order_by.is_empty() { query.order_by = order_by; }
+        if let Some(l) = limit { query.limit = l; }
+        if offset.is_some() { query.offset = offset; }
+        Ok(query)
     }
 
     fn value_or_default(&mut self) -> Result<Expr, SqlError> {
@@ -1202,6 +1423,36 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn alter(&mut self) -> Result<Statement, SqlError> {
+        let at = self.bump().start;
+        if !self.eat_kw("table") { return Err(unsupported("ALTER", at)); }
+        let table = self.qualified_name()?;
+        let action = if self.eat_kw("add") {
+            let position = self.start();
+            let name = if self.eat_kw("constraint") { Some(self.col_id()?.name) } else { None };
+            if self.eat_kw("primary") {
+                self.expect_kw("key")?;
+                Alter::PrimaryKey { name, columns: self.name_list()?, position }
+            } else if name.is_some() {
+                return Err(unsupported("ALTER TABLE ADD CONSTRAINT", position));
+            } else {
+                self.eat_kw("column");
+                Alter::Add(self.column_def(&table, false)?)
+            }
+        } else if self.eat_kw("drop") {
+            self.eat_kw("column");
+            Alter::Drop(self.col_id()?)
+        } else if self.eat_kw("rename") {
+            self.eat_kw("column");
+            let old = self.col_id()?;
+            self.expect_kw("to")?;
+            Alter::Rename(old, self.col_id()?)
+        } else {
+            return Err(unsupported("ALTER TABLE", self.start()));
+        };
+        Ok(Statement::Alter(table, action))
+    }
+
     fn create_table(&mut self) -> Result<CreateTable, SqlError> {
         self.bump();
         let if_not_exists = if self.eat_kw("if") {
@@ -1249,12 +1500,28 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        let mut fillfactor = None;
+        if self.eat_kw("with") {
+            self.expect(&TokenKind::LParen)?;
+            if !self.eat_kw("fillfactor") { return Err(unsupported("CREATE TABLE options", self.start())); }
+            if !self.is_op("=") { return Err(self.unexpected()); }
+            self.bump();
+            let negative = self.is_op("-");
+            if negative || self.is_op("+") { self.bump(); }
+            let n = match &self.peek().kind {
+                TokenKind::Number(n) | TokenKind::String(n) => n.parse::<i64>().map_err(|_| self.unexpected())?,
+                _ => return Err(self.unexpected()),
+            };
+            self.bump();
+            fillfactor = Some(if negative { n.saturating_neg() } else { n });
+            self.expect(&TokenKind::RParen)?;
+        }
         if let Some(w) = self.keyword() {
             if matches!(w, "inherits" | "partition" | "using" | "with" | "without" | "on" | "tablespace") {
                 return Err(unsupported("CREATE TABLE options", self.start()));
             }
         }
-        Ok(CreateTable { name, if_not_exists, columns, primary_key })
+        Ok(CreateTable { name, if_not_exists, columns, primary_key, fillfactor })
     }
 
     fn table_element(
@@ -1413,13 +1680,14 @@ impl<'a> Parser<'a> {
 pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, eof };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
         if parser.at_eof() {
             return Ok(statements);
         }
+        parser.cte_count = 0;
         statements.push(parser.statement()?);
         if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
             return Err(parser.unexpected());
@@ -1478,7 +1746,7 @@ mod tests {
                 format!("({} IS {}NULL)", show(operand), if *negated { "NOT " } else { "" })
             }
             ExprKind::Cast { operand, type_name } => format!("({}::{})", show(operand), type_name.name),
-            ExprKind::Function { name, args, star } => {
+            ExprKind::Function { name, args, star, .. } => {
                 let a: Vec<String> = args.iter().map(show).collect();
                 format!("{}({}{})", name, if *star { "*" } else { "" }, a.join(", "))
             }
@@ -1542,8 +1810,8 @@ mod tests {
         assert!(matches!(&s.items[1], SelectItem::TableWildcard { table, .. } if table == "t"));
         assert!(matches!(&s.items[2], SelectItem::Expr { alias: Some(a), .. } if a == "c"));
         assert!(matches!(&s.items[3], SelectItem::Expr { alias: Some(a), .. } if a == "e"));
-        let from = match &s.from {
-            Some(f) => f.clone(),
+        let from = match s.from.first() {
+            Some(f) => &f.first,
             None => return assert!(false),
         };
         assert!(from.name.schema.as_deref() == Some("public") && from.name.name == "t");
@@ -1622,9 +1890,9 @@ mod tests {
         assert!(e.message == "syntax error at or near \"select\"");
         assert!(err("INSERT INTO t VALUES (1), (1, 2)").message == "VALUES lists must all be the same length");
         assert!(err("SELECT $1").code == "42P02");
-        assert!(err("SELECT * FROM a JOIN b ON true").code == "0A000");
-        assert!(err("SELECT DISTINCT a FROM t").code == "0A000");
-        assert!(err("SELECT a FROM t GROUP BY a").code == "0A000");
+        assert!(err("SELECT * FROM a, LATERAL b").code == "0A000");
+        assert!(err("SELECT DISTINCT ON () a FROM t").code == "42601");
+        assert!(err("SELECT a FROM t GROUP BY GROUPING SETS ((a))").code == "0A000");
         assert!(err("SET x = 1").message == "SET is not supported yet");
         assert!(err("CREATE INDEX i ON t (a)").message == "CREATE INDEX is not supported yet");
         assert!(err("SELECT * FROM t LIMIT 1, 2").message == "LIMIT #,# syntax is not supported");
@@ -1653,5 +1921,71 @@ mod tests {
         assert!(parse(&ok_chain).is_ok());
         let wide = format!("SELECT 1 IN ({}1)", "1, ".repeat(5000));
         assert!(parse(&wide).is_ok());
+    }
+
+    #[test]
+    fn grouping() {
+        match one("SELECT count(DISTINCT b) FROM t GROUP BY a, b+1 HAVING count(*)>1") {
+            Statement::Select(q) => assert!(q.group_by.len() == 2 && q.having.is_some()),
+            _ => assert!(false),
+        }
+    }
+
+    #[test]
+    fn explicit_joins_bind_before_commas() {
+        match one("SELECT * FROM t, a x(i) FULL OUTER JOIN b USING(i) NATURAL LEFT JOIN c") {
+            Statement::Select(q) => {
+                assert!(q.from.len() == 2);
+                assert!(q.from.last().map(|f| f.joins.len()) == Some(2));
+            }
+            _ => assert!(false),
+        }
+    }
+
+    #[test]
+    fn distinct_on_keys() {
+        match one("SELECT DISTINCT ON (a,b) * FROM t") {
+            Statement::Select(q) => assert!(q.distinct.map(|keys| keys.len()) == Some(2)),
+            _ => assert!(false),
+        }
+    }
+
+    #[test]
+    fn nested_queries() {
+        assert!(parse("SELECT (SELECT 1) FROM (SELECT 2) s WHERE EXISTS(SELECT 1) AND 1=ANY(SELECT 1)").is_ok());
+        let deep = format!("{}1{}", "SELECT (".repeat(18), ")".repeat(18));
+        assert!(err(&deep).code == "54001");
+    }
+
+    #[test]
+    fn intersect_binds_tighter() {
+        match one("SELECT 1 UNION ALL SELECT 2 INTERSECT SELECT 3 ORDER BY 1") {
+            Statement::Select(q) => {
+                assert!(q.order_by.len() == 1);
+                assert!(q.set.map_or(false, |s| s.op == SetOp::Union && s.all && s.right.set.is_some()));
+            }
+            _ => assert!(false),
+        }
+    }
+
+    #[test]
+    fn cte_list() {
+        assert!(parse("WITH q(x) AS (SELECT 1), r AS (SELECT x FROM q) SELECT * FROM r").is_ok());
+        assert!(err("WITH RECURSIVE q AS (SELECT 1) SELECT * FROM q").code == "0A000");
+    }
+
+    #[test]
+    fn pgbench_ddl() {
+        assert!(parse("CREATE TABLE t(i int,c char(4)) WITH(fillfactor=100); ALTER TABLE t ADD CONSTRAINT pk PRIMARY KEY(i)").is_ok());
+        assert!(parse("ALTER TABLE t RENAME c TO d; ALTER TABLE t DROP COLUMN d; ALTER TABLE t ADD j int DEFAULT 5").is_ok());
+        assert!(parse("TRUNCATE TABLE t,u; VACUUM ANALYZE t; ANALYZE").is_ok());
+    }
+
+    #[test]
+    fn sql_function_syntax() {
+        assert!(show(&expr("trim(leading 'a' from 'abc')")) == "ltrim('abc', 'a')");
+        assert!(show(&expr("position('c' in 'abc')")) == "position('abc', 'c')");
+        assert!(show(&expr("substring('abc' for 2)")) == "substring('abc', 1, 2)");
+        assert!(parse("SELECT round(2.5,1), sqrt(9), div(5,2)").is_ok());
     }
 }

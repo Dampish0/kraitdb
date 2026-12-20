@@ -1,0 +1,244 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS da_a,da_b,da_bad;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE da_bad (i int) WITH (fillfactor=9);
+--
+ERROR 22023 value 9 out of bounds for option "fillfactor"
+
+=== #3 (line 4)
+CREATE TABLE da_bad (i int) WITH (fillfactor=101);
+--
+ERROR 22023 value 101 out of bounds for option "fillfactor"
+
+=== #4 (line 5)
+CREATE TABLE da_a (i int, s char(4)) WITH (fillfactor=100);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE da_b (i int, j int) WITH (fillfactor=10);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+INSERT INTO da_a VALUES (1,'a'),(2,'ab  '),(3,'abc    '),(4,NULL);
+--
+tag: INSERT 0 4
+
+=== #7 (line 8)
+INSERT INTO da_a VALUES (5,'abcde');
+--
+ERROR 22001 value too long for type character(4)
+
+=== #8 (line 9)
+SELECT i,s,length(s),s::text,s::varchar,s='a ',s='a'::text,s||'!' FROM da_a ORDER BY i;
+--
+columns: i (int4 23) | s (bpchar 1042) | length (int4 23) | s (text 25) | s (varchar 1043) | ?column? (bool 16) | ?column? (bool 16) | ?column? (text 25)
+row: 1 | "a   " | 1 | a | a | t | t | a!
+row: 2 | "ab  " | 2 | ab | ab | f | f | ab!
+row: 3 | "abc " | 3 | abc | abc | f | f | abc!
+row: 4 | NULL | NULL | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 4
+
+=== #9 (line 10)
+SELECT 'abc'::char,'x'::character(3),'a   '::bpchar,'abcdef'::char(3),'a '::char(3)='a'::char(2);
+--
+columns: bpchar (bpchar 1042) | bpchar (bpchar 1042) | bpchar (bpchar 1042) | bpchar (bpchar 1042) | ?column? (bool 16)
+row: a | "x  " | "a   " | abc | t
+tag: SELECT 1
+
+=== #10 (line 11)
+SELECT 'a'::char(0);
+--
+ERROR 22023 length for type char must be at least 1 [position 13]
+
+=== #11 (line 12)
+SELECT 'a'::char(10485761);
+--
+ERROR 22023 length for type char cannot exceed 10485760 [position 13]
+
+=== #12 (line 13)
+ALTER TABLE da_a ADD PRIMARY KEY(i);
+--
+tag: ALTER TABLE
+
+=== #13 (line 14)
+ALTER TABLE da_a ADD PRIMARY KEY(s);
+--
+ERROR 42P16 multiple primary keys for table "da_a" are not allowed
+
+=== #14 (line 15)
+ALTER TABLE da_a ADD COLUMN j char(2) DEFAULT 'q';
+--
+tag: ALTER TABLE
+
+=== #15 (line 16)
+ALTER TABLE da_a ADD k int NOT NULL;
+--
+ERROR 23502 column "k" of relation "da_a" contains null values
+
+=== #16 (line 17)
+ALTER TABLE da_a ADD COLUMN i text;
+--
+ERROR 42701 column "i" of relation "da_a" already exists
+
+=== #17 (line 18)
+ALTER TABLE da_a RENAME COLUMN j TO label;
+--
+tag: ALTER TABLE
+
+=== #18 (line 19)
+ALTER TABLE da_a RENAME s TO name;
+--
+tag: ALTER TABLE
+
+=== #19 (line 20)
+ALTER TABLE da_a RENAME no TO j;
+--
+ERROR 42703 column "no" does not exist
+
+=== #20 (line 21)
+ALTER TABLE da_a RENAME name TO label;
+--
+ERROR 42701 column "label" of relation "da_a" already exists
+
+=== #21 (line 22)
+ALTER TABLE da_a DROP COLUMN unknown;
+--
+ERROR 42703 column "unknown" of relation "da_a" does not exist
+
+=== #22 (line 23)
+INSERT INTO da_a (i,name) VALUES (5,'xx');
+--
+tag: INSERT 0 1
+
+=== #23 (line 24)
+SELECT * FROM da_a ORDER BY i;
+--
+columns: i (int4 23) | name (bpchar 1042) | label (bpchar 1042)
+row: 1 | "a   " | "q "
+row: 2 | "ab  " | "q "
+row: 3 | "abc " | "q "
+row: 4 | NULL | "q "
+row: 5 | "xx  " | "q "
+tag: SELECT 5
+
+=== #24 (line 25)
+ALTER TABLE da_a DROP COLUMN name;
+--
+tag: ALTER TABLE
+
+=== #25 (line 26)
+SELECT * FROM da_a ORDER BY i;
+--
+columns: i (int4 23) | label (bpchar 1042)
+row: 1 | "q "
+row: 2 | "q "
+row: 3 | "q "
+row: 4 | "q "
+row: 5 | "q "
+tag: SELECT 5
+
+=== #26 (line 27)
+INSERT INTO da_b VALUES (1,1),(1,2),(NULL,1);
+--
+tag: INSERT 0 3
+
+=== #27 (line 28)
+ALTER TABLE da_b ADD PRIMARY KEY (i);
+--
+ERROR 23505 could not create unique index "da_b_pkey"
+
+=== #28 (line 29)
+DELETE FROM da_b WHERE i IS NULL;
+--
+tag: DELETE 1
+
+=== #29 (line 30)
+ALTER TABLE da_b ADD PRIMARY KEY (i);
+--
+ERROR 23505 could not create unique index "da_b_pkey"
+
+=== #30 (line 31)
+ALTER TABLE da_b ADD PRIMARY KEY (bad);
+--
+ERROR 42703 column "bad" of relation "da_b" does not exist
+
+=== #31 (line 32)
+ALTER TABLE da_b ADD PRIMARY KEY (i,i);
+--
+ERROR 42701 column "i" appears twice in primary key constraint [position 22]
+
+=== #32 (line 33)
+ALTER TABLE da_b ADD CONSTRAINT da_pk PRIMARY KEY(i,j);
+--
+tag: ALTER TABLE
+
+=== #33 (line 34)
+INSERT INTO da_b VALUES (1,1);
+--
+ERROR 23505 duplicate key value violates unique constraint "da_pk"
+
+=== #34 (line 35)
+VACUUM;
+--
+tag: VACUUM
+
+=== #35 (line 36)
+VACUUM ANALYZE da_a;
+--
+tag: VACUUM
+
+=== #36 (line 37)
+ANALYZE da_b;
+--
+tag: ANALYZE
+
+=== #37 (line 38)
+ANALYZE;
+--
+tag: ANALYZE
+
+=== #38 (line 39)
+VACUUM da_bad;
+--
+ERROR 42P01 relation "da_bad" does not exist
+
+=== #39 (line 40)
+ALTER TABLE da_bad ADD COLUMN c int;
+--
+ERROR 42P01 relation "da_bad" does not exist
+
+=== #40 (line 41)
+TRUNCATE TABLE da_a,da_b;
+--
+tag: TRUNCATE TABLE
+
+=== #41 (line 42)
+SELECT count(*) FROM da_b;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #42 (line 43)
+INSERT INTO da_a (i) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #43 (line 44)
+TRUNCATE da_a;
+--
+tag: TRUNCATE TABLE
+
+=== #44 (line 45)
+DROP TABLE da_a,da_b;
+--
+tag: DROP TABLE

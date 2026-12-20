@@ -1,0 +1,179 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS so_t;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE so_t(i int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO so_t VALUES (1),(1),(2),(NULL),(NULL);
+--
+tag: INSERT 0 5
+
+=== #4 (line 5)
+SELECT i FROM so_t UNION SELECT 3 ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: 3
+row: NULL
+tag: SELECT 4
+
+=== #5 (line 6)
+SELECT i FROM so_t UNION ALL SELECT i FROM so_t ORDER BY 1 LIMIT 4 OFFSET 1;
+--
+columns: i (int4 23)
+row: 1
+row: 1
+row: 1
+row: 2
+tag: SELECT 4
+
+=== #6 (line 7)
+SELECT i FROM so_t INTERSECT SELECT i FROM so_t ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: NULL
+tag: SELECT 3
+
+=== #7 (line 8)
+SELECT i FROM so_t INTERSECT ALL SELECT i FROM so_t ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 1
+row: 2
+row: NULL
+row: NULL
+tag: SELECT 5
+
+=== #8 (line 9)
+SELECT i FROM so_t EXCEPT SELECT 1 ORDER BY 1;
+--
+columns: i (int4 23)
+row: 2
+row: NULL
+tag: SELECT 2
+
+=== #9 (line 10)
+SELECT i FROM so_t EXCEPT ALL SELECT 1 ORDER BY 1;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: NULL
+row: NULL
+tag: SELECT 4
+
+=== #10 (line 11)
+SELECT 1 AS x UNION SELECT 2 INTERSECT SELECT 2 EXCEPT SELECT 2 ORDER BY x;
+--
+columns: x (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #11 (line 12)
+(SELECT 1 AS x UNION SELECT 2) INTERSECT SELECT 2 ORDER BY x;
+--
+columns: x (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #12 (line 13)
+(SELECT i FROM so_t ORDER BY 1 LIMIT 1) UNION ALL (SELECT 2 ORDER BY 1) ORDER BY 1;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #13 (line 14)
+SELECT '1' AS x UNION SELECT 2 ORDER BY x;
+--
+columns: x (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #14 (line 15)
+SELECT NULL AS x UNION SELECT NULL ORDER BY 1;
+--
+columns: x (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT 1 AS n UNION SELECT 2::bigint UNION SELECT 0.1 ORDER BY 1;
+--
+columns: n (numeric 1700)
+row: 0.1
+row: 1
+row: 2
+tag: SELECT 3
+
+=== #16 (line 17)
+SELECT 1 UNION SELECT 't'::text;
+--
+ERROR 42804 UNION types integer and text cannot be matched [position 23]
+
+=== #17 (line 18)
+SELECT 1 INTERSECT SELECT true;
+--
+ERROR 42804 INTERSECT types integer and boolean cannot be matched [position 27]
+
+=== #18 (line 19)
+SELECT 1 EXCEPT SELECT 2,3;
+--
+ERROR 42601 each EXCEPT query must have the same number of columns [position 24]
+
+=== #19 (line 20)
+SELECT NULL UNION SELECT NULL UNION SELECT 1;
+--
+ERROR 42804 UNION types text and integer cannot be matched [position 44]
+
+=== #20 (line 21)
+SELECT 'abc' UNION SELECT 1;
+--
+ERROR 22P02 invalid input syntax for type integer: "abc" [position 8]
+
+=== #21 (line 22)
+SELECT 1 AS a UNION SELECT 2 AS b ORDER BY b;
+--
+ERROR 42703 column "b" does not exist [position 44]
+
+=== #22 (line 23)
+SELECT 1 AS a UNION SELECT 2 ORDER BY a+1;
+--
+ERROR 0A000 invalid UNION/INTERSECT/EXCEPT ORDER BY clause [position 39]
+
+=== #23 (line 24)
+SELECT 1 AS a UNION SELECT 2 ORDER BY 2;
+--
+ERROR 42P10 ORDER BY position 2 is not in select list [position 39]
+
+=== #24 (line 25)
+SELECT * FROM (SELECT i FROM so_t UNION ALL SELECT 3) t ORDER BY 1;
+--
+columns: i (int4 23)
+row: 1
+row: 1
+row: 2
+row: 3
+row: NULL
+row: NULL
+tag: SELECT 6
+
+=== #25 (line 26)
+DROP TABLE so_t;
+--
+tag: DROP TABLE

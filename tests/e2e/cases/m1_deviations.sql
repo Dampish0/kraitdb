@@ -43,12 +43,10 @@ SELECT '2026-12-20'::date;
 -- None of those created the table.
 SELECT * FROM dev_t;
 
--- avg waits for numeric.
+-- avg now uses decimal division for integer inputs.
 CREATE TABLE dev_t (i int, f float8);
 INSERT INTO dev_t VALUES (1, 1.5), (2, 2.5);
--- expect: ERROR 0A000
 SELECT avg(i) FROM dev_t;
--- expect: ERROR 0A000
 SELECT avg(f) FROM dev_t;
 -- sum(int8) is numeric, as in PostgreSQL.
 SELECT sum(i::int8) FROM dev_t;

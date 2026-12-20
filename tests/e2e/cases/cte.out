@@ -1,0 +1,107 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS ct_data;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE ct_data(i int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO ct_data VALUES (1),(2),(3);
+--
+tag: INSERT 0 3
+
+=== #4 (line 5)
+WITH q AS (SELECT i,i*2 AS x FROM ct_data) SELECT * FROM q ORDER BY 1;
+--
+columns: i (int4 23) | x (int4 23)
+row: 1 | 2
+row: 2 | 4
+row: 3 | 6
+tag: SELECT 3
+
+=== #5 (line 6)
+WITH q(x) AS (SELECT i FROM ct_data) SELECT a.x,b.x FROM q a JOIN q b ON a.x<b.x ORDER BY 1,2;
+--
+columns: x (int4 23) | x (int4 23)
+row: 1 | 2
+row: 1 | 3
+row: 2 | 3
+tag: SELECT 3
+
+=== #6 (line 7)
+WITH a AS (SELECT i FROM ct_data), b(x) AS (SELECT i+1 FROM a) SELECT * FROM b ORDER BY x;
+--
+columns: x (int4 23)
+row: 2
+row: 3
+row: 4
+tag: SELECT 3
+
+=== #7 (line 8)
+WITH q AS (SELECT 1 AS x UNION ALL SELECT 2) SELECT x FROM q UNION SELECT 3 ORDER BY 1;
+--
+columns: x (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #8 (line 9)
+WITH q AS (SELECT i FROM ct_data) SELECT (SELECT max(i) FROM q),count(*) FROM q;
+--
+columns: max (int4 23) | count (int8 20)
+row: 3 | 3
+tag: SELECT 1
+
+=== #9 (line 10)
+WITH ct_data AS (SELECT 4 AS i) SELECT * FROM ct_data;
+--
+columns: i (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #10 (line 11)
+WITH q AS (SELECT 1 AS n) SELECT * FROM (WITH q AS (SELECT 2 AS n) SELECT * FROM q) s,q;
+--
+columns: n (int4 23) | n (int4 23)
+row: 2 | 1
+tag: SELECT 1
+
+=== #11 (line 12)
+WITH q AS (SELECT 1/0) SELECT 42;
+--
+columns: ?column? (int4 23)
+row: 42
+tag: SELECT 1
+
+=== #12 (line 13)
+WITH q AS (SELECT 1),q AS (SELECT 2) SELECT * FROM q;
+--
+ERROR 42712 WITH query name "q" specified more than once [position 22]
+
+=== #13 (line 14)
+WITH q(a,b) AS (SELECT 1) SELECT * FROM q;
+--
+ERROR 42P10 WITH query "q" has 1 columns available but 2 columns specified [position 6]
+
+=== #14 (line 15)
+WITH a AS (SELECT * FROM b),b AS (SELECT 1) SELECT * FROM a;
+--
+ERROR 42P01 relation "b" does not exist [position 26]
+
+=== #15 (line 16)
+WITH q AS (SELECT * FROM q) SELECT * FROM q;
+--
+ERROR 42P01 relation "q" does not exist [position 26]
+
+=== #16 (line 17)
+DROP TABLE ct_data;
+--
+tag: DROP TABLE

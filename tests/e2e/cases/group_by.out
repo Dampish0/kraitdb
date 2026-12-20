@@ -1,0 +1,178 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS gb_data;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE gb_data (id int primary key, k int, v int, s text, ok bool);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO gb_data VALUES (1,1,1,'A',true),(2,1,1,'B',false),(3,1,3,'C',NULL),(4,2,NULL,NULL,NULL),(5,NULL,5,'Z',true);
+--
+tag: INSERT 0 5
+
+=== #4 (line 5)
+SELECT k, count(*), count(DISTINCT v), sum(v), avg(v), bool_and(ok), bool_or(ok), string_agg(s,',') FROM gb_data GROUP BY k ORDER BY k;
+--
+columns: k (int4 23) | count (int8 20) | count (int8 20) | sum (int8 20) | avg (numeric 1700) | bool_and (bool 16) | bool_or (bool 16) | string_agg (text 25)
+row: 1 | 3 | 2 | 5 | 1.6666666666666667 | f | t | A,B,C
+row: 2 | 1 | 0 | NULL | NULL | NULL | NULL | NULL
+row: NULL | 1 | 1 | 5 | 5.0000000000000000 | t | t | Z
+tag: SELECT 3
+
+=== #5 (line 6)
+SELECT k+1 AS x, avg(v::bigint) FROM gb_data GROUP BY x HAVING count(*) > 1 ORDER BY x;
+--
+columns: x (int4 23) | avg (numeric 1700)
+row: 2 | 1.6666666666666667
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT lower(s), count(*) FROM gb_data GROUP BY 1 ORDER BY 1;
+--
+columns: lower (text 25) | count (int8 20)
+row: a | 1
+row: b | 1
+row: c | 1
+row: z | 1
+row: NULL | 1
+tag: SELECT 5
+
+=== #7 (line 8)
+SELECT (k%2)+3, count(*) FROM gb_data GROUP BY k%2 ORDER BY 1;
+--
+columns: ?column? (int4 23) | count (int8 20)
+row: 3 | 1
+row: 4 | 3
+row: NULL | 1
+tag: SELECT 3
+
+=== #8 (line 9)
+SELECT k, v FROM gb_data GROUP BY 1,2 ORDER BY 1,2;
+--
+columns: k (int4 23) | v (int4 23)
+row: 1 | 1
+row: 1 | 3
+row: 2 | NULL
+row: NULL | 5
+tag: SELECT 4
+
+=== #9 (line 10)
+SELECT id, s FROM gb_data GROUP BY id ORDER BY id;
+--
+columns: id (int4 23) | s (text 25)
+row: 1 | A
+row: 2 | B
+row: 3 | C
+row: 4 | NULL
+row: 5 | Z
+tag: SELECT 5
+
+=== #10 (line 11)
+SELECT avg(1.005), avg(0.00001), avg(20000), avg(10000), avg(-5), avg(0), avg(1.2::float8);
+--
+columns: avg (numeric 1700) | avg (numeric 1700) | avg (numeric 1700) | avg (numeric 1700) | avg (numeric 1700) | avg (numeric 1700) | avg (float8 701)
+row: 1.00500000000000000000 | 0.000010000000000000000000 | 20000.000000000000 | 10000.0000000000000000 | -5.0000000000000000 | 0.00000000000000000000 | 1.2
+tag: SELECT 1
+
+=== #11 (line 12)
+SELECT 1.0/3, 5/1.0, 12.30/0.0004, 0.00001/3, 1.0/10000, 0.0/3;
+--
+columns: ?column? (numeric 1700) | ?column? (numeric 1700) | ?column? (numeric 1700) | ?column? (numeric 1700) | ?column? (numeric 1700) | ?column? (numeric 1700)
+row: 0.33333333333333333333 | 5.0000000000000000 | 30750.000000000000 | 0.000003333333333333333333 | 0.000100000000000000000000 | 0.00000000000000000000
+tag: SELECT 1
+
+=== #12 (line 13)
+SELECT 1.0/0;
+--
+ERROR 22012 division by zero
+
+=== #13 (line 14)
+SELECT avg(v), count(*), bool_or(ok), string_agg(s,NULL) FROM gb_data WHERE false;
+--
+columns: avg (numeric 1700) | count (int8 20) | bool_or (bool 16) | string_agg (text 25)
+row: NULL | 0 | NULL | NULL
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT k FROM gb_data WHERE false GROUP BY k ORDER BY k;
+--
+columns: k (int4 23)
+tag: SELECT 0
+
+=== #15 (line 16)
+SELECT 1 HAVING false;
+--
+columns: ?column? (int4 23)
+tag: SELECT 0
+
+=== #16 (line 17)
+SELECT v, count(*) FROM gb_data GROUP BY k;
+--
+ERROR 42803 column "gb_data.v" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #17 (line 18)
+SELECT k FROM gb_data GROUP BY k HAVING v=2;
+--
+ERROR 42803 column "gb_data.v" must appear in the GROUP BY clause or be used in an aggregate function [position 41]
+
+=== #18 (line 19)
+SELECT k FROM gb_data GROUP BY k ORDER BY s;
+--
+ERROR 42803 column "gb_data.s" must appear in the GROUP BY clause or be used in an aggregate function [position 43]
+
+=== #19 (line 20)
+SELECT k FROM gb_data GROUP BY sum(v);
+--
+ERROR 42803 aggregate functions are not allowed in GROUP BY [position 32]
+
+=== #20 (line 21)
+SELECT count(*) FROM gb_data GROUP BY 1;
+--
+ERROR 42803 aggregate functions are not allowed in GROUP BY [position 8]
+
+=== #21 (line 22)
+SELECT k FROM gb_data GROUP BY 2;
+--
+ERROR 42P10 GROUP BY position 2 is not in select list [position 32]
+
+=== #22 (line 23)
+SELECT k FROM gb_data GROUP BY 'no';
+--
+ERROR 42601 non-integer constant in GROUP BY [position 32]
+
+=== #23 (line 24)
+SELECT k AS x,v AS x FROM gb_data GROUP BY x;
+--
+ERROR 42702 GROUP BY "x" is ambiguous [position 44]
+
+=== #24 (line 25)
+SELECT avg(sum(v)) FROM gb_data;
+--
+ERROR 42803 aggregate function calls cannot be nested [position 12]
+
+=== #25 (line 26)
+SELECT avg(s) FROM gb_data;
+--
+ERROR 42883 function avg(text) does not exist [position 8]
+
+=== #26 (line 27)
+SELECT bool_and(k) FROM gb_data;
+--
+ERROR 42883 function bool_and(integer) does not exist [position 8]
+
+=== #27 (line 28)
+SELECT k FROM gb_data GROUP BY k HAVING 1;
+--
+ERROR 42804 argument of HAVING must be type boolean, not type integer [position 41]
+
+=== #28 (line 29)
+DROP TABLE gb_data;
+--
+tag: DROP TABLE

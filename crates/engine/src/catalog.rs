@@ -37,7 +37,9 @@ impl ColumnDef {
 
 pub(crate) type Row = Vec<Value>;
 
+#[derive(Clone)]
 pub(crate) struct Table {
+    pub key_name: Option<String>,
     pub name: String,
     pub oid: u32,
     pub columns: Vec<ColumnDef>,
@@ -49,6 +51,30 @@ pub(crate) struct Table {
 }
 
 impl Table {
+    pub fn scan(&self) -> &[Row] {
+        self.rows.as_slice()
+    }
+
+    pub fn insert(&mut self, row: Row) -> Result<(), types::SqlError> {
+        if let Some(key) = self.key_of(&row) {
+            if !self.keys.insert(key) {
+                return Err(crate::duplicate_key(self, &row));
+            }
+        }
+        self.rows.push(row);
+        Ok(())
+    }
+
+    pub fn replace(&mut self, rows: Vec<Row>) -> Vec<Row> {
+        std::mem::replace(&mut self.rows, rows)
+    }
+
+    pub fn delete(&mut self, kept: Vec<Row>) -> Vec<Row> {
+        let old = self.replace(kept);
+        self.rebuild_keys();
+        old
+    }
+
     pub fn column_index(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.name == name)
     }
@@ -67,7 +93,7 @@ impl Table {
 
     /// PostgreSQL's name for the primary key's constraint.
     pub fn primary_key_name(&self) -> String {
-        format!("{}_pkey", self.name)
+        self.key_name.clone().unwrap_or_else(|| format!("{}_pkey", self.name))
     }
 
     /// PostgreSQL's `DETAIL` for a duplicate key: `Key (id)=(1) already exists.`
@@ -102,7 +128,7 @@ pub(crate) fn display(value: &Value) -> String {
 
 /// Appends an encoding of `value` under which two values are equal exactly when SQL's `=` says
 /// they are: `-0` equals `0`, and every NaN equals every other NaN, as in PostgreSQL.
-fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
+pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
     match value {
         Value::Null => out.push(0),
         Value::Bool(b) => {
@@ -127,6 +153,12 @@ fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
                 f.to_bits()
             };
             out.extend_from_slice(&canonical.to_be_bytes());
+        }
+        Value::Bpchar(s) => {
+            out.push(6);
+            let text = s.trim_end_matches(' ');
+            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
         }
         Value::Text(s) => {
             out.push(4);

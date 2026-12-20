@@ -26,10 +26,15 @@ pub(crate) enum Func {
     Length,
     Abs,
     Version,
+    Builtin(crate::functions::Builtin),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AggFunc {
+    Avg,
+    BoolAnd,
+    BoolOr,
+    StringAgg,
     CountStar,
     Count,
     Sum,
@@ -37,11 +42,13 @@ pub(crate) enum AggFunc {
     Max,
 }
 
-/// An aggregate call in a query, computed once over all the rows.
-#[derive(Debug, Clone)]
+/// An aggregate call in a query, computed once per group.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AggSpec {
     pub func: AggFunc,
     pub arg: Option<Bound>,
+    pub separator: Option<Bound>,
+    pub distinct: bool,
     pub ty: Type,
 }
 
@@ -55,7 +62,7 @@ pub(crate) struct Bound {
     pub pos: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Kind {
     Const(Value),
     /// A numeric literal as written. Kept as text so that a cast to `double precision` is exact,
@@ -63,6 +70,9 @@ pub(crate) enum Kind {
     NumericLiteral(String),
     Column(usize),
     Agg(usize),
+    Scalar(Box<crate::query::Plan>),
+    Exists(Box<crate::query::Plan>),
+    Quantified { left: Box<Bound>, op: CmpOp, ty: Type, all: bool, plan: Box<crate::query::Plan> },
     /// A cast from the operand's type to this expression's type. `truncate` is the `n` of an
     /// explicit cast to `varchar(n)`, which cuts the string silently.
     Cast { operand: Box<Bound>, truncate: Option<usize> },
@@ -88,8 +98,40 @@ pub(crate) enum Kind {
     Func(Func, Vec<Bound>),
 }
 
+/// Positions are diagnostic metadata. GROUP BY compares expression structure.
+impl PartialEq for Bound {
+    fn eq(&self, other: &Bound) -> bool {
+        self.ty == other.ty && self.typmod == other.typmod && self.kind == other.kind
+    }
+}
+
 impl Bound {
-    fn new(kind: Kind, ty: Type, pos: usize) -> Bound {
+    /// Aggregate arguments have already moved to their own slots.
+    pub fn children(&self) -> Vec<&Bound> {
+        use Kind::*;
+        match &self.kind {
+            Const(_) | NumericLiteral(_) | Agg(_) | Column(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
+            | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
+            Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
+            | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } => vec![a, b],
+            Func(_, args) | Coalesce(args) | InList { tests: args, .. }
+            | Extreme { args, .. } => args.iter().collect(),
+            Like { operand, pattern, escape, .. } => {
+                let mut v: Vec<&Bound> = vec![operand, pattern];
+                if let Some(e) = escape { v.push(e); }
+                v
+            }
+            Case { whens, else_result } => {
+                let mut v = Vec::new();
+                for (a, b) in whens { v.push(a); v.push(b); }
+                if let Some(e) = else_result { v.push(e); }
+                v
+            }
+        }
+    }
+
+    pub(crate) fn new(kind: Kind, ty: Type, pos: usize) -> Bound {
         Bound { kind, ty, typmod: -1, pos }
     }
 }
@@ -102,12 +144,12 @@ pub(crate) enum Coercion {
     Explicit,
 }
 
-fn implicit_cast(from: Type, to: Type) -> bool {
+pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
     matches!(
         (from, to),
         (Int4, Int8) | (Int4, Float8) | (Int4, Numeric) | (Int8, Float8) | (Int8, Numeric) | (Numeric, Float8)
-            | (Varchar, Text) | (Text, Varchar)
+            | (Varchar, Text) | (Text, Varchar) | (Bpchar, Text | Varchar) | (Text | Varchar, Bpchar)
     )
 }
 
@@ -115,12 +157,12 @@ fn assignment_cast(from: Type, to: Type) -> bool {
     use Type::*;
     // Any type converts to a string type in an assignment, through its text form.
     matches!((from, to), (Int8, Int4) | (Float8, Int4) | (Float8, Int8) | (Float8, Numeric) | (Numeric, Int4) | (Numeric, Int8))
-        || matches!(to, Text | Varchar)
+        || matches!(to, Text | Varchar | Bpchar)
 }
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4))
+    matches!(from, Text | Varchar | Bpchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4))
 }
 
 fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
@@ -141,6 +183,7 @@ pub(crate) fn leftmost(expr: &Expr) -> usize {
             ExprKind::IsNull { operand, .. }
             | ExprKind::IsBool { operand, .. }
             | ExprKind::Between { operand, .. }
+            | ExprKind::Quantified { operand, .. }
             | ExprKind::InList { operand, .. }
             | ExprKind::Like { operand, .. }
             | ExprKind::Cast { operand, .. } => Some(operand),
@@ -170,14 +213,16 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
         }
         Err(e) => return Err(e.or_at(position)),
     };
-    if ty == Type::Varchar {
+    if matches!(ty, Type::Varchar | Type::Bpchar) {
+        let label = if ty == Type::Bpchar { "char" } else { "varchar" };
         return match type_name.modifiers.as_slice() {
+            [] if type_name.name == "character" => Ok((ty, Some(1))),
             [] => Ok((ty, None)),
             [n] => {
                 if *n < 1 {
-                    Err(SqlError::at(codes::INVALID_PARAMETER_VALUE, String::from("length for type varchar must be at least 1"), position))
+                    Err(SqlError::at(codes::INVALID_PARAMETER_VALUE, format!("length for type {} must be at least 1", label), position))
                 } else if *n > 10485760 {
-                    Err(SqlError::at(codes::INVALID_PARAMETER_VALUE, String::from("length for type varchar cannot exceed 10485760"), position))
+                    Err(SqlError::at(codes::INVALID_PARAMETER_VALUE, format!("length for type {} cannot exceed 10485760", label), position))
                 } else {
                     Ok((ty, usize::try_from(*n).ok()))
                 }
@@ -206,6 +251,11 @@ fn typmod_of(max_length: Option<usize>) -> i32 {
 /// a strength: 2 for a column or function name, 1 for a type name or `case`, 0 for none.
 fn figure_name(expr: &Expr) -> (Option<String>, u8) {
     match &expr.kind {
+        ExprKind::Exists(_) => (Some(String::from("exists")), 2),
+        ExprKind::Scalar(q) => match q.items.first() {
+            Some(sql::SelectItem::Expr { expr, alias }) => (Some(alias.clone().unwrap_or_else(|| column_name(expr))), 2),
+            _ => (None, 0),
+        },
         ExprKind::Column { name, .. } => (Some(name.clone()), 2),
         ExprKind::Function { name, .. } => (Some(name.clone()), 2),
         ExprKind::Cast { operand, type_name } => {
@@ -228,18 +278,11 @@ pub(crate) fn column_name(expr: &Expr) -> String {
     figure_name(expr).0.unwrap_or_else(|| String::from("?column?"))
 }
 
-/// The table a query reads, as its expressions see it.
-#[derive(Clone, Copy)]
-pub(crate) struct Scope<'a> {
-    /// The name expressions use for the table: its alias, or else its name.
-    pub name: &'a str,
-    pub table_name: &'a str,
-    pub aliased: bool,
-    pub columns: &'a [ColumnDef],
-}
+use crate::join::Scope;
 
 pub(crate) struct Binder<'a> {
-    pub scope: Option<Scope<'a>>,
+    engine: Option<&'a crate::Engine>,
+    pub scope: Option<&'a Scope>,
     /// The clause being bound, for messages: `WHERE`, `UPDATE`, `VALUES`, `LIMIT`.
     pub clause: &'static str,
     pub aggregates_allowed: bool,
@@ -247,8 +290,6 @@ pub(crate) struct Binder<'a> {
     pub column_ban: Option<(&'static str, &'static str)>,
     in_aggregate: bool,
     pub aggregates: Vec<AggSpec>,
-    /// The first column used outside an aggregate, as `table.column`, with its position.
-    pub bare_column: Option<(String, usize)>,
 }
 
 fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
@@ -259,7 +300,7 @@ fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) ->
     )
 }
 
-fn not_exist_function(name: &str, args: &[Bound], position: usize) -> SqlError {
+pub(crate) fn not_exist_function(name: &str, args: &[Bound], position: usize) -> SqlError {
     let types: Vec<&str> = args.iter().map(|a| a.ty.name()).collect();
     SqlError::at(
         codes::UNDEFINED_FUNCTION,
@@ -286,22 +327,34 @@ fn unify(a: Type, b: Type) -> Option<Type> {
     if a.is_numeric() && b.is_numeric() {
         return Some(if numeric_rank(a) >= numeric_rank(b) { a } else { b });
     }
-    if matches!(a, Type::Text | Type::Varchar) && matches!(b, Type::Text | Type::Varchar) {
+    if a.is_text() && b.is_text() {
         return Some(Type::Text);
     }
     None
 }
 
 impl<'a> Binder<'a> {
-    pub fn new(scope: Option<Scope<'a>>, clause: &'static str) -> Binder<'a> {
+    pub fn query(engine: &'a crate::Engine, scope: Option<&'a Scope>, clause: &'static str) -> Binder<'a> {
+        let mut b = Self::new(scope, clause);
+        b.engine = Some(engine);
+        b
+    }
+
+    fn subplan(&self, q: &sql::Select, at: usize) -> Result<Box<crate::query::Plan>, SqlError> {
+        let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
+            format!("cannot use subquery in {}", self.clause), at))?;
+        Ok(Box::new(engine.plan(q, self.scope, None)?))
+    }
+
+    pub fn new(scope: Option<&'a Scope>, clause: &'static str) -> Binder<'a> {
         Binder {
+            engine: None,
             scope,
             clause,
             aggregates_allowed: false,
             column_ban: None,
             in_aggregate: false,
             aggregates: Vec::new(),
-            bare_column: None,
         }
     }
 
@@ -309,6 +362,41 @@ impl<'a> Binder<'a> {
         let at = e.position;
         let pos = leftmost(e);
         match &e.kind {
+            ExprKind::Scalar(q) => {
+                let plan = self.subplan(q, at)?;
+                let target = match plan.targets.first() {
+                    Some(t) if plan.targets.len() == 1 => &t.bound,
+                    _ => return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("subquery must return only one column"), at)),
+                };
+                Ok(Bound { ty: target.ty, typmod: target.typmod, pos, kind: Kind::Scalar(plan) })
+            }
+            ExprKind::Exists(q) => {
+                let mut plan = self.subplan(q, at)?;
+                plan.for_exists();
+                Ok(Bound::new(Kind::Exists(plan), Type::Bool, pos))
+            }
+            ExprKind::Quantified { operand, op, all, query } => {
+                let left = self.bind(operand)?;
+                let plan = self.subplan(query, at)?;
+                let right = match plan.targets.first() {
+                    Some(t) if plan.targets.len() == 1 => Bound::new(Kind::Column(0), t.bound.ty, at),
+                    _ => {
+                        let count = if plan.targets.is_empty() { "few" } else { "many" };
+                        return Err(SqlError::at(codes::SYNTAX_ERROR, format!("subquery has too {} columns", count), at));
+                    }
+                };
+                let (left, right) = self.comparison_operands(left, right, op.symbol(), at)?;
+                let op = match op {
+                    BinaryOp::NotEq => CmpOp::NotEq,
+                    BinaryOp::Lt => CmpOp::Lt,
+                    BinaryOp::LtEq => CmpOp::LtEq,
+                    BinaryOp::Gt => CmpOp::Gt,
+                    BinaryOp::GtEq => CmpOp::GtEq,
+                    _ => CmpOp::Eq,
+                };
+                let kind = Kind::Quantified { left: Box::new(left), op, ty: right.ty, all: *all, plan };
+                Ok(Bound::new(kind, Type::Bool, pos))
+            }
             ExprKind::Null => Ok(Bound::new(Kind::Const(Value::Null), Type::Unknown, pos)),
             ExprKind::Bool(b) => Ok(Bound::new(Kind::Const(Value::Bool(*b)), Type::Bool, pos)),
             ExprKind::Number(text) => Ok(number_literal(text, pos)),
@@ -445,7 +533,7 @@ impl<'a> Binder<'a> {
                 let b = self.bind(operand)?;
                 self.cast(b, ty, max_length, at, pos)
             }
-            ExprKind::Function { name, args, star } => self.function(name, args, *star, at, pos),
+            ExprKind::Function { name, args, star, distinct } => self.function(name, args, *star, *distinct, at, pos),
             ExprKind::Case { operand, whens, else_result } => {
                 let subject = match operand {
                     Some(o) => Some(self.bind(o)?),
@@ -497,19 +585,7 @@ impl<'a> Binder<'a> {
                 })
             }
         };
-        if let Some(t) = table {
-            if t != scope.name {
-                if scope.aliased && t == scope.table_name {
-                    return Err(SqlError::at(
-                        codes::UNDEFINED_TABLE,
-                        format!("invalid reference to FROM-clause entry for table \"{}\"", t),
-                        at,
-                    ));
-                }
-                return Err(missing_from(t, at));
-            }
-        }
-        match scope.columns.iter().position(|c| c.name == name) {
+        match scope.find(table, name, at)? {
             Some(index) => self.column_at(index, at),
             None => Err(SqlError::at(
                 codes::UNDEFINED_COLUMN,
@@ -532,10 +608,7 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
-        if self.aggregates_allowed && !self.in_aggregate && self.bare_column.is_none() {
-            self.bare_column = Some((format!("{}.{}", scope.name, column.name), at));
-        }
-        Ok(Bound { kind: Kind::Column(index), ty: column.ty, typmod: column.typmod(), pos: at })
+        Ok(Bound { kind: Kind::Column(index), ty: column.ty, typmod: column.typmod, pos: at })
     }
 
     /// Requires a boolean, converting a string literal; PostgreSQL's `coerce_to_boolean`.
@@ -562,7 +635,7 @@ impl<'a> Binder<'a> {
         pos: usize,
     ) -> Result<Option<Bound>, SqlError> {
         let typmod = typmod_of(max_length);
-        let truncate = if coercion == Coercion::Explicit && to == Type::Varchar { max_length } else { None };
+        let truncate = if coercion == Coercion::Explicit && matches!(to, Type::Varchar | Type::Bpchar) { max_length } else { None };
         if b.ty == Type::Unknown {
             if let Kind::Const(value) = &b.kind {
                 let value = match value {
@@ -570,6 +643,7 @@ impl<'a> Binder<'a> {
                     other => other.clone(),
                 };
                 let value = match (value, truncate) {
+                    (Value::Bpchar(s), Some(n)) => types::bpchar(&s, n, true)?,
                     (Value::Text(s), Some(n)) => Value::Text(s.chars().take(n).collect()),
                     (v, _) => v,
                 };
@@ -765,7 +839,8 @@ impl<'a> Binder<'a> {
                 let r = self.coerce_implicit(r, other)?;
                 Ok((l, r))
             }
-            (a, b) if matches!(a, Text | Varchar) && matches!(b, Text | Varchar) => Ok((l, r)),
+            (Bpchar, Bpchar) => Ok((l, r)),
+            (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
             (Bool, Bool) => Ok((l, r)),
             (a, b) if a.is_numeric() && b.is_numeric() => {
                 let target = if a == Float8 || b == Float8 {
@@ -789,8 +864,8 @@ impl<'a> Binder<'a> {
         Ok(Bound::new(Kind::Cmp(op, Box::new(l), Box::new(r)), Type::Bool, pos))
     }
 
-    fn function(&mut self, name: &str, args: &[Expr], star: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg");
+    fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        let aggregate = matches!(name, "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and");
         if aggregate && self.in_aggregate {
             return Err(SqlError::at(
                 codes::GROUPING_ERROR,
@@ -815,6 +890,15 @@ impl<'a> Binder<'a> {
             return Err(not_exist_function(name, &[], at));
         }
         if aggregate {
+            let mut separator = None;
+            if name == "string_agg" {
+                if bound.len() != 2 || !bound.iter().all(|a| a.ty.is_text()) {
+                    return Err(not_exist_function(name, &bound, at));
+                }
+                if let Some(sep) = bound.pop() {
+                    separator = Some(self.coerce_implicit(sep, Type::Text)?);
+                }
+            }
             let (func, arg, ty) = self.aggregate_signature(name, star, bound, at)?;
             if !self.aggregates_allowed {
                 return Err(SqlError::at(
@@ -823,9 +907,18 @@ impl<'a> Binder<'a> {
                     at,
                 ));
             }
-            let index = self.aggregates.len();
-            self.aggregates.push(AggSpec { func, arg, ty });
+            let spec = AggSpec { func, arg, ty, separator, distinct };
+            let index = match self.aggregates.iter().position(|a| a == &spec) {
+                Some(i) => i,
+                None => {
+                    self.aggregates.push(spec);
+                    self.aggregates.len().saturating_sub(1)
+                }
+            };
             return Ok(Bound::new(Kind::Agg(index), ty, pos));
+        }
+        if distinct {
+            return Err(SqlError::at("42809", format!("DISTINCT specified, but {} is not an aggregate function", name), at));
         }
         match (name, bound.len()) {
             ("lower", 1) | ("upper", 1) | ("length", 1) => {
@@ -883,7 +976,7 @@ impl<'a> Binder<'a> {
                 let test = Bound::new(Kind::Cmp(CmpOp::Eq, Box::new(l.clone()), Box::new(r)), Type::Bool, pos);
                 Ok(Bound::new(Kind::NullIf { test: Box::new(test), value: Box::new(l) }, ty, pos))
             }
-            _ => Err(not_exist_function(name, &bound, at)),
+            _ => crate::functions::bind(self, name, bound, at),
         }
     }
 
@@ -907,7 +1000,12 @@ impl<'a> Binder<'a> {
         use Type::*;
         match name {
             "count" => Ok((AggFunc::Count, Some(arg), Int8)),
-            "sum" => {
+            "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
+            "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
+                let func = if name == "bool_and" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
+                Ok((func, Some(self.coerce_implicit(arg, Bool)?), Bool))
+            }
+            "sum" | "avg" => {
                 let ty = match arg.ty {
                     Int4 => Int8,
                     Int8 | Numeric => Numeric,
@@ -915,34 +1013,34 @@ impl<'a> Binder<'a> {
                     Unknown => {
                         return Err(SqlError::at(
                             codes::AMBIGUOUS_FUNCTION,
-                            String::from("function sum(unknown) is not unique"),
+                            format!("function {}(unknown) is not unique", name),
                             at,
                         ))
                     }
                     _ => return Err(not_exist_function(name, &[arg], at)),
                 };
-                Ok((AggFunc::Sum, Some(arg), ty))
+                if name == "avg" {
+                    Ok((AggFunc::Avg, Some(arg), if ty == Float8 { Float8 } else { Numeric }))
+                } else {
+                    Ok((AggFunc::Sum, Some(arg), ty))
+                }
             }
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int4 | Int8 | Float8 | Numeric | Text => arg,
+                    Int4 | Int8 | Float8 | Numeric | Text | Bpchar => arg,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),
                 };
                 let ty = arg.ty;
                 Ok((func, Some(arg), ty))
             }
-            _ => Err(SqlError::at(
-                codes::FEATURE_NOT_SUPPORTED,
-                format!("{}() is not supported yet: it waits for the numeric type", name),
-                at,
-            )),
+            _ => Err(not_exist_function(name, &[arg], at)),
         }
     }
 }
 
-fn missing_from(table: &str, at: usize) -> SqlError {
+pub(crate) fn missing_from(table: &str, at: usize) -> SqlError {
     SqlError::at(codes::UNDEFINED_TABLE, format!("missing FROM-clause entry for table \"{}\"", table), at)
 }
 

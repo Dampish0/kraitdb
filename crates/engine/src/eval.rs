@@ -18,6 +18,17 @@ fn as_bool(value: &Value) -> Option<bool> {
     }
 }
 
+fn matches_order(op: CmpOp, o: Ordering) -> bool {
+    match op {
+        CmpOp::Eq => o == Ordering::Equal,
+        CmpOp::NotEq => o != Ordering::Equal,
+        CmpOp::Lt => o == Ordering::Less,
+        CmpOp::LtEq => o != Ordering::Greater,
+        CmpOp::Gt => o == Ordering::Greater,
+        CmpOp::GtEq => o != Ordering::Less,
+    }
+}
+
 fn three_valued(value: Option<bool>) -> Value {
     match value {
         Some(b) => Value::Bool(b),
@@ -26,49 +37,65 @@ fn three_valued(value: Option<bool>) -> Value {
 }
 
 /// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
-pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
+pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
     match &b.kind {
         Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Decimal::parse(text).map(Value::Numeric),
         Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Cast { operand, truncate } => {
-            let v = eval(operand, row, aggregates)?;
+            let v = eval(engine, operand, row, aggregates)?;
             let v = cast(&v, operand.ty, b.ty)?;
             Ok(match (v, truncate) {
+                (Value::Bpchar(s), Some(n)) => types::bpchar(&s, *n, true)?,
                 (Value::Text(s), Some(n)) => Value::Text(s.chars().take(*n).collect()),
                 (v, _) => v,
             })
         }
         Kind::Arith(op, l, r) => {
-            let lv = eval(l, row, aggregates)?;
-            let rv = eval(r, row, aggregates)?;
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
             arithmetic(*op, &lv, &rv)
         }
         Kind::Pow(l, r) => {
-            let lv = eval(l, row, aggregates)?;
-            let rv = eval(r, row, aggregates)?;
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
             match (lv, rv) {
                 (Value::Float8(x), Value::Float8(y)) => power(x, y),
                 _ => Ok(Value::Null),
             }
         }
-        Kind::Neg(operand) => negate(&eval(operand, row, aggregates)?),
+        Kind::Neg(operand) => negate(&eval(engine, operand, row, aggregates)?),
         Kind::Cmp(op, l, r) => {
-            let lv = eval(l, row, aggregates)?;
-            let rv = eval(r, row, aggregates)?;
-            Ok(three_valued(compare(&lv, &rv)?.map(|o| match op {
-                CmpOp::Eq => o == Ordering::Equal,
-                CmpOp::NotEq => o != Ordering::Equal,
-                CmpOp::Lt => o == Ordering::Less,
-                CmpOp::LtEq => o != Ordering::Greater,
-                CmpOp::Gt => o == Ordering::Greater,
-                CmpOp::GtEq => o != Ordering::Less,
-            })))
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
+            Ok(three_valued(compare(&lv, &rv)?.map(|o| matches_order(*op, o))))
+        }
+        Kind::Scalar(plan) => {
+            let result = plan.execute(engine, row)?;
+            if result.len() > 1 {
+                return Err(SqlError::new("21000", String::from("more than one row returned by a subquery used as an expression")));
+            }
+            Ok(result.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null))
+        }
+        Kind::Exists(plan) => Ok(Value::Bool(!plan.execute(engine, row)?.is_empty())),
+        Kind::Quantified { left, op, ty, all, plan } => {
+            let lhs = eval(engine, left, row, aggregates)?;
+            let from = plan.targets.first().map_or(*ty, |t| t.bound.ty);
+            let mut answer = Value::Bool(*all);
+            for r in plan.execute(engine, row)? {
+                let rhs = cast(r.first().unwrap_or(&Value::Null), from, *ty)?;
+                match compare(&lhs, &rhs)? {
+                    None => answer = Value::Null,
+                    Some(o) if matches_order(*op, o) != *all => return Ok(Value::Bool(!*all)),
+                    _ => {}
+                }
+            }
+            Ok(answer)
         }
         Kind::Distinct { left, right, negated } => {
-            let lv = eval(left, row, aggregates)?;
-            let rv = eval(right, row, aggregates)?;
+            let lv = eval(engine, left, row, aggregates)?;
+            let rv = eval(engine, right, row, aggregates)?;
             let distinct = match (lv.is_null(), rv.is_null()) {
                 (true, true) => false,
                 (true, false) | (false, true) => true,
@@ -77,8 +104,8 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
             Ok(Value::Bool(distinct != *negated))
         }
         Kind::Concat(l, r) => {
-            let lv = eval(l, row, aggregates)?;
-            let rv = eval(r, row, aggregates)?;
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
             match (lv, rv) {
                 (Value::Text(mut a), Value::Text(c)) => {
                     a.push_str(&c);
@@ -88,15 +115,15 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
             }
         }
         Kind::Not(operand) => {
-            let v = eval(operand, row, aggregates)?;
+            let v = eval(engine, operand, row, aggregates)?;
             Ok(three_valued(as_bool(&v).map(|x| !x)))
         }
         Kind::And(l, r) => {
-            let lv = as_bool(&eval(l, row, aggregates)?);
+            let lv = as_bool(&eval(engine, l, row, aggregates)?);
             if lv == Some(false) {
                 return Ok(Value::Bool(false));
             }
-            let rv = as_bool(&eval(r, row, aggregates)?);
+            let rv = as_bool(&eval(engine, r, row, aggregates)?);
             Ok(match (lv, rv) {
                 (_, Some(false)) => Value::Bool(false),
                 (Some(true), Some(true)) => Value::Bool(true),
@@ -104,11 +131,11 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
             })
         }
         Kind::Or(l, r) => {
-            let lv = as_bool(&eval(l, row, aggregates)?);
+            let lv = as_bool(&eval(engine, l, row, aggregates)?);
             if lv == Some(true) {
                 return Ok(Value::Bool(true));
             }
-            let rv = as_bool(&eval(r, row, aggregates)?);
+            let rv = as_bool(&eval(engine, r, row, aggregates)?);
             Ok(match (lv, rv) {
                 (_, Some(true)) => Value::Bool(true),
                 (Some(false), Some(false)) => Value::Bool(false),
@@ -116,17 +143,17 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
             })
         }
         Kind::IsNull { operand, negated } => {
-            let v = eval(operand, row, aggregates)?;
+            let v = eval(engine, operand, row, aggregates)?;
             Ok(Value::Bool(v.is_null() != *negated))
         }
         Kind::IsBool { operand, value, negated } => {
-            let v = as_bool(&eval(operand, row, aggregates)?);
+            let v = as_bool(&eval(engine, operand, row, aggregates)?);
             Ok(Value::Bool((v == *value) != *negated))
         }
         Kind::InList { tests, negated } => {
             let mut saw_null = false;
             for test in tests {
-                match as_bool(&eval(test, row, aggregates)?) {
+                match as_bool(&eval(engine, test, row, aggregates)?) {
                     Some(true) => return Ok(Value::Bool(!*negated)),
                     Some(false) => {}
                     None => saw_null = true,
@@ -139,10 +166,10 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
             }
         }
         Kind::Like { operand, pattern, escape, negated, case_insensitive } => {
-            let v = eval(operand, row, aggregates)?;
-            let p = eval(pattern, row, aggregates)?;
+            let v = eval(engine, operand, row, aggregates)?;
+            let p = eval(engine, pattern, row, aggregates)?;
             let e = match escape {
-                Some(e) => Some(eval(e, row, aggregates)?),
+                Some(e) => Some(eval(engine, e, row, aggregates)?),
                 None => None,
             };
             let (text, pattern) = match (v, p) {
@@ -175,18 +202,18 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
         }
         Kind::Case { whens, else_result } => {
             for (condition, result) in whens {
-                if as_bool(&eval(condition, row, aggregates)?) == Some(true) {
-                    return eval(result, row, aggregates);
+                if as_bool(&eval(engine, condition, row, aggregates)?) == Some(true) {
+                    return eval(engine, result, row, aggregates);
                 }
             }
             match else_result {
-                Some(e) => eval(e, row, aggregates),
+                Some(e) => eval(engine, e, row, aggregates),
                 None => Ok(Value::Null),
             }
         }
         Kind::Coalesce(args) => {
             for arg in args {
-                let v = eval(arg, row, aggregates)?;
+                let v = eval(engine, arg, row, aggregates)?;
                 if !v.is_null() {
                     return Ok(v);
                 }
@@ -196,7 +223,7 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
         Kind::Extreme { args, greatest } => {
             let mut best = Value::Null;
             for arg in args {
-                let v = eval(arg, row, aggregates)?;
+                let v = eval(engine, arg, row, aggregates)?;
                 if v.is_null() {
                     continue;
                 }
@@ -211,23 +238,23 @@ pub(crate) fn eval(b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Val
             Ok(best)
         }
         Kind::NullIf { test, value } => {
-            if as_bool(&eval(test, row, aggregates)?) == Some(true) {
+            if as_bool(&eval(engine, test, row, aggregates)?) == Some(true) {
                 Ok(Value::Null)
             } else {
-                eval(value, row, aggregates)
+                eval(engine, value, row, aggregates)
             }
         }
         Kind::Func(func, args) => {
             let mut values = Vec::new();
             for arg in args {
-                values.push(eval(arg, row, aggregates)?);
+                values.push(eval(engine, arg, row, aggregates)?);
             }
             function(*func, values)
         }
     }
 }
 
-fn power(x: f64, y: f64) -> Result<Value, SqlError> {
+pub(crate) fn power(x: f64, y: f64) -> Result<Value, SqlError> {
     if x == 0.0 && y < 0.0 {
         return Err(SqlError::new(
             codes::INVALID_ARGUMENT_FOR_POWER_FUNCTION,
@@ -251,6 +278,7 @@ fn power(x: f64, y: f64) -> Result<Value, SqlError> {
 }
 
 fn function(func: Func, mut values: Vec<Value>) -> Result<Value, SqlError> {
+    if let Func::Builtin(f) = func { return crate::functions::apply(f, &values); }
     if func == Func::Version {
         return Ok(Value::Text(format!(
             "PostgreSQL {} on x86_64-pc-linux-gnu, compiled by rattle, 64-bit",
@@ -363,7 +391,54 @@ pub(crate) fn like(text: &str, pattern: &str, escape: Option<char>) -> Result<bo
 }
 
 /// The running state of one aggregate.
-pub(crate) enum AggState {
+pub(crate) struct AggState {
+    value: Accumulator,
+    count: i64,
+    seen: std::collections::BTreeSet<Vec<u8>>,
+}
+
+impl AggState {
+    pub fn new(spec: &AggSpec) -> AggState {
+        AggState { value: Accumulator::new(spec), count: 0, seen: std::collections::BTreeSet::new() }
+    }
+
+    pub fn step(&mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value]) -> Result<(), SqlError> {
+        let value = match &spec.arg {
+            Some(arg) => eval(engine, arg, row, &[])?,
+            None => Value::Null,
+        };
+        if spec.arg.is_some() && value.is_null() {
+            return Ok(());
+        }
+        let sep = match &spec.separator {
+            Some(arg) => eval(engine, arg, row, &[])?,
+            None => Value::Null,
+        };
+        if spec.distinct {
+            let mut key = Vec::new();
+            crate::catalog::encode_key_part(&value, &mut key);
+            crate::catalog::encode_key_part(&sep, &mut key);
+            if !self.seen.insert(key) { return Ok(()); }
+        }
+        if spec.func == AggFunc::Avg {
+            self.count = self.count.checked_add(1).ok_or_else(overflow)?;
+        }
+        self.value.add(spec.func, value, sep)
+    }
+
+    pub fn finish(self) -> Result<Value, SqlError> {
+        let value = self.value.finish();
+        if self.count == 0 { return Ok(value); }
+        match value {
+            Value::Float8(x) => Ok(Value::Float8(x / self.count as f64)),
+            Value::Numeric(x) => x.div(&Decimal::from_i64(self.count)).map(Value::Numeric),
+            v => Ok(v),
+        }
+    }
+}
+
+enum Accumulator {
+    Strings(Option<String>),
     Count(i64),
     SumInt(Option<i64>),
     SumDecimal(Option<Decimal>),
@@ -371,23 +446,24 @@ pub(crate) enum AggState {
     Extreme(Value),
 }
 
-impl AggState {
-    pub fn new(spec: &AggSpec) -> AggState {
+impl Accumulator {
+    pub fn new(spec: &AggSpec) -> Accumulator {
         match spec.func {
-            AggFunc::CountStar | AggFunc::Count => AggState::Count(0),
-            AggFunc::Sum => match spec.ty {
-                Type::Int8 => AggState::SumInt(None),
-                Type::Float8 => AggState::SumFloat(None),
-                _ => AggState::SumDecimal(None),
+            AggFunc::CountStar | AggFunc::Count => Accumulator::Count(0),
+            AggFunc::Sum | AggFunc::Avg => match spec.ty {
+                Type::Int8 => Accumulator::SumInt(None),
+                Type::Float8 => Accumulator::SumFloat(None),
+                _ => Accumulator::SumDecimal(None),
             },
-            AggFunc::Min | AggFunc::Max => AggState::Extreme(Value::Null),
+            AggFunc::StringAgg => Accumulator::Strings(None),
+            AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr => Accumulator::Extreme(Value::Null),
         }
     }
 
     /// Adds one row's value of the aggregate's argument (`Null` for `count(*)`).
-    pub fn add(&mut self, func: AggFunc, value: Value) -> Result<(), SqlError> {
+    pub fn add(&mut self, func: AggFunc, value: Value, sep: Value) -> Result<(), SqlError> {
         if func == AggFunc::CountStar {
-            if let AggState::Count(n) = self {
+            if let Accumulator::Count(n) = self {
                 *n = n.saturating_add(1);
             }
             return Ok(());
@@ -396,8 +472,8 @@ impl AggState {
             return Ok(());
         }
         match self {
-            AggState::Count(n) => *n = n.saturating_add(1),
-            AggState::SumInt(sum) => {
+            Accumulator::Count(n) => *n = n.saturating_add(1),
+            Accumulator::SumInt(sum) => {
                 let x = match value {
                     Value::Int4(x) => x as i64,
                     Value::Int8(x) => x,
@@ -417,7 +493,7 @@ impl AggState {
                 };
                 *sum = next;
             }
-            AggState::SumDecimal(sum) => {
+            Accumulator::SumDecimal(sum) => {
                 let x = match value {
                     Value::Int4(x) => Decimal::from_i64(x as i64),
                     Value::Int8(x) => Decimal::from_i64(x),
@@ -430,7 +506,7 @@ impl AggState {
                 };
                 *sum = Some(next);
             }
-            AggState::SumFloat(sum) => {
+            Accumulator::SumFloat(sum) => {
                 let x = match value {
                     Value::Float8(x) => x,
                     _ => return Ok(()),
@@ -447,8 +523,19 @@ impl AggState {
                 };
                 *sum = Some(next);
             }
-            AggState::Extreme(best) => {
-                let greatest = func == AggFunc::Max;
+            Accumulator::Strings(buf) => {
+                if let Value::Text(s) = value {
+                    match buf {
+                        None => *buf = Some(s),
+                        Some(out) => {
+                            if let Value::Text(delim) = sep { out.push_str(&delim); }
+                            out.push_str(&s);
+                        }
+                    }
+                }
+            }
+            Accumulator::Extreme(best) => {
+                let greatest = func == AggFunc::Max || func == AggFunc::BoolOr;
                 let better = match compare(&value, best)? {
                     None => true,
                     Some(o) => o != Ordering::Equal && (o == Ordering::Greater) == greatest,
@@ -463,11 +550,12 @@ impl AggState {
 
     pub fn finish(self) -> Value {
         match self {
-            AggState::Count(n) => Value::Int8(n),
-            AggState::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
-            AggState::SumDecimal(s) => s.map(Value::Numeric).unwrap_or(Value::Null),
-            AggState::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
-            AggState::Extreme(v) => v,
+            Accumulator::Count(n) => Value::Int8(n),
+            Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
+            Accumulator::SumDecimal(s) => s.map(Value::Numeric).unwrap_or(Value::Null),
+            Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
+            Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
+            Accumulator::Extreme(v) => v,
         }
     }
 }

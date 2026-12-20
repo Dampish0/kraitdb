@@ -1,0 +1,217 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+SELECT substring('abcdef' FROM 2 FOR 3),substring('abcdef' FOR 2),substring('åßcd' FROM 2),substr('hello',0,3);
+--
+columns: substring (text 25) | substring (text 25) | substring (text 25) | substr (text 25)
+row: bcd | ab | ßcd | he
+tag: SELECT 1
+
+=== #2 (line 2)
+SELECT substring('abcd',-1,4),substr('abc',20),substring('' FROM 1 FOR 0),substr('abc',-2147483648,1);
+--
+columns: substring (text 25) | substr (text 25) | substring (text 25) | substr (text 25)
+row: ab | "" | "" | ""
+tag: SELECT 1
+
+=== #3 (line 3)
+SELECT substring('a' FROM 1 FOR -1);
+--
+ERROR 22011 negative substring length not allowed
+
+=== #4 (line 4)
+SELECT substring('abc',1::bigint);
+--
+ERROR 42883 function substring(unknown, bigint) does not exist [position 8]
+
+=== #5 (line 5)
+SELECT substring('abc','2'),substr('abc','2');
+--
+columns: substring (text 25) | substr (text 25)
+row: NULL | bc
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT substring('abc' FROM '2');
+--
+columns: substring (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT substring('abc',NULL,2),substr(NULL,1),substring('abc' FOR NULL);
+--
+columns: substring (text 25) | substr (text 25) | substring (text 25)
+row: NULL | NULL | NULL
+tag: SELECT 1
+
+=== #8 (line 8)
+SELECT position('cd' IN 'åbcd'),strpos('test',''),strpos('','a'),position('x' IN NULL);
+--
+columns: position (int4 23) | strpos (int4 23) | strpos (int4 23) | position (int4 23)
+row: 3 | 1 | 0 | NULL
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT trim(' abc '), trim(BOTH 'x' FROM 'xxax'),trim(LEADING FROM ' x '),trim(TRAILING 'z' FROM 'zzaz');
+--
+columns: btrim (text 25) | btrim (text 25) | ltrim (text 25) | rtrim (text 25)
+row: abc | a | "x " | zza
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT btrim('abcba','ab'),ltrim('aaé','a'),rtrim('baba','ab'),trim('aaa','a'),btrim('abcd','');
+--
+columns: btrim (text 25) | ltrim (text 25) | rtrim (text 25) | btrim (text 25) | btrim (text 25)
+row: c | é | "" | "" | abcd
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT trim(FROM ' a '),trim(LEADING 'x' FROM 'xxAx'),trim(TRAILING FROM ' a ');
+--
+columns: btrim (text 25) | ltrim (text 25) | rtrim (text 25)
+row: a | Ax | " a"
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT replace('aaa','aa','x'),replace('abc','','z'),replace('aaa','a',''),replace(NULL,'x','y');
+--
+columns: replace (text 25) | replace (text 25) | replace (text 25) | replace (text 25)
+row: xa | abc | "" | NULL
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT concat('a',NULL,1,true,2.50),concat(NULL,NULL),concat_ws('-',1,2,NULL,'',false),concat_ws(NULL,1,2);
+--
+columns: concat (text 25) | concat (text 25) | concat_ws (text 25) | concat_ws (text 25)
+row: a1t2.50 | "" | 1-2--f | NULL
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT concat('a'::char(3),'b'),concat_ws(',',NULL,NULL),concat_ws('','abc','x');
+--
+columns: concat (text 25) | concat_ws (text 25) | concat_ws (text 25)
+row: a  b | "" | abcx
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT concat();
+--
+ERROR 42883 function concat() does not exist [position 8]
+
+=== #16 (line 16)
+SELECT concat_ws(',');
+--
+ERROR 42883 function concat_ws(unknown) does not exist [position 8]
+
+=== #17 (line 17)
+SELECT left('abcd',-1),right('abcd',-2),left('abc',0),right('abc',9),right('test',-2147483648);
+--
+columns: left (text 25) | right (text 25) | left (text 25) | right (text 25) | right (text 25)
+row: abc | cd | "" | abc | test
+tag: SELECT 1
+
+=== #18 (line 18)
+SELECT repeat('ab',3),repeat('a',-3),repeat('',4),reverse('åß字'),reverse(''),repeat(NULL,2);
+--
+columns: repeat (text 25) | repeat (text 25) | repeat (text 25) | reverse (text 25) | reverse (text 25) | repeat (text 25)
+row: ababab | "" | "" | 字ßå | "" | NULL
+tag: SELECT 1
+
+=== #19 (line 19)
+SELECT initcap('aBC_123xy dEF-ghi'),initcap('åBC über'),initcap(NULL);
+--
+columns: initcap (text 25) | initcap (text 25) | initcap (text 25)
+row: Abc_123xy Def-Ghi | åBc üBer | NULL
+tag: SELECT 1
+
+=== #20 (line 20)
+SELECT lpad('ab',5,'xy'),rpad('ab',5),lpad('abc',-1),rpad('abc',2,''),lpad('ab',6,'');
+--
+columns: lpad (text 25) | rpad (text 25) | lpad (text 25) | rpad (text 25) | lpad (text 25)
+row: xyxab | "ab   " | "" | ab | ab
+tag: SELECT 1
+
+=== #21 (line 21)
+SELECT split_part('a::b::','::',-2),split_part('aa','',1),split_part('aa','',-1),split_part('hi','',2),split_part('a,b',',',3);
+--
+columns: split_part (text 25) | split_part (text 25) | split_part (text 25) | split_part (text 25) | split_part (text 25)
+row: b | aa | aa | "" | ""
+tag: SELECT 1
+
+=== #22 (line 22)
+SELECT split_part('x',',',0);
+--
+ERROR 22023 field position must not be zero
+
+=== #23 (line 23)
+SELECT split_part('',',',0);
+--
+ERROR 22023 field position must not be zero
+
+=== #24 (line 24)
+SELECT split_part('a,b',',',-2147483648);
+--
+columns: split_part (text 25)
+row: ""
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT md5(''),md5('abc'),md5('åäö'),md5(repeat('a',65)),md5(NULL);
+--
+columns: md5 (text 25) | md5 (text 25) | md5 (text 25) | md5 (text 25) | md5 (text 25)
+row: d41d8cd98f00b204e9800998ecf8427e | 900150983cd24fb0d6963f7d28e17f72 | 118a1637a7233ce6e62aa296975b27b4 | c743a45e0d2e6a95cb859adae0248435 | NULL
+tag: SELECT 1
+
+=== #26 (line 26)
+SELECT left(1,2);
+--
+ERROR 42883 function left(integer, integer) does not exist [position 8]
+
+=== #27 (line 27)
+SELECT lpad('a',2.2);
+--
+ERROR 42883 function lpad(unknown, numeric) does not exist [position 8]
+
+=== #28 (line 28)
+SELECT position(2 IN 123);
+--
+ERROR 42883 function pg_catalog.position(integer, integer) does not exist [position 8]
+
+=== #29 (line 29)
+SELECT substr('x',1,2::bigint);
+--
+ERROR 42883 function substr(unknown, integer, bigint) does not exist [position 8]
+
+=== #30 (line 30)
+SELECT replace(1,'x','y');
+--
+ERROR 42883 function replace(integer, unknown, unknown) does not exist [position 8]
+
+=== #31 (line 31)
+SELECT btrim(1);
+--
+ERROR 42883 function btrim(integer) does not exist [position 8]
+
+=== #32 (line 32)
+SELECT reverse(1);
+--
+ERROR 42883 function reverse(integer) does not exist [position 8]
+
+=== #33 (line 33)
+SELECT strpos('abc',1);
+--
+ERROR 42883 function strpos(unknown, integer) does not exist [position 8]
+
+=== #34 (line 34)
+SELECT md5(1);
+--
+ERROR 42883 function md5(integer) does not exist [position 8]
+
+=== #35 (line 35)
+SELECT reverse(NULL),left(NULL,2),btrim(NULL),lpad('s',NULL),split_part(NULL,';',0);
+--
+columns: reverse (text 25) | left (text 25) | btrim (text 25) | lpad (text 25) | split_part (text 25)
+row: NULL | NULL | NULL | NULL | NULL
+tag: SELECT 1

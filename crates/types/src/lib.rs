@@ -8,7 +8,7 @@ mod text;
 
 pub use numeric::Decimal;
 
-pub use ops::{arithmetic, cast, compare, negate, ArithmeticOp};
+pub use ops::{round_half_even, arithmetic, cast, compare, negate, ArithmeticOp};
 pub use text::{format_float8, format_text, parse_text};
 
 /// A SQL type that a value or an expression can have.
@@ -20,6 +20,7 @@ pub enum Type {
     Float8,
     Text,
     Varchar,
+    Bpchar,
     /// PostgreSQL's `numeric`, limited to 38 digits (see `Decimal`). Literals such as `1.5` and
     /// `sum(bigint)` produce it; columns of this type aren't supported yet.
     Numeric,
@@ -37,6 +38,7 @@ impl Type {
             Type::Text => 25,
             Type::Float8 => 701,
             Type::Unknown => 705,
+            Type::Bpchar => 1042,
             Type::Varchar => 1043,
             Type::Numeric => 1700,
         }
@@ -48,7 +50,7 @@ impl Type {
             Type::Bool => 1,
             Type::Int4 => 4,
             Type::Int8 | Type::Float8 => 8,
-            Type::Text | Type::Varchar | Type::Numeric => -1,
+            Type::Text | Type::Varchar | Type::Bpchar | Type::Numeric => -1,
             Type::Unknown => -2,
         }
     }
@@ -61,6 +63,7 @@ impl Type {
             Type::Int8 => "bigint",
             Type::Float8 => "double precision",
             Type::Text => "text",
+            Type::Bpchar => "character",
             Type::Varchar => "character varying",
             Type::Numeric => "numeric",
             Type::Unknown => "unknown",
@@ -75,6 +78,7 @@ impl Type {
             Type::Int8 => "int8",
             Type::Float8 => "float8",
             Type::Text => "text",
+            Type::Bpchar => "bpchar",
             Type::Varchar => "varchar",
             Type::Numeric => "numeric",
             Type::Unknown => "unknown",
@@ -83,7 +87,7 @@ impl Type {
 
     /// Whether values of the type are character strings.
     pub fn is_text(self) -> bool {
-        matches!(self, Type::Text | Type::Varchar | Type::Unknown)
+        matches!(self, Type::Text | Type::Varchar | Type::Bpchar | Type::Unknown)
     }
 
     /// Whether the type is a number.
@@ -110,11 +114,12 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "bigint" | "int8" => Type::Int8,
         "double precision" | "float8" | "float" => Type::Float8,
         "text" => Type::Text,
+        "character" | "char" | "bpchar" => Type::Bpchar,
         "varchar" | "character varying" => Type::Varchar,
-        "smallint" | "int2" | "real" | "float4" | "numeric" | "decimal" | "char" | "bpchar"
+        "smallint" | "int2" | "real" | "float4" | "numeric" | "decimal"
         | "date" | "time" | "timestamp" | "timestamptz" | "interval" | "bytea" | "uuid" | "json" | "jsonb"
         | "serial" | "bigserial" | "smallserial" | "money" | "bit" | "bit varying" | "varbit" | "timetz"
-        | "inet" | "cidr" | "macaddr" | "xml" | "point" | "oid" | "name" | "character" => {
+        | "inet" | "cidr" | "macaddr" | "xml" | "point" | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
         _ => return Ok(None),
@@ -132,6 +137,8 @@ pub enum Value {
     Float8(f64),
     /// A string of any text type: `text`, `varchar` or an unknown literal.
     Text(String),
+    /// Storage keeps trailing spaces. Comparisons and casts to text ignore them.
+    Bpchar(String),
     Numeric(Decimal),
 }
 
@@ -218,4 +225,19 @@ pub mod codes {
     pub const INTERNAL_ERROR: &str = "XX000";
     pub const SUCCESSFUL_COMPLETION: &str = "00000";
     pub const DUPLICATE_OBJECT_NOTICE: &str = "42P07";
+}
+
+/// Enforce character(n) in characters. Only an explicit cast may discard
+/// non-space characters. The declared length was checked by resolve_type.
+pub fn bpchar(s: &str, n: usize, explicit: bool) -> Result<Value, SqlError> {
+    if n > 10485760 {
+        return Err(SqlError::new(codes::INVALID_PARAMETER_VALUE, String::from("length for type char cannot exceed 10485760")));
+    }
+    let mut chars = s.chars();
+    let mut out: String = chars.by_ref().take(n).collect();
+    if !explicit && chars.any(|c| c != ' ') {
+        return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION, format!("value too long for type character({})", n)));
+    }
+    for _ in out.chars().count()..n { out.push(' '); }
+    Ok(Value::Bpchar(out))
 }
