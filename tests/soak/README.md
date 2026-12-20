@@ -24,3 +24,9 @@ with the recorded seed and binary hash:
 `KRAIT_SEED` fixes the random choices in `crash/server.py`, `crash/indexes.py`
 and `replication/run.py`. Timing still varies between runs, so a crash race may
 need several replays.
+
+Workers use ports from `--base-port` (default 20000), 20 per worker. Keep them
+below the kernel's ephemeral range (`/proc/sys/net/ipv4/ip_local_port_range`,
+usually 32768-60999). Inside it, an outgoing client connection can take a
+server's port just before the server binds, and the run fails with "Address
+already in use"; that is a harness collision, not a Krait failure.
