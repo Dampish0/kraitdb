@@ -1,6 +1,5 @@
 //! PostgreSQL login policy and password verification, independent of the SQL catalog.
 
-mod crypto;
 mod base64;
 mod scram;
 mod hba;

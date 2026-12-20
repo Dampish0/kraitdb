@@ -3,7 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "auth",
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = ["//crates/crypto", "@rattle//library/std"],
 )
 
 rattle_test(
