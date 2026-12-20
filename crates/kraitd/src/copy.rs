@@ -13,7 +13,7 @@ pub(super) fn run(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch,
             CopySource::Table(t, l) => (t, l),
             _ => return Err(SqlError::new("0A000", String::from("COPY FROM requires a table")).into()),
         };
-        let target = batch.acquire()?.engine.copy_target(table, list)?;
+        let target = batch.acquire()?.copy_target(table, list)?;
         wire::put_copy_response(out, true, target.columns.len());
         stream.flush_batch(out,false)?;
         let mut input = Input {
@@ -57,7 +57,7 @@ impl Input<'_, '_> {
                 b'c' if body.is_empty() => {
                     if !self.raw.is_empty() { self.record()?; }
                     *self.context = None;
-                    self.batch.acquire()?.engine.copy_finish(&mut self.target)?;
+                    self.batch.acquire()?.copy_finish(&mut self.target)?;
                     return Ok(self.count);
                 }
                 b'f' => {
@@ -130,7 +130,7 @@ impl Input<'_, '_> {
             });
         }
         // PostgreSQL reports only the line number during index insertion.
-        match self.batch.acquire()?.engine.copy_row(&mut self.target, row) {
+        match self.batch.acquire()?.copy_row(&mut self.target, row) {
             Err(e) => {
                 if let Some(i) = self.target.invalid_field {
                     if let Some((name,_)) = self.target.columns.get(i) {
@@ -245,7 +245,7 @@ fn encode(s: &CopyStatement, out: &mut Vec<u8>, value: &str, force: bool, single
 }
 
 fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &CopyStatement) -> Result<usize, Failure> {
-    let result = batch.acquire()?.engine.copy_source(&s.source)?;
+    let result = batch.acquire()?.copy_source(&s.source)?;
     let columns = result.columns.as_deref().unwrap_or_default();
     let mut force = vec![false; columns.len()];
     if let Some(names) = &s.force {

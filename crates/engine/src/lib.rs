@@ -27,8 +27,10 @@ mod explain;
 use store::{Options, Store, Txn};
 mod bind;
 mod params;
+mod snapshot;
 mod copy;
 pub use params::{parameter_type, parameter_oid, Description, Schema};
+pub use snapshot::Effects;
 pub use copy::CopyTarget;
 mod catalog;
 mod eval;
@@ -450,6 +452,12 @@ impl Engine {
     }
 
     fn reload_transaction(&mut self) -> Result<(), SqlError> {
+        // Exception blocks can rewind a read-only SPI frame too. Its
+        // definitions are already the ones pinned with the caller's cut.
+        if self.tx()?.read_view() {
+            self.stale = false;
+            return Ok(());
+        }
         let (tables, spaces, objects) = definition::load(&self.tx()?, self.cancel.as_deref())?;
         self.tables = tables;
         self.spaces = spaces;
@@ -541,6 +549,11 @@ impl Engine {
             self.check_cancel()?;
             Ok(result)
         });
+        // A procedural handler may have caught a denied reader write. The
+        // statement's outcome is void either way; the session reruns it.
+        if self.snapshot_denied() {
+            result = Err(SqlError::new("25006", "cannot execute a write in a snapshot reader".to_string()));
+        }
         if self.runtime.changed() {
             self.dirty = true;
             if result.is_ok() {
@@ -550,7 +563,7 @@ impl Engine {
         }
         if let Ok(q) = &mut result { q.notices.extend(self.runtime.take_notices()); }
         if result.is_err() {
-            self.stale |= writes;
+            self.stale |= writes && !self.tx()?.read_view();
             if let Err(e) = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
                 self.end_batch(false)?;
                 return Err(e);
@@ -566,7 +579,8 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        if !name.is_empty() && (self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
+        if !name.is_empty() { self.tx()?.deny(); }
+        if !name.is_empty() && (self.tx()?.read_view() || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
         }
         Ok(())

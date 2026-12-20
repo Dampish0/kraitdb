@@ -1,77 +1,181 @@
-//! One store transaction can span frames, including a suspended portal or
-//! COPY FROM. Reserve the writer, but never hold its mutex over socket I/O.
-
-use engine::{Description, Engine, Schema};
+//! A connection owns the engine, including any active transaction. The
+//! installer lease spans frames, but no mutex spans execution or socket I/O.
+use crate::admission::{Gate, Lease};
+use crate::TcpStream;
+use engine::{Description, Effects, Engine, Schema};
 use sql::Statement;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use types::SqlError;
+use store::{SnapshotGuard, Csn, Budget};
 
-pub struct Writer {
-    pub engine: Engine,
-    reserved: bool,
+/// The image, definitions and effect summary always change together, so
+/// a reader taking them under one lock sees a matching set.
+struct Published {
+    image: Option<SnapshotGuard>,
+    csn: Csn,
+    readers: usize,
+    rr_bytes: usize,
+    peak_rr: usize,
+    barrier: bool,
+    /// Fenced until recovery. A replay rebuild does not set it: Parse
+    /// and Describe keep using the previous definitions meanwhile.
+    offline: bool,
+    schema: Schema,
+    effects: Arc<Effects>,
+    version: u64,
+    /// A disabled image is rebuilt in full no earlier than `retry`, and
+    /// only once `want` more bytes fit beside the roots still pinned.
+    retry: Csn,
+    backoff: u64,
+    want: usize,
+}
+
+impl Published {
+    /// Record the outcome of an attempt to build an image at `csn`.
+    fn attempted(&mut self, image: &Option<SnapshotGuard>, csn: Csn, fresh: bool, limit: usize) {
+        match image {
+            Some(view) => { self.backoff = 1; self.want = view.bytes(); }
+            None => {
+                self.retry = csn.saturating_add(self.backoff);
+                self.backoff = self.backoff.saturating_mul(2).min(1024);
+                if fresh { self.want = limit; }
+            }
+        }
+    }
 }
 
 pub struct Shared {
     pub node: Arc<repl::Node>,
     pub replication_user: Option<String>,
-    writer: Mutex<Writer>,
-    available: Condvar,
-    schema: Mutex<Schema>,
+    store: store::Store,
+    gate: Gate,
+    budget: Budget,
+    drained: std::sync::Condvar,
+    published: Mutex<Published>,
+}
+
+fn advance(n: u64) -> Result<u64, SqlError> {
+    n.checked_add(1).ok_or_else(|| SqlError::new("54000", "generation exhausted".to_string()))
+}
+
+/// The physical store is unaffected by a failure to build an image. Fall
+/// back to serialized reads instead of fencing the server.
+fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Option<SnapshotGuard> {
+    built.unwrap_or_else(|e| {
+        eprintln!("kraitd: snapshot image disabled: {} {}", e.code, e.message);
+        None
+    })
 }
 
 impl Shared {
-    pub fn new(engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>) -> Shared {
-        Shared {
-            node, replication_user,
-            schema: Mutex::new(engine.schema()),
-            writer: Mutex::new(Writer { engine, reserved: false }),
-            available: Condvar::new(),
+    pub fn new(mut engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>) -> Result<Shared,SqlError> {
+        let limit = std::env::var("KRAIT_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(256 * 1024 * 1024);
+        let budget = Budget::new(limit);
+        let mut image = None;
+        let attempt = !node.standby() && limit != 0;
+        if attempt {
+            engine.begin_batch()?;
+            image = image_or_none(engine.candidate(None,&budget,1,1));
+            engine.end_batch(true)?;
+            if let Some(view) = &mut image { view.seal(engine.store()?.durable()?)?; }
         }
+        let schema = engine.schema();
+        let effects = Arc::new(schema.effects());
+        let mut root = Published { schema, effects, version: 1, image: None, csn: 1, readers: 0,
+            rr_bytes: 0, peak_rr: 0, barrier: false, offline: false, retry: 0, backoff: 1, want: 0 };
+        if attempt { root.attempted(&image,1,true,limit); }
+        root.image = image;
+        Ok(Shared {
+            budget, drained: std::sync::Condvar::new(),
+            node, replication_user, store: engine.store()?.clone(), gate: Gate::default(),
+            published: Mutex::new(root),
+        })
     }
 
-    pub fn admission(&self,user:&str) -> Result<engine::Admission,SqlError> {
-        self.schema.lock().unwrap_or_else(|e|e.into_inner()).admission(user)
+    fn lock(&self) -> MutexGuard<'_, Published> {
+        self.published.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Writer> {
-        self.writer.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn exclusive(&self) -> MutexGuard<'_, Writer> {
-        let mut writer = self.lock();
-        while writer.reserved {
-            writer = self.available.wait(writer).unwrap_or_else(|e| e.into_inner());
-        }
-        writer
+    pub fn admission(&self, user: &str) -> Result<engine::Admission,SqlError> {
+        self.lock().schema.admission(user)
     }
 
     pub fn promote(&self) -> Result<(), SqlError> {
-        self.node.promote(self.exclusive().engine.store()?)
+        let _lease = self.gate.enter(|| Ok(()))?;
+        self.node.promote(&self.store)?;
+        self.rebuild()
     }
 
+    /// Replay and promotion run under the lease, so every execution
+    /// waits for them; Parse and Describe keep the previous definitions
+    /// meanwhile. Never let a failed reload expose old handles on a new
+    /// timeline: that fences the server.
+    fn rebuild(&self) -> Result<(),SqlError> {
+        let (version,csn,mut db) = {
+            let root = self.lock();
+            (advance(root.version)?,advance(root.csn)?,root.schema.session(self.store.clone(),self.node.clone()))
+        };
+        let attempt = !self.node.standby() && self.budget.limit() != 0;
+        let built = (|| -> Result<Option<SnapshotGuard>,SqlError> {
+            db.reload()?;
+            if !attempt { return Ok(None); }
+            db.begin_batch()?;
+            let mut image = image_or_none(db.candidate(None,&self.budget,csn,version));
+            db.end_batch(true)?;
+            if let Some(view) = &mut image { view.seal(self.store.durable()?)?; }
+            Ok(image)
+        })();
+        let image = match built {
+            Ok(image) => image,
+            Err(e) => { self.lock().offline = true; return Err(e); }
+        };
+        let schema = db.schema();
+        let effects = Arc::new(schema.effects());
+        let mut root = self.lock();
+        root.version = version;
+        root.csn = csn;
+        root.schema = schema;
+        root.effects = effects;
+        if attempt { root.attempted(&image,csn,true,self.budget.limit()); }
+        root.image = image;
+        root.offline = false;
+        Ok(())
+    }
+
+    /// Close under the installer lease, as the single writer did before:
+    /// a standby's store is offline between receiving WAL and finishing
+    /// replay, and a checkpoint there would fail. A writer left open by a
+    /// client keeps the lease; give up after ten seconds, as before.
     pub fn close(&self) -> Result<(), SqlError> {
-        self.lock().engine.close()
+        let clock = |_| SqlError::new("58000", "clock unavailable".to_string());
+        let start = std::time::Instant::try_now().map_err(clock)?;
+        let _lease = self.gate.enter(|| {
+            let waited = std::time::Instant::try_now().map_err(clock)?.duration_since(start);
+            if waited < std::time::Duration::from_secs(10) { Ok(()) }
+            else { Err(SqlError::new("25001", "transaction still active".to_string())) }
+        })?;
+        eprintln!("snapshot peak charged bytes={} peak RR pin bytes={}", self.budget.peak(), self.lock().peak_rr);
+        self.store.clone().close()
     }
 }
 
 impl repl::Host for Shared {
     fn snapshot(&self, pid: u32) -> Result<repl::Snapshot, SqlError> {
-        self.node.snapshot(self.exclusive().engine.store()?, pid)
+        let _lease = self.gate.enter(|| Ok(()))?;
+        self.node.snapshot(&self.store, pid)
     }
 
     fn stop_backup(&self) -> Result<u64, SqlError> {
-        self.node.publish(self.exclusive().engine.store()?)
+        let _lease = self.gate.enter(|| Ok(()))?;
+        self.node.publish(&self.store)
     }
 
     fn install(&self, history: &repl::History, input: &mut std::fs::File, start: u64, end: u64)
         -> Result<(), SqlError> {
-        let mut writer = self.exclusive();
-        self.node.install(writer.engine.store()?, history, input, start, end)?;
-        if start != end {
-            writer.engine.reload()?;
-            *self.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
-        }
+        let _lease = self.gate.enter(|| Ok(()))?;
+        self.node.install(&self.store, history, input, start, end)?;
+        if start != end { self.rebuild()?; }
         Ok(())
     }
 }
@@ -85,23 +189,45 @@ pub struct Batch<'a> {
     pub status: u8,
     admin: bool,
     pub canceled_wait: bool,
-    active: bool,
+    lease: Option<Lease<'a>>,
+    db: Option<Engine>,
+    /// Generation of the definitions bound in `db`.
+    version: u64,
     begin_lsn: u64,
     refresh: bool,
     ddl: bool,
     local: engine::Temporary,
-    plans: engine::Plans,
+    registered: bool,
+    pinned: Option<SnapshotGuard>,
+    /// The effect summary matching the definitions of an RR cut.
+    pinned_effects: Option<Arc<Effects>>,
+    force: bool,
+    vacuum: bool,
+    pub capture_portal: bool,
+    pub portal_pin: Option<SnapshotGuard>,
+    charge: usize,
+    attached: bool,
+    command: store::CommandId,
+    was_standby: bool,
+    invalid: bool,
     pub cancel: Arc<AtomicBool>,
 }
 
 impl<'a> Batch<'a> {
     pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>, admin: bool) -> Batch<'a> {
-        Batch { local: engine::Temporary::default(),settings: engine::Settings::new(""), saved: None, refresh: true,
-            shared, admin, canceled_wait: false, status: b'I', begin_lsn: 0, active: false, ddl: false, plans: engine::Plans::default(), cancel }
+        Batch {
+            local: engine::Temporary::default(), settings: engine::Settings::new(""),
+            saved: None, refresh: true, shared, admin, canceled_wait: false,
+            status: b'I', begin_lsn: 0, lease: None, db: None, version: 0,
+            ddl: false, registered: false, pinned: None, pinned_effects: None, force: false,
+            vacuum: false, capture_portal: false,
+            portal_pin: None, charge: 0, attached: false, command: 0,
+            was_standby: false, invalid: false, cancel,
+        }
     }
 
     pub fn recoverable(&self) -> bool {
-        self.active && self.shared.lock().engine.has_savepoints()
+        !self.invalid && self.saved.is_some() && self.db.as_ref().map_or(false, Engine::has_savepoints)
     }
 
     pub fn standby(&self) -> bool { self.shared.node.standby() }
@@ -119,76 +245,303 @@ impl<'a> Batch<'a> {
 
     /// Parse without reserving the single writer. A multiplexed client may
     /// be waiting for ParseComplete before it can service the current owner.
-    pub fn describe(&self, stmt: &Statement, types: &[u32]) -> Result<Description, SqlError> {
-        if self.active {
-            self.shared.lock().engine.describe(stmt, types)
-        } else {
-            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe_local(stmt, types, &self.settings,&self.local)
+    pub fn describe(&mut self, stmt: &Statement, types: &[u32]) -> Result<Description, SqlError> {
+        if self.saved.is_some() {
+            if let Some(db) = &mut self.db { return db.describe(stmt, types); }
         }
+        // Never install a caller's role, settings or temporary namespace
+        // in the copy of the schema shared with other sessions.
+        let root = self.shared.lock();
+        if root.offline { return Err(offline()); }
+        if self.version != root.version {
+            self.db = Some(root.schema.session(self.shared.store.clone(),self.shared.node.clone()));
+            self.version = root.version;
+        }
+        drop(root);
+        let db = self.db.as_mut().ok_or_else(missing)?;
+        db.settings = self.settings.clone();
+        db.refresh_identity()?;
+        db.attach(&mut self.local);
+        let result = db.describe(stmt, types);
+        self.local = db.detach();
+        result
     }
 
-    pub fn acquire(&mut self) -> Result<MutexGuard<'a, Writer>, SqlError> {
-        let mut writer = self.shared.lock();
-        if !self.active {
-            while writer.reserved {
-                writer = self.shared.available.wait(writer).unwrap_or_else(|e| e.into_inner());
-            }
-            self.settings.begin(self.standby());
-            self.saved = Some(self.settings.clone());
-            writer.reserved = true;
-            self.active = true;
-            writer.engine.set_admin(self.admin);
-            writer.engine.set_plans(self.plans.clone());
-            writer.engine.set_cancel(Some(Arc::clone(&self.cancel)));
-            let began = writer.engine.begin_batch();
-            writer.engine.attach(&mut self.local);
-            began?;
-            self.begin_lsn = writer.engine.store()?.position()?;
-        }
+    fn wait_check(&self, stream: &TcpStream) -> Result<(),SqlError> {
         self.check_cancel()?;
-        if std::mem::take(&mut self.refresh) { writer.engine.settings = self.settings.clone(); }
-        writer.engine.refresh_identity()?;
-        Ok(writer)
+        if stream.disconnected().unwrap_or(true) {
+            return Err(SqlError::new("08006", "client disconnected".to_string()));
+        }
+        Ok(())
     }
 
-    /// Undo must proceed even when cancellation is the reason for failure.
-    pub fn rollback_copy(&self, target: &engine::CopyTarget) -> Result<(), SqlError> {
-        self.shared.lock().engine.rollback_copy(target)
+    fn unregister(&mut self) {
+        if std::mem::take(&mut self.registered) {
+            let mut root = self.shared.lock();
+            root.readers = root.readers.saturating_sub(1);
+            root.rr_bytes = root.rr_bytes.saturating_sub(std::mem::take(&mut self.charge));
+            if root.readers == 0 { self.shared.drained.notify_one(); }
+        }
     }
 
-    pub fn note_statement(&mut self, stmt: &Statement) {
+    /// Classify outside the publication mutex, against the definitions
+    /// the statement would run with: an RR cut's own, else the newest.
+    /// Returns the locked root and whether a snapshot may answer.
+    fn admit(&self, text: &str, data: bool) -> (MutexGuard<'a, Published>, bool) {
+        if let Some(effects) = &self.pinned_effects {
+            let safe = !data || effects.read_safe(text);
+            return (self.shared.lock(), safe);
+        }
+        let usable = |root: &Published| root.image.is_some() && (!root.barrier || self.registered);
+        if !data {
+            let root = self.shared.lock();
+            let read = usable(&root);
+            return (root, read);
+        }
+        for _ in 0..3 {
+            let (effects, version) = {
+                let root = self.shared.lock();
+                (root.effects.clone(), root.version)
+            };
+            let safe = effects.read_safe(text);
+            let root = self.shared.lock();
+            if root.version == version {
+                let read = safe && usable(&root);
+                return (root, read);
+            }
+        }
+        (self.shared.lock(), false)
+    }
+
+    /// Do not wait for the installer while counted against its DDL
+    /// barrier. Validate the previously read cut after winning admission.
+    fn begin(&mut self, stream: &TcpStream, stmt: &Statement, text: &str, mode: Option<&str>)
+        -> Result<(),SqlError> {
+        self.check_cancel()?;
+        let first = self.saved.is_none();
+        if first {
+            self.was_standby = self.standby();
+            self.settings.begin(self.was_standby);
+            self.saved = Some(self.settings.clone());
+        }
+        if let Some(level) = mode {
+            if self.status != b'T' || matches!(stmt,Statement::Setting { .. }) {
+                self.settings.set_isolation(level)?;
+            }
+        }
+        if self.lease.is_some() { return Ok(()); }
+        let data = matches!(stmt,Statement::Select(_) | Statement::Explain(_));
+        let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
+            Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
+            Statement::Release(_) | Statement::RollbackTo(_));
+        let force = std::mem::take(&mut self.force);
+        let eligible = !force && self.settings.isolation() != "serializable" && (control || data);
+        let (mut root, read) = if eligible { self.admit(text, data) } else { (self.shared.lock(), false) };
+        if !read {
+            drop(root);
+            self.unregister();
+            self.invalid = true;
+            self.lease = Some(self.shared.gate.enter(|| self.wait_check(stream))?);
+            root = self.shared.lock();
+            if self.pinned.as_ref().map_or(false, |s| s.changes().csn != root.csn) {
+                return Err(SqlError::new("40001","could not serialize access due to concurrent update".to_string()));
+            }
+            self.invalid = false;
+            self.begin_lsn = self.shared.store.position()?;
+        }
+        if root.offline { return Err(offline()); }
+        if read && data && !self.registered {
+            root.readers = root.readers.checked_add(1).ok_or_else(missing)?;
+            self.registered = true;
+        }
+        // An RR cut keeps the definitions it was taken with, even when a
+        // routine or trigger has since published a new generation.
+        let keep = read && self.pinned.is_some();
+        if self.version != root.version && !keep {
+            if !first {
+                self.db.as_mut().ok_or_else(missing)?.rebind(&root.schema);
+            } else {
+                self.db = Some(root.schema.session(self.shared.store.clone(), self.shared.node.clone()));
+            }
+            self.version = root.version;
+        }
+        let view = if keep { None } else { root.image.clone() };
+        if read && data && self.settings.isolation() == "repeatable read" && self.pinned.is_none() {
+            self.charge = view.as_ref().ok_or_else(missing)?.bytes();
+            root.rr_bytes = root.rr_bytes.checked_add(self.charge).ok_or_else(missing)?;
+            root.peak_rr = root.peak_rr.max(root.rr_bytes);
+            self.pinned = view.clone();
+            self.pinned_effects = Some(root.effects.clone());
+        }
+        drop(root);
+        let db = self.db.as_mut().ok_or_else(missing)?;
+        if first {
+            db.set_admin(self.admin);
+            db.set_cancel(Some(self.cancel.clone()));
+        }
+        if read && self.capture_portal && data {
+            self.portal_pin = self.pinned.clone().or_else(||view.clone());
+        }
+        let began = if read {
+            if let Some(image) = view { db.pin(image)?; }
+            Ok(())
+        } else { db.install(view) };
+        if first { db.attach(&mut self.local); self.attached = true; }
+        began
+    }
+
+    /// Rerun the current statement under the installer lease: a snapshot
+    /// reader reached a write. Nothing from the first run was sent.
+    pub fn force_lease(&mut self) {
+        self.force = true;
+        self.portal_pin = None;
+    }
+
+    /// No new transaction may acquire a conflicting schema pin. Existing
+    /// readers may finish or surrender their pin to enter the writer queue.
+    fn barrier(&self, stream: &TcpStream) -> Result<(),SqlError> {
+        let mut root = self.shared.lock();
+        root.barrier = true;
+        while root.readers != 0 {
+            let (guard,_) = self.shared.drained.wait_timeout(root,std::time::Duration::from_millis(10))
+                .unwrap_or_else(|e| e.into_inner());
+            drop(guard);
+            self.wait_check(stream)?;
+            root = self.shared.lock();
+        }
+        Ok(())
+    }
+
+    pub fn acquire(&mut self) -> Result<&mut Engine, SqlError> {
+        self.check_cancel()?;
+        let db = self.db.as_mut().ok_or_else(missing)?;
+        if std::mem::take(&mut self.refresh) { db.settings = self.settings.clone(); }
+        db.refresh_identity()?;
+        Ok(db)
+    }
+
+    pub fn rollback_copy(&mut self, target: &engine::CopyTarget) -> Result<(), SqlError> {
+        self.db.as_mut().ok_or_else(missing)?.rollback_copy(target)
+    }
+
+    pub fn note_statement(&mut self, stmt: &Statement, stream: &TcpStream, text: &str, mode: Option<&str>) -> Result<(),SqlError> {
+        self.begin(stream,stmt,text,mode)?;
+        self.command = advance(self.command)?;
+        self.db.as_mut().ok_or_else(missing)?.command(self.command,self.shared.budget.limit())?;
         self.refresh = true;
-        self.ddl |= matches!(stmt, Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
+        self.vacuum |= matches!(stmt, Statement::Maintenance { vacuum: true, .. });
+        let ddl = matches!(stmt, Statement::Truncate(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
             | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
+        // Mark DDL only once its barrier holds. A cancelled wait leaves the
+        // flag clear, so a retry after ROLLBACK TO waits again.
+        if ddl && !self.ddl {
+            if let Err(e) = self.barrier(stream) {
+                self.shared.lock().barrier = false;
+                return Err(e);
+            }
+            self.ddl = true;
+        }
+        Ok(())
     }
 
-    /// Publish only successfully committed definitions, before waking a
-    /// waiter. Failed begin (including catalog reload) needs cleanup too.
+    /// Construct all fallible row and membership changes before the
+    /// decision. After force, a failed publication fences further work.
+    /// A commit that changed nothing keeps the CSN, so RR cuts stay valid.
+    fn decide(&mut self, commit: bool) -> Result<(u64,bool),SqlError> {
+        let db = self.db.as_mut().ok_or_else(missing)?;
+        let cached = db.took_cached_value();
+        if self.lease.is_none() {
+            db.end_batch(commit)?;
+            return Ok((0,false));
+        }
+        let shared = self.shared;
+        let limit = shared.budget.limit();
+        let changed = self.ddl || db.catalog_changed();
+        let decided = commit && (changed || self.vacuum || self.was_standby || db.wrote());
+        let prepared = (|| {
+            let version = if commit && changed { advance(self.version)? } else { self.version };
+            let root = shared.lock();
+            let csn = if decided { advance(root.csn)? } else { root.csn };
+            let prior = root.image.clone();
+            // VACUUM retries a disabled image at once; otherwise wait for
+            // the backoff and for pinned roots to leave room.
+            let full = prior.is_none() && (changed || self.was_standby || self.vacuum ||
+                (csn >= root.retry && shared.budget.live().saturating_add(root.want) <= limit));
+            drop(root);
+            let attempt = decided && limit != 0 && !shared.node.standby() && (prior.is_some() || full);
+            let image = if attempt {
+                image_or_none(db.candidate(prior.as_ref(),&shared.budget,csn,version))
+            } else { None };
+            Ok((version,csn,image,attempt,prior.is_none()))
+        })();
+        let (version,csn,mut image,attempt,fresh) = match prepared {
+            Ok(p) => p,
+            Err(e) => { db.end_batch(false)?; return Err(e); }
+        };
+        db.end_batch(commit)?;
+        self.local = db.detach();
+        self.attached = false;
+        let end = match shared.node.publish(&shared.store) {
+            Ok(end) => end,
+            Err(e) => { shared.lock().offline = true; return Err(e); }
+        };
+        if decided {
+            if let Some(view) = &mut image { view.seal(end)?; }
+            let schema = if changed {
+                let schema = db.schema();
+                let effects = Arc::new(schema.effects());
+                Some((schema,effects))
+            } else { None };
+            let mut root = shared.lock();
+            root.csn = csn;
+            if attempt { root.attempted(&image,csn,fresh,limit); }
+            root.image = image;
+            if let Some((schema,effects)) = schema {
+                db.catalog_published();
+                self.version = version;
+                root.version = version;
+                root.schema = schema;
+                root.effects = effects;
+            }
+        }
+        Ok((end,cached))
+    }
+
     pub fn finish(&mut self, commit: bool) -> Result<(), SqlError> {
-        let ddl = std::mem::take(&mut self.ddl);
-        if !std::mem::take(&mut self.active) { return Ok(()); }
-        let mut writer = self.shared.lock();
-        // A sequence-only writer has redo but no transaction decision.
-        let cached_read = writer.engine.took_cached_value();
-        let result = writer.engine.end_batch(commit);
-        self.local = writer.engine.detach();
-        if let Some(saved) = self.saved.take() {
-            if !commit || result.is_err() { self.settings = saved; }
+        let Some(saved) = self.saved.take() else { return Ok(()); };
+        self.unregister();
+        self.pinned = None;
+        self.pinned_effects = None;
+        self.portal_pin = None;
+        self.force = false;
+        self.command = 0;
+        let result = if !self.attached { Ok((0,false)) }
+        else if self.invalid {
+            self.db.as_mut().ok_or_else(missing).and_then(|db| db.end_batch(false)).map(|_| (0,false))
+        } else { self.decide(commit) };
+        self.invalid = false;
+        if let Some(db) = &mut self.db {
+            if std::mem::take(&mut self.attached) { self.local = db.detach(); }
+            db.set_cancel(None);
         }
-        writer.engine.set_cancel(None);
-        if commit && (ddl || writer.engine.catalog_changed()) && result.is_ok() {
-            writer.engine.catalog_published();
-            *self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
+        if !commit || result.is_err() {
+            self.settings = saved;
+            self.version = 0;
         }
-        let published = result.and_then(|_| self.shared.node.publish(writer.engine.store()?));
-        writer.reserved = false;
-        self.shared.available.notify_all();
-        drop(writer);
-        // Keep the sender, backups and other transactions moving while we
-        // wait. Read-only transactions append no decision and never wait.
-        let end = published?;
+        if self.lease.is_some() {
+            let mut root = self.shared.lock();
+            root.barrier = false;
+            if let Err(e) = &result {
+                if matches!(e.code,"08007"|"58030"|"55000"|"XX001") { root.offline = true; }
+            }
+        }
+        self.ddl = false;
+        self.vacuum = false;
+        self.lease = None;
+        self.refresh = true;
+        let (end,cached_read) = result?;
         if commit && (cached_read || end > self.begin_lsn) && !self.shared.node.wait(end, || {
             Ok(self.cancel.load(Ordering::Relaxed) || self.settings.expired()?)
         })? {
@@ -204,3 +557,9 @@ impl Drop for Batch<'_> {
         if let Err(e) = self.finish(false) { eprintln!("kraitd: disconnect rollback: {}", e.message); }
     }
 }
+
+
+fn missing() -> SqlError { SqlError::new("XX000", "missing session engine".to_string()) }
+
+
+fn offline() -> SqlError { SqlError::new("55000","store requires recovery".to_string()) }

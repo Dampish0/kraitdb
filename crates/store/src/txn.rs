@@ -26,6 +26,7 @@ enum Ddl {
 /// Statement boundary. The anchor rejects a stale mark from a discarded branch.
 #[derive(Clone, Copy)]
 pub struct Mark {
+    changes: (usize,usize,bool),
     temporary: usize,
     xid: u64,
     depth: usize,
@@ -36,11 +37,17 @@ pub struct Mark {
 /// charge of its undo chain and prevents any further work on this handle.
 pub struct Txn {
     pub temp: crate::Temporary,
-    owner: Option<Arc<Shared>>,
-    xid: u64,
+    pub(crate) snapshot: Option<crate::SnapshotGuard>,
+    sequence_root: Option<crate::SnapshotGuard>,
+    pub(crate) journal: crate::snapshot::Journal,
+    pub(crate) owner: Option<Arc<Shared>>,
+    pub(crate) xid: u64,
     last: u64,
     steps: Vec<Step>,
     failed: bool,
+    /// Sticky: a snapshot reader reached a write path. Its statement
+    /// result is void even if a procedural handler caught the error.
+    denied: std::cell::Cell<bool>,
 }
 
 fn missing() -> SqlError {
@@ -87,11 +94,49 @@ fn find(s: &State, tag: u8, key: u32) -> Result<Option<Tid>, SqlError> {
 
 impl Txn {
     pub(super) fn new(owner: Arc<Shared>, xid: u64) -> Txn {
-        Txn { temp: crate::Temporary::default(),owner: Some(owner), xid, last: 0, steps: Vec::new(), failed: false }
+        Txn { temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
+            sequence_root: None, journal: crate::snapshot::Journal::default(), xid, last: 0, steps: Vec::new(), failed: false,
+            denied: std::cell::Cell::new(false) }
+    }
+
+    /// Readers deliberately have no capability to access the live store.
+    pub fn reader(root: crate::SnapshotGuard) -> Txn {
+        Txn { temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
+            sequence_root: None, journal: crate::snapshot::Journal::default(), xid: 0, last: 0, steps: Vec::new(), failed: false,
+            denied: std::cell::Cell::new(false) }
+    }
+
+    pub fn statement(&mut self, command: crate::CommandId, limit: usize) {
+        self.journal.command = command;
+        self.journal.limit = limit;
+    }
+
+    pub fn follow_sequences(&mut self, root: Option<crate::SnapshotGuard>) {
+        self.sequence_root = root;
+    }
+
+    pub fn read_view(&self) -> bool { self.snapshot.is_some() }
+
+    /// Record that a reader attempted a write. Only a writer clears it,
+    /// by replacing this handle.
+    pub fn deny(&self) { if self.snapshot.is_some() { self.denied.set(true); } }
+    pub fn denied(&self) -> bool { self.denied.get() }
+
+    /// Whether this writer logged or journaled anything. Redo-only sequence
+    /// reservations are published through shared cells instead.
+    pub fn wrote(&self) -> bool {
+        self.last != 0 || !self.steps.is_empty() || !self.journal.edits.is_empty() || self.journal.overflowed()
+    }
+
+    pub fn repin(&mut self, root: crate::SnapshotGuard) -> Result<(),SqlError> {
+        if self.snapshot.is_none() { return Err(invalid()); }
+        self.snapshot = Some(root);
+        Ok(())
     }
 
     fn shared(&self) -> Result<Arc<Shared>, SqlError> {
         if self.failed { return Err(invalid()); }
+        self.deny();
         self.owner.clone().ok_or_else(invalid)
     }
 
@@ -117,7 +162,11 @@ impl Txn {
             // A prefix can have reached WAL even though Heap published nothing.
             self.failed = true;
         }
-        Ok(result?.0)
+        let tid = result?.0;
+        if rel != SYSTEM && self.journal.limit != 0 {
+            self.journal.push(crate::Edit::Row(rel,target,row.map(|v| (tid,v.to_vec()))));
+        }
+        Ok(tid)
     }
 
     /// The TID may be reused after deletion.
@@ -142,7 +191,9 @@ impl Txn {
             s.dirty.entry((rel, 0)).or_insert(last);
             Ok(last)
         })?;
-        db.wal.flush_to(last)
+        db.wal.flush_to(last)?;
+        if let Some(root) = &self.sequence_root { root.sequence(rel,last,row)?; }
+        Ok(())
     }
 
     /// Always keep the returned TID. A growing tuple may move.
@@ -165,6 +216,7 @@ impl Txn {
     /// Read the transaction's current version of a tuple.
     pub fn get(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>, SqlError> {
         if let Some(rows) = self.temp.rows(rel) { return Ok(rows.get(&tid).cloned()); }
+        if let Some(view) = &self.snapshot { return view.get(rel,tid); }
         let db = self.shared()?;
         let s = db.lock()?;
         match heap(&s, user(rel)?)?.get(tid)? {
@@ -181,6 +233,7 @@ impl Txn {
             for (&tid,row) in rows { if !visit(tid,row.clone())? { break; } }
             return Ok(());
         }
+        if let Some(view) = &self.snapshot { return view.visit(rel,visit); }
         let db = self.shared()?;
         let s = db.lock()?;
         let h = heap(&s, user(rel)?)?;
@@ -241,6 +294,7 @@ impl Txn {
         direction: btree::Direction, visit: F) -> Result<(), SqlError>
     where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
         if self.temp.contains(rel) { return self.temp.range(rel,lo,hi,direction,visit); }
+        if let Some(view) = &self.snapshot { return view.range(rel,lo,hi,direction,visit); }
         self.tree(rel)?.range_isolated(lo, hi, direction, visit)
     }
 
@@ -258,11 +312,15 @@ impl Txn {
         self.steps.push(Step { start, prev, before: Undo::Pair(payload), ddl: None });
         s.active = Some((self.xid, self.last));
         let mut log = |r, n, op: &btree::BtreeOp| crate::index::append(&db, &mut s, r, n, op);
-        if insert {
-            Ok(matches!(tree.insert(key, tid, &mut log)?, btree::InsertResult::Inserted))
+        let changed = if insert {
+            matches!(tree.insert(key, tid, &mut log)?, btree::InsertResult::Inserted)
         } else {
-            tree.delete(key, tid, &mut log)
+            tree.delete(key, tid, &mut log)?
+        };
+        if changed && self.journal.limit != 0 {
+            self.journal.push(crate::Edit::Pair(rel,tree.specification().key(key)?,tid,insert));
         }
+        Ok(changed)
     }
 
     /// Materialize the statement's input in TID order before updating it.
@@ -274,6 +332,13 @@ impl Txn {
     /// allocating each row. The callback must not reenter the store.
     pub fn scan_checked<F>(&self, rel: u32, mut check: F) -> Result<Vec<(Tid, Vec<Value>)>, SqlError>
     where F: FnMut() -> Result<(), SqlError> {
+        if let Some(view) = &self.snapshot {
+            if !self.temp.contains(rel) {
+                let mut out = Vec::new();
+                view.visit(rel, |tid,row| { check()?; out.push((tid,row)); Ok(true) })?;
+                return Ok(out);
+            }
+        }
         if let Some(rows) = self.temp.rows(rel) {
             let mut out = Vec::new();
             for (&tid,row) in rows { check()?; out.push((tid,row.clone())); }
@@ -305,6 +370,7 @@ impl Txn {
     /// The physical relation length includes pages awaiting a checkpoint.
     pub fn relation_bytes(&self, oid: u32) -> Result<i64,SqlError> {
         if self.temp.contains(oid) { return Ok(0); }
+        if let Some(view) = &self.snapshot { return view.size(oid); }
         Ok(i64::from(self.shared()?.pool.files().num_pages(user(oid)?)?) * 8192)
     }
 
@@ -380,7 +446,7 @@ impl Txn {
 
     /// Capture a statement start without touching disk.
     pub fn mark(&self) -> Mark {
-        Mark { temporary: self.temp.mark(),xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
+        Mark { changes: self.journal.mark(), temporary: self.temp.mark(),xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
     }
 
     fn rollback(&mut self, db: &Shared, s: &mut State, depth: usize) -> Result<(), SqlError> {
@@ -423,6 +489,7 @@ impl Txn {
 
     /// Undo through the statement boundary, retaining earlier changes.
     pub fn rollback_to(&mut self, mark: Mark) -> Result<(), SqlError> {
+        if self.snapshot.is_some() { return self.temp.rollback(mark.temporary); }
         let db = self.shared()?;
         let anchor = mark.depth.checked_sub(1).and_then(|i| self.steps.get(i)).map(|s| s.start);
         if self.xid != mark.xid || mark.depth > self.steps.len() || anchor != mark.anchor {
@@ -432,6 +499,7 @@ impl Txn {
         self.failed = true;
         self.temp.rollback(mark.temporary)?;
         self.rollback(&db, &mut s, mark.depth)?;
+        self.journal.rewind(mark.changes);
         self.failed = false;
         Ok(())
     }
@@ -446,6 +514,7 @@ impl Txn {
     /// A drop forces synchronous commit even for an async writer. Cleanup
     /// failures after the decision are retried by startup, never SQL errors.
     pub fn commit(&mut self) -> Result<(), SqlError> {
+        if self.snapshot.take().is_some() { return Ok(()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let sync = db.options.synchronous_commit || self.steps.iter().any(|st| matches!(st.ddl, Some(Ddl::Dropped(_))));
@@ -476,6 +545,7 @@ impl Txn {
 
     /// Restore the original TIDs, logging all inverses before Abort.
     pub fn abort(&mut self) -> Result<(), SqlError> {
+        if self.snapshot.take().is_some() { return Ok(()); }
         let db = self.owner.clone().ok_or_else(invalid)?;
         let mut s = db.lock()?;
         self.failed = true;

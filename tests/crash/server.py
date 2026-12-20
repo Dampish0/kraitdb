@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|readers|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -559,6 +559,30 @@ def dml(root, n):
     print(n, "DML crashes passed,", len(seen), "distinct values,", acks, "ACKs,", len(committed), "committed")
 
 
+def readers(root):
+    """Kill with two old guards, a committed transfer and an incomplete one."""
+    with server(root) as proc, connect() as w, connect() as r, connect() as s:
+        query(w, "create table pair(k int primary key,v int); insert into pair values(1,40),(2,60)")
+        read = "select k,v from pair order by k"
+        old = query(w, read).rows
+        query(r, "begin isolation level repeatable read", "T")
+        assert query(r, read, "T").rows == old
+        query(w, "begin; update pair set k=3,v=30 where k=1", "T")
+        assert query(s, read).rows == old
+        query(w, "update pair set k=4,v=70 where k=2; commit")
+        query(s, "begin isolation level repeatable read", "T")
+        new = query(s, read, "T").rows
+        assert new == [["3","30"],["4","70"]]
+        query(w, "begin; delete from pair where k=3", "T")
+        assert query(r, read, "T").rows == old and query(s, read, "T").rows == new
+        proc.kill()
+        proc.wait()
+    with server(root), connect() as c:
+        assert query(c, read).rows == new
+        assert query(c, "select v from pair where k=4").rows == [["70"]]
+    print("old readers, partial writer, restart and index passed")
+
+
 def concurrent(root):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -634,6 +658,8 @@ if __name__ == "__main__":
             restart(root)
         elif mode == "dml":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif mode == "readers":
+            readers(root)
         elif mode == "concurrent":
             concurrent(root)
         elif mode in ("crash", "audit"):
@@ -643,4 +669,4 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent or e2e")
+            raise SystemExit("use restart, crash, audit, dml, concurrent, readers or e2e")

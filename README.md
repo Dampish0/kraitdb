@@ -8,8 +8,8 @@ A relational database, compatible with PostgreSQL, written from scratch in [Ratt
 ## Goals
 
 - **Speaks PostgreSQL.** The wire protocol v3, PostgreSQL's SQL dialect, type OIDs, error codes and enough of `pg_catalog` that `psql`, libpq, JDBC, psycopg, asyncpg, pgx and ORMs work unmodified, for a documented subset.
-- **Fast.** Thread-per-core networking with `epoll`, a vectorized executor, an optimistic-latch buffer pool and group commit. The yardstick is `pgbench`, compared against PostgreSQL on the same machine.
-- **Concurrent.** MVCC with an undo log instead of `VACUUM`, 64-bit transaction IDs with no wraparound, and PostgreSQL's isolation levels, including serializable snapshot isolation.
+- **Built to be fast.** The M4 target is a thread-per-core reactor, vectorized execution and group commit; today sessions run one thread per connection with row-at-a-time execution. The yardstick is `pgbench` and analytic queries, compared against PostgreSQL and pgrust on the same machine.
+- **Concurrent reads.** [Statement and transaction snapshots](docs/mvcc.md) share immutable data while one installer updates the physical store.
 - **Available.** Fast crash recovery, streaming replication to hot standbys, and later automatic failover.
 - **Proved where it matters.** Every crate is proved memory safe. Protocol decoders and storage codecs are proved panic-free, and MVCC visibility and B+tree invariants get functional proofs.
 
@@ -24,18 +24,18 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M0: skeleton | Bazel module, pinned toolchain, `kraitd` accepts connections | ✅ |
 | M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
 | M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | |
+| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Wave 1](docs/mvcc.md) snapshot readers |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Writers and SERIALIZABLE transactions use FIFO admission.
 
 See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
 
 See [data changes and constraints](docs/dml.md) for generated keys, savepoints, upserts and foreign keys. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, recursive CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
 
-PostgreSQL 17.11 and durable Krait passed all 6,986 [end-to-end statements](tests/e2e) in 83 files and 117 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,751 of 3,919 statements, retaining every match from both parents.
+PostgreSQL 17.11 and durable Krait passed all 7,170 [end-to-end statements](tests/e2e) in 84 files and 117 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,769 of 3,919 statements, retaining all 3,751 previous matches. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 71 schedules.
 
 Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 

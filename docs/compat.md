@@ -1,5 +1,22 @@
 # PostgreSQL 17 compatibility
 
+## Concurrent reads
+
+[Wave 1](mvcc.md) supports fresh READ COMMITTED statement snapshots and
+a REPEATABLE READ cut from the first query. READ UNCOMMITTED uses RC.
+One physical writer remains. A stale RR upgrade can raise `40001` even
+for disjoint changes. SERIALIZABLE runs through the installer queue.
+Concurrent writers, row locks, deadlock detection and SSI remain open.
+The [isolation runner](../tests/isolation/run.py) records interleaved
+session results on PostgreSQL 17 separately from the sequential corpus.
+Durable Krait matched all 1,013 steps in 71 schedules with snapshot
+comparisons enabled.
+
+The sequential corpus matched **3,769 of 3,919** statements. Comparing
+each statement with the 3,751-match baseline found 18 gains and no
+losses. The remaining cases include 46 output differences, 58 SQLSTATE
+differences and 46 unsupported statements.
+
 ## Transport
 
 [Native TLS 1.3](tls.md) is experimental and disabled by default.

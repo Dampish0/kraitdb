@@ -66,6 +66,16 @@ impl Parameters {
 pub struct Schema(pub(super) Engine);
 
 impl Schema {
+    /// A connection owns all mutable execution state. Only committed
+    /// definitions and the handles to shared services cross this boundary.
+    pub fn session(&self, store: Store, node: Arc<repl::Node>) -> Engine {
+        let mut db = self.0.schema().0;
+        db.store = Some(store);
+        db.replication = Some(node);
+        db.session_stack();
+        db
+    }
+
     /// Resolve zone-sensitive literals under the caller's settings even
     /// when Parse uses a catalog snapshot shared across connections.
     pub fn describe_in(&mut self, stmt: &Statement, declared: &[u32], settings: &Settings) -> Result<Description,SqlError> {
@@ -107,6 +117,7 @@ impl Engine {
         if let Some(t) = self.objects.types.get(&b.ty.oid()) {
             if matches!(t.kind,named::Data::Enum(_)) { return (b.ty.oid(),4); }
         }
+        if matches!(&b.kind, Kind::Call(name,_) if name == "pg_sleep") { return (2278,4); }
         if let Kind::User(oid, _) = b.kind {
             if self.objects.functions.get(&oid).map_or(false, |f| f.outputs.is_empty()) { return (2278, 4); }
         }

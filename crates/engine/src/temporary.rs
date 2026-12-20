@@ -15,7 +15,7 @@ pub struct Temporary {
 pub(super) const TEMP: u32 = u32::MAX;
 
 impl Engine {
-    fn mount(&mut self, local: &Temporary) {
+    pub(super) fn mount(&mut self, local: &Temporary) {
         if let Some(space) = &local.space {
             self.spaces.insert(TEMP,space.clone());
             self.tables.extend(local.tables.clone());

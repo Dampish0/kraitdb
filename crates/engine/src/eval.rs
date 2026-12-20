@@ -298,6 +298,11 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             }
             if let Func::Replication(name) = func {
                 let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
+                if matches!(*name, "pg_promote" | "pg_create_physical_replication_slot" | "pg_drop_replication_slot")
+                    && engine.engine.tx()?.read_view() {
+                    engine.engine.tx()?.deny();
+                    return Err(crate::no_transaction());
+                }
                 return node.function(engine.engine.store()?, engine.engine.superuser(), name, &values);
             }
             function(*func, values, &engine.engine.settings)

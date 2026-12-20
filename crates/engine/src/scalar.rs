@@ -83,6 +83,7 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("scale" | "min_scale",1) => (vec![Numeric],Int4),
         ("trim_scale",1) => (vec![Numeric],Numeric),
         ("width_bucket",4) => (vec![Numeric,Numeric,Numeric,Int4],Int4),
+        ("pg_sleep",1) => (vec![Float8],Text),
         ("now" | "current_timestamp" | "clock_timestamp" | "transaction_timestamp" | "statement_timestamp",0) => (vec![],Timestamptz),
         ("localtimestamp",0) => (vec![],Timestamp),
         ("current_date",0) => (vec![],Date),
@@ -141,6 +142,17 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
     }
     if a.iter().enumerate().any(|(i,v)| v.is_null() && !(name == "jsonb_set_lax" && i == 2)) { return Ok(Null); }
     match (name,a) {
+        ("pg_sleep",[Float8(seconds)]) => {
+            if !seconds.is_finite() { return Err(SqlError::new("22003","sleep duration out of range".to_string())); }
+            let mut left = (*seconds * 1000000.0) as u64;
+            while left != 0 {
+                db.check_cancel()?;
+                let part = left.min(10000);
+                std::thread::sleep(std::time::Duration::from_micros(part));
+                left = left.saturating_sub(part);
+            }
+            Ok(Text(String::new()))
+        }
         ("factorial",[Int8(x)]) => Ok(Number(types::Numeric::factorial(*x)?)),
         ("width_bucket",[Number(x),Number(lo),Number(hi),Int4(n)]) => Ok(Int4(x.width_bucket(lo,hi,*n)?)),
         ("scale",[Number(x)]) => Ok(x.scale().map(Int4).unwrap_or(Null)),

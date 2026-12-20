@@ -1,5 +1,6 @@
-//! kraitd, the Krait server. Each connection owns a session and shares one durable engine.
+//! kraitd, the Krait server. Each connection owns a session and shares one durable store.
 
+mod admission;
 mod batch;
 mod session;
 mod protocol;
@@ -188,7 +189,7 @@ fn main() {
             let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
             engine.session_stack();
             if !node.standby() { node.publish(engine.store()?)?; }
-            Ok(Shared::new(engine, node, replication_user))
+            Shared::new(engine, node, replication_user)
         });
     let engine = match opened {
         Ok(shared) => Arc::new(shared),

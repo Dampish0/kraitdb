@@ -273,3 +273,76 @@ fn checkpoint_then_more_work_and_torn_page() {
     let tx = ok(db.begin());
     assert!(ok(tx.get(rel, tid)) == Some(row(8)));
 }
+
+#[test]
+fn pin_move_reuse_and_rewind() {
+    let db = open(&scratch("pin_move"));
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let budget = Budget::new(1 << 20);
+    assert!(ok(tx.prepare_image(None,&Budget::new(1),1,1)).is_none());
+    let Some(base) = ok(tx.prepare_image(None,&budget,1,1)) else { panic!("no base"); };
+    assert!(base.changes().iter().next().is_none());
+    let id = base.row_id(rel,tid);
+    assert!(id.is_some());
+    tx.statement(1,budget.limit());
+    let moved = ok(tx.update(rel,tid,&row(2)));
+    let mark = tx.mark();
+    ok(tx.delete(rel,moved));
+    ok(tx.rollback_to(mark));
+    let Some(mut next) = ok(tx.prepare_image(Some(&base),&budget,2,1)) else { panic!("no image"); };
+    ok(tx.commit());
+    ok(next.seal(ok(db.durable())));
+    assert!(next.changes().iter().count() == 1);
+    assert!(next.row_id(rel,moved) == id);
+    let mut tx = ok(db.begin());
+    tx.statement(1,budget.limit());
+    ok(tx.delete(rel,moved));
+    let new = ok(tx.insert(rel,&row(3)));
+    let Some(last) = ok(tx.prepare_image(Some(&next),&budget,3,1)) else { panic!("no image"); };
+    ok(tx.commit());
+    assert!(last.row_id(rel,new) != id);
+    assert!(ok(Txn::reader(base).scan(rel)) == vec![(tid,row(1))]);
+    assert!(ok(Txn::reader(next).scan(rel)) == vec![(moved,row(2))]);
+    assert!(ok(Txn::reader(last).scan(rel)) == vec![(new,row(3))]);
+}
+
+/// Old and new roots share every untouched leaf. An image above half the
+/// limit must survive a commit while a reader still pins the old root.
+#[test]
+fn shared_leaves_are_charged_once() {
+    let db = open(&scratch("shared_leaves"));
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.catalog_put(rel, b"table"));
+    let wide = |n: i32| vec![Value::Int4(n), Value::Text("x".repeat(100))];
+    let mut tids = Vec::new();
+    for n in 0..2000 { tids.push(ok(tx.insert(rel, &wide(n)))); }
+    ok(tx.commit());
+    let mut tx = ok(db.begin());
+    let probe = Budget::new(1 << 30);
+    let Some(sized) = ok(tx.prepare_image(None,&probe,1,1)) else { panic!("no probe"); };
+    let size = sized.bytes();
+    drop(sized);
+    assert!(probe.live() == 0);
+    // The image is 60% of the limit.
+    let budget = Budget::new(size / 3 * 5);
+    let Some(base) = ok(tx.prepare_image(None,&budget,1,1)) else { panic!("no base"); };
+    ok(tx.commit());
+    let held = Txn::reader(base.clone());
+    let mut tx = ok(db.begin());
+    tx.statement(1,budget.limit());
+    let Some(&first) = tids.first() else { panic!("no rows"); };
+    let moved = ok(tx.update(rel,first,&wide(-1)));
+    let Some(next) = ok(tx.prepare_image(Some(&base),&budget,2,1)) else { panic!("second root disabled"); };
+    ok(tx.commit());
+    assert!(budget.live() <= budget.limit());
+    assert!(budget.live() < base.bytes() + next.bytes());
+    drop(base);
+    assert!(ok(held.get(rel,first)) == Some(wide(0)));
+    assert!(ok(Txn::reader(next.clone()).get(rel,moved)) == Some(wide(-1)));
+    drop(held);
+    let shared = budget.live();
+    drop(next);
+    assert!(budget.live() == 0 && shared > 0);
+}
