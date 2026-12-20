@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/crash"))
 from server import query, error, pgclient, parse, bind, execute, sync, done, transcript
 
-BIN = ROOT / "bazel-bin/crates/kraitd/kraitd.verdict"
+BIN = ROOT / "bazel-bin/crates/kraitd/kraitd"
 PORT = int(os.environ.get("KRAIT_PORT", 47361))
 rng = random.Random(505)
 clock = time.monotonic
@@ -188,13 +188,13 @@ def apply(c, sql):
     assert messages[-1] == "Z 49" and not any(m.startswith("E ") for m in messages), messages
 
 
-TYPED = """create table typed(n numeric(12,2) primary key, z timestamptz, d interval, j jsonb);
+TYPED = """create table typed(n numeric(12,2) primary key, z timestamptz, d interval, j jsonb, a int[], r int4range);
            create index typed_z on typed(z); create index typed_j on typed(j)"""
 
 
 def typed(n):
     return (f"insert into typed values({n}.125,'2020-01-02 01:00+01','{n} days',"
-            f"""'{{"key":{n}}}')""")
+            f"""'{{"key":{n}}}',array[{n},NULL],int4range({n},{n}+2))""")
 
 
 def mix(c, n):
@@ -243,9 +243,9 @@ def converge():
             with connect(1) as r:
                 # All these definitions must arrive via WAL after base backup.
                 # The primary key also detects accidental re-firing during replay.
-                query(p, """create table typed_audit(n numeric(12,2) primary key, j jsonb);
+                query(p, """create table typed_audit(n numeric(12,2) primary key, j jsonb, a int[], r int4range);
                     create function log_typed() returns trigger language plpgsql as $$
-                    begin insert into typed_audit values(new.n,new.j); return new; end $$;
+                    begin insert into typed_audit values(new.n,new.j,new.a,new.r); return new; end $$;
                     create trigger typed_log after insert on typed for each row execute function log_typed();
                     create function audited() returns bigint language sql as $$select count(*) from typed_audit$$;
                     create function recovering() returns boolean language plpgsql as $$
@@ -258,6 +258,7 @@ def converge():
                 caught_up(p, r)
                 assert dump(r) == dump(p)
                 assert scalar(r, "audited()") == "6"
+                assert scalar(r, "count(*) from typed_audit where r @> a[1]") == "6"
                 assert scalar(r, "recovering()") == "t"
                 error(r, "select erase_audit()", "25006")
                 error(r, "create function bad() returns int language sql return 1", "25006")

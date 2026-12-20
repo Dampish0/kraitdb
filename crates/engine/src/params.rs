@@ -15,12 +15,10 @@ pub struct Description {
     pub columns: Option<Vec<Column>>,
 }
 
-/// The four extra wire types use wider engine values until the corresponding
+/// The two extra wire types use wider engine values until the corresponding
 /// column types land. Their wire widths must survive a direct projection.
 pub(super) fn wire_alias(name: &str) -> Option<u32> {
     match name {
-        "int2" | "smallint" => Some(21),
-        "float4" | "real" => Some(700),
         "oid" => Some(26),
         "name" => Some(19),
         _ => None,
@@ -37,9 +35,9 @@ pub fn parameter_type(oid: u32) -> Result<Type, SqlError> {
         0 | 705 => Type::Unknown,
         16 => Type::Bool,
         20 | 26 => Type::Int8,
-        21 | 23 => Type::Int4,
+        23 => Type::Int4,
         19 | 25 => Type::Text,
-        700 | 701 => Type::Float8,
+        701 => Type::Float8,
         1042 => Type::Bpchar,
         1043 => Type::Varchar,
         _ => Type::extended(oid).ok_or_else(|| SqlError::new("42704", format!("type with OID {} does not exist", oid)))?,
@@ -111,9 +109,7 @@ impl Engine {
                 let oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
                 match oids.get(n.saturating_sub(1)).copied() {
                     Some(19) => return (19,64),
-                    Some(21) => return (21,2),
                     Some(26) => return (26,4),
-                    Some(700) => return (700,4),
                     _ => {}
                 }
             }

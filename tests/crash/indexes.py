@@ -18,7 +18,9 @@ def fuzz(root, n):
     with server(root), connect() as c:
         for i in range(n):
             # Each typed leading key also exercises ties with different spellings.
-            ty = ("int", "numeric", "timestamptz", "interval")[i % 4]
+            types = ("int", "numeric", "timestamptz", "interval", "int2", "float4",
+                     "inet", "int4range", "bytea", "int4[]", "uuid", "nummultirange")
+            ty = types[i % len(types)]
 
             def literal(v):
                 if ty == "numeric":
@@ -30,6 +32,20 @@ def fuzz(root, n):
                     return f"'2024-01-{v+13:02} {h:02}:00+{h:02}'"
                 if ty == "interval":
                     return rng.choice([f"'{v} days'", f"'{v*24} hours'"])
+                if ty == "inet":
+                    return f"'10.1.0.{v+10}/24'"
+                if ty == "int4range":
+                    return f"'[{v},{v+2})'"
+                if ty == "nummultirange":
+                    return f"'{{[{v}.0,{v+2})}}'"
+                if ty == "bytea":
+                    return f"'\\x00{v+10:02x}'"
+                if ty == "uuid":
+                    return f"'00000000-0000-0000-0000-{v+10:012d}'"
+                if ty == "int4[]":
+                    return f"'[0:1]={{{v},NULL}}'"
+                if ty in ("int2", "float4"):
+                    return f"'{v}'"
                 return str(v)
 
             def value():

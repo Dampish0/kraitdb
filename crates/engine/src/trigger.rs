@@ -67,7 +67,13 @@ impl Engine {
             Var::text("tg_level",if t.row { "ROW" } else { "STATEMENT" }),
             Var::text("tg_table_name",&t.table), Var::text("tg_table_schema","public"),
             Var::new("tg_nargs",Type::Int4,Value::Int4(i32::try_from(t.args.len()).unwrap_or(i32::MAX)))];
-        for (i,s) in t.args.iter().enumerate() { vars.push(Var::text(&format!("tg_argv[{}]",i),s)); }
+        // Unlike ordinary variadic arguments TG_ARGV starts at zero.
+        let argv = if t.args.is_empty() { Value::Null } else {
+            let items = t.args.iter().map(|s| Some(Value::Text(s.clone()))).collect();
+            let n = i32::try_from(t.args.len()).map_err(|_| SqlError::new("54000","too many trigger arguments".to_string()))?;
+            Value::Array(Type::Text,Box::new(types::Array::new(vec![(n,0)],items)?))
+        };
+        vars.push(Var::new("tg_argv",Type::Text.array(),argv));
         if !t.condition.is_empty() {
             let r = self.query(&format!("SELECT {}",t.condition),&vars,false)?;
             if !r.rows.first().and_then(|r| r.first()).map_or(false,is_true) { return Ok(None); }

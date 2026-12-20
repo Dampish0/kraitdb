@@ -21,6 +21,8 @@ mod query;
 mod alter;
 mod functions;
 mod scalar;
+mod extras;
+mod arrays;
 mod settings;
 mod srf;
 pub use settings::{Settings, micros};
@@ -264,6 +266,7 @@ fn default_binder() -> Binder<'static> {
 fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlError> {
     let Some(n) = modifier else { return Ok(()); };
     match value {
+        Value::Array(t,a) => *value = arrays::typmod(*t,a,n,false)?,
         Value::Number(x) => {
             let (p,s) = bind::precision(n);
             *x = x.coerce(p,s)?;
@@ -319,6 +322,7 @@ impl Engine {
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, admin: false,
             tables, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
             locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+        engine.upgrade_arrays()?;
         // Upgrade M2 and types-v2 primary keys once. A v3 definition always
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();

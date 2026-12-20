@@ -1,9 +1,40 @@
 # PostgreSQL arrays
 
-The standalone `array` crate imports only `types::SqlError`. No engine changes are needed to run it.
+## SQL integration
+
+The engine uses one scalar OID per array type. The rank and lower bounds travel with each value.
+The array element adapter in `types/src/arrays.rs` uses scalar text and binary codecs for all types.
+`send_with` and `recv_with` accept the runtime scalar OID and its codec. SQL constructors,
+subscripts, slice assignment, ANY/ALL, aggregates and table functions share the shape checks below.
+Column typmods apply to each element. The B-tree compares elements first, then rank, lengths
+and lower bounds. Catalog v4 upgrades earlier text array indexes on open.
+
+The standalone `array` crate imports only `sqlbase::SqlError`.
 Use `Option<Array<T>>` for a nullable column. A missing element is an `Option<T>` inside the flat row-major
 buffer. The last dimension varies fastest. `Dim` is **(length, lower bound)** in binary protocol order.
 All empty results have rank zero. Bounds are signed, subscripts are SQL subscripts and dimension numbers start at one.
+
+## Row and catalog compatibility
+
+The self-describing row still starts with version 1. Tags 0 through 19 keep their
+payloads, including text[] at 18. Each additional field has a one-byte tag,
+a little-endian u32 byte count, then the payload below.
+
+| Tag | Payload |
+|---|---|
+| 20 | int2 binary |
+| 21 | float4 binary |
+| 22 | bytea bytes |
+| 23 | uuid bytes |
+| 24, 25 | inet, cidr binary respectively |
+| 26, 27 | macaddr, macaddr8 binary respectively |
+| 28 | Other arrays in PostgreSQL binary form with a scalar OID in the header |
+| 29 | Little-endian u32 range or multirange OID followed by PostgreSQL binary form |
+
+Catalog v4 keeps the v3 layout. A column's OID distinguishes a scalar from an
+array and the existing typmod field stores the element modifier for numeric,
+varchar and character arrays. V1, both v2 layouts and v3 are readable.
+Only text array indexes need replacement because earlier keys lacked shape bytes.
 
 ## Integration API
 
@@ -47,6 +78,7 @@ impl<T: Element> Array<T> {
     fn overlaps(&self, rhs: &Self) -> bool;
     fn get(&self, subs: &[i32]) -> Option<&T>;
     fn slice(&self, ranges: &[(Option<i32>, Option<i32>)]) -> Self;
+    fn assign_slice(&self, ranges: &[(Option<i32>, Option<i32>)], source: &Self) -> Result<Self>;
     fn assign(&self, subs: &[i32], x: Option<T>) -> Result<Self>;
     fn append(&self, x: Option<T>) -> Result<Self>;
     fn prepend(&self, x: Option<T>) -> Result<Self>;

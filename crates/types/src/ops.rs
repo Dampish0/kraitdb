@@ -58,7 +58,17 @@ pub fn type_of(value: &Value) -> Type {
         Value::Json(_) => Type::Json,
         Value::Jsonb(_) => Type::Jsonb,
         Value::JsonPath(_) => Type::JsonPath,
-        Value::TextArray(_) => Type::TextArray,
+        Value::Array(t,_) => t.array(),
+        Value::Range(t,_) => *t,
+        Value::Int2(_) => Type::Int2,
+        Value::Float4(_) => Type::Float4,
+        Value::Bytea(_) => Type::Bytea,
+        Value::Uuid(_) => Type::Uuid,
+        Value::Inet(_) => Type::Inet,
+        Value::Cidr(_) => Type::Cidr,
+        Value::Macaddr(_) => Type::Macaddr,
+        Value::Macaddr8(_) => Type::Macaddr8,
+
         Value::Timetz(..) => Type::Timetz,
         Value::Temporal(t) => match t.kind() {
             crate::TimeKind::Date => Type::Date,
@@ -129,6 +139,8 @@ fn float_op(op: ArithmeticOp, a: f64, b: f64) -> Result<f64, SqlError> {
 pub fn arithmetic(op: ArithmeticOp, a: &Value, b: &Value) -> Result<Value, SqlError> {
     match (a, b) {
         (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Int2(x),Value::Int2(y)) => builtins::numbers::int2(op.symbol(),*x,*y).map(Value::Int2),
+        (Value::Float4(x),Value::Float4(y)) => builtins::numbers::real(op.symbol(),*x,*y).map(Value::Float4),
         (Value::Int4(x), Value::Int4(y)) => {
             let result = integer_op(op, *x as i64, *y as i64)?;
             match result {
@@ -156,6 +168,8 @@ pub fn arithmetic(op: ArithmeticOp, a: &Value, b: &Value) -> Result<Value, SqlEr
 pub fn negate(value: &Value) -> Result<Value, SqlError> {
     match value {
         Value::Null => Ok(Value::Null),
+        Value::Int2(n) => builtins::numbers::int2("neg",*n,0).map(Value::Int2),
+        Value::Float4(f) => Ok(Value::Float4(-*f)),
         Value::Int4(n) => n.checked_neg().map(Value::Int4).ok_or_else(int4_out_of_range),
         Value::Int8(n) => n.checked_neg().map(Value::Int8).ok_or_else(int8_out_of_range),
         Value::Number(d) => Ok(Value::Number(d.neg())),
@@ -180,6 +194,8 @@ fn compare_floats(a: f64, b: f64) -> Ordering {
 
 fn as_f64(value: &Value) -> Option<f64> {
     match value {
+        Value::Float4(n) => Some(*n as f64),
+        Value::Int2(n) => Some(*n as f64),
         Value::Int4(n) => Some(*n as f64),
         Value::Int8(n) => Some(*n as f64),
         Value::Number(d) => d.to_f64().ok(),
@@ -190,6 +206,7 @@ fn as_f64(value: &Value) -> Option<f64> {
 
 fn as_decimal(value: &Value) -> Option<Numeric> {
     match value {
+        Value::Int2(n) => Some(Numeric::from_i64(*n as i64)),
         Value::Int4(n) => Some(Numeric::from_i64(*n as i64)),
         Value::Int8(n) => Some(Numeric::from_i64(*n)),
         Value::Number(d) => Some(d.clone()),
@@ -199,6 +216,7 @@ fn as_decimal(value: &Value) -> Option<Numeric> {
 
 fn as_i64(value: &Value) -> Option<i64> {
     match value {
+        Value::Int2(n) => Some(*n as i64),
         Value::Int4(n) => Some(*n as i64),
         Value::Int8(n) => Some(*n),
         _ => None,
@@ -220,18 +238,17 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Timetz(x,z),Value::Timetz(y,w)) => timetz_key(x,z).cmp(&timetz_key(y,w)),
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
-        (Value::TextArray(x), Value::TextArray(y)) => {
-            // PostgreSQL sorts NULL elements after non-NULLs.
-            let elements = x.iter().zip(y).map(|(a,b)| match (a,b) {
-                (Some(l),Some(r)) => l.cmp(r),
-                _ => a.is_none().cmp(&b.is_none()),
-            });
-            elements.into_iter().find(|c| *c != Ordering::Equal).unwrap_or_else(|| x.len().cmp(&y.len()))
-        }
+        (Value::Array(_,x),Value::Array(_,y)) => x.compare(y),
+        (Value::Range(t,x),Value::Range(_,y)) => x.key(t.multi()).cmp(&y.key(t.multi())),
+        (Value::Uuid(x),Value::Uuid(y)) => x.compare(y),
+        (Value::Bytea(x),Value::Bytea(y)) => builtins::bytea::compare(x,y),
+        (Value::Inet(x) | Value::Cidr(x),Value::Inet(y) | Value::Cidr(y)) => x.cmp(y),
+        (Value::Macaddr(x),Value::Macaddr(y)) => x.cmp(y),
+        (Value::Macaddr8(x),Value::Macaddr8(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bpchar(x), Value::Bpchar(y)) => x.trim_end_matches(' ').cmp(y.trim_end_matches(' ')),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
-        (Value::Float8(_), _) | (_, Value::Float8(_)) => match (as_f64(a), as_f64(b)) {
+        (Value::Float8(_) | Value::Float4(_), _) | (_, Value::Float8(_) | Value::Float4(_)) => match (as_f64(a), as_f64(b)) {
             (Some(x), Some(y)) => compare_floats(x, y),
             _ => return Err(mismatch("=", a, b)),
         },
@@ -290,10 +307,46 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
     if to.is_text() {
         return Ok(Value::Text(match value {
             Value::Bool(b) => String::from(if *b { "true" } else { "false" }),
+            Value::Inet(x) | Value::Cidr(x) => x.text(),
             other => crate::format_in(other, clock.zone).unwrap_or_default(),
         }));
     }
     match (value, to) {
+        (Value::Array(t,a),Type::Array(oid)) => {
+            let target = Type::scalar(oid).ok_or_else(|| cannot_cast(from,to))?;
+            crate::arrays::map(a,target,|v| cast_in(v,*t,target,clock))
+        }
+        (Value::Cidr(x),Type::Inet) => Ok(Value::Inet(*x)),
+        (Value::Inet(x),Type::Cidr) => Ok(Value::Cidr(x.cidr())),
+        (Value::Macaddr8(x),Type::Macaddr) => match x.send().as_slice() {
+            [a,b,c,255,254,d,e,f] => net::MacAddr::recv(&[*a,*b,*c,*d,*e,*f]).map(Value::Macaddr),
+            _ => Err(SqlError::new("22003","macaddr8 data out of range to convert to macaddr".to_string())),
+        },
+        (Value::Macaddr(x),Type::Macaddr8) => Ok(Value::Macaddr8(x.expand())),
+        (Value::Range(t,v),_) if t.family().map(|f| f.1) == Some(to) => Ok(Value::Range(to,v.clone())),
+        (_,Type::Int2) if from.is_numeric() => {
+            let bad = || SqlError::new("22003","smallint out of range".to_string());
+            let i = match value {
+                Value::Number(n) => n.to_i64().map_err(|_| bad())?,
+                Value::Float4(_) | Value::Float8(_) => {
+                    let x = round_half_even(as_f64(value).ok_or_else(bad)?);
+                    if !x.is_finite() { return Err(bad()); }
+                    x as i64
+                }
+                _ => as_i64(value).ok_or_else(bad)?,
+            };
+            i16::try_from(i).map(Value::Int2).map_err(|_| bad())
+        }
+        (_,Type::Float4) if from.is_numeric() => {
+            let f = match value {
+                Value::Number(n) => n.to_f64()?,
+                _ => as_f64(value).ok_or_else(|| cannot_cast(from,to))?,
+            };
+            builtins::numbers::narrow(f).map(Value::Float4)
+        }
+        (Value::Int2(n),_) if to.is_numeric() => cast_in(&Value::Int4(*n as i32),Type::Int4,to,clock),
+        (Value::Float4(f),Type::Numeric) => Numeric::parse(&builtins::numbers::real_out(*f,0)).map(Value::Number),
+        (Value::Float4(f),_) if to.is_numeric() => cast_in(&Value::Float8(*f as f64),Type::Float8,to,clock),
         (Value::Int4(n), Type::Int8) => Ok(Value::Int8(*n as i64)),
         (Value::Int4(n), Type::Numeric) => Ok(Value::Number(Numeric::from_i64(*n as i64))),
         (Value::Int8(n), Type::Numeric) => Ok(Value::Number(Numeric::from_i64(*n))),

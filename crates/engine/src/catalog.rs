@@ -140,6 +140,17 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
         Value::Number(d) => { out.push(5); out.extend_from_slice(&d.key()); }
         Value::Temporal(t) => { out.push(7); out.extend_from_slice(&t.key()); }
         Value::Jsonb(j) => { out.push(8); out.extend_from_slice(&j.key()); }
+        Value::Int2(n) => encode_key_part(&Value::Int4(*n as i32),out),
+        Value::Float4(f) => encode_key_part(&Value::Float8(*f as f64),out),
+        Value::Range(t,v) => { out.push(10); out.extend_from_slice(&v.key(t.multi())); }
+        Value::Array(_,v) => {
+            out.push(11);
+            out.extend_from_slice(&v.key(|x| {
+                let mut key = Vec::new();
+                encode_key_part(x,&mut key);
+                key
+            }));
+        }
         other => {
             out.push(9);
             let text = format_text(other).unwrap_or_default();

@@ -1,0 +1,495 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS wf;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE wf (id int PRIMARY KEY, a int[], b numeric(6,2)[], c varchar(3)[]);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO wf VALUES (1,'[0:2]={1,NULL,3}',ARRAY[1.235,2],'{one,two}'),(2,'{{1,2},{3,4}}',NULL,NULL),(3,NULL,NULL,NULL);
+--
+tag: INSERT 0 3
+
+=== #4 (line 6)
+SELECT * FROM wf ORDER BY id;
+--
+columns: id (int4 23) | a (? 1007) | b (? 1231) | c (? 1015)
+row: 1 | [0:2]={1,NULL,3} | {1.24,2.00} | {one,two}
+row: 2 | {{1,2},{3,4}} | NULL | NULL
+row: 3 | NULL | NULL | NULL
+tag: SELECT 3
+
+=== #5 (line 7)
+UPDATE wf SET a[4]=5 WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #6 (line 8)
+UPDATE wf SET a[1:2]=ARRAY[8,9] WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #7 (line 9)
+UPDATE wf SET a[1:2][2]=ARRAY[[7,8],[9,10]] WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #8 (line 10)
+UPDATE wf SET a[2][1]=42 WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #9 (line 11)
+UPDATE wf SET a[-1]=17 WHERE id=3;
+--
+tag: UPDATE 1
+
+=== #10 (line 12)
+SELECT id,a,array_dims(a),cardinality(a) FROM wf ORDER BY id;
+--
+columns: id (int4 23) | a (? 1007) | array_dims (text 25) | cardinality (int4 23)
+row: 1 | [0:4]={1,8,9,NULL,5} | [0:4] | 5
+row: 2 | {{7,8},{42,10}} | [1:2][1:2] | 4
+row: 3 | [-1:-1]={17} | [-1:-1] | 1
+tag: SELECT 3
+
+=== #11 (line 13)
+UPDATE wf SET a[1:3]=ARRAY[1] WHERE id=1;
+--
+ERROR 2202E source array too small
+
+=== #12 (line 14)
+UPDATE wf SET a[NULL]=42 WHERE id=2;
+--
+ERROR 22004 array subscript in assignment must not be null
+
+=== #13 (line 15)
+UPDATE wf SET c=ARRAY['abcd'] WHERE id=3;
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #14 (line 16)
+SELECT a[0],a[1:3],a[:2],a[1:] FROM wf WHERE id=1;
+--
+columns: a (int4 23) | a (? 1007) | a (? 1007) | a (? 1007)
+row: 1 | {8,9,NULL} | {1,8,9} | {8,9,NULL,5}
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT a[2][1],a[:][2:2] FROM wf WHERE id=2;
+--
+columns: a (int4 23) | a (? 1007)
+row: 42 | {{8},{10}}
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT ARRAY(SELECT id FROM wf ORDER BY id DESC);
+--
+columns: array (? 1007)
+row: {3,2,1}
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT ARRAY(SELECT id FROM wf WHERE id<0);
+--
+columns: array (? 1007)
+row: {}
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT array_agg(id) FROM wf WHERE id<0;
+--
+columns: array_agg (? 1007)
+row: NULL
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT array_agg(x) FROM generate_series(1,4) AS x;
+--
+columns: array_agg (? 1007)
+row: {1,2,3,4}
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT array_agg(ARRAY[x,x+1]) FROM generate_series(1,3) AS x;
+--
+columns: array_agg (? 1007)
+row: {{1,2},{2,3},{3,4}}
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT * FROM unnest(ARRAY[3,4],ARRAY['a','b','c']) WITH ORDINALITY AS u(a,b,n) ORDER BY n;
+--
+columns: a (int4 23) | b (text 25) | n (int8 20)
+row: 3 | a | 1
+row: 4 | b | 2
+row: NULL | c | 3
+tag: SELECT 3
+
+=== #22 (line 24)
+SELECT * FROM generate_subscripts('[0:2]={a,b,c}'::text[],1,true) WITH ORDINALITY AS u(i,n) ORDER BY n;
+--
+columns: i (int4 23) | n (int8 20)
+row: 2 | 1
+row: 1 | 2
+row: 0 | 3
+tag: SELECT 3
+
+=== #23 (line 25)
+SELECT array_positions(ARRAY[1,NULL,1,NULL],NULL);
+--
+columns: array_positions (? 1007)
+row: {2,4}
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT array_position(ARRAY[1,2,1],1,2);
+--
+columns: array_position (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT array_position(ARRAY[1,2],1,NULL);
+--
+ERROR 22004 initial position must not be null
+
+=== #26 (line 28)
+SELECT array_remove(ARRAY[1,NULL,1],NULL);
+--
+columns: array_remove (? 1007)
+row: {1,1}
+tag: SELECT 1
+
+=== #27 (line 29)
+SELECT array_replace(ARRAY[1,NULL,2],NULL,3);
+--
+columns: array_replace (? 1007)
+row: {1,3,2}
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT array_append(NULL::int[],1),array_prepend(2,NULL::int[]);
+--
+columns: array_append (? 1007) | array_prepend (? 1007)
+row: {1} | {2}
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT array_cat(ARRAY[1,2],NULL::int[]);
+--
+columns: array_cat (? 1007)
+row: {1,2}
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT ARRAY[1] || 2, 0 || ARRAY[1];
+--
+columns: ?column? (? 1007) | ?column? (? 1007)
+row: {1,2} | {0,1}
+tag: SELECT 1
+
+=== #31 (line 33)
+SELECT 1=ANY(ARRAY[NULL,2]), NULL=ALL(ARRAY[]::int[]);
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: NULL | t
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT ARRAY[1,1] @> ARRAY[1], ARRAY[NULL::int] && ARRAY[NULL::int];
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #33 (line 35)
+SELECT array_to_string(string_to_array('a,b,c',',','b'),'/','?');
+--
+columns: array_to_string (text 25)
+row: a/?/c
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT array_ndims(ARRAY[[1,2],[3,4]]),array_upper('[0:1]={1,2}'::int[],1);
+--
+columns: array_ndims (int4 23) | array_upper (int4 23)
+row: 2 | 1
+tag: SELECT 1
+
+=== #35 (line 37)
+SELECT trim_array(ARRAY[1,2],3);
+--
+ERROR 2202E number of elements to trim must be between 0 and 2
+
+=== #36 (line 38)
+SELECT ARRAY[ARRAY[1],ARRAY[2,3]];
+--
+ERROR 2202E multidimensional arrays must have array expressions with matching dimensions
+
+=== #37 (line 39)
+SELECT ARRAY[1,'x'];
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 16]
+
+=== #38 (line 40)
+SELECT ARRAY[]::uuid[], ARRAY['{"x":1}'::jsonb,NULL];
+--
+columns: array (? 2951) | array (? 3807)
+row: {} | "{\"{\\\"x\\\": 1}\",NULL}"
+tag: SELECT 1
+
+=== #39 (line 41)
+SELECT ARRAY[1,2]::numeric(8,3)[],ARRAY['abcd']::varchar(2)[];
+--
+columns: array (? 1231) | array (? 1015)
+row: {1.000,2.000} | {ab}
+tag: SELECT 1
+
+=== #40 (line 42)
+DROP TABLE wf;
+--
+tag: DROP TABLE
+
+=== #41 (line 45)
+SELECT 1::int2 + 2::int2, 1::int2 + 2, 1::int2 * 3::int8;
+--
+columns: ?column? (int2 21) | ?column? (int4 23) | ?column? (int8 20)
+row: 3 | 3 | 3
+tag: SELECT 1
+
+=== #42 (line 46)
+SELECT 2::float4 * 3::float8, 2::float4 * 4, 2::float4 / 3::float4;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float4 700)
+row: 6 | 8 | 0.6666667
+tag: SELECT 1
+
+=== #43 (line 47)
+SELECT '32767'::smallint + '1';
+--
+ERROR 22003 smallint out of range
+
+=== #44 (line 48)
+SELECT '-32768'::smallint / '-1';
+--
+ERROR 22003 smallint out of range
+
+=== #45 (line 49)
+SELECT 2::int2 << 15, ~5::int2, 5::int2 # 2::int2;
+--
+columns: ?column? (int2 21) | ?column? (int2 21) | ?column? (int2 21)
+row: 0 | -6 | 7
+tag: SELECT 1
+
+=== #46 (line 50)
+SELECT min(x::int2),max(x::int2),sum(x::int2),avg(x::int2) FROM generate_series(1,4) x;
+--
+columns: min (int2 21) | max (int2 21) | sum (int8 20) | avg (numeric 1700)
+row: 1 | 4 | 10 | 2.5000000000000000
+tag: SELECT 1
+
+=== #47 (line 51)
+SELECT min(x::real),max(x::real),sum(x::real),avg(x::real) FROM generate_series(1,4) x;
+--
+columns: min (float4 700) | max (float4 700) | sum (float4 700) | avg (float8 701)
+row: 1 | 4 | 10 | 2.5
+tag: SELECT 1
+
+=== #48 (line 52)
+SELECT bit_and(x::int2),bit_or(x),bit_xor(x::int8) FROM generate_series(1,4) x;
+--
+columns: bit_and (int2 21) | bit_or (int4 23) | bit_xor (int8 20)
+row: 0 | 7 | 4
+tag: SELECT 1
+
+=== #49 (line 53)
+SELECT string_agg('a'::bytea,'\x00'::bytea) FROM generate_series(1,3);
+--
+columns: string_agg (bytea 17)
+row: "\\x6100610061"
+tag: SELECT 1
+
+=== #50 (line 54)
+SELECT decode('YWI=','base64'),encode('\x0001'::bytea,'hex');
+--
+columns: decode (bytea 17) | encode (text 25)
+row: "\\x6162" | 0001
+tag: SELECT 1
+
+=== #51 (line 55)
+SELECT get_byte('\x80'::bytea,0),set_byte('abc'::bytea,1,0);
+--
+columns: get_byte (int4 23) | set_byte (bytea 17)
+row: 128 | "\\x610063"
+tag: SELECT 1
+
+=== #52 (line 56)
+SELECT get_bit('\x80'::bytea,7),set_bit('abc'::bytea,0,0);
+--
+columns: get_bit (int4 23) | set_bit (bytea 17)
+row: 1 | "\\x606263"
+tag: SELECT 1
+
+=== #53 (line 57)
+SELECT substring('abcd'::bytea FROM 2 FOR 2),position('bc'::bytea IN 'abcd'::bytea);
+--
+columns: substring (bytea 17) | position (int4 23)
+row: "\\x6263" | 2
+tag: SELECT 1
+
+=== #54 (line 58)
+SELECT overlay('abcd'::bytea PLACING 'ZZ'::bytea FROM 2 FOR 1);
+--
+columns: overlay (bytea 17)
+row: "\\x615a5a6364"
+tag: SELECT 1
+
+=== #55 (line 59)
+SELECT md5('abc'::bytea),sha256('abc'::bytea);
+--
+columns: md5 (text 25) | sha256 (bytea 17)
+row: 900150983cd24fb0d6963f7d28e17f72 | "\\xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+tag: SELECT 1
+
+=== #56 (line 60)
+SELECT chr(65),ascii('A'),octet_length('ABC'),bit_length('ABC'),character_length('ABC');
+--
+columns: chr (text 25) | ascii (int4 23) | octet_length (int4 23) | bit_length (int4 23) | character_length (int4 23)
+row: A | 65 | 3 | 24 | 3
+tag: SELECT 1
+
+=== #57 (line 61)
+SELECT starts_with('abc','a'),translate('abc','ac','AC'),to_hex(255);
+--
+columns: starts_with (bool 16) | translate (text 25) | to_hex (text 25)
+row: t | AbC | ff
+tag: SELECT 1
+
+=== #58 (line 62)
+SELECT format('%I = %L','key','value'),quote_nullable(NULL);
+--
+columns: format (text 25) | quote_nullable (text 25)
+row: key = 'value' | "NULL"
+tag: SELECT 1
+
+=== #59 (line 63)
+SELECT sin(0),cosd(90),atan2(1,1),pi();
+--
+columns: sin (float8 701) | cosd (float8 701) | atan2 (float8 701) | pi (float8 701)
+row: 0 | 0 | 0.7853981633974483 | 3.141592653589793
+tag: SELECT 1
+
+=== #60 (line 66)
+SELECT range_merge(int4range(1,3),int4range(7,9));
+--
+columns: range_merge (? 3904)
+row: [1,9)
+tag: SELECT 1
+
+=== #61 (line 67)
+SELECT int4multirange(int4range(4,8),int4range(1,4));
+--
+columns: int4multirange (? 4451)
+row: {[1,8)}
+tag: SELECT 1
+
+=== #62 (line 68)
+SELECT range_agg(int4range(x,x+2)),range_intersect_agg(int4range(x,x+2)) FROM generate_series(1,3) x;
+--
+columns: range_agg (? 4451) | range_intersect_agg (? 3904)
+row: {[1,5)} | empty
+tag: SELECT 1
+
+=== #63 (line 69)
+SELECT * FROM unnest('{[1,2),[4,6)}'::int4multirange) WITH ORDINALITY AS u(r,n) ORDER BY n;
+--
+columns: r (? 3904) | n (int8 20)
+row: [1,2) | 1
+row: [4,6) | 2
+tag: SELECT 2
+
+=== #64 (line 70)
+SELECT int4range(1,2) + int4range(4,5);
+--
+ERROR 22000 result of range union would not be contiguous
+
+=== #65 (line 71)
+SELECT int4range(1,5) - int4range(2,3);
+--
+ERROR 22000 result of range difference would not be contiguous
+
+=== #66 (line 72)
+SELECT 3 <@ int4range(1,4),int4range(1,3) -|- int4range(3,5);
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #67 (line 73)
+SELECT host(inet '192.168.1.1/24'),network(inet '192.168.1.1/24'),broadcast(inet '192.168.1.1/24');
+--
+columns: host (text 25) | network (? 650) | broadcast (? 869)
+row: 192.168.1.1 | 192.168.1.0/24 | 192.168.1.255/24
+tag: SELECT 1
+
+=== #68 (line 74)
+SELECT inet '192.168.1.1/24'::cidr, cidr '192.168/16'::inet;
+--
+columns: cidr (? 650) | inet (? 869)
+row: 192.168.1.0/24 | 192.168.0.0/16
+tag: SELECT 1
+
+=== #69 (line 75)
+SELECT family(inet '::1'),masklen(inet '::1/64'),abbrev(cidr '10/8');
+--
+columns: family (int4 23) | masklen (int4 23) | abbrev (text 25)
+row: 6 | 64 | 10/8
+tag: SELECT 1
+
+=== #70 (line 76)
+SELECT inet '10.0.0.1' << cidr '10/8',cidr '10/8' >>= inet '10.0.0.2';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #71 (line 77)
+SELECT inet '10.0.0.255' + 1,inet '::2' - inet '::1';
+--
+columns: ?column? (? 869) | ?column? (int8 20)
+row: 10.0.1.0 | 1
+tag: SELECT 1
+
+=== #72 (line 78)
+SELECT set_masklen(cidr '10.1/16',8),inet_merge(inet '::1',inet '::2');
+--
+columns: set_masklen (? 650) | inet_merge (? 650)
+row: 10.0.0.0/8 | ::/126
+tag: SELECT 1
+
+=== #73 (line 79)
+SELECT trunc(macaddr '08:00:2b:01:02:03'),macaddr '08:00:2b:01:02:03'::macaddr8;
+--
+columns: trunc (? 829) | macaddr8 (? 774)
+row: 08:00:2b:00:00:00 | 08:00:2b:ff:fe:01:02:03
+tag: SELECT 1
+
+=== #74 (line 80)
+SELECT macaddr8_set7bit(macaddr8 '08:00:2b:01:02:03:04:05');
+--
+columns: macaddr8_set7bit (? 774)
+row: 0a:00:2b:01:02:03:04:05
+tag: SELECT 1
+
+=== #75 (line 81)
+SELECT cidr '10.0.0.1/8';
+--
+ERROR 22P02 invalid cidr value: "10.0.0.1/8" [position 13]

@@ -22,7 +22,7 @@ from protocol import bind, done, execute, parse, sync, transcript
 
 PORT = int(os.environ.get("KRAIT_PORT", "47361"))
 ADDR = f"0.0.0.0:{PORT}"
-CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd.verdict"), "--listen", ADDR,
+CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd"), "--listen", ADDR,
        "--buffers", "2", "--data"]
 
 
@@ -45,10 +45,7 @@ def server(root, stop=signal.SIGTERM):
                 raise RuntimeError("startup failed or timed out")
             yield proc
             if proc.poll() is None:
-                if stop == signal.SIGTERM:
-                    subprocess.run(["pkill", "-f", f"kraitd.verdict --listen {ADDR}"], check=True)
-                else:
-                    proc.send_signal(stop)
+                proc.send_signal(stop)
                 assert proc.wait(30) == 0
                 assert b"clean shutdown" in log.read_bytes()
             else:
@@ -158,6 +155,14 @@ def restart(root):
                     create trigger bump before insert on counters for each row execute function bump()""")
         query(c, "begin; drop function bump() cascade; rollback")
         check_protocol(c)
+        query(c, r"""create table typed_restart(k text[] primary key, v numeric(8,2)[],
+                    s varchar(3)[], n inet unique, r int4multirange, b bytea, x real, i smallint);
+                    insert into typed_restart values ('[0:1]={a,NULL}','{2.345}','{abc}',
+                    '10.0.0.1/24','{[1,3),[3,5)}','\x00ff',1.25,7)""")
+        typed = "select * from typed_restart where k='[0:1]={a,NULL}'"
+        persisted = query(c, typed).rows
+        assert persisted == [["[0:1]={a,NULL}", "{2.35}", "{abc}", "10.0.0.1/24",
+                              "{[1,5)}", r"\x00ff", "1.25", "7"]]
         before = snapshot(c)
         query(c, "begin; delete from items where id=1", "T")
         error(c, "insert into items(id,label) values(2,'z')", "23505", "E")
@@ -179,6 +184,10 @@ def restart(root):
         assert snapshot(c) == before
         query(c, "insert into counters values(41)")
         assert query(c, "select n,increment(n) from counters").rows == [["42","43"]]
+        assert query(c, typed).rows == persisted
+        error(c, "update typed_restart set s='{abcd}'", "22001")
+        query(c, "update typed_restart set v='{3.456}'")
+        assert query(c, "select v from typed_restart").rows == [["{3.46}"]]
         # The startup schema for Parse must come from the recovered catalog.
         assert list(transcript(c, [parse("select label from items"), sync])) == ["1", "Z 49"]
         error(c, "insert into items(id,label) values(1,'x')", "23505")

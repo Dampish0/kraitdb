@@ -1,0 +1,252 @@
+//! Scalar overloads whose result depends on an element, family or width.
+use super::*;
+use scalar::bad;
+use builtins::{bytea,hash,math,numbers,text};
+type Signature = (Vec<Type>,Type);
+type Res<T> = Result<T,SqlError>;
+
+fn integer(t: Type) -> bool { matches!(t,Type::Int2 | Type::Int4 | Type::Int8) }
+
+pub fn operator(op: &str,x: Type,y: Type) -> Option<Signature> {
+    use Type::*;
+    let a = if x == Unknown { y } else { x };
+    let b = if y == Unknown { x } else { y };
+    let same = |t,r| (vec![t,t],r);
+    if let Some((single,multi,base)) = a.family().or(b.family()) {
+        if a.family().is_some() && b.family().is_some() && a.family() != b.family() { return None; }
+        let t = if a.multi() || b.multi() { multi } else { single };
+        return Some(match op {
+            "@>" if b.family().is_none() => (vec![a,base],Bool),
+            "<@" if a.family().is_none() => (vec![base,b],Bool),
+            "@>" | "<@" | "&&" | "<<" | ">>" | "&<" | "&>" | "-|-" => (vec![a,b],Bool),
+            "+" | "-" | "*" if a == b => same(t,t),
+            _ => return None,
+        });
+    }
+    if a.element().is_some() || b.element().is_some() {
+        let t = a.element().or(b.element())?;
+        return Some(match op {
+            "||" if a.element().is_none() => {
+                let u = bind::unify(a,t)?;
+                (vec![u,u.array()],u.array())
+            }
+            "||" if b.element().is_none() => {
+                let u = bind::unify(b,t)?;
+                (vec![u.array(),u],u.array())
+            }
+            "||" => { let u = bind::unify(a,b)?; same(u,u) }
+            "@>" | "<@" | "&&" if a == b => same(a,Bool),
+            _ => return None,
+        });
+    }
+    if matches!(a,Inet | Cidr) || matches!(b,Inet | Cidr) {
+        return Some(match op {
+            "<<" | "<<=" | ">>" | ">>=" | "&&" => same(Inet,Bool),
+            "&" | "|" => same(Inet,Inet),
+            "+" if y == Unknown => (vec![Inet,Int8],Inet),
+            "+" | "-" if integer(b) => (vec![Inet,Int8],Inet),
+            "+" if integer(a) => (vec![Int8,Inet],Inet),
+            "-" => same(Inet,Int8),
+            _ => return None,
+        });
+    }
+    Some(match op {
+        "||" if a == Bytea && b == Bytea => same(Bytea,Bytea),
+        "&" | "|" if matches!(a,Macaddr | Macaddr8) && a == b => same(a,a),
+        "&" | "|" | "#" if integer(a) && integer(b) => { let t = bind::unify(a,b)?; same(t,t) }
+        "<<" | ">>" if integer(a) => (vec![a,Int4],a),
+        _ => return None,
+    })
+}
+
+pub fn signature(name: &str,args: &[Bound]) -> Option<Signature> {
+    use Type::*;
+    if let Some(sig) = arrays::signature(name,args) { return Some(sig); }
+    let n = args.len();
+    let t = args.first().map_or(Unknown,|a| a.ty);
+    let optional = |v: Vec<Type>,r| (v.into_iter().take(n).collect(),r);
+    if let Ok(Some(out)) = types::lookup_type(name) {
+        if let Some((single,multi,base)) = out.family() {
+            if out == multi { return Some((vec![single;n],multi)); }
+            if matches!(n,2 | 3) { return Some(optional(vec![base,base,Text],single)); }
+        }
+    }
+    if let Some((single,multi,base)) = t.family() {
+        match (name,n) {
+            ("lower" | "upper",1) => return Some((vec![t],base)),
+            ("lower_inf" | "upper_inf" | "lower_inc" | "upper_inc" | "isempty",1) => return Some((vec![t],Bool)),
+            ("range_merge",1) if t == multi => return Some((vec![t],single)),
+            ("range_merge",2) if t == single => return Some((vec![t,t],single)),
+            ("multirange",1) if t == single => return Some((vec![t],multi)),
+            _ => {}
+        }
+    }
+    Some(match (name,n) {
+        ("host",1) => (vec![Inet],Text),
+        ("abbrev",1) => (vec![if t == Cidr { Cidr } else { Inet }],Text),
+        ("masklen" | "family",1) => (vec![Inet],Int4),
+        ("broadcast" | "netmask" | "hostmask",1) => (vec![Inet],Inet),
+        ("network",1) => (vec![Inet],Cidr),
+        ("set_masklen",2) => { let ip = if t == Cidr { Cidr } else { Inet }; (vec![ip,Int4],ip) }
+        ("inet_merge",2) => (vec![Inet,Inet],Cidr),
+        ("inet_same_family",2) => (vec![Inet,Inet],Bool),
+        ("macaddr8_set7bit",1) => (vec![Macaddr8],Macaddr8),
+        ("trunc",1) if matches!(t,Macaddr | Macaddr8) => (vec![t],t),
+        ("gen_random_uuid",0) => (vec![],Uuid),
+        ("length" | "bit_length" | "octet_length",1) if t == Bytea => (vec![Bytea],Int4),
+        ("encode" | "convert_from",2) => (vec![Bytea,Text],Text),
+        ("decode" | "convert_to",2) => (vec![Text,Text],Bytea),
+        ("get_byte",2) => (vec![Bytea,Int4],Int4),
+        ("get_bit",2) => (vec![Bytea,Int8],Int4),
+        ("set_byte",3) => (vec![Bytea,Int4,Int4],Bytea),
+        ("set_bit",3) => (vec![Bytea,Int8,Int4],Bytea),
+        ("sha224" | "sha256" | "sha384" | "sha512",1) => (vec![Bytea],Bytea),
+        ("md5",1) if t == Bytea => (vec![Bytea],Text),
+        ("substring" | "substr",2 | 3) if t == Bytea => optional(vec![Bytea,Int4,Int4],Bytea),
+        ("position",2) if t == Bytea => (vec![Bytea,Bytea],Int4),
+        ("btrim",2) if t == Bytea => (vec![Bytea,Bytea],Bytea),
+        ("overlay",3 | 4) => { let x = if t == Bytea { Bytea } else { Text }; optional(vec![x,x,Int4,Int4],x) }
+        ("pi",0) => (vec![],Float8),
+        ("atan2" | "atan2d",2) => (vec![Float8;2],Float8),
+        ("cbrt" | "sin" | "cos" | "tan" | "cot" | "asin" | "acos" | "atan" |
+         "sind" | "cosd" | "tand" | "cotd" | "asind" | "acosd" | "atand" |
+         "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "degrees" | "radians",1) => (vec![Float8],Float8),
+        ("octet_length" | "bit_length" | "char_length" | "character_length",1) =>
+            (vec![if t == Bpchar { t } else { Text }],Int4),
+        ("ascii",1) => (vec![Text],Int4),
+        ("chr",1) => (vec![Int4],Text),
+        ("to_hex" | "to_bin" | "to_oct",1) => (vec![if t == Int8 { Int8 } else { Int4 }],Text),
+        ("quote_ident" | "unistr",1) => (vec![Text],Text),
+        ("quote_literal" | "quote_nullable",1) => (vec![Unknown],Text),
+        ("format",1..) => { let mut v = vec![Text]; v.resize(n,Unknown); (v,Text) }
+        ("parse_ident",1 | 2) => optional(vec![Text,Bool],Array(25)),
+        ("starts_with",2) => (vec![Text;2],Bool),
+        ("translate",3) => (vec![Text;3],Text),
+        _ => return None,
+    })
+}
+
+pub fn bits(op: &str,x: &Value,y: &Value) -> Res<Value> {
+    use Value::*;
+    let rhs = match y { Int2(n) => *n as i64, Int4(n) => *n as i64, Int8(n) => *n, _ => 0 };
+    Ok(match x {
+        Int2(n) => Int2(numbers::bitwise(16,op,*n as i64,rhs)? as i16),
+        Int4(n) => Int4(numbers::bitwise(32,op,*n as i64,rhs)? as i32),
+        Int8(n) => Int8(numbers::bitwise(64,op,*n,rhs)?),
+        _ => return Err(bad()),
+    })
+}
+
+pub fn apply(name: &str,a: &[Value],ty: Type) -> Res<Value> {
+    use Value::*;
+    if name.starts_with("array_") || name.starts_with('#') && name != "#" ||
+        matches!(name,"cardinality" | "trim_array" | "string_to_array") ||
+        matches!(a.first(),Some(Array(..))) && matches!(name,"&&" | "@>" | "<@") {
+        return arrays::apply(name,a,ty);
+    }
+    if ty.family().is_some() { return types::spans::call(ty,name,a); }
+    if name == "format" {
+        let fmt = match a.first() { Some(Text(s)) => s, _ => return Ok(Null) };
+        let strings: Vec<_> = a.iter().skip(1).map(types::format_text).collect();
+        let refs: Vec<_> = strings.iter().map(|s| s.as_deref()).collect();
+        return Ok(Text(text::format(fmt,&refs)?));
+    }
+    if name == "quote_nullable" {
+        return Ok(Text(text::quote_nullable(a.first().and_then(types::format_text).as_deref())));
+    }
+    if a.iter().any(Value::is_null) { return Ok(Null); }
+    if let Some(Range(t,_)) = a.iter().find(|x| matches!(x,Range(..))) {
+        if matches!(name,"<@" | ">>") {
+            let mut args = a.to_vec();
+            args.reverse();
+            return types::spans::call(*t,if name == "<@" { "@>" } else { "<<" },&args);
+        }
+        return types::spans::call(*t,name,a);
+    }
+    let count = |i: usize| match a.get(i) { Some(Int4(n)) => Some(*n), _ => None };
+    Ok(match (name,a) {
+        ("gen_random_uuid",[]) => Uuid(builtins::uuid::gen_random_uuid()?),
+        ("~",[x]) if integer(ty) => bits(name,x,&Null)?,
+        ("&" | "|" | "#" | "<<" | ">>",[x,y]) if integer(ty) => bits(name,x,y)?,
+        ("pi",[]) => Float8(math::PI),
+        ("atan2" | "atan2d",[Float8(y),Float8(x)]) => Float8(math::atan2(*y,*x,name == "atan2d")),
+        (_, [Float8(f)]) => Float8(math::unary(name,*f)?),
+        ("||",[Bytea(x),Bytea(y)]) => Bytea(bytea::concat(x,y)?),
+        ("length" | "octet_length",[Bytea(x)]) => Int4(bytea::length(x)),
+        ("bit_length",[Bytea(x)]) => Int4(bytea::bit_length(x)?),
+        ("encode",[Bytea(x),Text(s)]) => Text(bytea::encode(x,s)?),
+        ("decode",[Text(x),Text(s)]) => Bytea(bytea::decode(x,s)?),
+        ("convert_from",[Bytea(x),Text(s)]) => Text(bytea::convert_from(x,s)?),
+        ("convert_to",[Text(x),Text(s)]) => Bytea(bytea::convert_to(x,s)?),
+        ("get_byte",[Bytea(x),Int4(n)]) => Int4(bytea::get_byte(x,*n)?),
+        ("get_bit",[Bytea(x),Int8(n)]) => Int4(bytea::get_bit(x,*n)?),
+        ("set_byte",[Bytea(x),Int4(n),Int4(b)]) => Bytea(bytea::set_byte(x,*n,*b)?),
+        ("set_bit",[Bytea(x),Int8(n),Int4(b)]) => Bytea(bytea::set_bit(x,*n,*b)?),
+        ("md5",[Bytea(x)]) => Text(hash::md5(x)),
+        ("sha224",[Bytea(x)]) => Bytea(hash::sha224(x)),
+        ("sha256",[Bytea(x)]) => Bytea(hash::sha256(x)),
+        ("sha384",[Bytea(x)]) => Bytea(hash::sha384(x)),
+        ("sha512",[Bytea(x)]) => Bytea(hash::sha512(x)),
+        ("substring" | "substr",[Bytea(x),Int4(n),..]) => Bytea(bytea::substring(x,*n,count(2))?),
+        ("position",[Bytea(x),Bytea(y)]) => Int4(bytea::position(x,y)),
+        ("btrim",[Bytea(x),Bytea(y)]) => Bytea(bytea::trim(x,y,true,true)),
+        ("overlay",[Bytea(x),Bytea(y),Int4(n),..]) => Bytea(bytea::overlay(x,y,*n,count(3))?),
+        ("overlay",[Text(x),Text(y),Int4(n),..]) => Text(text::overlay(x,y,*n,count(3))?),
+        ("octet_length",[Text(s) | Bpchar(s)]) => Int4(text::octet_length(s)),
+        ("char_length" | "character_length",[Text(s) | Bpchar(s)]) => Int4(text::char_length(s,matches!(a,[Bpchar(_)]))),
+        ("bit_length",[Text(s) | Bpchar(s)]) => Int4(text::bit_length(s,matches!(a,[Bpchar(_)]))?),
+        ("ascii",[Text(s)]) => Int4(text::ascii(s)),
+        ("chr",[Int4(n)]) => Text(text::chr(*n)?.to_string()),
+        ("to_hex" | "to_bin" | "to_oct",[x]) => {
+            let n = match x { Int4(n) => *n as i64, Int8(n) => *n, _ => return Err(bad()) };
+            Text(text::radix(n,matches!(x,Int4(_)),match name { "to_hex" => 16,"to_bin" => 2,_ => 8 })?)
+        }
+        ("quote_ident",[Text(s)]) => Text(text::quote_ident(s)),
+        ("quote_literal",[v]) => Text(text::quote_literal(&types::format_text(v).unwrap_or_default())),
+        ("unistr",[Text(s)]) => Text(builtins::escape::unistr(s)?),
+        ("starts_with",[Text(s),Text(p)]) => Bool(text::starts_with(s,p)),
+        ("translate",[Text(s),Text(x),Text(y)]) => Text(text::translate(s,x,y)?),
+        ("parse_ident",[Text(s),..]) => types::arrays::vector(Type::Text,
+            text::parse_ident(s,a.get(1) != Some(&Bool(false)))?.into_iter().map(Text).collect())?,
+        _ => network(name,a)?,
+    })
+}
+
+fn network(name: &str,a: &[Value]) -> Res<Value> {
+    use Value::*;
+    use types::NetKind;
+    Ok(match (name,a) {
+        ("host",[Inet(x)]) => Text(x.host()),
+        ("abbrev",[Inet(x)]) => Text(x.abbrev(NetKind::Inet)),
+        ("abbrev",[Cidr(x)]) => Text(x.abbrev(NetKind::Cidr)),
+        ("family",[Inet(x)]) => Int4(x.family()),
+        ("masklen",[Inet(x)]) => Int4(x.masklen()),
+        ("netmask",[Inet(x)]) => Inet(x.netmask()),
+        ("hostmask",[Inet(x)]) => Inet(x.hostmask()),
+        ("network",[Inet(x)]) => Cidr(x.network()),
+        ("broadcast",[Inet(x)]) => Inet(x.broadcast()),
+        ("set_masklen",[Inet(x),Int4(n)]) => Inet(x.set_masklen(*n,NetKind::Inet)?),
+        ("set_masklen",[Cidr(x),Int4(n)]) => Cidr(x.set_masklen(*n,NetKind::Cidr)?),
+        ("inet_same_family",[Inet(x),Inet(y)]) => Bool(x.inet_same_family(*y)),
+        ("inet_merge",[Inet(x),Inet(y)]) => Cidr(x.inet_merge(*y)?),
+        ("<<" | "<<=",[Inet(x),Inet(y)]) => Bool(x.subnet(*y,name == "<<=")),
+        (">>" | ">>=",[Inet(x),Inet(y)]) => Bool(y.subnet(*x,name == ">>=")),
+        ("&&",[Inet(x),Inet(y)]) => Bool(x.overlaps(*y)),
+        ("+",[Inet(x),Int8(n)] | [Int8(n),Inet(x)]) => Inet(x.add(*n)?),
+        ("-",[Inet(x),Int8(n)]) => Inet(x.sub(*n)?),
+        ("-",[Inet(x),Inet(y)]) => Int8(x.distance(*y)?),
+        ("~",[Inet(x)]) => Inet(x.complement()),
+        ("&",[Inet(x),Inet(y)]) => Inet(x.bitand(*y)?),
+        ("|",[Inet(x),Inet(y)]) => Inet(x.bitor(*y)?),
+        ("~",[Macaddr(x)]) => Macaddr(x.complement()),
+        ("&",[Macaddr(x),Macaddr(y)]) => Macaddr(x.bitand(*y)),
+        ("|",[Macaddr(x),Macaddr(y)]) => Macaddr(x.bitor(*y)),
+        ("~",[Macaddr8(x)]) => Macaddr8(x.complement()),
+        ("&",[Macaddr8(x),Macaddr8(y)]) => Macaddr8(x.bitand(*y)),
+        ("|",[Macaddr8(x),Macaddr8(y)]) => Macaddr8(x.bitor(*y)),
+        ("trunc",[Macaddr(x)]) => Macaddr(x.trunc()),
+        ("trunc",[Macaddr8(x)]) => Macaddr8(x.trunc()),
+        ("macaddr8_set7bit",[Macaddr8(x)]) => Macaddr8(x.macaddr8_set7bit()),
+        _ => return Err(bad()),
+    })
+}

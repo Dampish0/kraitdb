@@ -66,6 +66,10 @@ pub fn column(b: &Bound) -> Option<usize> {
 /// Only exact conversions are safe for endpoints, especially strict inequalities.
 pub fn compatible(value: Value, ty: Type) -> Option<Value> {
     match (value, ty) {
+        (Value::Int2(v), Type::Int4) => Some(Value::Int4(v as i32)),
+        (Value::Int2(v), Type::Int8) => Some(Value::Int8(v as i64)),
+        (Value::Int4(v), Type::Int2) => i16::try_from(v).ok().map(Value::Int2),
+        (Value::Int8(v), Type::Int2) => i16::try_from(v).ok().map(Value::Int2),
         (Value::Int4(v), Type::Int8) => Some(Value::Int8(v as i64)),
         (Value::Int8(v), Type::Int4) => i32::try_from(v).ok().map(Value::Int4),
         (v, _) => Some(v),

@@ -1,5 +1,58 @@
 # PostgreSQL 17 compatibility
 
+## SQL types integration on w7-types
+
+Krait matched **3,125 of 3,919 statements (79.74%)**, up 552 from the 2,573 measured
+on `079a660`. Comparing file and statement number found **zero lost passes**.
+The runner completed all 68 files. It matched 334 of 421 PostgreSQL error cases.
+
+| Area | Before | Now | Total | Wrong output | SQLSTATE mismatch | Unsupported |
+|---|---:|---:|---:|---:|---:|---:|
+| Clients | 52 | 52 | 136 | 4 | 70 | 10 |
+| DDL and objects | 137 | 137 | 391 | 34 | 128 | 92 |
+| Queries and DML | 755 | 759 | 962 | 39 | 6 | 158 |
+| Session and functions | 597 | 672 | 844 | 19 | 105 | 48 |
+| Types | 1,032 | 1,505 | 1,586 | 3 | 69 | 9 |
+| **Total** | **2,573** | **3,125** | **3,919** | **99** | **378** | **317** |
+
+| Changed files in the corpus | Before | Now |
+|---|---:|---:|
+| arrays | 0/89 | 89/89 |
+| int2 | 0/82 | 82/82 |
+| float4 | 0/81 | 81/81 |
+| range | 0/67 | 67/67 |
+| bytea | 0/64 | 64/64 |
+| uuid | 0/36 | 35/36 |
+| math | 80/117 | 116/117 |
+| text_functions | 86/125 | 125/125 |
+| char, text and varchar | 200/227 | 227/227 |
+| int4 and int8 | 138/164 | 164/164 |
+| aggregates and float8 | 161/181 | 167/181 |
+
+The UUID duplicate has the right 23505 and message. Krait includes the key DETAIL
+seen on a fresh PostgreSQL 17.11, which the older corpus transcript omits.
+The other remaining mismatch in these new scalar functions is `tan(4::float8)`.
+Rattle produced 1.1578212823495775 and Alpine PostgreSQL produced 1.1578212823495777.
+The independent e2e suite compares 1,929 statements and 81 protocol transcripts,
+including text COPY and binary binds. See [array storage](array.md#row-and-catalog-compatibility)
+for the catalog upgrade and new row tags.
+
+The leading remaining groups from `rank.py` are sequences and identity (65),
+session settings (62), window functions (58), savepoints (44), ON CONFLICT (42)
+and RETURNING (36). The ranker attributes dependent errors to a first blocker.
+
+Reproduce with a proved server in the wire build copy from the repository root in Git Bash.
+
+```sh
+KRAIT_BUILD_DIR='~/src/kraitdb-wire' python -B tests/regress/run.py --check --server 127.0.0.1:47385 --manage-krait --jsonl after.jsonl
+python -B tests/regress/rank.py after.jsonl
+```
+
+## Historical baseline and client probes
+
+The following analysis describes the older protocol merge. Its gaps and client
+blockers refer to that revision. Use the table above for the current counts.
+
 **Krait matched 1,922 of 3,919 statements (49.04%)** at `5d7f4fda8769eb48d267615855d0dc987e24000b`.
 PostgreSQL 17.11 matched all 3,919 on replay. All 68 files completed on both servers without a timeout or disconnect.
 

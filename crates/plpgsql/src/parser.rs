@@ -120,15 +120,21 @@ pub(super) enum Iter {
     While(String),
     Range(String, bool, String, String, String),
     Query(Vec<String>, Query),
+    Array(String, usize, String),
 }
 #[derive(Default)]
 pub(super) struct Query {
     pub text: String, pub dynamic: bool, pub args: Vec<String>,
     pub into: Vec<String>, pub strict: bool,
 }
+pub(super) enum Subscript {
+    Index(String),
+    Slice(String, String),
+}
+
 pub(super) enum Op {
     Block(String, Vec<Decl>, Body, Vec<(Vec<String>, Body)>),
-    Assign(String, String),
+    Assign(String, Vec<Subscript>, String),
     Branch(Option<String>, Vec<(String, Body)>, Option<Body>),
     Loop(String, Iter, Body),
     Jump(bool, String, String),
@@ -227,7 +233,17 @@ impl Cursor<'_> {
     }
 
     fn iteration(&mut self, d: usize, label: String) -> Result<Op> {
-        let iter = if self.eat("for") {
+        let iter = if self.eat("foreach") {
+            let name = self.qualified()?;
+            let slice = if self.eat("slice") {
+                let n = self.part(self.i,self.i.saturating_add(1)).parse::<usize>().map_err(|_| self.bad())?;
+                self.bump();
+                n
+            } else { 0 };
+            self.need("in")?;
+            self.need("array")?;
+            Iter::Array(name,slice,self.expr(&["loop"])?)
+        } else if self.eat("for") {
             let names = self.targets()?;
             self.need("in")?;
             let rev = self.eat("reverse");
@@ -288,7 +304,7 @@ impl Cursor<'_> {
         match self.word(0) {
             "declare" | "begin" => self.block(d, label),
             "if" | "case" => self.branch(d),
-            "for" | "while" | "loop" => self.iteration(d, label),
+            "foreach" | "for" | "while" | "loop" => self.iteration(d, label),
             "exit" | "continue" => {
                 let exit = self.eat("exit");
                 if !exit { self.bump(); }
@@ -324,10 +340,19 @@ impl Cursor<'_> {
                 Ok(Op::Diagnostics(stacked, pairs))
             }
             "null" => { self.bump(); Ok(Op::Null) }
-            _ if matches!(self.word(1), ":" | "=" | ".") => {
+            _ if matches!(self.word(1), ":" | "=" | "." | "[") => {
                 let target = self.qualified()?;
+                let mut subs = Vec::new();
+                while self.eat("[") {
+                    let lo = self.until(&[":","]"]);
+                    if self.eat(":") {
+                        subs.push(Subscript::Slice(lo,self.until(&["]"])));
+                    } else if lo.is_empty() { return Err(self.bad()); }
+                    else { subs.push(Subscript::Index(lo)); }
+                    self.need("]")?;
+                }
                 if !self.assignment()? { return Err(self.bad()); }
-                Ok(Op::Assign(target, self.expr(&[";"])?))
+                Ok(Op::Assign(target, subs, self.expr(&[";"])?))
             }
             _ => self.sql(false),
         }

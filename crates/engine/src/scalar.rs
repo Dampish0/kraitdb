@@ -28,16 +28,16 @@ pub(super) fn operator(op: &str, a: Type, b: Type) -> Option<Signature> {
     Some(match (op,a,b) {
         ("~" | "~*" | "!~" | "!~*",_,_) => (vec![Text,Text],Bool),
         ("->" | "->>" | "#>" | "#>>",Json | Jsonb,_) => {
-            let key = if op.starts_with('#') { TextArray } else if b == Int4 { Int4 } else { Text };
+            let key = if op.starts_with('#') { Array(25) } else if b == Int4 { Int4 } else { Text };
             (vec![a,key],if op.ends_with(">>") { Text } else { a })
         }
         ("@>" | "<@",_,_) => (vec![Jsonb,Jsonb],Bool),
         ("?",_,_) => (vec![Jsonb,Text],Bool),
-        ("?|" | "?&",_,_) => (vec![Jsonb,TextArray],Bool),
+        ("?|" | "?&",_,_) => (vec![Jsonb,Array(25)],Bool),
         ("@?" | "@@",_,_) => (vec![Jsonb,JsonPath],Bool),
-        ("#-",_,_) => (vec![Jsonb,TextArray],Jsonb),
+        ("#-",_,_) => (vec![Jsonb,Array(25)],Jsonb),
         ("||",Jsonb,Jsonb | Unknown) | ("||",Unknown,Jsonb) => (vec![Jsonb,Jsonb],Jsonb),
-        ("-",Jsonb,_) => (vec![Jsonb,if matches!(b,Int4 | TextArray) { b } else { Text }],Jsonb),
+        ("-",Jsonb,_) => (vec![Jsonb,if matches!(b,Int4 | Array(25)) { b } else { Text }],Jsonb),
         ("+" | "-",Date,Int4) | ("+",Int4,Date) => same(Date),
         ("+",Date,Time) | ("+",Time,Date) => same(Timestamp),
         ("-",Date,Date) => same(Int4),
@@ -61,10 +61,9 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
     let stamp = |t| if t == Timestamp { Timestamp } else { Timestamptz };
     let optional = |v: Vec<Type>,t| (v.into_iter().take(n).collect(),t);
     Some(match (name,n) {
-        ("array",_) => (vec![Text;n],TextArray),
         ("similar" | "!similar" | "regexp_like",2..=3) => (vec![Text;n],Bool),
         ("substring",2..=3) if ty(1).is_text() && (n == 2 || ty(2).is_text()) => (vec![Text;n],Text),
-        ("regexp_match" | "regexp_split_to_array",2..=3) => (vec![Text;n],TextArray),
+        ("regexp_match" | "regexp_split_to_array",2..=3) => (vec![Text;n],Array(25)),
         ("regexp_replace",3..=4) if ty(3).is_text() => (vec![Text;n],Text),
         ("regexp_replace",4..=6) => optional(vec![Text,Text,Text,Int4,Int4,Text],Text),
         ("regexp_count",2..=4) => optional(vec![Text,Text,Int4,Text],Int4),
@@ -110,14 +109,14 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("isfinite",1) if ty(0).temporal().is_some() => (vec![ty(0)],Bool),
         ("json_build_object" | "json_build_array",_) | ("to_json",1) => (vec![],Json),
         ("jsonb_build_object" | "jsonb_build_array",_) | ("to_jsonb",1) => (vec![],Jsonb),
-        ("json_object" | "jsonb_object",1..=2) => (vec![TextArray;n],if name == "json_object" { Json } else { Jsonb }),
+        ("json_object" | "jsonb_object",1..=2) => (vec![Array(25);n],if name == "json_object" { Json } else { Jsonb }),
         ("jsonb_typeof" | "jsonb_pretty",1) => (vec![Jsonb],Text),
         ("json_typeof",1) => (vec![Json],Text),
         ("jsonb_array_length",1) => (vec![Jsonb],Int4),
         ("json_array_length",1) => (vec![Json],Int4),
         ("jsonb_strip_nulls",1) => (vec![Jsonb],Jsonb),
         ("jsonb_set" | "jsonb_insert",3..=4) | ("jsonb_set_lax",3..=5) =>
-            optional(vec![Jsonb,TextArray,Jsonb,Bool,Text],Jsonb),
+            optional(vec![Jsonb,Array(25),Jsonb,Bool,Text],Jsonb),
         ("jsonb_path_exists" | "jsonb_path_match",2..=4) => optional(vec![Jsonb,JsonPath,Jsonb,Bool],Bool),
         ("jsonb_path_query_first" | "jsonb_path_query_array",2..=4) => optional(vec![Jsonb,JsonPath,Jsonb,Bool],Jsonb),
         _ => return None,
@@ -128,9 +127,8 @@ pub(super) fn bad() -> SqlError { SqlError::new("42883","no matching function si
 
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     use Value::*;
-    if name == "array" {
-        return Ok(TextArray(a.iter().map(format_text).collect()));
-    }
+    if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty); }
+    if matches!(name,"array" | "#matrix") { return crate::arrays::apply(name,a,ty); }
     if name.starts_with("json_build_") || name.starts_with("jsonb_build_") {
         let strings: Vec<String> = a.iter().map(|v| types::format_in(v,db.settings.zone).unwrap_or_default()).collect();
         let items: Vec<_> = a.iter().zip(&strings).map(|(v,s)| input(v,s)).collect();
@@ -238,11 +236,13 @@ pub(super) fn input<'a>(v: &'a Value,s: &'a str) -> json::Input<'a> {
     }
 }
 
-fn refs(v: &[Option<String>]) -> Vec<Option<&str>> { v.iter().map(|s| s.as_deref()).collect() }
+fn refs(v: &array::Array<Value>) -> Vec<Option<&str>> {
+    v.unnest().map(|s| match s { Some(Value::Text(t)) => Some(t.as_str()), _ => None }).collect()
+}
 
 fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
     use Value::*;
-    let path = match a.get(1) { Some(TextArray(v)) => refs(v), _ => Vec::new() };
+    let path = match a.get(1) { Some(Array(_,v)) => refs(v), _ => Vec::new() };
     let keys: Vec<&str> = path.iter().filter_map(|s| *s).collect();
     let option = |i: usize,default| match a.get(i) { Some(Bool(v)) => *v, _ => default };
     Ok(match (name,a) {
@@ -250,7 +250,7 @@ fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
             let s = types::format_in(v,db.settings.zone).unwrap_or_default();
             if name == "to_json" { Json(input(v,&s).to_json()?) } else { Jsonb(input(v,&s).to_jsonb()?) }
         }
-        ("json_object" | "jsonb_object",[TextArray(k),..]) => {
+        ("json_object" | "jsonb_object",[Array(_,k),..]) => {
             let values = if a.len() == 2 { Some(path.as_slice()) } else { None };
             if name == "json_object" { Json(json::Json::object(&refs(k),values)?) }
             else { Jsonb(json::Jsonb::object(&refs(k),values)?) }
@@ -282,7 +282,7 @@ fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
         ("||",[Jsonb(j),Jsonb(k)]) => Jsonb(j.concat(k)?),
         ("-",[Jsonb(j),Int4(i)]) => Jsonb(j.delete_index(*i)?),
         ("-",[Jsonb(j),Text(k)]) => Jsonb(j.delete(&[k.as_str()])?),
-        ("-",[Jsonb(j),TextArray(_)]) => Jsonb(j.delete(&keys)?),
+        ("-",[Jsonb(j),Array(..)]) => Jsonb(j.delete(&keys)?),
         ("#-",[Jsonb(j),_]) => Jsonb(j.delete_path(&path)?),
         ("jsonb_typeof",[Jsonb(j)]) => Text(j.kind().to_string()),
         ("json_typeof",[Json(j)]) => Text(j.kind().to_string()),
@@ -335,12 +335,12 @@ fn pattern(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
     let start = i(2).unwrap_or(1);
     let nth = i(3).unwrap_or(1);
     Ok(match name {
-        "regexp_match" => m.regexp_match()?.map(TextArray).unwrap_or(Null),
+        "regexp_match" => match m.regexp_match()? { Some(v) => types::arrays::strings(v)?, None => Null },
         "regexp_replace" => Text(m.regexp_replace(s(2).ok_or_else(bad)?,nth,i(4))?),
         "regexp_count" => Int4(m.regexp_count(start)?),
         "regexp_instr" => Int4(m.regexp_instr(start,nth,i(4).unwrap_or(0),i(6).unwrap_or(0))?),
         "regexp_substr" => m.regexp_substr(start,nth,i(5).unwrap_or(0))?.map(Text).unwrap_or(Null),
-        "regexp_split_to_array" => TextArray(m.regexp_split_to_array()?.into_iter().map(Some).collect()),
+        "regexp_split_to_array" => types::arrays::strings(m.regexp_split_to_array()?.into_iter().map(Some).collect())?,
         "substring" => m.substring()?.map(Text).unwrap_or(Null),
         _ => Bool(m.regexp_like()? != name.starts_with('!')),
     })

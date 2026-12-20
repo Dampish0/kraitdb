@@ -14,7 +14,16 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Json(j) => Some(j.as_str().to_string()),
         Value::Jsonb(j) => Some(j.to_string()),
         Value::JsonPath(p) => Some(p.to_string()),
-        Value::TextArray(a) => Some(crate::payload::array_output(a)),
+        Value::Array(_,a) => Some(crate::arrays::output(a,zone)),
+        Value::Int2(v) => Some(v.to_string()),
+        Value::Float4(v) => Some(builtins::numbers::real_out(*v,1)),
+        Value::Bytea(v) => Some(builtins::bytea::output(v,true)),
+        Value::Uuid(v) => Some(v.output()),
+        Value::Inet(v) => Some(v.format(net::Kind::Inet)),
+        Value::Cidr(v) => Some(v.format(net::Kind::Cidr)),
+        Value::Macaddr(v) => Some(v.format()),
+        Value::Macaddr8(v) => Some(v.format()),
+        Value::Range(t,v) => Some(v.format(t.multi(),zone)),
         Value::Null => None,
         Value::Bool(b) => Some(String::from(if *b { "t" } else { "f" })),
         Value::Int4(n) => Some(n.to_string()),
@@ -95,50 +104,6 @@ fn parse_integer(input: &str, ty: Type) -> Result<i64, SqlError> {
     Ok(value)
 }
 
-fn parse_float8(input: &str) -> Result<f64, SqlError> {
-    let trimmed = input.trim_matches(is_space);
-    let lower = trimmed.to_ascii_lowercase();
-    let special = match lower.as_str() {
-        "nan" => Some(f64::NAN),
-        "infinity" | "+infinity" | "inf" | "+inf" => Some(f64::INFINITY),
-        "-infinity" | "-inf" => Some(f64::NEG_INFINITY),
-        _ => None,
-    };
-    if let Some(f) = special {
-        return Ok(f);
-    }
-    // Rust's parser also takes words like "infinity", which were handled above, so anything else
-    // with a letter other than an exponent's `e` is invalid.
-    let valid_chars = trimmed.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
-    if trimmed.is_empty() || !valid_chars {
-        return Err(invalid(Type::Float8, input));
-    }
-    match trimmed.parse::<f64>() {
-        Ok(f) if f.is_infinite() => Err(SqlError::new(
-            codes::NUMERIC_VALUE_OUT_OF_RANGE,
-            format!("\"{}\" is out of range for type double precision", input),
-        )),
-        // Like `strtod`, Rust gives 0 when a number is too small for a double; PostgreSQL
-        // rejects that (but takes subnormal results).
-        Ok(f) if f == 0.0 && nonzero_mantissa(trimmed) => Err(SqlError::new(
-            codes::NUMERIC_VALUE_OUT_OF_RANGE,
-            format!("\"{}\" is out of range for type double precision", input),
-        )),
-        Ok(f) => Ok(f),
-        Err(_) => Err(invalid(Type::Float8, input)),
-    }
-}
-
-/// Whether the digits before a number's exponent include one other than 0.
-fn nonzero_mantissa(number: &str) -> bool {
-    number
-        .chars()
-        .take_while(|c| *c != 'e' && *c != 'E')
-        .any(|c| c.is_ascii_digit() && c != '0')
-}
-
-/// Parses a boolean the way PostgreSQL's `boolin` does: `true`, `yes`, `on`, `1` and their
-/// opposites, in any case, or any unique prefix of the words, with surrounding whitespace.
 fn parse_bool(input: &str) -> Result<bool, SqlError> {
     let word = input.trim_matches(is_space).to_ascii_lowercase();
     if word.is_empty() {
@@ -185,13 +150,23 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         Type::Json => json::Json::parse(input).map(Value::Json),
         Type::Jsonb => json::Jsonb::parse(input).map(Value::Jsonb),
         Type::JsonPath => json::JsonPath::parse(input).map(Value::JsonPath),
-        Type::TextArray => crate::payload::array_input(input),
+        Type::Array(_) => crate::arrays::parse(ty,input,clock),
+        Type::Int2 => builtins::numbers::smallint(input).map(Value::Int2),
+        Type::Float4 => builtins::numbers::float4(input).map(Value::Float4),
+        Type::Bytea => builtins::bytea::input(input).map(Value::Bytea),
+        Type::Uuid => crate::Uuid::input(input).map(Value::Uuid),
+        Type::Inet => net::Inet::parse(net::Kind::Inet,input).map(Value::Inet),
+        Type::Cidr => net::Inet::parse(net::Kind::Cidr,input).map(Value::Cidr),
+        Type::Macaddr => net::MacAddr::parse(input).map(Value::Macaddr),
+        Type::Macaddr8 => net::MacAddr8::parse(input).map(Value::Macaddr8),
+        _ if ty.family().is_some() => crate::spans::parse(ty,input,clock),
         Type::Numeric => Numeric::parse(input).map(Value::Number),
         Type::Date | Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval =>
             clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),
-        Type::Float8 => parse_float8(input).map(Value::Float8),
+        Type::Float8 => builtins::numbers::float8(input).map(Value::Float8),
         Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
         Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
+        _ => Err(invalid(ty,input)),
     }
 }
 

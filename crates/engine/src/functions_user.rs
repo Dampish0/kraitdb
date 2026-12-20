@@ -91,10 +91,7 @@ fn signature(name: &str, args: &[Type]) -> String {
 }
 
 fn inputs(args: &[plpgsql::Argument]) -> Vec<Type> {
-    args.iter().filter(|a| a.mode != "out").map(|a| {
-        // VARIADIC binds each element but its signature uses the array.
-        if a.mode == "variadic" && a.ty == Type::Text { Type::TextArray } else { a.ty }
-    }).collect()
+    args.iter().filter(|a| a.mode != "out").map(|a| a.ty).collect()
 }
 
 impl Engine {
@@ -249,9 +246,10 @@ impl Engine {
 
 /// Prefer exact matches, then preferred types, then text for unknown strings.
 /// Keep ties ambiguous. OUT-only positions are present in CALL, absent in SELECT.
-fn score(f: &Routine, args: &[Bound], procedure: bool) -> Option<((usize,usize,usize,bool),Vec<Type>)> {
+fn score(f: &Routine, args: &[Bound], procedure: bool, explicit: bool) -> Option<((usize,usize,usize,bool),Vec<Type>)> {
     let params: Vec<_> = f.args.iter().filter(|a| procedure || a.mode != "out").collect();
     let variadic = params.last().map_or(false, |a| a.mode == "variadic");
+    if explicit && (!variadic || params.len() != args.len()) { return None; }
     if !variadic && args.len() > params.len() || params.iter().skip(args.len()).any(|a| a.default.is_empty()) {
         return None;
     }
@@ -260,7 +258,8 @@ fn score(f: &Routine, args: &[Bound], procedure: bool) -> Option<((usize,usize,u
     let mut strings = 0usize;
     let mut types = Vec::new();
     for (i,b) in args.iter().enumerate() {
-        let t = params.get(i).or_else(|| params.last())?.ty;
+        let a = params.get(i).or_else(|| params.last())?;
+        let t = if a.mode == "variadic" && !explicit { a.ty.element()? } else { a.ty };
         if b.ty == t { exact = exact.saturating_add(1); }
         else if b.ty != Type::Unknown && !bind::implicit_cast(b.ty, t) { return None; }
         else if b.ty == Type::Unknown {
@@ -272,12 +271,14 @@ fn score(f: &Routine, args: &[Bound], procedure: bool) -> Option<((usize,usize,u
 }
 
 impl Engine {
-    pub(super) fn bind_user(&self, binder: &mut Binder, name: &str, args: Vec<Bound>, at: usize, procedure: bool)
+    pub(super) fn bind_user(&self, binder: &mut Binder, name: &str, source: &[sql::Expr], args: Vec<Bound>, at: usize, procedure: bool)
         -> Result<Bound, SqlError> {
+        let explicit = matches!(source.last().map(|a| &a.kind),
+            Some(ExprKind::Function { name, .. }) if name == "\0variadic");
         let mut choices = Vec::new();
         for (&oid,f) in &self.objects.functions {
             if f.name != name || f.procedure != procedure { continue; }
-            if let Some((rank,types)) = score(f,&args,procedure) { choices.push((rank,oid,types)); }
+            if let Some((rank,types)) = score(f,&args,procedure,explicit) { choices.push((rank,oid,types)); }
         }
         choices.sort_by(|x,y| x.0.cmp(&y.0));
         let (rank,oid,types) = choices.pop().ok_or_else(|| {
@@ -292,6 +293,17 @@ impl Engine {
         let f = self.objects.functions.get(&oid).ok_or_else(invalid)?;
         let mut bound = Vec::new();
         for (arg,t) in args.into_iter().zip(types) { bound.push(binder.coerce_implicit(arg,t)?); }
+        // Pack after overload resolution. STRICT tests the array itself,
+        // so a null element must not short-circuit an expanded call.
+        if !explicit {
+            for (i,a) in f.args.iter().filter(|a| procedure || a.mode != "out").enumerate() {
+                if a.mode == "variadic" && i < bound.len() {
+                    let items = bound.split_off(i);
+                    bound.push(Bound::new(Kind::Call("array".to_string(),items),a.ty,at));
+                    break;
+                }
+            }
+        }
         Ok(Bound::new(Kind::User(oid,bound), f.outputs.first().map_or(Type::Text, |o| o.1), at))
     }
 
@@ -314,35 +326,12 @@ impl Engine {
         Ok(None)
     }
 
-    pub(super) fn local_element(&self, base: &sql::Expr, index: Bound, at: usize) -> Result<Bound, SqlError> {
-        let unsupported = || SqlError::new("0A000", "array subscripts is not supported yet".to_string());
-        let name = match &base.kind {
-            ExprKind::Column { table: None, name } => name.as_str(),
-            ExprKind::Param(n) => self.locals.get(n.checked_sub(1).ok_or_else(unsupported)?)
-                .and_then(|s| s.strip_suffix("[1]")).ok_or_else(unsupported)?,
-            _ => return Err(unsupported()),
-        };
-        let trigger = name == "tg_argv" && self.locals.iter().any(|s| s == "tg_nargs");
-        let low = if trigger { 0 } else { 1 };
-        let first = format!("{}[{}]",name,low);
-        let start = match self.locals.iter().position(|s| *s == first) {
-            Some(i) => i,
-            None if trigger => return Ok(Bound::new(Kind::Const(Value::Null),Type::Text,at)),
-            None => return Err(unsupported()),
-        };
-        let prefix = format!("{}[",name);
-        let count = self.locals.iter().skip(start).take_while(|s| s.starts_with(&prefix)).count();
-        let slot = start.saturating_add(1);
-        let ty = self.parameter(slot,at)?.ty;
-        Ok(Bound::new(Kind::Func(bind::Func::LocalElement(slot,count,low),vec![index]),ty,at))
-    }
-
     fn procedure(&self, e: &sql::Expr) -> Result<Bound, SqlError> {
         if let ExprKind::Function { name, args, .. } = &e.kind {
             let mut binder = Binder::query(self,None,"CALL");
             let mut values = Vec::new();
             for a in args { values.push(binder.bind(a)?); }
-            return self.bind_user(&mut binder,name,values,e.position,true);
+            return self.bind_user(&mut binder,name,args,values,e.position,true);
         }
         Err(SqlError::new("42601", "expected procedure call".to_string()))
     }
@@ -450,13 +439,7 @@ impl Engine {
             if f.strict && value.is_null() {
                 return Ok(if f.set { Vec::new() } else { vec![vec![Value::Null; f.outputs.len()]] });
             }
-            if a.mode == "variadic" {
-                let mut all = vec![value];
-                all.extend(vals.by_ref());
-                for (i,v) in all.into_iter().enumerate() {
-                    args.push(Var::new(&format!("{}[{}]", a.name, i.saturating_add(1)), a.ty, v));
-                }
-            } else { args.push(Var::new(&a.name, a.ty, value)); }
+            args.push(Var::new(&a.name, a.ty, value));
         }
         if f.language == "sql" {
             self.sql_arguments = true;

@@ -22,7 +22,7 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     let mut values = Vec::new();
     for a in args { values.push(b.bind(a)?); }
     if db.objects.functions.values().any(|f| f.name == *name) {
-        let call = db.bind_user(&mut b,name,values,expr.position,false)?;
+        let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
         let mut columns = db.function_columns(&call,alias)?;
         if ord {
             columns.push(join::Slot { name: "ordinality".to_string(), table: alias.to_string(),
@@ -35,9 +35,19 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
     let result = if name.ends_with("_text") { Text } else { json };
     let (params,fields) = match (name.as_str(),n) {
-        ("unnest",1) => (vec![TextArray],vec![(alias,Text)]),
+        ("unnest",1..) => {
+            let mut fields = Vec::new();
+            for v in &values {
+                let t = if v.ty.multi() { v.ty.family().map(|f| f.0) } else { v.ty.element() };
+                fields.push((if n == 1 { alias } else { "unnest" },t.ok_or_else(bad)?));
+            }
+            (values.iter().map(|v| v.ty).collect(),fields)
+        }
+        ("generate_subscripts",2 | 3) if first.element().is_some() =>
+            (vec![first,Int4,Bool],vec![(alias,Int4)]),
+        ("string_to_table",2 | 3) => (vec![Text;n],vec![(alias,Text)]),
         ("regexp_matches" | "regexp_split_to_table",2..=3) =>
-            (vec![Text;n],vec![(alias,if name == "regexp_matches" { TextArray } else { Text })]),
+            (vec![Text;n],vec![(alias,if name == "regexp_matches" { Array(25) } else { Text })]),
         ("jsonb_each" | "jsonb_each_text" | "json_each" | "json_each_text",1) =>
             (vec![json],vec![("key",Text),("value",result)]),
         ("jsonb_object_keys" | "json_object_keys",1) => (vec![json],vec![(alias,Text)]),
@@ -84,7 +94,7 @@ impl Function {
         let mut args = Vec::new();
         for b in &self.args {
             let v = eval(engine,b,outer,&[])?;
-            if v.is_null() { return Ok(Vec::new()); }
+            if v.is_null() && !matches!(self.name.as_str(),"unnest" | "string_to_table") { return Ok(Vec::new()); }
             args.push(v);
         }
         let db = engine.engine;
@@ -92,7 +102,10 @@ impl Function {
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let rows: Vec<Row> = match (name,args.as_slice()) {
             ("generate_series",_) => series(db,&args)?,
-            ("unnest",[TextArray(a)]) => a.iter().map(|s| vec![text(s.clone())]).collect(),
+            ("unnest",_) => crate::arrays::unnest(&args)?,
+            ("generate_subscripts",[Array(_,a),Int4(d),..]) => a.generate_subscripts(*d,
+                args.get(2) == Some(&Bool(true))).map(|x| vec![Int4(x)]).collect(),
+            ("string_to_table",_) => crate::arrays::unnest(&[crate::arrays::apply("string_to_array",&args,Type::Array(25))?])?,
             ("json_each",[Json(j)]) => j.each()?.into_iter().map(|(k,v)| vec![Text(k),Json(v)]).collect(),
             ("jsonb_each",[Jsonb(j)]) => j.each()?.iter().map(|(k,v)| vec![Text(k.clone()),Jsonb(v.clone())]).collect(),
             ("json_each_text",[Json(j)]) => j.each_text()?.into_iter().map(|(k,v)| vec![Text(k),text(v)]).collect(),
@@ -113,7 +126,9 @@ impl Function {
                 let re = scalar::compile(db,p,flags)?;
                 let mut m = re.on(s,|| db.check_cancel().is_err())?;
                 if name == "regexp_matches" {
-                    m.regexp_matches()?.into_iter().map(|v| vec![TextArray(v)]).collect()
+                    let mut out = Vec::new();
+                    for v in m.regexp_matches()? { out.push(vec![types::arrays::strings(v)?]); }
+                    out
                 } else {
                     m.regexp_split_to_table()?.into_iter().map(|v| vec![Text(v)]).collect()
                 }

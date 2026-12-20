@@ -1,6 +1,6 @@
 //! Interpret only procedural nodes. Each SQL expression is a one-column SELECT.
 use super::*;
-use parser::{Body, Decl, Iter, Op, Query, Stmt};
+use parser::{Body, Decl, Iter, Op, Query, Stmt, Subscript};
 
 enum Flow { Next, Return, Jump(bool, String) }
 
@@ -59,6 +59,49 @@ impl<S: Spi> Frame<'_, S> {
             Value::Int4(n) => Ok(n),
             _ => Err(err("22004", &format!("{} of FOR loop cannot be null", part))),
         }
+    }
+
+    fn bound(&mut self, text: &str) -> Result<Option<i32>> {
+        if text.is_empty() { return Ok(None); }
+        let x = self.expr(text)?;
+        match self.spi.coerce(&x.value,x.ty,Type::Int4,None)? {
+            Value::Int4(i) => Ok(Some(i)),
+            _ => Err(err("22004","array subscript in assignment must not be null")),
+        }
+    }
+
+    /// Evaluate each subscript once. As in SQL, one colon makes the
+    /// entire target a slice and a bare index i then means 1:i.
+    fn assign_array(&mut self, name: &str, subs: &[Subscript], text: &str) -> Result<()> {
+        let ty = Self::var(&mut self.vars,name)?.ty;
+        let element = ty.element().ok_or_else(|| err("42804",
+            &format!("cannot subscript type {} because it does not support subscripting",ty.name())))?;
+        let mut indices = Vec::new();
+        let mut ranges = Vec::new();
+        for sub in subs {
+            match sub {
+                Subscript::Index(s) => {
+                    let i = self.bound(s)?.ok_or_else(|| err("42601","missing array subscript"))?;
+                    indices.push(i);
+                    ranges.push((Some(1),Some(i)));
+                }
+                Subscript::Slice(lo,hi) => ranges.push((self.bound(lo)?,self.bound(hi)?)),
+            }
+        }
+        let x = self.expr(text)?;
+        let v = Self::var(&mut self.vars,name)?;
+        let empty = types::Array::empty();
+        let a = match &v.value { Value::Array(_,a) => a.as_ref(), _ => &empty };
+        let result = if indices.len() == subs.len() {
+            let item = self.spi.coerce(&x.value,x.ty,element,v.modifier)?;
+            a.assign(&indices,types::arrays::item(item))?
+        } else {
+            match self.spi.coerce(&x.value,x.ty,ty,v.modifier)? {
+                Value::Array(_,source) => a.assign_slice(&ranges,&source)?,
+                _ => return Ok(()),
+            }
+        };
+        assign(self.spi,v,ty,&Value::Array(element,Box::new(result)))
     }
 
     fn var<'b>(vars: &'b mut [Var], name: &str) -> Result<&'b mut Var> {
@@ -185,6 +228,50 @@ impl<S: Spi> Frame<'_, S> {
         Ok(())
     }
 
+    /// FOREACH snapshots the expression once. Consecutive runs of the
+    /// flat buffer form slices with the original trailing lower bounds.
+    fn foreach(&mut self, label: &str, body: &Body, name: &str, rank: usize, sql: &str) -> Result<Flow> {
+        let input = self.expr(sql)?;
+        let (element,a) = match input.value {
+            Value::Array(t,a) => (t,a),
+            Value::Null => return Err(err("22004","FOREACH expression must not be null")),
+            _ => return Err(err("42804",&format!("FOREACH expression must yield an array, not type {}",input.ty.name()))),
+        };
+        let dims = a.shape();
+        if rank > dims.len() {
+            return Err(err("2202E",&format!("slice dimension ({}) is out of the valid range 0..{}",rank,dims.len())));
+        }
+        let array = Self::var(&mut self.vars,name)?.ty.element().is_some();
+        if rank > 0 && !array { return Err(err("42804","FOREACH ... SLICE loop variable must be of an array type")); }
+        if rank == 0 && array { return Err(err("42804","FOREACH loop variable must not be of an array type")); }
+        let shape: Vec<_> = dims.iter().skip(dims.len().saturating_sub(rank)).copied().collect();
+        let mut width = 1usize;
+        for &(len,_) in &shape {
+            width = width.checked_mul(len as usize).ok_or_else(|| err("54000","array size exceeds the maximum allowed"))?;
+        }
+        let mut items = a.unnest();
+        let mut ran = false;
+        while let Some(first) = items.next() {
+            self.spi.check()?;
+            let (ty,value) = if rank == 0 {
+                (element,first.clone().unwrap_or(Value::Null))
+            } else {
+                let mut values = vec![first.clone()];
+                values.extend(items.by_ref().take(width.saturating_sub(1)).cloned());
+                (input.ty,Value::Array(element,Box::new(types::Array::new(shape.clone(),values)?)))
+            };
+            assign(self.spi,Self::var(&mut self.vars,name)?,ty,&value)?;
+            ran = true;
+            match self.body(body)? {
+                Flow::Next => {}
+                Flow::Jump(exit,l) if l.is_empty() || l == label => if exit { break; },
+                flow => return Ok(flow),
+            }
+        }
+        self.found(ran);
+        Ok(Flow::Next)
+    }
+
     fn iteration(&mut self, label: &str, iter: &Iter, body: &Body) -> Result<Flow> {
         let mut cursor = None;
         let mut range = None;
@@ -201,6 +288,7 @@ impl<S: Spi> Frame<'_, S> {
                 let r = self.query(q)?;
                 cursor = Some((names, r.columns, r.rows.into_iter()));
             }
+            Iter::Array(name,rank,sql) => return self.foreach(label,body,name,*rank,sql),
             Iter::While(_) => {}
         }
         let mut ran = false;
@@ -248,7 +336,8 @@ impl<S: Spi> Frame<'_, S> {
     fn op(&mut self, op: &Op) -> Result<Flow> {
         match op {
             Op::Null => {}
-            Op::Assign(n, s) => {
+            Op::Assign(n, subs, s) if !subs.is_empty() => self.assign_array(n,subs,s)?,
+            Op::Assign(n, _, s) => {
                 let x = self.expr(s)?;
                 assign(self.spi, Self::var(&mut self.vars, n)?, x.ty, &x.value)?;
             }

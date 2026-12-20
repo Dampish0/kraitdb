@@ -116,8 +116,6 @@ fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result
     let ty = engine::parameter_type(oid)?;
     let mut value = types::parse_in(ty, &text, clock)?;
     match &mut value {
-        Value::Int4(n) if oid == 21 && i16::try_from(*n).is_err() =>
-            return Err(SqlError::new("22003", format!("value \"{}\" is out of range for type smallint", text)).into()),
         Value::Int8(n) if oid == 26 => {
             if *n < i32::MIN as i64 || *n > u32::MAX as i64 {
                 return Err(SqlError::new("22003", format!("value \"{}\" is out of range for type oid", text)).into());
@@ -127,7 +125,6 @@ fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result
         Value::Text(s) if oid == 19 => {
             while s.len() > 63 { s.pop(); }
         }
-        Value::Float8(f) if oid == 700 => *f = (*f as f32) as f64,
         _ => {}
     }
     Ok(value)

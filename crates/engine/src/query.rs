@@ -90,7 +90,7 @@ fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: O
                 return Err(SqlError::at(codes::GROUPING_ERROR, message, b.pos));
             }
         }
-        Kind::Scalar(plan) | Kind::Exists(plan) | Kind::Quantified { plan, .. } => {
+        Kind::ArrayQuery(plan) | Kind::Scalar(plan) | Kind::Exists(plan) | Kind::Quantified { plan, .. } => {
             plan.check_outer(keys, scope, width, offset.unwrap_or(0))?;
         }
         _ => {}

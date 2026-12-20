@@ -21,25 +21,21 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
             out.extend_from_slice(x.to_string().as_bytes());
             out
         }
-        Value::TextArray(a) => {
-            let mut out = Vec::new();
-            for n in [i32::from(!a.is_empty()), i32::from(a.iter().any(Option::is_none)), 25] {
-                out.extend_from_slice(&n.to_be_bytes());
-            }
-            if !a.is_empty() {
-                out.extend_from_slice(&i32::try_from(a.len()).map_err(|_| invalid())?.to_be_bytes());
-                out.extend_from_slice(&1i32.to_be_bytes());
-            }
-            for item in a {
-                if let Some(s) = item {
-                    out.extend_from_slice(&i32::try_from(s.len()).map_err(|_| invalid())?.to_be_bytes());
-                    out.extend_from_slice(s.as_bytes());
-                } else {
-                    out.extend_from_slice(&(-1i32).to_be_bytes());
-                }
-            }
-            out
-        }
+        Value::Bool(v) => vec![*v as u8],
+        Value::Int2(v) => v.to_be_bytes().to_vec(),
+        Value::Int4(v) => v.to_be_bytes().to_vec(),
+        Value::Int8(v) => v.to_be_bytes().to_vec(),
+        Value::Float4(v) => v.to_be_bytes().to_vec(),
+        Value::Float8(v) => v.to_be_bytes().to_vec(),
+        Value::Text(s) | Value::Bpchar(s) => s.as_bytes().to_vec(),
+        Value::Bytea(v) => builtins::bytea::send(v),
+        Value::Uuid(v) => v.send().to_vec(),
+        Value::Inet(v) => v.send(NetKind::Inet),
+        Value::Cidr(v) => v.send(NetKind::Cidr),
+        Value::Macaddr(v) => v.send(),
+        Value::Macaddr8(v) => v.send(),
+        Value::Range(t,v) => v.send(t.multi())?,
+        Value::Array(t,a) => a.send_with(t.oid(),send)?,
         _ => return Err(invalid()),
     })
 }
@@ -61,87 +57,25 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Jsonb => Jsonb::recv(bytes).map(Value::Jsonb),
         Type::JsonPath if bytes.first() == Some(&1) =>
             JsonPath::parse(utf8(bytes.get(1..).ok_or_else(invalid)?)?).map(Value::JsonPath),
-        Type::TextArray => array_recv(bytes),
+        Type::Bool if bytes.len() == 1 => Ok(Value::Bool(bytes.first() != Some(&0))),
+        Type::Int2 => Ok(Value::Int2(i16::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Int4 => Ok(Value::Int4(i32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Float4 => Ok(Value::Float4(f32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Float8 => Ok(Value::Float8(f64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Text | Type::Varchar | Type::Bpchar => parse_text(ty,utf8(bytes)?),
+        Type::Bytea => builtins::bytea::recv(bytes).map(Value::Bytea),
+        Type::Uuid => Uuid::recv(bytes).map(Value::Uuid),
+        Type::Inet => Inet::recv(NetKind::Inet,bytes).map(Value::Inet),
+        Type::Cidr => Inet::recv(NetKind::Cidr,bytes).map(Value::Cidr),
+        Type::Macaddr => MacAddr::recv(bytes).map(Value::Macaddr),
+        Type::Macaddr8 => MacAddr8::recv(bytes).map(Value::Macaddr8),
+        Type::Array(oid) => {
+            let t = Type::scalar(oid).ok_or_else(invalid)?;
+            let a = Array::recv_with(bytes,oid,|b| receive(t,b))?;
+            Ok(Value::Array(t,Box::new(a)))
+        }
+        t if t.family().is_some() => spans::recv(t,bytes),
         _ => Temporal::recv(ty.temporal().ok_or_else(invalid)?, bytes).map(Value::Temporal),
     }
-}
-
-fn word(bytes: &mut &[u8]) -> Result<i32, SqlError> {
-    let n = bytes.get(..4).ok_or_else(invalid)?;
-    *bytes = bytes.get(4..).ok_or_else(invalid)?;
-    Ok(i32::from_be_bytes(n.try_into().map_err(|_| invalid())?))
-}
-
-fn array_recv(mut b: &[u8]) -> Result<Value, SqlError> {
-    let dims = word(&mut b)?;
-    if !matches!(word(&mut b)?, 0 | 1) || word(&mut b)? != 25 { return Err(invalid()); }
-    let count = match dims {
-        0 => 0,
-        1 => {
-            let n = word(&mut b)?;
-            if n < 0 || word(&mut b)? != 1 { return Err(invalid()); }
-            n
-        }
-        _ => return Err(invalid()),
-    };
-    let mut a = Vec::new();
-    for _ in 0..count {
-        let n = word(&mut b)?;
-        if n == -1 { a.push(None); continue; }
-        let len = usize::try_from(n).map_err(|_| invalid())?;
-        a.push(Some(utf8(b.get(..len).ok_or_else(invalid)?)?.to_string()));
-        b = b.get(len..).ok_or_else(invalid)?;
-    }
-    if !b.is_empty() { return Err(invalid()); }
-    Ok(Value::TextArray(a))
-}
-
-pub(crate) fn array_output(a: &[Option<String>]) -> String {
-    let mut out = String::from("{");
-    for (i, item) in a.iter().enumerate() {
-        if i > 0 { out.push(','); }
-        if let Some(s) = item {
-            let quote = s.is_empty() || s.eq_ignore_ascii_case("null")
-                || s.chars().any(|c| c.is_ascii_whitespace() || "{},\"\\".contains(c));
-            if quote { out.push('"'); }
-            for c in s.chars() {
-                if c == '\\' || c == '"' { out.push('\\'); }
-                out.push(c);
-            }
-            if quote { out.push('"'); }
-        } else { out.push_str("NULL"); }
-    }
-    out.push('}');
-    out
-}
-
-/// One-dimensional text arrays. Quoted NULL and empty strings are data.
-pub(crate) fn array_input(input: &str) -> Result<Value, SqlError> {
-    let bad = || SqlError::new("22P02", format!("malformed array literal: \"{}\"", input));
-    let body = input.trim().strip_prefix('{').and_then(|s| s.strip_suffix('}')).ok_or_else(bad)?;
-    let mut a = Vec::new();
-    if body.trim().is_empty() { return Ok(Value::TextArray(a)); }
-    let mut chars = body.chars().peekable();
-    loop {
-        while chars.peek().map_or(false, |c| c.is_ascii_whitespace()) { chars.next(); }
-        let quoted = chars.peek() == Some(&'"');
-        if quoted { chars.next(); }
-        let mut s = String::new();
-        loop {
-            match chars.peek().copied() {
-                Some('\\') => { chars.next(); s.push(chars.next().ok_or_else(bad)?); }
-                Some('"') if quoted => { chars.next(); break; }
-                None | Some(',') if !quoted => break,
-                Some('{' | '}' | '"') if !quoted => return Err(bad()),
-                Some(c) => { chars.next(); s.push(c); }
-                None => return Err(bad()),
-            }
-        }
-        if !quoted { s = s.trim_end().to_string(); }
-        if s.is_empty() && !quoted { return Err(bad()); }
-        a.push(if !quoted && s.eq_ignore_ascii_case("NULL") { None } else { Some(s) });
-        while chars.peek().map_or(false, |c| c.is_ascii_whitespace()) { chars.next(); }
-        match chars.next() { Some(',') => {}, None => break, _ => return Err(bad()) }
-    }
-    Ok(Value::TextArray(a))
 }

@@ -60,44 +60,47 @@ impl Cursor<'_> {
         self.id()
     }
 
-    fn ty(&mut self, variadic: bool) -> Result<Type> {
-        let mut name = self.id()?;
-        if name == "pg_catalog" && self.eat(".") { name = self.id()?; }
-        if name == "dec" { name = "decimal".to_string(); }
-        if name == "double" && self.eat("precision") { name.push_str(" precision"); }
-        if name == "character" && self.eat("varying") { name.push_str(" varying"); }
+    fn ty(&mut self) -> Result<Type> {
+        // Find the end of the type, then let SQL resolve spellings,
+        // float precision and array dimensions exactly as for locals.
+        let start = self.i;
+        let mut base = self.id()?;
+        if base == "pg_catalog" && self.eat(".") { base = self.id()?; }
+        if base == "double" { self.need("precision")?; }
+        if matches!(base.as_str(),"character" | "char") { self.eat("varying"); }
         if self.eat("(") { self.until(&[")"]); self.need(")")?; }
-        // PostgreSQL discards typmods in routine signatures. Only local
-        // variables and table fields constrain precision on assignment.
-        if matches!(name.as_str(), "time" | "timestamp") && matches!(self.word(0), "with" | "without") {
-            if self.word(0) == "with" { name.push_str("tz"); }
+        if matches!(base.as_str(), "time" | "timestamp") && matches!(self.word(0), "with" | "without") {
             self.bump();
             self.need("time")?;
             self.need("zone")?;
         }
-        if name == "text" && !variadic && self.eat("[") {
+        self.eat("array");
+        while self.eat("[") {
+            if matches!(self.kind(),K::Number(_)) { self.bump(); }
             self.need("]")?;
-            name.push_str("[]");
         }
+        // PostgreSQL discards typmods in routine signatures.
+        let name = sql::parse_type(&self.part(start,self.i))?.name;
         types::lookup_type(&name)?.ok_or_else(|| err("42704", &format!("type \"{}\" does not exist", name)))
     }
 
-    fn arguments(&mut self, dropping: bool) -> Result<Vec<Argument>> {
+    fn arguments(&mut self) -> Result<Vec<Argument>> {
         self.need("(")?;
         let mut args = Vec::new();
         if self.eat(")") { return Ok(args); }
         loop {
-            let mut mode = if matches!(self.word(0), "in" | "out" | "inout" | "variadic") { self.id()? }
+            let mode = if matches!(self.word(0), "in" | "out" | "inout" | "variadic") { self.id()? }
                 else { "in".to_string() };
-            let name = if matches!(self.word(1), "," | ")" | "(" | "=" | "default" | "." | "precision" | "varying" | "with" | "without" | "[") {
+            let name = if matches!(self.word(1), "," | ")" | "(" | "=" | "default" | "." | "precision" | "varying" | "with" | "without" | "array" | "[") {
                 String::new()
             } else { self.id()? };
-            let ty = self.ty(mode == "variadic")?;
-            if self.eat("[") {
-                self.need("]")?;
-                if dropping { mode = "variadic".to_string(); }
-                if mode != "variadic" { return Err(err("0A000", "arrays are not supported yet")); }
-            } else if mode == "variadic" { return Err(err("42P13", "VARIADIC parameter must be an array")); }
+            let ty = self.ty()?;
+            if mode == "variadic" && ty.element().is_none() {
+                return Err(err("42P13", "VARIADIC parameter must be an array"));
+            }
+            if mode != "out" && args.iter().any(|a: &Argument| a.mode == "variadic") {
+                return Err(err("42P13", "VARIADIC parameter must be the last input parameter"));
+            }
             let default = if self.eat("default") || self.eat("=") { self.expr(&[",",")"])? } else { String::new() };
             args.push(Argument { name, ty, mode, default });
             if !self.eat(",") { break; }
@@ -107,7 +110,7 @@ impl Cursor<'_> {
     }
 
     fn routine(&mut self, procedure: bool, replace: bool) -> Result<Routine> {
-        let mut f = Routine { name: self.object()?, args: self.arguments(false)?, procedure, replace,
+        let mut f = Routine { name: self.object()?, args: self.arguments()?, procedure, replace,
             volatility: "volatile".to_string(), ..Routine::default() };
         let mut optional = false;
         for a in &f.args {
@@ -122,10 +125,10 @@ impl Cursor<'_> {
             f.set = self.eat("setof");
             if self.eat("table") {
                 f.set = true;
-                for a in self.arguments(false)? { f.outputs.push((a.name, a.ty)); }
+                for a in self.arguments()? { f.outputs.push((a.name, a.ty)); }
             } else if self.eat("trigger") { f.trigger = true; }
             else if !self.eat("void") && !self.eat("record") {
-                let t = self.ty(false)?;
+                let t = self.ty()?;
                 if f.outputs.is_empty() { f.outputs.push((String::new(), t)); }
                 else if f.outputs.len() != 1 || f.outputs.first().map(|o| o.1) != Some(t) {
                     return Err(err("42P13", "function result type must be consistent with OUT parameters"));
@@ -252,7 +255,7 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
             if missing { p.need("exists")?; }
             let name = p.object()?;
             let table = if trigger { p.need("on")?; p.object()? } else { String::new() };
-            let args = if p.word(0) == "(" { Some(p.arguments(true)?) } else { None };
+            let args = if p.word(0) == "(" { Some(p.arguments()?) } else { None };
             let cascade = p.eat("cascade");
             if !cascade { p.eat("restrict"); }
             if trigger { Utility::DropTrigger(missing, name, table) }

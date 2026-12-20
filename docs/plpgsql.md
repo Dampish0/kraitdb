@@ -26,6 +26,12 @@ CALL takes placeholders for OUT arguments and returns a row of OUT and
 INOUT values. Use FROM for SETOF and TABLE results, including column
 aliases. Scalar and void functions can be called in expressions.
 
+Arrays are ordinary arguments and results in both languages, including
+SETOF and TABLE. A declaration such as `VARIADIC xs int[]` accepts
+individual integer arguments or an explicit `VARIADIC ARRAY[1,2]`.
+Expanded calls build a one-based array. An explicit array keeps its rank
+and lower bounds. The signature used by DROP includes the array type.
+
 Overloads use input types. The binder ranks compatible candidates by exact
 matches, preferred types and the string category for unknown literals.
 Ties report 42725. Resolution covers Krait's scalar types and omits
@@ -39,7 +45,15 @@ and requires a compatible result.
 * DECLARE with defaults, CONSTANT, NOT NULL, table.column%TYPE,
   table%ROWTYPE and RECORD. Use := or = for assignment.
 * IF / ELSIF / ELSE, simple and searched CASE, labeled LOOP, EXIT,
-  CONTINUE, WHILE, integer FOR with REVERSE and BY, and query FOR.
+  CONTINUE, WHILE, integer FOR with REVERSE and BY, query FOR and FOREACH over arrays.
+* Use `a[i] := value` or `NEW.a[1:2] := ARRAY[3,4]` to change elements
+  or slices. Subscripts can span multiple dimensions. Assignment checks
+  the element type and any modifier on the array variable or column.
+* `FOREACH x IN ARRAY a LOOP ... END LOOP` visits elements in row-major
+  order, including nulls. `FOREACH x SLICE 1 IN ARRAY a` visits rows of a
+  matrix. A positive SLICE count keeps that many trailing dimensions,
+  including their original lower bounds. The loop evaluates a once and
+  sets FOUND on exit.
 * RETURN, RETURN NEXT, RETURN QUERY and RETURN QUERY EXECUTE.
 * PERFORM, SELECT INTO [STRICT], DML RETURNING INTO, EXECUTE with
   INTO and USING, FOUND and GET DIAGNOSTICS ROW_COUNT.
@@ -85,8 +99,9 @@ budget. Excess depth reports 54001.
 Catalog values use a kind byte (241 for a routine, 242 for an enabled
 trigger, 243 for a disabled trigger), version 1 and UTF-8 definition SQL.
 Recovery reparses the source. The store allocates permanent OIDs without
-creating heap files. The table writer remains at v3. Recovery accepts
-both index-v2 tables with routine entries and trunk v3 tables without them.
+creating heap files. Table definitions use v4, including array element
+modifiers. Recovery accepts v1, both v2 layouts, v3 and v4. Routine and
+trigger records can coexist with any of these table versions.
 The store's single-record size limit applies to the whole definition.
 
 ## Stack budget
@@ -134,12 +149,8 @@ DROP TABLE removes the table's triggers.
   not switch identities. Volatility, LEAKPROOF, PARALLEL, COST and ROWS
   have no scheduling, snapshot or optimization effects. STRICT skips
   execution on null inputs.
-* Procedure transaction control returns 0A000. No cursors, FOREACH,
+* Procedure transaction control returns 0A000. No cursors,
   constraint triggers, transition tables or INSTEAD OF triggers.
-* Ordinary text[] arguments, variables and results support the same
-  one-dimensional arrays as SQL. VARIADIC signatures still collect
-  separate element parameters with one-based subscripts. TG_ARGV
-  uses zero-based subscripts.
 * Record support is field-oriented. No general composite type system,
   lateral table functions or full set-returning target-list expansion.
   A single scalar SETOF target expands its rows. Use FROM for tables.
