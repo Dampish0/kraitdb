@@ -1,5 +1,44 @@
 # PostgreSQL 17 compatibility
 
+## DML on the schema and type trunk
+
+The durable server matched **3,552 of 3,919** PostgreSQL 17 statements.
+Comparing file and statement number retained all 3,372 passes on w9-trunk
+and all 2,833 on w8-dml. Their union has 3,550 statements. The two further
+matches are ALTER COLUMN SET DEFAULT and DROP DEFAULT in ddl/alter_table.sql
+(statements 17 and 19). The other 367 statements comprise 78 output
+differences, 136 SQLSTATE differences and 153 unsupported cases.
+
+Both servers passed 4,164 end-to-end statements and 98 protocol transcripts.
+The 213 additional statements exercise schema changes, typed upserts,
+foreign keys, trigger ordering, exception diagnostics and sequence state.
+
+## Generated keys, constraints and DML
+
+The proved [DML build](dml.md) matched **2,833 of 3,919** statements
+against the PostgreSQL 17 transcripts. The same run on its base
+(`fcee942`) matched 2,655. All prior matches were retained.
+The 178 gains cover sequences and identity (65), ON CONFLICT (42),
+savepoints (42), foreign keys (13), CHECK (12), ALTER TABLE (2) and
+joined writes (2). RETURNING already matched all 39 statements at the
+base revision. New cases cover joined and upsert projections.
+
+| File | Matches | Remaining differences |
+|---|---:|---|
+| ddl/sequence | 65/65 | |
+| queries/insert_conflict | 45/45 | |
+| queries/returning | 39/39 | |
+| session/savepoints | 58/60 | Both 23505 errors include key DETAIL omitted by the older recording |
+| queries/update | 51/53 | One 23505 DETAIL and tuple assignment |
+| queries/delete | 52/52 | |
+| ddl/constraints | 39/65 | UNIQUE diagnostics, NULLS NOT DISTINCT and EXCLUDE |
+
+PostgreSQL 17.11 and durable Krait both passed all 2,500 statements and
+90 protocol transcripts. These include cached sequences, joined RETURNING
+projections and DETAIL checks for foreign keys, CHECK and NOT NULL.
+See [DML limits and recovery](dml.md) for the single-writer model, cached
+sequences and immediate constraints.
+
 ## Schema and routine integration
 
 On the managed durable server, 3,372 of 3,919 statements match PostgreSQL

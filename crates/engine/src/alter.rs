@@ -31,11 +31,18 @@ impl Engine {
         self.writable(name).map_err(|mut e| { e.position = None; e })
     }
 
-    pub(super) fn truncate(&mut self, names: &[QualifiedName]) -> Result<QueryResult, SqlError> {
+    pub(super) fn truncate(&mut self, names: &[QualifiedName], restart: bool, cascade: bool) -> Result<QueryResult, SqlError> {
+        let expanded = self.truncate_tables(names,cascade)?;
+        let mut result = QueryResult::command(String::from("TRUNCATE TABLE"));
+        for child in expanded.iter().skip(names.len()) {
+            result = result.with_notice("NOTICE",SqlError::new("00000",
+                format!("truncate cascades to table \"{}\"",child.name)));
+        }
+        let names = &expanded;
         let mut events = Vec::new();
         for name in names {
             self.ddl_table(name)?;
-            events.push(self.events(name, "TRUNCATE", &[], &[])?);
+            events.push(self.events(name, "TRUNCATE", &[])?);
         }
         for name in names {
             let key = self.ddl_table(name)?.key();
@@ -46,12 +53,18 @@ impl Engine {
                 table.delete(tx, settings, tid, &row)?;
             }
         }
+        if restart {
+            for name in names {
+                for seq in self.owned(&self.ddl_table(name)?.key(),None) { self.restart(&seq,None)?; }
+            }
+        }
         for e in &mut events { e.fire(self)?; }
-        Ok(QueryResult::command(String::from("TRUNCATE TABLE")))
+        Ok(result)
     }
 
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
+        let mut result = QueryResult::command("ALTER TABLE".to_string());
         let old_key = table.key();
         match action {
             Alter::SetSchema(dest) => {
@@ -64,23 +77,80 @@ impl Engine {
                         }
                     }
                     table.schema = id;
+                    let new_key = table.key();
+                    for mut seq in self.owned(&old_key,None) {
+                        if self.relation_exists(id,&seq.name) {
+                            return Err(SqlError::new("42P07",format!("relation \"{}\" already exists in schema \"{}\"",seq.name,dest)));
+                        }
+                        self.objects.sequences.remove(&seq.key());
+                        seq.schema = id;
+                        if let Some((owner,_)) = &mut seq.owner { *owner = new_key.clone(); }
+                        seq.save(self)?;
+                    }
+                    // Both self references and incoming references follow the move.
+                    for (child,rule,_) in self.incoming(&old_key) {
+                        let t = if child == old_key { &mut table }
+                            else { self.tables.get_mut(&child).ok_or_else(no_transaction)? };
+                        for r in &mut t.rules {
+                            if r.name == rule {
+                                if let constraints::Test::Foreign(f) = &mut r.test { f.parent = new_key.clone(); }
+                            }
+                        }
+                        if child != old_key { t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?; }
+                    }
                 }
             }
+            Alter::Default(id,expr) => {
+                let i = table.required_column(&id.name)?;
+                let c = table.columns.get_mut(i).ok_or_else(no_transaction)?;
+                if c.identity.is_some() { return Err(sequence::identity_error(c,false)); }
+                c.default = expr.clone();
+                self.resolve_default(c)?;
+                validate_default(c)?;
+            }
+            Alter::Identity(id,change) => {
+                if matches!(change,sql::IdentityChange::Drop(true)) {
+                    let i = table.required_column(&id.name)?;
+                    if table.columns.get(i).ok_or_else(no_transaction)?.identity.is_none() {
+                        result = result.with_notice("NOTICE",SqlError::new("00000",format!(
+                            "column \"{}\" of relation \"{}\" is not an identity column, skipping",id.name,table.name)));
+                    }
+                }
+                self.identity(&mut table,id,change)?;
+            }
+            Alter::NotNull(id,set) => {
+                let i = table.required_column(&id.name)?;
+                let c = table.columns.get(i).ok_or_else(no_transaction)?;
+                if !set && (table.primary_key.contains(&i) || c.identity.is_some()) {
+                    let why = if c.identity.is_some() { "an identity column" } else { "in a primary key" };
+                    return Err(SqlError::new("42P16",format!("column \"{}\" of relation \"{}\" is {}",id.name,table.name,why)));
+                }
+                if *set && table.scan(&self.tx()?,self.cancel.as_deref())?.iter().any(|(_,row)| row.get(i).map_or(true,Value::is_null)) {
+                    return Err(table.contains_null(&id.name));
+                }
+                table.columns.get_mut(i).ok_or_else(no_transaction)?.not_null = *set;
+            }
+            Alter::Constraint(rule,invalid) => self.add_rule(&mut table,rule,*invalid)?,
+            Alter::Validate(id) => self.validate_rule(&mut table,&id.name)?,
             Alter::PrimaryKey { name, columns, position } => {
                 table.add_key(name.clone(), columns, *position)?;
                 self.primary(&mut table)?;
             }
             Alter::Unique { name, columns } => self.unique(&mut table, name.clone(), columns)?,
-            Alter::DropConstraint(id) => table.drop_constraint(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &id.name)?,
+            Alter::DropConstraint(id) => {
+                if let Some(i) = table.rules.iter().position(|r| r.name == id.name) {
+                    table.rules.remove(i);
+                } else {
+                    self.guard_index(table.schema,&id.name)?;
+                    table.drop_constraint(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &id.name)?;
+                }
+            }
             Alter::Add(c) => {
                 table.check_new_name(&c.name.name)?;
                 if table.columns.len() >= MAX_COLUMNS {
                     return Err(SqlError::new(codes::TOO_MANY_COLUMNS, format!("tables can have at most {} columns", MAX_COLUMNS)));
                 }
-                let (ty, max_length) = resolve_type(&c.type_name)?;
-                let column = ColumnDef {
-                    dimensions: c.type_name.dimensions, name: c.name.name.clone(), ty, max_length, not_null: c.not_null, default: c.default.clone(),
-                };
+                let column = self.make_column(table.schema,&table.name,c)?;
                 validate_default(&column)?;
                 let default = bind_default(&column)?;
                 table.columns.push(column);
@@ -98,15 +168,23 @@ impl Engine {
                     self.primary(&mut table)?;
                 }
                 if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
+                for rule in &c.constraints { self.add_rule(&mut table,rule,false)?; }
             }
             Alter::Rename(old, new) => {
                 let i = table.column_index(&old.name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
                     format!("column \"{}\" does not exist", old.name)))?;
                 table.check_new_name(&new.name)?;
+                self.guard_column(&table,&old.name)?;
+                for mut seq in self.owned(&old_key,Some(&old.name)) {
+                    seq.owner = Some((old_key.clone(),new.name.clone()));
+                    seq.save(self)?;
+                }
                 if let Some(c) = table.columns.get_mut(i) { c.name = new.name.clone(); }
             }
             Alter::Drop(old) => {
                 let index = table.required_column(&old.name)?;
+                self.guard_column(&table,&old.name)?;
+                self.drop_owned(&old_key,Some(&old.name))?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) {
                         table.comments.remove(&(x.oid,0));
@@ -140,7 +218,7 @@ impl Engine {
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.remove(&old_key);
         self.tables.insert(table.key(), table);
-        Ok(QueryResult::command(String::from("ALTER TABLE")))
+        Ok(result)
     }
 }
 
@@ -153,7 +231,7 @@ impl Table {
         Ok(())
     }
 
-    fn required_column(&self, name: &str) -> Result<usize, SqlError> {
+    pub(super) fn required_column(&self, name: &str) -> Result<usize, SqlError> {
         self.column_index(name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
             format!("column \"{}\" of relation \"{}\" does not exist", name, self.name)))
     }

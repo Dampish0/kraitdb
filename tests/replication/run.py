@@ -211,7 +211,7 @@ def mix(c, n):
 
 def dump(c):
     return [query(c, f"select * from {t} order by 1").rows
-            for t in ("tx", "ext", "cp", "accounts", "pad", "after_backup", "typed", "typed_audit")]
+            for t in ("tx", "ext", "cp", "accounts", "pad", "after_backup", "typed", "typed_audit", "fk_parent", "fk_child")]
 
 
 def converge():
@@ -252,15 +252,26 @@ def converge():
                     begin return pg_is_in_recovery(); end $$;
                     create function erase_audit() returns void language plpgsql as $$
                     begin delete from typed_audit; end $$""")
+                query(p, """create table fk_parent(i serial primary key);
+                    create table fk_child(i int primary key, p int references fk_parent on update cascade
+                        on delete cascade, n int check(n>0));
+                    insert into fk_parent values(default),(default);
+                    insert into fk_child values(1,1,1),(2,2,2);
+                    update fk_parent set i=3 where i=1; delete from fk_parent where i=2""")
+                assert query(p, "select * from fk_child").rows == [["1","3","1"]]
                 for n in range(9, 15):
                     mix(p, n)
                 query(p, "create unique index ext_i on ext(i); insert into after_backup values(42)")
-                query(p, "create schema archive; create table archive.items(i int primary key); "
+                query(p, "create schema archive; create sequence archive.tickets start 10; "
+                         "create table archive.items(i int primary key, n int check(n>0) references fk_parent); "
+                         "select nextval('archive.tickets'); "
                          "create function archive.inc() returns trigger language plpgsql as $$"
                          "begin new.i:=new.i+1; return new; end $$; "
                          "create trigger inc before insert on archive.items for each row execute function archive.inc(); "
-                         "insert into archive.items values(86); alter schema archive rename to history")
+                         "insert into archive.items values(86,3); alter schema archive rename to history")
                 caught_up(p, r)
+                assert scalar(r, "last_value from history.tickets") == "10"
+                assert scalar(r, "count(*) from pg_constraint where conrelid='history.items'::regclass") == "3"
                 assert scalar(r, "i from history.items") == "87"
                 assert scalar(r, "tgfoid from pg_trigger where tgrelid='history.items'::regclass") == scalar(p, "'history.inc'::regproc::oid")
                 assert scalar(r, "'history.items'::regclass::oid") == scalar(p, "'history.items'::regclass::oid")
@@ -325,7 +336,7 @@ def converge():
             b.start(0)
             with connect(1) as r:
                 assert dump(r) == dump(p)
-        print("online backup, 8 ordered dumps, DDL, triggers, COPY, extended, read-only, 2400 invariant reads passed")
+        print("online backup, 10 ordered dumps, DDL, triggers, COPY, extended, read-only, 2400 invariant reads passed")
 
 
 def restarts():
@@ -387,7 +398,7 @@ def failover():
         with cluster() as (a, b, c):
             a.start()
             with connect(0) as p:
-                query(p, "create table t(i int primary key, v int); create index tv on t(v)")
+                query(p, "create table t(i int primary key, v int); create index tv on t(v); create sequence promoted_counter")
                 query(p, TYPED)
             b.backup()
             c.backup()
@@ -411,6 +422,7 @@ def failover():
                             query(w, f"begin; insert into t values({i},{i}); {typed(i)}", "T")
                             if i == after:
                                 ready.set()
+                            assert query(w, "select nextval('promoted_counter')", "T").rows == [[str(i)]]
                             query(w, "commit")
                             ack.append(i)
                             outstanding.clear()
@@ -431,6 +443,8 @@ def failover():
                     wait(lambda: scalar(r, "pg_is_in_recovery()") == "f")
                 else:
                     assert scalar(r, "pg_promote()") == "t"
+                next_id = int(scalar(r, "nextval('promoted_counter')"))
+                assert next_id > max(ack, default=0), (ack, next_id)
                 query(r, "insert into t values(0,0)")
                 if iteration:
                     promoted.append((clock() - start) * 1000)

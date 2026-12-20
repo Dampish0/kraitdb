@@ -56,7 +56,7 @@ def main():
             sys.exit(1)
         print(len(commands.splitlines()), "psql commands matched")
     finally:
-        cleanup = run(client, "DROP TABLE public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;")
+        cleanup = run(client, "DROP TABLE public.orders, public.goods, warehouse.stock; DROP SEQUENCE warehouse.batch_no; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;")
         if cleanup.returncode:
             sys.exit(cleanup.stderr)
 

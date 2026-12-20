@@ -11,4 +11,7 @@
 \df
 \df warehouse.*
 \d warehouse.stock
+\d orders
+\ds
+\ds warehouse.*
 \x

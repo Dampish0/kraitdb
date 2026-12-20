@@ -64,7 +64,7 @@ impl Scope {
     }
 
     /// Append the namespace of an independent input and adjust its slot numbers.
-    fn append(&mut self, rhs: Scope) -> Result<(), SqlError> {
+    pub(super) fn append(&mut self, rhs: Scope) -> Result<(), SqlError> {
         let offset = self.columns.len();
         let shift = |i: usize| i.saturating_add(offset);
         for (name, slots) in rhs.names {
@@ -144,6 +144,7 @@ impl Scope {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
+    Sequence(u32),
     Function(srf::Function),
     Cte(usize),
     Table(QualifiedName),
@@ -179,11 +180,26 @@ impl Source {
                 return Ok((scope, Source::Cte(*id)));
             }
         }
+        let key = namespace::key(engine.resolve_schema(&r.name),&r.name.name);
+        if let Some(seq) = engine.objects.sequences.get(&key) {
+            let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+            let columns = [("last_value",Type::Int8),("log_cnt",Type::Int8),("is_called",Type::Bool)]
+                .into_iter().map(|(col,ty)| Slot { name:col.to_string(),table:name.clone(),ty,typmod:-1,origin:None }).collect();
+            let mut scope = Scope::default();
+            scope.add(name,r,columns)?;
+            return Ok((scope,Source::Sequence(seq.id)));
+        }
         Ok((Scope::table(engine.lookup(&r.name)?, r)?, Source::Table(r.name.clone())))
     }
 
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
         match self {
+            Source::Sequence(oid) => {
+                let db = engine.engine;
+                let seq = db.objects.sequences.values().find(|s| s.id==*oid).ok_or_else(no_transaction)?;
+                let (last,called) = seq.state(&db.tx()?)?;
+                Ok(vec![vec![Value::Int8(last),Value::Int8(0),Value::Bool(called)]])
+            }
             Source::Function(f) => f.rows(engine,&[]),
             Source::Cte(id) => engine.cte(*id),
             Source::Table(name) => {
@@ -417,6 +433,7 @@ impl Input {
         let label = |source: &Source| match source {
             Source::Table(t) => format!("Seq Scan on {}", t.name),
             Source::Function(_) => "Function Scan".to_string(),
+            Source::Sequence(_) => "Sequence Scan".to_string(),
             Source::Cte(_) => "CTE Scan".to_string(),
             Source::Derived(_) => "Subquery Scan".to_string(),
         };

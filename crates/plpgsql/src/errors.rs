@@ -84,6 +84,9 @@ impl<S: Spi> Frame<'_, S> {
         Ok(match key {
             "returned_sqlstate" => e.state().to_string(),
             "message_text" => e.message.clone(),
+            "schema_name" => e.constraint.as_ref().map(|x| x.0.clone()).unwrap_or_default(),
+            "table_name" => e.constraint.as_ref().map(|x| x.1.clone()).unwrap_or_default(),
+            "constraint_name" => e.constraint.as_ref().map(|x| x.2.clone()).unwrap_or_default(),
             "pg_exception_detail" => e.detail.clone().unwrap_or_default(),
             "pg_exception_hint" => e.hint.clone().unwrap_or_default(),
             "pg_exception_context" => e.context.clone().unwrap_or_default(),

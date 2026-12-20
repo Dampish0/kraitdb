@@ -1,0 +1,817 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA mtypes;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path=mtypes,public;
+--
+tag: SET
+
+=== #3 (line 3)
+CREATE TABLE mt0(k smallint PRIMARY KEY, v smallint UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+CREATE TABLE mt0_ref(x smallint REFERENCES mtypes.mt0(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #5 (line 5)
+INSERT INTO mt0(k,v) VALUES ('1','32767') RETURNING *;
+--
+columns: k (int2 21) | v (int2 21) | n (int2 21)
+row: 1 | 32767 | 0
+tag: INSERT 0 1
+
+=== #6 (line 6)
+INSERT INTO mt0_ref VALUES ('1') RETURNING x;
+--
+columns: x (int2 21)
+row: 1
+tag: INSERT 0 1
+
+=== #7 (line 7)
+INSERT INTO mt0_ref VALUES ('32767');
+--
+ERROR 23503 insert or update on table "mt0_ref" violates foreign key constraint "mt0_ref_x_fkey"
+
+=== #8 (line 8)
+INSERT INTO mt0 VALUES ('1','1',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (int2 21) | v (int2 21) | n (int2 21)
+row: 1 | 1 | 2
+tag: INSERT 0 1
+
+=== #9 (line 9)
+INSERT INTO mt0 VALUES ('32767','1',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (int2 21)
+tag: INSERT 0 0
+
+=== #10 (line 10)
+INSERT INTO mt0 VALUES ('32767','1',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt0_v_key" [DETAIL: Key (v)=(1) already exists.]
+
+=== #11 (line 11)
+UPDATE mt0 SET k='32767' WHERE k='1' RETURNING k,v;
+--
+columns: k (int2 21) | v (int2 21)
+row: 32767 | 1
+tag: UPDATE 1
+
+=== #12 (line 12)
+SELECT * FROM mt0_ref;
+--
+columns: x (int2 21)
+row: 32767
+tag: SELECT 1
+
+=== #13 (line 13)
+DELETE FROM mt0 USING mt0_ref WHERE k=x RETURNING k,x;
+--
+columns: k (int2 21) | x (int2 21)
+row: 32767 | 32767
+tag: DELETE 1
+
+=== #14 (line 14)
+SELECT count(*) FROM mt0_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #15 (line 15)
+DROP TABLE mt0_ref,mt0;
+--
+tag: DROP TABLE
+
+=== #16 (line 16)
+CREATE TABLE mt1(k uuid PRIMARY KEY, v uuid UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #17 (line 17)
+CREATE TABLE mt1_ref(x uuid REFERENCES mtypes.mt1(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #18 (line 18)
+INSERT INTO mt1(k,v) VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002') RETURNING *;
+--
+columns: k (? 2950) | v (? 2950) | n (int2 21)
+row: 00000000-0000-0000-0000-000000000001 | 00000000-0000-0000-0000-000000000002 | 0
+tag: INSERT 0 1
+
+=== #19 (line 19)
+INSERT INTO mt1_ref VALUES ('00000000-0000-0000-0000-000000000001') RETURNING x;
+--
+columns: x (? 2950)
+row: 00000000-0000-0000-0000-000000000001
+tag: INSERT 0 1
+
+=== #20 (line 20)
+INSERT INTO mt1_ref VALUES ('00000000-0000-0000-0000-000000000002');
+--
+ERROR 23503 insert or update on table "mt1_ref" violates foreign key constraint "mt1_ref_x_fkey"
+
+=== #21 (line 21)
+INSERT INTO mt1 VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 2950) | v (? 2950) | n (int2 21)
+row: 00000000-0000-0000-0000-000000000001 | 00000000-0000-0000-0000-000000000001 | 2
+tag: INSERT 0 1
+
+=== #22 (line 22)
+INSERT INTO mt1 VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 2950)
+tag: INSERT 0 0
+
+=== #23 (line 23)
+INSERT INTO mt1 VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt1_v_key" [DETAIL: Key (v)=(00000000-0000-0000-0000-000000000001) already exists.]
+
+=== #24 (line 24)
+UPDATE mt1 SET k='00000000-0000-0000-0000-000000000002' WHERE k='00000000-0000-0000-0000-000000000001' RETURNING k,v;
+--
+columns: k (? 2950) | v (? 2950)
+row: 00000000-0000-0000-0000-000000000002 | 00000000-0000-0000-0000-000000000001
+tag: UPDATE 1
+
+=== #25 (line 25)
+SELECT * FROM mt1_ref;
+--
+columns: x (? 2950)
+row: 00000000-0000-0000-0000-000000000002
+tag: SELECT 1
+
+=== #26 (line 26)
+DELETE FROM mt1 USING mt1_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 2950) | x (? 2950)
+row: 00000000-0000-0000-0000-000000000002 | 00000000-0000-0000-0000-000000000002
+tag: DELETE 1
+
+=== #27 (line 27)
+SELECT count(*) FROM mt1_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #28 (line 28)
+DROP TABLE mt1_ref,mt1;
+--
+tag: DROP TABLE
+
+=== #29 (line 29)
+CREATE TABLE mt2(k inet PRIMARY KEY, v inet UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #30 (line 30)
+CREATE TABLE mt2_ref(x inet REFERENCES mtypes.mt2(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #31 (line 31)
+INSERT INTO mt2(k,v) VALUES ('192.0.2.1','::1') RETURNING *;
+--
+columns: k (? 869) | v (? 869) | n (int2 21)
+row: 192.0.2.1 | ::1 | 0
+tag: INSERT 0 1
+
+=== #32 (line 32)
+INSERT INTO mt2_ref VALUES ('192.0.2.1') RETURNING x;
+--
+columns: x (? 869)
+row: 192.0.2.1
+tag: INSERT 0 1
+
+=== #33 (line 33)
+INSERT INTO mt2_ref VALUES ('::1');
+--
+ERROR 23503 insert or update on table "mt2_ref" violates foreign key constraint "mt2_ref_x_fkey"
+
+=== #34 (line 34)
+INSERT INTO mt2 VALUES ('192.0.2.1','192.0.2.1',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 869) | v (? 869) | n (int2 21)
+row: 192.0.2.1 | 192.0.2.1 | 2
+tag: INSERT 0 1
+
+=== #35 (line 35)
+INSERT INTO mt2 VALUES ('::1','192.0.2.1',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 869)
+tag: INSERT 0 0
+
+=== #36 (line 36)
+INSERT INTO mt2 VALUES ('::1','192.0.2.1',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt2_v_key" [DETAIL: Key (v)=(192.0.2.1) already exists.]
+
+=== #37 (line 37)
+UPDATE mt2 SET k='::1' WHERE k='192.0.2.1' RETURNING k,v;
+--
+columns: k (? 869) | v (? 869)
+row: ::1 | 192.0.2.1
+tag: UPDATE 1
+
+=== #38 (line 38)
+SELECT * FROM mt2_ref;
+--
+columns: x (? 869)
+row: ::1
+tag: SELECT 1
+
+=== #39 (line 39)
+DELETE FROM mt2 USING mt2_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 869) | x (? 869)
+row: ::1 | ::1
+tag: DELETE 1
+
+=== #40 (line 40)
+SELECT count(*) FROM mt2_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #41 (line 41)
+DROP TABLE mt2_ref,mt2;
+--
+tag: DROP TABLE
+
+=== #42 (line 42)
+CREATE TABLE mt3(k cidr PRIMARY KEY, v cidr UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #43 (line 43)
+CREATE TABLE mt3_ref(x cidr REFERENCES mtypes.mt3(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #44 (line 44)
+INSERT INTO mt3(k,v) VALUES ('10.0.0.0/8','192.0.2.0/24') RETURNING *;
+--
+columns: k (? 650) | v (? 650) | n (int2 21)
+row: 10.0.0.0/8 | 192.0.2.0/24 | 0
+tag: INSERT 0 1
+
+=== #45 (line 45)
+INSERT INTO mt3_ref VALUES ('10.0.0.0/8') RETURNING x;
+--
+columns: x (? 650)
+row: 10.0.0.0/8
+tag: INSERT 0 1
+
+=== #46 (line 46)
+INSERT INTO mt3_ref VALUES ('192.0.2.0/24');
+--
+ERROR 23503 insert or update on table "mt3_ref" violates foreign key constraint "mt3_ref_x_fkey"
+
+=== #47 (line 47)
+INSERT INTO mt3 VALUES ('10.0.0.0/8','10.0.0.0/8',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 650) | v (? 650) | n (int2 21)
+row: 10.0.0.0/8 | 10.0.0.0/8 | 2
+tag: INSERT 0 1
+
+=== #48 (line 48)
+INSERT INTO mt3 VALUES ('192.0.2.0/24','10.0.0.0/8',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 650)
+tag: INSERT 0 0
+
+=== #49 (line 49)
+INSERT INTO mt3 VALUES ('192.0.2.0/24','10.0.0.0/8',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt3_v_key" [DETAIL: Key (v)=(10.0.0.0/8) already exists.]
+
+=== #50 (line 50)
+UPDATE mt3 SET k='192.0.2.0/24' WHERE k='10.0.0.0/8' RETURNING k,v;
+--
+columns: k (? 650) | v (? 650)
+row: 192.0.2.0/24 | 10.0.0.0/8
+tag: UPDATE 1
+
+=== #51 (line 51)
+SELECT * FROM mt3_ref;
+--
+columns: x (? 650)
+row: 192.0.2.0/24
+tag: SELECT 1
+
+=== #52 (line 52)
+DELETE FROM mt3 USING mt3_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 650) | x (? 650)
+row: 192.0.2.0/24 | 192.0.2.0/24
+tag: DELETE 1
+
+=== #53 (line 53)
+SELECT count(*) FROM mt3_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #54 (line 54)
+DROP TABLE mt3_ref,mt3;
+--
+tag: DROP TABLE
+
+=== #55 (line 55)
+CREATE TABLE mt4(k int4range PRIMARY KEY, v int4range UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #56 (line 56)
+CREATE TABLE mt4_ref(x int4range REFERENCES mtypes.mt4(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #57 (line 57)
+INSERT INTO mt4(k,v) VALUES ('[1,4)','[5,8)') RETURNING *;
+--
+columns: k (? 3904) | v (? 3904) | n (int2 21)
+row: [1,4) | [5,8) | 0
+tag: INSERT 0 1
+
+=== #58 (line 58)
+INSERT INTO mt4_ref VALUES ('[1,4)') RETURNING x;
+--
+columns: x (? 3904)
+row: [1,4)
+tag: INSERT 0 1
+
+=== #59 (line 59)
+INSERT INTO mt4_ref VALUES ('[5,8)');
+--
+ERROR 23503 insert or update on table "mt4_ref" violates foreign key constraint "mt4_ref_x_fkey"
+
+=== #60 (line 60)
+INSERT INTO mt4 VALUES ('[1,4)','[1,4)',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 3904) | v (? 3904) | n (int2 21)
+row: [1,4) | [1,4) | 2
+tag: INSERT 0 1
+
+=== #61 (line 61)
+INSERT INTO mt4 VALUES ('[5,8)','[1,4)',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 3904)
+tag: INSERT 0 0
+
+=== #62 (line 62)
+INSERT INTO mt4 VALUES ('[5,8)','[1,4)',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt4_v_key" [DETAIL: Key (v)=([1,4)) already exists.]
+
+=== #63 (line 63)
+UPDATE mt4 SET k='[5,8)' WHERE k='[1,4)' RETURNING k,v;
+--
+columns: k (? 3904) | v (? 3904)
+row: [5,8) | [1,4)
+tag: UPDATE 1
+
+=== #64 (line 64)
+SELECT * FROM mt4_ref;
+--
+columns: x (? 3904)
+row: [5,8)
+tag: SELECT 1
+
+=== #65 (line 65)
+DELETE FROM mt4 USING mt4_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 3904) | x (? 3904)
+row: [5,8) | [5,8)
+tag: DELETE 1
+
+=== #66 (line 66)
+SELECT count(*) FROM mt4_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #67 (line 67)
+DROP TABLE mt4_ref,mt4;
+--
+tag: DROP TABLE
+
+=== #68 (line 68)
+CREATE TABLE mt5(k int[] PRIMARY KEY, v int[] UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #69 (line 69)
+CREATE TABLE mt5_ref(x int[] REFERENCES mtypes.mt5(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #70 (line 70)
+INSERT INTO mt5(k,v) VALUES ('{1,2}','{3,NULL}') RETURNING *;
+--
+columns: k (? 1007) | v (? 1007) | n (int2 21)
+row: {1,2} | {3,NULL} | 0
+tag: INSERT 0 1
+
+=== #71 (line 71)
+INSERT INTO mt5_ref VALUES ('{1,2}') RETURNING x;
+--
+columns: x (? 1007)
+row: {1,2}
+tag: INSERT 0 1
+
+=== #72 (line 72)
+INSERT INTO mt5_ref VALUES ('{3,NULL}');
+--
+ERROR 23503 insert or update on table "mt5_ref" violates foreign key constraint "mt5_ref_x_fkey"
+
+=== #73 (line 73)
+INSERT INTO mt5 VALUES ('{1,2}','{1,2}',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 1007) | v (? 1007) | n (int2 21)
+row: {1,2} | {1,2} | 2
+tag: INSERT 0 1
+
+=== #74 (line 74)
+INSERT INTO mt5 VALUES ('{3,NULL}','{1,2}',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 1007)
+tag: INSERT 0 0
+
+=== #75 (line 75)
+INSERT INTO mt5 VALUES ('{3,NULL}','{1,2}',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt5_v_key" [DETAIL: Key (v)=({1,2}) already exists.]
+
+=== #76 (line 76)
+UPDATE mt5 SET k='{3,NULL}' WHERE k='{1,2}' RETURNING k,v;
+--
+columns: k (? 1007) | v (? 1007)
+row: {3,NULL} | {1,2}
+tag: UPDATE 1
+
+=== #77 (line 77)
+SELECT * FROM mt5_ref;
+--
+columns: x (? 1007)
+row: {3,NULL}
+tag: SELECT 1
+
+=== #78 (line 78)
+DELETE FROM mt5 USING mt5_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 1007) | x (? 1007)
+row: {3,NULL} | {3,NULL}
+tag: DELETE 1
+
+=== #79 (line 79)
+SELECT count(*) FROM mt5_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #80 (line 80)
+DROP TABLE mt5_ref,mt5;
+--
+tag: DROP TABLE
+
+=== #81 (line 81)
+CREATE TABLE mt6(k real PRIMARY KEY, v real UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #82 (line 82)
+CREATE TABLE mt6_ref(x real REFERENCES mtypes.mt6(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #83 (line 83)
+INSERT INTO mt6(k,v) VALUES ('1.25','2.75') RETURNING *;
+--
+columns: k (float4 700) | v (float4 700) | n (int2 21)
+row: 1.25 | 2.75 | 0
+tag: INSERT 0 1
+
+=== #84 (line 84)
+INSERT INTO mt6_ref VALUES ('1.25') RETURNING x;
+--
+columns: x (float4 700)
+row: 1.25
+tag: INSERT 0 1
+
+=== #85 (line 85)
+INSERT INTO mt6_ref VALUES ('2.75');
+--
+ERROR 23503 insert or update on table "mt6_ref" violates foreign key constraint "mt6_ref_x_fkey"
+
+=== #86 (line 86)
+INSERT INTO mt6 VALUES ('1.25','1.25',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (float4 700) | v (float4 700) | n (int2 21)
+row: 1.25 | 1.25 | 2
+tag: INSERT 0 1
+
+=== #87 (line 87)
+INSERT INTO mt6 VALUES ('2.75','1.25',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (float4 700)
+tag: INSERT 0 0
+
+=== #88 (line 88)
+INSERT INTO mt6 VALUES ('2.75','1.25',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt6_v_key" [DETAIL: Key (v)=(1.25) already exists.]
+
+=== #89 (line 89)
+UPDATE mt6 SET k='2.75' WHERE k='1.25' RETURNING k,v;
+--
+columns: k (float4 700) | v (float4 700)
+row: 2.75 | 1.25
+tag: UPDATE 1
+
+=== #90 (line 90)
+SELECT * FROM mt6_ref;
+--
+columns: x (float4 700)
+row: 2.75
+tag: SELECT 1
+
+=== #91 (line 91)
+DELETE FROM mt6 USING mt6_ref WHERE k=x RETURNING k,x;
+--
+columns: k (float4 700) | x (float4 700)
+row: 2.75 | 2.75
+tag: DELETE 1
+
+=== #92 (line 92)
+SELECT count(*) FROM mt6_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #93 (line 93)
+DROP TABLE mt6_ref,mt6;
+--
+tag: DROP TABLE
+
+=== #94 (line 94)
+CREATE TABLE mt7(k bytea PRIMARY KEY, v bytea UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #95 (line 95)
+CREATE TABLE mt7_ref(x bytea REFERENCES mtypes.mt7(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #96 (line 96)
+INSERT INTO mt7(k,v) VALUES ('hello','there') RETURNING *;
+--
+columns: k (bytea 17) | v (bytea 17) | n (int2 21)
+row: "\\x68656c6c6f" | "\\x7468657265" | 0
+tag: INSERT 0 1
+
+=== #97 (line 97)
+INSERT INTO mt7_ref VALUES ('hello') RETURNING x;
+--
+columns: x (bytea 17)
+row: "\\x68656c6c6f"
+tag: INSERT 0 1
+
+=== #98 (line 98)
+INSERT INTO mt7_ref VALUES ('there');
+--
+ERROR 23503 insert or update on table "mt7_ref" violates foreign key constraint "mt7_ref_x_fkey"
+
+=== #99 (line 99)
+INSERT INTO mt7 VALUES ('hello','hello',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (bytea 17) | v (bytea 17) | n (int2 21)
+row: "\\x68656c6c6f" | "\\x68656c6c6f" | 2
+tag: INSERT 0 1
+
+=== #100 (line 100)
+INSERT INTO mt7 VALUES ('there','hello',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (bytea 17)
+tag: INSERT 0 0
+
+=== #101 (line 101)
+INSERT INTO mt7 VALUES ('there','hello',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt7_v_key" [DETAIL: Key (v)=(\x68656c6c6f) already exists.]
+
+=== #102 (line 102)
+UPDATE mt7 SET k='there' WHERE k='hello' RETURNING k,v;
+--
+columns: k (bytea 17) | v (bytea 17)
+row: "\\x7468657265" | "\\x68656c6c6f"
+tag: UPDATE 1
+
+=== #103 (line 103)
+SELECT * FROM mt7_ref;
+--
+columns: x (bytea 17)
+row: "\\x7468657265"
+tag: SELECT 1
+
+=== #104 (line 104)
+DELETE FROM mt7 USING mt7_ref WHERE k=x RETURNING k,x;
+--
+columns: k (bytea 17) | x (bytea 17)
+row: "\\x7468657265" | "\\x7468657265"
+tag: DELETE 1
+
+=== #105 (line 105)
+SELECT count(*) FROM mt7_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #106 (line 106)
+DROP TABLE mt7_ref,mt7;
+--
+tag: DROP TABLE
+
+=== #107 (line 107)
+CREATE TABLE mt8(k text[] PRIMARY KEY, v text[] UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #108 (line 108)
+CREATE TABLE mt8_ref(x text[] REFERENCES mtypes.mt8(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #109 (line 109)
+INSERT INTO mt8(k,v) VALUES ('{one}','{two}') RETURNING *;
+--
+columns: k (? 1009) | v (? 1009) | n (int2 21)
+row: {one} | {two} | 0
+tag: INSERT 0 1
+
+=== #110 (line 110)
+INSERT INTO mt8_ref VALUES ('{one}') RETURNING x;
+--
+columns: x (? 1009)
+row: {one}
+tag: INSERT 0 1
+
+=== #111 (line 111)
+INSERT INTO mt8_ref VALUES ('{two}');
+--
+ERROR 23503 insert or update on table "mt8_ref" violates foreign key constraint "mt8_ref_x_fkey"
+
+=== #112 (line 112)
+INSERT INTO mt8 VALUES ('{one}','{one}',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 1009) | v (? 1009) | n (int2 21)
+row: {one} | {one} | 2
+tag: INSERT 0 1
+
+=== #113 (line 113)
+INSERT INTO mt8 VALUES ('{two}','{one}',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 1009)
+tag: INSERT 0 0
+
+=== #114 (line 114)
+INSERT INTO mt8 VALUES ('{two}','{one}',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt8_v_key" [DETAIL: Key (v)=({one}) already exists.]
+
+=== #115 (line 115)
+UPDATE mt8 SET k='{two}' WHERE k='{one}' RETURNING k,v;
+--
+columns: k (? 1009) | v (? 1009)
+row: {two} | {one}
+tag: UPDATE 1
+
+=== #116 (line 116)
+SELECT * FROM mt8_ref;
+--
+columns: x (? 1009)
+row: {two}
+tag: SELECT 1
+
+=== #117 (line 117)
+DELETE FROM mt8 USING mt8_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 1009) | x (? 1009)
+row: {two} | {two}
+tag: DELETE 1
+
+=== #118 (line 118)
+SELECT count(*) FROM mt8_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #119 (line 119)
+DROP TABLE mt8_ref,mt8;
+--
+tag: DROP TABLE
+
+=== #120 (line 120)
+CREATE TABLE mt9(k macaddr PRIMARY KEY, v macaddr UNIQUE, n smallint DEFAULT 0);
+--
+tag: CREATE TABLE
+
+=== #121 (line 121)
+CREATE TABLE mt9_ref(x macaddr REFERENCES mtypes.mt9(k) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #122 (line 122)
+INSERT INTO mt9(k,v) VALUES ('08:00:2b:01:02:03','08:00:2b:01:02:04') RETURNING *;
+--
+columns: k (? 829) | v (? 829) | n (int2 21)
+row: 08:00:2b:01:02:03 | 08:00:2b:01:02:04 | 0
+tag: INSERT 0 1
+
+=== #123 (line 123)
+INSERT INTO mt9_ref VALUES ('08:00:2b:01:02:03') RETURNING x;
+--
+columns: x (? 829)
+row: 08:00:2b:01:02:03
+tag: INSERT 0 1
+
+=== #124 (line 124)
+INSERT INTO mt9_ref VALUES ('08:00:2b:01:02:04');
+--
+ERROR 23503 insert or update on table "mt9_ref" violates foreign key constraint "mt9_ref_x_fkey"
+
+=== #125 (line 125)
+INSERT INTO mt9 VALUES ('08:00:2b:01:02:03','08:00:2b:01:02:03',2) ON CONFLICT(k) DO UPDATE SET v=excluded.v,n=excluded.n RETURNING *;
+--
+columns: k (? 829) | v (? 829) | n (int2 21)
+row: 08:00:2b:01:02:03 | 08:00:2b:01:02:03 | 2
+tag: INSERT 0 1
+
+=== #126 (line 126)
+INSERT INTO mt9 VALUES ('08:00:2b:01:02:04','08:00:2b:01:02:03',1) ON CONFLICT(v) DO NOTHING RETURNING k;
+--
+columns: k (? 829)
+tag: INSERT 0 0
+
+=== #127 (line 127)
+INSERT INTO mt9 VALUES ('08:00:2b:01:02:04','08:00:2b:01:02:03',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "mt9_v_key" [DETAIL: Key (v)=(08:00:2b:01:02:03) already exists.]
+
+=== #128 (line 128)
+UPDATE mt9 SET k='08:00:2b:01:02:04' WHERE k='08:00:2b:01:02:03' RETURNING k,v;
+--
+columns: k (? 829) | v (? 829)
+row: 08:00:2b:01:02:04 | 08:00:2b:01:02:03
+tag: UPDATE 1
+
+=== #129 (line 129)
+SELECT * FROM mt9_ref;
+--
+columns: x (? 829)
+row: 08:00:2b:01:02:04
+tag: SELECT 1
+
+=== #130 (line 130)
+DELETE FROM mt9 USING mt9_ref WHERE k=x RETURNING k,x;
+--
+columns: k (? 829) | x (? 829)
+row: 08:00:2b:01:02:04 | 08:00:2b:01:02:04
+tag: DELETE 1
+
+=== #131 (line 131)
+SELECT count(*) FROM mt9_ref;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #132 (line 132)
+DROP TABLE mt9_ref,mt9;
+--
+tag: DROP TABLE
+
+=== #133 (line 133)
+DROP SCHEMA mtypes;
+--
+tag: DROP SCHEMA

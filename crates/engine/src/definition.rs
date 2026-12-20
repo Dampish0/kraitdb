@@ -8,8 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
 
 use crate::index::{Index, Owner};
+use crate::constraints::{Rule, Test};
+use sql::Action;
 use crate::namespace::{Namespace, Spaces, key};
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
 const SCHEMA: u8 = 83;
 
 impl Namespace {
@@ -39,6 +41,12 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
+        if let [244, version, data @ ..] = bytes.as_slice() {
+            let seq = crate::sequence::Sequence::decode(oid,*version,data)?;
+            if !seen.insert(oid) || !names.insert(seq.key()) { return Err(invalid()); }
+            objects.sequences.insert(seq.key(), seq);
+            continue;
+        }
         if objects.load(oid, &bytes)? { if !seen.insert(oid) { return Err(invalid()); } continue; }
         if bytes.first() == Some(&SCHEMA) {
             if oid != 2200 && oid < 16384 { return Err(invalid()); }
@@ -64,8 +72,24 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
     }
     let mut unique = BTreeSet::new();
     if spaces.values().any(|s| !unique.insert(s.name.clone())) ||
+        objects.sequences.values().any(|s| !spaces.contains_key(&s.schema) || crate::namespace::allow(s.schema).is_err()) ||
         tables.values().any(|t| t.schema == 11 || t.schema == 13317 || t.schema == 99 || !spaces.contains_key(&t.schema)) {
         return Err(invalid());
+    }
+    // A v1 owned sequence stored a local name in the default. Resolve it
+    // while the original public owner is known, independent of session path.
+    for seq in objects.sequences.values() {
+        if let Some((key,col)) = &seq.owner {
+            if let Some(c) = tables.get_mut(key).and_then(|t| t.columns.iter_mut().find(|c| c.name==*col)) {
+                if let Some(Expr {kind:ExprKind::Function {name,args,..},..}) = &mut c.default {
+                    if name=="nextval" {
+                        if let Some(Expr {kind:ExprKind::String(raw),..}) = args.first_mut() {
+                            if *raw==seq.name { *raw = seq.id.to_string(); }
+                        }
+                    }
+                }
+            }
+        }
     }
     objects.link(&tables,&spaces)?;
     Ok((tables,spaces,objects))
@@ -83,6 +107,8 @@ impl Table {
             w.short(usize::from(c.dimensions))?;
             w.0.extend_from_slice(&c.typmod().to_le_bytes());
             w.flag(c.not_null);
+            w.flag(c.small);
+            w.0.push(match c.identity { None => 0, Some(false) => 1, Some(true) => 2 });
             w.optional(c.default.as_ref(), sql::MAX_HEIGHT)?;
         }
         w.short(self.primary_key.len())?;
@@ -102,6 +128,24 @@ impl Table {
                 w.flag(col.nulls_first);
             }
         }
+        w.short(self.rules.len())?;
+        for rule in &self.rules {
+            w.0.extend_from_slice(&rule.oid.to_le_bytes());
+            w.text(&rule.name)?;
+            w.flag(rule.valid);
+            match &rule.test {
+                Test::Check(expr) => { w.0.push(0); w.expr(expr,sql::MAX_HEIGHT)?; }
+                Test::Foreign(f) => {
+                    w.0.push(1);
+                    w.text(&f.parent)?;
+                    w.flag(f.full);
+                    w.short(f.columns.len())?;
+                    for (c,k) in f.columns.iter().zip(&f.keys) { w.text(c)?; w.text(k)?; }
+                    w.action(&f.delete)?;
+                    w.action(&f.update)?;
+                }
+            }
+        }
         w.0.extend_from_slice(&self.schema.to_le_bytes());
         w.text(&self.owner)?;
         w.short(self.comments.len())?;
@@ -117,6 +161,18 @@ impl Table {
 struct Writer(Vec<u8>);
 
 impl Writer {
+    fn action(&mut self, action: &Action) -> Result<(), SqlError> {
+        self.0.push(match action {
+            Action::NoAction => 0, Action::Restrict => 1, Action::Cascade => 2,
+            Action::SetNull(_) => 3, Action::SetDefault(_) => 4,
+        });
+        if let Action::SetNull(cols) | Action::SetDefault(cols) = action {
+            self.short(cols.len())?;
+            for id in cols { self.text(&id.name)?; }
+        }
+        Ok(())
+    }
+
     fn flag(&mut self, value: bool) {
         self.0.push(u8::from(value));
     }
@@ -226,7 +282,11 @@ impl Writer {
                 }
                 self.optional(else_result.as_deref(), d)?;
             }
-            // The default binder disallows columns, subqueries and DEFAULT.
+            Column { table, name } => {
+                self.0.push(15);
+                self.text(table.as_deref().unwrap_or(""))?;
+                self.text(name)?;
+            }
             _ => return Err(invalid()),
         }
         Ok(())
@@ -269,13 +329,34 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| invalid())
     }
 
+    fn action(&mut self) -> Result<Action, SqlError> {
+        Ok(match self.byte()? {
+            0 => Action::NoAction, 1 => Action::Restrict, 2 => Action::Cascade,
+            tag @ (3 | 4) => {
+                let mut ids = Vec::new();
+                for _ in 0..self.short()? { ids.push(sql::Ident { name:self.text()?, position:0 }); }
+                if tag == 3 { Action::SetNull(ids) } else { Action::SetDefault(ids) }
+            }
+            _ => return Err(invalid()),
+        })
+    }
+
     fn table(&mut self, oid: u32) -> Result<Table, SqlError> {
         self.decode(oid).map(|p| p.0)
     }
 
     fn decode(&mut self, oid: u32) -> Result<(Table,bool), SqlError> {
+        // The DML fork added two bytes per column and a mandatory rule list.
+        // Accept a legacy layout only if it consumes the complete record.
+        if self.0.first() == Some(&4) {
+            if let Ok(table) = Reader(self.0).layout(true,oid) { return Ok(table); }
+        }
+        self.layout(self.0.first() == Some(&VERSION),oid)
+    }
+
+    fn layout(&mut self, dml: bool, oid: u32) -> Result<(Table,bool), SqlError> {
         let version = self.byte()?;
-        if !matches!(version, 1 | 2 | 3 | 4 | VERSION) { return Err(invalid()); }
+        if !matches!(version, 1 | 2 | 3 | 4 | 5 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
@@ -309,8 +390,12 @@ impl<'a> Reader<'a> {
                 _ => return Err(invalid()),
             };
             let not_null = self.flag()?;
+            let small = dml && self.flag()?;
+            let identity = if !dml { None } else {
+                match self.byte()? { 0 => None, 1 => Some(false), 2 => Some(true), _ => return Err(invalid()) }
+            };
             let default = if self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
-            let c = ColumnDef { dimensions, name, ty, max_length, not_null, default };
+            let c = ColumnDef { dimensions, identity, small, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -358,13 +443,41 @@ impl<'a> Reader<'a> {
             }
             if primary == primary_key.is_empty() { return Err(invalid()); }
         }
+        let mut rules = Vec::new();
+        if dml {
+            for n in 0..self.short()? {
+                let rule_oid = if version >= 6 { self.word()? }
+                    else { oid.wrapping_mul(65537).wrapping_add(n as u32) };
+                let name = self.text()?;
+                let valid = self.flag()?;
+                let test = match self.byte()? {
+                    0 => Test::Check(self.expr(sql::MAX_HEIGHT)?),
+                    1 => {
+                        let parent = self.text()?;
+                        let full = self.flag()?;
+                        let mut columns = Vec::new();
+                        let mut keys = Vec::new();
+                        let width = self.short()?;
+                        if width == 0 || width > 32 { return Err(invalid()); }
+                        for _ in 0..width {
+                            columns.push(self.text()?);
+                            keys.push(self.text()?);
+                        }
+                        Test::Foreign(crate::constraints::Foreign { parent, columns, keys, full,
+                            delete:self.action()?, update:self.action()? })
+                    }
+                    _ => return Err(invalid()),
+                };
+                rules.push(Rule { oid:rule_oid,name, valid, test });
+            }
+        }
         let mut schema = 2200;
         let mut owner = "krait".to_string();
         let mut comments = BTreeMap::new();
-        // Both v4 writers ended the same index list. Only w7-catalog
+        // The other v4 writers ended the same index list. Only w7-catalog
         // appended a namespace trailer. In v5 this trailer is mandatory.
-        let old_keys = version < 4 || (version == 4 && !self.0.is_empty());
-        if version >= 5 || (version == 4 && !self.0.is_empty()) {
+        let old_keys = version < 4 || (version == 4 && (dml || !self.0.is_empty()));
+        if version >= 5 || (!dml && version == 4 && !self.0.is_empty()) {
             schema = self.word()?;
             owner = self.text()?;
             for _ in 0..self.short()? {
@@ -374,7 +487,7 @@ impl<'a> Reader<'a> {
             }
         }
         if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok((Table { schema, owner, comments, oid, name, columns, key_name, primary_key, indexes },old_keys))
+        Ok((Table { rules, schema, owner, comments, oid, name, columns, key_name, primary_key, indexes },old_keys))
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {
@@ -405,7 +518,7 @@ impl<'a> Reader<'a> {
             "+" => Ok(Add), "-" => Ok(Sub), "*" => Ok(Mul), "/" => Ok(Div),
             "%" => Ok(Mod), "^" => Ok(Pow), "||" => Ok(Concat),
             s @ ("->" | "->>" | "#>" | "#>>" | "@>" | "<@" | "?" | "?|" | "?&" |
-                "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*") => Ok(Other(s.to_string())),
+                "&&" | "<<" | ">>" | "&<" | "&>" | "-|-" | "<<=" | ">>=" | "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*") => Ok(Other(s.to_string())),
             _ => Err(invalid()),
         }
     }
@@ -450,6 +563,10 @@ impl<'a> Reader<'a> {
                 }
                 let type_name = TypeName { dimensions: u16::from(name.ends_with("[]")), name, modifiers, position: 0 };
                 Cast { type_name, operand: self.boxed(d)? }
+            }
+            15 => {
+                let table = self.text()?;
+                Column { table: if table.is_empty() { None } else { Some(table) }, name:self.text()? }
             }
             13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)? },
             14 => {
@@ -496,6 +613,7 @@ mod tests {
         w.short(1)?;
         w.text("x")?;
         w.short(ty.oid() as usize)?;
+        if version==5 { w.short(0)?; }
         let typmod: i32 = if numeric { (8 << 16) + 2 + 4 } else { -1 };
         w.0.extend_from_slice(&typmod.to_le_bytes());
         w.0.extend_from_slice(&[1, 0, 1, 0, 0, 0]); // NOT NULL, no default, PK (x)
@@ -509,6 +627,11 @@ mod tests {
             w.0.extend_from_slice(&oid.to_le_bytes());
             w.0.extend_from_slice(&tree.to_le_bytes());
             w.0.extend_from_slice(&[1, 1, 1, 0, 0, 0, 0, 0]);
+        }
+        if version==5 {
+            w.0.extend_from_slice(&2200u32.to_le_bytes());
+            w.text("krait")?;
+            w.short(0)?;
         }
         if version==4 && !numeric && !routines {
             // The namespace tag shares the heap with the competing v4 layout.
@@ -541,6 +664,64 @@ mod tests {
         Ok(tree)
     }
 
+    /// Reproduce the DML fork's column flags, CHECK tree and tag 244 v1
+    /// independently of the current writer. Consume the counter across reopen.
+    #[test]
+    fn upgrade_dml_v4() {
+        use types::Value::*;
+        let dir = format!("{}/upgrade-dml",std::env::var("TEST_TMPDIR").unwrap());
+        let store = store::Store::open(&dir, store::Options::default()).unwrap();
+        let mut tx = store.begin().unwrap();
+        let oid = tx.create_relation().unwrap();
+        let id = tx.catalog_oid().unwrap();
+        let heap = tx.create_relation().unwrap();
+        tx.insert(heap,&[Int8(8),Bool(true)]).unwrap();
+        let mut bytes = vec![244,1];
+        bytes.extend(store::encode_row(&[Text("t_i_seq".to_string()),Int8(i64::from(heap)),Int4(2),
+            Int8(1),Int8(1),Int8(32767),Int8(1),Bool(false),Int8(1),
+            Text("t".to_string()),Text("i".to_string())]).unwrap());
+        tx.catalog_put(id,&bytes).unwrap();
+        let mut w = Writer(vec![4]);
+        for s in ["t",""] { w.text(s).unwrap(); }
+        w.short(1).unwrap();
+        w.text("i").unwrap();
+        w.short(23).unwrap();
+        w.0.extend_from_slice(&[255,255,255,255,1,1,1,1,13]);
+        w.text("nextval").unwrap();
+        w.0.extend_from_slice(&[0,0,1,0,3]);
+        w.text("t_i_seq").unwrap();
+        w.0.extend_from_slice(&[0,0,0,0,1,0]);
+        w.text("positive").unwrap();
+        w.0.extend_from_slice(&[1,0,5]);
+        w.text(">").unwrap();
+        w.0.push(15);
+        w.text("").unwrap();
+        w.text("i").unwrap();
+        w.0.push(2);
+        w.text("0").unwrap();
+        tx.catalog_put(oid,&w.0).unwrap();
+        tx.insert(oid,&[Int4(8)]).unwrap();
+        tx.commit().unwrap();
+        store.close().unwrap();
+        for n in [9,10] {
+            let mut db = crate::Engine::open(&dir,store::Options::default()).unwrap();
+            assert!(db.tables.get("t").unwrap().columns.first().unwrap().identity==Some(false));
+            assert!(db.tables.get("t").unwrap().columns.first().unwrap().ty==Type::Int2);
+            let select = sql::parse("select i from t where i=8").unwrap();
+            assert!(db.execute(select.first().unwrap()).unwrap().rows==vec![vec![Some("8".to_string())]]);
+            let insert = sql::parse("insert into t default values returning i").unwrap();
+            assert!(db.execute(insert.first().unwrap()).unwrap().rows==vec![vec![Some(n.to_string())]]);
+            let bad = sql::parse("insert into t values(-1)").unwrap();
+            assert!(db.execute(bad.first().unwrap()).unwrap_err().code=="23514");
+            if n==9 {
+                for stmt in sql::parse("create index ix on t(i); alter sequence t_i_seq cache 1").unwrap() {
+                    db.execute(&stmt).unwrap();
+                }
+            }
+            db.close().unwrap();
+        }
+    }
+
     #[test]
     fn upgrade_catalogs() {
         let root = std::env::var("TEST_TMPDIR").unwrap();
@@ -548,7 +729,7 @@ mod tests {
             ("m2", 1, false, false), ("index", 2, true, false), ("types", 2, false, true),
             ("plpgsql", 2, true, false), ("pl-v3", 3, true, false), ("types-v4", 4, true, true),
             ("trunk", 3, true, true), ("text-array", 3, true, false),
-            ("w8",4,true,false), ("catalog",4,true,false),
+            ("w8",4,true,false), ("catalog",4,true,false), ("v5",5,true,true),
         ] {
             let dir = format!("{}/upgrade-{}", root, name);
             let routines = matches!(name, "plpgsql" | "pl-v3" | "w8");
@@ -567,6 +748,11 @@ mod tests {
             assert!(!indexed || (pk != tree) == array);
             let sql = "create index second on t(x desc)";
             db.execute(sql::parse(sql).unwrap().first().unwrap()).unwrap();
+            if version == 3 && !array && !routines {
+                for stmt in sql::parse("alter table t add constraint positive check (x>0); create sequence upgraded; select nextval('upgraded')").unwrap() {
+                    db.execute(&stmt).unwrap();
+                }
+            }
             db.close().unwrap();
             let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
             if name=="catalog" {
@@ -583,6 +769,12 @@ mod tests {
                 else { "select x from t where x = 1" }).unwrap();
             let result = db.execute(select.first().unwrap()).unwrap();
             assert!(result.rows == vec![vec![Some(if array { "{one,NULL}" } else if version == 4 && numeric { "{1.00}" } else if numeric { "1.00" } else { "1" }.to_string())]]);
+            if version == 3 && !array && !routines {
+                let statements = sql::parse("select nextval('upgraded'); insert into t values(-1)").unwrap();
+                let mut stmts = statements.iter();
+                assert!(db.execute(stmts.next().unwrap()).unwrap().rows == vec![vec![Some("2".to_string())]]);
+                assert!(db.execute(stmts.next().unwrap()).unwrap_err().code == "23514");
+            }
             if routines {
                 let insert = sql::parse("insert into t values(3) returning x").unwrap();
                 let result = db.execute(insert.first().unwrap()).unwrap();

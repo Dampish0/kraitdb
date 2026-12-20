@@ -1,0 +1,759 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE du (i int PRIMARY KEY, code text UNIQUE, n int DEFAULT 3 CHECK (n>0));
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+INSERT INTO du VALUES (1,'one',1),(2,'two',2) RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | one | 1
+row: 2 | two | 2
+tag: INSERT 0 2
+
+=== #3 (line 3)
+INSERT INTO du VALUES (1,'dup',0) ON CONFLICT DO NOTHING;
+--
+ERROR 23514 new row for relation "du" violates check constraint "du_n_check"
+
+=== #4 (line 4)
+INSERT INTO du VALUES (1,'dup',3) ON CONFLICT DO NOTHING RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+tag: INSERT 0 0
+
+=== #5 (line 5)
+INSERT INTO du VALUES (3,'one',3) ON CONFLICT(i) DO NOTHING;
+--
+ERROR 23505 duplicate key value violates unique constraint "du_code_key" [DETAIL: Key (code)=(one) already exists.]
+
+=== #6 (line 6)
+INSERT INTO du VALUES (3,'three',3) ON CONFLICT(n) DO NOTHING;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #7 (line 7)
+INSERT INTO du VALUES (3,'three',3) ON CONFLICT DO UPDATE SET n=4;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 37]
+
+=== #8 (line 8)
+INSERT INTO du VALUES (3,'three',3) ON CONFLICT ON CONSTRAINT bad DO NOTHING;
+--
+ERROR 42704 constraint "bad" for table "du" does not exist
+
+=== #9 (line 9)
+INSERT INTO du VALUES (3,'three',3),(3,'three',4) ON CONFLICT(i) DO UPDATE SET n=excluded.n;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+
+=== #10 (line 10)
+INSERT INTO du VALUES (2,'two',3),(2,'two',4) ON CONFLICT(i) DO UPDATE SET n=excluded.n;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+
+=== #11 (line 11)
+INSERT INTO du VALUES (2,'two',3) ON CONFLICT(i) DO UPDATE SET n=0;
+--
+ERROR 23514 new row for relation "du" violates check constraint "du_n_check"
+
+=== #12 (line 12)
+INSERT INTO du VALUES (2,'two',3) ON CONFLICT(i) DO UPDATE SET code='one';
+--
+ERROR 23505 duplicate key value violates unique constraint "du_code_key" [DETAIL: Key (code)=(one) already exists.]
+
+=== #13 (line 13)
+SELECT * FROM du ORDER BY i;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | one | 1
+row: 2 | two | 2
+tag: SELECT 2
+
+=== #14 (line 14)
+INSERT INTO du AS d SELECT 1,'more',4 ON CONFLICT(i) DO UPDATE SET n=d.n+excluded.n RETURNING d.*;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | one | 5
+tag: INSERT 0 1
+
+=== #15 (line 15)
+CREATE FUNCTION du_add(x int) RETURNS int LANGUAGE plpgsql AS $$ DECLARE v int; BEGIN INSERT INTO du(i) VALUES(x) ON CONFLICT(i) DO UPDATE SET n=du.n+1 RETURNING n INTO v; RETURN v; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #16 (line 16)
+SELECT du_add(8);
+--
+columns: du_add (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #17 (line 17)
+SELECT du_add(8);
+--
+columns: du_add (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #18 (line 18)
+DROP FUNCTION du_add(int);
+--
+tag: DROP FUNCTION
+
+=== #19 (line 19)
+CREATE TABLE du_log (i serial, v text);
+--
+tag: CREATE TABLE
+
+=== #20 (line 20)
+CREATE FUNCTION du_fire() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO du_log(v) VALUES (tg_when||' '||tg_level||' '||tg_op); IF tg_level='ROW' AND tg_when='BEFORE' AND tg_op='INSERT' THEN NEW.n:=NEW.n+1; END IF; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #21 (line 21)
+CREATE TRIGGER du_bs BEFORE INSERT OR UPDATE ON du FOR EACH STATEMENT EXECUTE FUNCTION du_fire();
+--
+tag: CREATE TRIGGER
+
+=== #22 (line 22)
+CREATE TRIGGER du_br BEFORE INSERT OR UPDATE ON du FOR EACH ROW EXECUTE FUNCTION du_fire();
+--
+tag: CREATE TRIGGER
+
+=== #23 (line 23)
+CREATE TRIGGER du_ar AFTER INSERT OR UPDATE ON du FOR EACH ROW EXECUTE FUNCTION du_fire();
+--
+tag: CREATE TRIGGER
+
+=== #24 (line 24)
+CREATE TRIGGER du_as AFTER INSERT OR UPDATE ON du FOR EACH STATEMENT EXECUTE FUNCTION du_fire();
+--
+tag: CREATE TRIGGER
+
+=== #25 (line 25)
+INSERT INTO du(i) VALUES(1),(4),(2) ON CONFLICT(i) DO UPDATE SET n=excluded.n RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | one | 4
+row: 4 | NULL | 4
+row: 2 | two | 4
+tag: INSERT 0 3
+
+=== #26 (line 26)
+INSERT INTO du(i) VALUES(1) ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #27 (line 27)
+INSERT INTO du(i) VALUES(1) ON CONFLICT(i) DO UPDATE SET n=1 WHERE false;
+--
+tag: INSERT 0 0
+
+=== #28 (line 28)
+SELECT * FROM du_log ORDER BY i;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | BEFORE STATEMENT INSERT
+row: 2 | BEFORE STATEMENT UPDATE
+row: 3 | BEFORE ROW INSERT
+row: 4 | BEFORE ROW UPDATE
+row: 5 | BEFORE ROW INSERT
+row: 6 | BEFORE ROW INSERT
+row: 7 | BEFORE ROW UPDATE
+row: 8 | AFTER ROW UPDATE
+row: 9 | AFTER ROW INSERT
+row: 10 | AFTER ROW UPDATE
+row: 11 | AFTER STATEMENT UPDATE
+row: 12 | AFTER STATEMENT INSERT
+row: 13 | BEFORE STATEMENT INSERT
+row: 14 | BEFORE ROW INSERT
+row: 15 | AFTER STATEMENT INSERT
+row: 16 | BEFORE STATEMENT INSERT
+row: 17 | BEFORE STATEMENT UPDATE
+row: 18 | BEFORE ROW INSERT
+row: 19 | AFTER STATEMENT UPDATE
+row: 20 | AFTER STATEMENT INSERT
+tag: SELECT 20
+
+=== #29 (line 29)
+DROP TABLE du,du_log;
+--
+tag: DROP TABLE
+
+=== #30 (line 30)
+DROP FUNCTION du_fire();
+--
+tag: DROP FUNCTION
+
+=== #31 (line 31)
+CREATE TABLE du (i int, code text, n int DEFAULT 3, CONSTRAINT du_key UNIQUE(i,code));
+--
+tag: CREATE TABLE
+
+=== #32 (line 32)
+INSERT INTO du VALUES (1,NULL,3),(1,NULL,4) ON CONFLICT (code,i) DO NOTHING RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | NULL | 3
+row: 1 | NULL | 4
+tag: INSERT 0 2
+
+=== #33 (line 34)
+INSERT INTO du VALUES (1,'a',1) ON CONFLICT (i,code) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 1 | 1
+tag: INSERT 0 1
+
+=== #34 (line 35)
+INSERT INTO du VALUES (1,'a',1) ON CONFLICT (i,code) DO UPDATE SET n=DEFAULT WHERE du.n>1 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+tag: INSERT 0 0
+
+=== #35 (line 36)
+INSERT INTO du VALUES (1,'a',9) ON CONFLICT (i,code) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #36 (line 38)
+INSERT INTO du VALUES (2,'a',2) ON CONFLICT (i,code) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 2 | 2
+tag: INSERT 0 1
+
+=== #37 (line 39)
+INSERT INTO du VALUES (2,'a',1) ON CONFLICT (i,code) DO UPDATE SET n=DEFAULT WHERE du.n>2 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+tag: INSERT 0 0
+
+=== #38 (line 40)
+INSERT INTO du VALUES (2,'a',9) ON CONFLICT (i,code) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #39 (line 42)
+INSERT INTO du VALUES (3,'a',3) ON CONFLICT (i,code) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 3 | 3
+tag: INSERT 0 1
+
+=== #40 (line 43)
+INSERT INTO du VALUES (3,'a',1) ON CONFLICT (i,code) DO UPDATE SET n=DEFAULT WHERE du.n>3 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+tag: INSERT 0 0
+
+=== #41 (line 44)
+INSERT INTO du VALUES (3,'a',9) ON CONFLICT (i,code) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #42 (line 46)
+INSERT INTO du VALUES (4,'a',4) ON CONFLICT (i,code) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 4 | 4
+tag: INSERT 0 1
+
+=== #43 (line 47)
+INSERT INTO du VALUES (4,'a',1) ON CONFLICT (i,code) DO UPDATE SET n=DEFAULT WHERE du.n>4 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+tag: INSERT 0 0
+
+=== #44 (line 48)
+INSERT INTO du VALUES (4,'a',9) ON CONFLICT (i,code) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #45 (line 50)
+INSERT INTO du VALUES (5,'a',5) ON CONFLICT (i,code) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 5 | 5
+tag: INSERT 0 1
+
+=== #46 (line 51)
+INSERT INTO du VALUES (5,'a',1) ON CONFLICT (i,code) DO UPDATE SET n=DEFAULT WHERE du.n>5 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+tag: INSERT 0 0
+
+=== #47 (line 52)
+INSERT INTO du VALUES (5,'a',9) ON CONFLICT (i,code) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #48 (line 54)
+INSERT INTO du VALUES (1,'a',2) ON CONFLICT (code,i) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 1 | 3
+tag: INSERT 0 1
+
+=== #49 (line 55)
+INSERT INTO du VALUES (1,'a',1) ON CONFLICT (code,i) DO UPDATE SET n=DEFAULT WHERE du.n>1 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | a | 3
+tag: INSERT 0 1
+
+=== #50 (line 56)
+INSERT INTO du VALUES (1,'a',9) ON CONFLICT (code,i) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #51 (line 58)
+INSERT INTO du VALUES (2,'a',3) ON CONFLICT (code,i) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 2 | 5
+tag: INSERT 0 1
+
+=== #52 (line 59)
+INSERT INTO du VALUES (2,'a',1) ON CONFLICT (code,i) DO UPDATE SET n=DEFAULT WHERE du.n>2 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 2 | a | 3
+tag: INSERT 0 1
+
+=== #53 (line 60)
+INSERT INTO du VALUES (2,'a',9) ON CONFLICT (code,i) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #54 (line 62)
+INSERT INTO du VALUES (3,'a',4) ON CONFLICT (code,i) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 3 | 7
+tag: INSERT 0 1
+
+=== #55 (line 63)
+INSERT INTO du VALUES (3,'a',1) ON CONFLICT (code,i) DO UPDATE SET n=DEFAULT WHERE du.n>3 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 3 | a | 3
+tag: INSERT 0 1
+
+=== #56 (line 64)
+INSERT INTO du VALUES (3,'a',9) ON CONFLICT (code,i) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #57 (line 66)
+INSERT INTO du VALUES (4,'a',5) ON CONFLICT (code,i) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 4 | 9
+tag: INSERT 0 1
+
+=== #58 (line 67)
+INSERT INTO du VALUES (4,'a',1) ON CONFLICT (code,i) DO UPDATE SET n=DEFAULT WHERE du.n>4 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 4 | a | 3
+tag: INSERT 0 1
+
+=== #59 (line 68)
+INSERT INTO du VALUES (4,'a',9) ON CONFLICT (code,i) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #60 (line 70)
+INSERT INTO du VALUES (5,'a',6) ON CONFLICT (code,i) DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 5 | 11
+tag: INSERT 0 1
+
+=== #61 (line 71)
+INSERT INTO du VALUES (5,'a',1) ON CONFLICT (code,i) DO UPDATE SET n=DEFAULT WHERE du.n>5 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 5 | a | 3
+tag: INSERT 0 1
+
+=== #62 (line 72)
+INSERT INTO du VALUES (5,'a',9) ON CONFLICT (code,i) DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #63 (line 74)
+INSERT INTO du VALUES (1,'a',3) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 1 | 6
+tag: INSERT 0 1
+
+=== #64 (line 75)
+INSERT INTO du VALUES (1,'a',1) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=DEFAULT WHERE du.n>1 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | a | 3
+tag: INSERT 0 1
+
+=== #65 (line 76)
+INSERT INTO du VALUES (1,'a',9) ON CONFLICT ON CONSTRAINT du_key DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #66 (line 78)
+INSERT INTO du VALUES (2,'a',4) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 2 | 7
+tag: INSERT 0 1
+
+=== #67 (line 79)
+INSERT INTO du VALUES (2,'a',1) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=DEFAULT WHERE du.n>2 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 2 | a | 3
+tag: INSERT 0 1
+
+=== #68 (line 80)
+INSERT INTO du VALUES (2,'a',9) ON CONFLICT ON CONSTRAINT du_key DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #69 (line 82)
+INSERT INTO du VALUES (3,'a',5) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 3 | 8
+tag: INSERT 0 1
+
+=== #70 (line 83)
+INSERT INTO du VALUES (3,'a',1) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=DEFAULT WHERE du.n>3 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 3 | a | 3
+tag: INSERT 0 1
+
+=== #71 (line 84)
+INSERT INTO du VALUES (3,'a',9) ON CONFLICT ON CONSTRAINT du_key DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #72 (line 86)
+INSERT INTO du VALUES (4,'a',6) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 4 | 9
+tag: INSERT 0 1
+
+=== #73 (line 87)
+INSERT INTO du VALUES (4,'a',1) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=DEFAULT WHERE du.n>4 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 4 | a | 3
+tag: INSERT 0 1
+
+=== #74 (line 88)
+INSERT INTO du VALUES (4,'a',9) ON CONFLICT ON CONSTRAINT du_key DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #75 (line 90)
+INSERT INTO du VALUES (5,'a',7) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=du.n+excluded.n RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 5 | 10
+tag: INSERT 0 1
+
+=== #76 (line 91)
+INSERT INTO du VALUES (5,'a',1) ON CONFLICT ON CONSTRAINT du_key DO UPDATE SET n=DEFAULT WHERE du.n>5 RETURNING *;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 5 | a | 3
+tag: INSERT 0 1
+
+=== #77 (line 92)
+INSERT INTO du VALUES (5,'a',9) ON CONFLICT ON CONSTRAINT du_key DO NOTHING RETURNING n;
+--
+columns: n (int4 23)
+tag: INSERT 0 0
+
+=== #78 (line 94)
+SELECT * FROM du ORDER BY i,code,n;
+--
+columns: i (int4 23) | code (text 25) | n (int4 23)
+row: 1 | a | 3
+row: 1 | NULL | 3
+row: 1 | NULL | 4
+row: 2 | a | 3
+row: 3 | a | 3
+row: 4 | a | 3
+row: 5 | a | 3
+tag: SELECT 7
+
+=== #79 (line 95)
+DROP TABLE du;
+--
+tag: DROP TABLE
+
+=== #80 (line 96)
+CREATE TABLE du (i int PRIMARY KEY, v int);
+--
+tag: CREATE TABLE
+
+=== #81 (line 97)
+CREATE TABLE du_src (k int, delta int);
+--
+tag: CREATE TABLE
+
+=== #82 (line 98)
+CREATE TABLE du_more (j int PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #83 (line 99)
+INSERT INTO du SELECT g,g*10 FROM generate_series(1,8) g RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 1 | 10
+row: 2 | 20
+row: 3 | 30
+row: 4 | 40
+row: 5 | 50
+row: 6 | 60
+row: 7 | 70
+row: 8 | 80
+tag: INSERT 0 8
+
+=== #84 (line 100)
+INSERT INTO du_src SELECT g,g+10 FROM generate_series(1,8) g;
+--
+tag: INSERT 0 8
+
+=== #85 (line 101)
+INSERT INTO du_src VALUES(2,12);
+--
+tag: INSERT 0 1
+
+=== #86 (line 102)
+INSERT INTO du_more VALUES(1,'a'),(2,'b'),(3,'c');
+--
+tag: INSERT 0 3
+
+=== #87 (line 103)
+UPDATE du AS t SET v=v+delta FROM du_src s JOIN du_more m ON s.k=m.j WHERE s.k=t.i AND t.i=1 RETURNING t.*,m.label,s.delta;
+--
+columns: i (int4 23) | v (int4 23) | label (text 25) | delta (int4 23)
+row: 1 | 21 | a | 11
+tag: UPDATE 1
+
+=== #88 (line 104)
+UPDATE du AS t SET v=delta FROM du_src s WHERE s.k=t.i AND i=2 RETURNING *,s.*;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23) | k (int4 23) | delta (int4 23)
+row: 2 | 12 | 2 | 12 | 2 | 12
+tag: UPDATE 1
+
+=== #89 (line 105)
+UPDATE du SET v=0 FROM du_src WHERE i=0 RETURNING i,k;
+--
+columns: i (int4 23) | k (int4 23)
+tag: UPDATE 0
+
+=== #90 (line 106)
+DELETE FROM du AS t USING du_src s JOIN du_more m ON s.k=m.j WHERE t.i=s.k AND m.j=3 RETURNING t.i,s.delta,m.label;
+--
+columns: i (int4 23) | delta (int4 23) | label (text 25)
+row: 3 | 13 | c
+tag: DELETE 1
+
+=== #91 (line 107)
+UPDATE du a SET v=b.v FROM du b WHERE a.i=1 AND b.i=2 RETURNING a.v,b.i;
+--
+columns: v (int4 23) | i (int4 23)
+row: 12 | 2
+tag: UPDATE 1
+
+=== #92 (line 109)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=1 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 1 | 23 | 1 | 11
+tag: UPDATE 1
+
+=== #93 (line 110)
+DELETE FROM du USING du_src WHERE i=k AND i=1 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 1 | 23 | 2
+tag: DELETE 1
+
+=== #94 (line 111)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=1 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 1 | 11
+tag: INSERT 0 1
+
+=== #95 (line 113)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=2 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 2 | 24 | 2 | 12
+tag: UPDATE 1
+
+=== #96 (line 114)
+DELETE FROM du USING du_src WHERE i=k AND i=2 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 2 | 24 | 3
+tag: DELETE 1
+
+=== #97 (line 115)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=2 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 2 | 12
+tag: INSERT 0 1
+
+=== #98 (line 117)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=4 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 4 | 54 | 4 | 14
+tag: UPDATE 1
+
+=== #99 (line 118)
+DELETE FROM du USING du_src WHERE i=k AND i=4 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 4 | 54 | 5
+tag: DELETE 1
+
+=== #100 (line 119)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=4 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 4 | 14
+tag: INSERT 0 1
+
+=== #101 (line 121)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=5 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 5 | 65 | 5 | 15
+tag: UPDATE 1
+
+=== #102 (line 122)
+DELETE FROM du USING du_src WHERE i=k AND i=5 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 5 | 65 | 6
+tag: DELETE 1
+
+=== #103 (line 123)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=5 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 5 | 15
+tag: INSERT 0 1
+
+=== #104 (line 125)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=6 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 6 | 76 | 6 | 16
+tag: UPDATE 1
+
+=== #105 (line 126)
+DELETE FROM du USING du_src WHERE i=k AND i=6 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 6 | 76 | 7
+tag: DELETE 1
+
+=== #106 (line 127)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=6 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 6 | 16
+tag: INSERT 0 1
+
+=== #107 (line 129)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=7 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 7 | 87 | 7 | 17
+tag: UPDATE 1
+
+=== #108 (line 130)
+DELETE FROM du USING du_src WHERE i=k AND i=7 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 7 | 87 | 8
+tag: DELETE 1
+
+=== #109 (line 131)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=7 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 7 | 17
+tag: INSERT 0 1
+
+=== #110 (line 133)
+UPDATE du SET v=delta+v FROM du_src WHERE i=k AND k=8 RETURNING i,v,k,delta;
+--
+columns: i (int4 23) | v (int4 23) | k (int4 23) | delta (int4 23)
+row: 8 | 98 | 8 | 18
+tag: UPDATE 1
+
+=== #111 (line 134)
+DELETE FROM du USING du_src WHERE i=k AND i=8 RETURNING du.*,k+1;
+--
+columns: i (int4 23) | v (int4 23) | ?column? (int4 23)
+row: 8 | 98 | 9
+tag: DELETE 1
+
+=== #112 (line 135)
+INSERT INTO du SELECT k,max(delta) FROM du_src WHERE k=8 GROUP BY k RETURNING i,v;
+--
+columns: i (int4 23) | v (int4 23)
+row: 8 | 18
+tag: INSERT 0 1
+
+=== #113 (line 137)
+SELECT * FROM du ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 1 | 11
+row: 2 | 12
+row: 4 | 14
+row: 5 | 15
+row: 6 | 16
+row: 7 | 17
+row: 8 | 18
+tag: SELECT 7
+
+=== #114 (line 138)
+DROP TABLE du,du_src,du_more;
+--
+tag: DROP TABLE

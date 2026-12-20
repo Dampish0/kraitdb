@@ -1,0 +1,1053 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+SELECT lastval();
+--
+ERROR 55000 lastval is not yet defined in this session
+
+=== #2 (line 2)
+CREATE SEQUENCE ds AS bigint MINVALUE 1 MAXVALUE 6 INCREMENT BY 2 START WITH 2 CACHE 3;
+--
+tag: CREATE SEQUENCE
+
+=== #3 (line 3)
+SELECT currval('ds');
+--
+ERROR 55000 currval of sequence "ds" is not yet defined in this session
+
+=== #4 (line 4)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT currval('ds'),lastval();
+--
+columns: currval (int8 20) | lastval (int8 20)
+row: 2 | 2
+tag: SELECT 1
+
+=== #6 (line 6)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #7 (line 7)
+SAVEPOINT seq;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #8 (line 8)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 4
+tag: SELECT 1
+transaction status: T
+
+=== #9 (line 9)
+ROLLBACK TO seq;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #10 (line 10)
+SELECT currval('ds');
+--
+columns: currval (int8 20)
+row: 4
+tag: SELECT 1
+transaction status: T
+
+=== #11 (line 11)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 6
+tag: SELECT 1
+transaction status: T
+
+=== #12 (line 12)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #13 (line 13)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached maximum value of sequence "ds" (6)
+
+=== #14 (line 14)
+SELECT setval('ds', 1, false);
+--
+columns: setval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT currval('ds');
+--
+columns: currval (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #16 (line 16)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #17 (line 17)
+SELECT setval('ds', 6);
+--
+columns: setval (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #18 (line 18)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached maximum value of sequence "ds" (6)
+
+=== #19 (line 19)
+ALTER SEQUENCE ds CYCLE;
+--
+tag: ALTER SEQUENCE
+
+=== #20 (line 20)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #21 (line 21)
+ALTER SEQUENCE ds RESTART WITH 3 INCREMENT BY -1;
+--
+tag: ALTER SEQUENCE
+
+=== #22 (line 22)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #23 (line 23)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #24 (line 24)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #26 (line 26)
+ALTER SEQUENCE ds NO CYCLE;
+--
+tag: ALTER SEQUENCE
+
+=== #27 (line 27)
+SELECT setval('ds',0);
+--
+ERROR 22003 setval: value 0 is out of bounds for sequence "ds" (1..6)
+
+=== #28 (line 28)
+SELECT setval('ds',1);
+--
+columns: setval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #29 (line 29)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached minimum value of sequence "ds" (1)
+
+=== #30 (line 30)
+ALTER SEQUENCE ds RESTART WITH 7;
+--
+ERROR 22023 RESTART value (7) cannot be greater than MAXVALUE (6)
+
+=== #31 (line 31)
+ALTER SEQUENCE ds INCREMENT 0;
+--
+ERROR 22023 INCREMENT must not be zero
+
+=== #32 (line 32)
+ALTER SEQUENCE ds CACHE 0;
+--
+ERROR 22023 CACHE (0) must be greater than zero
+
+=== #33 (line 33)
+ALTER SEQUENCE ds RESTART;
+--
+tag: ALTER SEQUENCE
+
+=== #34 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #35 (line 35)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #36 (line 36)
+ALTER SEQUENCE ds RESTART WITH 5;
+--
+tag: ALTER SEQUENCE
+transaction status: T
+
+=== #37 (line 37)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 5
+tag: SELECT 1
+transaction status: T
+
+=== #38 (line 38)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #39 (line 39)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached minimum value of sequence "ds" (1)
+
+=== #40 (line 40)
+CREATE TABLE ds_owner (i bigint DEFAULT nextval('ds'));
+--
+tag: CREATE TABLE
+
+=== #41 (line 41)
+ALTER SEQUENCE ds OWNED BY ds_owner.i;
+--
+tag: ALTER SEQUENCE
+
+=== #42 (line 42)
+INSERT INTO ds_owner DEFAULT VALUES RETURNING *;
+--
+ERROR 2200H nextval: reached minimum value of sequence "ds" (1)
+
+=== #43 (line 43)
+TRUNCATE ds_owner RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #44 (line 44)
+INSERT INTO ds_owner DEFAULT VALUES RETURNING *;
+--
+columns: i (int8 20)
+row: 2
+tag: INSERT 0 1
+
+=== #45 (line 45)
+ALTER SEQUENCE ds OWNED BY NONE;
+--
+tag: ALTER SEQUENCE
+
+=== #46 (line 46)
+DROP TABLE ds_owner;
+--
+tag: DROP TABLE
+
+=== #47 (line 47)
+DROP SEQUENCE ds;
+--
+tag: DROP SEQUENCE
+
+=== #48 (line 48)
+DROP SEQUENCE IF EXISTS ds;
+--
+notice: NOTICE 00000 sequence "ds" does not exist, skipping
+tag: DROP SEQUENCE
+
+=== #49 (line 49)
+CREATE SEQUENCE ds AS smallint START 32767;
+--
+tag: CREATE SEQUENCE
+
+=== #50 (line 50)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 32767
+tag: SELECT 1
+
+=== #51 (line 51)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached maximum value of sequence "ds" (32767)
+
+=== #52 (line 52)
+DROP SEQUENCE ds;
+--
+tag: DROP SEQUENCE
+
+=== #53 (line 53)
+CREATE SEQUENCE ds AS integer INCREMENT -1 START -2147483648;
+--
+tag: CREATE SEQUENCE
+
+=== #54 (line 54)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: -2147483648
+tag: SELECT 1
+
+=== #55 (line 55)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached minimum value of sequence "ds" (-2147483648)
+
+=== #56 (line 56)
+DROP SEQUENCE ds;
+--
+tag: DROP SEQUENCE
+
+=== #57 (line 57)
+CREATE SEQUENCE ds AS bigint START 9223372036854775807;
+--
+tag: CREATE SEQUENCE
+
+=== #58 (line 58)
+SELECT nextval('ds');
+--
+columns: nextval (int8 20)
+row: 9223372036854775807
+tag: SELECT 1
+
+=== #59 (line 59)
+SELECT nextval('ds');
+--
+ERROR 2200H nextval: reached maximum value of sequence "ds" (9223372036854775807)
+
+=== #60 (line 60)
+DROP SEQUENCE ds;
+--
+tag: DROP SEQUENCE
+
+=== #61 (line 61)
+CREATE TABLE ds_t (i int NOT NULL, v text);
+--
+tag: CREATE TABLE
+
+=== #62 (line 62)
+ALTER TABLE ds_t ALTER COLUMN i ADD GENERATED ALWAYS AS IDENTITY (START WITH 12 INCREMENT BY 3);
+--
+tag: ALTER TABLE
+
+=== #63 (line 63)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: i (int4 23) | v (text 25)
+row: 12 | NULL
+tag: INSERT 0 1
+
+=== #64 (line 64)
+INSERT INTO ds_t VALUES(1,'bad');
+--
+ERROR 428C9 cannot insert a non-DEFAULT value into column "i"
+
+=== #65 (line 65)
+UPDATE ds_t SET i=7;
+--
+ERROR 428C9 column "i" can only be updated to DEFAULT
+
+=== #66 (line 66)
+ALTER TABLE ds_t ALTER i SET GENERATED BY DEFAULT;
+--
+tag: ALTER TABLE
+
+=== #67 (line 67)
+INSERT INTO ds_t VALUES(1,'ok') RETURNING i;
+--
+columns: i (int4 23)
+row: 1
+tag: INSERT 0 1
+
+=== #68 (line 68)
+ALTER TABLE ds_t ALTER i RESTART WITH 88;
+--
+tag: ALTER TABLE
+
+=== #69 (line 69)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: i (int4 23) | v (text 25)
+row: 88 | NULL
+tag: INSERT 0 1
+
+=== #70 (line 70)
+ALTER TABLE ds_t ALTER i SET GENERATED ALWAYS;
+--
+tag: ALTER TABLE
+
+=== #71 (line 71)
+UPDATE ds_t SET i=DEFAULT WHERE i=1 RETURNING *;
+--
+columns: i (int4 23) | v (text 25)
+row: 91 | ok
+tag: UPDATE 1
+
+=== #72 (line 72)
+ALTER TABLE ds_t ALTER i RESTART;
+--
+tag: ALTER TABLE
+
+=== #73 (line 73)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: i (int4 23) | v (text 25)
+row: 12 | NULL
+tag: INSERT 0 1
+
+=== #74 (line 74)
+ALTER TABLE ds_t ALTER COLUMN i DROP IDENTITY;
+--
+tag: ALTER TABLE
+
+=== #75 (line 75)
+ALTER TABLE ds_t ALTER COLUMN i DROP IDENTITY IF EXISTS;
+--
+notice: NOTICE 00000 column "i" of relation "ds_t" is not an identity column, skipping
+tag: ALTER TABLE
+
+=== #76 (line 76)
+INSERT INTO ds_t DEFAULT VALUES;
+--
+ERROR 23502 null value in column "i" of relation "ds_t" violates not-null constraint
+
+=== #77 (line 77)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE
+
+=== #78 (line 79)
+CREATE TABLE ds_t (id smallserial PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #79 (line 80)
+SELECT pg_get_serial_sequence('ds_t','id');
+--
+columns: pg_get_serial_sequence (text 25)
+row: public.ds_t_id_seq
+tag: SELECT 1
+
+=== #80 (line 81)
+INSERT INTO ds_t(label) VALUES ('x'),('y') RETURNING id,label;
+--
+columns: id (int2 21) | label (text 25)
+row: 1 | x
+row: 2 | y
+tag: INSERT 0 2
+
+=== #81 (line 82)
+INSERT INTO ds_t VALUES (100,'z') RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 100 | z
+tag: INSERT 0 1
+
+=== #82 (line 83)
+INSERT INTO ds_t OVERRIDING SYSTEM VALUE VALUES (101,'sys') RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 101 | sys
+tag: INSERT 0 1
+
+=== #83 (line 84)
+INSERT INTO ds_t OVERRIDING USER VALUE VALUES (102,'usr') RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 102 | usr
+tag: INSERT 0 1
+
+=== #84 (line 85)
+INSERT INTO ds_t(label) SELECT 'q' RETURNING id, upper(label);
+--
+columns: id (int2 21) | upper (text 25)
+row: 3 | Q
+tag: INSERT 0 1
+
+=== #85 (line 86)
+SELECT * FROM ds_t ORDER BY id;
+--
+columns: id (int2 21) | label (text 25)
+row: 1 | x
+row: 2 | y
+row: 3 | q
+row: 100 | z
+row: 101 | sys
+row: 102 | usr
+tag: SELECT 6
+
+=== #86 (line 87)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #87 (line 88)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+transaction status: T
+
+=== #88 (line 89)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+transaction status: T
+
+=== #89 (line 90)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #90 (line 91)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 4 | NULL
+tag: INSERT 0 1
+
+=== #91 (line 92)
+TRUNCATE ds_t CONTINUE IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #92 (line 93)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 5 | NULL
+tag: INSERT 0 1
+
+=== #93 (line 94)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #94 (line 95)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int2 21) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+
+=== #95 (line 96)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE
+
+=== #96 (line 98)
+CREATE TABLE ds_t (id serial PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #97 (line 99)
+SELECT pg_get_serial_sequence('ds_t','id');
+--
+columns: pg_get_serial_sequence (text 25)
+row: public.ds_t_id_seq
+tag: SELECT 1
+
+=== #98 (line 100)
+INSERT INTO ds_t(label) VALUES ('x'),('y') RETURNING id,label;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | x
+row: 2 | y
+tag: INSERT 0 2
+
+=== #99 (line 101)
+INSERT INTO ds_t VALUES (100,'z') RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 100 | z
+tag: INSERT 0 1
+
+=== #100 (line 102)
+INSERT INTO ds_t OVERRIDING SYSTEM VALUE VALUES (101,'sys') RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 101 | sys
+tag: INSERT 0 1
+
+=== #101 (line 103)
+INSERT INTO ds_t OVERRIDING USER VALUE VALUES (102,'usr') RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 102 | usr
+tag: INSERT 0 1
+
+=== #102 (line 104)
+INSERT INTO ds_t(label) SELECT 'q' RETURNING id, upper(label);
+--
+columns: id (int4 23) | upper (text 25)
+row: 3 | Q
+tag: INSERT 0 1
+
+=== #103 (line 105)
+SELECT * FROM ds_t ORDER BY id;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | x
+row: 2 | y
+row: 3 | q
+row: 100 | z
+row: 101 | sys
+row: 102 | usr
+tag: SELECT 6
+
+=== #104 (line 106)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #105 (line 107)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+transaction status: T
+
+=== #106 (line 108)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+transaction status: T
+
+=== #107 (line 109)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #108 (line 110)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 4 | NULL
+tag: INSERT 0 1
+
+=== #109 (line 111)
+TRUNCATE ds_t CONTINUE IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #110 (line 112)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 5 | NULL
+tag: INSERT 0 1
+
+=== #111 (line 113)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #112 (line 114)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+
+=== #113 (line 115)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE
+
+=== #114 (line 117)
+CREATE TABLE ds_t (id bigserial PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #115 (line 118)
+SELECT pg_get_serial_sequence('ds_t','id');
+--
+columns: pg_get_serial_sequence (text 25)
+row: public.ds_t_id_seq
+tag: SELECT 1
+
+=== #116 (line 119)
+INSERT INTO ds_t(label) VALUES ('x'),('y') RETURNING id,label;
+--
+columns: id (int8 20) | label (text 25)
+row: 1 | x
+row: 2 | y
+tag: INSERT 0 2
+
+=== #117 (line 120)
+INSERT INTO ds_t VALUES (100,'z') RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 100 | z
+tag: INSERT 0 1
+
+=== #118 (line 121)
+INSERT INTO ds_t OVERRIDING SYSTEM VALUE VALUES (101,'sys') RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 101 | sys
+tag: INSERT 0 1
+
+=== #119 (line 122)
+INSERT INTO ds_t OVERRIDING USER VALUE VALUES (102,'usr') RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 102 | usr
+tag: INSERT 0 1
+
+=== #120 (line 123)
+INSERT INTO ds_t(label) SELECT 'q' RETURNING id, upper(label);
+--
+columns: id (int8 20) | upper (text 25)
+row: 3 | Q
+tag: INSERT 0 1
+
+=== #121 (line 124)
+SELECT * FROM ds_t ORDER BY id;
+--
+columns: id (int8 20) | label (text 25)
+row: 1 | x
+row: 2 | y
+row: 3 | q
+row: 100 | z
+row: 101 | sys
+row: 102 | usr
+tag: SELECT 6
+
+=== #122 (line 125)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #123 (line 126)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+transaction status: T
+
+=== #124 (line 127)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+transaction status: T
+
+=== #125 (line 128)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #126 (line 129)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 4 | NULL
+tag: INSERT 0 1
+
+=== #127 (line 130)
+TRUNCATE ds_t CONTINUE IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #128 (line 131)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 5 | NULL
+tag: INSERT 0 1
+
+=== #129 (line 132)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #130 (line 133)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+
+=== #131 (line 134)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE
+
+=== #132 (line 136)
+CREATE TABLE ds_t (id int generated always as identity PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #133 (line 137)
+SELECT pg_get_serial_sequence('ds_t','id');
+--
+columns: pg_get_serial_sequence (text 25)
+row: public.ds_t_id_seq
+tag: SELECT 1
+
+=== #134 (line 138)
+INSERT INTO ds_t(label) VALUES ('x'),('y') RETURNING id,label;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | x
+row: 2 | y
+tag: INSERT 0 2
+
+=== #135 (line 139)
+INSERT INTO ds_t VALUES (100,'z') RETURNING *;
+--
+ERROR 428C9 cannot insert a non-DEFAULT value into column "id"
+
+=== #136 (line 140)
+INSERT INTO ds_t OVERRIDING SYSTEM VALUE VALUES (101,'sys') RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 101 | sys
+tag: INSERT 0 1
+
+=== #137 (line 141)
+INSERT INTO ds_t OVERRIDING USER VALUE VALUES (102,'usr') RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 3 | usr
+tag: INSERT 0 1
+
+=== #138 (line 142)
+INSERT INTO ds_t(label) SELECT 'q' RETURNING id, upper(label);
+--
+columns: id (int4 23) | upper (text 25)
+row: 4 | Q
+tag: INSERT 0 1
+
+=== #139 (line 143)
+SELECT * FROM ds_t ORDER BY id;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | x
+row: 2 | y
+row: 3 | usr
+row: 4 | q
+row: 101 | sys
+tag: SELECT 5
+
+=== #140 (line 144)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #141 (line 145)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+transaction status: T
+
+=== #142 (line 146)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+transaction status: T
+
+=== #143 (line 147)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #144 (line 148)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 5 | NULL
+tag: INSERT 0 1
+
+=== #145 (line 149)
+TRUNCATE ds_t CONTINUE IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #146 (line 150)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 6 | NULL
+tag: INSERT 0 1
+
+=== #147 (line 151)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #148 (line 152)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | NULL
+tag: INSERT 0 1
+
+=== #149 (line 153)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE
+
+=== #150 (line 155)
+CREATE TABLE ds_t (id bigint generated by default as identity (start 41 increment 2) PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #151 (line 156)
+SELECT pg_get_serial_sequence('ds_t','id');
+--
+columns: pg_get_serial_sequence (text 25)
+row: public.ds_t_id_seq
+tag: SELECT 1
+
+=== #152 (line 157)
+INSERT INTO ds_t(label) VALUES ('x'),('y') RETURNING id,label;
+--
+columns: id (int8 20) | label (text 25)
+row: 41 | x
+row: 43 | y
+tag: INSERT 0 2
+
+=== #153 (line 158)
+INSERT INTO ds_t VALUES (100,'z') RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 100 | z
+tag: INSERT 0 1
+
+=== #154 (line 159)
+INSERT INTO ds_t OVERRIDING SYSTEM VALUE VALUES (101,'sys') RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 101 | sys
+tag: INSERT 0 1
+
+=== #155 (line 160)
+INSERT INTO ds_t OVERRIDING USER VALUE VALUES (102,'usr') RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 45 | usr
+tag: INSERT 0 1
+
+=== #156 (line 161)
+INSERT INTO ds_t(label) SELECT 'q' RETURNING id, upper(label);
+--
+columns: id (int8 20) | upper (text 25)
+row: 47 | Q
+tag: INSERT 0 1
+
+=== #157 (line 162)
+SELECT * FROM ds_t ORDER BY id;
+--
+columns: id (int8 20) | label (text 25)
+row: 41 | x
+row: 43 | y
+row: 45 | usr
+row: 47 | q
+row: 100 | z
+row: 101 | sys
+tag: SELECT 6
+
+=== #158 (line 163)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #159 (line 164)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+transaction status: T
+
+=== #160 (line 165)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 41 | NULL
+tag: INSERT 0 1
+transaction status: T
+
+=== #161 (line 166)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #162 (line 167)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 49 | NULL
+tag: INSERT 0 1
+
+=== #163 (line 168)
+TRUNCATE ds_t CONTINUE IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #164 (line 169)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 51 | NULL
+tag: INSERT 0 1
+
+=== #165 (line 170)
+TRUNCATE ds_t RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #166 (line 171)
+INSERT INTO ds_t DEFAULT VALUES RETURNING *;
+--
+columns: id (int8 20) | label (text 25)
+row: 41 | NULL
+tag: INSERT 0 1
+
+=== #167 (line 172)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE

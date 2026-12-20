@@ -12,8 +12,8 @@ from psql.run import docker
 SOURCE = docker(os.getenv("KRAIT_PORT", "47391"))
 DEST = docker(os.getenv("KRAIT_RESTORE_PORT", "47392"))
 REF = ["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
-TABLES = ["public.goods", "warehouse.stock"]
-CLEAN = b"DROP TABLE public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+TABLES = ["public.goods", "warehouse.stock", "public.orders"]
+CLEAN = b"DROP TABLE public.orders, public.goods, warehouse.stock; DROP SEQUENCE warehouse.batch_no; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
@@ -44,6 +44,12 @@ def main():
             assert b"FUNCTION public.price_plus" in data and b"FUNCTION warehouse.stamp_goods" in data
             assert b"CREATE TRIGGER stamp_goods" in data
             assert b"ADD CONSTRAINT" in data and b"CREATE INDEX" in data
+            assert b"CREATE SEQUENCE warehouse.batch_no" in data
+            assert b"GENERATED ALWAYS AS IDENTITY" in data
+            assert b"orders_qty_check" in data and b"UNIQUE (ref)" in data
+            assert b"orders_sku_fk" in data and b"ON DELETE CASCADE" in data
+            if not args:
+                assert b"setval" in data and data.index(b"COPY public.orders") < data.index(b"ADD CONSTRAINT orders_sku_fk")
             assert (b"COPY public.goods" in data) == (not args)
             for name, client in [("PostgreSQL", REF), ("Krait", DEST)]:
                 sql(client, data)
@@ -54,6 +60,8 @@ def main():
                     restored = checksums(client, empty=bool(args))
                     if not args:
                         assert restored == original, (original, restored)
+                        assert sql(client, b"SELECT nextval('warehouse.batch_no'),nextval('public.orders_id_seq'),nextval('public.orders_ref_seq');") == b"66|16|12\n"
+                        assert sql(client, b"BEGIN; DELETE FROM warehouse.stock WHERE sku=1; SELECT count(*) FROM public.orders; ROLLBACK;") == b"1\n"
                     print(name, args or "COPY", restored)
                 finally:
                     sql(client, CLEAN)

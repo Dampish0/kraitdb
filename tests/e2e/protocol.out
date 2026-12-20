@@ -454,6 +454,87 @@ Z 49
 -- remove probe
 C 44454c455445203100
 Z 49
+-- insert returning
+1
+t 00020000001700000019
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 1), ('b', True, 2, 25, -1, -1, 1)]
+D 0002000000040000006300000005747269616c
+C 494e534552542030203100
+Z 49
+-- update conflict returning
+1
+t 0003000000170000001900000017
+T [('a', True, 1, 23, 4, -1, 0), ('upper', False, 0, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 0), ('upper', False, 0, 25, -1, -1, 0)]
+D 0002000000023939000000074348414e474544
+C 494e534552542030203100
+Z 49
+-- nothing returning
+1
+t 00020000001700000019
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+C 494e534552542030203000
+Z 49
+-- update returning
+1
+t 00020000001900000017
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+D 000200000002393900000005616761696e
+C 555044415445203100
+Z 49
+-- delete returning
+1
+t 000100000017
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+D 000200000002393900000005616761696e
+C 44454c455445203100
+Z 49
+-- constraint setup
+C 435245415445205441424c4500
+Z 49
+-- check detail
+1
+2
+E {'S': 'ERROR', 'C': '23514', 'M': 'new row for relation "proto_child" violates check constraint "proto_child_id_check"', 'D': 'Failing row contains (-1, 1).'}
+Z 49
+-- not null detail
+1
+2
+E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "id" of relation "proto_child" violates not-null constraint', 'D': 'Failing row contains (null, 1).'}
+Z 49
+-- missing parent detail
+1
+2
+E {'S': 'ERROR', 'C': '23503', 'M': 'insert or update on table "proto_child" violates foreign key constraint "proto_child_p_fkey"', 'D': 'Key (p)=(99) is not present in table "proto_data".'}
+Z 49
+-- savepoint
+C 424547494e00
+C 53415645504f494e5400
+C 494e534552542030203100
+Z 54
+-- referenced parent detail
+1
+2
+E {'S': 'ERROR', 'C': '23503', 'M': 'update or delete on table "proto_data" violates foreign key constraint "proto_child_p_fkey" on table "proto_child"', 'D': 'Key (a)=(1) is still referenced from table "proto_child".'}
+Z 45
+-- rollback to
+1
+2
+C 524f4c4c4241434b00
+Z 54
+-- constraint cleanup
+C 434f4d4d495400
+C 44524f50205441424c4500
+Z 49
 -- disconnect during copy
 disconnected
 -- routine setup

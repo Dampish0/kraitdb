@@ -1,20 +1,25 @@
-       List of relations
- Schema | Name  | Type  | Owner 
---------+-------+-------+-------
- public | goods | table | krait
-(1 row)
+             List of relations
+ Schema |      Name      |   Type   | Owner 
+--------+----------------+----------+-------
+ public | goods          | table    | krait
+ public | orders         | table    | krait
+ public | orders_id_seq  | sequence | krait
+ public | orders_ref_seq | sequence | krait
+(4 rows)
 
-       List of relations
- Schema | Name  | Type  | Owner 
---------+-------+-------+-------
- public | goods | table | krait
-(1 row)
+        List of relations
+ Schema |  Name  | Type  | Owner 
+--------+--------+-------+-------
+ public | goods  | table | krait
+ public | orders | table | krait
+(2 rows)
 
-                                    List of relations
- Schema | Name  | Type  | Owner | Persistence | Access method | Size  |    Description    
---------+-------+-------+-------+-------------+---------------+-------+-------------------
- public | goods | table | krait | permanent   | heap          | 16 kB | Product directory
-(1 row)
+                                       List of relations
+ Schema |  Name  | Type  | Owner | Persistence | Access method |    Size    |    Description    
+--------+--------+-------+-------+-------------+---------------+------------+-------------------
+ public | goods  | table | krait | permanent   | heap          | 16 kB      | Product directory
+ public | orders | table | krait | permanent   | heap          | 8192 bytes | 
+(2 rows)
 
                           Table "public.goods"
  Column  |         Type          | Collation | Nullable |    Default     
@@ -46,12 +51,14 @@ Triggers:
 Access method: heap
 
                 List of relations
- Schema |      Name      | Type  | Owner | Table 
---------+----------------+-------+-------+-------
+ Schema |      Name      | Type  | Owner | Table  
+--------+----------------+-------+-------+--------
  public | goods_code_key | index | krait | goods
  public | goods_label    | index | krait | goods
  public | goods_pkey     | index | krait | goods
-(3 rows)
+ public | orders_pkey    | index | krait | orders
+ public | orders_ref_key | index | krait | orders
+(5 rows)
 
         List of schemas
    Name    |       Owner       
@@ -104,5 +111,35 @@ Access method: heap
  token    | uuid      |           |          | 
 Indexes:
     "stock_pkey" PRIMARY KEY, btree (sku)
+Referenced by:
+    TABLE "orders" CONSTRAINT "orders_sku_fk" FOREIGN KEY (sku) REFERENCES warehouse.stock(sku) ON UPDATE CASCADE ON DELETE CASCADE
+
+                            Table "public.orders"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ id     | integer |           | not null | nextval('orders_id_seq'::regclass)
+ ref    | integer |           | not null | generated always as identity
+ sku    | integer |           |          | 
+ qty    | integer |           |          | 
+Indexes:
+    "orders_pkey" PRIMARY KEY, btree (id)
+    "orders_ref_key" UNIQUE CONSTRAINT, btree (ref)
+Check constraints:
+    "orders_qty_check" CHECK (qty > 0)
+Foreign-key constraints:
+    "orders_sku_fk" FOREIGN KEY (sku) REFERENCES warehouse.stock(sku) ON UPDATE CASCADE ON DELETE CASCADE
+
+             List of relations
+ Schema |      Name      |   Type   | Owner 
+--------+----------------+----------+-------
+ public | orders_id_seq  | sequence | krait
+ public | orders_ref_seq | sequence | krait
+(2 rows)
+
+            List of relations
+  Schema   |   Name   |   Type   | Owner 
+-----------+----------+----------+-------
+ warehouse | batch_no | sequence | krait
+(1 row)
 
 Expanded display is on.

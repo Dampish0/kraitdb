@@ -28,11 +28,23 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 1 | Original table, no index list |
 | 2 | Types table if the record ends at the primary key, otherwise indexed table with a counted index list |
 | 3 | Table with mandatory index list |
-| 4 | Legacy table. An exact end after the indexes identifies the types/PL layout. Otherwise a complete namespace trailer is required. |
-| 5 | Current table, with a little-endian u16 declared array rank after each column type OID, element typmods and mandatory namespace trailer |
+| 4 | Legacy only. DML stored a small-key flag and identity mode per column and a mandatory rule list. Types/PL ended after indexes. Catalog appended a namespace trailer. |
+| 5 | Ranked columns with element typmods and namespace trailer, without DML flags or rules |
+| 6 | Current table. Ranked columns, legacy small-key flag, identity mode, defaults, indexes, named constraints and namespace trailer |
 | 83 | Namespace |
-| 241 | Routine |
-| 242, 243 | Enabled and disabled trigger, respectively |
+| 241 | Routine, versions 1 and 2 |
+| 242 | Enabled trigger, versions 1 and 2 |
+| 243 | Disabled trigger, versions 1 and 2 |
+| 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
+
+Only table tag 6 and object versions 2 are written for new definitions.
+For tag 4 the reader tries the complete DML layout, including the rule
+count and end-of-record check, then the two earlier layouts. The v6
+constraint list stores a u32 OID, name, validation flag and either a CHECK
+expression or a foreign key with both column lists, parent relation key,
+match mode and referential actions. The key combines the namespace OID and
+local name. Moving a referenced table rewrites incoming keys in the same
+transaction. Schema renames preserve the OID.
 
 The trailer stores a little-endian namespace OID, owner name and counted
 comments keyed by object OID and column number (zero for a table or index).
@@ -58,8 +70,10 @@ comments. Rollback reloads definitions. Standby replay uses the same loader.
 
 The built-in namespaces include pg_catalog 11, pg_toast 99, public 2200 and
 information_schema 13317. New schemas reserve an empty relation in the same
-logged allocator as heaps and indexes, starting at 16384. Constraint OIDs
-reuse their owning index OID in a separate catalog. Attribute defaults
+logged allocator as heaps and indexes, starting at 16384. Primary and unique constraint OIDs
+reuse their owning index OID in a separate catalog. New CHECK and foreign
+key constraints use the logged OID allocator. Imported DML rules have
+derived identifiers until rewritten. Attribute defaults
 currently derive an ID from the table and ordinal. That ID can change on
 column removal and is not an independent persistent allocation.
 
@@ -74,7 +88,7 @@ Writes to system relations are rejected. The committed snapshot used by
 extended Parse includes namespaces. Inside a transaction the writer sees
 its uncommitted changes.
 
-`pg_constraint` exposes PRIMARY KEY and UNIQUE. NOT NULL is an attribute
+`pg_constraint` exposes PRIMARY KEY, UNIQUE, CHECK and foreign keys. NOT NULL is an attribute
 flag in PostgreSQL 17. The information schema also represents it as CHECK.
 Ordinals follow Krait's dense physical column list. DROP COLUMN leaves no
 dropped-column placeholder. The pg_class estimate is -1 until statistics
@@ -120,7 +134,7 @@ with a top-level sort or limit in the CTE.
 
 Use disposable empty databases, the cached postgres:17-alpine image and
 the reference server from tests/e2e/reference.sh. The psql runner compares
-the complete stdout from fourteen meta-commands with the PostgreSQL recording.
+the complete stdout from seventeen meta-commands with the PostgreSQL recording.
 The dump runner uses pg_dump and psql from the same image, with
 ON_ERROR_STOP enabled for restores. It compares SHA-256 of ordered COPY
 streams for each table. KRAIT_PORT defaults to 47391 and KRAIT_RESTORE_PORT
@@ -133,9 +147,14 @@ python -B tests/clients/pgdump.py
 ```
 
 The fixture includes SQL and trigger functions, a row trigger, array, range,
-network and UUID columns, two schemas and comments. Each restore checks the
-function result, trigger effect and table comment. The full restore also
-compares ordered COPY checksums. Thirteen of fourteen psql commands match exactly. The runner reports a
+network and UUID columns, two schemas, comments, a standalone sequence,
+serial and identity columns, CHECK, UNIQUE and a cascading foreign key.
+PostgreSQL 17 emits the validated CHECK inline and the unique and foreign
+keys after COPY. Each restore checks the function result, trigger effect
+and table comment. Full restores compare three ordered COPY checksums,
+the next values of all three sequences and the result of a cascading delete.
+
+Sixteen of seventeen psql commands match exactly. The runner reports a
 difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
 and reports 16 kB for goods. Krait has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.

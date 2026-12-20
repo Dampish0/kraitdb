@@ -32,10 +32,10 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                     1002 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
-                columns.push(ColumnDef { dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
+                columns.push(ColumnDef { identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
-        let table = Table { name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
+        let table = Table { rules: Vec::new(),name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
             primary_key: Vec::new(), indexes: Vec::new(), comments: BTreeMap::new() };
         out.insert(table.key(),table);
     }
@@ -118,10 +118,29 @@ fn expression(e: &sql::Expr) -> Option<String> {
     Some(match &e.kind {
         Null => "NULL".to_string(), Bool(b) => b.to_string(), Number(n) => n.clone(),
         String(s) => format!("'{}'",s.replace('\'',"''")),
+        Column {name,..} => quote(name),
+        IsNull {operand,negated} => format!("({} IS {}NULL)",expression(operand)?,if *negated {"NOT "} else {""}),
+        Unary {op,operand} => format!("{}{}",match op {
+            sql::UnaryOp::Not=>"NOT ",sql::UnaryOp::Minus=>"-",sql::UnaryOp::Plus=>"+",sql::UnaryOp::Other(op)=>op.as_str()
+        },expression(operand)?),
         Binary {op,left,right} => format!("({} {} {})",expression(left)?,op.symbol(),expression(right)?),
         Cast {operand,type_name} => format!("{}::{}",expression(operand)?,type_name.name),
         Function {name,args,..} => {
-            if name.starts_with("current_") { name.to_ascii_uppercase() }
+            if name == "array" {
+                let items:Option<Vec<_>> = args.iter().map(expression).collect();
+                format!("ARRAY[{}]",items?.join(", "))
+            } else if let Some(axes) = name.strip_prefix("#get") {
+                let mut it = args.iter();
+                let mut out = expression(it.next()?)?;
+                for axis in axes.chars() {
+                    out.push('[');
+                    if matches!(axis,'i'|'b'|'l') { out.push_str(&expression(it.next()?)?); }
+                    if axis!='i' { out.push(':'); }
+                    if matches!(axis,'r'|'b') { out.push_str(&expression(it.next()?)?); }
+                    out.push(']');
+                }
+                out
+            } else if name.starts_with("current_") { name.to_ascii_uppercase() }
             else {
                 let args: Option<Vec<_>> = args.iter().map(expression).collect();
                 format!("{}({})",name,args?.join(", "))
@@ -131,8 +150,17 @@ fn expression(e: &sql::Expr) -> Option<String> {
     })
 }
 
-pub(super) fn default_sql(c: &ColumnDef) -> Option<String> {
+fn default_sql(db:&Engine,c: &ColumnDef) -> Option<String> {
+    if c.identity.is_some() { return None; }
     let e = c.default.as_ref()?;
+    if let ExprKind::Function {name,args,..} = &e.kind {
+        if name=="nextval" {
+            if let ExprKind::String(raw) = &args.first()?.kind {
+                let oid = db.reg_oid("regclass",raw)?;
+                return Some(format!("nextval('{}'::regclass)",db.reg_name(2205,oid).replace('\'',"''")));
+            }
+        }
+    }
     let mut s = expression(e)?;
     if matches!(e.kind,ExprKind::String(_)) { s.push_str("::"); s.push_str(c.ty.name()); }
     Some(s)
@@ -148,6 +176,14 @@ fn row_type(relation: u32) -> u32 {
     0
 }
 
+/// PostgreSQL implements both sides of an FK with internal triggers.
+/// psql and pg_dump use this flag to decide whether to query constraints.
+fn has_triggers(db:&Engine,t:&Table) -> bool {
+    db.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid) ||
+        t.rules.iter().any(|r| matches!(r.test,constraints::Test::Foreign(_))) ||
+        !db.incoming(&t.key()).is_empty()
+}
+
 fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
     let (oid,name,kind,n,am) = match index {
         Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len(),403),
@@ -161,8 +197,8 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
         ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(0)),
         ("reltuples",Value::Float8(-1.0)),("relallvisible",I(0)),("reltoastrelid",id(0)),
         ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text("p")),
-        ("relnatts",num(n)),("relchecks",I(0)),("relispopulated",B(true)),("relreplident",text(if kind=="r" {"d"} else {"n"})),
-        ("relhastriggers",B(db.objects.triggers.values().any(|(tr,_)| tr.table_oid==oid))),("relrewrite",id(0))]);
+        ("relnatts",num(n)),("relchecks",num(if index.is_some() {0} else {t.rules.iter().filter(|r| matches!(r.test,constraints::Test::Check(_))).count()})),("relispopulated",B(true)),("relreplident",text(if kind=="r" {"d"} else {"n"})),
+        ("relhastriggers",B(index.is_none() && oid>=16384 && has_triggers(db,t))),("relrewrite",id(0))]);
 }
 
 fn attribute(rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool) {
@@ -173,8 +209,8 @@ fn attribute(rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool) {
     rows.push(&[("attrelid",id(oid)),("attname",text(&c.name)),("atttypid",id(ty)),("attnum",num(at)),
         ("attlen",I(i32::from(len))),("attcacheoff",I(-1)),("atttypmod",I(c.typmod())),("attndims",I(i32::from(c.dimensions))),
         ("attbyval",B(matches!(len,1|2|4|8))),("attalign",text(align)),("attstorage",text(storage)),
-        ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && c.default.is_some())),
-        ("attidentity",text("")),("attgenerated",text("")),("attislocal",B(true)),("attinhcount",I(0)),
+        ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && c.default.is_some() && c.identity.is_none())),
+        ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text("")),("attislocal",B(true)),("attinhcount",I(0)),
         ("attcollation",id(if c.ty.is_text() { 100 } else { 0 }))]);
 }
 
@@ -216,6 +252,7 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("connamespace",id(t.schema)),("contype",text(if x.owner==Owner::Primary { "p" } else { "u" })),
             ("convalidated",B(true)),("conrelid",id(t.oid)),("contypid",id(0)),("conindid",id(x.oid)),
             ("conparentid",id(0)),("confrelid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),
+            ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
             ("connoinherit",B(true)),("conkey",text(&format!("{{{}}}",keys.join(","))))]),
         _ => {}
     }
@@ -272,7 +309,7 @@ fn procs(rows: &mut Rows) {
     }
 }
 
-fn columns(rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
+fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
     for (n,c) in t.columns.iter().enumerate() {
         let (precision,scale,radix) = match c.ty {
             Type::Int2 => (I(16),I(0),I(2)), Type::Float4 => (I(24),N,I(2)),
@@ -286,14 +323,21 @@ fn columns(rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
         };
         let len = if c.ty.is_text() { c.max_length } else { None };
         let mut fields = base.to_vec();
+        if let Some(always) = c.identity {
+            fields.push(("identity_generation",text(if always {"ALWAYS"} else {"BY DEFAULT"})));
+            if let Some(s) = db.owned(&t.key(),Some(&c.name)).first() {
+                fields.extend([("identity_start",text(&s.start.to_string())),("identity_increment",text(&s.step.to_string())),
+                    ("identity_maximum",text(&s.max.to_string())),("identity_minimum",text(&s.min.to_string())),("identity_cycle",yn(s.cycle))]);
+            }
+        }
         fields.extend([
             ("column_name",text(&c.name)),("ordinal_position",num(n.saturating_add(1))),
-            ("column_default",default_sql(c).map(Value::Text).unwrap_or(N)),("is_nullable",yn(!c.not_null)),
+            ("column_default",default_sql(db,c).map(Value::Text).unwrap_or(N)),("is_nullable",yn(!c.not_null)),
             ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else {c.ty.name()})),("udt_name",text(c.ty.internal_name())),("udt_schema",text("pg_catalog")),
             ("character_maximum_length",len.map(num).unwrap_or(N)),
             ("character_octet_length",len.and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
             ("numeric_precision",precision),("numeric_scale",scale),("numeric_precision_radix",radix),
-            ("is_identity",yn(false)),("is_generated",text("NEVER")),("is_updatable",yn(true)),
+            ("is_identity",yn(c.identity.is_some())),("is_generated",text("NEVER")),("is_updatable",yn(true)),
             ("is_self_referencing",yn(false)),("dtd_identifier",text(&n.saturating_add(1).to_string()))]);
         rows.push(&fields);
     }
@@ -312,7 +356,7 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
             fields.extend([("table_type",text("BASE TABLE")),("is_insertable_into",yn(true)),("is_typed",yn(false))]);
             rows.push(&fields);
         }
-        "columns" => columns(rows,t,&base),
+        "columns" => columns(db,rows,t,&base),
         "role_table_grants"|"column_privileges" => {
             for privilege in ["SELECT","INSERT","UPDATE","REFERENCES","DELETE","TRIGGER","TRUNCATE"] {
                 let mut fields = base.to_vec();
@@ -451,13 +495,19 @@ impl Engine {
                 for (n,c) in t.columns.iter().enumerate() { attribute(&mut rows,t.oid,n,c,false); }
             }
         }
+        for seq in self.objects.sequences.values() {
+            sequence_rows(self,&mut rows,seq)?;
+        }
         for t in self.tables.values() {
             self.check_cancel()?;
+            if matches!(name,"pg_constraint"|"table_constraints"|"check_constraints"|"key_column_usage"|"referential_constraints"|"pg_depend") {
+                rule_rows(self,&mut rows,t)?;
+            }
             match name {
                 "pg_class" => class(self,&mut rows,t,None),
                 "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(&mut rows,t.oid,n,c,false); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
-                    if let Some(expr) = default_sql(c) {
+                    if let Some(expr) = default_sql(self,c) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
                         rows.push(&[("oid",id(oid)),("adrelid",id(t.oid)),("adnum",num(n.saturating_add(1))),("adbin",text(&expr))]);
                     }
@@ -466,7 +516,7 @@ impl Engine {
                     rows.push(&[("objoid",id(*oid)),("classoid",id(1259)),("objsubid",num(*n)),("description",text(comment))]);
                 }
                 "pg_tables" => rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
-                    ("tableowner",text(&t.owner)),("hastriggers",B(self.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid))),("hasindexes",B(!t.indexes.is_empty()))]),
+                    ("tableowner",text(&t.owner)),("hastriggers",B(has_triggers(self,t))),("hasindexes",B(!t.indexes.is_empty()))]),
                 _ if table.schema == 13317 => information(self,&mut rows,t),
                 _ => {}
             }
@@ -643,4 +693,159 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Sequence counters are separate from transactional table rows. Read the
+/// durable reservation only when a view actually displays its value.
+fn sequence_rows(db:&Engine, rows:&mut Rows, s:&sequence::Sequence) -> Result<(),SqlError> {
+    use Value::Int8 as L;
+    let schema = db.space_name(s.schema);
+    let ty = match s.width { 2=>Type::Int2,4=>Type::Int4,_=>Type::Int8 };
+    let owner = s.owner.as_ref().and_then(|(key,col)| {
+        let t = db.tables.get(key)?;
+        let i = t.column_index(col)?;
+        Some((t,i,t.columns.get(i)?.identity.is_some()))
+    });
+    match rows.table.name.as_str() {
+        "pg_class" => rows.push(&[("oid",id(s.id)),("relname",text(&s.name)),("relnamespace",id(s.schema)),
+            ("relkind",text("S")),("reltype",id(0)),("reloftype",id(0)),("relowner",id(10)),("relam",id(0)),
+            ("relfilenode",id(s.heap)),("reltablespace",id(0)),("relpages",I(1)),("reltuples",Value::Float8(1.0)),
+            ("relallvisible",I(0)),("reltoastrelid",id(0)),("relpersistence",text("p")),("relnatts",I(3)),
+            ("relchecks",I(0)),("relispopulated",B(true)),("relreplident",text("n")),("relrewrite",id(0))]),
+        "pg_sequence" => rows.push(&[("seqrelid",id(s.id)),("seqtypid",id(ty.oid())),("seqstart",L(s.start)),
+            ("seqincrement",L(s.step)),("seqmax",L(s.max)),("seqmin",L(s.min)),("seqcache",L(s.cache)),("seqcycle",B(s.cycle))]),
+        "pg_sequences" => {
+            let (last,called) = s.state(&db.tx()?)?;
+            rows.push(&[("schemaname",text(schema)),("sequencename",text(&s.name)),("sequenceowner",text(&db.settings.user)),
+                ("data_type",id(ty.oid())),("start_value",L(s.start)),("min_value",L(s.min)),("max_value",L(s.max)),
+                ("increment_by",L(s.step)),("cycle",B(s.cycle)),("cache_size",L(s.cache)),("last_value",if called {L(last)} else {N})]);
+        }
+        "sequences" if !matches!(owner,Some((_,_,true))) => {
+            rows.push(&[("sequence_catalog",text(&db.settings.database)),("sequence_schema",text(schema)),("sequence_name",text(&s.name)),
+                ("data_type",text(ty.name())),("numeric_precision",I(s.width.saturating_mul(8))),("numeric_precision_radix",I(2)),
+                ("numeric_scale",I(0)),("start_value",text(&s.start.to_string())),("minimum_value",text(&s.min.to_string())),
+                ("maximum_value",text(&s.max.to_string())),("increment",text(&s.step.to_string())),("cycle_option",yn(s.cycle))]);
+        }
+        "pg_depend" => if let Some((t,i,identity)) = owner {
+            rows.push(&[("classid",id(1259)),("objid",id(s.id)),("objsubid",I(0)),("refclassid",id(1259)),
+                ("refobjid",id(t.oid)),("refobjsubid",num(i.saturating_add(1))),("deptype",text(if identity {"i"} else {"a"}))]);
+            if !identity && t.columns.get(i).map_or(false,|c| c.default.is_some()) {
+                rows.push(&[("classid",id(2604)),("objid",id(t.oid.wrapping_mul(1601).wrapping_add(i as u32))),
+                    ("objsubid",I(0)),("refclassid",id(1259)),("refobjid",id(s.id)),("refobjsubid",I(0)),("deptype",text("n"))]);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn action(a:&sql::Action) -> (&'static str,&'static str) {
+    match a {
+        sql::Action::NoAction=>("a","NO ACTION"),sql::Action::Restrict=>("r","RESTRICT"),
+        sql::Action::Cascade=>("c","CASCADE"),sql::Action::SetNull(_)=>("n","SET NULL"),
+        sql::Action::SetDefault(_)=>("d","SET DEFAULT"),
+    }
+}
+
+pub(super) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<String> {
+    let mut out = match &r.test {
+        constraints::Test::Check(expr) => {
+            let clause = expression(expr)?;
+            if pretty && matches!(expr.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
+                format!("CHECK {}",clause)
+            } else { format!("CHECK ({})",clause) }
+        }
+        constraints::Test::Foreign(f) => {
+            let names = |cols:&[String]| cols.iter().map(|n| quote(n)).collect::<Vec<_>>().join(", ");
+            let parent = db.tables.get(&f.parent)?;
+            let mut def = format!("FOREIGN KEY ({}) REFERENCES {}({})",names(&f.columns),
+                db.reg_name(2205,parent.oid),names(&f.keys));
+            if f.full { def.push_str(" MATCH FULL"); }
+            for (event,a) in [("UPDATE",&f.update),("DELETE",&f.delete)] {
+                if matches!(a,sql::Action::NoAction) { continue; }
+                def.push_str(&format!(" ON {} {}",event,action(a).1));
+                if let sql::Action::SetNull(cols) | sql::Action::SetDefault(cols) = a {
+                    if !cols.is_empty() {
+                        def.push_str(&format!(" ({})",cols.iter().map(|c| quote(&c.name)).collect::<Vec<_>>().join(", ")));
+                    }
+                }
+            }
+            def
+        }
+    };
+    if !r.valid { out.push_str(" NOT VALID"); }
+    Some(out)
+}
+
+fn ordinals(keys:&[usize]) -> Value {
+    if keys.is_empty() { return N; }
+    text(&format!("{{{}}}",keys.iter().map(|n| n.saturating_add(1).to_string()).collect::<Vec<_>>().join(",")))
+}
+
+/// pg_constraint and the information schema use the same ordinal mapping.
+fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlError> {
+    let view = rows.table.name.as_str();
+    let schema = db.space_name(t.schema);
+    let database = &db.settings.database;
+    let base = [("constraint_catalog",text(database)),("constraint_schema",text(schema)),
+        ("table_catalog",text(database)),("table_schema",text(schema)),("table_name",text(&t.name))];
+    if view=="check_constraints" {
+        for (i,c) in t.columns.iter().enumerate().filter(|(_,c)| c.not_null) {
+            let mut fields = base.to_vec();
+            fields.push(("constraint_name",text(&format!("{}_{}_{}_not_null",t.schema,t.oid,i.saturating_add(1)))));
+            fields.push(("check_clause",text(&format!("{} IS NOT NULL",quote(&c.name)))));
+            rows.push(&fields);
+        }
+    }
+    for r in &t.rules {
+        let mut fields = base.to_vec();
+        let fk = matches!(r.test,constraints::Test::Foreign(_));
+        fields.extend([("constraint_name",text(&r.name)),("constraint_type",text(if fk {"FOREIGN KEY"} else {"CHECK"})),
+            ("is_deferrable",yn(false)),("initially_deferred",yn(false)),("enforced",yn(true))]);
+        if view=="table_constraints" { rows.push(&fields); continue; }
+        fields.extend([("oid",id(r.oid)),("conname",text(&r.name)),("connamespace",id(t.schema)),
+            ("contype",text(if fk {"f"} else {"c"})),("convalidated",B(r.valid)),("conrelid",id(t.oid)),
+            ("contypid",id(0)),("conparentid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),("connoinherit",B(fk))]);
+        match &r.test {
+            constraints::Test::Check(expr) => {
+                if !matches!(view,"pg_constraint"|"check_constraints") { continue; }
+                let keys:Vec<_> = constraints::references(&constraints::check(t,expr)?).into_iter().collect();
+                let clause = expression(expr).map_or(N,Value::Text);
+                fields.extend([("conkey",ordinals(&keys)),("conbin",clause.clone()),("check_clause",clause),
+                    ("conindid",id(0)),("confrelid",id(0)),("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" "))]);
+                rows.push(&fields);
+            }
+            constraints::Test::Foreign(f) => {
+                let p = db.tables.get(&f.parent).ok_or_else(no_transaction)?;
+                let keys:Vec<_> = f.columns.iter().filter_map(|n| t.column_index(n)).collect();
+                let refs:Vec<_> = f.keys.iter().filter_map(|n| p.column_index(n)).collect();
+                let ix = p.indexes.iter().find(|x| x.spec.unique && x.keys.len()==refs.len() && x.keys.iter().all(|i| refs.contains(i)));
+                let (u,update) = action(&f.update);
+                let (d,delete) = action(&f.delete);
+                match view {
+                    "pg_constraint" => {
+                        fields.extend([("conindid",id(ix.map_or(0,|x| x.oid))),("confrelid",id(p.oid)),("conkey",ordinals(&keys)),
+                            ("confkey",ordinals(&refs)),("confupdtype",text(u)),("confdeltype",text(d)),("confmatchtype",text(if f.full {"f"} else {"s"}))]);
+                        rows.push(&fields);
+                    }
+                    "referential_constraints" => {
+                        fields.extend([("unique_constraint_catalog",text(database)),("unique_constraint_schema",text(db.space_name(p.schema))),
+                            ("unique_constraint_name",ix.map_or(N,|x| text(&x.spec.name))),("match_option",text(if f.full {"FULL"} else {"NONE"})),
+                            ("update_rule",text(update)),("delete_rule",text(delete))]);
+                        rows.push(&fields);
+                    }
+                    "key_column_usage" => for (n,(col,key)) in f.columns.iter().zip(&refs).enumerate() {
+                        let mut row = fields.clone();
+                        let position = ix.and_then(|x| x.keys.iter().position(|k| k==key)).map_or(N,|i| num(i.saturating_add(1)));
+                        row.extend([("column_name",text(col)),("ordinal_position",num(n.saturating_add(1))),("position_in_unique_constraint",position)]);
+                        rows.push(&row);
+                    }
+                    "pg_depend" => rows.push(&[("classid",id(2606)),("objid",id(r.oid)),("objsubid",I(0)),("refclassid",id(1259)),
+                        ("refobjid",id(p.oid)),("refobjsubid",I(0)),("deptype",text("n"))]),
+                    _=>{}
+                }
+            }
+        }
+    }
+    Ok(())
 }

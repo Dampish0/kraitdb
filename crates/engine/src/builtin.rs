@@ -112,6 +112,7 @@ fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
 
 impl Engine {
     fn relation(&self,oid: u32) -> Option<(u32,&str)> {
+        if let Some(s) = self.objects.sequences.values().find(|s| s.id == oid) { return Some((s.schema,&s.name)); }
         for t in self.tables.values().chain(self.virtuals.values()) {
             if t.oid == oid { return Some((t.schema,&t.name)); }
             if let Some(x) = t.indexes.iter().find(|x| x.oid == oid) { return Some((t.schema,&x.spec.name)); }
@@ -119,7 +120,7 @@ impl Engine {
         None
     }
 
-    fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
+    pub(super) fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
         if let Ok(n) = s.parse::<u32>() { return Some(n); }
         if kind == "regtype" { return type_oid(s); }
         let n = object(s)?;
@@ -137,6 +138,7 @@ impl Engine {
             "regclass" => {
                 let schema = self.resolve_schema(&n);
                 let key = namespace::key(schema,&n.name);
+                if let Some(s) = self.objects.sequences.get(&key) { return Some(s.id); }
                 if let Some(t) = self.tables.get(&key).or_else(|| self.virtuals.get(&key)) { return Some(t.oid); }
                 self.tables.values().filter(|t| t.schema == schema).find_map(|t|
                     t.indexes.iter().find(|x| x.spec.name == n.name).map(|x| x.oid))
@@ -268,6 +270,11 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_expr" => v.clone(),
         "pg_get_indexdef"|"pg_get_constraintdef" => {
             for t in db.tables.values() {
+                if name=="pg_get_constraintdef" {
+                    if let Some(rule) = t.rules.iter().find(|r| r.oid==oid) {
+                        return Ok(system::rule_sql(db,rule,a.get(1)==Some(&B(true))).map_or(N,S));
+                    }
+                }
                 if let Some(x) = t.indexes.iter().find(|x| x.oid==oid) {
                     if name == "pg_get_constraintdef" {
                         return Ok(if x.owner == index::Owner::None { N } else { S(system::constraint(t,x)) });

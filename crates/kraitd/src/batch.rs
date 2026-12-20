@@ -73,7 +73,7 @@ impl repl::Host for Shared {
 }
 
 /// I includes an implicit transaction until Query completion or Sync.
-/// E is local to the session. A failed block releases the writer immediately.
+/// E is local to the session. A failed subtransaction retains its writer until rollback.
 pub struct Batch<'a> {
     pub settings: engine::Settings,
     saved: Option<engine::Settings>,
@@ -82,6 +82,7 @@ pub struct Batch<'a> {
     admin: bool,
     pub canceled_wait: bool,
     active: bool,
+    begin_lsn: u64,
     refresh: bool,
     ddl: bool,
     plans: engine::Plans,
@@ -91,7 +92,11 @@ pub struct Batch<'a> {
 impl<'a> Batch<'a> {
     pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>, admin: bool) -> Batch<'a> {
         Batch { settings: engine::Settings::new(""), saved: None, refresh: true,
-            shared, admin, canceled_wait: false, status: b'I', active: false, ddl: false, plans: engine::Plans::default(), cancel }
+            shared, admin, canceled_wait: false, status: b'I', begin_lsn: 0, active: false, ddl: false, plans: engine::Plans::default(), cancel }
+    }
+
+    pub fn recoverable(&self) -> bool {
+        self.active && self.shared.lock().engine.has_savepoints()
     }
 
     pub fn standby(&self) -> bool { self.shared.node.standby() }
@@ -131,6 +136,7 @@ impl<'a> Batch<'a> {
             writer.engine.set_plans(self.plans.clone());
             writer.engine.set_cancel(Some(Arc::clone(&self.cancel)));
             writer.engine.begin_batch()?;
+            self.begin_lsn = writer.engine.store()?.position()?;
         }
         self.check_cancel()?;
         if std::mem::take(&mut self.refresh) { writer.engine.settings = self.settings.clone(); }
@@ -144,7 +150,7 @@ impl<'a> Batch<'a> {
 
     pub fn note_statement(&mut self, stmt: &Statement) {
         self.refresh = true;
-        self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
+        self.ddl |= matches!(stmt, Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
     }
@@ -155,7 +161,8 @@ impl<'a> Batch<'a> {
         let ddl = std::mem::take(&mut self.ddl);
         if !std::mem::take(&mut self.active) { return Ok(()); }
         let mut writer = self.shared.lock();
-        let before = writer.engine.store().and_then(|store| store.position());
+        // A sequence-only writer has redo but no transaction decision.
+        let cached_read = writer.engine.took_cached_value();
         let result = writer.engine.end_batch(commit);
         if let Some(saved) = self.saved.take() {
             if !commit || result.is_err() { self.settings = saved; }
@@ -171,7 +178,7 @@ impl<'a> Batch<'a> {
         // Keep the sender, backups and other transactions moving while we
         // wait. Read-only transactions append no decision and never wait.
         let end = published?;
-        if commit && end > before? && !self.shared.node.wait(end, || {
+        if commit && (cached_read || end > self.begin_lsn) && !self.shared.node.wait(end, || {
             Ok(self.cancel.load(Ordering::Relaxed) || self.settings.expired()?)
         })? {
             self.cancel.store(false, Ordering::Relaxed);

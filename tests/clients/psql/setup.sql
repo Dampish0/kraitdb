@@ -9,3 +9,8 @@ COMMENT ON COLUMN public.goods.label IS 'Display name';
 CREATE TABLE warehouse.stock (sku integer PRIMARY KEY, quantity integer NOT NULL DEFAULT 0, tags integer[], span int4range, address inet, token uuid);
 INSERT INTO public.goods VALUES (1,'A','one',true),(2,'B',NULL,false);
 INSERT INTO warehouse.stock VALUES (1,12,'{2,3,NULL}','[1,8)','192.0.2.1','01234567-89ab-cdef-0123-456789abcdef'),(2,0,'{}','empty','::1',NULL);
+CREATE SEQUENCE warehouse.batch_no START WITH 41;
+CREATE TABLE public.orders (id serial PRIMARY KEY, ref integer GENERATED ALWAYS AS IDENTITY (START WITH 10), sku integer CONSTRAINT orders_sku_fk REFERENCES warehouse.stock(sku) ON UPDATE CASCADE ON DELETE CASCADE, qty integer CONSTRAINT orders_qty_check CHECK (qty > 0), UNIQUE(ref));
+INSERT INTO public.orders(sku,qty) VALUES (1,5),(2,9);
+SELECT setval('warehouse.batch_no',65,true);
+SELECT setval('public.orders_id_seq',15,true);

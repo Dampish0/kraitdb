@@ -18,7 +18,7 @@ fn invalid() -> SqlError {
 }
 
 impl Index {
-    fn key(&self, row: &[Value]) -> Result<Row, SqlError> {
+    pub(super) fn key(&self, row: &[Value]) -> Result<Row, SqlError> {
         self.keys.iter().map(|&i| row.get(i).cloned().ok_or_else(invalid)).collect()
     }
 
@@ -31,7 +31,7 @@ impl Index {
             format!("duplicate key value violates unique constraint \"{}\"", self.spec.name)
         };
         let reason = if building { "is duplicated" } else { "already exists" };
-        SqlError::new("23505", message)
+        SqlError::new("23505", message).with_constraint("",&table.name,&self.spec.name)
             .with_detail(format!("Key ({})=({}) {}.", names.join(", "), values.join(", "), reason))
     }
 
@@ -107,7 +107,7 @@ impl Table {
 }
 
 /// Reserve space for the suffix and clip both identifiers at UTF-8 boundaries.
-fn generated(table: &str, columns: &str, suffix: &str) -> String {
+pub(super) fn generated(table: &str, columns: &str, suffix: &str) -> String {
     let mut a = table.to_string();
     let mut b = columns.to_string();
     let extra = suffix.len().saturating_add(if b.is_empty() { 1 } else { 2 });
@@ -120,22 +120,49 @@ fn generated(table: &str, columns: &str, suffix: &str) -> String {
 impl Engine {
     pub fn relation_exists(&self, schema: u32, name: &str) -> bool {
         let key = namespace::key(schema,name);
-        self.tables.contains_key(&key) || self.virtuals.contains_key(&key) ||
+        self.objects.sequences.contains_key(&key) || self.tables.contains_key(&key) || self.virtuals.contains_key(&key) ||
             self.tables.values().any(|t| t.schema == schema && t.indexes.iter().any(|x| x.spec.name == name))
     }
 
-    /// V3 text array keys stopped after the last element. V4 includes
-    /// dimension tie breakers. Replace affected trees atomically on open.
-    pub(super) fn upgrade_arrays(&mut self) -> Result<(), SqlError> {
-        if !self.tables.values().any(|t| t.indexes.iter().any(|i|
+    /// Old text arrays lack dimension tie breakers. DML's small keys used
+    /// int4 tuples and trees. Upgrade the heap and all affected trees under
+    /// the startup transaction, before a client can see the new types.
+    pub(super) fn upgrade_keys(&mut self) -> Result<(), SqlError> {
+        if !self.tables.values().any(|t| t.columns.iter().any(|c| c.small) || t.indexes.iter().any(|i|
             i.spec.columns.iter().any(|c| c.ty == Type::Array(25)))) { return Ok(()); }
         let records = self.tx()?.catalog_scan()?;
         for (oid,bytes) in records {
             if !crate::definition::legacy_keys(oid,&bytes)? { continue; }
             let mut table = self.tables.values().find(|t| t.oid == oid).cloned().ok_or_else(invalid)?;
-            let mut changed = false;
+            let small:Vec<_> = table.columns.iter().enumerate().filter(|(_,c)| c.small).map(|(i,_)| i).collect();
+            let mut changed = !small.is_empty();
+            if changed {
+                let rows = table.scan(&self.tx()?,None)?;
+                let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+                for (tid,mut row) in rows {
+                    for &slot in &small {
+                        let value = row.get_mut(slot).ok_or_else(invalid)?;
+                        if let Value::Int4(n) = value {
+                            *value = Value::Int2(i16::try_from(*n).map_err(|_| invalid())?);
+                        } else if !value.is_null() { return Err(invalid()); }
+                    }
+                    tx.update(table.oid,tid,&row)?;
+                }
+                for &slot in &small {
+                    let c = table.columns.get_mut(slot).ok_or_else(invalid)?;
+                    c.ty = Type::Int2;
+                    c.small = false;
+                }
+                // Updating a heap row can change its TID, including in
+                // indexes that do not contain the converted key.
+                for index in &mut table.indexes {
+                    for (slot,col) in index.keys.iter().zip(&mut index.spec.columns) {
+                        if small.contains(slot) { col.ty = Type::Int2; }
+                    }
+                }
+            }
             for (i,index) in table.indexes.clone().into_iter().enumerate() {
-                if !index.spec.columns.iter().any(|c| c.ty == Type::Array(25)) { continue; }
+                if small.is_empty() && !index.spec.columns.iter().any(|c| c.ty == Type::Array(25)) { continue; }
                 let entries = index.entries(&table,&self.tx()?,&self.settings,None)?;
                 let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)| (key,tid)).collect();
                 let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
@@ -189,7 +216,7 @@ impl Engine {
             columns.push(btree::Column { ty: c.ty, desc, nulls_first });
             if owner != Owner::Primary { labels.push(c.name.clone()); }
         }
-        let taken = |n: &str| n == table.name || self.relation_exists(table.schema,n) || table.indexes.iter().any(|x| x.spec.name == n);
+        let taken = |n: &str| (owner != Owner::None && table.rules.iter().any(|r| r.name==n)) || n == table.name || self.relation_exists(table.schema,n) || table.indexes.iter().any(|x| x.spec.name == n);
         let name = match name {
             Some(n) if taken(&n) => return Err(SqlError::new("42P07", format!("relation \"{}\" already exists", n))),
             Some(n) => n,
@@ -247,6 +274,7 @@ impl Engine {
             if self.tables.contains_key(&namespace::key(schema,name)) {
                 return Err(SqlError::new("42809", format!("\"{}\" is not an index", name)));
             }
+            self.guard_index(schema,name)?;
             let found = self.tables.values_mut().find_map(|t| {
                 if t.schema != schema { return None; }
                 let i = t.indexes.iter().position(|x| &x.spec.name == name)?;

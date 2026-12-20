@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -406,12 +406,142 @@ def crash(root, n, audit=False):
     print(n, "kills passed,", acks, "ACKs,", len(committed) - acks, "unacknowledged commits")
 
 
+def dml(root, n):
+    """Kill before, during and after commit. Verify every recovered prefix."""
+    seen, committed = set(), set()
+    acks = 0
+
+    def allocate(c, status):
+        value = int(query(c, "select nextval('numbers')", status).rows[0][0])
+        assert value not in seen, value
+        seen.add(value)
+        return value
+
+    def verify(c, possible):
+        actual = {int(i) for i, in query(c, "select id from parent").rows}
+        assert actual == committed or possible is not None and actual == committed | {possible}
+        committed.update(actual)
+        children = query(c, "select id,p,n from child order by id").rows
+        assert children == [[str(i), str(i), "1"] for i in sorted(actual)]
+        assert not query(c, "select c.id from child c left join parent p on c.p=p.id where p.id is null or c.n<=0").rows
+        error(c, "select * from discarded", "42P01")
+        allocate(c, "I")
+
+    with server(root), connect() as c:
+        query(c, """create sequence numbers cache 7;
+                 create table parent(id bigint primary key);
+                 create table child(id bigint primary key, p bigint references parent on delete cascade
+                    on update cascade, n int check(n>0)); create index by_parent on child(p)""")
+    for step in range(n):
+        possible = None
+        with server(root) as proc, connect() as c:
+            query(c, "begin", "T")
+            i = allocate(c, "T")
+            query(c, f"insert into parent values({i}); insert into child values({i},{i},1); savepoint keep", "T")
+            allocate(c, "T")
+            query(c, f"create table discarded(i int); update parent set id=-id where id={i}", "T")
+            assert query(c, f"select p from child where id={i}", "T").rows == [[str(-i)]]
+            query(c, "delete from parent", "T")
+            assert not query(c, "select * from child", "T").rows
+            error(c, "insert into child values(-1,0,0)", "23514", "E")
+            query(c, "rollback to keep", "T")
+            if step % 3 == 0:
+                query(c, "commit")
+                committed.add(i)
+                acks += 1
+                query(c, "begin", "T")
+                allocate(c, "T")
+                interrupt(proc, c, "delete from parent")
+            elif step % 3 == 1:
+                if race(proc, c, False):
+                    committed.add(i)
+                    acks += 1
+                else:
+                    possible = i
+            else:
+                allocate(c, "T")
+                proc.kill()
+                assert proc.wait(30) == -signal.SIGKILL
+        with server(root), connect() as c:
+            verify(c, possible)
+    print(n, "DML crashes passed,", len(seen), "distinct values,", acks, "ACKs,", len(committed), "committed")
+
+
+def concurrent(root):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    clients, rounds, keys = 8, 100, 5
+    start = Barrier(clients, timeout=30)
+
+    def worker(_):
+        with connect() as c:
+            values = []
+            error(c, "select currval('numbers')", "55000")
+            start.wait()
+            for j in range(rounds):
+                sql = (f"insert into counters values({j % keys},1) on conflict(k) do update "
+                       "set n=counters.n+excluded.n returning nextval('numbers')")
+                value = query(c, sql).rows[0][0]
+                assert query(c, "select currval('numbers'),lastval()").rows == [[value, value]]
+                query(c, f"insert into events values({value},{j % keys})")
+                values.append(int(value))
+            return values
+
+    def race_fk(worker_id):
+        # Either the insert wins and RESTRICT prevents deletion, or the
+        # delete wins and the insert must fail. Race four pairs of clients.
+        with connect() as c:
+            start.wait()
+            results = set()
+            for j in range(rounds):
+                key = (worker_id // 2) * rounds + j
+                sql = (f"delete from parents where id={key}" if worker_id % 2
+                       else f"insert into children values({key})")
+                reply = c.query(sql)
+                assert reply.status == "I"
+                if reply[-1].error:
+                    assert reply[-1].error["C"] == "23503", reply
+                else:
+                    assert reply[-1].tag in ("DELETE 1", "INSERT 0 1")
+                    results.add(key)
+            return results
+
+    with server(root), connect() as c, ThreadPoolExecutor(clients) as pool:
+        query(c, """create sequence numbers cache 5; create table counters(k int primary key,n int);
+                    create table events(id bigint primary key, k int references counters on delete cascade);
+                    create index events_by_key on events(k)""")
+        values = [v for group in pool.map(worker, range(clients)) for v in group]
+        assert sorted(values) == list(range(1, clients * rounds + 1))
+        assert query(c, "select * from counters order by k").rows == [
+            [str(k), str(clients * rounds // keys)] for k in range(keys)]
+        assert query(c, "select k,count(*) from events group by k order by k").rows == [
+            [str(k), str(clients * rounds // keys)] for k in range(keys)]
+        query(c, "delete from counters")
+        assert not query(c, "select * from events").rows
+        total = clients // 2 * rounds
+        query(c, f"""create table parents(id int primary key);
+                     create table children(id int primary key references parents on delete restrict);
+                     insert into parents select g from generate_series(0,{total-1}) g""")
+        results = list(pool.map(race_fk, range(clients)))
+        inserted = set().union(*results[::2])
+        deleted = set().union(*results[1::2])
+        assert inserted.isdisjoint(deleted) and inserted | deleted == set(range(total))
+        for table in ("parents", "children"):
+            assert query(c, f"select id from {table} order by id").rows == [[str(k)] for k in sorted(inserted)]
+        print(clients, "clients,", len(values), "distinct values and cascading rows,", keys,
+              "exact counters,", total, "FK races,", len(inserted), "insert wins,", len(deleted), "delete wins")
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
     with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
         root = Path(tmp)
         if mode == "restart":
             restart(root)
+        elif mode == "dml":
+            dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif mode == "concurrent":
+            concurrent(root)
         elif mode in ("crash", "audit"):
             crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
         elif mode == "e2e":
@@ -419,4 +549,4 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit or e2e")
+            raise SystemExit("use restart, crash, audit, dml, concurrent or e2e")

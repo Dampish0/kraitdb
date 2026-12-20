@@ -125,6 +125,23 @@ impl Txn {
         self.edit(&db, &mut s, user(rel)?, None, Some(&encode_row(row)?))
     }
 
+    /// Sequence heaps contain one fixed-width row. Hold the state lock
+    /// through allocation and publication. As with OID reservations, log
+    /// only redo, so neither a CLR nor a later abort can rewind a counter.
+    pub fn sequence_set(&self, rel: u32, value: i64, called: bool) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let row = encode_row(&[Value::Int8(value), Value::Bool(called)])?;
+        let mut last = 0;
+        heap(&s, user(rel)?)?.edit(Some((0,0)), Some(&row), &mut |tid, _, op| {
+            if tid != (0,0) { return Err(corrupt()); }
+            last = db.wal.append(&Record::new(0, 0, recovery::page_record(rel, 0, op)))?;
+            s.dirty.entry((rel, 0)).or_insert(last);
+            Ok(last)
+        })?;
+        db.wal.flush_to(last)
+    }
+
     /// Always keep the returned TID. A growing tuple may move.
     pub fn update(&mut self, rel: u32, tid: Tid, row: &[Value]) -> Result<Tid, SqlError> {
         let db = self.shared()?;

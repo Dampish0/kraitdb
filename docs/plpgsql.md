@@ -60,7 +60,7 @@ and requires a compatible result.
 * RAISE with levels, percent placeholders, SQLSTATE, named conditions
   and USING MESSAGE, ERRCODE, DETAIL and HINT. ASSERT and NULL statements.
 * Nested EXCEPTION blocks with OR, OTHERS, SQLSTATE, SQLERRM and
-  GET STACKED DIAGNOSTICS for the state, message, detail, hint and context.
+  GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table and schema names.
 
 ## Engine interface and rollback
 

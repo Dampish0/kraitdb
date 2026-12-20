@@ -166,6 +166,8 @@ impl Engine {
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
                 .map(|(&oid,_)| oid).collect();
             let mut labels: Vec<_> = members.iter().map(|t| format!("table {}",self.reg_name(2205,t.oid))).collect();
+            let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id && s.owner.is_none()).cloned().collect();
+            for s in &sequences { labels.push(format!("sequence {}",self.reg_name(2205,s.id))); }
             for oid in &functions {
                 if let Some(f) = self.objects.functions.get(oid) {
                     let args: Vec<_> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty.name()).collect();
@@ -182,6 +184,7 @@ impl Engine {
                 let message = if labels.len() == 1 { format!("drop cascades to {}",first) }
                     else { format!("drop cascades to {} other objects",labels.len()) };
                 result = result.with_notice("NOTICE",SqlError::new("00000",message));
+                for s in sequences { s.remove(self)?; }
                 for oid in functions { self.delete_function(oid)?; }
             }
             if !members.is_empty() {

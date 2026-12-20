@@ -22,6 +22,8 @@ pub struct Settings {
     pub pid: u32,
     pub port: i32,
     pub(crate) values: Arc<BTreeMap<String,String>>,
+    /// Clones across savepoints and nested calls share session-local values.
+    pub(super) counters: std::sync::Arc<std::sync::Mutex<sequence::Session>>,
     application: String,
     pub zone: types::Zone,
     timeout: i64,
@@ -48,7 +50,7 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+        Self { counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
     }
 
     /// Protocol frames, transaction rollback and Parse take frequent
@@ -118,6 +120,7 @@ impl Settings {
             reset.port = self.port;
             reset.begin(self.standby);
             reset.queried = self.queried;
+            reset.counters = self.counters.clone();
             if self.read_only() { reset.change("transaction_read_only","on"); }
             *self = reset;
             return Ok(QueryResult::command("RESET".to_string()));

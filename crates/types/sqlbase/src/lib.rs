@@ -10,6 +10,8 @@ pub struct SqlError {
     pub hint: Option<String>,
     pub context: Option<String>,
     /// A user-supplied SQLSTATE in RAISE need not be a built-in code.
+    /// Object names are captured before an exception rolls back its catalog.
+    pub constraint: Option<(String,String,String)>,
     pub custom_code: Option<String>,
 }
 
@@ -17,11 +19,16 @@ impl SqlError {
     pub fn state(&self) -> &str { self.custom_code.as_deref().unwrap_or(self.code) }
 
     pub fn new(code: &'static str, message: String) -> SqlError {
-        SqlError { code, message, position: None, detail: None, hint: None, context: None, custom_code: None }
+        SqlError { code, message, constraint: None, position: None, detail: None, hint: None, context: None, custom_code: None }
     }
 
     pub fn at(code: &'static str, message: String, position: usize) -> SqlError {
-        SqlError { code, message, position: Some(position), detail: None, hint: None, context: None, custom_code: None }
+        SqlError { code, message, constraint: None, position: Some(position), detail: None, hint: None, context: None, custom_code: None }
+    }
+
+    pub fn with_constraint(mut self, schema:&str, table:&str, constraint:&str) -> Self {
+        self.constraint = Some((schema.to_string(),table.to_string(),constraint.to_string()));
+        self
     }
 
     pub fn with_detail(mut self, detail: String) -> SqlError {
