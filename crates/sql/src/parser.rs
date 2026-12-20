@@ -1016,6 +1016,11 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
+            "grant" | "revoke" | "reassign" => self.utility(),
+            "set" | "reset" | "show" if self.is_kw_n(1,"role") ||
+                self.is_kw_n(1,"session") && matches!(self.keyword_n(2),Some("authorization"|"role")) => self.utility(),
+            "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default")) => self.utility(),
+            "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
             "set" | "show" | "reset" => {
                 self.bump();
                 if word == "set" && self.is_kw("transaction") && self.is_kw_n(1,"isolation") {

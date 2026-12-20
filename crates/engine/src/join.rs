@@ -179,7 +179,9 @@ impl Source {
                 return Ok((scope, Source::Cte(*id)));
             }
         }
-        Ok((Scope::table(engine.lookup(&r.name)?, r)?, Source::Table(r.name.clone())))
+        let t=engine.lookup(&r.name)?;
+        engine.table_right(t,"select",&[])?;
+        Ok((Scope::table(t, r)?, Source::Table(r.name.clone())))
     }
 
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
@@ -191,8 +193,10 @@ impl Source {
                 let db = engine.engine;
                 let table = db.lookup(name)?;
                 if table.oid < 16384 { return db.system_rows(table); }
+                let filter=db.row_filter(table,"select",false)?;
                 for (_, row) in table.scan(&db.tx()?, db.cancel.as_deref())? {
                     db.check_cancel()?;
+                    if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
                     rows.push(row);
                 }
                 Ok(rows)
@@ -254,7 +258,7 @@ impl Step {
                     format!("column name \"{}\" appears more than once in USING clause", name)));
             }
             used.insert(b);
-            let mut binder = Binder::new(Some(scope), "JOIN/USING");
+            let mut binder = Binder::query(engine,Some(scope), "JOIN/USING");
             let x = binder.column_at(a, join.table.name.position)?;
             let y = binder.column_at(b, join.table.name.position)?;
             let ty = bind::common_type(&[x.clone(), y.clone()], "JOIN/USING")?;
@@ -287,6 +291,7 @@ impl Step {
             Source::Table(name) => engine.lookup(name)?,
             _ => return Ok(None),
         };
+        if engine.protected(table) { return Ok(None); }
         let mut pairs: Vec<_> = self.pairs.iter().map(|(a, b, _)| (a, b)).collect();
         for term in access::terms(self.on.as_ref()) {
             if let Kind::Cmp(bind::CmpOp::Eq, a, b) = &term.kind { pairs.push((a, b)); }

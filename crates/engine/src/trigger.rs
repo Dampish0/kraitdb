@@ -8,6 +8,9 @@ pub(super) struct Events {
     op: &'static str,
     triggers: Vec<Trigger>,
     after: Vec<(usize,Vec<Var>)>,
+    pub reads: bool,
+    visible: Visibility,
+    checks: Vec<policies::Filter>,
     projection: Option<query::Plan>,
     result: QueryResult,
     count: usize,
@@ -28,7 +31,7 @@ impl Engine {
         Ok(Some(self.plan(&s,None,None)?))
     }
 
-    pub(super) fn events(&mut self, name: &QualifiedName, op: &'static str, cols: &[String], items: &[SelectItem])
+    pub(super) fn events(&mut self, name: &QualifiedName, op: &'static str, cols: &[String], items: &[SelectItem], reads: bool)
         -> Result<Events,SqlError> {
         let table = self.writable(name)?;
         let mut triggers: Vec<_> = self.objects.triggers.values().filter(|(t,_)|
@@ -39,7 +42,15 @@ impl Engine {
         let projection = self.returning(name,items)?;
         let mut result = QueryResult::command(String::new());
         result.columns = projection.as_ref().map(|p| self.result_columns(p));
-        let e = Events { table: table.key(), op, triggers, after: Vec::new(), projection, result, count: 0 };
+        let reads=reads || projection.as_ref().map_or(false,|p|p.targets.iter().any(|t|t.bound.reads_row()));
+        let mut checks=Vec::new();
+        if matches!(op,"INSERT"|"UPDATE") {
+            if let Some(f)=self.row_filter(table,op,true)? { checks.push(f); }
+            if reads {
+                if let Some(f)=self.row_filter(table,"select",false)? { checks.push(f); }
+            }
+        }
+        let e = Events { visible:self.visibility(table,cols), reads, checks,table: table.key(), op, triggers, after: Vec::new(), projection, result, count: 0 };
         e.statement(self,true)?;
         Ok(e)
     }
@@ -108,11 +119,19 @@ impl Events {
                 if new.is_some() { new = Some(row); }
             }
         }
+        if let Some(row)=&new {
+            for f in &self.checks {
+                if !f.passes(db,row)? {
+                    let t=db.tables.get(&self.table).ok_or_else(no_transaction)?;
+                    return Err(roles::denied(format!("new row violates row-level security policy for table \"{}\"",t.name)));
+                }
+            }
+        }
         let (table,tx,settings) = db.writer(&self.table)?;
-        if let Some(row) = new.take() { new = Some(check_row(table,row)?); }
+        if let Some(row) = new.take() { new = Some(check_row(table,row,&self.visible)?); }
         let changed = match (tid,&old,&new) {
-            (None,None,Some(row)) => { table.insert(tx,settings,row.clone())?; row }
-            (Some(id),Some(prev),Some(row)) => { table.update(tx,settings,id,prev,row)?; row }
+            (None,None,Some(row)) => { table.insert(tx,settings,row.clone(),&self.visible)?; row }
+            (Some(id),Some(prev),Some(row)) => { table.update(tx,settings,id,prev,row,&self.visible)?; row }
             (Some(id),Some(prev),None) => { table.delete(tx,settings,id,prev)?; prev }
             _ => return Err(no_transaction()),
         };

@@ -47,6 +47,7 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
             (vec![first,Int4,Bool],vec![(alias,Int4)]),
         ("string_to_table",2 | 3) => (vec![Text;n],vec![(alias,Text)]),
         ("pg_partition_ancestors",1) => (vec![Int8],vec![(alias,Int8)]),
+        ("aclexplode",1) => (vec![Array(25)],vec![("grantor",Int8),("grantee",Int8),("privilege_type",Text),("is_grantable",Bool)]),
         ("pg_options_to_table",1) => (vec![Array(25)],vec![("option_name",Text),("option_value",Text)]),
         ("regexp_matches" | "regexp_split_to_table",2..=3) =>
             (vec![Text;n],vec![(alias,if name == "regexp_matches" { Array(25) } else { Text })]),
@@ -104,6 +105,7 @@ impl Function {
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let rows: Vec<Row> = match (name,args.as_slice()) {
             // PostgreSQL returns no ancestors for a non-partitioned table.
+            ("aclexplode",[Array(_,a)]) => grants::explode(db,a)?,
             ("pg_partition_ancestors",_) => Vec::new(),
             ("generate_series",_) => series(db,&args)?,
             ("unnest",_) => crate::arrays::unnest(&args)?,

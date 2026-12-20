@@ -1,0 +1,1276 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE USER sec_writer;
+--
+tag: CREATE ROLE
+
+=== #2 (line 3)
+CREATE ROLE sec_read;
+--
+tag: CREATE ROLE
+
+=== #3 (line 4)
+CREATE SCHEMA sec_hidden;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 5)
+CREATE TABLE sec_hidden.keys(k int PRIMARY KEY,v text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO sec_hidden.keys VALUES(1,'one');
+--
+tag: INSERT 0 1
+
+=== #6 (line 7)
+GRANT SELECT ON sec_hidden.keys TO sec_writer GRANTED BY krait;
+--
+tag: GRANT
+
+=== #7 (line 8)
+SET ROLE sec_writer;
+--
+tag: SET
+
+=== #8 (line 9)
+SET search_path=sec_hidden,public;
+--
+tag: SET
+
+=== #9 (line 10)
+SELECT * FROM keys;
+--
+ERROR 42P01 relation "keys" does not exist [position 15]
+
+=== #10 (line 11)
+SELECT * FROM sec_hidden.keys;
+--
+ERROR 42501 permission denied for schema sec_hidden [position 15]
+
+=== #11 (line 12)
+RESET ROLE;
+--
+tag: RESET
+
+=== #12 (line 13)
+GRANT USAGE ON SCHEMA sec_hidden TO sec_writer;
+--
+tag: GRANT
+
+=== #13 (line 14)
+SET ROLE sec_writer;
+--
+tag: SET
+
+=== #14 (line 15)
+SELECT k FROM keys;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT current_schema();
+--
+columns: current_schema (name 19)
+row: sec_hidden
+tag: SELECT 1
+
+=== #16 (line 17)
+RESET ROLE;
+--
+tag: RESET
+
+=== #17 (line 18)
+RESET search_path;
+--
+tag: RESET
+
+=== #18 (line 19)
+GRANT CREATE ON SCHEMA public TO sec_writer;
+--
+tag: GRANT
+
+=== #19 (line 20)
+SET ROLE sec_writer;
+--
+tag: SET
+
+=== #20 (line 21)
+CREATE TABLE sec_writes(k int PRIMARY KEY,v text);
+--
+tag: CREATE TABLE
+
+=== #21 (line 22)
+CREATE INDEX sec_idx ON sec_writes(v);
+--
+tag: CREATE INDEX
+
+=== #22 (line 23)
+CREATE FUNCTION sec_me() RETURNS text LANGUAGE sql SECURITY INVOKER AS 'select current_user::text';
+--
+tag: CREATE FUNCTION
+
+=== #23 (line 24)
+CREATE PROCEDURE sec_add() LANGUAGE plpgsql AS $$BEGIN INSERT INTO sec_writes VALUES(2,'two'); END$$;
+--
+tag: CREATE PROCEDURE
+
+=== #24 (line 25)
+SELECT sec_me();
+--
+columns: sec_me (text 25)
+row: sec_writer
+tag: SELECT 1
+
+=== #25 (line 26)
+CALL sec_add();
+--
+tag: CALL
+
+=== #26 (line 27)
+SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname='sec_idx';
+--
+columns: pg_get_userbyid (name 19)
+row: sec_writer
+tag: SELECT 1
+
+=== #27 (line 28)
+REVOKE EXECUTE ON PROCEDURE sec_add() FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #28 (line 29)
+RESET ROLE;
+--
+tag: RESET
+
+=== #29 (line 30)
+SET ROLE sec_read;
+--
+tag: SET
+
+=== #30 (line 31)
+CALL sec_add();
+--
+ERROR 42501 permission denied for procedure sec_add
+
+=== #31 (line 32)
+DROP INDEX sec_idx;
+--
+ERROR 42501 must be owner of index sec_idx
+
+=== #32 (line 33)
+DROP FUNCTION sec_me();
+--
+ERROR 42501 must be owner of function sec_me
+
+=== #33 (line 34)
+RESET ROLE;
+--
+tag: RESET
+
+=== #34 (line 35)
+CREATE FUNCTION sec_touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.v := 'done'; RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 36)
+REVOKE EXECUTE ON FUNCTION sec_touch() FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #36 (line 37)
+SET ROLE sec_writer;
+--
+tag: SET
+
+=== #37 (line 38)
+CREATE TRIGGER sec_touch BEFORE INSERT ON sec_writes FOR EACH ROW EXECUTE FUNCTION sec_touch();
+--
+ERROR 42501 permission denied for function sec_touch
+
+=== #38 (line 39)
+RESET ROLE;
+--
+tag: RESET
+
+=== #39 (line 40)
+GRANT EXECUTE ON FUNCTION sec_touch() TO sec_writer;
+--
+tag: GRANT
+
+=== #40 (line 41)
+SET ROLE sec_writer;
+--
+tag: SET
+
+=== #41 (line 42)
+CREATE TRIGGER sec_touch BEFORE INSERT ON sec_writes FOR EACH ROW EXECUTE FUNCTION sec_touch();
+--
+tag: CREATE TRIGGER
+
+=== #42 (line 43)
+GRANT SELECT(k),INSERT(k),UPDATE(v) ON sec_writes TO sec_read;
+--
+tag: GRANT
+
+=== #43 (line 44)
+RESET ROLE;
+--
+tag: RESET
+
+=== #44 (line 45)
+SET ROLE sec_read;
+--
+tag: SET
+
+=== #45 (line 46)
+INSERT INTO sec_writes(k) VALUES(3) RETURNING k;
+--
+columns: k (int4 23)
+row: 3
+tag: INSERT 0 1
+
+=== #46 (line 47)
+INSERT INTO sec_writes(k) VALUES(4) RETURNING v;
+--
+ERROR 42501 permission denied for table sec_writes
+
+=== #47 (line 48)
+SELECT k FROM sec_writes WHERE v='done';
+--
+ERROR 42501 permission denied for table sec_writes
+
+=== #48 (line 49)
+SELECT a.k FROM sec_writes a JOIN sec_writes b USING(v);
+--
+ERROR 42501 permission denied for table sec_writes
+
+=== #49 (line 50)
+SELECT k FROM sec_writes ORDER BY v;
+--
+ERROR 42501 permission denied for table sec_writes
+
+=== #50 (line 51)
+SELECT count(*) FROM (SELECT v FROM sec_writes) q;
+--
+ERROR 42501 permission denied for table sec_writes
+
+=== #51 (line 52)
+UPDATE sec_writes SET v='ok' WHERE k=3 RETURNING v;
+--
+ERROR 42501 permission denied for table sec_writes
+
+=== #52 (line 53)
+UPDATE sec_writes SET v='ok' WHERE k=3 RETURNING k;
+--
+columns: k (int4 23)
+row: 3
+tag: UPDATE 1
+
+=== #53 (line 54)
+RESET ROLE;
+--
+tag: RESET
+
+=== #54 (line 55)
+SELECT * FROM sec_writes ORDER BY 1;
+--
+columns: k (int4 23) | v (text 25)
+row: 2 | two
+row: 3 | ok
+tag: SELECT 2
+
+=== #55 (line 56)
+DROP TRIGGER sec_touch ON sec_writes;
+--
+tag: DROP TRIGGER
+
+=== #56 (line 57)
+DROP FUNCTION sec_touch();
+--
+tag: DROP FUNCTION
+
+=== #57 (line 58)
+ALTER FUNCTION sec_me() OWNER TO sec_read;
+--
+tag: ALTER FUNCTION
+
+=== #58 (line 59)
+ALTER PROCEDURE sec_add() OWNER TO sec_read;
+--
+tag: ALTER PROCEDURE
+
+=== #59 (line 60)
+SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE proname='sec_me';
+--
+columns: pg_get_userbyid (name 19)
+row: sec_read
+tag: SELECT 1
+
+=== #60 (line 61)
+DROP PROCEDURE sec_add();
+--
+tag: DROP PROCEDURE
+
+=== #61 (line 62)
+DROP FUNCTION sec_me();
+--
+tag: DROP FUNCTION
+
+=== #62 (line 63)
+DROP TABLE sec_writes;
+--
+tag: DROP TABLE
+
+=== #63 (line 64)
+DROP TABLE sec_hidden.keys;
+--
+tag: DROP TABLE
+
+=== #64 (line 65)
+ALTER SCHEMA sec_hidden OWNER TO sec_read;
+--
+tag: ALTER SCHEMA
+
+=== #65 (line 66)
+DROP SCHEMA sec_hidden;
+--
+tag: DROP SCHEMA
+
+=== #66 (line 67)
+REVOKE CREATE ON SCHEMA public FROM sec_writer;
+--
+tag: REVOKE
+
+=== #67 (line 69)
+CREATE TABLE sec_rls(i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #68 (line 70)
+INSERT INTO sec_rls VALUES(1),(2),(3);
+--
+tag: INSERT 0 3
+
+=== #69 (line 71)
+ALTER TABLE sec_rls ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #70 (line 72)
+GRANT SELECT ON sec_rls TO sec_read,sec_writer;
+--
+tag: GRANT
+
+=== #71 (line 73)
+ALTER ROLE sec_writer BYPASSRLS;
+--
+tag: ALTER ROLE
+
+=== #72 (line 74)
+CREATE POLICY visible ON sec_rls FOR SELECT TO sec_read USING (i > 1);
+--
+tag: CREATE POLICY
+
+=== #73 (line 75)
+SET ROLE sec_read;
+--
+tag: SET
+
+=== #74 (line 76)
+SELECT * FROM sec_rls ORDER BY 1;
+--
+columns: i (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #75 (line 77)
+SELECT * FROM sec_rls WHERE i=1;
+--
+columns: i (int4 23)
+tag: SELECT 0
+
+=== #76 (line 78)
+SELECT a.i FROM sec_rls a JOIN sec_rls b ON a.i=b.i ORDER BY 1;
+--
+columns: i (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #77 (line 79)
+RESET ROLE;
+--
+tag: RESET
+
+=== #78 (line 80)
+SET ROLE sec_writer;
+--
+tag: SET
+
+=== #79 (line 81)
+SELECT * FROM sec_rls ORDER BY 1;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #80 (line 82)
+RESET ROLE;
+--
+tag: RESET
+
+=== #81 (line 83)
+ALTER POLICY visible ON sec_rls RENAME TO visible_keys;
+--
+tag: ALTER POLICY
+
+=== #82 (line 84)
+SELECT policyname,qual FROM pg_policies WHERE tablename='sec_rls';
+--
+columns: policyname (name 19) | qual (text 25)
+row: visible_keys | "(i > 1)"
+tag: SELECT 1
+
+=== #83 (line 85)
+DROP TABLE sec_rls;
+--
+tag: DROP TABLE
+
+=== #84 (line 86)
+DROP ROLE sec_read,sec_writer;
+--
+tag: DROP ROLE
+
+=== #85 (line 88)
+CREATE ROLE sec_actor;
+--
+tag: CREATE ROLE
+
+=== #86 (line 89)
+CREATE TABLE sec_docs(id int PRIMARY KEY, owner text);
+--
+tag: CREATE TABLE
+
+=== #87 (line 90)
+INSERT INTO sec_docs VALUES (1,'alice'),(2,'bob');
+--
+tag: INSERT 0 2
+
+=== #88 (line 91)
+GRANT SELECT, INSERT, UPDATE, DELETE ON sec_docs TO sec_actor;
+--
+tag: GRANT
+
+=== #89 (line 92)
+ALTER TABLE sec_docs ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #90 (line 93)
+CREATE POLICY s ON sec_docs FOR SELECT;
+--
+tag: CREATE POLICY
+
+=== #91 (line 94)
+CREATE POLICY i ON sec_docs FOR INSERT;
+--
+tag: CREATE POLICY
+
+=== #92 (line 95)
+CREATE POLICY u ON sec_docs FOR UPDATE;
+--
+tag: CREATE POLICY
+
+=== #93 (line 96)
+CREATE POLICY d ON sec_docs FOR DELETE;
+--
+tag: CREATE POLICY
+
+=== #94 (line 97)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #95 (line 98)
+SELECT * FROM sec_docs ORDER BY id;
+--
+columns: id (int4 23) | owner (text 25)
+tag: SELECT 0
+
+=== #96 (line 99)
+UPDATE sec_docs SET owner='bob';
+--
+tag: UPDATE 0
+
+=== #97 (line 100)
+DELETE FROM sec_docs;
+--
+tag: DELETE 0
+
+=== #98 (line 101)
+INSERT INTO sec_docs VALUES (3,'bob');
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #99 (line 102)
+RESET ROLE;
+--
+tag: RESET
+
+=== #100 (line 103)
+CREATE POLICY bad_s ON sec_docs FOR SELECT WITH CHECK (true);
+--
+ERROR 42601 WITH CHECK cannot be applied to SELECT or DELETE
+
+=== #101 (line 104)
+CREATE POLICY bad_i ON sec_docs FOR INSERT USING (true);
+--
+ERROR 42601 only WITH CHECK expression allowed for INSERT
+
+=== #102 (line 105)
+CREATE POLICY bad_d ON sec_docs FOR DELETE WITH CHECK (true);
+--
+ERROR 42601 WITH CHECK cannot be applied to SELECT or DELETE
+
+=== #103 (line 106)
+ALTER POLICY i ON sec_docs WITH CHECK (owner='bob');
+--
+tag: ALTER POLICY
+
+=== #104 (line 107)
+ALTER POLICY u ON sec_docs WITH CHECK (owner='bob');
+--
+tag: ALTER POLICY
+
+=== #105 (line 108)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #106 (line 109)
+INSERT INTO sec_docs VALUES (3,'bob');
+--
+tag: INSERT 0 1
+
+=== #107 (line 110)
+INSERT INTO sec_docs VALUES (4,'alice');
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #108 (line 111)
+UPDATE sec_docs SET owner='bob';
+--
+tag: UPDATE 0
+
+=== #109 (line 112)
+RESET ROLE;
+--
+tag: RESET
+
+=== #110 (line 113)
+DROP POLICY u ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #111 (line 114)
+CREATE POLICY u ON sec_docs FOR UPDATE USING (id<3);
+--
+tag: CREATE POLICY
+
+=== #112 (line 115)
+CREATE POLICY d2 ON sec_docs FOR DELETE USING (id=3);
+--
+tag: CREATE POLICY
+
+=== #113 (line 116)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #114 (line 117)
+UPDATE sec_docs SET owner='bob';
+--
+tag: UPDATE 2
+
+=== #115 (line 118)
+UPDATE sec_docs SET owner='alice' WHERE true;
+--
+tag: UPDATE 2
+
+=== #116 (line 119)
+UPDATE sec_docs SET owner=owner;
+--
+tag: UPDATE 0
+
+=== #117 (line 120)
+UPDATE sec_docs SET owner='bob' WHERE id=2;
+--
+tag: UPDATE 0
+
+=== #118 (line 121)
+UPDATE sec_docs SET owner='bob' RETURNING id;
+--
+columns: id (int4 23)
+tag: UPDATE 0
+
+=== #119 (line 122)
+DELETE FROM sec_docs WHERE id=3;
+--
+tag: DELETE 0
+
+=== #120 (line 123)
+DELETE FROM sec_docs RETURNING owner;
+--
+columns: owner (text 25)
+tag: DELETE 0
+
+=== #121 (line 124)
+DELETE FROM sec_docs;
+--
+tag: DELETE 1
+
+=== #122 (line 125)
+UPDATE sec_docs SET id=5;
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #123 (line 126)
+RESET ROLE;
+--
+tag: RESET
+
+=== #124 (line 127)
+ALTER POLICY s ON sec_docs USING (id=1);
+--
+tag: ALTER POLICY
+
+=== #125 (line 128)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #126 (line 129)
+UPDATE sec_docs SET owner=owner RETURNING id;
+--
+columns: id (int4 23)
+row: 1
+tag: UPDATE 1
+
+=== #127 (line 130)
+UPDATE sec_docs SET id=0 WHERE id=1;
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #128 (line 131)
+SELECT id FROM sec_docs;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #129 (line 132)
+RESET ROLE;
+--
+tag: RESET
+
+=== #130 (line 133)
+DROP POLICY s ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #131 (line 134)
+DROP POLICY u ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #132 (line 135)
+DROP POLICY d ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #133 (line 136)
+DROP POLICY d2 ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #134 (line 137)
+DROP POLICY i ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #135 (line 138)
+CREATE POLICY a ON sec_docs FOR ALL;
+--
+tag: CREATE POLICY
+
+=== #136 (line 139)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #137 (line 140)
+SELECT * FROM sec_docs;
+--
+columns: id (int4 23) | owner (text 25)
+tag: SELECT 0
+
+=== #138 (line 141)
+UPDATE sec_docs SET owner='bob';
+--
+tag: UPDATE 0
+
+=== #139 (line 142)
+DELETE FROM sec_docs;
+--
+tag: DELETE 0
+
+=== #140 (line 143)
+INSERT INTO sec_docs VALUES (5,'bob');
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #141 (line 144)
+RESET ROLE;
+--
+tag: RESET
+
+=== #142 (line 145)
+ALTER POLICY a ON sec_docs WITH CHECK (owner='bob');
+--
+tag: ALTER POLICY
+
+=== #143 (line 146)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #144 (line 147)
+UPDATE sec_docs SET owner='bob';
+--
+tag: UPDATE 0
+
+=== #145 (line 148)
+DELETE FROM sec_docs;
+--
+tag: DELETE 0
+
+=== #146 (line 149)
+INSERT INTO sec_docs VALUES (5,'bob');
+--
+tag: INSERT 0 1
+
+=== #147 (line 150)
+INSERT INTO sec_docs VALUES (6,'alice');
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #148 (line 151)
+SELECT * FROM sec_docs;
+--
+columns: id (int4 23) | owner (text 25)
+tag: SELECT 0
+
+=== #149 (line 152)
+RESET ROLE;
+--
+tag: RESET
+
+=== #150 (line 153)
+DROP POLICY a ON sec_docs;
+--
+tag: DROP POLICY
+
+=== #151 (line 154)
+CREATE POLICY a ON sec_docs FOR ALL USING (owner='bob');
+--
+tag: CREATE POLICY
+
+=== #152 (line 155)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #153 (line 156)
+INSERT INTO sec_docs VALUES (7,'alice');
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #154 (line 157)
+UPDATE sec_docs SET owner='alice';
+--
+ERROR 42501 new row violates row-level security policy for table "sec_docs"
+
+=== #155 (line 158)
+SELECT id FROM sec_docs ORDER BY id;
+--
+columns: id (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #156 (line 159)
+DELETE FROM sec_docs;
+--
+tag: DELETE 1
+
+=== #157 (line 160)
+RESET ROLE;
+--
+tag: RESET
+
+=== #158 (line 161)
+DROP TABLE sec_docs;
+--
+tag: DROP TABLE
+
+=== #159 (line 163)
+CREATE ROLE sec_root SUPERUSER;
+--
+tag: CREATE ROLE
+
+=== #160 (line 164)
+CREATE ROLE sec_admin CREATEROLE;
+--
+tag: CREATE ROLE
+
+=== #161 (line 165)
+CREATE ROLE sec_group;
+--
+tag: CREATE ROLE
+
+=== #162 (line 166)
+GRANT sec_root,sec_group TO sec_admin WITH ADMIN OPTION;
+--
+tag: GRANT ROLE
+
+=== #163 (line 167)
+SET ROLE sec_admin;
+--
+tag: SET
+
+=== #164 (line 168)
+GRANT sec_root TO sec_actor;
+--
+ERROR 42501 permission denied to grant role "sec_root"
+
+=== #165 (line 169)
+REVOKE sec_root FROM sec_actor;
+--
+ERROR 42501 permission denied to revoke role "sec_root"
+
+=== #166 (line 170)
+GRANT sec_group TO sec_actor;
+--
+tag: GRANT ROLE
+
+=== #167 (line 171)
+RESET ROLE;
+--
+tag: RESET
+
+=== #168 (line 172)
+REVOKE sec_group FROM sec_actor;
+--
+notice: WARNING 01000 role "sec_actor" has not been granted membership in role "sec_group" by role "krait"
+tag: REVOKE ROLE
+
+=== #169 (line 173)
+SELECT pg_has_role('sec_actor','sec_group','MEMBER');
+--
+columns: pg_has_role (bool 16)
+row: t
+tag: SELECT 1
+
+=== #170 (line 174)
+GRANT sec_group TO sec_actor;
+--
+tag: GRANT ROLE
+
+=== #171 (line 175)
+SELECT pg_get_userbyid(grantor) FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname='sec_actor') ORDER BY 1;
+--
+columns: pg_get_userbyid (name 19)
+row: krait
+row: sec_admin
+tag: SELECT 2
+
+=== #172 (line 176)
+SET ROLE sec_admin;
+--
+tag: SET
+
+=== #173 (line 177)
+REVOKE sec_group FROM sec_actor;
+--
+tag: REVOKE ROLE
+
+=== #174 (line 178)
+SELECT pg_has_role('sec_actor','sec_group','MEMBER');
+--
+columns: pg_has_role (bool 16)
+row: t
+tag: SELECT 1
+
+=== #175 (line 179)
+RESET ROLE;
+--
+tag: RESET
+
+=== #176 (line 180)
+REVOKE sec_group FROM sec_actor;
+--
+tag: REVOKE ROLE
+
+=== #177 (line 181)
+SELECT pg_has_role('sec_actor','sec_group','MEMBER');
+--
+columns: pg_has_role (bool 16)
+row: f
+tag: SELECT 1
+
+=== #178 (line 182)
+GRANT sec_group TO sec_actor GRANTED BY sec_admin;
+--
+tag: GRANT ROLE
+
+=== #179 (line 183)
+REVOKE sec_group FROM sec_actor GRANTED BY sec_admin;
+--
+tag: REVOKE ROLE
+
+=== #180 (line 184)
+SELECT pg_has_role('sec_actor','sec_group','MEMBER');
+--
+columns: pg_has_role (bool 16)
+row: f
+tag: SELECT 1
+
+=== #181 (line 186)
+CREATE USER sec_file;
+--
+tag: CREATE ROLE
+
+=== #182 (line 187)
+CREATE ROLE sec_sender REPLICATION LOGIN;
+--
+tag: CREATE ROLE
+
+=== #183 (line 188)
+GRANT CREATE ON SCHEMA public TO sec_file;
+--
+tag: GRANT
+
+=== #184 (line 189)
+SET ROLE sec_file;
+--
+tag: SET
+
+=== #185 (line 190)
+CREATE TABLE sec_private(id int);
+--
+tag: CREATE TABLE
+
+=== #186 (line 191)
+INSERT INTO sec_private VALUES(1);
+--
+tag: INSERT 0 1
+
+=== #187 (line 192)
+SELECT * FROM sec_private;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #188 (line 193)
+RESET ROLE;
+--
+tag: RESET
+
+=== #189 (line 194)
+SET ROLE sec_admin;
+--
+tag: SET
+
+=== #190 (line 195)
+CREATE ROLE sec_file;
+--
+ERROR 42710 role "sec_file" already exists
+
+=== #191 (line 196)
+CREATE ROLE sec_sender;
+--
+ERROR 42710 role "sec_sender" already exists
+
+=== #192 (line 197)
+CREATE ROLE sec_other;
+--
+tag: CREATE ROLE
+
+=== #193 (line 198)
+ALTER ROLE sec_other RENAME TO sec_file;
+--
+ERROR 42710 role "sec_file" already exists
+
+=== #194 (line 199)
+ALTER ROLE sec_other RENAME TO sec_sender;
+--
+ERROR 42710 role "sec_sender" already exists
+
+=== #195 (line 200)
+RESET ROLE;
+--
+tag: RESET
+
+=== #196 (line 201)
+ALTER ROLE sec_file RENAME TO sec_saved;
+--
+tag: ALTER ROLE
+
+=== #197 (line 202)
+CREATE ROLE sec_file;
+--
+tag: CREATE ROLE
+
+=== #198 (line 203)
+SET ROLE sec_file;
+--
+tag: SET
+
+=== #199 (line 204)
+SELECT * FROM sec_private;
+--
+ERROR 42501 permission denied for table sec_private
+
+=== #200 (line 205)
+DROP TABLE sec_private;
+--
+ERROR 42501 must be owner of table sec_private
+
+=== #201 (line 206)
+RESET ROLE;
+--
+tag: RESET
+
+=== #202 (line 207)
+SET ROLE sec_saved;
+--
+tag: SET
+
+=== #203 (line 208)
+SELECT * FROM sec_private;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #204 (line 209)
+DROP TABLE sec_private;
+--
+tag: DROP TABLE
+
+=== #205 (line 210)
+RESET ROLE;
+--
+tag: RESET
+
+=== #206 (line 211)
+REVOKE CREATE ON SCHEMA public FROM sec_saved;
+--
+tag: REVOKE
+
+=== #207 (line 212)
+DROP ROLE sec_file,sec_saved,sec_sender,sec_other,sec_admin,sec_group,sec_root;
+--
+tag: DROP ROLE
+
+=== #208 (line 214)
+CREATE TABLE sec_detail(a int NOT NULL,b text,c int);
+--
+tag: CREATE TABLE
+
+=== #209 (line 215)
+CREATE UNIQUE INDEX sec_key ON sec_detail(b);
+--
+tag: CREATE INDEX
+
+=== #210 (line 216)
+INSERT INTO sec_detail VALUES(1,'secret',5);
+--
+tag: INSERT 0 1
+
+=== #211 (line 217)
+GRANT INSERT,UPDATE ON sec_detail TO sec_actor;
+--
+tag: GRANT
+
+=== #212 (line 218)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #213 (line 219)
+UPDATE sec_detail SET a=NULL;
+--
+ERROR 23502 null value in column "a" of relation "sec_detail" violates not-null constraint [DETAIL: Failing row contains (a) = (null).]
+
+=== #214 (line 220)
+INSERT INTO sec_detail(b) VALUES('mine');
+--
+ERROR 23502 null value in column "a" of relation "sec_detail" violates not-null constraint [DETAIL: Failing row contains (b) = (mine).]
+
+=== #215 (line 221)
+INSERT INTO sec_detail VALUES(2,'secret',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "sec_key"
+
+=== #216 (line 222)
+RESET ROLE;
+--
+tag: RESET
+
+=== #217 (line 223)
+GRANT SELECT(c) ON sec_detail TO sec_actor;
+--
+tag: GRANT
+
+=== #218 (line 224)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #219 (line 225)
+UPDATE sec_detail SET a=NULL;
+--
+ERROR 23502 null value in column "a" of relation "sec_detail" violates not-null constraint [DETAIL: Failing row contains (a, c) = (null, 5).]
+
+=== #220 (line 226)
+RESET ROLE;
+--
+tag: RESET
+
+=== #221 (line 227)
+GRANT SELECT ON sec_detail TO sec_actor;
+--
+tag: GRANT
+
+=== #222 (line 228)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #223 (line 229)
+UPDATE sec_detail SET a=NULL;
+--
+ERROR 23502 null value in column "a" of relation "sec_detail" violates not-null constraint [DETAIL: Failing row contains (null, secret, 5).]
+
+=== #224 (line 230)
+INSERT INTO sec_detail VALUES(2,'secret',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "sec_key" [DETAIL: Key (b)=(secret) already exists.]
+
+=== #225 (line 231)
+RESET ROLE;
+--
+tag: RESET
+
+=== #226 (line 232)
+ALTER TABLE sec_detail ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #227 (line 233)
+CREATE POLICY details ON sec_detail FOR ALL USING (true);
+--
+tag: CREATE POLICY
+
+=== #228 (line 234)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #229 (line 235)
+UPDATE sec_detail SET a=NULL;
+--
+ERROR 23502 null value in column "a" of relation "sec_detail" violates not-null constraint
+
+=== #230 (line 236)
+INSERT INTO sec_detail VALUES(2,'secret',1);
+--
+ERROR 23505 duplicate key value violates unique constraint "sec_key"
+
+=== #231 (line 237)
+RESET ROLE;
+--
+tag: RESET
+
+=== #232 (line 238)
+DROP TABLE sec_detail;
+--
+tag: DROP TABLE
+
+=== #233 (line 240)
+CREATE FUNCTION sec_legacy() RETURNS text LANGUAGE sql SECURITY DEFINER AS 'select current_user::text';
+--
+tag: CREATE FUNCTION
+
+=== #234 (line 241)
+REVOKE EXECUTE ON FUNCTION sec_legacy() FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #235 (line 242)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #236 (line 243)
+SELECT sec_legacy();
+--
+ERROR 42501 permission denied for function sec_legacy
+
+=== #237 (line 244)
+RESET ROLE;
+--
+tag: RESET
+
+=== #238 (line 245)
+GRANT EXECUTE ON FUNCTION sec_legacy() TO sec_actor;
+--
+tag: GRANT
+
+=== #239 (line 246)
+SET ROLE sec_actor;
+--
+tag: SET
+
+=== #240 (line 247)
+SELECT sec_legacy();
+--
+columns: sec_legacy (text 25)
+row: krait
+tag: SELECT 1
+
+=== #241 (line 248)
+RESET ROLE;
+--
+tag: RESET
+
+=== #242 (line 249)
+DROP FUNCTION sec_legacy();
+--
+tag: DROP FUNCTION
+
+=== #243 (line 250)
+DROP ROLE sec_actor;
+--
+tag: DROP ROLE

@@ -117,6 +117,14 @@ impl PartialEq for Bound {
 }
 
 impl Bound {
+    /// Subplans can contain correlated references. Treat those conservatively
+    /// as reads even if their outer expression is a constant.
+    pub fn reads_row(&self) -> bool {
+        matches!(self.kind,Kind::Column(_) | Kind::Scalar(_) | Kind::Exists(_) |
+            Kind::ArrayQuery(_) | Kind::Quantified { .. })
+            || self.children().iter().any(|b|b.reads_row())
+    }
+
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
         matches!(self.kind, Kind::User(..) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. })
@@ -643,7 +651,7 @@ impl<'a> Binder<'a> {
                         }
                     }
                     if let Some((oid,_)) = crate::builtin::wire(&b) {
-                        if matches!(oid,24|2205|2206|4089) {
+                        if matches!(oid,24|2205|2206|4089|4096) {
                             return Ok(Bound::new(Kind::Call(format!("regout_{}",oid),vec![b]),ty,pos));
                         }
                     }
@@ -744,6 +752,13 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
+        if let (Some(db),Some((oid,n)))=(self.engine,column.origin) {
+            if !db.superuser() && oid>=16384 {
+                if let Some(t)=db.tables.values().find(|t|t.oid==oid) {
+                    db.table_right(t,"select",&[usize::try_from(n).unwrap_or(0).saturating_sub(1)])?;
+                }
+            }
+        }
         Ok(Bound { kind: Kind::Column(index), ty: column.ty, typmod: column.typmod, pos: at })
     }
 

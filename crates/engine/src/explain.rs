@@ -101,6 +101,7 @@ impl Engine {
     }
 
     pub fn explain(&self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        self.analyze(statement)?;
         let mut lines = Vec::new();
         match statement {
             Statement::Select(s) => self.plan(s, None, None)?.explain(self, &mut lines)?,

@@ -6,6 +6,9 @@
 \di
 \dn
 \du
+\dp
+\ddp
+\dn+
 \l
 \dT
 \df

@@ -31,6 +31,11 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 4 | Legacy table. An exact end after the indexes identifies the types/PL layout. Otherwise a complete namespace trailer is required. |
 | 5 | Current table, with a little-endian u16 declared array rank after each column type OID, element typmods and mandatory namespace trailer |
 | 83 | Namespace |
+| 140 | Role attributes, optional SCRAM verifier, expiry and settings |
+| 141 | Membership edge, grantor and ADMIN, INHERIT and SET bits |
+| 142 | Object ACL, owner OID and row security flags |
+| 143 | Policy target, command, roles and expressions |
+| 144 | Default ACL for a creator, schema and object kind |
 | 241 | Routine |
 | 242, 243 | Enabled and disabled trigger, respectively |
 
@@ -48,6 +53,19 @@ two little-endian u32 values. Routines store the namespace OID and zero.
 Triggers store the table OID and function OID. Recovery resolves v1 links
 after the catalog scan. Startup persists the trigger links before any table
 can change namespaces. Record size limits still apply. There is no downgrade.
+
+Tags 140 through 144 have a second version byte, normally 1.
+Tag 140 version 2 uses the same payload for a server-provisioned external
+identity. A SQL-created role cannot acquire this marker by renaming.
+They use catalog OIDs, little-endian u32 references and u16 counts and
+UTF-8 lengths. The record key identifies the role, membership, ACL or policy.
+Object ACLs name their target separately. A default ACL uses its own record
+key as the target and namespace zero for cluster-wide defaults. Tables, user schemas
+and routines always carry owner OIDs in tag 142 after startup upgrade.
+The v5 name remains for compatibility. Indexes follow the table.
+Legacy routines belong to krait. An upgraded SECURITY DEFINER routine
+without a previous ACL starts without PUBLIC EXECUTE. See
+[roles](roles.md) for admission, defaults and replay.
 
 A namespace record starts with byte 83 followed by name, owner and comment.
 The record key is its OID. OID 2200 with an empty name records a dropped
@@ -91,10 +109,10 @@ for total size. There is no separate PostgreSQL TOAST relation.
   executor supports. pg_range lists the six supported range families.
   int2vector and oidvector use zero-based arrays and space-separated output.
   OID elements use the engine's widened integer representation.
-- Role metadata treats the bootstrap name krait as administrator for psql.
-  This does not grant replication or promotion privileges. Those still use
-  the server's authentication and administrator checks. There is no GRANT
-  model. Passwords are never published.
+- Role and membership metadata comes from the current transaction. The
+  committed snapshot is published to login at commit and replay boundaries.
+  pg_roles and pg_user mask passwords. Only superusers can read pg_authid
+  and pg_shadow.
 - Krait has one physical database. The compatibility rows for postgres,
   template0 and template1 have datallowconn false when not current. A startup
   database name is still an alias for the single database. There is no
@@ -106,9 +124,8 @@ for total size. There is no separate PostgreSQL TOAST relation.
 ## Utility statements
 
 The engine accepts ACCESS SHARE locks inside transactions under its existing
-writer reservation. Restores may restate the existing table or schema owner.
-An ownership change still fails. Initial public-schema ACL metadata reflects
-PostgreSQL 17 defaults. Krait has no GRANT or REVOKE implementation.
+writer reservation. Restores can set table, routine and schema owners
+and apply grants and policies. Create referenced roles before restoring a database dump.
 
 The pg_dump dependency walk uses recursive UNION. Krait supports a direct
 reference to the work table in the right arm, with a limit of 1,024 passes
@@ -120,7 +137,7 @@ with a top-level sort or limit in the CTE.
 
 Use disposable empty databases, the cached postgres:17-alpine image and
 the reference server from tests/e2e/reference.sh. The psql runner compares
-the complete stdout from fourteen meta-commands with the PostgreSQL recording.
+the complete stdout from seventeen meta-commands with the PostgreSQL recording.
 The dump runner uses pg_dump and psql from the same image, with
 ON_ERROR_STOP enabled for restores. It compares SHA-256 of ordered COPY
 streams for each table. KRAIT_PORT defaults to 47391 and KRAIT_RESTORE_PORT
@@ -134,8 +151,9 @@ python -B tests/clients/pgdump.py
 
 The fixture includes SQL and trigger functions, a row trigger, array, range,
 network and UUID columns, two schemas and comments. Each restore checks the
-function result, trigger effect and table comment. The full restore also
-compares ordered COPY checksums. Thirteen of fourteen psql commands match exactly. The runner reports a
-difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
+function result, trigger effect, table comment, ownership, grants and policy
+visibility. The full restore also compares ordered COPY checksums. Sixteen
+of seventeen psql commands match. The runner reports a difference and exits
+nonzero for `\dt+`. PostgreSQL includes TOAST storage
 and reports 16 kB for goods. Krait has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.

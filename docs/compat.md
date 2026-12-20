@@ -1,5 +1,14 @@
 # PostgreSQL 17 compatibility
 
+## Roles and privileges
+
+See [roles](roles.md) for SQL grants, role authentication, ownership, row
+policies and remaining differences. These additions use tags 140 through 144
+independently of the table definition format. The PostgreSQL 17 recordings
+in `roles`, `role_matrix` and `role_security` exercise 690 statements. The managed durable regression run matched 3,372
+of 3,919 statements. Comparing by file and statement number found no
+changed passes relative to w9-trunk.
+
 ## Schema and routine integration
 
 On the managed durable server, 3,372 of 3,919 statements match PostgreSQL

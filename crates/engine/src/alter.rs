@@ -34,8 +34,9 @@ impl Engine {
     pub(super) fn truncate(&mut self, names: &[QualifiedName]) -> Result<QueryResult, SqlError> {
         let mut events = Vec::new();
         for name in names {
-            self.ddl_table(name)?;
-            events.push(self.events(name, "TRUNCATE", &[], &[])?);
+            let t=self.ddl_table(name)?;
+            self.require(t.oid,"table",&t.name,"truncate")?;
+            events.push(self.events(name, "TRUNCATE", &[], &[],false)?);
         }
         for name in names {
             let key = self.ddl_table(name)?.key();
@@ -52,11 +53,24 @@ impl Engine {
 
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
+        self.require_owner(table.oid,"table",&table.name)?;
+        if let Alter::Rename(old,_) | Alter::Drop(old) = action {
+            if self.sec().policies.values().any(|p|p.table==table.oid) {
+                return Err(SqlError::new("2BP01","cannot change column while policies depend on table".to_string()));
+            }
+            if let Some(mut a)=self.sec().acls.get(&table.oid).cloned() {
+                if let Alter::Rename(_,new)=action {
+                    for g in &mut a.items { if g.column==old.name { g.column=new.name.clone(); } }
+                } else { a.items.retain(|g|g.column!=old.name); }
+                self.put_acl(a)?;
+            }
+        }
         let old_key = table.key();
         match action {
             Alter::SetSchema(dest) => {
                 let id = self.required_schema(dest)?;
                 namespace::allow(id)?;
+                self.require(id,"schema",dest,"create")?;
                 if table.schema != id {
                     for n in std::iter::once(&table.name).chain(table.indexes.iter().map(|x| &x.spec.name)) {
                         if self.relation_exists(id,n) {
@@ -90,7 +104,7 @@ impl Engine {
                     let value = eval(&Execution::new(self), &default, &[], &[])?;
                     if value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
                     row.push(value);
-                    let row = check_row(&table, row)?;
+                    let row = check_row(&table, row,&self.visibility(&table,&[]))?;
                     table.rewrite(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &self.settings, tid, &row)?;
                 }
                 if c.primary_key {

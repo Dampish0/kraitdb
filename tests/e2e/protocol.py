@@ -203,6 +203,13 @@ def cases():
     yield 'trigger copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'10\tone\n-1\tskip\n11\ttwo\n'), done, sync
     yield 'check trigger', simple("select a,b from proto_data where a<0 or a>8 order by a; "
                                   "drop trigger change on proto_data; drop function proto_change(); drop function proto_inc(int)")
+    yield 'prepare reader', simple('create role copy_reader; grant select(a),insert(a) on proto_data to copy_reader; set role copy_reader')
+    yield 'column copy', simple('copy proto_data(a) to stdout')
+    yield 'deny copy out', simple('copy proto_data to stdout')
+    yield 'deny copy in', simple('copy proto_data from stdin')
+    yield 'reader extended', parse('select a from proto_data order by a','reader'), bind([], 'reader'), execute(), sync
+    yield 'reader revoke', simple('reset role; revoke select(a) on proto_data from copy_reader; set role copy_reader')
+    yield 'reader cleanup', simple('reset role; revoke insert(a) on proto_data from copy_reader; drop role copy_reader')
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 

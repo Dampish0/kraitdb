@@ -561,6 +561,8 @@ mod tests {
             if name=="catalog" {
                 assert!(table.owner=="owner" && table.comments.get(&(table.oid,0)).map(String::as_str)==Some("legacy"));
                 assert!(db.space_name(table.schema)=="archive");
+                let owner=db.owner_id(table.oid);
+                assert!(owner>=16384 && db.sec().name(owner)=="owner" && !db.sec().admin(owner));
             }
             let pk = table.indexes.first().unwrap().oid;
             let array = name == "text-array" || name=="catalog";
@@ -576,6 +578,8 @@ mod tests {
             if name=="catalog" {
                 assert!(table.owner=="owner" && table.comments.get(&(table.oid,0)).map(String::as_str)==Some("legacy"));
                 assert!(db.space_name(table.schema)=="archive");
+                let owner=db.owner_id(table.oid);
+                assert!(owner>=16384 && db.sec().name(owner)=="owner" && !db.sec().admin(owner));
             }
             assert!(table.indexes.len() == 2 && table.indexes.first().unwrap().oid == pk);
             let select = sql::parse(if array { "select x from t where x = '{one,NULL}'" }
@@ -596,5 +600,109 @@ mod tests {
             assert!(error.code == "23505");
             db.close().unwrap();
         }
+    }
+}
+
+// Security records share the catalog framing, but have no table-version
+// dependency. Role IDs, grantors and target objects are allocator OIDs.
+use super::{Engine,grants::{Acl,Grant},roles::{Role,Member,Security},policies::Policy};
+
+impl Writer {
+    fn oid(&mut self,id:u32) { self.0.extend_from_slice(&id.to_le_bytes()); }
+}
+
+impl Security {
+    pub fn load(&mut self,id:u32,bytes:&[u8]) -> Result<bool,SqlError> {
+        let mut r=Reader(bytes);
+        let tag=r.byte()?;
+        if !(140..=144).contains(&tag) { return Ok(false); }
+        let version=r.byte()?;
+        if version!=1 && !(tag==140 && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
+        match tag {
+            140 => {
+                let mut role=Role { external:version==2,name:r.text()?,login:r.flag()?,admin:r.flag()?,createdb:r.flag()?,
+                    createrole:r.flag()?,inherit:r.flag()?,replication:r.flag()?,bypass:r.flag()?,
+                    limit:r.word()? as i32,until:r.text()?,password:r.text()?,config:BTreeMap::new() };
+                if role.name.is_empty() || self.id(&role.name).map_or(false,|n|n!=id) ||
+                    !role.password.is_empty() && !matches!(auth::Verifier::parse(&role.password),Some(auth::Verifier::Scram(_))) {
+                    return Err(invalid());
+                }
+                for _ in 0..r.short()? { role.config.insert(r.text()?,r.text()?); }
+                self.roles.insert(id,role);
+            }
+            141 => {
+                let m=Member { role:r.word()?,member:r.word()?,grantor:r.word()?,admin:r.flag()?,inherit:r.flag()?,set:r.flag()? };
+                self.members.insert(id,m);
+            }
+            142|144 => {
+                let mut a=Acl { id,object:r.word()?,owner:r.word()?,kind:r.text()?,schema:r.word()?,
+                    defaults:tag==144,explicit:r.flag()?,enabled:r.flag()?,force:r.flag()?,items:Vec::new() };
+                for _ in 0..r.short()? {
+                    a.items.push(Grant { by:r.word()?,to:r.word()?,right:r.text()?,column:r.text()?,option:r.flag()? });
+                }
+                if self.acls.insert(a.object,a).is_some() { return Err(invalid()); }
+            }
+            143 => {
+                let mut p=Policy { table:r.word()?,name:r.text()?,command:r.text()?,permissive:r.flag()?,
+                    using:r.text()?,check:r.text()?,roles:Vec::new() };
+                for _ in 0..r.short()? { p.roles.push(r.word()?); }
+                self.policies.insert(id,p);
+            }
+            _ => return Err(invalid()),
+        }
+        if !r.0.is_empty() { return Err(invalid()); }
+        Ok(true)
+    }
+}
+
+impl Engine {
+    fn security_record(&mut self,id:u32,w:Writer) -> Result<(),SqlError> {
+        self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?.catalog_put(id,&w.0)
+    }
+
+    pub(super) fn save_role(&mut self,id:u32) -> Result<(),SqlError> {
+        let r=self.sec().roles.get(&id).ok_or_else(invalid)?;
+        let mut w=Writer(vec![140,if r.external {2} else {1}]);
+        w.text(&r.name)?;
+        for flag in [r.login,r.admin,r.createdb,r.createrole,r.inherit,r.replication,r.bypass] { w.flag(flag); }
+        w.oid(r.limit as u32);
+        w.text(&r.until)?;
+        w.text(&r.password)?;
+        w.short(r.config.len())?;
+        for (k,v) in &r.config { w.text(k)?; w.text(v)?; }
+        self.security_record(id,w)
+    }
+
+    pub(super) fn save_member(&mut self,id:u32) -> Result<(),SqlError> {
+        let m=self.sec().members.get(&id).ok_or_else(invalid)?;
+        let mut w=Writer(vec![141,1]);
+        w.oid(m.role); w.oid(m.member); w.oid(m.grantor);
+        w.flag(m.admin); w.flag(m.inherit); w.flag(m.set);
+        self.security_record(id,w)
+    }
+
+    pub(super) fn put_acl(&mut self,mut a:Acl) -> Result<(),SqlError> {
+        if a.id==0 { a.id=self.allocate_security()?; }
+        let mut w=Writer(vec![if a.defaults {144} else {142},1]);
+        w.oid(a.object); w.oid(a.owner); w.text(&a.kind)?; w.oid(a.schema);
+        w.flag(a.explicit); w.flag(a.enabled); w.flag(a.force);
+        w.short(a.items.len())?;
+        for g in &a.items {
+            w.oid(g.by); w.oid(g.to); w.text(&g.right)?; w.text(&g.column)?; w.flag(g.option);
+        }
+        self.security_record(a.id,w)?;
+        self.objects.security.acls.insert(a.object,a);
+        Ok(())
+    }
+
+    pub(super) fn put_policy(&mut self,id:u32,p:Policy) -> Result<(),SqlError> {
+        let mut w=Writer(vec![143,1]);
+        w.oid(p.table); w.text(&p.name)?; w.text(&p.command)?; w.flag(p.permissive);
+        w.text(&p.using)?; w.text(&p.check)?;
+        w.short(p.roles.len())?;
+        for &role in &p.roles { w.oid(role); }
+        self.security_record(id,w)?;
+        self.objects.security.policies.insert(id,p);
+        Ok(())
     }
 }

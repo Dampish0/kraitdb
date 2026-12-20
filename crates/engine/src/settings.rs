@@ -18,6 +18,11 @@ impl Engine {
 #[derive(Clone)]
 pub struct Settings {
     pub user: String,
+    pub session: String,
+    pub login: String,
+    pub(crate) identities: [u32;3],
+    pub(crate) restricted: bool,
+    pub(crate) is_superuser: bool,
     pub database: String,
     pub pid: u32,
     pub port: i32,
@@ -30,14 +35,14 @@ pub struct Settings {
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);27] = [
+const DEFAULTS: [(&str,&str);28] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
     ("lock_timeout","0"), ("idle_in_transaction_session_timeout","0"), ("transaction_timeout","0"),
     ("row_security","on"), ("synchronize_seqscans","on"), ("check_function_bodies","on"),
     ("xmloption","content"), ("client_min_messages","notice"), ("default_tablespace",""),
-    ("default_table_access_method","heap"),
+    ("default_table_access_method","heap"), ("password_encryption","scram-sha-256"),
     ("server_version","17.11"), ("server_version_num","170011"), ("server_encoding","UTF8"),
     ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
     ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
@@ -48,7 +53,7 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+        Self { is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
     }
 
     /// Protocol frames, transaction rollback and Parse take frequent
@@ -101,6 +106,10 @@ impl Settings {
 
     pub fn changes(&self, old: &Self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
+        if self.is_superuser!=old.is_superuser {
+            out.push(("is_superuser",if self.is_superuser {"on"} else {"off"}.to_string()));
+        }
+        if self.session!=old.session { out.push(("session_authorization",self.session.clone())); }
         for (name,_) in DEFAULTS.iter().take(8) {
             if self.values.get(*name) != old.values.get(*name) {
                 if let Some(v) = self.values.get(*name) { out.push((*name,v.clone())); }
@@ -112,6 +121,11 @@ impl Settings {
     pub(crate) fn run(&mut self, command: &str, name: &str, input: Option<&str>) -> Result<QueryResult,SqlError> {
         if command == "reset" && name == "all" {
             let mut reset = Self::new(&self.application);
+            reset.identities = self.identities;
+            reset.restricted = self.restricted;
+            reset.is_superuser = self.is_superuser;
+            reset.session = self.session.clone();
+            reset.login = self.login.clone();
             reset.user = self.user.clone();
             reset.database = self.database.clone();
             reset.pid = self.pid;
@@ -169,6 +183,7 @@ impl Settings {
             "lock_timeout"|"idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
             "synchronize_seqscans"|"row_security"|"check_function_bodies" if matches!(lower.as_str(),"off"|"false"|"on"|"true") => lower,
             "xmloption" if lower=="content" => lower,
+            "password_encryption" if lower=="scram-sha-256" => lower,
             "default_table_access_method" if lower=="heap" => lower,
             "default_tablespace" if raw.is_empty() => String::new(),
             "client_min_messages" if matches!(lower.as_str(),"notice"|"warning"|"error") => lower,

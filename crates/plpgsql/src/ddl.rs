@@ -38,6 +38,7 @@ pub struct Routine {
     pub body: String,
     pub strict: bool,
     pub definer: bool,
+    pub path: Option<String>,
     pub volatility: String,
 }
 
@@ -59,7 +60,7 @@ pub struct Trigger {
 }
 
 impl Cursor<'_> {
-    fn object(&mut self) -> Result<String> {
+    pub fn object(&mut self) -> Result<String> {
         let n = self.id()?;
         if !self.eat(".") { return Ok(n); }
         Ok(format!("{}\0{}",n,self.id()?))
@@ -89,7 +90,7 @@ impl Cursor<'_> {
         types::lookup_type(&name)?.ok_or_else(|| err("42704", &format!("type \"{}\" does not exist", name)))
     }
 
-    fn arguments(&mut self) -> Result<Vec<Argument>> {
+    pub fn arguments(&mut self) -> Result<Vec<Argument>> {
         self.need("(")?;
         let mut args = Vec::new();
         if self.eat(")") { return Ok(args); }
@@ -151,6 +152,18 @@ impl Cursor<'_> {
                     f.strict = self.eat("returns");
                     if f.strict { self.need("null")?; } else { self.need("called")?; }
                     self.need("on")?; self.need("null")?; self.need("input")?;
+                }
+                "set" => {
+                    self.bump();
+                    self.need("search_path")?;
+                    if !self.eat("=") { self.need("to")?; }
+                    let mut path = Vec::new();
+                    loop {
+                        let name = if matches!(self.kind(),sql::lexer::TokenKind::String(_)) { self.string()? } else { self.id()? };
+                        path.push(format!("\"{}\"",name.replace('"',"\"\"")));
+                        if !self.eat(",") { break; }
+                    }
+                    f.path = Some(path.join(", "));
                 }
                 "security" => { self.bump(); f.definer = self.eat("definer"); if !f.definer { self.need("invoker")?; } }
                 "parallel" | "cost" | "rows" => { self.bump(); if self.word(0) == "" { return Err(self.bad()); } self.bump(); }

@@ -169,19 +169,21 @@ def render_type(oid):
     return "%s %d" % (TYPE_NAMES.get(oid, "?"), oid)
 
 
-def render_fields(f, loose=False):
+def render_fields(f, loose=False, constraints=False):
     sev = f.get("V") or f.get("S") or "?"
     s = "%s %s" % (sev, f.get("C", "?????"))
     if not loose:
         s += " " + f.get("M", "")
-        if f.get("C") == "23505" and "D" in f:
+        if "D" in f and (constraints and f.get("C") in ("23502", "23514") or
+                         f.get("C") == "23505" or
+                         f.get("C") == "2BP01" and f.get("M", "").startswith('role "')):
             s += " [DETAIL: %s]" % f["D"]
         if "P" in f:
             s += " [position %s]" % f["P"]
     return s
 
 
-def render_result(r, loose=False):
+def render_result(r, loose=False, constraints=False):
     out = []
     for n in r.notices:
         out.append("notice: " + render_fields(n))
@@ -198,7 +200,7 @@ def render_result(r, loose=False):
         for row in r.rows:
             out.append("row: " + (" | ".join(render_value(v) for v in row) if row else "(none)"))
     if r.error is not None:
-        out.append(render_fields(r.error, loose))
+        out.append(render_fields(r.error, loose, constraints))
     elif r.empty:
         out.append("empty query")
     else:
@@ -225,7 +227,7 @@ def expect_line(code):
     return "ERROR %s (M1 deviation: only the SQLSTATE is checked)" % code
 
 
-def run_statement(conn, st, target, loose):
+def run_statement(conn, st, target, loose, constraints=False):
     """Run one statement; return its rendered output lines."""
     if st.expect and target == "postgres":
         return [expect_line(st.expect)]
@@ -242,7 +244,7 @@ def run_statement(conn, st, target, loose):
         return ["(setup: output not checked)"]
     out = []
     for r in resp.results:
-        out.extend(render_result(r, loose))
+        out.extend(render_result(r, loose, constraints))
     if resp.status != "I":
         out.append("transaction status: %s" % resp.status)
     return out
@@ -263,7 +265,7 @@ def run_case(args, path, target):
     try:
         for i, st in enumerate(stmts):
             try:
-                res = run_statement(conn, st, target, args.loose)
+                res = run_statement(conn, st, target, args.loose, path.endswith("role_security.sql"))
             except pgclient.ProtocolError as e:
                 blocks.append((st, render_sql(st), ["PROTOCOL ERROR: %s" % e]))
                 for rest in stmts[i + 1:]:

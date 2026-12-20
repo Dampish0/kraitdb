@@ -34,7 +34,13 @@ def main():
         parser.error("--record needs --reference")
     client = (["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
               if args.reference else docker(os.getenv("KRAIT_PORT", "47391")))
-    setup = run(client, (HERE / "setup.sql").read_text())
+    setup = run(client, (HERE / "setup.sql").read_text() + """
+        CREATE ROLE catalog_reader;
+        GRANT SELECT ON goods TO catalog_reader;
+        GRANT UPDATE(label) ON goods TO catalog_reader;
+        CREATE POLICY view_goods ON goods TO catalog_reader USING (id > 0);
+        ALTER DEFAULT PRIVILEGES IN SCHEMA warehouse GRANT SELECT ON TABLES TO catalog_reader;
+    """)
     if setup.returncode:
         sys.exit(setup.stderr)
     try:
@@ -56,7 +62,7 @@ def main():
             sys.exit(1)
         print(len(commands.splitlines()), "psql commands matched")
     finally:
-        cleanup = run(client, "DROP TABLE public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;")
+        cleanup = run(client, "DROP TABLE public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse; DROP ROLE catalog_reader;")
         if cleanup.returncode:
             sys.exit(cleanup.stderr)
 

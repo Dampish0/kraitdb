@@ -27,6 +27,10 @@ Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
+Policies (row security disabled):
+    POLICY "view_goods"
+      TO catalog_reader
+      USING ((id > 0))
 Triggers:
     stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
 
@@ -41,6 +45,10 @@ Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
+Policies (row security disabled):
+    POLICY "view_goods"
+      TO catalog_reader
+      USING ((id > 0))
 Triggers:
     stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
 Access method: heap
@@ -60,10 +68,33 @@ Access method: heap
  warehouse | krait
 (2 rows)
 
-                             List of roles
- Role name |                         Attributes                         
------------+------------------------------------------------------------
- krait     | Superuser, Create role, Create DB, Replication, Bypass RLS
+                                List of roles
+   Role name    |                         Attributes                         
+----------------+------------------------------------------------------------
+ catalog_reader | Cannot login
+ krait          | Superuser, Create role, Create DB, Replication, Bypass RLS
+
+                                         Access privileges
+ Schema | Name  | Type  |   Access privileges    |    Column privileges     |       Policies       
+--------+-------+-------+------------------------+--------------------------+----------------------
+ public | goods | table | krait=arwdDxtm/krait  +| label:                  +| view_goods:         +
+        |       |       | catalog_reader=r/krait |   catalog_reader=w/krait |   (u): (id > 0)     +
+        |       |       |                        |                          |   to: catalog_reader
+(1 row)
+
+             Default access privileges
+ Owner |  Schema   | Type  |   Access privileges    
+-------+-----------+-------+------------------------
+ krait | warehouse | table | catalog_reader=r/krait
+(1 row)
+
+                                         List of schemas
+   Name    |       Owner       |           Access privileges            |      Description       
+-----------+-------------------+----------------------------------------+------------------------
+ public    | pg_database_owner | pg_database_owner=UC/pg_database_owner+| standard public schema
+           |                   | =U/pg_database_owner                   | 
+ warehouse | krait             |                                        | 
+(2 rows)
 
                                              List of databases
    Name    | Owner | Encoding | Locale Provider | Collate | Ctype | Locale | ICU Rules | Access privileges 

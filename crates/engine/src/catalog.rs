@@ -68,29 +68,29 @@ impl Table {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
-    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row) -> Result<(), SqlError> {
+    pub fn insert(&self, tx: &mut Txn, settings: &Settings, row: Row, visible:&super::Visibility) -> Result<(), SqlError> {
         let tid = tx.insert(self.oid, &row)?;
-        self.edit_indexes(tx, tid, &row, true, settings)
+        self.edit_indexes(tx, tid, &row, true, settings,visible)
     }
 
-    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
-        self.edit_indexes(tx, tid, old, false, settings)?;
+    pub fn update(&self, tx: &mut Txn, settings: &Settings, tid: Tid, old: &[Value], row: &[Value], visible:&super::Visibility) -> Result<(), SqlError> {
+        self.edit_indexes(tx, tid, old, false, settings,&super::Visibility::default())?;
         let new_tid = tx.update(self.oid, tid, row)?;
-        self.edit_indexes(tx, new_tid, row, true, settings)
+        self.edit_indexes(tx, new_tid, row, true, settings,visible)
     }
 
     /// Adding or dropping a column preserves surviving keys but may move a tuple.
     pub fn rewrite(&self, tx: &mut Txn, settings: &Settings, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
         let new_tid = tx.update(self.oid, tid, row)?;
         if new_tid != tid {
-            self.edit_indexes(tx, tid, row, false, settings)?;
-            self.edit_indexes(tx, new_tid, row, true, settings)?;
+            self.edit_indexes(tx, tid, row, false, settings,&super::Visibility::default())?;
+            self.edit_indexes(tx, new_tid, row, true, settings,&super::Visibility::default())?;
         }
         Ok(())
     }
 
     pub fn delete(&self, tx: &mut Txn, settings: &Settings, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
-        self.edit_indexes(tx, tid, row, false, settings)?;
+        self.edit_indexes(tx, tid, row, false, settings,&super::Visibility::default())?;
         tx.delete(self.oid, tid)
     }
 

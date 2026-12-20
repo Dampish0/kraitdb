@@ -301,6 +301,8 @@ def received_tag(c):
 
 
 def verify(c, committed, pending, audit=False):
+    assert query(c, "select has_table_privilege('ledger_reader','ledger','SELECT')").rows == [['t']]
+    assert query(c, "select has_table_privilege('ledger_reader','ledger','DELETE')").rows == [['f']]
     assert query(c, "select count(*) from pg_namespace where nspname='abandoned'").rows == [["0"]]
     assert query(c, "select * from durable.marker").rows == [["1"]]
     assert query(c, "select * from typed").rows == [
@@ -341,7 +343,7 @@ def crash(root, n, audit=False):
                     create table total(n int); insert into total values(0);
                     create table payload(i int primary key, v text);
                     create unique index payload_vi on payload(v,i);
-                    create index ledger_desc on ledger(i desc)""")
+                    create index ledger_desc on ledger(i desc); create role ledger_reader; grant select on ledger to ledger_reader""")
         if audit:
             query(c, """create table audit_log(id int primary key);
                         create function audit_write() returns trigger language plpgsql as $$

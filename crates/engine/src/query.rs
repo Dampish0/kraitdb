@@ -333,7 +333,11 @@ impl Plan {
                     || self.filter.as_ref().map_or(false, Bound::can_call) || self.group.iter().any(Bound::can_call)
                     || self.aggregates.iter().any(|a| a.arg.as_ref().map_or(false, Bound::can_call)
                         || a.separator.as_ref().map_or(false, Bound::can_call)));
-                path.scan(engine.engine, table, calls, |_, row| consume(row))?;
+                let policy=engine.engine.row_filter(table,"select",false)?;
+                path.scan(engine.engine, table, calls, |_, row| {
+                    if let Some(f)=&policy { if !f.passes(engine.engine,&row)? { return Ok(true); } }
+                    consume(row)
+                })?;
             }
         } else {
             let source = match &self.set {
@@ -572,7 +576,7 @@ impl Engine {
             for ((col,v),formatted) in columns.iter().zip(r).zip(&mut out) {
                 if matches!(col.type_oid,22|30) { *formatted = system::vector_text(v); }
                 if let Value::Int8(n) = v {
-                    if matches!(col.type_oid,24|2205|2206|4089) {
+                    if matches!(col.type_oid,24|2205|2206|4089|4096) {
                         *formatted = Some(self.reg_name(col.type_oid,*n as u32));
                     }
                 }

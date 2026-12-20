@@ -70,6 +70,7 @@ impl Schema {
     /// when Parse uses a catalog snapshot shared across connections.
     pub fn describe_in(&mut self, stmt: &Statement, declared: &[u32], settings: &Settings) -> Result<Description,SqlError> {
         self.0.settings = settings.clone();
+        self.0.refresh_identity()?;
         self.describe(stmt,declared)
     }
 
@@ -85,7 +86,7 @@ impl Engine {
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)),
             spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,
-            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, admin: false, batch: RefCell::new(None), explicit: false,
+            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, batch: RefCell::new(None), explicit: false,
             runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),
             stale: false, dirty: false, params: None, cancel: None,
         })
@@ -158,7 +159,7 @@ impl Engine {
         Ok(Description { parameters, columns })
     }
 
-    fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
+    pub(super) fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
         match statement {
             Statement::Setting { command, name, .. } if command == "show" =>
                 return Ok(self.settings.clone().run(command,name,None)?.columns),

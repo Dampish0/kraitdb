@@ -1,8 +1,8 @@
 # Authentication in kraitd
 
-**Without `--hba FILE`, kraitd warns at startup and trusts every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
+**Without `--hba FILE`, kraitd warns at startup and trusts the supplied identity of every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
 
-Krait currently speaks plaintext TCP. Use loopback or a protected transport. SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Authentication controls admission only. Every database name still refers to the same cluster catalog, and there are no per-role SQL privileges.
+Krait currently speaks plaintext TCP. Use loopback or a protected transport. SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Database names refer to one cluster catalog. [SQL roles and privileges](roles.md) govern admission and SQL execution.
 
 ## Start with SCRAM
 
@@ -10,7 +10,7 @@ Run these commands in Bash from the repository root with a built server. Choose 
 
 ```bash
 umask 077
-bin=bazel-bin/crates/kraitd/kraitd.verdict
+bin=bazel-bin/crates/kraitd/kraitd
 read -r -s -p 'Password for alice: ' password
 printf '\n'
 printf '%s\n' "$password" | "$bin" --make-verifier alice >> krait_users.conf
@@ -35,11 +35,11 @@ Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRE
 - Database and user fields accept literal case-sensitive names, `all` and comma lists. Database also accepts `sameuser`, meaning the requested database equals the startup username. An omitted or empty database defaults to that username.
 - Address accepts `all` or an IPv4 or IPv6 CIDR, including the prefix length. Families match separately. Krait uses the TCP peer, which may be a proxy.
 - Use double quotes around individual names with spaces, commas or `#`. Double a quote inside a quoted name. Quoted keywords such as `"all"` match literally. Outside quotes, `#` starts a comment. A final backslash joins the following physical line before comment processing.
-- Use unquoted type, address and method fields. The supported subset omits include files, role membership, regular expressions, group selectors, DNS names, separate netmasks and method options. Use only the keywords listed above. Other plain names are literal.
+- Use unquoted type, address and method fields. The supported subset omits include files, regular expressions, DNS names, separate netmasks and method options. An unquoted user selector like `+operators` matches the named role and its direct and indirect members, regardless of INHERIT. Other plain names are literal.
 
 | Method | Effect |
 |---|---|
-| `trust` | Accept any matching name, including names absent from the users file. |
+| `trust` | Skip password verification. The login still needs a catalog role, a users-file record or the configured replication identity. |
 | `reject` | Deny with `FATAL 28000`. No matching rule also gives `28000` with a separate diagnostic. |
 | `scram-sha-256` | Require a SCRAM verifier. Preferred method. |
 | `md5` | Challenge an MD5 verifier with a random four-byte salt. Automatically use SCRAM for a SCRAM verifier. |
@@ -49,11 +49,15 @@ Failed authentication never falls through to another rule. Wrong passwords, unkn
 
 ## Replication
 
-Only the bootstrap user `postgres` and the single optional
-`--replication-user NAME` have replication permission. This attribute is
-configured at server startup. It does not create a password verifier.
-Only postgres can promote and administer slots through SQL. Replication
-connections can manage physical slots with replication commands.
+Superusers and LOGIN roles with REPLICATION may start replication.
+The optional --replication-user NAME reserves a legacy sender identity.
+It supplies no password and cannot elevate an existing SQL role by name.
+The historical name postgres aliases bootstrap role krait. For an alias
+connection, both names must match the same allowed HBA method. Otherwise
+the server rejects the alias, including when a fallback rule allows trust.
+The krait file verifier takes precedence for both spellings.
+Only effective superusers can promote and administer slots through SQL.
+Replication connections can manage physical slots with replication commands.
 
 Both `replication=true` and `replication=database` require an explicit
 unquoted `replication` database selector in HBA. Ordinary `all` and
@@ -63,14 +67,14 @@ read all files via backup, or acknowledge synchronous commits.
 
 ```text
 host replication standby 127.0.0.1/32 password
-host all         postgres 127.0.0.1/32 scram-sha-256
+host all         krait,postgres 127.0.0.1/32 scram-sha-256
 ```
 
 See [replication](replication.md) for client credentials and transport limits.
 
 ## Users and limits
 
-The UTF-8 users file replaces the role catalog for now. Each nonblank, noncomment line contains a username and one verifier separated by whitespace. A leading `#` starts a whole-line comment. Usernames cannot start with `#` or contain whitespace or control characters. To rotate a password, replace the existing line. SQL role management is unavailable.
+The optional UTF-8 users file bootstraps credentials before SQL configuration. Each nonblank, noncomment line contains a username and one verifier separated by whitespace. A leading `#` starts a whole-line comment. Usernames cannot start with `#` or contain whitespace or control characters. To rotate a password, replace the existing line. A file verifier overrides the SQL verifier for the same name. Catalog LOGIN, connection limit, password expiry and CONNECT still apply. The primary reserves each new file name with a durable role OID. If a role created with SQL already has that name, or the name given to `--replication-user`, the server refuses to start; rename or drop that role first, so that a role someone else created (and still administers) never inherits the configured login. This identity starts with PUBLIC rights and no SQL login. The file enables login while configured. Remove the file entry and review the remaining role and grants when retiring the login. See [roles](roles.md) for upgrades and replication. Without a file entry, password methods use the committed SQL verifier. Expiry affects password methods, including SCRAM. The trust method does not check expiry.
 
 - `--make-verifier USER` reads one line from stdin, removes LF or CRLF and prints the complete record. Use 1–999 password bytes without NUL. The generator uses a fresh 16-byte salt and 4096 PBKDF2-HMAC-SHA-256 iterations. Random challenges and salts require `/dev/urandom`. Failure to obtain randomness fails closed.
 - The SCRAM field is PostgreSQL's `SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>`. You can copy a PostgreSQL `pg_authid.rolpassword` into the second field. Use standard padded base64, a nonempty salt of at most 1024 encoded characters and two 32-byte keys. Krait accepts 1–1,000,000 iterations to bound work for cleartext verification.
