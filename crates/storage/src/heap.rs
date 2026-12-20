@@ -12,6 +12,10 @@ pub type Tid = (u32, u16);
 /// end LSN. WAL durability is handled separately by WalFlush.
 pub type Append<'a> = dyn FnMut(u32, u32, &PageOp) -> Result<u64, SqlError> + 'a;
 
+/// Also expose the affected slot and unmodified page, even when the redo
+/// operation is a full image. A move visits the old page, then the new one.
+pub type EditLog<'a> = dyn FnMut(Tid, &Page, &PageOp) -> Result<u64, SqlError> + 'a;
+
 /// Receipt for a record already appended by the caller.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoggedOp {
@@ -56,7 +60,7 @@ struct Change<'a> {
 }
 
 impl Change<'_> {
-    fn log(&mut self, heap: &Heap, append: &mut Append<'_>, out: &mut Vec<LoggedOp>)
+    fn log(&mut self, heap: &Heap, slot: u16, append: &mut EditLog<'_>, out: &mut Vec<LoggedOp>)
         -> Result<(), SqlError> {
         let before = self.guard.page()?;
         let mut last = page::lsn(before);
@@ -65,7 +69,7 @@ impl Change<'_> {
             self.ops.push(PageOp::FullImage(self.next.clone()));
         }
         for op in std::mem::take(&mut self.ops) {
-            let lsn = append(heap.rel, self.n, &op)?;
+            let lsn = append((self.n, slot), before, &op)?;
             if lsn <= last || out.last().map_or(false, |prev| prev.lsn >= lsn) {
                 return Err(SqlError::new("XX000", "WAL position did not advance".to_string()));
             }
@@ -169,14 +173,7 @@ impl Heap {
     /// Append while pinned and publish the stamped image before returning.
     pub fn insert(&self, bytes: &[u8], append: &mut Append<'_>)
         -> Result<(Tid, Vec<LoggedOp>), SqlError> {
-        heap_page::check_size(bytes.len())?;
-        let mut hints = self.hints.lock().map_err(|_| internal())?;
-        let (mut c, slot) = self.place(bytes, &mut hints, None)?;
-        let mut ops = Vec::new();
-        c.log(self, append, &mut ops)?;
-        c.publish(&mut hints)?;
-        hints.last = Some(c.n);
-        Ok(((c.n, slot), ops))
+        self.edit(None, Some(bytes), &mut |tid, _, op| append(self.rel, tid.0, op))
     }
 
     pub fn get(&self, tid: Tid) -> Result<Option<Vec<u8>>, SqlError> {
@@ -194,36 +191,58 @@ impl Heap {
     /// Try the original slot first. A move requires two available frames.
     pub fn update(&self, tid: Tid, bytes: &[u8], append: &mut Append<'_>)
         -> Result<(Tid, Vec<LoggedOp>), SqlError> {
-        heap_page::check_size(bytes.len())?;
+        self.edit(Some(tid), Some(bytes), &mut |t, _, op| append(self.rel, t.0, op))
+    }
+
+    pub fn delete(&self, tid: Tid, append: &mut Append<'_>) -> Result<Vec<LoggedOp>, SqlError> {
+        Ok(self.edit(Some(tid), None, &mut |t, _, op| append(self.rel, t.0, op))?.1)
+    }
+
+    /// Like insert (no old TID), delete (no new bytes) or update, with a
+    /// before-image callback. Delete returns the vacated TID.
+    pub fn edit(&self, target: Option<Tid>, value: Option<&[u8]>, append: &mut EditLog<'_>)
+        -> Result<(Tid, Vec<LoggedOp>), SqlError> {
+        if let Some(bytes) = value {
+            heap_page::check_size(bytes.len())?;
+        }
         let mut hints = self.hints.lock().map_err(|_| internal())?;
-        let mut old = self.existing(tid)?;
         let mut ops = Vec::new();
+        let tid = match target {
+            Some(tid) => tid,
+            None => {
+                let (mut c, slot) = self.place(value.ok_or_else(internal)?, &mut hints, None)?;
+                c.log(self, slot, append, &mut ops)?;
+                c.publish(&mut hints)?;
+                hints.last = Some(c.n);
+                return Ok(((c.n, slot), ops));
+            }
+        };
+        let mut old = self.existing(tid)?;
+        let bytes = match value {
+            Some(bytes) => bytes,
+            None => {
+                heap_page::delete(&mut old.next, tid.1)?;
+                old.ops.push(PageOp::Delete { slot: tid.1 });
+                old.log(self, tid.1, append, &mut ops)?;
+                old.publish(&mut hints)?;
+                return Ok((tid, ops));
+            }
+        };
         if heap_page::update_in_place(&mut old.next, tid.1, bytes)? {
             old.ops.push(PageOp::Update { slot: tid.1, tuple: bytes.to_vec() });
-            old.log(self, append, &mut ops)?;
+            old.log(self, tid.1, append, &mut ops)?;
             old.publish(&mut hints)?;
             return Ok((tid, ops));
         }
         let (mut new, slot) = self.place(bytes, &mut hints, Some(tid.0))?;
         heap_page::delete(&mut old.next, tid.1)?;
         old.ops.push(PageOp::Delete { slot: tid.1 });
-        old.log(self, append, &mut ops)?;
-        new.log(self, append, &mut ops)?;
+        old.log(self, tid.1, append, &mut ops)?;
+        new.log(self, slot, append, &mut ops)?;
         old.publish(&mut hints)?;
         new.publish(&mut hints)?;
         hints.last = Some(new.n);
         Ok(((new.n, slot), ops))
-    }
-
-    pub fn delete(&self, tid: Tid, append: &mut Append<'_>) -> Result<Vec<LoggedOp>, SqlError> {
-        let mut hints = self.hints.lock().map_err(|_| internal())?;
-        let mut c = self.existing(tid)?;
-        heap_page::delete(&mut c.next, tid.1)?;
-        c.ops.push(PageOp::Delete { slot: tid.1 });
-        let mut ops = Vec::new();
-        c.log(self, append, &mut ops)?;
-        c.publish(&mut hints)?;
-        Ok(ops)
     }
 
     /// Visit rows in TID order. Release each pin before calling engine code.

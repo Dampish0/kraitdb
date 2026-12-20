@@ -79,6 +79,26 @@ impl Segments {
         self.directory.sync_all().map_err(io_error)
     }
 
+    /// The caller has durably advanced control and accounted for undo.
+    pub(crate) fn prune(&self, before: Lsn) -> Result<(), SqlError> {
+        let mut removed = false;
+        for entry in fs::read_dir(format!("{}/wal", self.dir)).map_err(io_error)? {
+            if let Ok(name) = entry.map_err(io_error)?.file_name().into_string() {
+                if let Ok(start) = u64::from_str_radix(&name, 16) {
+                    if start % self.size == 0 && name == format!("{:016X}", start)
+                        && start.checked_add(self.size).map_or(false, |end| end <= before) {
+                        fs::remove_file(path(&self.dir, start)).map_err(io_error)?;
+                        removed = true;
+                    }
+                }
+            }
+        }
+        if removed {
+            self.directory.sync_all().map_err(io_error)?;
+        }
+        Ok(())
+    }
+
     /// Seal each touched file in order. Even a multi-segment batch has only one
     /// sync_data call per file. Publish the end only after directory sync succeeds.
     pub(crate) fn write(&self, mut pos: Lsn, mut data: &[u8], calls: &mut u64) -> Result<(), SqlError> {

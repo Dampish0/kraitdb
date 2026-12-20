@@ -30,7 +30,7 @@ impl State {
 
 /// One per cluster. Share via Arc. Drop does no I/O, flush explicitly before shutdown.
 pub struct Wal {
-    segments: Segments,
+    pub(crate) segments: Segments,
     state: Mutex<State>,
     changed: Condvar,
 }

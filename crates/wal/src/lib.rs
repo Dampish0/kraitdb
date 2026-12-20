@@ -11,7 +11,7 @@ mod writer;
 pub use control::Control;
 pub use reader::Reader;
 pub use record::{Kind, Record, MAX_RECORD};
-pub use recovery::{checkpoint, recover, recover_with_segment_size, RecoveryHandler, RecoveryReport};
+pub use recovery::{checkpoint, checkpoint_and_prune, recover, recover_with_segment_size, RecoveryHandler, RecoveryReport};
 pub use segment::DEFAULT_SEGMENT_SIZE;
 pub use writer::Wal;
 

@@ -1,0 +1,270 @@
+//! Durable, single-writer transactions over Krait heaps. One Store per
+//! cluster. A Txn owns its writer reservation and can live in an engine batch.
+mod codec;
+mod recovery;
+mod txn;
+
+#[cfg(test)]
+mod tests;
+
+pub use codec::{decode_row, encode_row};
+pub use storage::Tid;
+pub use txn::{Mark, Txn};
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Instant;
+use storage::{BufferPool, DataFiles, Heap, WalFlush};
+use types::SqlError;
+use wal::{Control, Kind, Wal};
+
+const SYSTEM: u32 = 1;
+const FIRST_REL: u32 = 16384;
+
+fn corrupt() -> SqlError {
+    SqlError::new("XX001", "invalid store data".to_string())
+}
+
+fn offline() -> SqlError {
+    SqlError::new("55000", "store requires recovery".to_string())
+}
+
+fn io(e: std::io::Error) -> SqlError {
+    SqlError::new("58030", format!("store I/O error: {}", e))
+}
+
+/// Segment size must remain fixed for the life of a cluster. A zero
+/// checkpoint threshold selects explicit checkpoints only.
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub frames: usize,
+    pub segment_size: u64,
+    pub synchronous_commit: bool,
+    pub checkpoint_bytes: u64,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { frames: 256, segment_size: wal::DEFAULT_SEGMENT_SIZE,
+            synchronous_commit: true, checkpoint_bytes: 16 * 1024 * 1024 }
+    }
+}
+
+struct Barrier(Arc<Wal>);
+
+impl WalFlush for Barrier {
+    fn flush_to(&self, lsn: u64) -> Result<(), SqlError> {
+        self.0.flush_to(lsn)
+    }
+}
+
+struct State {
+    heaps: BTreeMap<u32, Arc<Heap>>,
+    next_rel: u32,
+    next_xid: u64,
+    active: Option<(u64, u64)>,
+    failed: bool,
+    checkpoint: u64,
+    // At a quiescent writeback boundary there are no outstanding undo
+    // references. Since then retain first dirties even across eviction.
+    base: u64,
+    dirty: BTreeMap<(u32, u32), u64>,
+}
+
+struct Shared {
+    dir: String,
+    options: Options,
+    pool: Arc<BufferPool>,
+    wal: Arc<Wal>,
+    state: Mutex<State>,
+    available: Condvar,
+    checkpointer: Mutex<()>,
+}
+
+impl Shared {
+    fn lock(&self) -> Result<MutexGuard<'_, State>, SqlError> {
+        let s = self.state.lock().map_err(|_| offline())?;
+        if s.failed {
+            return Err(offline());
+        }
+        Ok(s)
+    }
+
+    fn sync_base(&self) -> Result<(), SqlError> {
+        File::open(format!("{}/base", self.dir)).and_then(|f| f.sync_all()).map_err(io)
+    }
+
+    fn unlink(&self, rel: u32) -> Result<(), SqlError> {
+        self.pool.discard_relation(rel)?;
+        self.pool.files().drop_relation(rel)?;
+        self.sync_base()
+    }
+
+    fn snapshot(&self, s: &mut State) -> Result<(u64, Kind), SqlError> {
+        let at = self.wal.end_lsn()?;
+        self.pool.set_redo_lsn(at);
+        if s.active.is_none() {
+            self.pool.flush_all()?;
+            for &rel in s.heaps.keys() {
+                self.pool.files().sync(rel)?;
+            }
+            s.base = at;
+            s.dirty.clear();
+        }
+        for (key, end) in self.pool.dirty_pages() {
+            s.dirty.entry(key).or_insert(end);
+        }
+        let dirty_pages = s.dirty.iter().map(|(&(r, n), &end)| (r, n, end)).collect();
+        let active_xids = s.active.iter().copied().collect();
+        Ok((at, Kind::Checkpoint { redo_lsn: s.base, dirty_pages, active_xids,
+            next_xid: s.next_xid, next_rel: s.next_rel }))
+    }
+
+    fn checkpoint(&self, close: bool) -> Result<(), SqlError> {
+        let _serial = self.checkpointer.lock().map_err(|_| offline())?;
+        loop {
+            let mut s = self.lock()?;
+            if close && s.active.is_some() {
+                return Err(SqlError::new("25001", "transaction still active".to_string()));
+            }
+            let (at, snapshot) = match self.snapshot(&mut s) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    s.failed = true;
+                    return Err(e);
+                }
+            };
+            // The WAL append compares the observed end. A concurrent edit
+            // can win here, and can continue throughout checkpoint sync.
+            drop(s);
+            match wal::checkpoint_and_prune(&self.wal, at, snapshot) {
+                Err(e) if e.code == "40001" => continue,
+                Err(e) => return Err(e),
+                Ok(end) => self.lock()?.checkpoint = end,
+            }
+            if close {
+                Control { checkpoint_lsn: at, redo_lsn: at, clean_shutdown: true }.write(&self.dir)?;
+            }
+            return Ok(());
+        }
+    }
+}
+
+/// Open cluster handle. Share via Arc, finishing each Txn before beginning
+/// another on the same thread.
+pub struct Store {
+    inner: Arc<Shared>,
+}
+
+fn inventory(dir: &str, files: &DataFiles) -> Result<BTreeSet<u32>, SqlError> {
+    let mut present = BTreeSet::new();
+    for item in fs::read_dir(format!("{}/base", dir)).map_err(io)? {
+        if let Ok(name) = item.map_err(io)?.file_name().into_string() {
+            if let Ok(rel) = name.parse::<u32>() {
+                if name == rel.to_string() && (rel == SYSTEM || rel >= FIRST_REL) {
+                    files.open_relation(rel)?;
+                    present.insert(rel);
+                }
+            }
+        }
+    }
+    Ok(present)
+}
+
+impl Store {
+    /// Acquire the cluster lock, replay history and finish every loser
+    /// before making the writer or any heap available to clients.
+    pub fn open(dir: &str, options: Options) -> Result<Store, SqlError> {
+        let start = Instant::now();
+        let files = Arc::new(DataFiles::open(dir)?);
+        let control = Control::read(dir)?;
+        let mut present = inventory(dir, &files)?;
+        if !present.contains(&SYSTEM) {
+            if control.is_some() || !present.is_empty() {
+                return Err(corrupt());
+            }
+            files.create(SYSTEM)?;
+            present.insert(SYSTEM);
+        }
+        let mut handler = recovery::Restart::new(&files, &present);
+        let report = wal::recover_with_segment_size(dir, options.segment_size, &mut handler)?;
+        handler.flush()?;
+        let next_rel = report.next_rel.max(handler.next_rel);
+        drop(handler);
+        let wal = Arc::new(Wal::with_segment_size(dir, options.segment_size)?);
+        let pool = Arc::new(BufferPool::new(files.clone(), options.frames, Arc::new(Barrier(wal.clone())))?);
+        pool.set_redo_lsn(report.end_lsn);
+        let mut heaps = BTreeMap::new();
+        let system = Arc::new(Heap::new(pool.clone(), SYSTEM));
+        present.remove(&SYSTEM);
+        system.scan(|_, row| {
+            let (tag, id, _) = txn::entry(row)?;
+            if tag == 0 {
+                if id < FIRST_REL || id >= next_rel || !present.remove(&id) {
+                    return Err(corrupt());
+                }
+                heaps.insert(id, Arc::new(Heap::new(pool.clone(), id)));
+            }
+            Ok(())
+        })?;
+        heaps.insert(SYSTEM, system);
+        for rel in present {
+            files.drop_relation(rel)?;
+        }
+        let state = State { heaps, next_rel, next_xid: report.next_xid, active: None,
+            failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new() };
+        let store = Store { inner: Arc::new(Shared {
+            dir: dir.to_string(), options, pool, wal, state: Mutex::new(state),
+            available: Condvar::new(), checkpointer: Mutex::new(()),
+        }) };
+        store.inner.sync_base()?;
+        if report.redone != 0 || report.replayed_clrs != 0 || report.in_flight != 0 || control.is_none() {
+            store.checkpoint()?;
+        } else if let Some(mut c) = control {
+            if c.clean_shutdown {
+                c.clean_shutdown = false;
+                c.write(dir)?;
+            }
+        }
+        eprintln!("store recovery analyzed={} redo={} undo={} clrs={} end={} us={}",
+            report.analyzed, report.redone, report.undone, report.replayed_clrs,
+            report.end_lsn, start.elapsed().as_micros());
+        Ok(store)
+    }
+
+    /// Wait for exclusive access. Automatic checkpointing runs between batches.
+    pub fn begin(&self) -> Result<Txn, SqlError> {
+        let mut s = self.inner.lock()?;
+        loop {
+            if s.failed {
+                return Err(offline());
+            }
+            if s.active.is_some() {
+                s = self.inner.available.wait(s).map_err(|_| offline())?;
+                continue;
+            }
+            let limit = self.inner.options.checkpoint_bytes;
+            if limit != 0 && self.inner.wal.end_lsn()?.saturating_sub(s.checkpoint) >= limit {
+                drop(s);
+                self.checkpoint()?;
+                s = self.inner.lock()?;
+                continue;
+            }
+            let xid = s.next_xid;
+            s.next_xid = xid.checked_add(1).ok_or_else(|| SqlError::new("54000", "xid exhausted".to_string()))?;
+            s.active = Some((xid, 0));
+            return Ok(Txn::new(self.inner.clone(), xid));
+        }
+    }
+
+    /// Publish a fuzzy checkpoint, including any active undo chain.
+    pub fn checkpoint(&self) -> Result<(), SqlError> {
+        self.inner.checkpoint(false)
+    }
+
+    /// Quiesce first. Force data and WAL and publish a clean control file.
+    pub fn close(self) -> Result<(), SqlError> {
+        self.inner.checkpoint(true)
+    }
+}

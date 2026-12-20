@@ -11,6 +11,13 @@ pub trait RecoveryHandler {
     fn redo(&mut self, lsn: Lsn, record: &Record) -> Result<(), SqlError>;
     fn undo(&mut self, lsn: Lsn, record: &Record) -> Result<(), SqlError>;
 
+    /// Optional redo-only page operation for a logical inverse. Generate
+    /// this from the record alone, as preceding inverses may be buffered.
+    /// It precedes the CLR and must tolerate replay without that CLR.
+    fn compensation_redo(&mut self, _record: &Record) -> Result<Option<Kind>, SqlError> {
+        Ok(None)
+    }
+
     /// Override when an inverse writes pages. Use clr_lsn for their WAL rule
     /// and page LSN check. The default suits idempotent logical handlers.
     fn compensate(&mut self, clr_lsn: Lsn, original_lsn: Lsn, record: &Record) -> Result<(), SqlError> {
@@ -38,10 +45,25 @@ pub struct RecoveryReport {
 /// Publish a consistent snapshot at the observed WAL end. Retry with a fresh
 /// snapshot on 40001. Serialize checkpointers, but allow writes during sync.
 pub fn checkpoint(wal: &Wal, at: Lsn, snapshot: Kind) -> Result<Lsn, SqlError> {
+    publish(wal, at, snapshot, false)
+}
+
+/// Publish a checkpoint whose redo boundary also covers all active chains
+/// and CLR references. Only then may whole earlier segments be removed.
+pub fn checkpoint_and_prune(wal: &Wal, at: Lsn, snapshot: Kind) -> Result<Lsn, SqlError> {
+    publish(wal, at, snapshot, true)
+}
+
+fn publish(wal: &Wal, at: Lsn, snapshot: Kind, prune: bool) -> Result<Lsn, SqlError> {
     let redo = validate(&snapshot, at)?;
-    let end = wal.append_frame(&Record::new(0, 0, snapshot), Some(at))?;
+    let mut record = Record::new(0, 0, snapshot);
+    record.flags = prune as u8;
+    let end = wal.append_frame(&record, Some(at))?;
     wal.flush_to(end)?;
     wal.publish(&Control { checkpoint_lsn: at, redo_lsn: redo, clean_shutdown: false })?;
+    if prune {
+        wal.segments.prune(redo)?;
+    }
     Ok(end)
 }
 
@@ -112,7 +134,7 @@ impl Analysis {
             for (xid, last) in active_xids {
                 self.txn(xid, Txn::Active(last))?;
                 if last != 0 {
-                    self.undo_from = 0;
+                    self.undo_from = if record.flags & 1 != 0 { control.redo_lsn } else { 0 };
                 }
             }
         }
@@ -232,6 +254,19 @@ fn redo<H: RecoveryHandler>(
     Ok(())
 }
 
+/// Force one bounded group before any callback can write its pages.
+fn apply_group<H: RecoveryHandler>(
+    wal: &Wal, handler: &mut H, pending: &mut Vec<(Lsn, Lsn, Record)>,
+) -> Result<(), SqlError> {
+    if let Some((through, _, _)) = pending.last() {
+        wal.flush_to(*through)?;
+    }
+    for (clr, original, record) in pending.drain(..) {
+        handler.compensate(clr, original, &record)?;
+    }
+    Ok(())
+}
+
 /// End pointers have no length trailer. Index only losers' record boundaries,
 /// never their payloads. A chain can reach behind the checkpoint.
 fn undo<H: RecoveryHandler>(
@@ -250,6 +285,7 @@ fn undo<H: RecoveryHandler>(
     for (&xid, &txn) in &table.txns {
         if let Txn::Active(mut cursor) = txn {
             let mut last = cursor;
+            let mut pending = Vec::new();
             while cursor != 0 {
                 let start = *starts.get(&cursor).ok_or_else(|| corrupt("missing WAL predecessor"))?;
                 let (end, rec) = fetch(dir, size, start, xid)?;
@@ -264,16 +300,28 @@ fn undo<H: RecoveryHandler>(
                         cursor = *undo_next_lsn;
                     }
                     Kind::PageRedo { .. } | Kind::Logical { .. } => {
+                        let page = handler.compensation_redo(&rec)?;
+                        let batch = page.is_some() && cursor.saturating_sub(start) <= 32768;
+                        if let Some(page) = page {
+                            if !matches!(&page, Kind::PageRedo { .. }) {
+                                return Err(invalid("expected page redo for compensation"));
+                            }
+                            wal.append(&Record::new(0, 0, page))?;
+                        }
                         let clr = Kind::Compensation { original_start: start, undo_next_lsn: rec.prev_lsn };
                         last = wal.append(&Record::new(xid, last, clr))?;
-                        wal.flush_to(last)?;
-                        handler.compensate(last, cursor, &rec)?;
                         report.undone = report.undone.saturating_add(1);
-                        cursor = rec.prev_lsn;
+                        let next = rec.prev_lsn;
+                        pending.push((last, cursor, rec));
+                        if !batch || pending.len() >= 128 {
+                            apply_group(wal, handler, &mut pending)?;
+                        }
+                        cursor = next;
                     }
                     _ => return Err(corrupt("unexpected WAL record in undo chain")),
                 }
             }
+            apply_group(wal, handler, &mut pending)?;
             wal.append(&Record::new(xid, last, Kind::Abort))?;
         }
     }

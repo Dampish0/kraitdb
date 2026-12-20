@@ -213,6 +213,39 @@ pub fn compact(p: &mut Page) -> Result<(), SqlError> {
     Ok(())
 }
 
+/// Slot count before a logged edit, including vacant slots.
+pub fn slots(p: &Page) -> Result<u16, SqlError> {
+    if page::header(p)?.page_type == page::FREE { Ok(0) } else { Ok(count(layout(p)?)) }
+}
+
+/// Restore one slot in a private page copy. Undoing an append also releases
+/// its line pointer, or a preceding shrink might no longer be reversible.
+/// Repeating the operation, including after a WAL prefix, is harmless.
+pub fn restore(p: &mut Page, slot: u16, prior: u16, row: Option<&[u8]>) -> Result<(), SqlError> {
+    let current = slots(p)?;
+    if slot > prior || prior > current || (slot == prior && row.is_some())
+        || (current > prior && (slot != prior || current - prior != 1)) {
+        return Err(corrupt());
+    }
+    if slot == current {
+        return Ok(());
+    }
+    if get(p, slot)?.is_some() {
+        delete(p, slot)?;
+    }
+    if current > prior {
+        let mut h = layout(p)?;
+        h.lower -= LINE as u16;
+        page::set_header(p, h);
+    }
+    if let Some(bytes) = row {
+        check_size(bytes.len())?;
+        compact(p)?;
+        insert_at(p, slot, bytes)?.ok_or_else(corrupt)?;
+    }
+    Ok(())
+}
+
 /// Preserve the TID, packing on growth only. False means a page move is needed.
 pub fn update_in_place(p: &mut Page, slot: u16, bytes: &[u8]) -> Result<bool, SqlError> {
     check_size(bytes.len())?;

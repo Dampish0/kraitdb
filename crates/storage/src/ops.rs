@@ -11,6 +11,8 @@ pub enum PageOp {
     Update { slot: u16, tuple: Vec<u8> },
     Compact,
     FullImage(Box<Page>),
+    /// Idempotent logical undo, retaining the old line pointer count.
+    Restore { slot: u16, slots: u16, tuple: Option<Vec<u8>> },
 }
 
 impl PageOp {
@@ -33,6 +35,17 @@ impl PageOp {
             PageOp::FullImage(image) => {
                 out.push(6);
                 out.extend_from_slice(image.as_slice());
+            }
+            PageOp::Restore { slot, slots, tuple } => {
+                out.push(7);
+                out.extend_from_slice(&slot.to_le_bytes());
+                out.extend_from_slice(&slots.to_le_bytes());
+                if let Some(bytes) = tuple {
+                    out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+                    out.extend_from_slice(bytes);
+                } else {
+                    out.extend_from_slice(&u16::MAX.to_le_bytes());
+                }
             }
         }
     }
@@ -62,6 +75,17 @@ impl PageOp {
                 let mut image = Box::new([0; PAGE_SIZE]);
                 image.copy_from_slice(data);
                 Ok(PageOp::FullImage(image))
+            }
+            [7, a, b, c, d, rest @ ..] => {
+                let slot = u16::from_le_bytes([*a, *b]);
+                let slots = u16::from_le_bytes([*c, *d]);
+                let tuple = match rest {
+                    [255, 255] => None,
+                    [lo, hi, data @ ..] if data.len() == u16::from_le_bytes([*lo, *hi]) as usize
+                        && data.len() <= heap_page::MAX_TUPLE_SIZE => Some(data.to_vec()),
+                    _ => return Err(corrupt()),
+                };
+                Ok(PageOp::Restore { slot, slots, tuple })
             }
             _ => Err(corrupt()),
         }
@@ -100,6 +124,9 @@ pub fn apply(p: &mut Page, op: &PageOp, lsn: u64) -> Result<(), SqlError> {
             }
         }
         PageOp::Compact => heap_page::compact(p)?,
+        PageOp::Restore { slot, slots, tuple } => {
+            heap_page::restore(p, *slot, *slots, tuple.as_deref())?;
+        }
         PageOp::FullImage(image) => {
             validate(image)?;
             p.copy_from_slice(image.as_slice());
@@ -128,6 +155,8 @@ mod tests {
 
     #[test]
     fn replay() {
+        round_trip(&PageOp::Restore { slot: 1, slots: 2, tuple: Some(b"old".to_vec()) });
+        round_trip(&PageOp::Restore { slot: 0, slots: 0, tuple: None });
         let mut original = [0; PAGE_SIZE];
         heap_page::init(&mut original);
         assert!(heap_page::insert(&mut original, b"a") == Ok(Some(0)));

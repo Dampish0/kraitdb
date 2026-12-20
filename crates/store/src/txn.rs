@@ -1,0 +1,336 @@
+//! The only transactional WAL chain consists of logical slot changes and
+//! CLRs. All physiological records are redo-only (xid zero).
+use crate::{codec::Input, corrupt, decode_row, encode_row, recovery, Shared, State, Tid, SYSTEM};
+use std::sync::Arc;
+use storage::{apply, Heap};
+use types::{SqlError, Value};
+use wal::{Kind, Record};
+
+struct Step {
+    start: u64,
+    prev: u64,
+    before: recovery::Before,
+    ddl: Option<Ddl>,
+}
+
+enum Ddl {
+    Created(u32),
+    Dropped(u32),
+}
+
+/// Statement boundary. The anchor rejects a stale mark from a discarded branch.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    xid: u64,
+    depth: usize,
+    anchor: Option<u64>,
+}
+
+/// Explicitly commit or abort. Abandoning a writer leaves recovery in
+/// charge of its undo chain and prevents any further work on this handle.
+pub struct Txn {
+    owner: Option<Arc<Shared>>,
+    xid: u64,
+    last: u64,
+    steps: Vec<Step>,
+    failed: bool,
+}
+
+fn missing() -> SqlError {
+    SqlError::new("42P01", "relation does not exist".to_string())
+}
+
+fn invalid() -> SqlError {
+    SqlError::new("25P02", "transaction is not usable".to_string())
+}
+
+fn heap(s: &State, rel: u32) -> Result<Arc<Heap>, SqlError> {
+    s.heaps.get(&rel).cloned().ok_or_else(missing)
+}
+
+fn user(rel: u32) -> Result<u32, SqlError> {
+    if rel == SYSTEM { Err(missing()) } else { Ok(rel) }
+}
+
+/// The registry and engine catalog have disjoint key spaces.
+pub(super) fn entry(row: &[u8]) -> Result<(u8, u32, &[u8]), SqlError> {
+    let mut input = Input(row);
+    let tag = input.byte()?;
+    let key = input.word()?;
+    if tag > 1 || (tag == 0 && !input.0.is_empty()) {
+        return Err(corrupt());
+    }
+    Ok((tag, key, input.0))
+}
+
+fn find(s: &State, tag: u8, key: u32) -> Result<Option<Tid>, SqlError> {
+    let mut found = None;
+    heap(s, SYSTEM)?.scan(|tid, row| {
+        let (kind, id, _) = entry(row)?;
+        if kind == tag && key == id {
+            if found.is_some() {
+                return Err(corrupt());
+            }
+            found = Some(tid);
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+impl Txn {
+    pub(super) fn new(owner: Arc<Shared>, xid: u64) -> Txn {
+        Txn { owner: Some(owner), xid, last: 0, steps: Vec::new(), failed: false }
+    }
+
+    fn shared(&self) -> Result<Arc<Shared>, SqlError> {
+        if self.failed { return Err(invalid()); }
+        self.owner.clone().ok_or_else(invalid)
+    }
+
+    fn edit(&mut self, db: &Shared, s: &mut State, rel: u32, target: Option<Tid>, row: Option<&[u8]>)
+        -> Result<Tid, SqlError> {
+        let mut previous = None;
+        let result = heap(s, rel)?.edit(target, row, &mut |tid, page, op| {
+            if previous != Some(tid) {
+                let before = recovery::Before::capture(rel, tid, page)?;
+                let start = db.wal.end_lsn()?;
+                let prev = self.last;
+                self.last = db.wal.append(&Record::new(self.xid, prev, before.logical()))?;
+                self.steps.push(Step { start, prev, before, ddl: None });
+                previous = Some(tid);
+            }
+            let redo = recovery::page_record(rel, tid.0, op);
+            let end = db.wal.append(&Record::new(0, 0, redo))?;
+            s.dirty.entry((rel, tid.0)).or_insert(end);
+            Ok(end)
+        });
+        s.active = Some((self.xid, self.last));
+        if result.is_err() && previous.is_some() {
+            // A prefix can have reached WAL even though Heap published nothing.
+            self.failed = true;
+        }
+        Ok(result?.0)
+    }
+
+    /// The TID may be reused after deletion.
+    pub fn insert(&mut self, rel: u32, row: &[Value]) -> Result<Tid, SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        self.edit(&db, &mut s, user(rel)?, None, Some(&encode_row(row)?))
+    }
+
+    /// Always keep the returned TID. A growing tuple may move.
+    pub fn update(&mut self, rel: u32, tid: Tid, row: &[Value]) -> Result<Tid, SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        self.edit(&db, &mut s, user(rel)?, Some(tid), Some(&encode_row(row)?))
+    }
+
+    /// A missing tuple gives 02000.
+    pub fn delete(&mut self, rel: u32, tid: Tid) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        self.edit(&db, &mut s, user(rel)?, Some(tid), None)?;
+        Ok(())
+    }
+
+    /// Read the transaction's current version of a tuple.
+    pub fn get(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>, SqlError> {
+        let db = self.shared()?;
+        let s = db.lock()?;
+        match heap(&s, user(rel)?)?.get(tid)? {
+            Some(bytes) => Ok(Some(decode_row(&bytes)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Materialize the statement's input in TID order before updating it.
+    pub fn scan(&self, rel: u32) -> Result<Vec<(Tid, Vec<Value>)>, SqlError> {
+        let db = self.shared()?;
+        let s = db.lock()?;
+        let mut rows = Vec::new();
+        heap(&s, user(rel)?)?.scan(|tid, bytes| {
+            rows.push((tid, decode_row(bytes)?));
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
+    /// Reserve a permanent OID before publishing the new file name.
+    pub fn create_relation(&mut self) -> Result<u32, SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let rel = s.next_rel;
+        s.next_rel = rel.checked_add(1).ok_or_else(|| SqlError::new("54000", "OID exhausted".to_string()))?;
+        let end = db.wal.append(&Record::new(0, 0, recovery::allocation(rel)))?;
+        db.wal.flush_to(end)?;
+        db.pool.files().create(rel)?;
+        let mut row = vec![0];
+        row.extend_from_slice(&rel.to_le_bytes());
+        if let Err(e) = db.sync_base().and_then(|_| self.edit(&db, &mut s, SYSTEM, None, Some(&row))) {
+            db.unlink(rel)?;
+            return Err(e);
+        }
+        self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Created(rel));
+        s.heaps.insert(rel, Arc::new(Heap::new(db.pool.clone(), rel)));
+        Ok(rel)
+    }
+
+    /// Hide the relation now. Unlink only after a durable commit.
+    pub fn drop_relation(&mut self, rel: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let tid = find(&s, 0, user(rel)?)?.ok_or_else(missing)?;
+        self.edit(&db, &mut s, SYSTEM, Some(tid), None)?;
+        self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Dropped(rel));
+        s.heaps.remove(&rel);
+        Ok(())
+    }
+
+    /// Insert or replace opaque engine metadata.
+    pub fn catalog_put(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let old = find(&s, 1, key)?;
+        let mut row = vec![1];
+        row.extend_from_slice(&key.to_le_bytes());
+        row.extend_from_slice(value);
+        self.edit(&db, &mut s, SYSTEM, old, Some(&row))?;
+        Ok(())
+    }
+
+    /// Removing a missing catalog key succeeds.
+    pub fn catalog_delete(&mut self, key: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        if let Some(tid) = find(&s, 1, key)? {
+            self.edit(&db, &mut s, SYSTEM, Some(tid), None)?;
+        }
+        Ok(())
+    }
+
+    /// Scan engine entries only, in heap order.
+    pub fn catalog_scan(&self) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
+        let db = self.shared()?;
+        let s = db.lock()?;
+        let mut rows = Vec::new();
+        heap(&s, SYSTEM)?.scan(|_, row| {
+            let (tag, id, bytes) = entry(row)?;
+            if tag == 1 { rows.push((id, bytes.to_vec())); }
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
+    /// Capture a statement start without touching disk.
+    pub fn mark(&self) -> Mark {
+        Mark { xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
+    }
+
+    fn rollback(&mut self, db: &Shared, s: &mut State, depth: usize) -> Result<(), SqlError> {
+        while self.steps.len() > depth {
+            let step = self.steps.last().ok_or_else(corrupt)?;
+            let b = &step.before;
+            let mut pin = db.pool.pin_write(b.rel, b.tid.0)?;
+            let op = b.inverse(pin.page()?)?;
+            let redo = recovery::page_record(b.rel, b.tid.0, &op);
+            let end = db.wal.append(&Record::new(0, 0, redo))?;
+            s.dirty.entry((b.rel, b.tid.0)).or_insert(end);
+            let clr = Kind::Compensation { original_start: step.start, undo_next_lsn: step.prev };
+            self.last = db.wal.append(&Record::new(self.xid, self.last, clr))?;
+            s.active = Some((self.xid, self.last));
+            apply(pin.page_mut()?, &op, self.last)?;
+            drop(pin);
+            match step.ddl {
+                Some(Ddl::Created(rel)) => {
+                    db.wal.flush_to(self.last)?;
+                    s.heaps.remove(&rel);
+                    db.unlink(rel)?;
+                }
+                Some(Ddl::Dropped(rel)) => {
+                    s.heaps.insert(rel, Arc::new(Heap::new(db.pool.clone(), rel)));
+                }
+                None => {}
+            }
+            self.steps.pop();
+        }
+        Ok(())
+    }
+
+    /// Undo through the statement boundary, retaining earlier changes.
+    pub fn rollback_to(&mut self, mark: Mark) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let anchor = mark.depth.checked_sub(1).and_then(|i| self.steps.get(i)).map(|s| s.start);
+        if self.xid != mark.xid || mark.depth > self.steps.len() || anchor != mark.anchor {
+            return Err(SqlError::new("3B001", "invalid savepoint".to_string()));
+        }
+        let mut s = db.lock()?;
+        self.failed = true;
+        self.rollback(&db, &mut s, mark.depth)?;
+        self.failed = false;
+        Ok(())
+    }
+
+    fn finish(&mut self, db: &Shared, s: &mut State) {
+        self.owner = None;
+        self.steps.clear();
+        s.active = None;
+        db.available.notify_all();
+    }
+
+    /// A drop forces synchronous commit even for an async writer. Cleanup
+    /// failures after the decision are retried by startup, never SQL errors.
+    pub fn commit(&mut self) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let sync = db.options.synchronous_commit || self.steps.iter().any(|st| matches!(st.ddl, Some(Ddl::Dropped(_))));
+        if self.last != 0 {
+            let end = db.wal.commit(self.xid, self.last, false)?;
+            if sync {
+                if let Err(e) = db.wal.flush_to(end) {
+                    // A device can fail fsync after persisting Commit. Never
+                    // issue a contradictory Abort or let another session in.
+                    s.failed = true;
+                    db.available.notify_all();
+                    return Err(SqlError::new("08007", "transaction resolution unknown".to_string())
+                        .with_detail(e.message));
+                }
+            }
+        }
+        for step in &self.steps {
+            if let Some(Ddl::Dropped(rel)) = step.ddl {
+                if let Err(e) = db.unlink(rel) {
+                    eprintln!("store deferred unlink rel={} error={}", rel, e.message);
+                }
+            }
+        }
+        self.finish(&db, &mut s);
+        Ok(())
+    }
+
+    /// Restore the original TIDs, logging all inverses before Abort.
+    pub fn abort(&mut self) -> Result<(), SqlError> {
+        let db = self.owner.clone().ok_or_else(invalid)?;
+        let mut s = db.lock()?;
+        self.failed = true;
+        self.rollback(&db, &mut s, 0)?;
+        if self.last != 0 {
+            db.wal.append(&Record::new(self.xid, self.last, Kind::Abort))?;
+        }
+        self.finish(&db, &mut s);
+        Ok(())
+    }
+}
+
+impl Drop for Txn {
+    fn drop(&mut self) {
+        if let Some(db) = &self.owner {
+            if let Ok(mut s) = db.state.lock() {
+                s.failed = self.last != 0 || s.failed;
+                s.active = None;
+                db.available.notify_all();
+            }
+        }
+    }
+}
