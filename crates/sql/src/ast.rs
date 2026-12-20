@@ -6,6 +6,9 @@ pub enum Statement {
     Insert(Insert),
     Update(Update),
     Delete(Delete),
+    Explain(Box<Statement>),
+    CreateIndex(CreateIndex),
+    DropIndex(DropTable),
     CreateTable(CreateTable),
     DropTable(DropTable),
     Alter(QualifiedName, Alter),
@@ -23,6 +26,8 @@ pub enum Statement {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, position: usize },
+    Unique { name: Option<String>, columns: Vec<Ident> },
+    DropConstraint(Ident),
     Add(ColumnDef),
     Drop(Ident),
     Rename(Ident, Ident),
@@ -58,6 +63,9 @@ pub struct ColumnDef {
     pub type_name: TypeName,
     pub not_null: bool,
     pub primary_key: bool,
+    pub key_name: Option<String>,
+    pub unique: bool,
+    pub unique_name: Option<String>,
     pub default: Option<Expr>,
 }
 
@@ -69,6 +77,18 @@ pub struct CreateTable {
     pub columns: Vec<ColumnDef>,
     /// A table constraint `PRIMARY KEY (a, b)`.
     pub primary_key: Option<Vec<Ident>>,
+    pub key_name: Option<String>,
+    pub unique: Vec<(Option<String>, Vec<Ident>)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateIndex {
+    pub name: Option<String>,
+    pub table: QualifiedName,
+    pub unique: bool,
+    pub if_not_exists: bool,
+    /// Column, descending, NULLS FIRST (defaults resolved by parser).
+    pub columns: Vec<(Ident, bool, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +101,7 @@ pub struct DropTable {
 #[derive(Debug, Clone, PartialEq)]
 pub enum InsertSource {
     Values(Vec<Vec<Expr>>),
+    Select(Box<Select>),
     DefaultValues,
 }
 

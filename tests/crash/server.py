@@ -88,6 +88,19 @@ def snapshot(conn):
 def check_protocol(c):
     # A committed snapshot remains readable during someone else's DDL.
     query(c, "create table shapes(x int); insert into shapes values (1),(2)")
+    # One parsed statement must choose a fresh path with the parameter
+    # value at Execute, including DDL since the preceding execution.
+    assert list(transcript(c, [parse("explain select * from shapes where x=$1", "path"), sync])) == ["1", "Z 49"]
+
+    def check_path(label, status):
+        result = list(transcript(c, [bind([b"1"], "path"), execute(), sync]))
+        assert label.encode().hex() in result[1] and result[-1] == status, result
+
+    check_path("Seq Scan on shapes", "Z 49")
+    query(c, "begin; create index by_x on shapes(x)", "T")
+    check_path("Index Scan using by_x on shapes", "Z 54")
+    query(c, "rollback")
+    check_path("Seq Scan on shapes", "Z 49")
     query(c, "prepare star as select * from shapes")
     with connect() as writer:
         query(writer, "begin; alter table shapes add y text", "T")
@@ -104,7 +117,7 @@ def check_protocol(c):
 
     # A suspended portal lives across Sync only in an explicit block.
     assert list(transcript(c, [parse("begin"), bind(), execute(), sync]))[-1] == "Z 54"
-    result = list(transcript(c, [parse("select id from items"), bind(portal="p"), execute("p", 1), sync]))
+    result = list(transcript(c, [parse("select id from items where id>=1 order by id limit 2"), bind(portal="p"), execute("p", 1), sync]))
     assert result[-2:] == ["s", "Z 54"], result
     query(c, "commit")
     result = list(transcript(c, [execute("p"), sync]))
@@ -224,7 +237,9 @@ def interrupt_copy(proc, c):
         kind, _ = c._read_message()
         assert kind == expected, kind
     # Positive proof of store writes before SIGKILL. Never send CopyDone.
-    threshold = written(proc) + random.randint(1, 32000)
+    # Require more than a single row's WAL and page writes. By then the
+    # primary and secondary trees have both received uncommitted pairs.
+    threshold = written(proc) + random.randint(64000, 96000)
     c._send(b"d", b"".join(f"{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, 97)))
     deadline = time.monotonic() + 30
     while written(proc) < threshold:
@@ -271,6 +286,11 @@ def verify(c, committed, pending):
     assert query(c, "select * from total").rows == [[str(sum(committed))]]
     assert query(c, "select * from payload order by i").rows == [
         [str(i), "x" * 800] for i in range(96)]
+    # The unfiltered queries above use heap scans. Repeat via indexed
+    # ranges that include every provisional ledger key and COPY sentinel.
+    assert query(c, "select i from ledger where i>=0 order by i").rows == actual
+    assert not query(c, "select i from payload where i<0").rows
+    assert not query(c, "select i from payload where v>='y'").rows
     error(c, "select * from transient", "42P01")
 
 
@@ -283,7 +303,9 @@ def crash(root, n):
     with server(root), connect() as c:
         query(c, """create table ledger(i int primary key);
                     create table total(n int); insert into total values(0);
-                    create table payload(i int primary key, v text)""")
+                    create table payload(i int primary key, v text);
+                    create unique index payload_vi on payload(v,i);
+                    create index ledger_desc on ledger(i desc)""")
         query(c, "insert into payload values " +
               ",".join(f"({i},repeat('x',800))" for i in range(96)))
     with (root / "acks").open("w") as log:
@@ -335,8 +357,10 @@ def crash(root, n):
         with server(root), connect() as c:
             verify(c, committed, pending)
             error(c, "insert into ledger values(2)", "23505")
+    if n >= 7:
+        assert copies and before_sync and sync_races
     if n >= 100:
-        assert all(mid) and copies and before_sync and sync_races, mid
+        assert all(mid), mid
     print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies)
     print(n, "kills passed,", acks, "ACKs,", len(committed) - acks, "unacknowledged commits")
 

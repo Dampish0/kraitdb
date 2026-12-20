@@ -1,0 +1,118 @@
+"""Run in the WSL build copy with TEST_TMPDIR and KRAIT_PORT set."""
+import mmap
+import os
+import random
+import select
+import signal
+import struct
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from server import connect, error, query, server
+
+
+def fuzz(root, n):
+    rng = random.Random(73129)
+    with server(root), connect() as c:
+        for i in range(n):
+            data = ",".join(f"({j},{rng.choice(['null', *range(-4, 5)])},{rng.randint(-10, 10)})"
+                            for j in range(rng.randint(10, 80)))
+            for t in ("indexed", "plain"):
+                query(c, f"create table {t}(id int, a int, b int); insert into {t} values " + data)
+            col = rng.choice(["a", "b"])
+            other = "a" if col == "b" else "b"
+            desc, first = rng.randrange(2), rng.randrange(2)
+
+            def ordering(reverse):
+                direction = "desc" if desc ^ reverse else "asc"
+                nulls = "first" if first ^ reverse else "last"
+                return f"{col} {direction} nulls {nulls}, {other} {direction}, id {direction}"
+
+            query(c, "create index on indexed (" + ordering(False) + ")")
+            for _ in range(12):
+                a, b = sorted(rng.sample(range(-12, 12), 2))
+                op = rng.choice(["=", "<", ">", "<=", ">="])
+                test = rng.choice([f"{col} {op} {a}", f"{a} {op} {col}",
+                                   f"{col} between {a} and {b}", f"{col} in ({b},{a},{b})",
+                                   f"{col} is null", f"{col}={a} and {other} >= {b}", "true"])
+                order = rng.choice([ordering(False), ordering(True), "id", "b desc,a,id"])
+                suffix = (f" where {test} order by {order} limit {rng.randrange(25)}"
+                          f" offset {rng.randrange(5)}")
+                rows = [query(c, "select * from " + t + suffix).rows for t in ("indexed", "plain")]
+                assert rows[0] == rows[1], (i, suffix, rows)
+            query(c, "drop table indexed, plain")
+        print(n * 12, "indexed/unindexed query pairs passed")
+
+
+def tail(wal, pos, wanted=None):
+    """Stop at a complete record or the current zero tail in a fresh segment."""
+    pending = False
+    while pos + 35 <= len(wal):
+        length = struct.unpack_from("<I", wal, pos)[0]
+        if length < 26 or pos + length > len(wal):
+            break
+        if wal[pos + 8] == 1:
+            tag = wal[pos + 34]
+            if tag == 38:
+                pending = True
+            if tag == 41:
+                pending = False
+            if tag == wanted:
+                return pos, True
+        pos += length
+    return pos, pending
+
+
+def kill_at(root, proc, c, statement, tag):
+    segment = root / "db/wal/0000000000000000"
+    with segment.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as wal:
+        start, _ = tail(wal, 0)
+        pos = start
+        c._send(b"Q", statement.encode() + b"\0")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            pos, hit = tail(wal, pos, tag)
+            if hit or select.select([c.sock], [], [], 0)[0]:
+                break
+        proc.kill()
+        assert proc.wait(30) == -signal.SIGKILL
+        assert hit, ("missing WAL operation", tag)
+        return tail(wal, start)[1]
+
+
+def crash(root, n):
+    # A fresh cluster per kill keeps all WAL within one segment, so the
+    # observer can distinguish interrupted splits from already finished ones.
+    splits = 0
+    values = ",".join(f"({i},repeat('x',650))" for i in range(96))
+    more = ",".join(f"({i},repeat('y',650))" for i in range(100, 300))
+    for i in range(n):
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            work = Path(tmp)
+            with server(work) as proc, connect() as c:
+                query(c, "create table t(i int primary key, v text); insert into t values " + values)
+                query(c, "create unique index tv on t(v,i)")
+                query(c, "begin; delete from t where i=12; update t set i=-1 where i=8", "T")
+                if i % 3 == 0:
+                    kill_at(work, proc, c, "create index building on t(v desc,i)", 33)
+                else:
+                    splits += kill_at(work, proc, c, "insert into t values " + more, 38 if i % 3 == 1 else 35)
+            with server(work), connect() as c:
+                assert query(c, "select * from t order by i").rows == [[str(j), "x" * 650] for j in range(96)]
+                error(c, "drop index building", "42704")
+                error(c, "insert into t values(12,'x')", "23505")
+                query(c, "insert into t values " + ",".join(f"({j},repeat('z',650))" for j in range(101, 125)))
+            if (i + 1) % 10 == 0:
+                print(i + 1, "kills,", splits, "pending splits", flush=True)
+    if n >= 100:
+        assert splits > 0
+    print(n, "index crashes passed,", splits, "pending splits")
+
+
+if __name__ == "__main__":
+    os.environ["KRAIT_CHECK_INDEX"] = "1"
+    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"]) as tmp:
+        mode = {"fuzz": fuzz, "crash": crash}[sys.argv[1]]
+        mode(Path(tmp), int(sys.argv[2]) if len(sys.argv) > 2 else 100)

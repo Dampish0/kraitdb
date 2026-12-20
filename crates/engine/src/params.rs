@@ -77,18 +77,10 @@ impl Schema {
 impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
-        let mut schema = Engine {
-            tables: BTreeMap::new(), store: None, batch: None, explicit: false,
+        Schema(Engine {
+            tables: self.tables.clone(), store: None, batch: None, explicit: false,
             stale: false, dirty: false, params: None, cancel: None,
-        };
-        for (name, table) in &self.tables {
-            schema.tables.insert(name.clone(), Table {
-                name: name.clone(), oid: table.oid, columns: table.columns.clone(),
-                primary_key: table.primary_key.clone(), key_name: table.key_name.clone(),
-                keys: BTreeSet::new(),
-            });
-        }
-        Schema(schema)
+        })
     }
 
     pub fn set_cancel(&mut self, flag: Option<Arc<AtomicBool>>) { self.cancel = flag; }
@@ -156,6 +148,10 @@ impl Engine {
     fn analyze(&self, statement: &Statement) -> Result<Option<Vec<Column>>, SqlError> {
         match statement {
             Statement::Select(s) => return Ok(Some(self.result_columns(&self.plan(s, None, None)?))),
+            Statement::Explain(inner) => {
+                self.analyze(inner)?;
+                return Ok(Some(explain::columns()));
+            }
             Statement::Insert(s) => { self.bind_insert(s)?; }
             Statement::Delete(s) => { self.bind_delete(s)?; }
             Statement::Update(s) => { self.bind_update(s)?; }

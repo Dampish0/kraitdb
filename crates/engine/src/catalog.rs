@@ -1,8 +1,7 @@
-//! Table definitions and primary keys are caches. Only the store owns rows.
+//! Only definitions are cached. Store transactions own rows and index pairs.
 
-use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
-
+use crate::index::Index;
 use sql::Expr;
 use store::{Tid, Txn};
 use types::SqlError;
@@ -48,8 +47,7 @@ pub(crate) struct Table {
     pub columns: Vec<ColumnDef>,
     /// The columns of the primary key, in key order; empty if the table has none.
     pub primary_key: Vec<usize>,
-    /// The encoded primary key of every row, which makes uniqueness checks fast.
-    pub keys: BTreeSet<Vec<u8>>,
+    pub indexes: Vec<Index>,
 }
 
 impl Table {
@@ -58,96 +56,36 @@ impl Table {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
-    fn remember(&mut self, row: &[Value]) -> Result<(), SqlError> {
-        if let Some(key) = self.key_of(row) {
-            if !self.keys.insert(key) {
-                return Err(crate::duplicate_key(self, row));
-            }
-        }
-        Ok(())
+    pub fn insert(&self, tx: &mut Txn, row: Row) -> Result<(), SqlError> {
+        let tid = tx.insert(self.oid, &row)?;
+        self.edit_indexes(tx, tid, &row, true)
     }
 
-    pub fn insert(&mut self, tx: &mut Txn, row: Row) -> Result<(), SqlError> {
-        self.remember(&row)?;
-        tx.insert(self.oid, &row)?;
-        Ok(())
+    pub fn update(&self, tx: &mut Txn, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
+        self.edit_indexes(tx, tid, old, false)?;
+        let new_tid = tx.update(self.oid, tid, row)?;
+        self.edit_indexes(tx, new_tid, row, true)
     }
 
-    /// No row locator survives a statement. A later scan picks up moved TIDs.
-    pub fn update(&mut self, tx: &mut Txn, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
-        if let Some(key) = self.key_of(old) {
-            self.keys.remove(&key);
-            self.remember(row)?;
-        }
-        self.rewrite(tx, tid, row)
-    }
-
-    /// ALTER may change the tuple layout while leaving every key intact.
+    /// Adding or dropping a column preserves surviving keys but may move a tuple.
     pub fn rewrite(&self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
-        tx.update(self.oid, tid, row)?;
+        let new_tid = tx.update(self.oid, tid, row)?;
+        if new_tid != tid {
+            self.edit_indexes(tx, tid, row, false)?;
+            self.edit_indexes(tx, new_tid, row, true)?;
+        }
         Ok(())
     }
 
-    pub fn delete(&mut self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
-        tx.delete(self.oid, tid)?;
-        if let Some(key) = self.key_of(row) {
-            self.keys.remove(&key);
-        }
-        Ok(())
+    pub fn delete(&self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
+        self.edit_indexes(tx, tid, row, false)?;
+        tx.delete(self.oid, tid)
     }
 
     pub fn column_index(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.name == name)
     }
 
-    /// The encoded primary key of `row`, or `None` if the table has no primary key.
-    pub fn key_of(&self, row: &[Value]) -> Option<Vec<u8>> {
-        if self.primary_key.is_empty() {
-            return None;
-        }
-        let mut key = Vec::new();
-        for &i in &self.primary_key {
-            encode_key_part(row.get(i).unwrap_or(&Value::Null), &mut key);
-        }
-        Some(key)
-    }
-
-    /// PostgreSQL's name for the primary key's constraint.
-    pub fn primary_key_name(&self) -> String {
-        self.key_name.clone().unwrap_or_else(|| format!("{}_pkey", self.name))
-    }
-
-    /// PostgreSQL's `DETAIL` for a duplicate key: `Key (id)=(1) already exists.`
-    pub fn duplicate_detail(&self, row: &[Value]) -> String {
-        let mut names = Vec::new();
-        let mut values = Vec::new();
-        for &i in &self.primary_key {
-            if let Some(column) = self.columns.get(i) {
-                names.push(column.name.clone());
-            }
-            values.push(display(row.get(i).unwrap_or(&Value::Null)));
-        }
-        format!("Key ({})=({}) already exists.", names.join(", "), values.join(", "))
-    }
-
-    /// Recovery and rollback both restore the heap before rebuilding this cache.
-    pub fn rebuild_keys(&mut self, tx: &Txn, cancel: Option<&AtomicBool>) -> Result<(), SqlError> {
-        self.keys.clear();
-        for (_, row) in self.scan(tx, cancel)? {
-            crate::params::check_cancel(cancel)?;
-            if row.len() != self.columns.len() || self.columns.iter().zip(&row).any(|(c, v)| {
-                if v.is_null() { return c.not_null; }
-                !matches!((c.ty, v),
-                    (Type::Bool, Value::Bool(_)) | (Type::Int4, Value::Int4(_)) |
-                    (Type::Int8, Value::Int8(_)) | (Type::Float8, Value::Float8(_)) |
-                    (Type::Text | Type::Varchar, Value::Text(_)) | (Type::Bpchar, Value::Bpchar(_)))
-            }) {
-                return Err(SqlError::new("XX001", format!("invalid heap row in {}", self.name)));
-            }
-            self.remember(&row)?;
-        }
-        Ok(())
-    }
 }
 
 /// A value as PostgreSQL shows it in a `DETAIL`: its text form, or `null`.

@@ -89,7 +89,8 @@ impl<'a> Batch<'a> {
     }
 
     pub fn note_statement(&mut self, stmt: &Statement) {
-        self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..));
+        self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
+            | Statement::CreateIndex(_) | Statement::DropIndex(_));
     }
 
     /// Publish only successfully committed definitions, before waking a

@@ -2,8 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "engine",
+    large = True,
     visibility = ["//visibility:public"],
     deps = [
+        "//crates/btree",
         "//crates/sql",
         "//crates/store",
         "//crates/types",

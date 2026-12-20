@@ -129,7 +129,11 @@ impl Input<'_, '_> {
                 },
             });
         }
-        self.batch.acquire()?.engine.copy_row(&self.target, row)?;
+        // PostgreSQL reports only the line number during index insertion.
+        if let Err(e) = self.batch.acquire()?.engine.copy_row(&self.target, row) {
+            if e.code == "23505" { *self.context = Some(prefix); }
+            return Err(e.into());
+        }
         *self.context = None;
         self.count = self.count.saturating_add(1);
         Ok(())

@@ -9,8 +9,13 @@ use wal::{Kind, Record};
 struct Step {
     start: u64,
     prev: u64,
-    before: recovery::Before,
+    before: Undo,
     ddl: Option<Ddl>,
+}
+
+enum Undo {
+    Heap(recovery::Before),
+    Pair(Vec<u8>),
 }
 
 enum Ddl {
@@ -97,7 +102,7 @@ impl Txn {
                 let start = db.wal.end_lsn()?;
                 let prev = self.last;
                 self.last = db.wal.append(&Record::new(self.xid, prev, before.logical()))?;
-                self.steps.push(Step { start, prev, before, ddl: None });
+                self.steps.push(Step { start, prev, before: Undo::Heap(before), ddl: None });
                 previous = Some(tid);
             }
             let redo = recovery::page_record(rel, tid.0, op);
@@ -142,6 +147,91 @@ impl Txn {
         match heap(&s, user(rel)?)?.get(tid)? {
             Some(bytes) => Ok(Some(decode_row(&bytes)?)),
             None => Ok(None),
+        }
+    }
+
+    /// No state lock or heap pin survives a callback. Subqueries can scan
+    /// the same table. Heap::scan propagates our private stop signal.
+    pub fn visit<F>(&self, rel: u32, mut visit: F) -> Result<(), SqlError>
+    where F: FnMut(Tid, Vec<Value>) -> Result<bool, SqlError> {
+        let db = self.shared()?;
+        let s = db.lock()?;
+        let h = heap(&s, user(rel)?)?;
+        drop(s);
+        let mut stopped = false;
+        let result = h.scan(|tid, bytes| {
+            if visit(tid, decode_row(bytes)?)? { return Ok(()); }
+            stopped = true;
+            Err(invalid())
+        });
+        if stopped { Ok(()) } else { result }
+    }
+
+    pub fn open_index(&self, rel: u32, spec: btree::Spec) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        heap(&s, user(rel)?)?;
+        crate::index::open(&db, &mut s, rel, spec)?;
+        Ok(())
+    }
+
+    pub fn build_index(&mut self, spec: btree::Spec, rows: &[(Vec<Value>, Tid)]) -> Result<u32, SqlError> {
+        self.build_index_checked(spec, rows, || Ok(()))
+    }
+
+    /// Check before each bulk page reaches WAL, including publication of
+    /// the root. Registry undo discards a partially built tree on cancel.
+    pub fn build_index_checked<F>(&mut self, spec: btree::Spec, rows: &[(Vec<Value>, Tid)], mut check: F)
+        -> Result<u32, SqlError>
+    where F: FnMut() -> Result<(), SqlError> {
+        check()?;
+        let rel = self.create_relation()?;
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let tree = Arc::new(btree::Btree::create(db.pool.clone(), rel, spec)?);
+        tree.set_redo_lsn(s.horizon)?;
+        tree.bulk_build(rows, None, &mut |r, n, op| {
+            check()?;
+            crate::index::append(&db, &mut s, r, n, op)
+        })?;
+        s.trees.insert(rel, tree);
+        Ok(rel)
+    }
+
+    fn tree(&self, rel: u32) -> Result<Arc<btree::Btree>, SqlError> {
+        let db = self.shared()?;
+        let s = db.lock()?;
+        heap(&s, user(rel)?)?;
+        s.trees.get(&rel).cloned().ok_or_else(missing)
+    }
+
+    pub fn check_index(&self, rel: u32) -> Result<(), SqlError> {
+        self.tree(rel)?.check()
+    }
+
+    pub fn range<F>(&self, rel: u32, lo: btree::Bound<'_>, hi: btree::Bound<'_>,
+        direction: btree::Direction, visit: F) -> Result<(), SqlError>
+    where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
+        self.tree(rel)?.range_isolated(lo, hi, direction, visit)
+    }
+
+    /// Log the inverse before any structural or leaf change. The caller
+    /// supplies a new pair for insertion and a live one for removal.
+    pub fn index_edit(&mut self, rel: u32, key: &[Value], tid: Tid, insert: bool) -> Result<bool, SqlError> {
+        let tree = self.tree(rel)?;
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let payload = crate::index::pair(rel, tree.specification(), key, tid, !insert)?;
+        let start = db.wal.end_lsn()?;
+        let prev = self.last;
+        self.last = db.wal.append(&Record::new(self.xid, prev, Kind::Logical { payload: payload.clone() }))?;
+        self.steps.push(Step { start, prev, before: Undo::Pair(payload), ddl: None });
+        s.active = Some((self.xid, self.last));
+        let mut log = |r, n, op: &btree::BtreeOp| crate::index::append(&db, &mut s, r, n, op);
+        if insert {
+            Ok(matches!(tree.insert(key, tid, &mut log)?, btree::InsertResult::Inserted))
+        } else {
+            tree.delete(key, tid, &mut log)
         }
     }
 
@@ -239,20 +329,28 @@ impl Txn {
     fn rollback(&mut self, db: &Shared, s: &mut State, depth: usize) -> Result<(), SqlError> {
         while self.steps.len() > depth {
             let step = self.steps.last().ok_or_else(corrupt)?;
-            let b = &step.before;
-            let mut pin = db.pool.pin_write(b.rel, b.tid.0)?;
-            let op = b.inverse(pin.page()?)?;
-            let redo = recovery::page_record(b.rel, b.tid.0, &op);
-            let end = db.wal.append(&Record::new(0, 0, redo))?;
-            s.dirty.entry((b.rel, b.tid.0)).or_insert(end);
+            let mut heap = None;
+            match &step.before {
+                Undo::Heap(b) => {
+                    let pin = db.pool.pin_write(b.rel, b.tid.0)?;
+                    let op = b.inverse(pin.page()?)?;
+                    let redo = recovery::page_record(b.rel, b.tid.0, &op);
+                    let end = db.wal.append(&Record::new(0, 0, redo))?;
+                    s.dirty.entry((b.rel, b.tid.0)).or_insert(end);
+                    heap = Some((pin, op));
+                }
+                Undo::Pair(bytes) => crate::index::inverse(db, s, bytes)?,
+            }
             let clr = Kind::Compensation { original_start: step.start, undo_next_lsn: step.prev };
             self.last = db.wal.append(&Record::new(self.xid, self.last, clr))?;
             s.active = Some((self.xid, self.last));
-            apply(pin.page_mut()?, &op, self.last)?;
-            drop(pin);
+            if let Some((mut pin, op)) = heap {
+                apply(pin.page_mut()?, &op, self.last)?;
+            }
             match step.ddl {
                 Some(Ddl::Created(rel)) => {
                     db.wal.flush_to(self.last)?;
+                    s.trees.remove(&rel);
                     s.heaps.remove(&rel);
                     db.unlink(rel)?;
                 }
@@ -308,6 +406,7 @@ impl Txn {
         }
         for step in &self.steps {
             if let Some(Ddl::Dropped(rel)) = step.ddl {
+                s.trees.remove(&rel);
                 if let Err(e) = db.unlink(rel) {
                     eprintln!("store deferred unlink rel={} error={}", rel, e.message);
                 }

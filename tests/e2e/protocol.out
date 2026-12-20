@@ -1,6 +1,16 @@
 -- table
 C 435245415445205441424c4500
 Z 49
+-- describe explain
+1
+t 0000
+T [('QUERY PLAN', False, 0, 25, -1, -1, 0)]
+2
+T [('QUERY PLAN', False, 0, 25, -1, -1, 0)]
+D 00010000002e496e646578205363616e207573696e672070726f746f5f646174615f706b6579206f6e2070726f746f5f64617461
+D 0001000000152020496e64657820436f6e643a202861203d203129
+C 4558504c41494e00
+Z 49
 -- insert
 1
 t 00020000001700000019
@@ -186,6 +196,95 @@ H 0000010000
 d 7c78217c2121797c0a
 c
 C 434f5059203100
+Z 49
+-- before index
+1
+2
+T [('a', True, 1, 23, 4, -1, 0)]
+D 00010000000132
+C 53454c454354203100
+Z 49
+-- index transaction
+C 424547494e00
+Z 54
+-- create index
+1
+t 0000
+n
+2
+n
+C 43524541544520494e44455800
+Z 54
+-- own index
+2
+D 00010000000132
+C 53454c454354203100
+Z 54
+-- undo create
+C 524f4c4c4241434b00
+Z 49
+-- recreate
+2
+C 43524541544520494e44455800
+Z 49
+-- unique insert
+1
+2
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.'}
+Z 49
+-- unique update
+1
+2
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.'}
+Z 49
+-- unique copy
+1
+2
+G 00000200000000
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.', 'W': 'COPY proto_data, line 2'}
+Z 49
+-- unchanged heap
+T [('count', False, 0, 20, 8, -1, 0)]
+D 00010000000138
+C 53454c454354203100
+Z 49
+-- no stale index
+2
+C 53454c454354203000
+Z 49
+-- reuse keys
+1
+2
+C 494e534552542030203100
+Z 49
+-- after create
+2
+D 00010000000132
+C 53454c454354203100
+Z 49
+-- index portal
+1
+2
+D 00010000000138
+s
+D 00010000000139
+C 53454c454354203100
+Z 49
+-- drop index
+1
+t 0000
+n
+2
+n
+C 44524f5020494e44455800
+Z 49
+-- after drop
+2
+D 00010000000132
+C 53454c454354203100
+Z 49
+-- remove probe
+C 44454c455445203100
 Z 49
 -- disconnect during copy
 disconnected

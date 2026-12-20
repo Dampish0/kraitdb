@@ -92,7 +92,7 @@ tag: INSERT 0 2
 === #17 (line 27)
 INSERT INTO con_pk VALUES (1, 'uno');
 --
-ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey" [DETAIL: Key (id)=(1) already exists.]
 
 === #18 (line 28)
 INSERT INTO con_pk VALUES (NULL, 'null');
@@ -107,17 +107,17 @@ ERROR 23502 null value in column "name" of relation "con_pk" violates not-null c
 === #20 (line 31)
 INSERT INTO con_pk VALUES (3, 'three'), (4, 'four'), (3, 'tres');
 --
-ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey" [DETAIL: Key (id)=(3) already exists.]
 
 === #21 (line 33)
 UPDATE con_pk SET id = 2 WHERE id = 1;
 --
-ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey" [DETAIL: Key (id)=(2) already exists.]
 
 === #22 (line 34)
 UPDATE con_pk SET id = 5;
 --
-ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey" [DETAIL: Key (id)=(5) already exists.]
 
 === #23 (line 36)
 UPDATE con_pk SET id = 10 WHERE id = 1;
@@ -142,7 +142,7 @@ tag: INSERT 0 1
 === #27 (line 42)
 INSERT INTO con_pk VALUES ('02', 'dup');
 --
-ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_pk_pkey" [DETAIL: Key (id)=(2) already exists.]
 
 === #28 (line 43)
 SELECT * FROM con_pk ORDER BY id;
@@ -173,12 +173,12 @@ tag: INSERT 0 4
 === #32 (line 49)
 INSERT INTO con_tpk VALUES ('a', 5);
 --
-ERROR 23505 duplicate key value violates unique constraint "con_tpk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_tpk_pkey" [DETAIL: Key (k)=(a) already exists.]
 
 === #33 (line 50)
 INSERT INTO con_tpk VALUES ('', 6);
 --
-ERROR 23505 duplicate key value violates unique constraint "con_tpk_pkey"
+ERROR 23505 duplicate key value violates unique constraint "con_tpk_pkey" [DETAIL: Key (k)=() already exists.]
 
 === #34 (line 51)
 SELECT * FROM con_tpk ORDER BY k;

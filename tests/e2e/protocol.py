@@ -42,6 +42,8 @@ done = b'c', b''
 
 def cases():
     yield 'table', simple('create table proto_data(a int primary key,b text)')
+    yield 'describe explain', parse('explain (costs off) select * from proto_data where a=1'), \
+        describe, bind(), portal, execute(), sync
     yield 'insert', parse('insert into proto_data values ($1,$2)', 'ins'), (b'D', b'Sins\0'), \
         bind([b'1', b"it's $1"], 'ins'), portal, execute(), sync
     yield 'infer', parse('select b, $2::int8, $3 from proto_data where a=$1'), describe, \
@@ -84,6 +86,30 @@ def cases():
     yield 'extended copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'7\tlast\n'), done, sync
     yield 'custom csv', simple("copy proto_data from stdin with (format csv, quote '|', escape '!', delimiter ';')"), (b'd', b'8;|x!|!!y|\r\n'), done
     yield 'force all', simple("copy (select b from proto_data where a=8) to stdout with (format csv, quote '|', escape '!', force_quote *)")
+    yield 'before index', parse('select a from proto_data where b=$1', 'seek'), \
+        bind([b'two'], 'seek'), portal, execute(), sync
+    yield 'index transaction', simple('begin')
+    yield 'create index', parse('create unique index proto_b on proto_data(b)', 'build'), \
+        (b'D', b'Sbuild\0'), bind(stmt='build'), portal, execute(), sync
+    yield 'own index', bind([b'two'], 'seek'), execute(), sync
+    yield 'undo create', simple('rollback')
+    yield 'recreate', bind(stmt='build'), execute(), sync
+    yield 'unique insert', parse('insert into proto_data values ($1,$2)'), \
+        bind([b'9', b'two']), execute(), sync
+    yield 'unique update', parse('update proto_data set b=$1 where a=$2'), \
+        bind([b'two', b'1']), execute(), sync
+    yield 'unique copy', parse('copy proto_data from stdin'), bind(), execute(), \
+        (b'd', b'9\tfirst\n'), (b'd', b'10\ttwo\n'), done, sync
+    yield 'unchanged heap', simple('select count(*) from proto_data')
+    yield 'no stale index', bind([b'first'], 'seek'), execute(), sync
+    yield 'reuse keys', parse('insert into proto_data select $1,$2'), \
+        bind([b'9', b'first']), execute(), sync
+    yield 'after create', bind([b'two'], 'seek'), execute(), sync
+    yield 'index portal', parse('select a from proto_data where a>=8 order by a limit 2'), \
+        bind(portal='ix'), execute('ix', 1), execute('ix'), sync
+    yield 'drop index', parse('drop index proto_b'), describe, bind(), portal, execute(), sync
+    yield 'after drop', bind([b'two'], 'seek'), execute(), sync
+    yield 'remove probe', simple('delete from proto_data where a=9')
     yield 'disconnect during copy', None
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 

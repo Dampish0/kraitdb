@@ -267,6 +267,63 @@ impl Step {
         Ok(step)
     }
 
+    /// A direct equality can drive the right relation. Keep the full
+    /// join predicate for residuals, NULLs and USING projections.
+    fn probe<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table, &'a index::Index, usize)>, SqlError> {
+        if !matches!(self.kind, JoinKind::Left | JoinKind::Inner) { return Ok(None); }
+        let table = match &self.right {
+            Source::Table(name) => engine.lookup(name)?,
+            _ => return Ok(None),
+        };
+        let mut pairs: Vec<_> = self.pairs.iter().map(|(a, b, _)| (a, b)).collect();
+        for term in access::terms(self.on.as_ref()) {
+            if let Kind::Cmp(bind::CmpOp::Eq, a, b) = &term.kind { pairs.push((a, b)); }
+        }
+        for (a, b) in pairs {
+            if let (Some(x), Some(y)) = (access::column(a), access::column(b)) {
+                let left = x.min(y);
+                if left >= self.left_width { continue; }
+                if let Some(i) = x.max(y).checked_sub(self.left_width) {
+                    if let Some(index) = table.indexes.iter().find(|idx| idx.keys.first() == Some(&i)) {
+                        return Ok(Some((table, index, left)));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn join(&self, engine: &Execution, outer: &[Value], left: &[Row]) -> Result<Vec<Row>, SqlError> {
+        let (table, index, slot) = match self.probe(engine.engine)? {
+            Some(p) => p,
+            None => return self.execute(engine, outer, left, &self.right.rows(engine)?),
+        };
+        let tx = engine.engine.tx()?;
+        let col = index.spec.columns.first().ok_or_else(no_transaction)?;
+        let mut output = Vec::new();
+        for row in left {
+            engine.engine.check_cancel()?;
+            let start = output.len();
+            if let Some(v) = row.get(slot).filter(|v| !v.is_null()).and_then(|v| access::compatible(v.clone(), col.ty)) {
+                let values = [v];
+                let key = btree::Bound::Included(&values);
+                tx.range(index.oid, key, key, btree::Direction::Forward, |_, tid| {
+                    engine.engine.check_cancel()?;
+                    let mut joined = row.clone();
+                    joined.extend(access::fetch(tx, table, tid)?);
+                    if let Some(r) = self.combine(engine, outer, joined, false)? { output.push(r); }
+                    Ok(true)
+                })?;
+            }
+            if self.kind == JoinKind::Left && output.len() == start {
+                let mut padded = row.clone();
+                padded.extend(std::iter::repeat(Value::Null).take(self.right_width));
+                if let Some(r) = self.combine(engine, outer, padded, true)? { output.push(r); }
+            }
+        }
+        Ok(output)
+    }
+
     /// A padded row has already failed the match test and only needs the merged columns.
     fn combine(&self, engine: &Execution, outer: &[Value], mut row: Row, padded: bool) -> Result<Option<Row>, SqlError> {
         if !padded {
@@ -328,6 +385,45 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
+        if self.steps.is_empty() {
+            if let Source::Table(name) = &self.first { return Ok(Some(engine.lookup(name)?)); }
+        }
+        Ok(None)
+    }
+
+    pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
+        let label = |source: &Source| match source {
+            Source::Table(t) => format!("Seq Scan on {}", t.name),
+            Source::Cte(_) => "CTE Scan".to_string(),
+            Source::Derived(_) => "Subquery Scan".to_string(),
+        };
+        for step in self.steps.iter().rev() {
+            let kind = match step.kind {
+                JoinKind::Left => "Nested Loop Left Join", JoinKind::Right => "Nested Loop Right Join",
+                JoinKind::Full => "Nested Loop Full Join", JoinKind::Inner => "Nested Loop",
+            };
+            explain::node(lines, depth, kind);
+            depth = depth.saturating_add(6);
+        }
+        explain::node(lines, depth, &label(&self.first));
+        for step in &self.steps {
+            if let Some((table, idx, slot)) = step.probe(engine)? {
+                explain::node(lines, depth, &format!("Index Scan using {} on {}", idx.spec.name, table.name));
+                if let Source::Table(first) = &self.first {
+                    if let (Some(a), Some(b)) = (engine.lookup(first)?.columns.get(slot),
+                        idx.keys.first().and_then(|&i| table.columns.get(i))) {
+                        lines.push(format!("{}  Index Cond: ({} = {}.{})", " ".repeat(depth), b.name, first.name, a.name));
+                    }
+                }
+            } else {
+                explain::node(lines, depth, &label(&step.right));
+            }
+            depth = depth.saturating_sub(6);
+        }
+        Ok(())
+    }
+
     pub fn predicates(&self) -> Vec<(&Bound, usize)> {
         let mut result = Vec::new();
         for step in &self.steps {
@@ -363,7 +459,7 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
     for (i, input) in inputs.iter().enumerate() {
         let mut part = input.first.rows(engine)?;
         for step in &input.steps {
-            part = step.execute(engine, outer, &part, &step.right.rows(engine)?)?;
+            part = step.join(engine, outer, &part)?;
         }
         if i == 0 {
             rows = part;

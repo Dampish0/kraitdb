@@ -223,6 +223,47 @@ impl Plan {
         Ok((values, keys))
     }
 
+    pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>) -> Result<(), SqlError> {
+        let mut depth = 0;
+        if self.limit.is_some() || self.offset.is_some() {
+            explain::node(lines, depth, "Limit");
+            depth += 6;
+        }
+        let base = self.base(engine)?;
+        let path = base.map(|t| self.path(&Execution::new(engine), t)).unwrap_or_default();
+        if !self.sort.is_empty() && !path.ordered {
+            if let Some(table) = base { explain::sort(lines, depth, table, &self.sort); }
+            else { explain::node(lines, depth, "Sort"); }
+            depth += 6;
+        }
+        if !self.group.is_empty() || !self.aggregates.is_empty() || self.having.is_some() {
+            explain::node(lines, depth, if self.group.is_empty() { "Aggregate" } else { "HashAggregate" });
+            depth += 6;
+        }
+        if let Some(table) = base {
+            explain::scan(lines, depth, table, &path, self.filter.as_ref());
+        } else if self.inputs.is_empty() {
+            explain::node(lines, depth, if self.set.is_some() { "SetOp" } else { "Result" });
+        } else {
+            if self.inputs.len() > 1 { explain::node(lines, depth, "Nested Loop"); depth += 6; }
+            for input in &self.inputs { input.explain(engine, lines, depth)?; }
+        }
+        Ok(())
+    }
+
+    /// Only a plain base relation can pass its ordering through projection.
+    fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
+        match self.inputs.as_slice() {
+            [input] => input.base(engine),
+            _ => Ok(None),
+        }
+    }
+
+    fn path<'a>(&self, engine: &Execution, table: &'a Table) -> access::Path<'a> {
+        let ordered = self.limit.is_some() && self.group.is_empty() && self.aggregates.is_empty() && self.having.is_none();
+        access::Path::choose(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] })
+    }
+
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut nested;
         let engine = if self.ctes.is_empty() {
@@ -245,16 +286,16 @@ impl Plan {
             groups.insert(Vec::new(), Group::new(&empty, &self.aggregates));
         }
         let mut output = Vec::new();
-        let mut source = match &self.set {
-            Some(set) => set.execute(engine, outer)?,
-            None => join::scan(engine, &self.inputs, outer)?,
-        };
-        for row in &mut source {
+        let base = self.base(engine.engine)?;
+        let path = base.map(|t| self.path(engine, t)).unwrap_or_default();
+        let sort = !self.sort.is_empty() && !path.ordered;
+        let early = !grouped && !sort && self.distinct.is_none();
+        let mut consume = |mut input: Row| -> Result<bool, SqlError> {
             engine.engine.check_cancel()?;
-            row.extend_from_slice(outer);
-            if self.distinct.is_none() && self.sort.is_empty() && output.len() >= offset.saturating_add(limit) { break; }
+            input.extend_from_slice(outer);
+            let row = &input;
             if let Some(f) = &self.filter {
-                if !is_true(&eval(engine, f, row, &[])?) { continue; }
+                if !is_true(&eval(engine, f, row, &[])?) { return Ok(true); }
             }
             if grouped {
                 let mut key = Vec::new();
@@ -268,6 +309,16 @@ impl Plan {
             } else {
                 output.push(self.project(engine, row, &[])?);
             }
+            Ok(!early || output.len() < offset.saturating_add(limit))
+        };
+        if let Some(table) = base {
+            path.scan(engine.engine, table, |_, row| consume(row))?;
+        } else {
+            let source = match &self.set {
+                Some(set) => set.execute(engine, outer)?,
+                None => join::scan(engine, &self.inputs, outer)?,
+            };
+            for row in source { if !consume(row)? { break; } }
         }
         for (_, g) in groups {
             engine.engine.check_cancel()?;
@@ -278,7 +329,7 @@ impl Plan {
             }
             output.push(self.project(engine, &g.row, &finished)?);
         }
-        if !self.sort.is_empty() {
+        if sort {
             output.sort_by(|a, b| compare_keys(&a.1, &b.1, &self.sort));
             engine.engine.check_cancel()?;
         }
@@ -305,7 +356,7 @@ impl Engine {
         self.plan_branch(s, outer, hidden, true)
     }
 
-    fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
+    pub(super) fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
         let mut env = hidden.cloned().unwrap_or_default();
         if hidden.is_none() {
             if let Some(scope) = outer { env.ctes = scope.ctes.clone(); }

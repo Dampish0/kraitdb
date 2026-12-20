@@ -93,7 +93,7 @@ INSERT INTO ms_t VALUES (3, 'c'); INSERT INTO ms_t VALUES (2, 'dup'); SELECT 'sk
 -- end
 --
 tag: INSERT 0 1
-ERROR 23505 duplicate key value violates unique constraint "ms_t_pkey"
+ERROR 23505 duplicate key value violates unique constraint "ms_t_pkey" [DETAIL: Key (id)=(2) already exists.]
 
 === #10 (line 49)
 SELECT * FROM ms_t ORDER BY id;

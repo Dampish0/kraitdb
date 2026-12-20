@@ -174,6 +174,8 @@ def render_fields(f, loose=False):
     s = "%s %s" % (sev, f.get("C", "?????"))
     if not loose:
         s += " " + f.get("M", "")
+        if f.get("C") == "23505" and "D" in f:
+            s += " [DETAIL: %s]" % f["D"]
         if "P" in f:
             s += " [position %s]" % f["P"]
     return s

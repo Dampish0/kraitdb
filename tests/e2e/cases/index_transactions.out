@@ -1,0 +1,208 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS ix_tx;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE ix_tx (id int PRIMARY KEY, label text, n int DEFAULT 7);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO ix_tx (label,id) SELECT 'a','1';
+--
+tag: INSERT 0 1
+
+=== #4 (line 5)
+INSERT INTO ix_tx (id,label) SELECT id+1,'b' FROM ix_tx;
+--
+tag: INSERT 0 1
+
+=== #5 (line 6)
+PREPARE ix_find(int) AS SELECT id FROM ix_tx WHERE n=$1 ORDER BY id;
+--
+tag: PREPARE
+
+=== #6 (line 7)
+EXECUTE ix_find(7);
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #7 (line 8)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 9)
+CREATE INDEX ix_by_n ON ix_tx (n);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #9 (line 10)
+EXECUTE ix_find(7);
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+transaction status: T
+
+=== #10 (line 11)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #11 (line 12)
+CREATE INDEX ix_by_n ON ix_tx (n);
+--
+tag: CREATE INDEX
+
+=== #12 (line 13)
+EXECUTE ix_find(7);
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #13 (line 14)
+DROP INDEX ix_by_n;
+--
+tag: DROP INDEX
+
+=== #14 (line 15)
+EXECUTE ix_find(7);
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #15 (line 16)
+DEALLOCATE ix_find;
+--
+tag: DEALLOCATE
+
+=== #16 (line 17)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #17 (line 18)
+ALTER TABLE ix_tx ADD CONSTRAINT ix_label UNIQUE(label);
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #18 (line 19)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #19 (line 20)
+CREATE UNIQUE INDEX ix_label ON ix_tx(label);
+--
+tag: CREATE INDEX
+
+=== #20 (line 21)
+INSERT INTO ix_tx SELECT id+2,'dup',n FROM ix_tx;
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_label" [DETAIL: Key (label)=(dup) already exists.]
+
+=== #21 (line 22)
+SELECT * FROM ix_tx WHERE id >= 1 ORDER BY id;
+--
+columns: id (int4 23) | label (text 25) | n (int4 23)
+row: 1 | a | 7
+row: 2 | b | 7
+tag: SELECT 2
+
+=== #22 (line 23)
+INSERT INTO ix_tx SELECT id+2,label||'!',n FROM ix_tx;
+--
+tag: INSERT 0 2
+
+=== #23 (line 24)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #24 (line 25)
+DROP INDEX ix_label;
+--
+tag: DROP INDEX
+transaction status: T
+
+=== #25 (line 26)
+INSERT INTO ix_tx VALUES (5,'a');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #26 (line 27)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #27 (line 28)
+UPDATE ix_tx SET label='a' WHERE id=2;
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_label" [DETAIL: Key (label)=(a) already exists.]
+
+=== #28 (line 29)
+ALTER TABLE ix_tx ADD CONSTRAINT ix_pair UNIQUE(label,n);
+--
+tag: ALTER TABLE
+
+=== #29 (line 30)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 31)
+ALTER TABLE ix_tx DROP CONSTRAINT ix_pair;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #31 (line 32)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #32 (line 33)
+DROP INDEX ix_label;
+--
+tag: DROP INDEX
+
+=== #33 (line 34)
+INSERT INTO ix_tx VALUES (5,'a');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_pair" [DETAIL: Key (label, n)=(a, 7) already exists.]
+
+=== #34 (line 35)
+SELECT * FROM ix_tx ORDER BY id;
+--
+columns: id (int4 23) | label (text 25) | n (int4 23)
+row: 1 | a | 7
+row: 2 | b | 7
+row: 3 | a! | 7
+row: 4 | b! | 7
+tag: SELECT 4
+
+=== #35 (line 36)
+DROP TABLE ix_tx;
+--
+tag: DROP TABLE

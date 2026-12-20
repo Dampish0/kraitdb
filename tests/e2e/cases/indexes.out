@@ -1,0 +1,287 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS ix, ix_dup;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE ix (id int PRIMARY KEY, a int, b int, c text UNIQUE, UNIQUE (a,b));
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+EXPLAIN (COSTS OFF) SELECT * FROM ix WHERE id = 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ix_pkey on ix
+row: "  Index Cond: (id = 1)"
+tag: EXPLAIN
+
+=== #4 (line 5)
+CREATE TABLE ix_dup (b int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+EXPLAIN (COSTS OFF) SELECT * FROM ix_dup WHERE b = 8;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on ix_dup
+row: "  Filter: (b = 8)"
+tag: EXPLAIN
+
+=== #6 (line 7)
+DROP TABLE ix_dup;
+--
+tag: DROP TABLE
+
+=== #7 (line 8)
+CREATE INDEX ix_order ON ix (a DESC NULLS LAST, b ASC NULLS FIRST);
+--
+tag: CREATE INDEX
+
+=== #8 (line 9)
+EXPLAIN (COSTS OFF) SELECT * FROM ix WHERE a >= 2 ORDER BY a DESC NULLS LAST, b ASC NULLS FIRST LIMIT 2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using ix_order on ix"
+row: "        Index Cond: (a >= 2)"
+tag: EXPLAIN
+
+=== #9 (line 10)
+CREATE INDEX IF NOT EXISTS ix_order ON ix (a);
+--
+notice: NOTICE 42P07 relation "ix_order" already exists, skipping
+tag: CREATE INDEX
+
+=== #10 (line 11)
+CREATE TABLE ix_order (j int);
+--
+ERROR 42P07 relation "ix_order" already exists
+
+=== #11 (line 12)
+CREATE INDEX ix ON ix(b);
+--
+ERROR 42P07 relation "ix" already exists
+
+=== #12 (line 13)
+CREATE INDEX ON ix(b);
+--
+tag: CREATE INDEX
+
+=== #13 (line 14)
+CREATE INDEX ON ix(b);
+--
+tag: CREATE INDEX
+
+=== #14 (line 15)
+DROP INDEX ix_b_idx1;
+--
+tag: DROP INDEX
+
+=== #15 (line 16)
+DROP INDEX ix_b_idx;
+--
+tag: DROP INDEX
+
+=== #16 (line 17)
+DROP INDEX IF EXISTS ix_missing;
+--
+notice: NOTICE 00000 index "ix_missing" does not exist, skipping
+tag: DROP INDEX
+
+=== #17 (line 18)
+INSERT INTO ix VALUES (1,1,2,'a'),(2,2,4,'b'),(3,2,3,'c'),(4,NULL,5,NULL),(5,NULL,5,NULL),(6,2,NULL,'d');
+--
+tag: INSERT 0 6
+
+=== #18 (line 19)
+INSERT INTO ix VALUES (7,1,2,'z');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_a_b_key" [DETAIL: Key (a, b)=(1, 2) already exists.]
+
+=== #19 (line 20)
+INSERT INTO ix VALUES (8,4,4,'b');
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_c_key" [DETAIL: Key (c)=(b) already exists.]
+
+=== #20 (line 21)
+UPDATE ix SET id=3-id WHERE id IN (1,2);
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_pkey" [DETAIL: Key (id)=(2) already exists.]
+
+=== #21 (line 22)
+SELECT id FROM ix WHERE id IN (1,2,2,5) ORDER BY id DESC LIMIT 3;
+--
+columns: id (int4 23)
+row: 5
+row: 2
+row: 1
+tag: SELECT 3
+
+=== #22 (line 23)
+SELECT id FROM ix WHERE a = 2 AND b BETWEEN 2 AND 4 ORDER BY b;
+--
+columns: id (int4 23)
+row: 3
+row: 2
+tag: SELECT 2
+
+=== #23 (line 24)
+SELECT id FROM ix WHERE a IS NULL ORDER BY id;
+--
+columns: id (int4 23)
+row: 4
+row: 5
+tag: SELECT 2
+
+=== #24 (line 25)
+SELECT id FROM ix WHERE a>=2 ORDER BY a DESC NULLS LAST,b NULLS FIRST LIMIT 3;
+--
+columns: id (int4 23)
+row: 6
+row: 3
+row: 2
+tag: SELECT 3
+
+=== #25 (line 26)
+SELECT id FROM ix ORDER BY a ASC NULLS FIRST,b DESC NULLS LAST LIMIT 3 OFFSET 2;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #26 (line 27)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #27 (line 28)
+DELETE FROM ix WHERE id=1;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #28 (line 29)
+INSERT INTO ix VALUES (1,1,2,'a');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #29 (line 30)
+UPDATE ix SET a=a+10 WHERE a>=1;
+--
+tag: UPDATE 4
+transaction status: T
+
+=== #30 (line 31)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #31 (line 32)
+SELECT id FROM ix WHERE a=1;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #32 (line 33)
+CREATE UNIQUE INDEX ix_un ON ix (c);
+--
+tag: CREATE INDEX
+
+=== #33 (line 34)
+DROP INDEX ix_un;
+--
+tag: DROP INDEX
+
+=== #34 (line 35)
+DROP INDEX ix_a_b_key;
+--
+ERROR 2BP01 cannot drop index ix_a_b_key because constraint ix_a_b_key on table ix requires it
+
+=== #35 (line 36)
+DROP INDEX ix_pkey;
+--
+ERROR 2BP01 cannot drop index ix_pkey because constraint ix_pkey on table ix requires it
+
+=== #36 (line 37)
+ALTER TABLE ix DROP CONSTRAINT ix_a_b_key;
+--
+tag: ALTER TABLE
+
+=== #37 (line 38)
+ALTER TABLE ix ADD CONSTRAINT ab UNIQUE(a,b);
+--
+tag: ALTER TABLE
+
+=== #38 (line 39)
+INSERT INTO ix VALUES (7,1,2,'z');
+--
+ERROR 23505 duplicate key value violates unique constraint "ab" [DETAIL: Key (a, b)=(1, 2) already exists.]
+
+=== #39 (line 40)
+ALTER TABLE ix DROP CONSTRAINT ab;
+--
+tag: ALTER TABLE
+
+=== #40 (line 41)
+INSERT INTO ix VALUES (7,1,2,'z');
+--
+tag: INSERT 0 1
+
+=== #41 (line 42)
+CREATE UNIQUE INDEX ix_dup ON ix (a,b);
+--
+ERROR 23505 could not create unique index "ix_dup" [DETAIL: Key (a, b)=(1, 2) is duplicated.]
+
+=== #42 (line 43)
+ALTER TABLE ix DROP CONSTRAINT ix_pkey;
+--
+tag: ALTER TABLE
+
+=== #43 (line 44)
+ALTER TABLE ix ADD CONSTRAINT pk PRIMARY KEY (id);
+--
+tag: ALTER TABLE
+
+=== #44 (line 45)
+INSERT INTO ix VALUES (1,1,4,'f');
+--
+ERROR 23505 duplicate key value violates unique constraint "pk" [DETAIL: Key (id)=(1) already exists.]
+
+=== #45 (line 46)
+TRUNCATE ix;
+--
+tag: TRUNCATE TABLE
+
+=== #46 (line 47)
+INSERT INTO ix VALUES (1,1,2,'a');
+--
+tag: INSERT 0 1
+
+=== #47 (line 48)
+SELECT * FROM ix WHERE id=1;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23) | c (text 25)
+row: 1 | 1 | 2 | a
+tag: SELECT 1
+
+=== #48 (line 49)
+DROP TABLE ix;
+--
+tag: DROP TABLE
+
+=== #49 (line 50)
+DROP INDEX IF EXISTS ix_order;
+--
+notice: NOTICE 00000 index "ix_order" does not exist, skipping
+tag: DROP INDEX

@@ -317,7 +317,7 @@ impl<'a> Session<'a> {
         *next = next.saturating_add(count);
         if count == max {
             wire::put_empty(out, b's');
-        } else if !simple && result.columns.is_some() {
+        } else if !simple && result.tag.starts_with("SELECT ") {
             wire::put_command_complete(out, &format!("SELECT {}", count));
         } else {
             wire::put_command_complete(out, &result.tag);

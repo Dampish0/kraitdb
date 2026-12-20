@@ -38,6 +38,43 @@ fn check(db: &Store, rel: u32, tid: Tid) {
 }
 
 #[test]
+fn cancel_and_undo_index_work() {
+    let db = open(&scratch("indexed_mark"));
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let cancelled = || SqlError::new("57014", "cancelled".to_string());
+    assert!(matches!(tx.scan_checked(rel, || Err(cancelled())), Err(e) if e.code == "57014"));
+    let spec = btree::Spec {
+        name: "idx".to_string(), unique: true,
+        columns: vec![btree::Column { ty: types::Type::Int4, desc: false, nulls_first: false }],
+    };
+    let entries = vec![(vec![Value::Int4(1)], tid)];
+    let start = tx.mark();
+    let mut calls = 0;
+    let result = tx.build_index_checked(spec.clone(), &entries, || {
+        calls += 1;
+        if calls == 3 { Err(cancelled()) } else { Ok(()) }
+    });
+    assert!(matches!(result, Err(e) if e.code == "57014"));
+    ok(tx.rollback_to(start));
+    let index = ok(tx.build_index(spec, &entries));
+    let mark = tx.mark();
+    let extra = ok(tx.insert(rel, &row(2)));
+    assert!(ok(tx.index_edit(index, &[Value::Int4(2)], extra, true)));
+    ok(tx.rollback_to(mark));
+    let mut pairs = Vec::new();
+    ok(tx.range(index, btree::Bound::Unbounded, btree::Bound::Unbounded,
+        btree::Direction::Forward, |_, t| {
+            pairs.push((t, tx.get(rel, t)?));
+            Ok(true)
+        }));
+    assert!(pairs == vec![(tid, Some(row(1)))]);
+    ok(tx.rollback_to(start));
+    assert!(tx.check_index(index).is_err());
+    ok(tx.commit());
+}
+
+#[test]
 fn codec() {
     let values = vec![Value::Null, Value::Bool(false), Value::Bool(true), Value::Int4(i32::MIN),
         Value::Int8(i64::MAX), Value::Bpchar("x  ".to_string()), Value::Text("é\0🐍".to_string()),

@@ -47,7 +47,12 @@ impl Engine {
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
         match action {
-            Alter::PrimaryKey { name, columns, position } => table.add_key(self, name.clone(), columns, *position)?,
+            Alter::PrimaryKey { name, columns, position } => {
+                table.add_key(name.clone(), columns, *position)?;
+                self.primary(&mut table)?;
+            }
+            Alter::Unique { name, columns } => self.unique(&mut table, name.clone(), columns)?,
+            Alter::DropConstraint(id) => table.drop_constraint(self.batch.as_mut().ok_or_else(no_transaction)?, &id.name)?,
             Alter::Add(c) => {
                 table.check_new_name(&c.name.name)?;
                 if table.columns.len() >= MAX_COLUMNS {
@@ -68,7 +73,11 @@ impl Engine {
                     let row = check_row(&table, row)?;
                     table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
                 }
-                if c.primary_key { table.add_key(self, None, &[c.name.clone()], c.name.position)?; }
+                if c.primary_key {
+                    table.add_key(c.key_name.clone(), &[c.name.clone()], c.name.position)?;
+                    self.primary(&mut table)?;
+                }
+                if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
             }
             Alter::Rename(old, new) => {
                 let i = table.column_index(&old.name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
@@ -78,6 +87,14 @@ impl Engine {
             }
             Alter::Drop(old) => {
                 let index = table.required_column(&old.name)?;
+                for mut x in std::mem::take(&mut table.indexes) {
+                    if x.keys.contains(&index) {
+                        self.batch.as_mut().ok_or_else(no_transaction)?.drop_relation(x.oid)?;
+                    } else {
+                        for i in &mut x.keys { if *i > index { *i -= 1; } }
+                        table.indexes.push(x);
+                    }
+                }
                 if table.primary_key.contains(&index) {
                     table.primary_key.clear();
                     table.key_name = None;
@@ -92,7 +109,6 @@ impl Engine {
                     if index < row.len() { row.remove(index); }
                     table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
                 }
-                if table.primary_key.is_empty() { table.keys.clear(); }
             }
         }
         table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
@@ -115,11 +131,11 @@ impl Table {
             format!("column \"{}\" of relation \"{}\" does not exist", name, self.name)))
     }
 
-    fn contains_null(&self, name: &str) -> SqlError {
+    pub fn contains_null(&self, name: &str) -> SqlError {
         SqlError::new(codes::NOT_NULL_VIOLATION, format!("column \"{}\" of relation \"{}\" contains null values", name, self.name))
     }
 
-    fn add_key(&mut self, engine: &Engine, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
+    fn add_key(&mut self, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
         if !self.primary_key.is_empty() {
             return Err(SqlError::new(codes::INVALID_TABLE_DEFINITION,
                 format!("multiple primary keys for table \"{}\" are not allowed", self.name)));
@@ -134,21 +150,6 @@ impl Table {
             self.primary_key.push(i);
             if let Some(col) = self.columns.get_mut(i) { col.not_null = true; }
         }
-        let mut keys = BTreeSet::new();
-        for (_, row) in self.scan(engine.tx()?, engine.cancel.as_deref())? {
-            engine.check_cancel()?;
-            for (&i, col) in self.primary_key.iter().zip(columns.iter()) {
-                if row.get(i).map_or(true, Value::is_null) { return Err(self.contains_null(&col.name)); }
-            }
-            if let Some(key) = self.key_of(&row) {
-                if !keys.insert(key) {
-                    return Err(SqlError::new(codes::UNIQUE_VIOLATION,
-                        format!("could not create unique index \"{}\"", self.primary_key_name()))
-                        .with_detail(self.duplicate_detail(&row).replace("already exists.", "is duplicated.")));
-                }
-            }
-        }
-        self.keys = keys;
         Ok(())
     }
 }
