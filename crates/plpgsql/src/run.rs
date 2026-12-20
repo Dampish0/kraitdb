@@ -1,0 +1,393 @@
+//! Interpret only procedural nodes. Each SQL expression is a one-column SELECT.
+use super::*;
+use parser::{Body, Decl, Iter, Op, Query, Stmt, Subscript};
+
+enum Flow { Next, Return, Jump(bool, String) }
+
+pub(super) struct Frame<'a, S: Spi> {
+    pub spi: &'a mut S,
+    vars: Vec<Var>,
+    output: &'a [(String, Type)],
+    rows: Vec<Vec<Value>>,
+    count: usize,
+    pub stacked: Option<SqlError>,
+    signature: &'a str,
+    set: bool,
+    trigger: bool,
+}
+
+pub fn execute<S: Spi>(spi: &mut S, program: &Program, mut vars: Vec<Var>, routine: &Routine,
+                       signature: &str) -> Result<Vec<Vec<Value>>> {
+    vars.push(Var::new("found", Type::Bool, Value::Bool(false)));
+    let mut f = Frame { spi, vars, output: &routine.outputs, rows: Vec::new(), count: 0,
+        stacked: None, signature, set: routine.set, trigger: routine.trigger };
+    if !matches!(f.step(&program.0)?, Flow::Return) && !routine.set {
+        if routine.trigger || routine.outputs.iter().any(|o| o.0.is_empty()) {
+            return Err(err("2F005", "control reached end of function without RETURN"));
+        }
+        f.emit("")?;
+    }
+    Ok(f.rows)
+}
+
+fn assign(spi: &impl Spi, v: &mut Var, from: Type, value: &Value) -> Result<()> {
+    if v.constant { return Err(err("22005", &format!("variable \"{}\" is declared CONSTANT", v.name))); }
+    if v.required && value.is_null() {
+        return Err(err("22004", &format!("null value cannot be assigned to variable \"{}\" declared NOT NULL", v.name)));
+    }
+    let assigned = spi.coerce(value,from,v.ty,v.modifier)?;
+    if v.domain != 0 { spi.domain(v.domain,&assigned)?; }
+    v.value = assigned;
+    Ok(())
+}
+
+impl<S: Spi> Frame<'_, S> {
+    pub fn expr(&mut self, sql: &str) -> Result<Var> {
+        let q = self.spi.query(&format!("SELECT {}", sql), &self.vars, false)?;
+        let ty = q.columns.first().map_or(Type::Unknown, |c| c.1);
+        let value = q.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null);
+        Ok(Var::new("", ty, value))
+    }
+
+    fn test(&mut self, sql: &str) -> Result<bool> {
+        if sql.is_empty() || sql == "true" { return Ok(true); }
+        let v = self.expr(sql)?;
+        Ok(types::cast(&v.value, v.ty, Type::Bool)? == Value::Bool(true))
+    }
+
+    fn integer(&mut self, sql: &str, part: &str) -> Result<i32> {
+        let v = self.expr(sql)?;
+        match types::cast(&v.value, v.ty, Type::Int4)? {
+            Value::Int4(n) => Ok(n),
+            _ => Err(err("22004", &format!("{} of FOR loop cannot be null", part))),
+        }
+    }
+
+    fn bound(&mut self, text: &str) -> Result<Option<i32>> {
+        if text.is_empty() { return Ok(None); }
+        let x = self.expr(text)?;
+        match self.spi.coerce(&x.value,x.ty,Type::Int4,None)? {
+            Value::Int4(i) => Ok(Some(i)),
+            _ => Err(err("22004","array subscript in assignment must not be null")),
+        }
+    }
+
+    /// Evaluate each subscript once. As in SQL, one colon makes the
+    /// entire target a slice and a bare index i then means 1:i.
+    fn assign_array(&mut self, name: &str, subs: &[Subscript], text: &str) -> Result<()> {
+        let ty = Self::var(&mut self.vars,name)?.ty;
+        let element = ty.element().ok_or_else(|| err("42804",
+            &format!("cannot subscript type {} because it does not support subscripting",ty.name())))?;
+        let mut indices = Vec::new();
+        let mut ranges = Vec::new();
+        for sub in subs {
+            match sub {
+                Subscript::Index(s) => {
+                    let i = self.bound(s)?.ok_or_else(|| err("42601","missing array subscript"))?;
+                    indices.push(i);
+                    ranges.push((Some(1),Some(i)));
+                }
+                Subscript::Slice(lo,hi) => ranges.push((self.bound(lo)?,self.bound(hi)?)),
+            }
+        }
+        let x = self.expr(text)?;
+        let v = Self::var(&mut self.vars,name)?;
+        let empty = types::Array::empty();
+        let a = match &v.value { Value::Array(_,a) => a.as_ref(), _ => &empty };
+        let result = if indices.len() == subs.len() {
+            let item = self.spi.coerce(&x.value,x.ty,element,v.modifier)?;
+            a.assign(&indices,types::arrays::item(item))?
+        } else {
+            match self.spi.coerce(&x.value,x.ty,ty,v.modifier)? {
+                Value::Array(_,source) => a.assign_slice(&ranges,&source)?,
+                _ => return Ok(()),
+            }
+        };
+        assign(self.spi,v,ty,&Value::Array(element,Box::new(result)))
+    }
+
+    fn var<'b>(vars: &'b mut [Var], name: &str) -> Result<&'b mut Var> {
+        let mut path = name.splitn(2, '.');
+        let base = path.next().unwrap_or("");
+        let v = if let Some(i) = base.strip_prefix('$').and_then(|s| s.parse::<usize>().ok()).and_then(|i| i.checked_sub(1)) {
+            vars.get_mut(i)
+        } else { vars.iter_mut().rev().find(|v| v.name == base) };
+        let v = v.ok_or_else(|| err("42601", &format!("\"{}\" is not a known variable", base)))?;
+        if let Some(field) = path.next() {
+            return v.fields.as_mut().and_then(|fs| fs.iter_mut().find(|f| f.name == field))
+                .ok_or_else(|| err("42703", &format!("record \"{}\" has no field \"{}\"", base, field)));
+        }
+        Ok(v)
+    }
+
+    fn found(&mut self, yes: bool) {
+        if let Ok(v) = Self::var(&mut self.vars, "found") { v.value = Value::Bool(yes); }
+    }
+
+    fn emit(&mut self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            if self.set && self.output.iter().any(|o| o.0.is_empty()) { return Ok(()); }
+            let mut row = Vec::new();
+            for (name, _) in self.output { row.push(Self::var(&mut self.vars, name)?.value.clone()); }
+            self.rows.push(row);
+        } else if let Some(fields) = self.vars.iter().rev().find(|v| v.name == text.to_ascii_lowercase()).and_then(|v| v.fields.as_ref()) {
+            self.rows.push(fields.iter().map(|f| f.value.clone()).collect());
+        } else if !self.trigger || !text.eq_ignore_ascii_case("null") {
+            let v = self.expr(text)?;
+            let ty = self.output.first().map_or(v.ty, |o| o.1);
+            self.rows.push(vec![self.spi.coerce(&v.value, v.ty, ty, None)?]);
+        }
+        Ok(())
+    }
+
+    fn body(&mut self, body: &Body) -> Result<Flow> {
+        for s in body {
+            self.spi.check()?;
+            let flow = self.step(s)?;
+            if !matches!(flow, Flow::Next) { return Ok(flow); }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn block(&mut self, decls: &[Decl], body: &Body, handlers: &[(Vec<String>, Body)]) -> Result<Flow> {
+        for decl in decls {
+            let mut v = self.spi.declare(&decl.name, &decl.spec)?;
+            v.required = decl.required;
+            if !decl.init.is_empty() {
+                let x = self.expr(&decl.init)?;
+                assign(self.spi, &mut v, x.ty, &x.value)?;
+            } else if v.required {
+                return Err(err("23502", &format!("variable \"{}\" must have a default value, since it's declared NOT NULL", v.name)));
+            }
+            v.constant = decl.constant;
+            self.vars.push(v);
+        }
+        if handlers.is_empty() { return self.body(body); }
+        let mark = self.spi.mark()?;
+        let e = match self.body(body) { Ok(flow) => return Ok(flow), Err(e) => e };
+        // Variables retain their values. Undo the database before the handler.
+        self.spi.rollback(mark)?;
+        for (conds, handler) in handlers {
+            if conds.iter().any(|c| errors::matches(c, e.state())) {
+                self.vars.push(Var::text("sqlstate", e.state()));
+                self.vars.push(Var::text("sqlerrm", &e.message));
+                let prev = self.stacked.replace(e);
+                let result = self.body(handler);
+                self.stacked = prev;
+                return result;
+            }
+        }
+        Err(e)
+    }
+
+    fn query(&mut self, q: &Query) -> Result<Rows> {
+        if !q.dynamic { return self.spi.query(&q.text, &self.vars, false); }
+        let text = types::format_text(&self.expr(&q.text)?.value)
+            .ok_or_else(|| err("22004", "query string argument of EXECUTE is null"))?;
+        let mut args = Vec::new();
+        for arg in &q.args { args.push(self.expr(arg)?); }
+        self.spi.query(&text, &args, true)
+    }
+
+    fn into(&mut self, names: &[String], cols: &[(String, Type)], row: &[Value]) -> Result<()> {
+        if let [name] = names {
+            if let Some(fields) = &mut Self::var(&mut self.vars, name)?.fields {
+                if fields.is_empty() {
+                    *fields = cols.iter().map(|(n,t)| Var::new(n,*t,Value::Null)).collect();
+                }
+                for (i,f) in fields.iter_mut().enumerate() {
+                    assign(self.spi, f, cols.get(i).map_or(Type::Unknown, |c| c.1), row.get(i).unwrap_or(&Value::Null))?;
+                }
+                return Ok(());
+            }
+        }
+        for (i,name) in names.iter().enumerate() {
+            assign(self.spi, Self::var(&mut self.vars, name)?, cols.get(i).map_or(Type::Unknown, |c| c.1), row.get(i).unwrap_or(&Value::Null))?;
+        }
+        Ok(())
+    }
+
+    fn sql(&mut self, q: &Query, ret: bool, perform: bool) -> Result<()> {
+        let result = self.query(q)?;
+        self.count = result.count;
+        if !q.dynamic || ret { self.found(self.count > 0); }
+        if ret {
+            if result.columns.len() != self.output.len() ||
+                result.columns.iter().zip(self.output).any(|(a,b)| a.1 != b.1) {
+                return Err(err("42804", "structure of query does not match function result type"));
+            }
+            self.rows.extend(result.rows);
+        }
+        else if !q.into.is_empty() {
+            if q.strict && result.rows.is_empty() { return Err(err("P0002", "query returned no rows")); }
+            if result.rows.len() > 1 && (q.strict || !q.dynamic && !q.text.to_ascii_lowercase().starts_with("select")) {
+                return Err(err("P0003", "query returned more than one row"));
+            }
+            self.into(&q.into, &result.columns, result.rows.first().map_or(&[], |r| r.as_slice()))?;
+        } else if !perform && !q.dynamic && !result.columns.is_empty() {
+            return Err(err("42601", "query has no destination for result data"));
+        }
+        Ok(())
+    }
+
+    /// FOREACH snapshots the expression once. Consecutive runs of the
+    /// flat buffer form slices with the original trailing lower bounds.
+    fn foreach(&mut self, label: &str, body: &Body, name: &str, rank: usize, sql: &str) -> Result<Flow> {
+        let input = self.expr(sql)?;
+        let (element,a) = match input.value {
+            Value::Array(t,a) => (t,a),
+            Value::Null => return Err(err("22004","FOREACH expression must not be null")),
+            _ => return Err(err("42804",&format!("FOREACH expression must yield an array, not type {}",input.ty.name()))),
+        };
+        let dims = a.shape();
+        if rank > dims.len() {
+            return Err(err("2202E",&format!("slice dimension ({}) is out of the valid range 0..{}",rank,dims.len())));
+        }
+        let array = Self::var(&mut self.vars,name)?.ty.element().is_some();
+        if rank > 0 && !array { return Err(err("42804","FOREACH ... SLICE loop variable must be of an array type")); }
+        if rank == 0 && array { return Err(err("42804","FOREACH loop variable must not be of an array type")); }
+        let shape: Vec<_> = dims.iter().skip(dims.len().saturating_sub(rank)).copied().collect();
+        let mut width = 1usize;
+        for &(len,_) in &shape {
+            width = width.checked_mul(len as usize).ok_or_else(|| err("54000","array size exceeds the maximum allowed"))?;
+        }
+        let mut items = a.unnest();
+        let mut ran = false;
+        while let Some(first) = items.next() {
+            self.spi.check()?;
+            let (ty,value) = if rank == 0 {
+                (element,first.clone().unwrap_or(Value::Null))
+            } else {
+                let mut values = vec![first.clone()];
+                values.extend(items.by_ref().take(width.saturating_sub(1)).cloned());
+                (input.ty,Value::Array(element,Box::new(types::Array::new(shape.clone(),values)?)))
+            };
+            assign(self.spi,Self::var(&mut self.vars,name)?,ty,&value)?;
+            ran = true;
+            match self.body(body)? {
+                Flow::Next => {}
+                Flow::Jump(exit,l) if l.is_empty() || l == label => if exit { break; },
+                flow => return Ok(flow),
+            }
+        }
+        self.found(ran);
+        Ok(Flow::Next)
+    }
+
+    fn iteration(&mut self, label: &str, iter: &Iter, body: &Body) -> Result<Flow> {
+        let mut cursor = None;
+        let mut range = None;
+        match iter {
+            Iter::Range(name, reverse, a, b, by) => {
+                let start = self.integer(a, "lower bound")?;
+                let end = self.integer(b, "upper bound")?;
+                let step = self.integer(by, "BY value")?;
+                if step <= 0 { return Err(err("22023", "BY value of FOR loop must be greater than zero")); }
+                self.vars.push(Var::new(name, Type::Int4, Value::Null));
+                range = Some((Some(start), end, if *reverse { -step } else { step }));
+            }
+            Iter::Query(names, q) => {
+                let r = self.query(q)?;
+                cursor = Some((names, r.columns, r.rows.into_iter()));
+            }
+            Iter::Array(name,rank,sql) => return self.foreach(label,body,name,*rank,sql),
+            Iter::While(_) => {}
+        }
+        let mut ran = false;
+        loop {
+            self.spi.check()?;
+            if let Iter::While(cond) = iter { if !self.test(cond)? { break; } }
+            if let Some((next,end,step)) = &mut range {
+                let n = match *next { Some(n) => n, None => break };
+                if if *step < 0 { n < *end } else { n > *end } { break; }
+                if let Some(v) = self.vars.last_mut() { v.value = Value::Int4(n); }
+                *next = n.checked_add(*step);
+            }
+            if let Some((names, cols, rows)) = &mut cursor {
+                if let Some(row) = rows.next() { self.into(names, cols, &row)?; } else { break; }
+            }
+            ran = true;
+            match self.body(body)? {
+                Flow::Next => {}
+                Flow::Jump(exit, l) if l.is_empty() || l == label => if exit { break; },
+                flow => return Ok(flow),
+            }
+        }
+        self.found(ran);
+        Ok(Flow::Next)
+    }
+
+    fn step(&mut self, s: &Stmt) -> Result<Flow> {
+        let n = self.vars.len();
+        let result = self.op(&s.1);
+        self.vars.truncate(n);
+        result.map_err(|mut e| {
+            if e.context.is_none() {
+                let op = match s.1 {
+                    Op::Raise(_) => "RAISE", Op::Assert(..) => "ASSERT", Op::Assign(..) => "assignment",
+                    Op::Return(..) => "RETURN", Op::Branch(..) => "IF", Op::Loop(..) => "loop",
+                    Op::Block(..) => "statement block", _ => "SQL statement",
+                };
+                e.context = Some(format!("PL/pgSQL function {} line {} at {}", self.signature, s.0, op));
+            }
+            e.position = None;
+            e
+        })
+    }
+
+    fn op(&mut self, op: &Op) -> Result<Flow> {
+        match op {
+            Op::Null => {}
+            Op::Assign(n, subs, s) if !subs.is_empty() => self.assign_array(n,subs,s)?,
+            Op::Assign(n, _, s) => {
+                let x = self.expr(s)?;
+                assign(self.spi, Self::var(&mut self.vars, n)?, x.ty, &x.value)?;
+            }
+            Op::Block(label, decls, body, handlers) => {
+                return match self.block(decls, body, handlers)? {
+                    Flow::Jump(true, l) if !l.is_empty() && *label == l => Ok(Flow::Next),
+                    flow => Ok(flow),
+                };
+            }
+            Op::Branch(subject, arms, other) => {
+                let simple = subject.as_ref().filter(|s| !s.is_empty());
+                if let Some(s) = simple {
+                    let mut v = self.expr(s)?;
+                    v.name = "__case_operand".to_string();
+                    self.vars.push(v);
+                }
+                for (cond, body) in arms {
+                    let yes = if simple.is_some() { self.test(&format!("__case_operand IN ({})", cond))? }
+                        else { self.test(cond)? };
+                    if yes { return self.body(body); }
+                }
+                if let Some(body) = other { return self.body(body); }
+                if subject.is_some() { return Err(err("20000", "case not found")); }
+            }
+            Op::Jump(exit, label, cond) => if self.test(cond)? { return Ok(Flow::Jump(*exit, label.clone())); },
+            Op::Loop(label, iter, body) => return self.iteration(label, iter, body),
+            Op::Return(next, text) => {
+                if *next || !self.set { self.emit(text)?; }
+                if !next { return Ok(Flow::Return); }
+            }
+            Op::Sql(q, ret, perform) => self.sql(q, *ret, *perform)?,
+            Op::Raise(s) => self.raise(s)?,
+            Op::Assert(cond, msg) => if !self.test(cond)? {
+                let m = if msg.is_empty() { None } else { types::format_text(&self.expr(msg)?.value) };
+                return Err(err("P0004", m.as_deref().unwrap_or("assertion failed")));
+            }
+            Op::Diagnostics(stacked, pairs) => {
+                for (name,key) in pairs {
+                    if *stacked {
+                        let value = self.diagnostic(key)?;
+                        assign(self.spi, Self::var(&mut self.vars, name)?, Type::Text, &Value::Text(value))?;
+                    } else if key == "row_count" {
+                        let n = i64::try_from(self.count).unwrap_or(i64::MAX);
+                        assign(self.spi, Self::var(&mut self.vars, name)?, Type::Int8, &Value::Int8(n))?;
+                    } else { return Err(err("42601", "unrecognized GET DIAGNOSTICS item")); }
+                }
+            }
+        }
+        Ok(Flow::Next)
+    }
+}

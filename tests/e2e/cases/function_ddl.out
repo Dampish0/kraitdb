@@ -1,0 +1,288 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE FUNCTION fd_over(int) RETURNS text LANGUAGE sql RETURN 'integer'::text;
+--
+tag: CREATE FUNCTION
+
+=== #2 (line 2)
+CREATE FUNCTION fd_over(bigint) RETURNS text LANGUAGE sql RETURN 'bigint'::text;
+--
+tag: CREATE FUNCTION
+
+=== #3 (line 3)
+CREATE FUNCTION fd_over(text) RETURNS text LANGUAGE sql RETURN 'text'::text;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 4)
+CREATE FUNCTION fd_over(boolean) RETURNS text LANGUAGE sql RETURN 'boolean'::text;
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 5)
+SELECT fd_over(1);
+--
+columns: fd_over (text 25)
+row: integer
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT fd_over(2147483648);
+--
+columns: fd_over (text 25)
+row: bigint
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT fd_over(true);
+--
+columns: fd_over (text 25)
+row: boolean
+tag: SELECT 1
+
+=== #8 (line 8)
+SELECT fd_over('abc');
+--
+columns: fd_over (text 25)
+row: text
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT fd_over(NULL);
+--
+columns: fd_over (text 25)
+row: text
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT fd_over('1'::int);
+--
+columns: fd_over (text 25)
+row: integer
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT fd_over('1'::bigint);
+--
+columns: fd_over (text 25)
+row: bigint
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT fd_over(NULL::boolean);
+--
+columns: fd_over (text 25)
+row: boolean
+tag: SELECT 1
+
+=== #13 (line 13)
+CREATE FUNCTION fd_over(int) RETURNS text LANGUAGE sql RETURN 'dup'::text;
+--
+ERROR 42723 function "fd_over" already exists with same argument types
+
+=== #14 (line 14)
+CREATE OR REPLACE FUNCTION fd_over(int) RETURNS int LANGUAGE sql RETURN 42;
+--
+ERROR 42P13 cannot change return type of existing function
+
+=== #15 (line 15)
+SELECT fd_over(1);
+--
+columns: fd_over (text 25)
+row: integer
+tag: SELECT 1
+
+=== #16 (line 16)
+CREATE OR REPLACE FUNCTION fd_over(int) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN 'replaced'; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #17 (line 17)
+SELECT fd_over(1);
+--
+columns: fd_over (text 25)
+row: replaced
+tag: SELECT 1
+
+=== #18 (line 18)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 19)
+CREATE OR REPLACE FUNCTION fd_over(int) RETURNS text LANGUAGE sql RETURN 'temporary'::text;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #20 (line 20)
+SELECT fd_over(1);
+--
+columns: fd_over (text 25)
+row: temporary
+tag: SELECT 1
+transaction status: T
+
+=== #21 (line 21)
+DROP FUNCTION fd_over(text);
+--
+tag: DROP FUNCTION
+transaction status: T
+
+=== #22 (line 22)
+SELECT fd_over(1::bigint);
+--
+columns: fd_over (text 25)
+row: bigint
+tag: SELECT 1
+transaction status: T
+
+=== #23 (line 23)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #24 (line 24)
+SELECT fd_over(1);
+--
+columns: fd_over (text 25)
+row: replaced
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT fd_over('abc');
+--
+columns: fd_over (text 25)
+row: text
+tag: SELECT 1
+
+=== #26 (line 26)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #27 (line 27)
+CREATE FUNCTION fd_temp() RETURNS int LANGUAGE sql RETURN 41;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #28 (line 28)
+SELECT fd_temp();
+--
+columns: fd_temp (int4 23)
+row: 41
+tag: SELECT 1
+transaction status: T
+
+=== #29 (line 29)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #30 (line 30)
+SELECT fd_temp();
+--
+ERROR 42883 function fd_temp() does not exist [position 8]
+
+=== #31 (line 31)
+DROP FUNCTION fd_over;
+--
+ERROR 42725 function name "fd_over" is not unique
+
+=== #32 (line 32)
+DROP FUNCTION fd_over(boolean);
+--
+tag: DROP FUNCTION
+
+=== #33 (line 33)
+DROP FUNCTION fd_over(text);
+--
+tag: DROP FUNCTION
+
+=== #34 (line 34)
+SELECT fd_over(NULL);
+--
+ERROR 42725 function fd_over(unknown) is not unique [position 8]
+
+=== #35 (line 35)
+DROP FUNCTION fd_over(bigint);
+--
+tag: DROP FUNCTION
+
+=== #36 (line 36)
+SELECT fd_over(NULL);
+--
+columns: fd_over (text 25)
+row: replaced
+tag: SELECT 1
+
+=== #37 (line 37)
+DROP FUNCTION fd_over(int);
+--
+tag: DROP FUNCTION
+
+=== #38 (line 38)
+DROP FUNCTION fd_over(int);
+--
+ERROR 42883 function fd_over(integer) does not exist
+
+=== #39 (line 39)
+CREATE TABLE fd_base(i int);
+--
+tag: CREATE TABLE
+
+=== #40 (line 40)
+CREATE FUNCTION fd_trig() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.i:=NEW.i+10; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #41 (line 41)
+CREATE TRIGGER fd_t BEFORE INSERT ON fd_base FOR EACH ROW EXECUTE FUNCTION fd_trig();
+--
+tag: CREATE TRIGGER
+
+=== #42 (line 42)
+DROP FUNCTION fd_trig() RESTRICT;
+--
+ERROR 2BP01 cannot drop function fd_trig() because other objects depend on it
+
+=== #43 (line 43)
+INSERT INTO fd_base VALUES(1);
+--
+tag: INSERT 0 1
+
+=== #44 (line 44)
+SELECT * FROM fd_base;
+--
+columns: i (int4 23)
+row: 11
+tag: SELECT 1
+
+=== #45 (line 45)
+DROP FUNCTION fd_trig() CASCADE;
+--
+notice: NOTICE 00000 drop cascades to trigger fd_t on table fd_base
+tag: DROP FUNCTION
+
+=== #46 (line 46)
+INSERT INTO fd_base VALUES(2);
+--
+tag: INSERT 0 1
+
+=== #47 (line 47)
+SELECT * FROM fd_base ORDER BY i;
+--
+columns: i (int4 23)
+row: 2
+row: 11
+tag: SELECT 2
+
+=== #48 (line 48)
+DROP TABLE fd_base;
+--
+tag: DROP TABLE

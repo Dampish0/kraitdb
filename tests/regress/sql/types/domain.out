@@ -1,0 +1,168 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE DOMAIN rg_score AS int DEFAULT 1 CHECK (VALUE BETWEEN 0 AND 100);
+--
+tag: CREATE DOMAIN
+
+=== #2 (line 5)
+CREATE DOMAIN rg_short AS varchar(5) NOT NULL CHECK (VALUE <> '');
+--
+tag: CREATE DOMAIN
+
+=== #3 (line 6)
+SELECT -1::rg_score;
+--
+columns: ?column? (int4)
+row: -1
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT -1::rg_score + 1;
+--
+columns: ?column? (int4)
+row: 0
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT 0::rg_score;
+--
+columns: rg_score (int4)
+row: 0
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT 0::rg_score + 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT 1::rg_score;
+--
+columns: rg_score (int4)
+row: 1
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT 1::rg_score + 1;
+--
+columns: ?column? (int4)
+row: 2
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT 100::rg_score;
+--
+columns: rg_score (int4)
+row: 100
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT 100::rg_score + 1;
+--
+columns: ?column? (int4)
+row: 101
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT 101::rg_score;
+--
+ERROR 23514 value for domain rg_score violates check constraint "rg_score_check"
+
+=== #12 (line 15)
+SELECT 101::rg_score + 1;
+--
+ERROR 23514 value for domain rg_score violates check constraint "rg_score_check"
+
+=== #13 (line 16)
+SELECT NULL::rg_score;
+--
+columns: rg_score (int4)
+row: NULL
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT NULL::rg_score + 1;
+--
+columns: ?column? (int4)
+row: NULL
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT 'x'::rg_score;
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 8]
+
+=== #16 (line 19)
+SELECT 'x'::rg_score + 1;
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 8]
+
+=== #17 (line 20)
+SELECT ''::rg_short;
+--
+ERROR 23514 value for domain rg_short violates check constraint "rg_short_check"
+
+=== #18 (line 21)
+SELECT 'xy'::rg_short;
+--
+columns: rg_short (varchar)
+row: xy
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT 'abcdef'::rg_short;
+--
+columns: rg_short (varchar)
+row: abcde
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT NULL::rg_short;
+--
+ERROR 23502 domain rg_short does not allow null values
+
+=== #21 (line 24)
+CREATE TABLE rg_scores (a rg_score, b rg_short);
+--
+tag: CREATE TABLE
+
+=== #22 (line 25)
+INSERT INTO rg_scores(b) VALUES ('abc');
+--
+tag: INSERT 0 1
+
+=== #23 (line 26)
+INSERT INTO rg_scores VALUES (-1,'bad');
+--
+ERROR 23514 value for domain rg_score violates check constraint "rg_score_check"
+
+=== #24 (line 27)
+ALTER DOMAIN rg_score ADD CHECK (VALUE < 50);
+--
+tag: ALTER DOMAIN
+
+=== #25 (line 28)
+SELECT * FROM rg_scores ORDER BY a,b;
+--
+columns: a (int4) | b (varchar)
+row: 1 | abc
+tag: SELECT 1
+
+=== #26 (line 29)
+DROP TABLE rg_scores;
+--
+tag: DROP TABLE
+
+=== #27 (line 30)
+DROP DOMAIN rg_short;
+--
+tag: DROP DOMAIN
+
+=== #28 (line 31)
+DROP DOMAIN rg_score;
+--
+tag: DROP DOMAIN

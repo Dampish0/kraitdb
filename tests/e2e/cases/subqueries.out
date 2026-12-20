@@ -1,0 +1,229 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS sq_a,sq_b;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE sq_a(i int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+CREATE TABLE sq_b(j int, v text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+INSERT INTO sq_a VALUES (1),(2),(3),(NULL);
+--
+tag: INSERT 0 4
+
+=== #5 (line 6)
+INSERT INTO sq_b VALUES (1,'a'),(1,'b'),(3,'c'),(NULL,'z');
+--
+tag: INSERT 0 4
+
+=== #6 (line 7)
+SELECT (SELECT 2), (SELECT 3 AS y), (SELECT v FROM sq_b WHERE false), EXISTS (SELECT 1 WHERE false);
+--
+columns: ?column? (int4 23) | y (int4 23) | v (text 25) | exists (bool 16)
+row: 2 | 3 | NULL | f
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT (SELECT i FROM sq_a);
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #8 (line 9)
+SELECT (SELECT i,i FROM sq_a);
+--
+ERROR 42601 subquery must return only one column [position 8]
+
+=== #9 (line 10)
+SELECT i, (SELECT count(*) FROM sq_b WHERE j=i), EXISTS(SELECT 1 FROM sq_b WHERE j=i) FROM sq_a ORDER BY 1;
+--
+columns: i (int4 23) | count (int8 20) | exists (bool 16)
+row: 1 | 2 | t
+row: 2 | 0 | f
+row: 3 | 1 | t
+row: NULL | 0 | f
+tag: SELECT 4
+
+=== #10 (line 11)
+SELECT i, i IN (SELECT j FROM sq_b), i NOT IN (SELECT j FROM sq_b) FROM sq_a ORDER BY 1;
+--
+columns: i (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | t | f
+row: 2 | NULL | NULL
+row: 3 | t | f
+row: NULL | NULL | NULL
+tag: SELECT 4
+
+=== #11 (line 12)
+SELECT i, i < ANY(SELECT j FROM sq_b), i <> ALL(SELECT j FROM sq_b) FROM sq_a ORDER BY 1;
+--
+columns: i (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | t | f
+row: 2 | t | NULL
+row: 3 | NULL | f
+row: NULL | NULL | NULL
+tag: SELECT 4
+
+=== #12 (line 13)
+SELECT NULL IN (SELECT i FROM sq_a WHERE false), NULL >= ALL(SELECT i FROM sq_a WHERE false);
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: f | t
+tag: SELECT 1
+
+=== #13 (line 14)
+SELECT a.i, (SELECT (SELECT a.i+1)) AS plus FROM sq_a a ORDER BY 1;
+--
+columns: i (int4 23) | plus (int4 23)
+row: 1 | 2
+row: 2 | 3
+row: 3 | 4
+row: NULL | NULL
+tag: SELECT 4
+
+=== #14 (line 15)
+SELECT i FROM sq_a WHERE NOT EXISTS (SELECT 1 FROM sq_b b WHERE b.j=sq_a.i) ORDER BY i;
+--
+columns: i (int4 23)
+row: 2
+row: NULL
+tag: SELECT 2
+
+=== #15 (line 16)
+SELECT i FROM sq_a a WHERE i IN (SELECT j FROM sq_b WHERE j>=a.i) ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #16 (line 17)
+SELECT x.*,a.i FROM (SELECT j,count(*) FROM sq_b GROUP BY j) AS x(k,n) JOIN sq_a a ON x.k=a.i ORDER BY 1;
+--
+columns: k (int4 23) | n (int8 20) | i (int4 23)
+row: 1 | 2 | 1
+row: 3 | 1 | 3
+tag: SELECT 2
+
+=== #17 (line 18)
+SELECT * FROM (SELECT 10 AS n);
+--
+columns: n (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT EXISTS(SELECT 1/0 FROM sq_a);
+--
+columns: exists (bool 16)
+row: t
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT 1 IN (SELECT i,i FROM sq_a);
+--
+ERROR 42601 subquery has too many columns [position 10]
+
+=== #20 (line 21)
+SELECT 1 = ANY(SELECT v FROM sq_b);
+--
+ERROR 42883 operator does not exist: integer = text [position 10]
+
+=== #21 (line 22)
+SELECT (SELECT missing FROM sq_b) FROM sq_a;
+--
+ERROR 42703 column "missing" does not exist [position 16]
+
+=== #22 (line 23)
+SELECT a.i FROM sq_a a, (SELECT a.i) s ORDER BY 1;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "a" [position 33]
+
+=== #23 (line 24)
+SELECT i, (SELECT sq_a.i+count(*) FROM sq_b) FROM sq_a ORDER BY 1;
+--
+columns: i (int4 23) | ?column? (int8 20)
+row: 1 | 5
+row: 2 | 6
+row: 3 | 7
+row: NULL | NULL
+tag: SELECT 4
+
+=== #24 (line 25)
+SELECT j, (SELECT sq_b.v) FROM sq_b GROUP BY j ORDER BY j;
+--
+ERROR 42803 subquery uses ungrouped column "sq_b.v" from outer query [position 19]
+
+=== #25 (line 26)
+SELECT j, (SELECT count(*) FROM sq_a WHERE i=sq_b.j) FROM sq_b GROUP BY j ORDER BY j;
+--
+columns: j (int4 23) | count (int8 20)
+row: 1 | 1
+row: 3 | 1
+row: NULL | 0
+tag: SELECT 3
+
+=== #26 (line 27)
+SELECT (SELECT * FROM sq_a WHERE i=1);
+--
+columns: i (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT i FROM sq_a ORDER BY i LIMIT (SELECT 2);
+--
+columns: i (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #28 (line 29)
+SELECT (SELECT i FROM sq_a ORDER BY i LIMIT 1) FROM sq_b LIMIT 1;
+--
+columns: i (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT i,(SELECT count(*) FROM sq_b a JOIN sq_b b ON a.j=b.j AND b.j=sq_a.i) FROM sq_a ORDER BY 1;
+--
+columns: i (int4 23) | count (int8 20)
+row: 1 | 4
+row: 2 | 0
+row: 3 | 1
+row: NULL | 0
+tag: SELECT 4
+
+=== #30 (line 31)
+UPDATE sq_a a SET i=(SELECT max(j) FROM sq_b WHERE j=a.i) WHERE i=2;
+--
+tag: UPDATE 1
+
+=== #31 (line 32)
+DELETE FROM sq_a WHERE NOT EXISTS(SELECT 1 FROM sq_b WHERE j=i);
+--
+tag: DELETE 2
+
+=== #32 (line 33)
+SELECT * FROM sq_a ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #33 (line 34)
+DROP TABLE sq_a,sq_b;
+--
+tag: DROP TABLE

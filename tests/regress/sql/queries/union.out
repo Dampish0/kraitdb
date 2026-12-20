@@ -1,0 +1,634 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_union (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_union VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT n FROM rg_union UNION SELECT g FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 1
+row: 2
+row: 4
+row: NULL
+tag: SELECT 5
+
+=== #4 (line 9)
+SELECT n FROM rg_union UNION SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 2
+row: 4
+row: NULL
+tag: SELECT 4
+
+=== #5 (line 10)
+SELECT s FROM rg_union UNION SELECT lower(s) FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: s (text)
+row: a
+row: b
+row: c
+row: NULL
+tag: SELECT 4
+
+=== #6 (line 11)
+SELECT id FROM rg_union UNION SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: id (int4)
+row: 0
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: NULL
+tag: SELECT 8
+
+=== #7 (line 12)
+SELECT g FROM rg_union UNION SELECT NULL FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: g (int4)
+row: 1
+row: 2
+row: NULL
+tag: SELECT 3
+
+=== #8 (line 13)
+SELECT n FROM rg_union UNION SELECT id::bigint FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int8)
+row: 0
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: NULL
+tag: SELECT 7
+
+=== #9 (line 14)
+SELECT g FROM rg_union UNION SELECT s FROM rg_union WHERE id>1 ORDER BY 1;
+--
+ERROR 42804 UNION types integer and text cannot be matched [position 37]
+
+=== #10 (line 15)
+SELECT n FROM rg_union UNION SELECT 1.25 FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (numeric)
+row: 0
+row: 1.25
+row: 2
+row: 4
+row: NULL
+tag: SELECT 5
+
+=== #11 (line 16)
+SELECT 1 UNION SELECT 2 INTERSECT SELECT 3 ORDER BY 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #12 (line 17)
+SELECT 1 UNION SELECT 2,3;
+--
+ERROR 42601 each UNION query must have the same number of columns [position 23]
+
+=== #13 (line 18)
+SELECT NULL UNION SELECT NULL ORDER BY 1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #14 (line 19)
+SELECT 1 AS x UNION SELECT 2 AS y ORDER BY x DESC LIMIT 1;
+--
+columns: x (int4)
+row: 2
+tag: SELECT 1
+
+=== #15 (line 20)
+SELECT n FROM rg_union UNION ALL SELECT g FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 1
+row: 1
+row: 2
+row: 2
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+row: NULL
+tag: SELECT 11
+
+=== #16 (line 21)
+SELECT n FROM rg_union UNION ALL SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 0
+row: 2
+row: 2
+row: 2
+row: 2
+row: 4
+row: 4
+row: 4
+row: NULL
+row: NULL
+tag: SELECT 11
+
+=== #17 (line 22)
+SELECT s FROM rg_union UNION ALL SELECT lower(s) FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: s (text)
+row: a
+row: a
+row: a
+row: b
+row: b
+row: b
+row: b
+row: c
+row: c
+row: NULL
+row: NULL
+tag: SELECT 11
+
+=== #18 (line 23)
+SELECT id FROM rg_union UNION ALL SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: id (int4)
+row: 0
+row: 1
+row: 2
+row: 2
+row: 2
+row: 3
+row: 4
+row: 4
+row: 5
+row: 6
+row: NULL
+tag: SELECT 11
+
+=== #19 (line 24)
+SELECT g FROM rg_union UNION ALL SELECT NULL FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: g (int4)
+row: 1
+row: 1
+row: 1
+row: 2
+row: 2
+row: NULL
+row: NULL
+row: NULL
+row: NULL
+row: NULL
+row: NULL
+tag: SELECT 11
+
+=== #20 (line 25)
+SELECT n FROM rg_union UNION ALL SELECT id::bigint FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int8)
+row: 0
+row: 2
+row: 2
+row: 2
+row: 3
+row: 4
+row: 4
+row: 4
+row: 5
+row: 6
+row: NULL
+tag: SELECT 11
+
+=== #21 (line 26)
+SELECT g FROM rg_union UNION ALL SELECT s FROM rg_union WHERE id>1 ORDER BY 1;
+--
+ERROR 42804 UNION types integer and text cannot be matched [position 41]
+
+=== #22 (line 27)
+SELECT n FROM rg_union UNION ALL SELECT 1.25 FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (numeric)
+row: 0
+row: 1.25
+row: 1.25
+row: 1.25
+row: 1.25
+row: 1.25
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+tag: SELECT 11
+
+=== #23 (line 28)
+SELECT 1 UNION ALL SELECT 2 INTERSECT SELECT 3 ORDER BY 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #24 (line 29)
+SELECT 1 UNION ALL SELECT 2,3;
+--
+ERROR 42601 each UNION query must have the same number of columns [position 27]
+
+=== #25 (line 30)
+SELECT NULL UNION ALL SELECT NULL ORDER BY 1;
+--
+columns: ?column? (text)
+row: NULL
+row: NULL
+tag: SELECT 2
+
+=== #26 (line 31)
+SELECT 1 AS x UNION ALL SELECT 2 AS y ORDER BY x DESC LIMIT 1;
+--
+columns: x (int4)
+row: 2
+tag: SELECT 1
+
+=== #27 (line 32)
+SELECT n FROM rg_union INTERSECT SELECT g FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 2
+row: NULL
+tag: SELECT 2
+
+=== #28 (line 33)
+SELECT n FROM rg_union INTERSECT SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 2
+row: 4
+row: NULL
+tag: SELECT 4
+
+=== #29 (line 34)
+SELECT s FROM rg_union INTERSECT SELECT lower(s) FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: s (text)
+row: a
+row: b
+row: c
+row: NULL
+tag: SELECT 4
+
+=== #30 (line 35)
+SELECT id FROM rg_union INTERSECT SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: id (int4)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #31 (line 36)
+SELECT g FROM rg_union INTERSECT SELECT NULL FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: g (int4)
+row: NULL
+tag: SELECT 1
+
+=== #32 (line 37)
+SELECT n FROM rg_union INTERSECT SELECT id::bigint FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int8)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #33 (line 38)
+SELECT g FROM rg_union INTERSECT SELECT s FROM rg_union WHERE id>1 ORDER BY 1;
+--
+ERROR 42804 INTERSECT types integer and text cannot be matched [position 41]
+
+=== #34 (line 39)
+SELECT n FROM rg_union INTERSECT SELECT 1.25 FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (numeric)
+tag: SELECT 0
+
+=== #35 (line 40)
+SELECT 1 INTERSECT SELECT 2 INTERSECT SELECT 3 ORDER BY 1;
+--
+columns: ?column? (int4)
+tag: SELECT 0
+
+=== #36 (line 41)
+SELECT 1 INTERSECT SELECT 2,3;
+--
+ERROR 42601 each INTERSECT query must have the same number of columns [position 27]
+
+=== #37 (line 42)
+SELECT NULL INTERSECT SELECT NULL ORDER BY 1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT 1 AS x INTERSECT SELECT 2 AS y ORDER BY x DESC LIMIT 1;
+--
+columns: x (int4)
+tag: SELECT 0
+
+=== #39 (line 44)
+SELECT n FROM rg_union INTERSECT ALL SELECT g FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 2
+row: 2
+row: NULL
+tag: SELECT 3
+
+=== #40 (line 45)
+SELECT n FROM rg_union INTERSECT ALL SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 2
+row: 2
+row: 4
+row: NULL
+tag: SELECT 5
+
+=== #41 (line 46)
+SELECT s FROM rg_union INTERSECT ALL SELECT lower(s) FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: s (text)
+row: a
+row: b
+row: b
+row: c
+row: NULL
+tag: SELECT 5
+
+=== #42 (line 47)
+SELECT id FROM rg_union INTERSECT ALL SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: id (int4)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #43 (line 48)
+SELECT g FROM rg_union INTERSECT ALL SELECT NULL FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: g (int4)
+row: NULL
+tag: SELECT 1
+
+=== #44 (line 49)
+SELECT n FROM rg_union INTERSECT ALL SELECT id::bigint FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int8)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #45 (line 50)
+SELECT g FROM rg_union INTERSECT ALL SELECT s FROM rg_union WHERE id>1 ORDER BY 1;
+--
+ERROR 42804 INTERSECT types integer and text cannot be matched [position 45]
+
+=== #46 (line 51)
+SELECT n FROM rg_union INTERSECT ALL SELECT 1.25 FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (numeric)
+tag: SELECT 0
+
+=== #47 (line 52)
+SELECT 1 INTERSECT ALL SELECT 2 INTERSECT SELECT 3 ORDER BY 1;
+--
+columns: ?column? (int4)
+tag: SELECT 0
+
+=== #48 (line 53)
+SELECT 1 INTERSECT ALL SELECT 2,3;
+--
+ERROR 42601 each INTERSECT query must have the same number of columns [position 31]
+
+=== #49 (line 54)
+SELECT NULL INTERSECT ALL SELECT NULL ORDER BY 1;
+--
+columns: ?column? (text)
+row: NULL
+tag: SELECT 1
+
+=== #50 (line 55)
+SELECT 1 AS x INTERSECT ALL SELECT 2 AS y ORDER BY x DESC LIMIT 1;
+--
+columns: x (int4)
+tag: SELECT 0
+
+=== #51 (line 56)
+SELECT n FROM rg_union EXCEPT SELECT g FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 4
+tag: SELECT 2
+
+=== #52 (line 57)
+SELECT n FROM rg_union EXCEPT SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+tag: SELECT 0
+
+=== #53 (line 58)
+SELECT s FROM rg_union EXCEPT SELECT lower(s) FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: s (text)
+tag: SELECT 0
+
+=== #54 (line 59)
+SELECT id FROM rg_union EXCEPT SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: id (int4)
+row: 1
+row: 3
+row: 5
+row: 6
+tag: SELECT 4
+
+=== #55 (line 60)
+SELECT g FROM rg_union EXCEPT SELECT NULL FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: g (int4)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #56 (line 61)
+SELECT n FROM rg_union EXCEPT SELECT id::bigint FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int8)
+row: 0
+row: NULL
+tag: SELECT 2
+
+=== #57 (line 62)
+SELECT g FROM rg_union EXCEPT SELECT s FROM rg_union WHERE id>1 ORDER BY 1;
+--
+ERROR 42804 EXCEPT types integer and text cannot be matched [position 38]
+
+=== #58 (line 63)
+SELECT n FROM rg_union EXCEPT SELECT 1.25 FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (numeric)
+row: 0
+row: 2
+row: 4
+row: NULL
+tag: SELECT 4
+
+=== #59 (line 64)
+SELECT 1 EXCEPT SELECT 2 INTERSECT SELECT 3 ORDER BY 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #60 (line 65)
+SELECT 1 EXCEPT SELECT 2,3;
+--
+ERROR 42601 each EXCEPT query must have the same number of columns [position 24]
+
+=== #61 (line 66)
+SELECT NULL EXCEPT SELECT NULL ORDER BY 1;
+--
+columns: ?column? (text)
+tag: SELECT 0
+
+=== #62 (line 67)
+SELECT 1 AS x EXCEPT SELECT 2 AS y ORDER BY x DESC LIMIT 1;
+--
+columns: x (int4)
+row: 1
+tag: SELECT 1
+
+=== #63 (line 68)
+SELECT n FROM rg_union EXCEPT ALL SELECT g FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 4
+row: 4
+tag: SELECT 3
+
+=== #64 (line 69)
+SELECT n FROM rg_union EXCEPT ALL SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int4)
+row: 4
+tag: SELECT 1
+
+=== #65 (line 70)
+SELECT s FROM rg_union EXCEPT ALL SELECT lower(s) FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: s (text)
+row: a
+tag: SELECT 1
+
+=== #66 (line 71)
+SELECT id FROM rg_union EXCEPT ALL SELECT n FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: id (int4)
+row: 1
+row: 3
+row: 5
+row: 6
+tag: SELECT 4
+
+=== #67 (line 72)
+SELECT g FROM rg_union EXCEPT ALL SELECT NULL FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: g (int4)
+row: 1
+row: 1
+row: 1
+row: 2
+row: 2
+tag: SELECT 5
+
+=== #68 (line 73)
+SELECT n FROM rg_union EXCEPT ALL SELECT id::bigint FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (int8)
+row: 0
+row: 2
+row: 4
+row: NULL
+tag: SELECT 4
+
+=== #69 (line 74)
+SELECT g FROM rg_union EXCEPT ALL SELECT s FROM rg_union WHERE id>1 ORDER BY 1;
+--
+ERROR 42804 EXCEPT types integer and text cannot be matched [position 42]
+
+=== #70 (line 75)
+SELECT n FROM rg_union EXCEPT ALL SELECT 1.25 FROM rg_union WHERE id>1 ORDER BY 1;
+--
+columns: n (numeric)
+row: 0
+row: 2
+row: 2
+row: 4
+row: 4
+row: NULL
+tag: SELECT 6
+
+=== #71 (line 76)
+SELECT 1 EXCEPT ALL SELECT 2 INTERSECT SELECT 3 ORDER BY 1;
+--
+columns: ?column? (int4)
+row: 1
+tag: SELECT 1
+
+=== #72 (line 77)
+SELECT 1 EXCEPT ALL SELECT 2,3;
+--
+ERROR 42601 each EXCEPT query must have the same number of columns [position 28]
+
+=== #73 (line 78)
+SELECT NULL EXCEPT ALL SELECT NULL ORDER BY 1;
+--
+columns: ?column? (text)
+tag: SELECT 0
+
+=== #74 (line 79)
+SELECT 1 AS x EXCEPT ALL SELECT 2 AS y ORDER BY x DESC LIMIT 1;
+--
+columns: x (int4)
+row: 1
+tag: SELECT 1
+
+=== #75 (line 82)
+DROP TABLE rg_union;
+--
+tag: DROP TABLE

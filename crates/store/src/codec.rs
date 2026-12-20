@@ -1,0 +1,237 @@
+//! Version one rows are self-describing. Preserve float bits and decimal
+//! scale exactly, including values that compare equal as SQL keys.
+use crate::corrupt;
+use types::{Numeric, SqlError, Value};
+
+fn large() -> SqlError {
+    SqlError::new("54000", "row field or column count exceeds format limit".to_string())
+}
+
+/// Encode a row independently of the heap tuple size limit.
+pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
+    let mut out = vec![1];
+    out.extend_from_slice(&u32::try_from(row.len()).map_err(|_| large())?.to_le_bytes());
+    for v in row {
+        match v {
+            Value::Null => out.push(0),
+            Value::Bool(b) => out.push(if *b { 2 } else { 1 }),
+            Value::Int4(n) => {
+                out.push(3);
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+            Value::Int8(n) => {
+                out.push(4);
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+            Value::Float8(n) => {
+                out.push(5);
+                out.extend_from_slice(&n.to_bits().to_le_bytes());
+            }
+            Value::Enum(id,rank,label) => {
+                out.push(30);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&rank.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(label.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(label.as_bytes());
+            }
+            Value::Record(id,_) => {
+                let bytes = types::send(v)?;
+                out.push(31);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+            Value::Array(types::Type::Named(id),a) => {
+                let bytes = a.send_with(*id,|x| encode_row(std::slice::from_ref(x)))?;
+                out.push(32);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+            Value::Text(s) | Value::Bpchar(s) => {
+                out.push(if matches!(v, Value::Bpchar(_)) { 8 } else { 6 });
+                out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(s.as_bytes());
+            }
+            // New tags share a length prefix. Tag 7 remains the legacy decimal.
+            other => {
+                let tag = match types::type_of(other) {
+                    types::Type::Numeric => 9,
+                    types::Type::Date => 10,
+                    types::Type::Time => 11,
+                    types::Type::Timestamp => 12,
+                    types::Type::Timestamptz => 13,
+                    types::Type::Interval => 14,
+                    types::Type::Json => 15,
+                    types::Type::Jsonb => 16,
+                    types::Type::JsonPath => 17,
+                    types::Type::Array(25) => 18,
+                    types::Type::Timetz => 19,
+                    types::Type::Int2 => 20,
+                    types::Type::Float4 => 21,
+                    types::Type::Bytea => 22,
+                    types::Type::Uuid => 23,
+                    types::Type::Inet => 24,
+                    types::Type::Cidr => 25,
+                    types::Type::Macaddr => 26,
+                    types::Type::Macaddr8 => 27,
+                    types::Type::Array(_) => 28,
+                    t if t.family().is_some() => 29,
+                    _ => return Err(corrupt()),
+                };
+                let bytes = match other {
+                    Value::Jsonb(j) => j.encode()?,
+                    Value::Range(t,_) => {
+                        let mut b = t.oid().to_le_bytes().to_vec();
+                        b.extend_from_slice(&types::send(other)?);
+                        b
+                    }
+                    _ => types::send(other)?,
+                };
+                out.push(tag);
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) struct Input<'a>(pub(crate) &'a [u8]);
+
+impl<'a> Input<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], SqlError> {
+        let bytes = self.0.get(..n).ok_or_else(corrupt)?;
+        self.0 = self.0.get(n..).ok_or_else(corrupt)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn byte(&mut self) -> Result<u8, SqlError> {
+        self.take(1)?.first().copied().ok_or_else(corrupt)
+    }
+
+    pub(crate) fn short(&mut self) -> Result<u16, SqlError> {
+        let mut bytes = [0; 2];
+        bytes.copy_from_slice(self.take(2)?);
+        Ok(u16::from_le_bytes(bytes))
+    }
+
+    pub(crate) fn word(&mut self) -> Result<u32, SqlError> {
+        let mut bytes = [0; 4];
+        bytes.copy_from_slice(self.take(4)?);
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn long(&mut self) -> Result<u64, SqlError> {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(self.take(8)?);
+        Ok(u64::from_le_bytes(bytes))
+    }
+}
+
+/// Decode exactly one row. Never allocate from an unchecked length.
+pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
+    decode(bytes,1)
+}
+
+fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
+    let mut input = Input(bytes);
+    if input.byte()? != 1 {
+        return Err(corrupt());
+    }
+    let count = input.word()? as usize;
+    if count > input.0.len() {
+        return Err(corrupt());
+    }
+    let mut row = Vec::new();
+    for _ in 0..count {
+        let value = match input.byte()? {
+            0 => Value::Null,
+            1 => Value::Bool(false),
+            2 => Value::Bool(true),
+            3 => Value::Int4(input.word()? as i32),
+            4 => Value::Int8(input.long()? as i64),
+            5 => Value::Float8(f64::from_bits(input.long()?)),
+            tag @ (6 | 8) => {
+                let n = input.word()? as usize;
+                let text = String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?;
+                if tag == 8 { Value::Bpchar(text) } else { Value::Text(text) }
+            }
+            7 => {
+                let mut raw = [0; 16];
+                raw.copy_from_slice(input.take(16)?);
+                let scale = input.word()?;
+                if scale > 30 { return Err(corrupt()); }
+                let s = format!("{}e-{}", i128::from_le_bytes(raw), scale);
+                Value::Number(Numeric::parse(&s).map_err(|_| corrupt())?)
+            }
+            tag @ 9..=27 => {
+                use types::Type::*;
+                let ty = [Numeric, Date, Time, Timestamp, Timestamptz, Interval, Json, Jsonb, JsonPath, Array(25), Timetz,
+                    Int2, Float4, Bytea, Uuid, Inet, Cidr, Macaddr, Macaddr8]
+                    .get((tag - 9) as usize).copied().ok_or_else(corrupt)?;
+                let n = input.word()? as usize;
+                let b = input.take(n)?;
+                if ty == Jsonb {
+                    Value::Jsonb(types::Jsonb::decode(b).map_err(|_| corrupt())?)
+                } else {
+                    types::receive(ty, b).map_err(|_| corrupt())?
+                }
+            }
+            30 => {
+                let id = input.word()?;
+                let rank = input.word()?;
+                let n = input.word()? as usize;
+                Value::Enum(id,rank,String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?)
+            }
+            31 => {
+                let id = input.word()?;
+                let n = input.word()? as usize;
+                types::record(id,input.take(n)?).map_err(|_| corrupt())?
+            }
+            32 if depth > 0 => {
+                let id = input.word()?;
+                let n = input.word()? as usize;
+                let array = types::Array::recv_with(input.take(n)?,id,|bytes| {
+                    let mut row = decode(bytes,depth-1)?;
+                    match row.pop() {
+                        Some(v @ Value::Enum(oid,..)) if oid == id && row.is_empty() => Ok(v),
+                        _ => Err(corrupt()),
+                    }
+                })?;
+                Value::Array(types::Type::Named(id),Box::new(array))
+            }
+            tag @ (28 | 29) => {
+                let n = input.word()? as usize;
+                let mut b = Input(input.take(n)?);
+                let ty = if tag == 29 {
+                    types::Type::scalar(b.word()?).filter(|t| t.family().is_some()).ok_or_else(corrupt)?
+                } else {
+                    let oid = u32::from_be_bytes(b.0.get(8..12).ok_or_else(corrupt)?.try_into().map_err(|_| corrupt())?);
+                    types::Type::scalar(oid).ok_or_else(corrupt)?.array()
+                };
+                types::receive(ty,b.0).map_err(|_| corrupt())?
+            }
+            _ => return Err(corrupt()),
+        };
+        row.push(value);
+    }
+    if !input.0.is_empty() {
+        return Err(corrupt());
+    }
+    Ok(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_one_decimal() {
+        let mut b = vec![1,1,0,0,0,7];
+        b.extend_from_slice(&(-12340i128).to_le_bytes());
+        b.extend_from_slice(&3u32.to_le_bytes());
+        let row = decode_row(&b).unwrap_or_default();
+        assert!(row.first().and_then(types::format_text).as_deref() == Some("-12.340"));
+    }
+}

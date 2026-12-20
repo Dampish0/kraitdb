@@ -1,0 +1,632 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE pt_types(n numeric(5,2), d date, t time, z time with time zone, s timestamp without time zone, tz timestamp with time zone, i interval, j json, b jsonb, p jsonpath, a text[]);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+CREATE FUNCTION pt_n(x numeric(5,2)) RETURNS numeric(5,2) LANGUAGE plpgsql AS $$ DECLARE y pt_types.n%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #3 (line 4)
+SELECT pt_n(12.345);
+--
+columns: pt_n (numeric 1700)
+row: 12.35
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT pt_n(NULL);
+--
+columns: pt_n (numeric 1700)
+row: NULL
+tag: SELECT 1
+
+=== #5 (line 6)
+DO $$ DECLARE x numeric(5,2) := 12.345; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 12.35
+tag: DO
+
+=== #6 (line 7)
+CREATE FUNCTION pt_n_set(x numeric(5,2)) RETURNS SETOF numeric(5,2) LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 8)
+SELECT * FROM pt_n_set(12.345) WITH ORDINALITY;
+--
+columns: pt_n_set (numeric 1700) | ordinality (int8 20)
+row: 12.345 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #8 (line 9)
+DROP FUNCTION pt_n_set(numeric(5,2));
+--
+tag: DROP FUNCTION
+
+=== #9 (line 10)
+DROP FUNCTION pt_n(numeric(5,2));
+--
+tag: DROP FUNCTION
+
+=== #10 (line 11)
+CREATE FUNCTION pt_d(x date) RETURNS date LANGUAGE plpgsql AS $$ DECLARE y pt_types.d%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 12)
+SELECT pt_d('2024-02-29');
+--
+columns: pt_d (date 1082)
+row: 2024-02-29
+tag: SELECT 1
+
+=== #12 (line 13)
+SELECT pt_d(NULL);
+--
+columns: pt_d (date 1082)
+row: NULL
+tag: SELECT 1
+
+=== #13 (line 14)
+DO $$ DECLARE x date := '2024-02-29'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 2024-02-29
+tag: DO
+
+=== #14 (line 15)
+CREATE FUNCTION pt_d_set(x date) RETURNS SETOF date LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #15 (line 16)
+SELECT * FROM pt_d_set('2024-02-29') WITH ORDINALITY;
+--
+columns: pt_d_set (date 1082) | ordinality (int8 20)
+row: 2024-02-29 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #16 (line 17)
+DROP FUNCTION pt_d_set(date);
+--
+tag: DROP FUNCTION
+
+=== #17 (line 18)
+DROP FUNCTION pt_d(date);
+--
+tag: DROP FUNCTION
+
+=== #18 (line 19)
+CREATE FUNCTION pt_t(x time) RETURNS time LANGUAGE plpgsql AS $$ DECLARE y pt_types.t%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 20)
+SELECT pt_t('12:34:56.789');
+--
+columns: pt_t (time 1083)
+row: 12:34:56.789
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT pt_t(NULL);
+--
+columns: pt_t (time 1083)
+row: NULL
+tag: SELECT 1
+
+=== #21 (line 22)
+DO $$ DECLARE x time := '12:34:56.789'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 12:34:56.789
+tag: DO
+
+=== #22 (line 23)
+CREATE FUNCTION pt_t_set(x time) RETURNS SETOF time LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #23 (line 24)
+SELECT * FROM pt_t_set('12:34:56.789') WITH ORDINALITY;
+--
+columns: pt_t_set (time 1083) | ordinality (int8 20)
+row: 12:34:56.789 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #24 (line 25)
+DROP FUNCTION pt_t_set(time);
+--
+tag: DROP FUNCTION
+
+=== #25 (line 26)
+DROP FUNCTION pt_t(time);
+--
+tag: DROP FUNCTION
+
+=== #26 (line 27)
+CREATE FUNCTION pt_z(x time with time zone) RETURNS time with time zone LANGUAGE plpgsql AS $$ DECLARE y pt_types.z%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 28)
+SELECT pt_z('04:00:00-03');
+--
+columns: pt_z (? 1266)
+row: 04:00:00-03
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT pt_z(NULL);
+--
+columns: pt_z (? 1266)
+row: NULL
+tag: SELECT 1
+
+=== #29 (line 30)
+DO $$ DECLARE x time with time zone := '04:00:00-03'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 04:00:00-03
+tag: DO
+
+=== #30 (line 31)
+CREATE FUNCTION pt_z_set(x time with time zone) RETURNS SETOF time with time zone LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #31 (line 32)
+SELECT * FROM pt_z_set('04:00:00-03') WITH ORDINALITY;
+--
+columns: pt_z_set (? 1266) | ordinality (int8 20)
+row: 04:00:00-03 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #32 (line 33)
+DROP FUNCTION pt_z_set(time with time zone);
+--
+tag: DROP FUNCTION
+
+=== #33 (line 34)
+DROP FUNCTION pt_z(time with time zone);
+--
+tag: DROP FUNCTION
+
+=== #34 (line 35)
+CREATE FUNCTION pt_s(x timestamp without time zone) RETURNS timestamp without time zone LANGUAGE plpgsql AS $$ DECLARE y pt_types.s%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 36)
+SELECT pt_s('2024-02-29 12:34:56.123');
+--
+columns: pt_s (timestamp 1114)
+row: 2024-02-29 12:34:56.123
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT pt_s(NULL);
+--
+columns: pt_s (timestamp 1114)
+row: NULL
+tag: SELECT 1
+
+=== #37 (line 38)
+DO $$ DECLARE x timestamp without time zone := '2024-02-29 12:34:56.123'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 2024-02-29 12:34:56.123
+tag: DO
+
+=== #38 (line 39)
+CREATE FUNCTION pt_s_set(x timestamp without time zone) RETURNS SETOF timestamp without time zone LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #39 (line 40)
+SELECT * FROM pt_s_set('2024-02-29 12:34:56.123') WITH ORDINALITY;
+--
+columns: pt_s_set (timestamp 1114) | ordinality (int8 20)
+row: 2024-02-29 12:34:56.123 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #40 (line 41)
+DROP FUNCTION pt_s_set(timestamp without time zone);
+--
+tag: DROP FUNCTION
+
+=== #41 (line 42)
+DROP FUNCTION pt_s(timestamp without time zone);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 43)
+CREATE FUNCTION pt_tz(x timestamp with time zone) RETURNS timestamp with time zone LANGUAGE plpgsql AS $$ DECLARE y pt_types.tz%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #43 (line 44)
+SELECT pt_tz('2024-02-29 12:34:56+03');
+--
+columns: pt_tz (timestamptz 1184)
+row: 2024-02-29 09:34:56+00
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT pt_tz(NULL);
+--
+columns: pt_tz (timestamptz 1184)
+row: NULL
+tag: SELECT 1
+
+=== #45 (line 46)
+DO $$ DECLARE x timestamp with time zone := '2024-02-29 12:34:56+03'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 2024-02-29 09:34:56+00
+tag: DO
+
+=== #46 (line 47)
+CREATE FUNCTION pt_tz_set(x timestamp with time zone) RETURNS SETOF timestamp with time zone LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #47 (line 48)
+SELECT * FROM pt_tz_set('2024-02-29 12:34:56+03') WITH ORDINALITY;
+--
+columns: pt_tz_set (timestamptz 1184) | ordinality (int8 20)
+row: 2024-02-29 09:34:56+00 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #48 (line 49)
+DROP FUNCTION pt_tz_set(timestamp with time zone);
+--
+tag: DROP FUNCTION
+
+=== #49 (line 50)
+DROP FUNCTION pt_tz(timestamp with time zone);
+--
+tag: DROP FUNCTION
+
+=== #50 (line 51)
+CREATE FUNCTION pt_i(x interval) RETURNS interval LANGUAGE plpgsql AS $$ DECLARE y pt_types.i%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #51 (line 52)
+SELECT pt_i('2 days 03:04:05');
+--
+columns: pt_i (? 1186)
+row: 2 days 03:04:05
+tag: SELECT 1
+
+=== #52 (line 53)
+SELECT pt_i(NULL);
+--
+columns: pt_i (? 1186)
+row: NULL
+tag: SELECT 1
+
+=== #53 (line 54)
+DO $$ DECLARE x interval := '2 days 03:04:05'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value 2 days 03:04:05
+tag: DO
+
+=== #54 (line 55)
+CREATE FUNCTION pt_i_set(x interval) RETURNS SETOF interval LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #55 (line 56)
+SELECT * FROM pt_i_set('2 days 03:04:05') WITH ORDINALITY;
+--
+columns: pt_i_set (? 1186) | ordinality (int8 20)
+row: 2 days 03:04:05 | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #56 (line 57)
+DROP FUNCTION pt_i_set(interval);
+--
+tag: DROP FUNCTION
+
+=== #57 (line 58)
+DROP FUNCTION pt_i(interval);
+--
+tag: DROP FUNCTION
+
+=== #58 (line 59)
+CREATE FUNCTION pt_j(x json) RETURNS json LANGUAGE plpgsql AS $$ DECLARE y pt_types.j%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #59 (line 60)
+SELECT pt_j('{"z": 1, "a": 2}');
+--
+columns: pt_j (? 114)
+row: "{\"z\": 1, \"a\": 2}"
+tag: SELECT 1
+
+=== #60 (line 61)
+SELECT pt_j(NULL);
+--
+columns: pt_j (? 114)
+row: NULL
+tag: SELECT 1
+
+=== #61 (line 62)
+DO $$ DECLARE x json := '{"z": 1, "a": 2}'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value {"z": 1, "a": 2}
+tag: DO
+
+=== #62 (line 63)
+CREATE FUNCTION pt_j_set(x json) RETURNS SETOF json LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #63 (line 64)
+SELECT * FROM pt_j_set('{"z": 1, "a": 2}') WITH ORDINALITY;
+--
+columns: pt_j_set (? 114) | ordinality (int8 20)
+row: "{\"z\": 1, \"a\": 2}" | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #64 (line 65)
+DROP FUNCTION pt_j_set(json);
+--
+tag: DROP FUNCTION
+
+=== #65 (line 66)
+DROP FUNCTION pt_j(json);
+--
+tag: DROP FUNCTION
+
+=== #66 (line 67)
+CREATE FUNCTION pt_b(x jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$ DECLARE y pt_types.b%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #67 (line 68)
+SELECT pt_b('{"z": 1, "a": 2}');
+--
+columns: pt_b (? 3802)
+row: "{\"a\": 2, \"z\": 1}"
+tag: SELECT 1
+
+=== #68 (line 69)
+SELECT pt_b(NULL);
+--
+columns: pt_b (? 3802)
+row: NULL
+tag: SELECT 1
+
+=== #69 (line 70)
+DO $$ DECLARE x jsonb := '{"z": 1, "a": 2}'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value {"a": 2, "z": 1}
+tag: DO
+
+=== #70 (line 71)
+CREATE FUNCTION pt_b_set(x jsonb) RETURNS SETOF jsonb LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #71 (line 72)
+SELECT * FROM pt_b_set('{"z": 1, "a": 2}') WITH ORDINALITY;
+--
+columns: pt_b_set (? 3802) | ordinality (int8 20)
+row: "{\"a\": 2, \"z\": 1}" | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #72 (line 73)
+DROP FUNCTION pt_b_set(jsonb);
+--
+tag: DROP FUNCTION
+
+=== #73 (line 74)
+DROP FUNCTION pt_b(jsonb);
+--
+tag: DROP FUNCTION
+
+=== #74 (line 75)
+CREATE FUNCTION pt_p(x jsonpath) RETURNS jsonpath LANGUAGE plpgsql AS $$ DECLARE y pt_types.p%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #75 (line 76)
+SELECT pt_p('$.items[0]');
+--
+columns: pt_p (? 4072)
+row: "$.\"items\"[0]"
+tag: SELECT 1
+
+=== #76 (line 77)
+SELECT pt_p(NULL);
+--
+columns: pt_p (? 4072)
+row: NULL
+tag: SELECT 1
+
+=== #77 (line 78)
+DO $$ DECLARE x jsonpath := '$.items[0]'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value $."items"[0]
+tag: DO
+
+=== #78 (line 79)
+CREATE FUNCTION pt_p_set(x jsonpath) RETURNS SETOF jsonpath LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #79 (line 80)
+SELECT * FROM pt_p_set('$.items[0]') WITH ORDINALITY;
+--
+columns: pt_p_set (? 4072) | ordinality (int8 20)
+row: "$.\"items\"[0]" | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #80 (line 81)
+DROP FUNCTION pt_p_set(jsonpath);
+--
+tag: DROP FUNCTION
+
+=== #81 (line 82)
+DROP FUNCTION pt_p(jsonpath);
+--
+tag: DROP FUNCTION
+
+=== #82 (line 83)
+CREATE FUNCTION pt_a(x text[]) RETURNS text[] LANGUAGE plpgsql AS $$ DECLARE y pt_types.a%TYPE; BEGIN EXECUTE 'SELECT $1' INTO y USING x; RETURN y; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #83 (line 84)
+SELECT pt_a('{red,NULL,"a,b"}');
+--
+columns: pt_a (? 1009)
+row: "{red,NULL,\"a,b\"}"
+tag: SELECT 1
+
+=== #84 (line 85)
+SELECT pt_a(NULL);
+--
+columns: pt_a (? 1009)
+row: NULL
+tag: SELECT 1
+
+=== #85 (line 86)
+DO $$ DECLARE x text[] := '{red,NULL,"a,b"}'; BEGIN RAISE NOTICE 'value %',x; END $$;
+--
+notice: NOTICE 00000 value {red,NULL,"a,b"}
+tag: DO
+
+=== #86 (line 87)
+CREATE FUNCTION pt_a_set(x text[]) RETURNS SETOF text[] LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #87 (line 88)
+SELECT * FROM pt_a_set('{red,NULL,"a,b"}') WITH ORDINALITY;
+--
+columns: pt_a_set (? 1009) | ordinality (int8 20)
+row: "{red,NULL,\"a,b\"}" | 1
+row: NULL | 2
+tag: SELECT 2
+
+=== #88 (line 89)
+DROP FUNCTION pt_a_set(text[]);
+--
+tag: DROP FUNCTION
+
+=== #89 (line 90)
+DROP FUNCTION pt_a(text[]);
+--
+tag: DROP FUNCTION
+
+=== #90 (line 91)
+CREATE FUNCTION pt_sig(x numeric(4,2)) RETURNS numeric(4,2) LANGUAGE sql RETURN x;
+--
+tag: CREATE FUNCTION
+
+=== #91 (line 92)
+SELECT pt_sig(100.123);
+--
+columns: pt_sig (numeric 1700)
+row: 100.123
+tag: SELECT 1
+
+=== #92 (line 93)
+DROP FUNCTION pt_sig(numeric);
+--
+tag: DROP FUNCTION
+
+=== #93 (line 94)
+DO $$ DECLARE x numeric(5,2) := 1.234; BEGIN RAISE NOTICE 'rounded %',x; END $$;
+--
+notice: NOTICE 00000 rounded 1.23
+tag: DO
+
+=== #94 (line 95)
+DO $$ DECLARE x numeric(5,2) := 999.995; BEGIN NULL; END $$;
+--
+ERROR 22003 numeric field overflow
+
+=== #95 (line 96)
+DO $$ DECLARE x pt_types.n%TYPE; BEGIN x:=-999.995; END $$;
+--
+ERROR 22003 numeric field overflow
+
+=== #96 (line 97)
+DO $$ DECLARE r pt_types%ROWTYPE; BEGIN r.n:=123.455; RAISE NOTICE 'rounded %',r.n; END $$;
+--
+notice: NOTICE 00000 rounded 123.46
+tag: DO
+
+=== #97 (line 98)
+CREATE FUNCTION pt_out(d date, j jsonb, a text[]) RETURNS TABLE(dayval date,doc jsonb,tags text[]) LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY EXECUTE 'SELECT $1, $2, $3' USING d,j,a; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #98 (line 99)
+SELECT * FROM pt_out('2000-01-01','{"x":3}','{alpha,beta}');
+--
+columns: dayval (date 1082) | doc (? 3802) | tags (? 1009)
+row: 2000-01-01 | "{\"x\": 3}" | {alpha,beta}
+tag: SELECT 1
+
+=== #99 (line 100)
+DROP FUNCTION pt_out(date,jsonb,text[]);
+--
+tag: DROP FUNCTION
+
+=== #100 (line 101)
+CREATE FUNCTION pt_tz() RETURNS timestamptz LANGUAGE plpgsql AS $$ DECLARE v timestamptz:='2024-01-02 12:00'; BEGIN RAISE NOTICE 'zone %', v; RETURN v; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #101 (line 102)
+SET timezone='UTC+03';
+--
+tag: SET
+
+=== #102 (line 103)
+SELECT pt_tz();
+--
+notice: NOTICE 00000 zone 2024-01-02 12:00:00-03
+columns: pt_tz (timestamptz 1184)
+row: 2024-01-02 12:00:00-03
+tag: SELECT 1
+
+=== #103 (line 104)
+RESET timezone;
+--
+tag: RESET
+
+=== #104 (line 105)
+SELECT pt_tz();
+--
+notice: NOTICE 00000 zone 2024-01-02 12:00:00+00
+columns: pt_tz (timestamptz 1184)
+row: 2024-01-02 12:00:00+00
+tag: SELECT 1
+
+=== #105 (line 106)
+DROP FUNCTION pt_tz();
+--
+tag: DROP FUNCTION
+
+=== #106 (line 107)
+DROP TABLE pt_types;
+--
+tag: DROP TABLE

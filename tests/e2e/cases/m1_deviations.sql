@@ -1,0 +1,54 @@
+-- Places where docs/milestones/M1.md says Krait deliberately differs from
+-- PostgreSQL. Statements marked '-- expect: ERROR XXXXX' are not sent to
+-- PostgreSQL; against Krait only their SQLSTATE is checked. Everything else
+-- here is recorded from PostgreSQL as usual.
+
+-- setup
+DROP TABLE IF EXISTS dev_t;
+
+-- BEGIN now starts a transaction. A standalone ROLLBACK still warns.
+BEGIN;
+COMMIT;
+ROLLBACK;
+BEGIN TRANSACTION;
+SELECT 'in a transaction' AS state;
+COMMIT;
+
+-- Formerly unsupported scalar types now use their own OIDs.
+CREATE TABLE dev_t (x real);
+DROP TABLE dev_t;
+CREATE TABLE dev_t (x float4);
+DROP TABLE dev_t;
+CREATE TABLE dev_t (x smallint);
+DROP TABLE dev_t;
+CREATE TABLE dev_t (x numeric);
+DROP TABLE dev_t;
+CREATE TABLE dev_t (x numeric(10, 2));
+DROP TABLE dev_t;
+CREATE TABLE dev_t (x date);
+DROP TABLE dev_t;
+CREATE TABLE dev_t (x timestamp);
+DROP TABLE dev_t;
+SELECT '1.5'::real;
+SELECT CAST(1 AS smallint);
+SELECT 1::numeric;
+SELECT '2026-12-20'::date;
+-- The supported types have been dropped again.
+SELECT * FROM dev_t;
+
+-- avg now uses decimal division for integer inputs.
+CREATE TABLE dev_t (i int, f float8);
+INSERT INTO dev_t VALUES (1, 1.5), (2, 2.5);
+SELECT avg(i) FROM dev_t;
+SELECT avg(f) FROM dev_t;
+-- sum(int8) is numeric, as in PostgreSQL.
+SELECT sum(i::int8) FROM dev_t;
+
+-- Expressions nested deeper than 200 levels give 54001 (PostgreSQL's limit
+-- is the stack size, so it accepts these).
+-- expect: ERROR 54001
+SELECT ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+-- expect: ERROR 54001
+SELECT 1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+
+DROP TABLE dev_t;

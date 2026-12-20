@@ -1,0 +1,666 @@
+//! FROM namespaces and nested-loop joins. Physical slots for qualified names
+//! survive USING. A separate list describes unqualified references and star order.
+
+use super::*;
+use sql::{JoinCondition, JoinKind, TableRef};
+
+#[derive(Clone)]
+pub(crate) struct Slot {
+    /// Some computed columns have a PostgreSQL wire type distinct
+    /// from their text representation in the executor.
+    pub wire: Option<u32>,
+    pub name: String,
+    pub table: String,
+    pub ty: Type,
+    pub typmod: i32,
+    pub origin: Option<(u32, i16)>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Scope {
+    pub plan_depth: usize,
+    pub columns: Vec<Slot>,
+    pub visible: Vec<usize>,
+    names: BTreeMap<String, Vec<usize>>,
+    hidden: BTreeSet<String>,
+    pub outer: Option<Box<Scope>>,
+    pub ctes: BTreeMap<String, (usize, Vec<Slot>)>,
+    primary: BTreeMap<String, Vec<usize>>,
+}
+
+impl Scope {
+    /// Place outer slots after this query's own slots. Lookup walks out only
+    /// after failing locally, so an inner alias shadows the whole outer table.
+    pub fn enclose(&mut self, outer: Option<&Scope>, hidden: Option<&Scope>) {
+        if let Some(h) = hidden { self.hidden.extend(h.names.keys().cloned()); }
+        if let Some(s) = outer {
+            self.columns.extend(s.columns.iter().cloned());
+            self.outer = Some(Box::new(s.clone()));
+        }
+    }
+
+    pub fn table(t: &Table, r: &TableRef) -> Result<Scope, SqlError> {
+        let mut scope = Scope::default();
+        let name = r.alias.as_ref().unwrap_or(&t.name).clone();
+        let mut columns = Vec::new();
+        for (i, c) in t.columns.iter().enumerate() {
+            columns.push(Slot { wire: None,
+                name: c.name.clone(), table: name.clone(), ty: c.ty, typmod: c.typmod(),
+                origin: Some((t.oid, column_number(i))),
+            });
+        }
+        scope.primary.insert(name.clone(), t.primary_key.clone());
+        scope.add(name, r, columns)?;
+        Ok(scope)
+    }
+
+    fn add(&mut self, name: String, r: &TableRef, mut columns: Vec<Slot>) -> Result<(), SqlError> {
+        if r.columns.len() > columns.len() {
+            return Err(SqlError::new(codes::INVALID_COLUMN_REFERENCE, format!(
+                "table \"{}\" has {} columns available but {} columns specified", name, columns.len(), r.columns.len())));
+        }
+        for (c, a) in columns.iter_mut().zip(r.columns.iter()) { c.name = a.name.clone(); }
+        if name != r.name.name { self.hidden.insert(r.name.name.clone()); }
+        self.visible = (0..columns.len()).collect();
+        if !name.is_empty() { self.names.insert(name, self.visible.clone()); }
+        self.columns = columns;
+        Ok(())
+    }
+
+    /// Append the namespace of an independent input and adjust its slot numbers.
+    pub(super) fn append(&mut self, rhs: Scope) -> Result<(), SqlError> {
+        let offset = self.columns.len();
+        let shift = |i: usize| i.saturating_add(offset);
+        for (name, slots) in rhs.names {
+            if self.names.contains_key(&name) {
+                return Err(SqlError::new("42712", format!("table name \"{}\" specified more than once", name)));
+            }
+            self.names.insert(name, slots.into_iter().map(shift).collect());
+        }
+        for (name, slots) in rhs.primary {
+            self.primary.insert(name, slots.into_iter().map(shift).collect());
+        }
+        self.columns.extend(rhs.columns);
+        self.hidden.extend(rhs.hidden);
+        self.visible.extend(rhs.visible.into_iter().map(shift));
+        Ok(())
+    }
+
+    pub fn dependent(&self, name: &str, group: &[Bound]) -> bool {
+        self.primary.get(name).map_or(false, |pk| !pk.is_empty() &&
+            pk.iter().all(|i| group.iter().any(|b| b.kind == Kind::Column(*i))))
+    }
+
+    pub fn star(&self, table: &str, at: usize) -> Result<&[usize], SqlError> {
+        match self.names.get(table) {
+            Some(slots) => Ok(slots.as_slice()),
+            None if self.hidden.contains(table) => Err(SqlError::at(codes::UNDEFINED_TABLE,
+                format!("invalid reference to FROM-clause entry for table \"{}\"", table), at)),
+            None => Err(bind::missing_from(table, at)),
+        }
+    }
+
+    pub fn find(&self, table: Option<&str>, name: &str, at: usize) -> Result<Option<usize>, SqlError> {
+        let local = table.map_or(false, |t| self.names.contains_key(t));
+        if let Some(outer) = &self.outer {
+            if table.is_some() && !local {
+                let offset = self.columns.len().saturating_sub(outer.columns.len());
+                return Ok(outer.find(table, name, at)?.map(|i| offset.saturating_add(i)));
+            }
+        }
+        let slots = match table {
+            Some(t) => self.star(t, at)?,
+            None => self.visible.as_slice(),
+        };
+        let mut found = None;
+        for &i in slots {
+            if self.columns.get(i).map_or(false, |c| c.name == name) {
+                if found.is_some() {
+                    return Err(SqlError::at(codes::AMBIGUOUS_COLUMN, format!("column reference \"{}\" is ambiguous", name), at));
+                }
+                found = Some(i);
+            }
+        }
+        if found.is_none() && table.is_none() {
+            if let Some(outer) = &self.outer {
+                let offset = self.columns.len().saturating_sub(outer.columns.len());
+                return Ok(outer.find(None, name, at)?.map(|i| offset.saturating_add(i)));
+            }
+        }
+        Ok(found)
+    }
+
+    fn using(&self, slots: &[usize], name: &str, side: &str) -> Result<usize, SqlError> {
+        let mut found = None;
+        for &i in slots {
+            if self.columns.get(i).map_or(false, |c| c.name == name) {
+                if found.is_some() {
+                    return Err(SqlError::new(codes::AMBIGUOUS_COLUMN,
+                        format!("common column name \"{}\" appears more than once in {} table", name, side)));
+                }
+                found = Some(i);
+            }
+        }
+        found.ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
+            format!("column \"{}\" specified in USING clause does not exist in {} table", name, side)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Source {
+    Changed(String),
+    Prior(u32,u32),
+    Sequence(u32),
+    Function(srf::Zip),
+    Lateral(Box<query::Plan>),
+    Cte(usize),
+    // Pin both the input and the principal selected at its rewrite layer.
+    Table(u32,u32),
+    Derived(Box<query::Plan>),
+}
+
+impl Source {
+    fn bind(engine: &Engine, r: &TableRef, hidden: &Scope) -> Result<(Scope, Source), SqlError> {
+        if let Some((expr,ord)) = &r.function {
+            let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+            let mut f = srf::Zip { parts: Vec::new(), ord: *ord };
+            let mut columns = Vec::new();
+            for e in std::iter::once(expr).chain(r.rows_from.iter()) {
+                let alias = if r.rows_from.is_empty() { name.clone() } else { column_name(e) };
+                let (func,mut cols) = srf::bind(engine,hidden,e,&alias)?;
+                f.parts.push((func,cols.len()));
+                for c in &mut cols { c.table = name.clone(); }
+                columns.extend(cols);
+            }
+            if *ord { columns.push(Slot { wire: None, name:"ordinality".to_string(),table:name.clone(),ty:Type::Int8,typmod:-1,origin:None }); }
+            let mut scope = Scope::default();
+            scope.add(name,r,columns)?;
+            return Ok((scope,Source::Function(f)));
+        }
+        if let Some(s) = &r.derived {
+            let plan = engine.plan(s, if r.lateral { Some(hidden) } else { None }, Some(hidden))?;
+            let name = r.alias.clone().unwrap_or_default();
+            let columns = plan.targets.iter().map(|t| Slot { wire: t.bound.wire(),
+                name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
+            }).collect();
+            let mut scope = Scope::default();
+            scope.add(name, r, columns)?;
+            return Ok((scope, if r.lateral { Source::Lateral(Box::new(plan)) } else { Source::Derived(Box::new(plan)) }));
+        }
+        if r.name.schema.is_none() {
+            if let Some((id, slots)) = hidden.ctes.get(&r.name.name) {
+                let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+                let mut scope = Scope::default();
+                let mut columns = slots.clone();
+                for c in &mut columns { c.table = name.clone(); }
+                scope.add(name, r, columns)?;
+                return Ok((scope, Source::Cte(*id)));
+            }
+        }
+        if r.name.schema.is_none() {
+            let frame = engine.changes.try_borrow().map_err(|_|no_transaction())?;
+            if let Some((cols,_)) = frame.results.get(&r.name.name) {
+                let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+                let mut scope = Scope::default();
+                let mut columns = cols.clone().ok_or_else(||SqlError::at("0A000",
+                    format!("WITH query \"{}\" does not have a RETURNING clause",r.name.name),r.name.position))?;
+                for c in &mut columns { c.table = name.clone(); }
+                scope.add(name,r,columns)?;
+                return Ok((scope,Source::Changed(r.name.name.clone())));
+            }
+        }
+        let key = namespace::key(engine.resolve_schema(&r.name),&r.name.name);
+        if let Some(seq) = engine.objects.sequences.get(&key) {
+            if !engine.defining_view.get() && !engine.allowed(engine.relation_role(),seq.id,"sequence","select","",false) {
+                return Err(roles::denied(format!("permission denied for sequence {}",seq.name)));
+            }
+            let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
+            let columns = [("last_value",Type::Int8),("log_cnt",Type::Int8),("is_called",Type::Bool)]
+                .into_iter().map(|(col,ty)| Slot { wire: None, name:col.to_string(),table:name.clone(),ty,typmod:-1,origin:None }).collect();
+            let mut scope = Scope::default();
+            scope.add(name,r,columns)?;
+            return Ok((scope,Source::Sequence(seq.id)));
+        }
+        let t = engine.lookup(&r.name)?;
+        let scope = Scope::table(t,r)?;
+        if engine.defining_view.get() {
+            return Ok((scope,Source::Table(t.oid,engine.uid())));
+        }
+        engine.table_right(t,"select",&[])?;
+        if let Some(v) = &t.view {
+            if !v.materialized { return Ok((scope,Source::Derived(Box::new(engine.expand(t.oid,v)?)))); }
+            if !v.populated { return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name))); }
+        }
+        if engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&t.oid) {
+            return Ok((scope,Source::Prior(t.oid,engine.relation_role())));
+        }
+        Ok((scope,Source::Table(t.oid,engine.relation_role())))
+    }
+
+    fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
+
+    fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        match self {
+            Source::Changed(name) => {
+                let frame = engine.engine.changes.try_borrow().map_err(|_|no_transaction())?;
+                Ok(frame.results.get(name).ok_or_else(no_transaction)?.1.clone())
+            }
+            Source::Prior(id,who) => {
+                let db = engine.engine;
+                let table = db.input_table(*id)?;
+                let filter = db.row_filter_as(table,"select",false,*who)?;
+                let frame = db.changes.try_borrow().map_err(|_|no_transaction())?;
+                let mut rows = Vec::new();
+                for row in frame.prior.get(id).ok_or_else(no_transaction)? {
+                    db.check_cancel()?;
+                    if let Some(f) = &filter { if !f.passes(db,row)? { continue; } }
+                    rows.push(row.clone());
+                }
+                Ok(rows)
+            }
+            Source::Sequence(oid) => {
+                let db = engine.engine;
+                let seq = db.objects.sequences.values().find(|s| s.id==*oid).ok_or_else(no_transaction)?;
+                let (last,called) = seq.state(&db.tx()?)?;
+                Ok(vec![vec![Value::Int8(last),Value::Int8(0),Value::Bool(called)]])
+            }
+            Source::Function(f) => f.rows(engine,outer),
+            Source::Lateral(plan) => plan.execute(engine,outer),
+            Source::Cte(id) => engine.cte(*id),
+            Source::Table(id,who) => {
+                let mut rows = Vec::new();
+                let db = engine.engine;
+                let table = db.input_table(*id)?;
+                if table.oid < 16384 { return db.system_rows(table); }
+                let filter=db.row_filter_as(table,"select",false,*who)?;
+                for (_, row) in table.scan(&db.tx()?, db.cancel.as_deref())? {
+                    db.check_cancel()?;
+                    if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
+                    engine.charge(&row)?;
+                    rows.push(row);
+                }
+                Ok(rows)
+            }
+            Source::Derived(plan) => plan.execute(engine, &[]),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Step {
+    kind: JoinKind,
+    right: Source,
+    left_width: usize,
+    right_width: usize,
+    on: Option<Bound>,
+    pairs: Vec<(Bound, Bound, bool)>,
+}
+
+fn sides(b: &Bound,width: usize) -> u8 {
+    if let Kind::Column(i) = b.kind { return if i < width { 1 } else { 2 }; }
+    b.children().iter().fold(0,|mask,c| mask | sides(c,width))
+}
+
+impl Step {
+    fn bind(engine: &Engine, scope: &mut Scope, outer: Option<&Scope>, rhs: Scope, right: Source, join: &sql::Join) -> Result<Step, SqlError> {
+        let mut step = Step {
+            kind: join.kind, right, left_width: scope.columns.len(),
+            right_width: rhs.columns.len(), on: None, pairs: Vec::new(),
+        };
+        let left = scope.visible.clone();
+        let right: Vec<usize> = (0..rhs.columns.len()).map(|i| i.saturating_add(step.left_width)).collect();
+        scope.append(rhs)?;
+        let names: Vec<String> = match &join.condition {
+            JoinCondition::Cross => return Ok(step),
+            JoinCondition::On(e) => {
+                let mut on_scope = scope.clone();
+                on_scope.enclose(outer, None);
+                let mut binder = Binder::query(engine, Some(&on_scope), "JOIN conditions");
+                let b = binder.bind(e)?;
+                step.on = Some(binder.require_bool(b, "JOIN/ON")?);
+                if join.kind == JoinKind::Full && !access::terms(step.on.as_ref()).iter().any(|b| match &b.kind {
+                    Kind::Const(Value::Bool(_)) => true,
+                    Kind::Cmp(bind::CmpOp::Eq,a,b) => {
+                        let x = sides(a,step.left_width);
+                        let y = sides(b,step.left_width);
+                        (x == 1 && y == 2) || (x == 2 && y == 1)
+                    }
+                    _ => false,
+                }) {
+                    return Err(SqlError::new("0A000","FULL JOIN is only supported with merge-joinable or hash-joinable join conditions".to_string()));
+                }
+                return Ok(step);
+            }
+            JoinCondition::Using(ids) => ids.iter().map(|id| id.name.clone()).collect(),
+            JoinCondition::Natural => {
+                let mut names = Vec::new();
+                for &i in &left {
+                    if let Some(c) = scope.columns.get(i) {
+                        if right.iter().any(|&k| scope.columns.get(k).map_or(false, |r| r.name == c.name)) {
+                            names.push(c.name.clone());
+                        }
+                    }
+                }
+                names
+            }
+        };
+        let mut used = BTreeSet::new();
+        let mut visible = Vec::new();
+        for name in names {
+            let a = scope.using(&left, &name, "left")?;
+            let b = scope.using(&right, &name, "right")?;
+            if !used.insert(a) {
+                return Err(SqlError::new(codes::DUPLICATE_COLUMN,
+                    format!("column name \"{}\" appears more than once in USING clause", name)));
+            }
+            used.insert(b);
+            let mut binder = Binder::query(engine,Some(scope), "JOIN/USING");
+            let x = binder.column_at(a, join.table.name.position)?;
+            let y = binder.column_at(b, join.table.name.position)?;
+            let ty = bind::common_type(&[x.clone(), y.clone()], "JOIN/USING")?;
+            let slot = match join.kind {
+                JoinKind::Full => None,
+                JoinKind::Right if y.ty == ty => Some(b),
+                JoinKind::Inner | JoinKind::Left if x.ty == ty => Some(a),
+                _ => None,
+            };
+            step.pairs.push((binder.coerce_implicit(x, ty)?, binder.coerce_implicit(y, ty)?, slot.is_none()));
+            match slot {
+                Some(i) => visible.push(i),
+                None => {
+                    visible.push(scope.columns.len());
+                    scope.columns.push(Slot { wire: None, name, table: String::new(), ty, typmod: -1, origin: None });
+                }
+            }
+        }
+        visible.extend(scope.visible.iter().copied().filter(|i| !used.contains(i)));
+        scope.visible = visible;
+        Ok(step)
+    }
+
+    /// A direct equality can drive the right relation. Keep the full
+    /// join predicate for residuals, NULLs and USING projections.
+    fn probe<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table, &'a index::Index, usize)>, SqlError> {
+        if self.on.as_ref().map_or(false, Bound::can_call) && !engine.objects.functions.is_empty() { return Ok(None); }
+        if !matches!(self.kind, JoinKind::Left | JoinKind::Inner) { return Ok(None); }
+        let (table,who) = match &self.right {
+            Source::Table(id,who) => (engine.input_table(*id)?,*who),
+            _ => return Ok(None),
+        };
+        if engine.protected_as(table,who) { return Ok(None); }
+        let mut pairs: Vec<_> = self.pairs.iter().map(|(a, b, _)| (a, b)).collect();
+        for term in access::terms(self.on.as_ref()) {
+            if let Kind::Cmp(bind::CmpOp::Eq, a, b) = &term.kind { pairs.push((a, b)); }
+        }
+        for (a, b) in pairs {
+            if let (Some(x), Some(y)) = (access::column(a), access::column(b)) {
+                let left = x.min(y);
+                if left >= self.left_width { continue; }
+                if let Some(i) = x.max(y).checked_sub(self.left_width) {
+                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.keys.first() == Some(&i)) {
+                        return Ok(Some((table, index, left)));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn join(&self, engine: &Execution, outer: &[Value], left: &[Row]) -> Result<Vec<Row>, SqlError> {
+        // A lateral function sees each left row before the join filter runs.
+        if self.right.lateral() {
+            let mut joined = Vec::new();
+            for row in left {
+                let mut context = row.clone();
+                context.extend_from_slice(outer);
+                let right = self.right.rows(engine, &context)?;
+                joined.extend(self.execute(engine, outer, &[row.clone()], &right)?);
+            }
+            return Ok(joined);
+        }
+        let (table, index, slot) = match self.probe(engine.engine)? {
+            Some(p) => p,
+            None => return self.execute(engine, outer, left, &self.right.rows(engine,&[])?),
+        };
+        let tx = engine.engine.tx()?;
+        let col = index.spec.columns.first().ok_or_else(no_transaction)?;
+        let mut output = Vec::new();
+        for row in left {
+            engine.engine.check_cancel()?;
+            let start = output.len();
+            if let Some(v) = row.get(slot).filter(|v| !v.is_null()).and_then(|v| access::compatible(v.clone(), col.ty)) {
+                let values = [v];
+                let key = btree::Bound::Included(&values);
+                tx.range(index.oid, key, key, btree::Direction::Forward, |_, tid| {
+                    engine.engine.check_cancel()?;
+                    let mut joined = row.clone();
+                    joined.extend(access::fetch(&tx, table, tid)?);
+                    if let Some(r) = self.combine(engine, outer, joined, false)? { engine.charge(&r)?; output.push(r); }
+                    Ok(true)
+                })?;
+            }
+            if self.kind == JoinKind::Left && output.len() == start {
+                let mut padded = row.clone();
+                padded.extend(std::iter::repeat(Value::Null).take(self.right_width));
+                if let Some(r) = self.combine(engine, outer, padded, true)? { engine.charge(&r)?; output.push(r); }
+            }
+        }
+        Ok(output)
+    }
+
+    /// A padded row has already failed the match test and only needs the merged columns.
+    fn combine(&self, engine: &Execution, outer: &[Value], mut row: Row, padded: bool) -> Result<Option<Row>, SqlError> {
+        if !padded {
+            if let Some(on) = &self.on {
+                let width = row.len();
+                row.extend_from_slice(outer);
+                if !is_true(&eval(engine, on, &row, &[])?) { return Ok(None); }
+                row.truncate(width);
+            }
+        }
+        for (a, b, merge) in &self.pairs {
+            let x = eval(engine, a, &row, &[])?;
+            let y = eval(engine, b, &row, &[])?;
+            if !padded && types::compare(&x, &y)? != Some(Ordering::Equal) { return Ok(None); }
+            if *merge { row.push(if x.is_null() { y } else { x }); }
+        }
+        Ok(Some(row))
+    }
+
+    fn execute(&self, engine: &Execution, outer: &[Value], left: &[Row], right: &[Row]) -> Result<Vec<Row>, SqlError> {
+        let mut output = Vec::new();
+        let mut matched = vec![false; right.len()];
+        for a in left {
+            let mut found = false;
+            for (b, hit) in right.iter().zip(matched.iter_mut()) {
+                engine.engine.check_cancel()?;
+                let mut row = a.clone();
+                row.extend_from_slice(b);
+                if let Some(row) = self.combine(engine, outer, row, false)? {
+                    found = true;
+                    *hit = true;
+                    engine.charge(&row)?;
+                    output.push(row);
+                }
+            }
+            if !found && matches!(self.kind, JoinKind::Left | JoinKind::Full) {
+                let mut row = a.clone();
+                row.extend(std::iter::repeat(Value::Null).take(self.right_width));
+                if let Some(row) = self.combine(engine, outer, row, true)? { engine.charge(&row)?; output.push(row); }
+            }
+        }
+        if matches!(self.kind, JoinKind::Right | JoinKind::Full) {
+            for (b, hit) in right.iter().zip(matched) {
+                if !hit {
+                    let mut row = vec![Value::Null; self.left_width];
+                    row.extend_from_slice(b);
+                    if let Some(row) = self.combine(engine, outer, row, true)? { engine.charge(&row)?; output.push(row); }
+                }
+            }
+        }
+        Ok(output)
+    }
+}
+
+/// Each comma-separated item has an independent ON namespace.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Input {
+    first: Source,
+    steps: Vec<Step>,
+}
+
+impl Input {
+    pub fn plain(&self) -> bool {
+        self.steps.is_empty() && matches!(self.first,Source::Table(..) | Source::Cte(_))
+    }
+
+    pub fn simple_cte(&self) -> Option<usize> {
+        if self.steps.is_empty() {
+            if let Source::Cte(id) = self.first { return Some(id); }
+        }
+        None
+    }
+
+
+    /// DML projections bind against an existing target. They never scan
+    /// this input, so no additional SELECT or view expansion is needed.
+    pub fn target(table:&Table,who:u32) -> Self {
+        Self { first:Source::Table(table.oid,who), steps:Vec::new() }
+    }
+
+    pub fn principal(&self) -> Option<u32> {
+        match &self.first { Source::Table(_,who) => Some(*who), _ => None }
+    }
+
+    pub fn projection(&mut self) -> Option<&mut query::Plan> {
+        if self.steps.is_empty() {
+            if let Source::Derived(p) = &mut self.first { return Some(p); }
+        }
+        None
+    }
+    pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
+        if self.steps.is_empty() {
+            if let Source::Table(id,_) = &self.first { return Ok(Some(engine.input_table(*id)?)); }
+        }
+        Ok(None)
+    }
+
+    pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
+        if self.steps.is_empty() && depth == 0 {
+            if let Source::Derived(p) = &self.first { return p.explain(engine,lines); }
+        }
+        let label = |source: &Source| match source {
+            Source::Table(id,_) => format!("Seq Scan on {}", engine.input_table(*id).map_or("",|t|t.name.as_str())),
+            Source::Function(_) => "Function Scan".to_string(),
+            Source::Sequence(_) => "Sequence Scan".to_string(),
+            Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan".to_string(),
+            Source::Lateral(_) | Source::Derived(_) => "Subquery Scan".to_string(),
+        };
+        for step in self.steps.iter().rev() {
+            let kind = match step.kind {
+                JoinKind::Left => "Nested Loop Left Join", JoinKind::Right => "Nested Loop Right Join",
+                JoinKind::Full => "Nested Loop Full Join", JoinKind::Inner => "Nested Loop",
+            };
+            explain::node(lines, depth, kind);
+            depth = depth.saturating_add(6);
+        }
+        explain::node(lines, depth, &label(&self.first));
+        for step in &self.steps {
+            if let Some((table, idx, slot)) = step.probe(engine)? {
+                explain::node(lines, depth, &format!("Index Scan using {} on {}", idx.spec.name, table.name));
+                if let Source::Table(id,_) = &self.first {
+                    let first=engine.input_table(*id)?;
+                    if let (Some(a), Some(b)) = (first.columns.get(slot),
+                        idx.keys.first().and_then(|&i| table.columns.get(i))) {
+                        lines.push(format!("{}  Index Cond: ({} = {}.{})", " ".repeat(depth), b.name, first.name, a.name));
+                    }
+                }
+            } else {
+                explain::node(lines, depth, &label(&step.right));
+            }
+            depth = depth.saturating_sub(6);
+        }
+        Ok(())
+    }
+
+    pub fn predicates(&self) -> Vec<(&Bound, usize)> {
+        let mut result = Vec::new();
+        for step in &self.steps {
+            if let Some(on) = &step.on {
+                result.push((on, step.left_width.saturating_add(step.right_width)));
+            }
+        }
+        result
+    }
+}
+
+pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], outer: Option<&Scope>) -> Result<(Scope, Vec<Input>), SqlError> {
+    let mut scope = Scope::default();
+    scope.plan_depth = env.plan_depth;
+    scope.ctes = env.ctes.clone();
+    let mut inputs = Vec::new();
+    for item in from {
+        let mut context = scope.clone();
+        context.enclose(outer,None);
+        let (mut local, first) = Source::bind(engine, &item.first, &context)?;
+        local.plan_depth = env.plan_depth;
+        local.ctes = env.ctes.clone();
+        local.hidden.extend(scope.names.keys().cloned());
+        let mut steps = Vec::new();
+        for join in &item.joins {
+            let mut context = local.clone();
+            context.enclose(outer,None);
+            let (rhs, right) = Source::bind(engine, &join.table, &context)?;
+            steps.push(Step::bind(engine, &mut local, outer, rhs, right, join)?);
+        }
+        scope.append(local)?;
+        inputs.push(Input { first, steps });
+    }
+    Ok((scope, inputs))
+}
+
+pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+    let mut rows = vec![Vec::new()];
+    for (i, input) in inputs.iter().enumerate() {
+        // Functions on the right of a comma can reference earlier inputs.
+        if input.first.lateral() && (i > 0 || !outer.is_empty()) {
+            let mut product = Vec::new();
+            for a in &rows {
+                let mut context = a.clone();
+                context.extend_from_slice(outer);
+                let mut part = input.first.rows(engine,&context)?;
+                for step in &input.steps {
+                    part = step.join(engine, outer, &part)?;
+                }
+                for b in part {
+                    let mut row = a.clone();
+                    row.extend(b);
+                    engine.charge(&row)?;
+                    product.push(row);
+                }
+            }
+            rows = product;
+            continue;
+        }
+        let mut part = input.first.rows(engine,&[])?;
+        for step in &input.steps {
+            part = step.join(engine, outer, &part)?;
+        }
+        if i == 0 {
+            rows = part;
+        } else {
+            let mut product = Vec::new();
+            for a in &rows {
+                for b in &part {
+                    engine.engine.check_cancel()?;
+                    let mut row = a.clone();
+                    row.extend_from_slice(b);
+                    engine.charge(&row)?;
+                    product.push(row);
+                }
+            }
+            rows = product;
+        }
+    }
+    Ok(rows)
+}

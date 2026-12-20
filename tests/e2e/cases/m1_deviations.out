@@ -1,0 +1,195 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 7)
+-- setup
+DROP TABLE IF EXISTS dev_t;
+--
+(setup: output not checked)
+
+=== #2 (line 10)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #3 (line 11)
+COMMIT;
+--
+tag: COMMIT
+
+=== #4 (line 12)
+ROLLBACK;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: ROLLBACK
+
+=== #5 (line 13)
+BEGIN TRANSACTION;
+--
+tag: BEGIN
+transaction status: T
+
+=== #6 (line 14)
+SELECT 'in a transaction' AS state;
+--
+columns: state (text 25)
+row: in a transaction
+tag: SELECT 1
+transaction status: T
+
+=== #7 (line 15)
+COMMIT;
+--
+tag: COMMIT
+
+=== #8 (line 18)
+CREATE TABLE dev_t (x real);
+--
+tag: CREATE TABLE
+
+=== #9 (line 19)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #10 (line 20)
+CREATE TABLE dev_t (x float4);
+--
+tag: CREATE TABLE
+
+=== #11 (line 21)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #12 (line 22)
+CREATE TABLE dev_t (x smallint);
+--
+tag: CREATE TABLE
+
+=== #13 (line 23)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #14 (line 24)
+CREATE TABLE dev_t (x numeric);
+--
+tag: CREATE TABLE
+
+=== #15 (line 25)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #16 (line 26)
+CREATE TABLE dev_t (x numeric(10, 2));
+--
+tag: CREATE TABLE
+
+=== #17 (line 27)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #18 (line 28)
+CREATE TABLE dev_t (x date);
+--
+tag: CREATE TABLE
+
+=== #19 (line 29)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #20 (line 30)
+CREATE TABLE dev_t (x timestamp);
+--
+tag: CREATE TABLE
+
+=== #21 (line 31)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE
+
+=== #22 (line 32)
+SELECT '1.5'::real;
+--
+columns: float4 (float4 700)
+row: 1.5
+tag: SELECT 1
+
+=== #23 (line 33)
+SELECT CAST(1 AS smallint);
+--
+columns: int2 (int2 21)
+row: 1
+tag: SELECT 1
+
+=== #24 (line 34)
+SELECT 1::numeric;
+--
+columns: numeric (numeric 1700)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 35)
+SELECT '2026-12-20'::date;
+--
+columns: date (date 1082)
+row: 2026-12-20
+tag: SELECT 1
+
+=== #26 (line 37)
+SELECT * FROM dev_t;
+--
+ERROR 42P01 relation "dev_t" does not exist [position 15]
+
+=== #27 (line 40)
+CREATE TABLE dev_t (i int, f float8);
+--
+tag: CREATE TABLE
+
+=== #28 (line 41)
+INSERT INTO dev_t VALUES (1, 1.5), (2, 2.5);
+--
+tag: INSERT 0 2
+
+=== #29 (line 42)
+SELECT avg(i) FROM dev_t;
+--
+columns: avg (numeric 1700)
+row: 1.5000000000000000
+tag: SELECT 1
+
+=== #30 (line 43)
+SELECT avg(f) FROM dev_t;
+--
+columns: avg (float8 701)
+row: 2
+tag: SELECT 1
+
+=== #31 (line 45)
+SELECT sum(i::int8) FROM dev_t;
+--
+columns: sum (numeric 1700)
+row: 3
+tag: SELECT 1
+
+=== #32 (line 50)
+-- expect: ERROR 54001
+SELECT ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+--
+ERROR 54001 (M1 deviation: only the SQLSTATE is checked)
+
+=== #33 (line 52)
+-- expect: ERROR 54001
+SELECT 1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+--
+ERROR 54001 (M1 deviation: only the SQLSTATE is checked)
+
+=== #34 (line 54)
+DROP TABLE dev_t;
+--
+tag: DROP TABLE

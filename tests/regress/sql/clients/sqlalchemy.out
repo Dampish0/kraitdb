@@ -1,0 +1,168 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_sqlalchemy (id int PRIMARY KEY,label varchar(64) NOT NULL, flag boolean DEFAULT false);
+--
+tag: CREATE TABLE
+
+=== #2 (line 7)
+SELECT pg_catalog.version();
+--
+columns: version (text)
+row: PostgreSQL 17.11 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+tag: SELECT 1
+
+=== #3 (line 8)
+SELECT current_schema();
+--
+columns: current_schema (name)
+row: public
+tag: SELECT 1
+
+=== #4 (line 11)
+SHOW transaction isolation level;
+--
+columns: transaction_isolation (text)
+row: read committed
+tag: SHOW
+
+=== #5 (line 12)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text)
+row: on
+tag: SHOW
+
+=== #6 (line 15)
+SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+WHERE c.relkind IN ('r','p') AND pg_catalog.pg_table_is_visible(c.oid) AND n.nspname <> 'pg_catalog' AND c.relname='rg_sqlalchemy' ORDER BY 1;
+--
+columns: relname (name)
+row: rg_sqlalchemy
+tag: SELECT 1
+
+=== #7 (line 17)
+SELECT a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull,
+pg_catalog.pg_get_expr(d.adbin,d.adrelid),a.attidentity,a.attgenerated
+FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON a.attrelid=d.adrelid AND a.attnum=d.adnum
+WHERE a.attrelid='rg_sqlalchemy'::regclass AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name) | format_type (text) | attnotnull (bool) | pg_get_expr (text) | attidentity (char) | attgenerated (char)
+row: id | integer | t | NULL | "" | ""
+row: label | character varying(64) | t | NULL | "" | ""
+row: flag | boolean | f | false | "" | ""
+tag: SELECT 3
+
+=== #8 (line 21)
+SELECT c.conname,pg_catalog.pg_get_constraintdef(c.oid,true),c.contype
+FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_class r ON r.oid=c.conrelid WHERE r.relname='rg_sqlalchemy' ORDER BY 1;
+--
+columns: conname (name) | pg_get_constraintdef (text) | contype (char)
+row: rg_sqlalchemy_pkey | PRIMARY KEY (id) | p
+tag: SELECT 1
+
+=== #9 (line 23)
+SELECT c.relname,n.nspname FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE c.relname='rg_sqlalchemy' ORDER BY 2,1;
+--
+columns: relname (name) | nspname (name)
+row: rg_sqlalchemy | public
+tag: SELECT 1
+
+=== #10 (line 24)
+SELECT i.relname,ix.indisunique,ix.indisprimary,pg_get_indexdef(ix.indexrelid) FROM pg_class i JOIN pg_index ix ON i.oid=ix.indexrelid WHERE ix.indrelid='rg_sqlalchemy'::regclass ORDER BY i.relname;
+--
+columns: relname (name) | indisunique (bool) | indisprimary (bool) | pg_get_indexdef (text)
+row: rg_sqlalchemy_pkey | t | t | CREATE UNIQUE INDEX rg_sqlalchemy_pkey ON public.rg_sqlalchemy USING btree (id)
+tag: SELECT 1
+
+=== #11 (line 25)
+SELECT conname,pg_get_constraintdef(oid,true) FROM pg_constraint WHERE conrelid='rg_sqlalchemy'::regclass ORDER BY 1;
+--
+columns: conname (name) | pg_get_constraintdef (text)
+row: rg_sqlalchemy_pkey | PRIMARY KEY (id)
+tag: SELECT 1
+
+=== #12 (line 26)
+SELECT attname,format_type(atttypid,atttypmod) FROM pg_attribute WHERE attrelid='rg_sqlalchemy'::regclass AND attnum>0 ORDER BY attnum;
+--
+columns: attname (name) | format_type (text)
+row: id | integer
+row: label | character varying(64)
+row: flag | boolean
+tag: SELECT 3
+
+=== #13 (line 27)
+SELECT obj_description('rg_sqlalchemy'::regclass,'pg_class');
+--
+columns: obj_description (text)
+row: NULL
+tag: SELECT 1
+
+=== #14 (line 28)
+SELECT col_description('rg_sqlalchemy'::regclass,2);
+--
+columns: col_description (text)
+row: NULL
+tag: SELECT 1
+
+=== #15 (line 29)
+SELECT has_table_privilege('rg_sqlalchemy','SELECT');
+--
+columns: has_table_privilege (bool)
+row: t
+tag: SELECT 1
+
+=== #16 (line 30)
+SELECT has_table_privilege(current_user,'rg_sqlalchemy','INSERT');
+--
+columns: has_table_privilege (bool)
+row: t
+tag: SELECT 1
+
+=== #17 (line 31)
+SELECT pg_get_indexdef('rg_sqlalchemy_pkey'::regclass);
+--
+columns: pg_get_indexdef (text)
+row: CREATE UNIQUE INDEX rg_sqlalchemy_pkey ON public.rg_sqlalchemy USING btree (id)
+tag: SELECT 1
+
+=== #18 (line 32)
+SELECT to_regclass('public.rg_sqlalchemy')::text;
+--
+columns: to_regclass (text)
+row: rg_sqlalchemy
+tag: SELECT 1
+
+=== #19 (line 35)
+SELECT format_type(23,NULL);
+--
+columns: format_type (text)
+row: integer
+tag: SELECT 1
+
+=== #20 (line 36)
+SELECT format_type(1043,68);
+--
+columns: format_type (text)
+row: character varying(64)
+tag: SELECT 1
+
+=== #21 (line 37)
+SELECT has_schema_privilege('public','USAGE');
+--
+columns: has_schema_privilege (bool)
+row: t
+tag: SELECT 1
+
+=== #22 (line 38)
+SELECT pg_is_in_recovery();
+--
+columns: pg_is_in_recovery (bool)
+row: f
+tag: SELECT 1
+
+=== #23 (line 41)
+DROP TABLE rg_sqlalchemy;
+--
+tag: DROP TABLE

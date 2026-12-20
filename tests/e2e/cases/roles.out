@@ -1,0 +1,929 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE ROLE r_team;
+--
+tag: CREATE ROLE
+
+=== #2 (line 3)
+CREATE ROLE r_lead LOGIN CREATEDB CREATEROLE REPLICATION BYPASSRLS CONNECTION LIMIT 3 VALID UNTIL '2030-01-02' PASSWORD 'test-only';
+--
+tag: CREATE ROLE
+
+=== #3 (line 4)
+CREATE USER r_alice ENCRYPTED PASSWORD 'test-only';
+--
+tag: CREATE ROLE
+
+=== #4 (line 5)
+CREATE ROLE r_bob NOINHERIT;
+--
+tag: CREATE ROLE
+
+=== #5 (line 6)
+CREATE ROLE r_alice;
+--
+ERROR 42710 role "r_alice" already exists
+
+=== #6 (line 7)
+SELECT rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,rolconnlimit,rolpassword,rolvaliduntil FROM pg_roles WHERE rolname LIKE 'r\_%' ORDER BY 1;
+--
+columns: rolname (name 19) | rolsuper (bool 16) | rolinherit (bool 16) | rolcreaterole (bool 16) | rolcreatedb (bool 16) | rolcanlogin (bool 16) | rolreplication (bool 16) | rolbypassrls (bool 16) | rolconnlimit (int4 23) | rolpassword (text 25) | rolvaliduntil (timestamptz 1184)
+row: r_alice | f | t | f | f | t | f | f | -1 | ******** | NULL
+row: r_bob | f | f | f | f | f | f | f | -1 | ******** | NULL
+row: r_lead | f | t | t | t | t | t | t | 3 | ******** | 2030-01-02 00:00:00+00
+row: r_team | f | t | f | f | f | f | f | -1 | ******** | NULL
+tag: SELECT 4
+
+=== #7 (line 8)
+SELECT rolname,rolpassword LIKE 'SCRAM-SHA-256$%' FROM pg_authid WHERE rolname='r_alice';
+--
+columns: rolname (name 19) | ?column? (bool 16)
+row: r_alice | t
+tag: SELECT 1
+
+=== #8 (line 9)
+ALTER ROLE r_lead NOLOGIN NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT -1;
+--
+tag: ALTER ROLE
+
+=== #9 (line 10)
+ALTER ROLE r_lead SET search_path = public;
+--
+tag: ALTER ROLE
+
+=== #10 (line 11)
+SELECT rolname,rolconfig FROM pg_roles WHERE rolname='r_lead';
+--
+columns: rolname (name 19) | rolconfig (? 1009)
+row: r_lead | {search_path=public}
+tag: SELECT 1
+
+=== #11 (line 12)
+ALTER ROLE r_lead RESET search_path;
+--
+tag: ALTER ROLE
+
+=== #12 (line 13)
+ALTER USER r_alice PASSWORD NULL;
+--
+tag: ALTER ROLE
+
+=== #13 (line 14)
+SELECT rolpassword IS NULL FROM pg_authid WHERE rolname='r_alice';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #14 (line 15)
+ALTER USER r_alice PASSWORD 'again';
+--
+tag: ALTER ROLE
+
+=== #15 (line 16)
+SELECT usename,passwd FROM pg_user WHERE usename='r_alice';
+--
+columns: usename (name 19) | passwd (text 25)
+row: r_alice | ********
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT usename,passwd LIKE 'SCRAM-SHA-256$%' FROM pg_shadow WHERE usename='r_alice';
+--
+columns: usename (name 19) | ?column? (bool 16)
+row: r_alice | t
+tag: SELECT 1
+
+=== #17 (line 18)
+CREATE ROLE r_bad CONNECTION LIMIT -2;
+--
+ERROR 22023 invalid connection limit: -2
+
+=== #18 (line 19)
+DROP ROLE IF EXISTS r_absent;
+--
+notice: NOTICE 00000 role "r_absent" does not exist, skipping
+tag: DROP ROLE
+
+=== #19 (line 20)
+CREATE ROLE r_old;
+--
+tag: CREATE ROLE
+
+=== #20 (line 21)
+ALTER ROLE r_old RENAME TO r_renamed;
+--
+tag: ALTER ROLE
+
+=== #21 (line 22)
+DROP USER r_renamed;
+--
+tag: DROP ROLE
+
+=== #22 (line 23)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #23 (line 24)
+CREATE ROLE r_rolled;
+--
+tag: CREATE ROLE
+transaction status: T
+
+=== #24 (line 25)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #25 (line 26)
+SELECT count(*) FROM pg_roles WHERE rolname='r_rolled';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #26 (line 28)
+GRANT r_team TO r_lead WITH ADMIN OPTION;
+--
+tag: GRANT ROLE
+
+=== #27 (line 29)
+GRANT r_lead TO r_alice WITH INHERIT TRUE, SET FALSE;
+--
+tag: GRANT ROLE
+
+=== #28 (line 30)
+GRANT r_team TO r_bob WITH SET TRUE;
+--
+tag: GRANT ROLE
+
+=== #29 (line 31)
+GRANT r_alice TO r_team;
+--
+ERROR 0LP01 role "r_alice" is a member of role "r_team"
+
+=== #30 (line 32)
+SELECT pg_get_userbyid(roleid),pg_get_userbyid(member),admin_option,inherit_option,set_option FROM pg_auth_members WHERE pg_get_userbyid(roleid) LIKE 'r\_%' ORDER BY 1,2;
+--
+columns: pg_get_userbyid (name 19) | pg_get_userbyid (name 19) | admin_option (bool 16) | inherit_option (bool 16) | set_option (bool 16)
+row: r_lead | r_alice | f | t | f
+row: r_team | r_bob | f | f | t
+row: r_team | r_lead | t | t | t
+tag: SELECT 3
+
+=== #31 (line 33)
+SELECT pg_has_role('r_alice','r_team','MEMBER'),pg_has_role('r_alice','r_team','USAGE'),pg_has_role('r_alice','r_team','SET');
+--
+columns: pg_has_role (bool 16) | pg_has_role (bool 16) | pg_has_role (bool 16)
+row: t | t | f
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT pg_has_role('r_bob','r_team','MEMBER'),pg_has_role('r_bob','r_team','USAGE'),pg_has_role('r_bob','r_team','SET');
+--
+columns: pg_has_role (bool 16) | pg_has_role (bool 16) | pg_has_role (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #33 (line 35)
+SET SESSION AUTHORIZATION r_bob;
+--
+tag: SET
+
+=== #34 (line 36)
+SELECT current_user,session_user,current_role,user;
+--
+columns: current_user (name 19) | session_user (name 19) | current_role (name 19) | user (name 19)
+row: r_bob | r_bob | r_bob | r_bob
+tag: SELECT 1
+
+=== #35 (line 37)
+SET ROLE r_alice;
+--
+ERROR 42501 permission denied to set role "r_alice"
+
+=== #36 (line 38)
+SET ROLE r_team;
+--
+tag: SET
+
+=== #37 (line 39)
+SELECT current_user,session_user,current_role,user;
+--
+columns: current_user (name 19) | session_user (name 19) | current_role (name 19) | user (name 19)
+row: r_team | r_bob | r_team | r_team
+tag: SELECT 1
+
+=== #38 (line 40)
+RESET ROLE;
+--
+tag: RESET
+
+=== #39 (line 41)
+SELECT role_name FROM information_schema.enabled_roles WHERE role_name LIKE 'r\_%' ORDER BY 1;
+--
+columns: role_name (name 19)
+row: r_bob
+tag: SELECT 1
+
+=== #40 (line 42)
+SELECT grantee,role_name,is_grantable::text FROM information_schema.applicable_roles WHERE role_name LIKE 'r\_%' ORDER BY 1,2;
+--
+columns: grantee (name 19) | role_name (name 19) | is_grantable (text 25)
+row: r_bob | r_team | NO
+tag: SELECT 1
+
+=== #41 (line 43)
+SELECT rolpassword FROM pg_authid;
+--
+ERROR 42501 permission denied for table pg_authid
+
+=== #42 (line 44)
+SELECT passwd FROM pg_shadow;
+--
+ERROR 42501 permission denied for view pg_shadow
+
+=== #43 (line 45)
+CREATE ROLE r_intruder;
+--
+ERROR 42501 permission denied to create role
+
+=== #44 (line 46)
+CREATE TABLE r_denied(i int);
+--
+ERROR 42501 permission denied for schema public [position 14]
+
+=== #45 (line 47)
+RESET SESSION AUTHORIZATION;
+--
+tag: RESET
+
+=== #46 (line 48)
+REVOKE ADMIN OPTION FOR r_team FROM r_lead;
+--
+tag: REVOKE ROLE
+
+=== #47 (line 49)
+REVOKE r_lead FROM r_alice;
+--
+tag: REVOKE ROLE
+
+=== #48 (line 50)
+REVOKE r_team FROM r_bob;
+--
+tag: REVOKE ROLE
+
+=== #49 (line 51)
+REVOKE r_team FROM r_lead;
+--
+tag: REVOKE ROLE
+
+=== #50 (line 53)
+CREATE SCHEMA r_lab AUTHORIZATION r_lead;
+--
+tag: CREATE SCHEMA
+
+=== #51 (line 54)
+GRANT USAGE ON SCHEMA r_lab TO r_team;
+--
+tag: GRANT
+
+=== #52 (line 55)
+GRANT r_team TO r_alice,r_bob;
+--
+tag: GRANT ROLE
+
+=== #53 (line 56)
+ALTER DEFAULT PRIVILEGES FOR ROLE r_lead IN SCHEMA r_lab GRANT SELECT ON TABLES TO r_team;
+--
+tag: ALTER DEFAULT PRIVILEGES
+
+=== #54 (line 57)
+SET ROLE r_lead;
+--
+tag: SET
+
+=== #55 (line 58)
+CREATE TABLE r_lab.books(id int PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #56 (line 59)
+INSERT INTO r_lab.books VALUES (1,'one'),(2,'two');
+--
+tag: INSERT 0 2
+
+=== #57 (line 60)
+CREATE TABLE r_lab.stock(id int);
+--
+tag: CREATE TABLE
+
+=== #58 (line 61)
+SELECT pg_get_userbyid(relowner),relacl::text FROM pg_class WHERE relname='books';
+--
+columns: pg_get_userbyid (name 19) | relacl (text 25)
+row: r_lead | {r_team=r/r_lead,r_lead=arwdDxtm/r_lead}
+tag: SELECT 1
+
+=== #59 (line 62)
+RESET ROLE;
+--
+tag: RESET
+
+=== #60 (line 63)
+ALTER DEFAULT PRIVILEGES FOR ROLE r_lead IN SCHEMA r_lab REVOKE SELECT ON TABLES FROM r_team;
+--
+tag: ALTER DEFAULT PRIVILEGES
+
+=== #61 (line 64)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #62 (line 65)
+SELECT * FROM r_lab.books ORDER BY id;
+--
+columns: id (int4 23) | label (text 25)
+row: 1 | one
+row: 2 | two
+tag: SELECT 2
+
+=== #63 (line 66)
+ALTER TABLE r_lab.books ADD COLUMN n int;
+--
+ERROR 42501 must be owner of table books
+
+=== #64 (line 67)
+DROP TABLE r_lab.books;
+--
+ERROR 42501 must be owner of table books
+
+=== #65 (line 68)
+TRUNCATE r_lab.books;
+--
+ERROR 42501 permission denied for table books
+
+=== #66 (line 69)
+SELECT * FROM r_lab.stock;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #67 (line 70)
+RESET ROLE;
+--
+tag: RESET
+
+=== #68 (line 71)
+REVOKE SELECT ON ALL TABLES IN SCHEMA r_lab FROM r_team;
+--
+tag: REVOKE
+
+=== #69 (line 72)
+GRANT SELECT(id), INSERT(id), UPDATE(label), REFERENCES(id) ON r_lab.books TO r_alice;
+--
+tag: GRANT
+
+=== #70 (line 73)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #71 (line 74)
+SELECT id FROM r_lab.books ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #72 (line 75)
+SELECT label FROM r_lab.books;
+--
+ERROR 42501 permission denied for table books
+
+=== #73 (line 76)
+SELECT id FROM r_lab.books WHERE label='one';
+--
+ERROR 42501 permission denied for table books
+
+=== #74 (line 77)
+SELECT * FROM r_lab.books;
+--
+ERROR 42501 permission denied for table books
+
+=== #75 (line 78)
+SELECT count(*) FROM r_lab.books;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #76 (line 79)
+INSERT INTO r_lab.books(id) VALUES(3);
+--
+tag: INSERT 0 1
+
+=== #77 (line 80)
+INSERT INTO r_lab.books(id,label) VALUES(4,'four');
+--
+ERROR 42501 permission denied for table books
+
+=== #78 (line 81)
+UPDATE r_lab.books SET label='new' WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #79 (line 82)
+UPDATE r_lab.books SET label=label WHERE id=1;
+--
+ERROR 42501 permission denied for table books
+
+=== #80 (line 83)
+DELETE FROM r_lab.books;
+--
+ERROR 42501 permission denied for table books
+
+=== #81 (line 84)
+EXPLAIN SELECT * FROM r_lab.books;
+--
+ERROR 42501 permission denied for table books
+
+=== #82 (line 85)
+SELECT has_column_privilege('r_lab.books','label','update');
+--
+columns: has_column_privilege (bool 16)
+row: t
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT has_table_privilege('r_lab.books','select');
+--
+columns: has_table_privilege (bool 16)
+row: f
+tag: SELECT 1
+
+=== #84 (line 87)
+RESET ROLE;
+--
+tag: RESET
+
+=== #85 (line 88)
+GRANT SELECT ON r_lab.books TO r_alice WITH GRANT OPTION;
+--
+tag: GRANT
+
+=== #86 (line 89)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #87 (line 90)
+GRANT SELECT ON r_lab.books TO r_bob;
+--
+tag: GRANT
+
+=== #88 (line 91)
+RESET ROLE;
+--
+tag: RESET
+
+=== #89 (line 92)
+REVOKE GRANT OPTION FOR SELECT ON r_lab.books FROM r_alice RESTRICT;
+--
+ERROR 2BP01 dependent privileges exist
+
+=== #90 (line 93)
+REVOKE GRANT OPTION FOR SELECT ON r_lab.books FROM r_alice CASCADE;
+--
+tag: REVOKE
+
+=== #91 (line 94)
+SELECT has_table_privilege('r_bob','r_lab.books','select');
+--
+columns: has_table_privilege (bool 16)
+row: f
+tag: SELECT 1
+
+=== #92 (line 95)
+REVOKE ALL PRIVILEGES ON r_lab.books FROM r_alice;
+--
+tag: REVOKE
+
+=== #93 (line 96)
+GRANT ALL ON ALL TABLES IN SCHEMA r_lab TO r_team;
+--
+tag: GRANT
+
+=== #94 (line 97)
+SELECT grantee,privilege_type::text,is_grantable::text FROM information_schema.table_privileges WHERE table_name='books' AND grantee='r_team' ORDER BY 2;
+--
+columns: grantee (name 19) | privilege_type (text 25) | is_grantable (text 25)
+row: r_team | DELETE | NO
+row: r_team | INSERT | NO
+row: r_team | REFERENCES | NO
+row: r_team | SELECT | NO
+row: r_team | TRIGGER | NO
+row: r_team | TRUNCATE | NO
+row: r_team | UPDATE | NO
+tag: SELECT 7
+
+=== #95 (line 98)
+SELECT grantee,column_name,privilege_type::text FROM information_schema.column_privileges WHERE table_name='books' AND grantee='r_team' ORDER BY 2,3;
+--
+columns: grantee (name 19) | column_name (name 19) | privilege_type (text 25)
+row: r_team | id | INSERT
+row: r_team | id | REFERENCES
+row: r_team | id | SELECT
+row: r_team | id | UPDATE
+row: r_team | label | INSERT
+row: r_team | label | REFERENCES
+row: r_team | label | SELECT
+row: r_team | label | UPDATE
+tag: SELECT 8
+
+=== #96 (line 99)
+SELECT grantee,privilege_type::text FROM information_schema.role_table_grants WHERE table_name='stock' AND grantee='r_team' ORDER BY 2;
+--
+columns: grantee (name 19) | privilege_type (text 25)
+row: r_team | DELETE
+row: r_team | INSERT
+row: r_team | REFERENCES
+row: r_team | SELECT
+row: r_team | TRIGGER
+row: r_team | TRUNCATE
+row: r_team | UPDATE
+tag: SELECT 7
+
+=== #97 (line 100)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #98 (line 101)
+PREPARE r_read AS SELECT id FROM r_lab.books ORDER BY 1;
+--
+tag: PREPARE
+
+=== #99 (line 102)
+EXECUTE r_read;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #100 (line 103)
+RESET ROLE;
+--
+tag: RESET
+
+=== #101 (line 104)
+REVOKE SELECT ON r_lab.books FROM r_team;
+--
+tag: REVOKE
+
+=== #102 (line 105)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #103 (line 106)
+EXECUTE r_read;
+--
+ERROR 42501 permission denied for table books
+
+=== #104 (line 107)
+DEALLOCATE r_read;
+--
+tag: DEALLOCATE
+
+=== #105 (line 108)
+RESET ROLE;
+--
+tag: RESET
+
+=== #106 (line 109)
+REVOKE ALL ON ALL TABLES IN SCHEMA r_lab FROM r_team;
+--
+tag: REVOKE
+
+=== #107 (line 110)
+DROP TABLE r_lab.stock,r_lab.books;
+--
+tag: DROP TABLE
+
+=== #108 (line 111)
+DROP SCHEMA r_lab;
+--
+tag: DROP SCHEMA
+
+=== #109 (line 113)
+CREATE TABLE r_owned(i int);
+--
+tag: CREATE TABLE
+
+=== #110 (line 114)
+ALTER TABLE r_owned OWNER TO r_lead;
+--
+tag: ALTER TABLE
+
+=== #111 (line 115)
+DROP ROLE r_lead;
+--
+ERROR 2BP01 role "r_lead" cannot be dropped because some objects depend on it [DETAIL: owner of table r_owned]
+
+=== #112 (line 116)
+REASSIGN OWNED BY r_lead TO r_alice;
+--
+tag: REASSIGN OWNED
+
+=== #113 (line 117)
+SELECT tableowner FROM pg_tables WHERE tablename='r_owned';
+--
+columns: tableowner (name 19)
+row: r_alice
+tag: SELECT 1
+
+=== #114 (line 118)
+GRANT SELECT ON r_owned TO r_bob;
+--
+tag: GRANT
+
+=== #115 (line 119)
+DROP ROLE r_bob;
+--
+ERROR 2BP01 role "r_bob" cannot be dropped because some objects depend on it [DETAIL: privileges for table r_owned]
+
+=== #116 (line 120)
+DROP OWNED BY r_bob;
+--
+tag: DROP OWNED
+
+=== #117 (line 121)
+DROP OWNED BY r_alice;
+--
+tag: DROP OWNED
+
+=== #118 (line 122)
+SELECT to_regclass('r_owned') IS NULL;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #119 (line 124)
+CREATE TABLE r_secret(i int);
+--
+tag: CREATE TABLE
+
+=== #120 (line 125)
+INSERT INTO r_secret VALUES(41);
+--
+tag: INSERT 0 1
+
+=== #121 (line 126)
+CREATE FUNCTION r_read_secret() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public AS 'select i from r_secret';
+--
+tag: CREATE FUNCTION
+
+=== #122 (line 127)
+CREATE FUNCTION r_invoker() RETURNS int LANGUAGE sql SECURITY INVOKER AS 'select i from public.r_secret';
+--
+tag: CREATE FUNCTION
+
+=== #123 (line 128)
+REVOKE EXECUTE ON FUNCTION r_read_secret() FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #124 (line 129)
+SELECT has_function_privilege('r_alice','r_read_secret()','execute');
+--
+columns: has_function_privilege (bool 16)
+row: f
+tag: SELECT 1
+
+=== #125 (line 130)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #126 (line 131)
+SELECT r_read_secret();
+--
+ERROR 42501 permission denied for function r_read_secret
+
+=== #127 (line 132)
+SELECT r_invoker();
+--
+ERROR 42501 permission denied for table r_secret
+
+=== #128 (line 133)
+RESET ROLE;
+--
+tag: RESET
+
+=== #129 (line 134)
+GRANT EXECUTE ON FUNCTION r_read_secret() TO r_team;
+--
+tag: GRANT
+
+=== #130 (line 135)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #131 (line 136)
+SELECT r_read_secret();
+--
+columns: r_read_secret (int4 23)
+row: 41
+tag: SELECT 1
+
+=== #132 (line 137)
+RESET ROLE;
+--
+tag: RESET
+
+=== #133 (line 138)
+DROP FUNCTION r_read_secret();
+--
+tag: DROP FUNCTION
+
+=== #134 (line 139)
+DROP FUNCTION r_invoker();
+--
+tag: DROP FUNCTION
+
+=== #135 (line 140)
+DROP TABLE r_secret;
+--
+tag: DROP TABLE
+
+=== #136 (line 142)
+CREATE TABLE r_private(i int,tenant text);
+--
+tag: CREATE TABLE
+
+=== #137 (line 143)
+INSERT INTO r_private VALUES(1,'r_alice'),(2,'r_bob'),(3,'r_alice');
+--
+tag: INSERT 0 3
+
+=== #138 (line 144)
+GRANT SELECT,INSERT,UPDATE,DELETE ON r_private TO r_team;
+--
+tag: GRANT
+
+=== #139 (line 145)
+ALTER TABLE r_private ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #140 (line 146)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #141 (line 147)
+SELECT * FROM r_private;
+--
+columns: i (int4 23) | tenant (text 25)
+tag: SELECT 0
+
+=== #142 (line 148)
+RESET ROLE;
+--
+tag: RESET
+
+=== #143 (line 149)
+CREATE POLICY tenant ON r_private FOR ALL TO r_team USING (tenant = current_user) WITH CHECK (tenant = current_user);
+--
+tag: CREATE POLICY
+
+=== #144 (line 150)
+CREATE POLICY small ON r_private AS RESTRICTIVE USING (i < 3);
+--
+tag: CREATE POLICY
+
+=== #145 (line 151)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #146 (line 152)
+SELECT * FROM r_private ORDER BY 1;
+--
+columns: i (int4 23) | tenant (text 25)
+row: 1 | r_alice
+tag: SELECT 1
+
+=== #147 (line 153)
+INSERT INTO r_private VALUES(2,'r_bob');
+--
+ERROR 42501 new row violates row-level security policy for table "r_private"
+
+=== #148 (line 154)
+UPDATE r_private SET tenant='r_bob';
+--
+ERROR 42501 new row violates row-level security policy for table "r_private"
+
+=== #149 (line 155)
+DELETE FROM r_private WHERE i=3;
+--
+tag: DELETE 0
+
+=== #150 (line 156)
+SELECT count(*) FROM r_private;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #151 (line 157)
+RESET ROLE;
+--
+tag: RESET
+
+=== #152 (line 158)
+ALTER POLICY small ON r_private USING (i < 5);
+--
+tag: ALTER POLICY
+
+=== #153 (line 159)
+ALTER TABLE r_private OWNER TO r_alice;
+--
+tag: ALTER TABLE
+
+=== #154 (line 160)
+SET ROLE r_alice;
+--
+tag: SET
+
+=== #155 (line 161)
+SELECT count(*) FROM r_private;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #156 (line 162)
+ALTER TABLE r_private FORCE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #157 (line 163)
+SELECT count(*) FROM r_private;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #158 (line 164)
+ALTER TABLE r_private NO FORCE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #159 (line 165)
+RESET ROLE;
+--
+tag: RESET
+
+=== #160 (line 166)
+SELECT policyname,permissive,cmd,roles::text FROM pg_policies WHERE tablename='r_private' ORDER BY 1;
+--
+columns: policyname (name 19) | permissive (text 25) | cmd (text 25) | roles (text 25)
+row: small | RESTRICTIVE | ALL | {public}
+row: tenant | PERMISSIVE | ALL | {r_team}
+tag: SELECT 2
+
+=== #161 (line 167)
+DROP POLICY tenant ON r_private;
+--
+tag: DROP POLICY
+
+=== #162 (line 168)
+DROP POLICY small ON r_private;
+--
+tag: DROP POLICY
+
+=== #163 (line 169)
+ALTER TABLE r_private DISABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #164 (line 170)
+DROP TABLE r_private;
+--
+tag: DROP TABLE
+
+=== #165 (line 171)
+DROP ROLE r_team,r_lead,r_alice,r_bob;
+--
+tag: DROP ROLE

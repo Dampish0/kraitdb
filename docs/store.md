@@ -1,0 +1,140 @@
+# M2 durable store
+
+Depend on `//crates/store` and `//crates/types`. All fallible calls return
+`Result<T, types::SqlError>`. The table gives the success type.
+
+| Call | T |
+| --- | --- |
+| `Store::open(dir: &str, options: Options)` | Store |
+| `store.begin()` | Txn |
+| `store.checkpoint()`, `store.close()` | () |
+| `tx.create_relation()` | u32 |
+| `tx.drop_relation(rel)` | () |
+| `tx.catalog_put(key, &[u8])`, `tx.catalog_delete(key)` | () |
+| `tx.catalog_scan()` | Vec<(u32, Vec<u8>)> |
+| `tx.insert(rel, &[Value])`, `tx.update(rel, tid, &[Value])` | Tid |
+| `tx.delete(rel, tid)` | () |
+| `tx.get(rel, tid)` | Option<Vec<Value>> |
+| `tx.scan(rel)` | Vec<(Tid, Vec<Value>)> |
+| `tx.rollback_to(mark)`, `tx.commit()`, `tx.abort()` | () |
+| `encode_row(&[Value])`, `decode_row(&[u8])` | Vec<u8>, Vec<Value> respectively |
+
+## Engine port
+
+Use one store per directory. The store holds the cluster lock. Both readers
+and writers take the single transaction reservation. Keep an owned
+`Option<Txn>` on the engine. A second begin on the same thread would wait
+for itself. At startup scan the catalog and reconstruct table definitions.
+Rebuild primary key sets from `scan`. The engine still owns expression
+serialization, defaults, constraints and any caches.
+
+Start a transaction per Query message. Before each statement call the
+infallible `let mark = tx.mark()`. On failure call `tx.rollback_to(mark)`
+and revert any corresponding cache changes. End the batch with commit or
+abort. For SQL COMMIT or ROLLBACK inside a batch, finish the old transaction
+and begin another. Finish calls take `&mut self` and release the reservation
+immediately on success. A stale savepoint gives 3B001.
+
+Use the returned relation id as the table OID. Put the definition under
+that key in the same transaction. Delete both on DROP. Keys are independent
+of the registry. Put replaces an existing entry and deleting a missing key
+succeeds. Catalog values have at most 8155 bytes. Heap rows have at most
+8160 encoded bytes (54000). TIDs are `(u32, u16)`. Scan materializes rows
+in TID order so mutations cannot revisit moved rows. Always retain the
+new TID from update. Deleted slots are immediately reusable.
+
+Call abort after a failed append. If rollback fails or a writer is
+abandoned, drop all handles and reopen for recovery. A failed durability
+barrier after appending Commit gives 08007 and shuts the handle down.
+The device may have persisted the decision despite the error. Recovery
+determines the outcome. Never retry a failed sync to declare success.
+Post-commit unlink failure leaves a file for startup cleanup.
+
+## Formats and ordering
+
+All integers are little endian. Rows begin with version 1 (u8) and a u32
+column count. Tags 0, 1 and 2 mean NULL, false and true. Tags 3 through
+7 carry i32, i64, raw f64 bits, u32 length plus UTF-8 bytes, or i128
+mantissa and u32 scale. The decoder rejects unknown tags, truncation,
+invalid UTF-8 and trailing bytes. Float payloads and numeric scale survive.
+
+System heap 1 stores a tag and u32 key followed by bytes. Tag 0 registers
+a live relation with an empty value. Tag 1 holds opaque engine metadata.
+Both use the same heap, redo and undo as user tables.
+
+Logical WAL payloads have three tag values.
+
+* 0 followed by u32 OID reserves an id, starting at 16384. Force this
+  xid-zero record before creating the file, then sync the base directory.
+  An aborted create consumes an id.
+* 1 followed by relation u32, block u32, slot u16 and old slot count u16
+  records a vacant slot.
+* 2 has the same header followed by the former tuple bytes.
+
+The transaction links each row change to the preceding logical record or
+CLR. A page move has two changes. Heap callbacks append logical undo once
+per changed page before its xid-zero PageRedo operations, even for full
+images. A failed append can leave any prefix. Undo restores the original
+slot and releases an appended line pointer so a previous shrink can be
+undone. Both a missing forward change and a repeated inverse are safe.
+
+Runtime rollback appends a redo image then a CLR carrying the original
+record start and previous end. Restart uses PageOp tag 7 for compact
+inverse redo (slot, old count, length as u16 each, then bytes, with length
+65535 denoting vacancy). The retained log covers the original page image.
+Recovery forces groups of at most 128 inverse/CLR pairs before applying
+them. Page LSN checks make repeated recovery safe. Abort ends a completed
+undo chain. A partial rollback leaves the CLR chain for subsequent undo.
+
+Dropping only hides a heap and deletes the registry row until commit.
+Always force a drop commit before discarding frames and unlinking.
+Likewise force the inverse registry change before removing a rolled-back
+create. Startup skips redo for absent files, then checks that every live
+registration has a file and removes unregistered files. OIDs never alias
+those old WAL references.
+
+## Checkpoints and restart
+
+`Options::default()` selects 256 frames, 64 MiB WAL segments, synchronous
+commit and a 16 MiB checkpoint trigger. Set `frames` to at least two for
+moving updates. Keep `segment_size` fixed across opens. Set
+`checkpoint_bytes` to zero for explicit checkpoints only. The byte trigger
+runs at begin. With `synchronous_commit = false` a crash may lose recent
+commits. Eviction, subsequent synchronous work, checkpoints and close
+drive WAL flushes. There is no timer thread.
+
+An active checkpoint retains the last quiescent writeback boundary.
+The dirty table includes first changes since that boundary, even after
+eviction. The active xid and last link allow undo across checkpoints.
+A quiescent checkpoint flushes the pool under the writer lock and syncs
+all live relation files before advancing the boundary. Both set the
+full-image horizon and release the writer lock for WAL publication.
+Retry on concurrent append. Checkpoint flag bit 0 means the redo boundary
+also covers every undo and CLR reference. After durable control publication
+delete whole segments ending at or before that boundary and sync wal/.
+
+Open always recovers, including after clean shutdown. It reports analysis,
+redo, undo, CLR replay, WAL end and total open microseconds on stderr.
+Finish all transactions before consuming the store with close. Close
+checkpoints and marks control clean. Dropping alone does no shutdown I/O.
+
+## SIGKILL workload
+
+In the WSL build copy, with TEST_TMPDIR set to an existing scratch directory,
+run the following commands.
+
+```sh
+bazel build //tests/crash:crashload
+bash tests/crash/run.sh
+bash tests/crash/run.sh 50 --tiny
+```
+
+Each run keeps one cluster across kills and leaves the last logs in the
+printed scratch directory. Tiny uses two frames, 16 KiB segments and a
+128 KiB trigger. PLAN precedes commit and ACK follows its return. The
+driver accepts the last ACK or exactly its outstanding PLAN, carrying the
+verified baseline forward even if the next writer dies before output.
+The account marker holds the commit sequence. Every 256th commit rotates
+history and records 2048 transfers. Verification recomputes every transfer
+since rotation, both balances, the conserved sum and the full logical
+checksum. Recovery timings cover open and exclude invariant checking.

@@ -1,0 +1,122 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_srf;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #3 (line 5)
+CREATE TABLE m_srf(b jsonb);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+INSERT INTO m_srf VALUES ('[1,2,null]'),('[3]');
+--
+tag: INSERT 0 2
+
+=== #5 (line 7)
+UPDATE m_srf SET b=b||'[4]';
+--
+tag: UPDATE 2
+
+=== #6 (line 8)
+SELECT b,e.v,e.i FROM m_srf,jsonb_array_elements_text(b) WITH ORDINALITY AS e(v,i) ORDER BY b,e.i;
+--
+columns: b (? 3802) | v (text 25) | i (int8 20)
+row: [3, 4] | 3 | 1
+row: [3, 4] | 4 | 2
+row: [1, 2, null, 4] | 1 | 1
+row: [1, 2, null, 4] | 2 | 2
+row: [1, 2, null, 4] | NULL | 3
+row: [1, 2, null, 4] | 4 | 4
+tag: SELECT 6
+
+=== #7 (line 9)
+SELECT * FROM jsonb_each('{"a":1,"b":true}') ORDER BY key;
+--
+columns: key (text 25) | value (? 3802)
+row: a | 1
+row: b | true
+tag: SELECT 2
+
+=== #8 (line 10)
+SELECT * FROM json_each_text('{"a":1,"b":null}') ORDER BY key;
+--
+columns: key (text 25) | value (text 25)
+row: a | 1
+row: b | NULL
+tag: SELECT 2
+
+=== #9 (line 11)
+SELECT * FROM json_object_keys('{"a":1,"b":2}') AS k ORDER BY k;
+--
+columns: k (text 25)
+row: a
+row: b
+tag: SELECT 2
+
+=== #10 (line 12)
+SELECT * FROM generate_series(3,1,-1) AS g(i) ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #11 (line 13)
+SELECT * FROM generate_series(1.0,2.0,0.5) AS g ORDER BY g;
+--
+columns: g (numeric 1700)
+row: 1.0
+row: 1.5
+row: 2.0
+tag: SELECT 3
+
+=== #12 (line 14)
+SELECT * FROM generate_series(timestamp '2024-02-28',timestamp '2024-03-01',interval '1 day') AS g ORDER BY g;
+--
+columns: g (timestamp 1114)
+row: 2024-02-28 00:00:00
+row: 2024-02-29 00:00:00
+row: 2024-03-01 00:00:00
+tag: SELECT 3
+
+=== #13 (line 15)
+SELECT * FROM unnest(ARRAY['c d','a',NULL]) AS t(v) ORDER BY v;
+--
+columns: v (text 25)
+row: a
+row: c d
+row: NULL
+tag: SELECT 3
+
+=== #14 (line 16)
+SELECT * FROM generate_series(1,2,0);
+--
+ERROR 22023 step size cannot equal zero
+
+=== #15 (line 17)
+SELECT e.v FROM m_srf CROSS JOIN LATERAL jsonb_array_elements(b) AS e(v) ORDER BY e.v;
+--
+columns: v (? 3802)
+row: null
+row: 1
+row: 2
+row: 3
+row: 4
+row: 4
+tag: SELECT 6
+
+=== #16 (line 18)
+DROP TABLE m_srf;
+--
+tag: DROP TABLE

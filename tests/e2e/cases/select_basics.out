@@ -1,0 +1,242 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS sel_t;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+-- setup
+DROP TABLE IF EXISTS sel_empty;
+--
+(setup: output not checked)
+
+=== #3 (line 9)
+CREATE TABLE sel_t (id int, name text, score float8, active bool);
+--
+tag: CREATE TABLE
+
+=== #4 (line 10)
+INSERT INTO sel_t VALUES (1, 'alice', 9.5, true), (2, 'bob', 7.25, false), (3, 'carol', NULL, true);
+--
+tag: INSERT 0 3
+
+=== #5 (line 11)
+CREATE TABLE sel_empty (x int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 13)
+SELECT * FROM sel_t ORDER BY id;
+--
+columns: id (int4 23) | name (text 25) | score (float8 701) | active (bool 16)
+row: 1 | alice | 9.5 | t
+row: 2 | bob | 7.25 | f
+row: 3 | carol | NULL | t
+tag: SELECT 3
+
+=== #7 (line 14)
+SELECT name, id FROM sel_t ORDER BY id;
+--
+columns: name (text 25) | id (int4 23)
+row: alice | 1
+row: bob | 2
+row: carol | 3
+tag: SELECT 3
+
+=== #8 (line 15)
+SELECT sel_t.id, sel_t.name FROM sel_t ORDER BY sel_t.id;
+--
+columns: id (int4 23) | name (text 25)
+row: 1 | alice
+row: 2 | bob
+row: 3 | carol
+tag: SELECT 3
+
+=== #9 (line 16)
+SELECT id AS ident, name AS "Name", id + 1 AS next FROM sel_t ORDER BY id;
+--
+columns: ident (int4 23) | Name (text 25) | next (int4 23)
+row: 1 | alice | 2
+row: 2 | bob | 3
+row: 3 | carol | 4
+tag: SELECT 3
+
+=== #10 (line 17)
+SELECT id, id, id * 10 FROM sel_t ORDER BY id;
+--
+columns: id (int4 23) | id (int4 23) | ?column? (int4 23)
+row: 1 | 1 | 10
+row: 2 | 2 | 20
+row: 3 | 3 | 30
+tag: SELECT 3
+
+=== #11 (line 18)
+SELECT * FROM sel_empty;
+--
+columns: x (int4 23)
+tag: SELECT 0
+
+=== #12 (line 19)
+SELECT x + 1 AS y FROM sel_empty;
+--
+columns: y (int4 23)
+tag: SELECT 0
+
+=== #13 (line 20)
+SELECT 42 FROM sel_t ORDER BY id;
+--
+columns: ?column? (int4 23)
+row: 42
+row: 42
+row: 42
+tag: SELECT 3
+
+=== #14 (line 23)
+SELECT 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 24)
+SELECT 1 + 1;
+--
+columns: ?column? (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #16 (line 25)
+SELECT 'abc';
+--
+columns: ?column? (text 25)
+row: abc
+tag: SELECT 1
+
+=== #17 (line 26)
+SELECT NULL;
+--
+columns: ?column? (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #18 (line 27)
+SELECT true, false;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #19 (line 28)
+SELECT -id FROM sel_t WHERE id = 1;
+--
+columns: ?column? (int4 23)
+row: -1
+tag: SELECT 1
+
+=== #20 (line 29)
+SELECT CAST(1 AS bigint), 1::int8, '1'::text, 2::integer, CAST(3 AS double precision);
+--
+columns: int8 (int8 20) | int8 (int8 20) | text (text 25) | int4 (int4 23) | float8 (float8 701)
+row: 1 | 1 | 1 | 2 | 3
+tag: SELECT 1
+
+=== #21 (line 30)
+SELECT 'x'::varchar, 'y'::varchar(3), 'z'::character varying;
+--
+columns: varchar (varchar 1043) | varchar (varchar 1043) | varchar (varchar 1043)
+row: x | y | z
+tag: SELECT 1
+
+=== #22 (line 31)
+SELECT upper(name), length(name), abs(id) FROM sel_t WHERE id = 1;
+--
+columns: upper (text 25) | length (int4 23) | abs (int4 23)
+row: ALICE | 5 | 1
+tag: SELECT 1
+
+=== #23 (line 32)
+SELECT id IS NULL, name || '!' FROM sel_t WHERE id = 1;
+--
+columns: ?column? (bool 16) | ?column? (text 25)
+row: f | alice!
+tag: SELECT 1
+
+=== #24 (line 33)
+SELECT name AS id FROM sel_t WHERE id = 2;
+--
+columns: id (text 25)
+row: bob
+tag: SELECT 1
+
+=== #25 (line 36)
+SELECT 2147483647, 2147483648, 9223372036854775807, -2147483648, -2147483649, -9223372036854775808;
+--
+columns: ?column? (int4 23) | ?column? (int8 20) | ?column? (int8 20) | ?column? (int4 23) | ?column? (int8 20) | ?column? (int8 20)
+row: 2147483647 | 2147483648 | 9223372036854775807 | -2147483648 | -2147483649 | -9223372036854775808
+tag: SELECT 1
+
+=== #26 (line 37)
+SELECT 0, 007, -0;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23)
+row: 0 | 7 | 0
+tag: SELECT 1
+
+=== #27 (line 41)
+SELECT 'it''s', '', 'a\b', 'tab	here', 'héllo wörld ✓', '"quoted"', 'pipe|bar', 'NULL';
+--
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25)
+row: it's | "" | "a\\b" | "tab\there" | héllo wörld ✓ | "\"quoted\"" | "pipe|bar" | "NULL"
+tag: SELECT 1
+
+=== #28 (line 42)
+SELECT 'multi
+line';
+--
+columns: ?column? (text 25)
+row: "multi\nline"
+tag: SELECT 1
+
+=== #29 (line 45)
+SELECT /* block comment */ 1 AS one -- line comment
+, 2 AS two;
+--
+columns: one (int4 23) | two (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #30 (line 47)
+SELECT /* nested /* block */ comment */ 3 AS three;
+--
+columns: three (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #31 (line 50)
+SELECT;
+--
+columns: (none)
+row: (none)
+tag: SELECT 1
+
+=== #32 (line 51)
+SELECT FROM sel_t ORDER BY id;
+--
+columns: (none)
+row: (none)
+row: (none)
+row: (none)
+tag: SELECT 3
+
+=== #33 (line 53)
+DROP TABLE sel_t;
+--
+tag: DROP TABLE
+
+=== #34 (line 54)
+DROP TABLE sel_empty;
+--
+tag: DROP TABLE

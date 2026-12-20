@@ -1,0 +1,179 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_idx (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_idx VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+CREATE INDEX rg_ix0 ON rg_idx (id);
+--
+tag: CREATE INDEX
+
+=== #4 (line 9)
+REINDEX INDEX rg_ix0;
+--
+tag: REINDEX
+
+=== #5 (line 10)
+DROP INDEX IF EXISTS rg_ix0;
+--
+tag: DROP INDEX
+
+=== #6 (line 11)
+CREATE INDEX rg_ix1 ON rg_idx (n DESC NULLS FIRST);
+--
+tag: CREATE INDEX
+
+=== #7 (line 12)
+REINDEX INDEX rg_ix1;
+--
+tag: REINDEX
+
+=== #8 (line 13)
+DROP INDEX IF EXISTS rg_ix1;
+--
+tag: DROP INDEX
+
+=== #9 (line 14)
+CREATE INDEX rg_ix2 ON rg_idx (g,n);
+--
+tag: CREATE INDEX
+
+=== #10 (line 15)
+REINDEX INDEX rg_ix2;
+--
+tag: REINDEX
+
+=== #11 (line 16)
+DROP INDEX IF EXISTS rg_ix2;
+--
+tag: DROP INDEX
+
+=== #12 (line 17)
+CREATE INDEX rg_ix3 ON rg_idx (lower(s));
+--
+tag: CREATE INDEX
+
+=== #13 (line 18)
+REINDEX INDEX rg_ix3;
+--
+tag: REINDEX
+
+=== #14 (line 19)
+DROP INDEX IF EXISTS rg_ix3;
+--
+tag: DROP INDEX
+
+=== #15 (line 20)
+CREATE INDEX rg_ix4 ON rg_idx (id) WHERE n>1;
+--
+tag: CREATE INDEX
+
+=== #16 (line 21)
+REINDEX INDEX rg_ix4;
+--
+tag: REINDEX
+
+=== #17 (line 22)
+DROP INDEX IF EXISTS rg_ix4;
+--
+tag: DROP INDEX
+
+=== #18 (line 23)
+CREATE INDEX rg_ix5 ON rg_idx (g) INCLUDE (s);
+--
+tag: CREATE INDEX
+
+=== #19 (line 24)
+REINDEX INDEX rg_ix5;
+--
+tag: REINDEX
+
+=== #20 (line 25)
+DROP INDEX IF EXISTS rg_ix5;
+--
+tag: DROP INDEX
+
+=== #21 (line 26)
+CREATE INDEX rg_ix6 ON rg_idx USING hash (s);
+--
+tag: CREATE INDEX
+
+=== #22 (line 27)
+REINDEX INDEX rg_ix6;
+--
+tag: REINDEX
+
+=== #23 (line 28)
+DROP INDEX IF EXISTS rg_ix6;
+--
+tag: DROP INDEX
+
+=== #24 (line 29)
+CREATE INDEX rg_ix7 ON rg_idx (n) WITH (fillfactor=80);
+--
+tag: CREATE INDEX
+
+=== #25 (line 30)
+REINDEX INDEX rg_ix7;
+--
+tag: REINDEX
+
+=== #26 (line 31)
+DROP INDEX IF EXISTS rg_ix7;
+--
+tag: DROP INDEX
+
+=== #27 (line 32)
+CREATE INDEX rg_ix8 ON rg_idx (missing);
+--
+ERROR 42703 column "missing" does not exist
+
+=== #28 (line 33)
+REINDEX INDEX rg_ix8;
+--
+ERROR 42P01 relation "rg_ix8" does not exist
+
+=== #29 (line 34)
+DROP INDEX IF EXISTS rg_ix8;
+--
+notice: NOTICE 00000 index "rg_ix8" does not exist, skipping
+tag: DROP INDEX
+
+=== #30 (line 35)
+CREATE UNIQUE INDEX rg_u1 ON rg_idx(n);
+--
+ERROR 23505 could not create unique index "rg_u1"
+
+=== #31 (line 36)
+CREATE UNIQUE INDEX rg_u2 ON rg_idx(id);
+--
+tag: CREATE INDEX
+
+=== #32 (line 37)
+CREATE INDEX IF NOT EXISTS rg_u2 ON rg_idx(g);
+--
+notice: NOTICE 42P07 relation "rg_u2" already exists, skipping
+tag: CREATE INDEX
+
+=== #33 (line 38)
+ALTER INDEX rg_u2 RENAME TO rg_renamed;
+--
+tag: ALTER INDEX
+
+=== #34 (line 39)
+DROP INDEX rg_renamed;
+--
+tag: DROP INDEX
+
+=== #35 (line 42)
+DROP TABLE rg_idx;
+--
+tag: DROP TABLE

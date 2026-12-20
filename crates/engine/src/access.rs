@@ -1,0 +1,269 @@
+//! Shared access path selection for SELECT, UPDATE, DELETE and EXPLAIN.
+//! Bounds only discard impossible matches. Recheck the complete SQL predicate.
+use super::*;
+use bind::CmpOp;
+use btree::{Bound as Edge, Direction};
+use index::Index;
+use store::Tid;
+
+#[derive(Default)]
+pub(super) struct Path<'a> {
+    pub index: Option<&'a Index>,
+    pub ordered: bool,
+    pub backward: bool,
+    pub used: Vec<usize>,
+    spans: Vec<(Endpoint, Endpoint)>,
+}
+
+struct Endpoint {
+    key: Row,
+    inclusive: bool,
+}
+
+impl Endpoint {
+    fn new(prefix: &[Value], end: Option<(Value, bool)>) -> Endpoint {
+        let mut key = prefix.to_vec();
+        let mut inclusive = true;
+        if let Some((v, inc)) = end {
+            key.push(v);
+            inclusive = inc;
+        }
+        Endpoint { key, inclusive }
+    }
+
+    fn edge(&self) -> Edge<'_> {
+        if self.key.is_empty() { Edge::Unbounded }
+        else if self.inclusive { Edge::Included(&self.key) }
+        else { Edge::Excluded(&self.key) }
+    }
+}
+
+/// Flatten conjunctions only. An OR arm alone never implies a safe restriction.
+pub fn terms(filter: Option<&Bound>) -> Vec<&Bound> {
+    let mut result = Vec::new();
+    let mut stack: Vec<_> = filter.into_iter().collect();
+    while let Some(b) = stack.pop() {
+        if let Kind::And(a, c) = &b.kind {
+            stack.push(c);
+            stack.push(a);
+        } else {
+            result.push(b);
+        }
+    }
+    result
+}
+
+pub fn column(b: &Bound) -> Option<usize> {
+    match &b.kind {
+        Kind::Column(i) => Some(*i),
+        Kind::Cast { operand, truncate: None } if operand.ty == Type::Varchar && b.ty == Type::Text => {
+            if let Kind::Column(i) = operand.kind { Some(i) } else { None }
+        }
+        _ => None,
+    }
+}
+
+/// Only exact conversions are safe for endpoints, especially strict inequalities.
+pub fn compatible(value: Value, ty: Type) -> Option<Value> {
+    match (value, ty) {
+        (Value::Int2(v), Type::Int4) => Some(Value::Int4(v as i32)),
+        (Value::Int2(v), Type::Int8) => Some(Value::Int8(v as i64)),
+        (Value::Int4(v), Type::Int2) => i16::try_from(v).ok().map(Value::Int2),
+        (Value::Int8(v), Type::Int2) => i16::try_from(v).ok().map(Value::Int2),
+        (Value::Int4(v), Type::Int8) => Some(Value::Int8(v as i64)),
+        (Value::Int8(v), Type::Int4) => i32::try_from(v).ok().map(Value::Int4),
+        (v, _) => Some(v),
+    }
+}
+
+/// The engine replans per execution (including Execute of a portal).
+/// Fold only row-independent operands. Leave failures for ordinary SQL
+/// evaluation so short circuiting and empty relations keep working.
+fn constant(b: &Bound) -> bool {
+    match &b.kind {
+        Kind::Const(_) | Kind::NumericLiteral(_) => true,
+        Kind::Func(bind::Func::Replication(_),_) => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
+        Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
+        _ => false,
+    }
+}
+
+fn stable(b: &Bound) -> bool {
+    if matches!(&b.kind, Kind::Call(name,_) if matches!(name.as_str(),
+        "now"|"current_date"|"current_time"|"localtime"|"localtimestamp"|"statement_timestamp"|
+        "transaction_timestamp"|"current_timestamp")) { return true; }
+    b.children().iter().any(|c| stable(c))
+}
+
+pub fn fold(engine: &Engine,b: &mut Bound) {
+    match &mut b.kind {
+        Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
+        Kind::Cmp(_,x,y) => {
+            for arg in [x,y] {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
+                        arg.kind = if stable(arg) { Kind::Stable(arg.clone(),v) } else { Kind::Const(v) };
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
+    let mut base = b;
+    while let Kind::Neg(inner) | Kind::Cast { operand: inner, .. } = &base.kind { base = inner; }
+    if !matches!(base.kind, Kind::Stable(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
+    let v = eval(engine, b, &[], &[]).ok()?;
+    compatible(v, ty)
+}
+
+fn comparison(engine: &Execution, b: &Bound, index:&Index, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
+    use CmpOp::*;
+    if let Kind::Cmp(op, a, c) = &b.kind {
+        if index.matches(i,a) { return Some((*op, literal(engine, c, ty)?)); }
+        if index.matches(i,c) {
+            let reverse = match op { Lt => Gt, Gt => Lt, LtEq => GtEq, GtEq => LtEq, other => *other };
+            return Some((reverse, literal(engine, a, ty)?));
+        }
+    }
+    None
+}
+
+fn direction(index: &Index, sort: &[SortKey], skip: usize) -> Option<bool> {
+    if sort.is_empty() || sort.len() > index.keys.len().saturating_sub(skip) { return None; }
+    for reverse in [false, true] {
+        let keys = index.spec.columns.iter().enumerate().skip(skip);
+        if sort.iter().zip(keys).all(|(s, (i, c))| index.matches(i,&s.bound)
+            && (s.descending != c.desc) == reverse && (s.nulls_first != c.nulls_first) == reverse) {
+            return Some(reverse);
+        }
+    }
+    None
+}
+
+impl<'a> Path<'a> {
+    pub fn choose(engine: &Execution, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey]) -> Path<'a> {
+        let mut best = Path::default();
+        let tests = terms(filter);
+        for index in &table.indexes {
+            if !index.implied(&tests) { continue; }
+            let mut path = Path { index: Some(index), ..Path::default() };
+            let mut prefix = Vec::new();
+            for (i,c) in index.spec.columns.iter().enumerate() {
+                let mut eq = None;
+                let mut low = None;
+                let mut high = None;
+                let mut list = None;
+                for (n, b) in tests.iter().enumerate() {
+                    use CmpOp::*;
+                    match &b.kind {
+                        Kind::IsNull { operand, negated: false } if index.matches(i,operand) => {
+                            eq = Some((n, Value::Null));
+                        }
+                        Kind::InList { tests, negated: false } => {
+                            let mut values = BTreeMap::new();
+                            for test in tests {
+                                if let Some((Eq, value)) = comparison(engine, test, index,i, c.ty) {
+                                    if let Ok(k) = btree::encode(&[*c], &[value.clone()]) {
+                                        values.insert(k, value);
+                                        continue;
+                                    }
+                                }
+                                values.clear();
+                                break;
+                            }
+                            if !values.is_empty() { list = Some((n, values)); }
+                        }
+                        _ => {
+                            if let Some((op, v)) = comparison(engine, b, index,i, c.ty) {
+                                match op {
+                                    Eq => eq = Some((n, v)),
+                                    NotEq => {}
+                                    _ => {
+                                        let end = Some((n, (v, matches!(op, LtEq | GtEq))));
+                                        if matches!(op, Gt | GtEq) != c.desc { low = end; } else { high = end; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((n, v)) = eq {
+                    path.used.push(n);
+                    prefix.push(v);
+                    continue;
+                }
+                if let Some((n, values)) = list {
+                    path.used.push(n);
+                    for (_, v) in values {
+                        path.spans.push((Endpoint::new(&prefix, Some((v.clone(), true))),
+                            Endpoint::new(&prefix, Some((v, true)))));
+                    }
+                } else {
+                    if let Some((n, _)) = &low { path.used.push(*n); }
+                    if let Some((n, _)) = &high { path.used.push(*n); }
+                    path.spans.push((Endpoint::new(&prefix, low.map(|x| x.1)),
+                        Endpoint::new(&prefix, high.map(|x| x.1))));
+                }
+                break;
+            }
+            if path.spans.is_empty() {
+                path.spans.push((Endpoint::new(&prefix, None), Endpoint::new(&prefix, None)));
+            }
+            if let Some(back) = direction(index, sort, 0).or_else(|| direction(index, sort, prefix.len())) {
+                path.ordered = true;
+                path.backward = back;
+                if back { path.spans.reverse(); }
+            }
+            if (path.ordered, path.used.len()) > (best.ordered, best.used.len()) {
+                best = path;
+            }
+        }
+        best
+    }
+
+    pub fn scan<F>(&self, engine: &Engine, table: &Table, calls: bool, mut visit: F) -> Result<(), SqlError>
+    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+        // An invoked function can write through this transaction. Release
+        // all scan borrows and freeze the input before calling it.
+        if calls && !engine.objects.functions.is_empty() {
+            let mut rows = Vec::new();
+            self.read(engine, table, |tid, row| {
+                engine.check_cancel()?;
+                rows.push((tid, row));
+                Ok(true)
+            })?;
+            for (tid, row) in rows { if !visit(tid, row)? { break; } }
+            return Ok(());
+        }
+        self.read(engine, table, visit)
+    }
+
+    fn read<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
+    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+        let tx = engine.tx()?;
+        let index = match self.index {
+            None => return tx.visit(table.oid, visit),
+            Some(index) => index,
+        };
+        let direction = if self.backward { Direction::Backward } else { Direction::Forward };
+        for (lo, hi) in &self.spans {
+            engine.check_cancel()?;
+            let mut more = true;
+            tx.range(index.oid, lo.edge(), hi.edge(), direction, |_, tid| {
+                more = visit(tid, fetch(&tx, table, tid)?)?;
+                Ok(more)
+            })?;
+            if !more { break; }
+        }
+        Ok(())
+    }
+}
+
+pub fn fetch(tx: &Txn, table: &Table, tid: Tid) -> Result<Row, SqlError> {
+    tx.get(table.oid, tid)?.ok_or_else(|| SqlError::new("XX001", "dangling index entry".to_string()))
+}

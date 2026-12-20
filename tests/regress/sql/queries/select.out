@@ -1,0 +1,663 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_select (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_select VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT id AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+tag: SELECT 6
+
+=== #4 (line 9)
+SELECT id AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 1
+row: 2
+row: 6
+tag: SELECT 3
+
+=== #5 (line 10)
+SELECT id AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 5
+row: 6
+tag: SELECT 3
+
+=== #6 (line 11)
+SELECT s AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (text)
+row: a
+row: b
+row: a
+row: NULL
+row: c
+row: b
+tag: SELECT 6
+
+=== #7 (line 12)
+SELECT s AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (text)
+row: a
+row: b
+row: b
+tag: SELECT 3
+
+=== #8 (line 13)
+SELECT s AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (text)
+row: NULL
+row: c
+row: b
+tag: SELECT 3
+
+=== #9 (line 14)
+SELECT n+1 AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 5
+row: 3
+row: NULL
+row: 5
+row: 1
+row: 3
+tag: SELECT 6
+
+=== #10 (line 15)
+SELECT n+1 AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 5
+row: 3
+row: 3
+tag: SELECT 3
+
+=== #11 (line 16)
+SELECT n+1 AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 5
+row: 1
+row: 3
+tag: SELECT 3
+
+=== #12 (line 17)
+SELECT -n AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: -4
+row: -2
+row: NULL
+row: -4
+row: 0
+row: -2
+tag: SELECT 6
+
+=== #13 (line 18)
+SELECT -n AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: -4
+row: -2
+row: -2
+tag: SELECT 3
+
+=== #14 (line 19)
+SELECT -n AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: -4
+row: 0
+row: -2
+tag: SELECT 3
+
+=== #15 (line 20)
+SELECT n IS NULL AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: f
+row: t
+row: f
+row: f
+row: f
+tag: SELECT 6
+
+=== #16 (line 21)
+SELECT n IS NULL AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: f
+row: f
+tag: SELECT 3
+
+=== #17 (line 22)
+SELECT n IS NULL AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: f
+row: f
+tag: SELECT 3
+
+=== #18 (line 23)
+SELECT n=2 AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: t
+row: NULL
+row: f
+row: f
+row: t
+tag: SELECT 6
+
+=== #19 (line 24)
+SELECT n=2 AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: t
+row: t
+tag: SELECT 3
+
+=== #20 (line 25)
+SELECT n=2 AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: f
+row: t
+tag: SELECT 3
+
+=== #21 (line 26)
+SELECT n IS DISTINCT FROM g AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: t
+row: t
+row: t
+row: t
+tag: SELECT 6
+
+=== #22 (line 27)
+SELECT n IS DISTINCT FROM g AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: t
+tag: SELECT 3
+
+=== #23 (line 28)
+SELECT n IS DISTINCT FROM g AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: t
+tag: SELECT 3
+
+=== #24 (line 29)
+SELECT s || s AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (text)
+row: aa
+row: bb
+row: aa
+row: NULL
+row: cc
+row: bb
+tag: SELECT 6
+
+=== #25 (line 30)
+SELECT s || s AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (text)
+row: aa
+row: bb
+row: bb
+tag: SELECT 3
+
+=== #26 (line 31)
+SELECT s || s AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (text)
+row: NULL
+row: cc
+row: bb
+tag: SELECT 3
+
+=== #27 (line 32)
+SELECT length(s) AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 1
+row: 1
+row: 1
+row: NULL
+row: 1
+row: 1
+tag: SELECT 6
+
+=== #28 (line 33)
+SELECT length(s) AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 1
+row: 1
+row: 1
+tag: SELECT 3
+
+=== #29 (line 34)
+SELECT length(s) AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: NULL
+row: 1
+row: 1
+tag: SELECT 3
+
+=== #30 (line 35)
+SELECT coalesce(n,g) AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 2
+row: 2
+row: 4
+row: 0
+row: 2
+tag: SELECT 6
+
+=== #31 (line 36)
+SELECT coalesce(n,g) AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 2
+row: 2
+tag: SELECT 3
+
+=== #32 (line 37)
+SELECT coalesce(n,g) AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 0
+row: 2
+tag: SELECT 3
+
+=== #33 (line 38)
+SELECT nullif(n,g) AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 2
+row: NULL
+row: 4
+row: 0
+row: 2
+tag: SELECT 6
+
+=== #34 (line 39)
+SELECT nullif(n,g) AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 2
+row: 2
+tag: SELECT 3
+
+=== #35 (line 40)
+SELECT nullif(n,g) AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 0
+row: 2
+tag: SELECT 3
+
+=== #36 (line 41)
+SELECT greatest(n,g) AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 2
+row: 2
+row: 4
+row: 0
+row: 2
+tag: SELECT 6
+
+=== #37 (line 42)
+SELECT greatest(n,g) AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 2
+row: 2
+tag: SELECT 3
+
+=== #38 (line 43)
+SELECT greatest(n,g) AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 4
+row: 0
+row: 2
+tag: SELECT 3
+
+=== #39 (line 44)
+SELECT least(n,g) AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 1
+row: 1
+row: 2
+row: 2
+row: 0
+row: 1
+tag: SELECT 6
+
+=== #40 (line 45)
+SELECT least(n,g) AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 1
+row: 1
+row: 1
+tag: SELECT 3
+
+=== #41 (line 46)
+SELECT least(n,g) AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 2
+row: 0
+row: 1
+tag: SELECT 3
+
+=== #42 (line 47)
+SELECT (n+g)*id AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (int4)
+row: 5
+row: 6
+row: NULL
+row: 24
+row: NULL
+row: 18
+tag: SELECT 6
+
+=== #43 (line 48)
+SELECT (n+g)*id AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (int4)
+row: 5
+row: 6
+row: 18
+tag: SELECT 3
+
+=== #44 (line 49)
+SELECT (n+g)*id AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (int4)
+row: 24
+row: NULL
+row: 18
+tag: SELECT 3
+
+=== #45 (line 50)
+SELECT n BETWEEN 2 AND 4 AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: NULL
+row: t
+row: f
+row: t
+tag: SELECT 6
+
+=== #46 (line 51)
+SELECT n BETWEEN 2 AND 4 AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: t
+tag: SELECT 3
+
+=== #47 (line 52)
+SELECT n BETWEEN 2 AND 4 AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: f
+row: t
+tag: SELECT 3
+
+=== #48 (line 53)
+SELECT g IN (1,2,NULL) AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: t
+row: t
+row: NULL
+row: t
+tag: SELECT 6
+
+=== #49 (line 54)
+SELECT g IN (1,2,NULL) AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: t
+row: t
+tag: SELECT 3
+
+=== #50 (line 55)
+SELECT g IN (1,2,NULL) AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: NULL
+row: t
+tag: SELECT 3
+
+=== #51 (line 56)
+SELECT n=2 OR s IS NULL AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: t
+row: NULL
+row: t
+row: f
+row: t
+tag: SELECT 6
+
+=== #52 (line 57)
+SELECT n=2 OR s IS NULL AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: f
+row: t
+row: t
+tag: SELECT 3
+
+=== #53 (line 58)
+SELECT n=2 OR s IS NULL AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: f
+row: t
+tag: SELECT 3
+
+=== #54 (line 59)
+SELECT s LIKE 'a%' AS result FROM rg_select WHERE TRUE ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: f
+row: t
+row: NULL
+row: f
+row: f
+tag: SELECT 6
+
+=== #55 (line 60)
+SELECT s LIKE 'a%' AS result FROM rg_select WHERE g=1 ORDER BY id;
+--
+columns: result (bool)
+row: t
+row: f
+row: f
+tag: SELECT 3
+
+=== #56 (line 61)
+SELECT s LIKE 'a%' AS result FROM rg_select WHERE n IS NOT NULL AND id>2 ORDER BY id;
+--
+columns: result (bool)
+row: NULL
+row: f
+row: f
+tag: SELECT 3
+
+=== #57 (line 62)
+SELECT id,g,n,s FROM rg_select ORDER BY 1;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 3 | 2 | NULL | a
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+row: 6 | 1 | 2 | b
+tag: SELECT 6
+
+=== #58 (line 63)
+SELECT id,g,n,s FROM rg_select ORDER BY 2 DESC,1;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 5 | NULL | 0 | c
+row: 3 | 2 | NULL | a
+row: 4 | 2 | 4 | NULL
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 6 | 1 | 2 | b
+tag: SELECT 6
+
+=== #59 (line 64)
+SELECT id,g,n,s FROM rg_select ORDER BY n DESC NULLS LAST,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 4 | 2 | 4 | NULL
+row: 2 | 1 | 2 | b
+row: 6 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 3 | 2 | NULL | a
+tag: SELECT 6
+
+=== #60 (line 65)
+SELECT id,g,n,s FROM rg_select ORDER BY g NULLS FIRST,n,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 5 | NULL | 0 | c
+row: 2 | 1 | 2 | b
+row: 6 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 4 | 2 | 4 | NULL
+row: 3 | 2 | NULL | a
+tag: SELECT 6
+
+=== #61 (line 66)
+SELECT id,g,n,s FROM rg_select ORDER BY lower(s),id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+row: 2 | 1 | 2 | b
+row: 6 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 6
+
+=== #62 (line 67)
+SELECT id,g,n,s FROM rg_select ORDER BY s COLLATE "C",id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+row: 2 | 1 | 2 | b
+row: 6 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 6
+
+=== #63 (line 68)
+SELECT id,g,n,s FROM rg_select ORDER BY s DESC,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+row: 2 | 1 | 2 | b
+row: 6 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+tag: SELECT 6
+
+=== #64 (line 69)
+SELECT id,g,n,s FROM rg_select ORDER BY 0;
+--
+ERROR 42P10 ORDER BY position 0 is not in select list [position 41]
+
+=== #65 (line 70)
+SELECT id,g,n,s FROM rg_select ORDER BY 5;
+--
+ERROR 42P10 ORDER BY position 5 is not in select list [position 41]
+
+=== #66 (line 71)
+SELECT id,g,n,s FROM rg_select ORDER BY id+1;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 3 | 2 | NULL | a
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+row: 6 | 1 | 2 | b
+tag: SELECT 6
+
+=== #67 (line 74)
+DROP TABLE rg_select;
+--
+tag: DROP TABLE

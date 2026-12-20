@@ -1,0 +1,326 @@
+"""Record/compare PostgreSQL v3 transcripts. Preserve binary payloads and ordering."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+from struct import pack
+import pgclient
+
+
+def z(s):
+    return s.encode() + b'\0'
+
+
+def vector(fmt, items):
+    return pack('!H', len(items)) + b''.join(pack('!' + fmt, v) for v in items)
+
+
+def parse(sql, name='', types=()):
+    return b'P', z(name) + z(sql) + vector('I', types)
+
+
+def bind(values=(), stmt='', portal='', formats=(), results=()):
+    body = z(portal) + z(stmt) + vector('h', formats) + pack('!H', len(values))
+    for value in values:
+        body += pack('!i', -1) if value is None else pack('!i', len(value)) + value
+    return b'B', body + vector('h', results)
+
+
+def execute(portal='', limit=0):
+    return b'E', z(portal) + pack('!i', limit)
+
+
+def simple(sql):
+    return b'Q', z(sql)
+
+
+sync = b'S', b''
+describe = b'D', b'S\0'
+portal = b'D', b'P\0'
+done = b'c', b''
+
+
+WIRE_TYPES = ['int2', 'float4', 'bytea', 'uuid', 'inet', 'cidr', 'macaddr', 'macaddr8',
+ 'int4[]', 'text[]', 'numeric[]', 'date[]', 'jsonb[]', 'int4range',
+ 'int4multirange', 'int8range', 'int8multirange', 'numrange', 'nummultirange',
+ 'daterange', 'datemultirange', 'tsrange', 'tsmultirange', 'tstzrange',
+ 'tstzmultirange']
+WIRE_VALUES = ['13', 'NaN', '\\x00ff', '12345678-9abc-4def-9123-456789abcdef',
+ '2001:db8::1/64', '2001:db8::/32', '08:00:2b:01:02:04',
+ '08:00:2b:01:02:03:04:06', '{1,NULL}', '{a,b,NULL}', '{1.0,3}', '{2000-01-02}',
+ '{1,3}', '[-1,4)', '{[-1,4)}', '[3000000000,4000000000)',
+ '{[3000000000,4000000000)}', '[-1.10,2.3)', '{[-1.10,2.3)}',
+ '[2000-01-01,2000-01-05)', '{[2000-01-01,2000-01-05)}',
+ '[2000-01-01 01:00,2000-01-02 02:00)', '{[2000-01-01 01:00,2000-01-02 02:00)}',
+ '[2000-01-01 01:00+02,2000-01-02 02:00+02)',
+ '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}']
+
+
+def cases():
+    yield 'function hint', parse('select nonexistent_query_fn(1)'), sync
+    yield 'array detail', parse("select '{1,2'::int[]"), sync
+    yield 'window', parse('select x, sum(x) over (order by x) from generate_series(1,$1::int) x order by x'), describe, bind([b'3']), portal, execute(), sync
+    yield 'lockstep SRFs', parse('select unnest(array[3,4]),generate_series(1,$1::int)'), describe, bind([b'3']), portal, execute(), sync
+    yield 'table', simple('create table proto_data(a int primary key,b text)')
+    yield 'describe explain', parse('explain (costs off) select * from proto_data where a=1'), \
+        describe, bind(), portal, execute(), sync
+    yield 'insert', parse('insert into proto_data values ($1,$2)', 'ins'), (b'D', b'Sins\0'), \
+        bind([b'1', b"it's $1"], 'ins'), portal, execute(), sync
+    yield 'infer', parse('select b, $2::int8, $3 from proto_data where a=$1'), describe, \
+        bind([b'1', b'42', None]), portal, execute(), sync
+    yield 'describe only', parse('select 1/0'), describe, sync
+    yield 'ambiguous', parse('select $1 is null'), describe, sync
+    yield 'pipeline rollback', bind([b'2', b'lose'], 'ins'), execute(), parse('select 1/(a-1) from proto_data'), bind(), \
+        execute(), parse('select 4'), execute(), sync
+    yield 'bind error', bind([], 'ins'), execute(), sync
+    yield 'after error', parse('select 3'), bind(), execute(), sync
+    yield 'empty', parse(''), describe, bind(), portal, execute(), sync
+    yield 'multi', parse('select 1; select 2'), bind(), sync
+    yield 'rolled back', simple('select count(*) from proto_data')
+    yield 'prepare', simple('prepare plusone (int) as select $1 + 1; execute plusone(3+4)')
+    yield 'sql to wire', bind([b'2'], 'plusone'), execute(), (b'C', b'Splusone\0'), sync
+    yield 'wire to sql', simple("execute ins(2,'two'); deallocate prepare ins; deallocate all")
+    yield 'suspend', parse('select a from proto_data order by a'), bind(portal='p'), \
+        (b'D', b'Pp\0'), execute('p', 1), execute('p', 1), execute('p', 1), (b'C', b'Pp\0'), sync
+    yield 'begin', simple('begin')
+    yield 'hold', parse('select a from proto_data order by a'), bind(portal='p'), execute('p', 1), sync
+    yield 'resume', execute('p'), sync
+    yield 'failed', parse('select 1/(a-1) from proto_data'), bind(), execute(), sync
+    yield 'aborted', simple('select 1')
+    yield 'end', simple('rollback')
+    types = (16, 21, 23, 20, 700, 701, 25, 1043, 1042, 19, 26)
+    vals = [b'\1', pack('!h', -3), pack('!i', -7), pack('!q', 2**40), pack('!f', 1.5),
+            pack('!d', -3.25), b'hi', b'yo', b'a ', b'id', pack('!I', 4000000000)]
+    sql = 'select ' + ','.join('$%d' % i for i in range(1,12)) + ', -0.00001200'
+    yield 'binary', parse(sql, types=types), describe, bind(vals, formats=[1], results=[1]), portal, execute(), sync
+    extended = (1700, 1082, 1083, 1114, 1184, 1186, 114, 3802, 4072, 1009)
+    text_values = [b'-123.4500', b'2000-01-02', b'00:00:01', b'2000-01-01 00:00:02',
+                   b'2000-01-01 00:00:03+00', b'1 mon 2 days 3 seconds', b'{"b":1}',
+                   b'{"b":1}', b'$.b', b'{a,NULL,"c d"}']
+    binary_values = [pack('!6H', 2, 0, 0x4000, 4, 123, 4500), pack('!i', 1),
+                     pack('!q', 1000000), pack('!q', 2000000), pack('!q', 3000000),
+                     pack('!qii', 3000000, 2, 1), b'{"b":1}', b'\1{"b":1}', b'\1$.b',
+                     pack('!6i', 1, 1, 25, 3, 1, 1) + b'a' + pack('!ii', -1, 3) + b'c d']
+    projection = 'select ' + ','.join('$%d' % i for i in range(1, len(extended)+1))
+    for fmt, values in enumerate((text_values, binary_values)):
+        yield 'new types %d' % fmt, parse(projection, types=extended), describe, \
+            bind(values, formats=[fmt], results=[1]), portal, execute(), sync
+    yield 'typmod', parse('select $1::numeric(8,3),$2::timestamp'), describe, \
+        bind([b'1.2345', b'2000-01-01'], results=[1]), portal, execute(), sync
+    yield 'types table', simple('create table proto_types(n numeric(6,2),z timestamptz,j jsonb)')
+    yield 'types text', simple('copy proto_types from stdin'), (b'd', b'1.235\t2000-01-01 01:00+01\t{"a":1}\n'), done
+    yield 'types csv', simple('copy proto_types from stdin csv'), (b'd', b'2.5,2001-01-01,"{""b"":2}"\n'), done
+    yield 'types csv out', simple('copy (select * from proto_types order by n) to stdout csv')
+    yield 'types text out', simple('copy (select * from proto_types order by n) to stdout')
+    # Nonempty typed endpoints and array headers exercise nested framing.
+    payloads = [(21, pack('!h', -17)), (700, pack('!f', 1.25)), (17, b'\0\xff'),
+                (2950, bytes(range(16))), (869, bytes([2,24,0,4,10,1,2,3])),
+                (650, bytes([2,8,1,4,10,0,0,0])), (829, bytes(range(6))),
+                (774, bytes(range(8)))]
+    for single, multi, lo, hi in [
+            (3904,4451,pack('!i',1),pack('!i',4)),
+            (3926,4536,pack('!q',1),pack('!q',4)),
+            (3906,4532,pack('!5H',1,0,0,0,1),pack('!5H',1,0,0,0,4)),
+            (3912,4535,pack('!i',1),pack('!i',4)),
+            (3908,4533,pack('!q',1),pack('!q',4)),
+            (3910,4534,pack('!q',1),pack('!q',4))]:
+        part = b'\2' + pack('!i', len(lo)) + lo + pack('!i', len(hi)) + hi
+        payloads.extend([(single,part), (multi,pack('!ii',1,len(part)) + part)])
+    arrays = [1005,1021,1001,2951,1041,651,1040,775,3905,6150,3927,6157,
+              3907,6151,3913,6155,3909,6152,3911,6153]
+    vectors = [(arr, pack('!8i',2,1,oid,1,0,2,-1,len(v)) + v + pack('!i',-1))
+               for arr,(oid,v) in zip(arrays,payloads)]
+    for label, group in [('scalar',payloads), ('array',vectors)]:
+        projection = 'select ' + ','.join('$%d' % i for i in range(1,len(group)+1))
+        yield 'binary ' + label, parse(projection, types=[o for o,v in group]), describe, \
+            bind([v for o,v in group], formats=[1], results=[1]), portal, execute(), sync
+    yield 'array inferred', parse('select $1::int2[], $2::numeric(8,2)[], 2 = any($3)'), describe, \
+        bind([b'{1,NULL}',b'{1.235}',b'{2,3}'], results=[1]), portal, execute(), sync
+    yield 'array null', parse('select $1::int4[], $2::inet'), describe, \
+        bind([None,None], formats=[1], results=[1]), portal, execute(), sync
+    yield 'wire copy table', simple('create table wire_copy(' + ','.join(
+        'v%d %s' % (i,t) for i,t in enumerate(WIRE_TYPES)) + ')')
+    yield 'wire copy input', simple('copy wire_copy from stdin'), \
+        (b'd', ('\t'.join(WIRE_VALUES).replace('\\','\\\\') + '\n').encode()), done
+    yield 'wire copy output', simple('copy wire_copy to stdout')
+    yield 'wire copy drop', simple('drop table wire_copy')
+    yield 'status set', simple("set timezone='UTC+03'; set intervalstyle='iso_8601'")
+    yield 'styled binary', parse('select $1::timetz, $2::interval, $3::timestamptz'), describe, \
+        bind([pack('!qi', 12000000, -7200), binary_values[5], binary_values[4]], formats=[1], results=[1]), portal, execute(), sync
+    yield 'status reset', simple("reset timezone; reset intervalstyle")
+    yield 'types cleanup', simple('drop table proto_types')
+    yield 'typed index', simple('create table proto_ix(n numeric(8,2) primary key,d date,t time,'
+                                   'ts timestamp,z timestamptz,i interval,j json,b jsonb,p jsonpath,a text[],tz timetz)')
+    yield 'typed pipeline', parse('insert into proto_ix values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', 'alltypes'), \
+        bind(binary_values + [pack('!qi', 12000000, -7200)], stmt='alltypes', formats=[1]), execute(), \
+        parse('copy proto_ix from stdin'), bind(), execute(), \
+        (b'd', b'1.245\t2001-01-01\t12:00\t2002-01-01\t2003-01-01+00\t24 hours\t{}\t[1]\t$.a\t{x,NULL}\t12:00+02\n'), done, sync
+    yield 'typed portal', parse('select * from proto_ix where n >= $1 order by n limit 2'), describe, \
+        bind([b'-123.45'], portal='typed', results=[1]), execute('typed', 1), execute('typed'), sync
+    yield 'typed output', simple('copy (select * from proto_ix order by n) to stdout')
+    yield 'typed drop', simple('drop table proto_ix')
+    yield 'read only status', simple('set default_transaction_read_only=on')
+    yield 'read only reset', simple('reset default_transaction_read_only')
+    yield 'mixed', parse('select $1::int, $2::text'), bind([pack('!i', 5), b'x'], formats=[1,0], results=[1,0]), portal, execute(), sync
+    yield 'copy text', simple('copy proto_data from stdin'), (b'd', b'3\t\\1'), (b'd', b'01\\x42\\t\\\\\n4\t\\N\n'), done
+    yield 'text out', simple('copy proto_data (b,a) to stdout')
+    yield 'csv', simple("copy proto_data from stdin with (format csv, header, delimiter ';', null 'NA')"), \
+        (b'd', b'a;b\n5;"multi\nline"'), (b'd', b'"!"\n6;NA\n'), done
+    yield 'csv out', simple("copy (select a,b from proto_data order by a) to stdout with (format csv, header, force_quote (b))")
+    yield 'bad row', simple('copy proto_data from stdin'), (b'd', b'7\tgood\nx\tbad\n'), done
+    yield 'short row', simple('copy proto_data from stdin'), (b'd', b'7\n'), done
+    yield 'bad csv', simple('copy proto_data from stdin csv'), (b'd', b'7,"oops'), done
+    yield 'fail', simple('copy proto_data from stdin'), (b'f', z('stop'))
+    yield 'extended copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'7\tlast\n'), done, sync
+    yield 'custom csv', simple("copy proto_data from stdin with (format csv, quote '|', escape '!', delimiter ';')"), (b'd', b'8;|x!|!!y|\r\n'), done
+    yield 'force all', simple("copy (select b from proto_data where a=8) to stdout with (format csv, quote '|', escape '!', force_quote *)")
+    yield 'before index', parse('select a from proto_data where b=$1', 'seek'), \
+        bind([b'two'], 'seek'), portal, execute(), sync
+    yield 'index transaction', simple('begin')
+    yield 'create index', parse('create unique index proto_b on proto_data(b)', 'build'), \
+        (b'D', b'Sbuild\0'), bind(stmt='build'), portal, execute(), sync
+    yield 'own index', bind([b'two'], 'seek'), execute(), sync
+    yield 'undo create', simple('rollback')
+    yield 'recreate', bind(stmt='build'), execute(), sync
+    yield 'unique insert', parse('insert into proto_data values ($1,$2)'), \
+        bind([b'9', b'two']), execute(), sync
+    yield 'unique update', parse('update proto_data set b=$1 where a=$2'), \
+        bind([b'two', b'1']), execute(), sync
+    yield 'unique copy', parse('copy proto_data from stdin'), bind(), execute(), \
+        (b'd', b'9\tfirst\n'), (b'd', b'10\ttwo\n'), done, sync
+    yield 'unchanged heap', simple('select count(*) from proto_data')
+    yield 'no stale index', bind([b'first'], 'seek'), execute(), sync
+    yield 'reuse keys', parse('insert into proto_data select $1,$2'), \
+        bind([b'9', b'first']), execute(), sync
+    yield 'after create', bind([b'two'], 'seek'), execute(), sync
+    yield 'index portal', parse('select a from proto_data where a>=8 order by a limit 2'), \
+        bind(portal='ix'), execute('ix', 1), execute('ix'), sync
+    yield 'drop index', parse('drop index proto_b'), describe, bind(), portal, execute(), sync
+    yield 'after drop', bind([b'two'], 'seek'), execute(), sync
+    yield 'remove probe', simple('delete from proto_data where a=9')
+    yield 'insert returning', parse("insert into proto_data values($1,$2) returning a,b"), \
+        describe, bind([b'99',b'trial'], results=[1]), portal, execute(), sync
+    yield 'update conflict returning', parse("insert into proto_data values($1,$2) on conflict(a) "
+        "do update set b=excluded.b where proto_data.a=$3 returning a,upper(b)"), \
+        describe, bind([b'99',b'changed',b'99']), portal, execute(), sync
+    yield 'nothing returning', parse("insert into proto_data values($1,$2) on conflict do nothing returning *"), \
+        describe, bind([b'99',b'absent']), portal, execute(), sync
+    yield 'update returning', parse("update proto_data set b=$1 where a=$2 returning a,b"), \
+        describe, bind([b'again',b'99']), portal, execute(), sync
+    yield 'delete returning', parse("delete from proto_data where a=$1 returning *"), \
+        describe, bind([b'99']), portal, execute(), sync
+    # Extended diagnostics retain DETAIL, including the failing row/key.
+    yield 'constraint setup', simple("create table proto_child(id int not null, p int references proto_data, check(id>0))")
+    yield 'check detail', parse("insert into proto_child values(-1,1) returning id"), bind(), execute(), sync
+    yield 'not null detail', parse("insert into proto_child values(null,1)"), bind(), execute(), sync
+    yield 'missing parent detail', parse("insert into proto_child values(1,99)"), bind(), execute(), sync
+    yield 'savepoint', simple("begin; savepoint s; insert into proto_child values(1,1)")
+    yield 'referenced parent detail', parse("delete from proto_data where a=1 returning a"), bind(), execute(), sync
+    yield 'rollback to', parse("rollback to s"), bind(), execute(), sync
+    yield 'constraint cleanup', simple("commit; drop table proto_child")
+    yield 'generated setup', simple("create temp table proto_stored(a int, b int generated always as (a*2) stored, c text)")
+    yield 'generated copy', parse('copy proto_stored from stdin'), bind(), execute(), (b'd', b'4\tfour\n5\tfive\n'), done, sync
+    yield 'generated projection', simple('select * from proto_stored order by a')
+    yield 'generated copy out', simple('copy proto_stored to stdout')
+    yield 'generated explicit input', simple('copy proto_stored(b) from stdin')
+    yield 'generated explicit output', simple('copy proto_stored(b) to stdout')
+    yield 'disconnect during copy', None
+    yield 'routine setup', simple("create function proto_inc(x int) returns int language sql return x+1; "
+                                  "create function proto_change() returns trigger language plpgsql as $$ "
+                                  "begin if new.a<0 then return null; end if; new.a:=proto_inc(new.a); return new; end $$; "
+                                  "create trigger change before insert on proto_data for each row execute function proto_change()")
+    yield 'routine parameters', parse('select proto_inc($1)'), describe, bind([b'41']), portal, execute(), sync
+    yield 'trigger copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'10\tone\n-1\tskip\n11\ttwo\n'), done, sync
+    yield 'check trigger', simple("select a,b from proto_data where a<0 or a>8 order by a; "
+                                  "drop trigger change on proto_data; drop function proto_change(); drop function proto_inc(int)")
+    # Do not request Describe here. User OIDs depend on the cluster's
+    # allocation history, while all field OIDs in the payload are stable.
+    yield 'named types', simple("create type proto_enum as enum ('z','a'); "
+                                "create type proto_record as (i integer,t text); "
+                                "create domain proto_positive as int check(value>0); "
+                                "create table proto_check(v proto_positive)")
+    yield 'enum binary', parse('select $1::proto_enum'), bind([b'z'], formats=[1], results=[1]), execute(), sync
+    yield 'enum text', parse('select $1::proto_enum'), bind([b'a']), execute(), sync
+    record = pack('!iIiiIi', 2, 23, 4, 42, 25, 3) + b'a,b'
+    yield 'composite binary', parse('select $1::proto_record'), bind([record], formats=[1], results=[1]), execute(), sync
+    yield 'composite null', parse("select row(9,null)::proto_record"), bind(results=[1]), execute(), sync
+    yield 'domain copy', parse('copy proto_check from stdin'), bind(), execute(), (b'd', b'1\n-1\n'), done, sync
+    yield 'domain copy rollback', simple('select count(*) from proto_check')
+    yield 'drop named types', simple('drop table proto_check; drop domain proto_positive; drop type proto_enum,proto_record')
+    yield 'prepare reader', simple('create role copy_reader; grant select(a),insert(a) on proto_data to copy_reader; set role copy_reader')
+    yield 'column copy', simple('copy proto_data(a) to stdout')
+    yield 'deny copy out', simple('copy proto_data to stdout')
+    yield 'deny copy in', simple('copy proto_data from stdin')
+    yield 'reader extended', parse('select a from proto_data order by a','reader'), bind([], 'reader'), execute(), sync
+    yield 'reader revoke', simple('reset role; revoke select(a) on proto_data from copy_reader; set role copy_reader')
+    yield 'reader cleanup', simple('reset role; revoke insert(a) on proto_data from copy_reader; drop role copy_reader')
+    yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
+
+
+def transcript(conn, messages):
+    for kind, body in messages:
+        conn._send(kind, body)
+    while True:
+        kind, r = conn._read_message()
+        if kind in ('E', 'N'):
+            fields = pgclient._fields(r)
+            keys = 'SCMDPW'
+            if fields.get('C') == '42883' and fields.get('M', '').startswith('function '):
+                keys += 'H'
+            yield kind + ' ' + repr({k: fields[k] for k in keys if k in fields})
+        elif kind == 'T':
+            cols = []
+            for _ in range(r.int16()):
+                cols.append((r.cstring(), bool(r.uint32()), r.int16(), r.uint32(), r.int16(), r.int32(), r.int16()))
+            r.done()
+            yield 'T ' + repr(cols)
+        else:
+            yield (kind + ' ' + r.body.hex()).rstrip()
+        if kind == 'Z':
+            break
+
+
+def disconnect(port):
+    """Terminate during COPY must undo even records in earlier packets."""
+    with pgclient.connect('127.0.0.1', port) as c:
+        c._send(*simple('copy proto_data from stdin'))
+        kind, _ = c._read_message()
+        assert kind == 'G'
+        c._send(b'd', b'9\tdiscard\n')
+        c._send(b'X', b'')
+        # Wait until this backend has processed Terminate. The next transcript
+        # checks that row 9 was rolled back.
+        while c.sock.recv(4096):
+            pass
+    return 'disconnected'
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--port', type=int, default=os.environ.get('KRAIT_PORT', '47351'),
+                        help='port of a running disposable kraitd --data cluster or PostgreSQL reference')
+    parser.add_argument('--record', action='store_true')
+    args = parser.parse_args()
+    path = Path(__file__).with_suffix('.out')
+    lines = []
+    with pgclient.connect('127.0.0.1', args.port) as c:
+        if args.record and 'Krait' in c.parameters['server_version']:
+            parser.error('record only against PostgreSQL')
+        c.query('drop table if exists proto_data')
+        for label, *messages in cases():
+            lines.append('-- ' + label)
+            if messages == [None]:
+                lines.append(disconnect(args.port))
+            else:
+                lines.extend(transcript(c, messages))
+    actual = '\n'.join(lines) + '\n'
+    if args.record:
+        path.write_text(actual, encoding='utf8', newline='\n')
+    elif actual != path.read_text(encoding='utf8'):
+        print('\n'.join(difflib.unified_diff(path.read_text().splitlines(), lines, lineterm='')))
+        raise SystemExit(1)
+    print(sum(1 for _ in cases()), 'transcripts', 'recorded' if args.record else 'passed')
+
+
+if __name__ == '__main__':
+    main()

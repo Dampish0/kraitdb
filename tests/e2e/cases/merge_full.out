@@ -1,0 +1,1266 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE ROLE mf_writer;
+--
+tag: CREATE ROLE
+
+=== #2 (line 3)
+CREATE ROLE mf_guest;
+--
+tag: CREATE ROLE
+
+=== #3 (line 4)
+CREATE TABLE mf_items(id int PRIMARY KEY, tenant text NOT NULL, n int CHECK(n>0), note text UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE mf_src(k int PRIMARY KEY, delta int, hidden text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO mf_items VALUES(1,'mf_writer',10,'one'),(2,'other',20,'two'),(3,'mf_writer',30,'three'),(4,'mf_writer',40,'four');
+--
+tag: INSERT 0 4
+
+=== #6 (line 7)
+INSERT INTO mf_src VALUES(1,2,'a'),(2,3,'b'),(3,4,'c'),(4,5,'d');
+--
+tag: INSERT 0 4
+
+=== #7 (line 8)
+GRANT SELECT(k,delta) ON mf_src TO mf_writer;
+--
+tag: GRANT
+
+=== #8 (line 9)
+GRANT INSERT(id,tenant,n),DELETE ON mf_items TO mf_writer;
+--
+tag: GRANT
+
+=== #9 (line 10)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #10 (line 11)
+INSERT INTO mf_items VALUES(5,'mf_writer',50) ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 1
+
+=== #11 (line 12)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO NOTHING;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #12 (line 13)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO UPDATE SET n=10;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #13 (line 14)
+INSERT INTO mf_items VALUES(6,'mf_writer',60) RETURNING id;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #14 (line 15)
+TRUNCATE mf_items;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #15 (line 16)
+RESET ROLE;
+--
+tag: RESET
+
+=== #16 (line 17)
+GRANT SELECT(id) ON mf_items TO mf_writer;
+--
+tag: GRANT
+
+=== #17 (line 18)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #18 (line 19)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #19 (line 20)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO UPDATE SET n=10;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #20 (line 21)
+RESET ROLE;
+--
+tag: RESET
+
+=== #21 (line 22)
+GRANT UPDATE(n) ON mf_items TO mf_writer;
+--
+tag: GRANT
+
+=== #22 (line 23)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #23 (line 24)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO UPDATE SET n=11 RETURNING id;
+--
+columns: id (int4 23)
+row: 1
+tag: INSERT 0 1
+
+=== #24 (line 25)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO UPDATE SET n=excluded.n RETURNING id;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #25 (line 26)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO UPDATE SET n=11 WHERE mf_items.n>0;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #26 (line 27)
+INSERT INTO mf_items VALUES(1,'mf_writer',51) ON CONFLICT(id) DO UPDATE SET n=11 RETURNING note;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #27 (line 28)
+UPDATE mf_items i SET n=delta FROM mf_src s WHERE i.id=s.k RETURNING i.note;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #28 (line 29)
+UPDATE mf_items i SET n=delta FROM mf_src s WHERE i.id=s.k RETURNING s.hidden;
+--
+ERROR 42501 permission denied for table mf_src
+
+=== #29 (line 30)
+DELETE FROM mf_items i USING mf_src s WHERE i.id=s.k RETURNING *;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #30 (line 31)
+RESET ROLE;
+--
+tag: RESET
+
+=== #31 (line 32)
+GRANT SELECT(tenant,n) ON mf_items TO mf_writer;
+--
+tag: GRANT
+
+=== #32 (line 33)
+ALTER TABLE mf_items ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #33 (line 34)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #34 (line 35)
+SELECT id,n FROM mf_items;
+--
+columns: id (int4 23) | n (int4 23)
+tag: SELECT 0
+
+=== #35 (line 36)
+UPDATE mf_items SET n=15 RETURNING id;
+--
+columns: id (int4 23)
+tag: UPDATE 0
+
+=== #36 (line 37)
+INSERT INTO mf_items VALUES(6,'mf_writer',60) ON CONFLICT(id) DO UPDATE SET n=excluded.n;
+--
+ERROR 42501 new row violates row-level security policy for table "mf_items"
+
+=== #37 (line 38)
+DELETE FROM mf_items RETURNING id;
+--
+columns: id (int4 23)
+tag: DELETE 0
+
+=== #38 (line 39)
+RESET ROLE;
+--
+tag: RESET
+
+=== #39 (line 40)
+CREATE POLICY mf_read ON mf_items FOR SELECT TO mf_writer USING(tenant=current_user AND n<90);
+--
+tag: CREATE POLICY
+
+=== #40 (line 41)
+CREATE POLICY mf_new ON mf_items FOR INSERT TO mf_writer WITH CHECK(tenant=current_user);
+--
+tag: CREATE POLICY
+
+=== #41 (line 42)
+CREATE POLICY mf_change ON mf_items FOR UPDATE TO mf_writer USING(id<>4) WITH CHECK(n<80);
+--
+tag: CREATE POLICY
+
+=== #42 (line 43)
+CREATE POLICY mf_remove ON mf_items FOR DELETE TO mf_writer USING(true);
+--
+tag: CREATE POLICY
+
+=== #43 (line 44)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #44 (line 45)
+SELECT id,tenant,n FROM mf_items ORDER BY id;
+--
+columns: id (int4 23) | tenant (text 25) | n (int4 23)
+row: 1 | mf_writer | 11
+row: 3 | mf_writer | 30
+row: 4 | mf_writer | 40
+row: 5 | mf_writer | 50
+tag: SELECT 4
+
+=== #45 (line 46)
+INSERT INTO mf_items VALUES(1,'other',14) ON CONFLICT(id) DO UPDATE SET n=excluded.n;
+--
+ERROR 42501 new row violates row-level security policy for table "mf_items"
+
+=== #46 (line 47)
+INSERT INTO mf_items VALUES(1,'mf_writer',14) ON CONFLICT(id) DO UPDATE SET n=excluded.n RETURNING id,n;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 14
+tag: INSERT 0 1
+
+=== #47 (line 48)
+INSERT INTO mf_items VALUES(2,'mf_writer',16) ON CONFLICT(id) DO UPDATE SET n=excluded.n;
+--
+ERROR 42501 new row violates row-level security policy (USING expression) for table "mf_items"
+
+=== #48 (line 49)
+INSERT INTO mf_items VALUES(4,'mf_writer',17) ON CONFLICT(id) DO UPDATE SET n=excluded.n RETURNING id;
+--
+ERROR 42501 new row violates row-level security policy (USING expression) for table "mf_items"
+
+=== #49 (line 50)
+INSERT INTO mf_items VALUES(3,'mf_writer',82) ON CONFLICT(id) DO UPDATE SET n=excluded.n;
+--
+ERROR 42501 new row violates row-level security policy for table "mf_items"
+
+=== #50 (line 51)
+INSERT INTO mf_items VALUES(3,'mf_writer',91) ON CONFLICT(id) DO UPDATE SET n=1;
+--
+ERROR 42501 new row violates row-level security policy for table "mf_items"
+
+=== #51 (line 52)
+INSERT INTO mf_items VALUES(6,'mf_writer',16) ON CONFLICT(id) DO UPDATE SET n=excluded.n RETURNING id,n;
+--
+columns: id (int4 23) | n (int4 23)
+row: 6 | 16
+tag: INSERT 0 1
+
+=== #52 (line 53)
+INSERT INTO mf_items VALUES(6,'mf_writer',17) ON CONFLICT(id) DO UPDATE SET n=excluded.n WHERE mf_items.n>20 RETURNING id,n;
+--
+columns: id (int4 23) | n (int4 23)
+tag: INSERT 0 0
+
+=== #53 (line 54)
+INSERT INTO mf_items VALUES(1,'mf_writer',18) ON CONFLICT(id) DO UPDATE SET n=-1;
+--
+ERROR 23514 new row for relation "mf_items" violates check constraint "mf_items_n_check"
+
+=== #54 (line 55)
+INSERT INTO mf_items VALUES(2,'mf_writer',18);
+--
+ERROR 23505 duplicate key value violates unique constraint "mf_items_pkey"
+
+=== #55 (line 56)
+UPDATE mf_items i SET n=i.n+s.delta FROM mf_src s WHERE i.id=s.k AND s.k=1 RETURNING i.id,i.n,s.delta;
+--
+columns: id (int4 23) | n (int4 23) | delta (int4 23)
+row: 1 | 16 | 2
+tag: UPDATE 1
+
+=== #56 (line 57)
+UPDATE mf_items i SET n=s.delta FROM mf_src s WHERE i.id=s.k AND s.k=2 RETURNING i.id;
+--
+columns: id (int4 23)
+tag: UPDATE 0
+
+=== #57 (line 58)
+UPDATE mf_items i SET n=-s.delta FROM mf_src s WHERE i.id=s.k AND s.k=1 RETURNING i.n;
+--
+ERROR 23514 new row for relation "mf_items" violates check constraint "mf_items_n_check"
+
+=== #58 (line 59)
+DELETE FROM mf_items i USING mf_src s WHERE i.id=s.k AND s.k=2 RETURNING i.id,s.delta;
+--
+columns: id (int4 23) | delta (int4 23)
+tag: DELETE 0
+
+=== #59 (line 60)
+UPDATE mf_items SET n=81 WHERE id=1 RETURNING n;
+--
+ERROR 42501 new row violates row-level security policy for table "mf_items"
+
+=== #60 (line 61)
+SELECT id,n FROM mf_items ORDER BY id;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 16
+row: 3 | 30
+row: 4 | 40
+row: 5 | 50
+row: 6 | 16
+tag: SELECT 5
+
+=== #61 (line 62)
+RESET ROLE;
+--
+tag: RESET
+
+=== #62 (line 63)
+SELECT * FROM mf_items ORDER BY id;
+--
+columns: id (int4 23) | tenant (text 25) | n (int4 23) | note (text 25)
+row: 1 | mf_writer | 16 | one
+row: 2 | other | 20 | two
+row: 3 | mf_writer | 30 | three
+row: 4 | mf_writer | 40 | four
+row: 5 | mf_writer | 50 | NULL
+row: 6 | mf_writer | 16 | NULL
+tag: SELECT 6
+
+=== #63 (line 65)
+CREATE VIEW mf_v WITH (security_invoker=true) AS SELECT n AS amount,id AS key_id,tenant FROM mf_items WHERE n>=10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #64 (line 66)
+GRANT SELECT,INSERT,UPDATE(amount),DELETE ON mf_v TO mf_writer;
+--
+tag: GRANT
+
+=== #65 (line 67)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #66 (line 68)
+INSERT INTO mf_v VALUES(7,7,'mf_writer') RETURNING *;
+--
+ERROR 44000 new row violates check option for view "mf_v"
+
+=== #67 (line 69)
+INSERT INTO mf_v VALUES(22,7,'mf_writer') RETURNING *;
+--
+columns: amount (int4 23) | key_id (int4 23) | tenant (text 25)
+row: 22 | 7 | mf_writer
+tag: INSERT 0 1
+
+=== #68 (line 70)
+INSERT INTO mf_v VALUES(24,7,'mf_writer') ON CONFLICT(key_id) DO UPDATE SET amount=excluded.amount RETURNING *;
+--
+columns: amount (int4 23) | key_id (int4 23) | tenant (text 25)
+row: 24 | 7 | mf_writer
+tag: INSERT 0 1
+
+=== #69 (line 71)
+INSERT INTO mf_v VALUES(26,7,'mf_writer') ON CONFLICT DO NOTHING RETURNING key_id;
+--
+columns: key_id (int4 23)
+tag: INSERT 0 0
+
+=== #70 (line 72)
+INSERT INTO mf_v VALUES(8,7,'mf_writer') ON CONFLICT(key_id) DO UPDATE SET amount=excluded.amount;
+--
+ERROR 44000 new row violates check option for view "mf_v"
+
+=== #71 (line 73)
+INSERT INTO mf_v VALUES(30,2,'mf_writer') ON CONFLICT(key_id) DO UPDATE SET amount=excluded.amount;
+--
+ERROR 42501 new row violates row-level security policy (USING expression) for table "mf_items"
+
+=== #72 (line 74)
+UPDATE mf_v v SET amount=v.amount+s.delta FROM mf_src s WHERE v.key_id=s.k AND s.k=1 RETURNING v.*,s.delta;
+--
+columns: amount (int4 23) | key_id (int4 23) | tenant (text 25) | delta (int4 23)
+row: 18 | 1 | mf_writer | 2
+tag: UPDATE 1
+
+=== #73 (line 75)
+UPDATE mf_v v SET amount=10 FROM mf_src s WHERE v.key_id=s.k AND s.k=2 RETURNING v.key_id;
+--
+columns: key_id (int4 23)
+tag: UPDATE 0
+
+=== #74 (line 76)
+DELETE FROM mf_v v USING mf_src s WHERE v.key_id=s.k AND s.k=3 RETURNING v.*,s.k;
+--
+columns: amount (int4 23) | key_id (int4 23) | tenant (text 25) | k (int4 23)
+row: 30 | 3 | mf_writer | 3
+tag: DELETE 1
+
+=== #75 (line 77)
+DELETE FROM mf_v v USING mf_src s WHERE v.key_id=s.k AND s.k=2 RETURNING v.*,s.k;
+--
+columns: amount (int4 23) | key_id (int4 23) | tenant (text 25) | k (int4 23)
+tag: DELETE 0
+
+=== #76 (line 78)
+SELECT * FROM mf_v ORDER BY key_id;
+--
+columns: amount (int4 23) | key_id (int4 23) | tenant (text 25)
+row: 18 | 1 | mf_writer
+row: 40 | 4 | mf_writer
+row: 50 | 5 | mf_writer
+row: 16 | 6 | mf_writer
+row: 24 | 7 | mf_writer
+tag: SELECT 5
+
+=== #77 (line 79)
+RESET ROLE;
+--
+tag: RESET
+
+=== #78 (line 81)
+CREATE FUNCTION mf_bump(k integer) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$DECLARE result integer; BEGIN UPDATE public.mf_items SET n=n+1 WHERE id=k RETURNING n INTO result; RETURN result; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #79 (line 82)
+CREATE FUNCTION mf_put(k integer) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$DECLARE result integer; BEGIN INSERT INTO public.mf_items(id,tenant,n) VALUES(k,'other',25) ON CONFLICT(id) DO UPDATE SET n=excluded.n RETURNING n INTO result; RETURN result; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #80 (line 83)
+REVOKE EXECUTE ON FUNCTION mf_put(integer) FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #81 (line 84)
+SET ROLE mf_guest;
+--
+tag: SET
+
+=== #82 (line 85)
+SELECT mf_bump(2);
+--
+columns: mf_bump (int4 23)
+row: 21
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT mf_put(2);
+--
+ERROR 42501 permission denied for function mf_put
+
+=== #84 (line 87)
+SELECT * FROM mf_items;
+--
+ERROR 42501 permission denied for table mf_items
+
+=== #85 (line 88)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: mf_guest
+tag: SELECT 1
+
+=== #86 (line 89)
+RESET ROLE;
+--
+tag: RESET
+
+=== #87 (line 90)
+GRANT EXECUTE ON FUNCTION mf_put(integer) TO mf_guest;
+--
+tag: GRANT
+
+=== #88 (line 91)
+SET ROLE mf_guest;
+--
+tag: SET
+
+=== #89 (line 92)
+SELECT mf_put(2);
+--
+columns: mf_put (int4 23)
+row: 25
+tag: SELECT 1
+
+=== #90 (line 93)
+SELECT mf_put(8);
+--
+columns: mf_put (int4 23)
+row: 25
+tag: SELECT 1
+
+=== #91 (line 94)
+SELECT mf_bump(8);
+--
+columns: mf_bump (int4 23)
+row: 26
+tag: SELECT 1
+
+=== #92 (line 95)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: mf_guest
+tag: SELECT 1
+
+=== #93 (line 96)
+RESET ROLE;
+--
+tag: RESET
+
+=== #94 (line 97)
+SELECT id,n FROM mf_items ORDER BY id;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 18
+row: 2 | 25
+row: 4 | 40
+row: 5 | 50
+row: 6 | 16
+row: 7 | 24
+row: 8 | 26
+tag: SELECT 7
+
+=== #95 (line 99)
+CREATE VIEW mf_rank AS SELECT id,tenant,n,row_number() OVER (ORDER BY id) AS rn FROM mf_items;
+--
+tag: CREATE VIEW
+
+=== #96 (line 100)
+SELECT id,rn FROM mf_rank WHERE id>2 ORDER BY id;
+--
+columns: id (int4 23) | rn (int8 20)
+row: 4 | 3
+row: 5 | 4
+row: 6 | 5
+row: 7 | 6
+row: 8 | 7
+tag: SELECT 5
+
+=== #97 (line 101)
+CREATE MATERIALIZED VIEW mf_save AS SELECT id,tenant,n FROM mf_items;
+--
+tag: SELECT 7
+
+=== #98 (line 102)
+CREATE UNIQUE INDEX mf_save_id ON mf_save(id);
+--
+tag: CREATE INDEX
+
+=== #99 (line 103)
+GRANT SELECT ON mf_save,mf_rank TO mf_writer;
+--
+tag: GRANT
+
+=== #100 (line 104)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #101 (line 105)
+SELECT id,lag(n) OVER (ORDER BY id) AS prev FROM mf_rank ORDER BY id;
+--
+columns: id (int4 23) | prev (int4 23)
+row: 1 | NULL
+row: 2 | 18
+row: 4 | 25
+row: 5 | 40
+row: 6 | 50
+row: 7 | 16
+row: 8 | 24
+tag: SELECT 7
+
+=== #102 (line 106)
+SELECT id,sum(n) OVER (PARTITION BY tenant ORDER BY id) AS total FROM mf_save ORDER BY id;
+--
+columns: id (int4 23) | total (int8 20)
+row: 1 | 18
+row: 2 | 25
+row: 4 | 58
+row: 5 | 108
+row: 6 | 124
+row: 7 | 148
+row: 8 | 51
+tag: SELECT 7
+
+=== #103 (line 107)
+SELECT tenant,count(*) FROM mf_rank GROUP BY GROUPING SETS ((tenant),()) ORDER BY 1;
+--
+columns: tenant (text 25) | count (int8 20)
+row: mf_writer | 5
+row: other | 2
+row: NULL | 7
+tag: SELECT 3
+
+=== #104 (line 108)
+SELECT tenant,sum(n),grouping(tenant) FROM mf_save GROUP BY ROLLUP(tenant) ORDER BY 1;
+--
+columns: tenant (text 25) | sum (int8 20) | grouping (int4 23)
+row: mf_writer | 148 | 0
+row: other | 51 | 0
+row: NULL | 199 | 1
+tag: SELECT 3
+
+=== #105 (line 109)
+WITH RECURSIVE r(i) AS (SELECT id FROM mf_rank WHERE id=1 UNION ALL SELECT i+1 FROM r WHERE i<4) SELECT i FROM r ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+tag: SELECT 4
+
+=== #106 (line 110)
+WITH RECURSIVE r(i) AS (SELECT id FROM mf_save WHERE id=2 UNION ALL SELECT i+1 FROM r WHERE i<5) SELECT i FROM r ORDER BY i;
+--
+columns: i (int4 23)
+row: 2
+row: 3
+row: 4
+row: 5
+tag: SELECT 4
+
+=== #107 (line 111)
+SELECT id,rank() OVER (ORDER BY n,id) AS pos FROM mf_save ORDER BY id;
+--
+columns: id (int4 23) | pos (int8 20)
+row: 1 | 2
+row: 2 | 4
+row: 4 | 6
+row: 5 | 7
+row: 6 | 1
+row: 7 | 3
+row: 8 | 5
+tag: SELECT 7
+
+=== #108 (line 112)
+REFRESH MATERIALIZED VIEW mf_save;
+--
+ERROR 42501 permission denied for materialized view mf_save
+
+=== #109 (line 113)
+RESET ROLE;
+--
+tag: RESET
+
+=== #110 (line 114)
+CREATE TABLE mf_lateral AS SELECT k,x FROM mf_src CROSS JOIN LATERAL generate_series(1,k) AS x;
+--
+tag: SELECT 10
+
+=== #111 (line 115)
+SELECT * FROM mf_lateral ORDER BY k,x;
+--
+columns: k (int4 23) | x (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 2 | 2
+row: 3 | 1
+row: 3 | 2
+row: 3 | 3
+row: 4 | 1
+row: 4 | 2
+row: 4 | 3
+row: 4 | 4
+tag: SELECT 10
+
+=== #112 (line 116)
+CREATE TABLE mf_series(i) AS SELECT generate_series(3,6);
+--
+tag: SELECT 4
+
+=== #113 (line 117)
+SELECT * FROM mf_series ORDER BY i;
+--
+columns: i (int4 23)
+row: 3
+row: 4
+row: 5
+row: 6
+tag: SELECT 4
+
+=== #114 (line 118)
+CREATE TABLE mf_rec AS WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<4) SELECT i FROM r;
+--
+tag: SELECT 4
+
+=== #115 (line 119)
+SELECT * FROM mf_rec ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+tag: SELECT 4
+
+=== #116 (line 120)
+CREATE MATERIALIZED VIEW mf_lat_mv AS SELECT k,x FROM mf_src CROSS JOIN LATERAL (SELECT k+delta AS x) AS s;
+--
+tag: SELECT 4
+
+=== #117 (line 121)
+SELECT * FROM mf_lat_mv ORDER BY k;
+--
+columns: k (int4 23) | x (int4 23)
+row: 1 | 3
+row: 2 | 5
+row: 3 | 7
+row: 4 | 9
+tag: SELECT 4
+
+=== #118 (line 122)
+CREATE MATERIALIZED VIEW mf_srf_mv AS SELECT generate_series(2,4) AS i;
+--
+tag: SELECT 3
+
+=== #119 (line 123)
+SELECT * FROM mf_srf_mv ORDER BY i;
+--
+columns: i (int4 23)
+row: 2
+row: 3
+row: 4
+tag: SELECT 3
+
+=== #120 (line 124)
+CREATE MATERIALIZED VIEW mf_rec_mv AS WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<4) SELECT i FROM r;
+--
+tag: SELECT 4
+
+=== #121 (line 125)
+SELECT * FROM mf_rec_mv ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+tag: SELECT 4
+
+=== #122 (line 126)
+REFRESH MATERIALIZED VIEW mf_rec_mv;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #123 (line 127)
+REFRESH MATERIALIZED VIEW mf_lat_mv;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #124 (line 128)
+REFRESH MATERIALIZED VIEW mf_srf_mv;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #125 (line 129)
+SELECT sum(i) FROM mf_rec_mv;
+--
+columns: sum (int8 20)
+row: 10
+tag: SELECT 1
+
+=== #126 (line 130)
+SELECT sum(x) FROM mf_lat_mv;
+--
+columns: sum (int8 20)
+row: 24
+tag: SELECT 1
+
+=== #127 (line 131)
+SELECT sum(i) FROM mf_srf_mv;
+--
+columns: sum (int8 20)
+row: 9
+tag: SELECT 1
+
+=== #128 (line 132)
+CREATE TEMP TABLE mf_work AS SELECT id,rn FROM mf_rank;
+--
+tag: SELECT 7
+
+=== #129 (line 133)
+START TRANSACTION;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #130 (line 134)
+SAVEPOINT mf_sp;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #131 (line 135)
+DELETE FROM mf_work;
+--
+tag: DELETE 7
+transaction status: T
+
+=== #132 (line 136)
+ROLLBACK TO SAVEPOINT mf_sp;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #133 (line 137)
+SELECT count(*) FROM mf_work;
+--
+columns: count (int8 20)
+row: 7
+tag: SELECT 1
+transaction status: T
+
+=== #134 (line 138)
+COMMIT;
+--
+tag: COMMIT
+
+=== #135 (line 139)
+DROP TABLE mf_work;
+--
+tag: DROP TABLE
+
+=== #136 (line 141)
+CREATE SEQUENCE mf_seq START 50;
+--
+tag: CREATE SEQUENCE
+
+=== #137 (line 142)
+CREATE TABLE mf_dest(id bigint DEFAULT nextval('mf_seq'), n int);
+--
+tag: CREATE TABLE
+
+=== #138 (line 143)
+CREATE VIEW mf_numbers AS SELECT nextval('mf_seq') AS seq;
+--
+tag: CREATE VIEW
+
+=== #139 (line 144)
+GRANT SELECT ON mf_numbers TO mf_writer;
+--
+tag: GRANT
+
+=== #140 (line 145)
+GRANT INSERT,SELECT ON mf_dest TO mf_writer;
+--
+tag: GRANT
+
+=== #141 (line 146)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #142 (line 147)
+SELECT nextval('mf_seq');
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #143 (line 148)
+SELECT currval('mf_seq');
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #144 (line 149)
+SELECT setval('mf_seq',99);
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #145 (line 150)
+SELECT * FROM mf_numbers;
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #146 (line 151)
+INSERT INTO mf_dest(n) VALUES(1) RETURNING *;
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #147 (line 152)
+INSERT INTO mf_dest SELECT nextval('mf_seq'),k FROM mf_src ORDER BY k;
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #148 (line 153)
+TRUNCATE mf_dest;
+--
+ERROR 42501 permission denied for table mf_dest
+
+=== #149 (line 154)
+RESET ROLE;
+--
+tag: RESET
+
+=== #150 (line 155)
+GRANT USAGE ON SEQUENCE mf_seq TO mf_writer;
+--
+tag: GRANT
+
+=== #151 (line 156)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #152 (line 157)
+SELECT has_sequence_privilege('mf_seq','USAGE');
+--
+columns: has_sequence_privilege (bool 16)
+row: t
+tag: SELECT 1
+
+=== #153 (line 158)
+SELECT has_sequence_privilege('mf_seq','UPDATE');
+--
+columns: has_sequence_privilege (bool 16)
+row: f
+tag: SELECT 1
+
+=== #154 (line 159)
+SELECT nextval('mf_seq');
+--
+columns: nextval (int8 20)
+row: 50
+tag: SELECT 1
+
+=== #155 (line 160)
+SELECT currval('mf_seq');
+--
+columns: currval (int8 20)
+row: 50
+tag: SELECT 1
+
+=== #156 (line 161)
+SELECT * FROM mf_numbers;
+--
+columns: seq (int8 20)
+row: 51
+tag: SELECT 1
+
+=== #157 (line 162)
+INSERT INTO mf_dest(n) VALUES(1) RETURNING *;
+--
+columns: id (int8 20) | n (int4 23)
+row: 52 | 1
+tag: INSERT 0 1
+
+=== #158 (line 163)
+INSERT INTO mf_dest SELECT nextval('mf_seq'),k FROM mf_src ORDER BY k RETURNING id,n;
+--
+columns: id (int8 20) | n (int4 23)
+row: 53 | 1
+row: 54 | 2
+row: 55 | 3
+row: 56 | 4
+tag: INSERT 0 4
+
+=== #159 (line 164)
+SELECT setval('mf_seq',99);
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #160 (line 165)
+SELECT last_value FROM mf_seq;
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #161 (line 166)
+RESET ROLE;
+--
+tag: RESET
+
+=== #162 (line 167)
+REVOKE USAGE ON SEQUENCE mf_seq FROM mf_writer;
+--
+tag: REVOKE
+
+=== #163 (line 168)
+GRANT SELECT ON SEQUENCE mf_seq TO mf_writer;
+--
+tag: GRANT
+
+=== #164 (line 169)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #165 (line 170)
+SELECT currval('mf_seq');
+--
+columns: currval (int8 20)
+row: 56
+tag: SELECT 1
+
+=== #166 (line 171)
+SELECT lastval();
+--
+columns: lastval (int8 20)
+row: 56
+tag: SELECT 1
+
+=== #167 (line 172)
+SELECT last_value FROM mf_seq;
+--
+columns: last_value (int8 20)
+row: 56
+tag: SELECT 1
+
+=== #168 (line 173)
+SELECT nextval('mf_seq');
+--
+ERROR 42501 permission denied for sequence mf_seq
+
+=== #169 (line 174)
+RESET ROLE;
+--
+tag: RESET
+
+=== #170 (line 175)
+GRANT UPDATE ON SEQUENCE mf_seq TO mf_writer;
+--
+tag: GRANT
+
+=== #171 (line 176)
+GRANT TRUNCATE ON mf_dest TO mf_writer;
+--
+tag: GRANT
+
+=== #172 (line 177)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #173 (line 178)
+SELECT setval('mf_seq',80,false);
+--
+columns: setval (int8 20)
+row: 80
+tag: SELECT 1
+
+=== #174 (line 179)
+SELECT nextval('mf_seq');
+--
+columns: nextval (int8 20)
+row: 80
+tag: SELECT 1
+
+=== #175 (line 180)
+SELECT count(*) FROM mf_dest;
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #176 (line 181)
+TRUNCATE mf_dest;
+--
+tag: TRUNCATE TABLE
+
+=== #177 (line 182)
+SELECT count(*) FROM mf_dest;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #178 (line 183)
+RESET ROLE;
+--
+tag: RESET
+
+=== #179 (line 184)
+CREATE TABLE mf_id(id int GENERATED ALWAYS AS IDENTITY,n int);
+--
+tag: CREATE TABLE
+
+=== #180 (line 185)
+GRANT INSERT(n),SELECT ON mf_id TO mf_writer;
+--
+tag: GRANT
+
+=== #181 (line 186)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #182 (line 187)
+INSERT INTO mf_id(n) VALUES(4) RETURNING id,n;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 4
+tag: INSERT 0 1
+
+=== #183 (line 188)
+SELECT nextval('mf_id_id_seq');
+--
+ERROR 42501 permission denied for sequence mf_id_id_seq
+
+=== #184 (line 189)
+RESET ROLE;
+--
+tag: RESET
+
+=== #185 (line 191)
+CREATE TYPE mf_state AS ENUM('open','closed');
+--
+tag: CREATE TYPE
+
+=== #186 (line 192)
+CREATE DOMAIN mf_positive AS int CHECK(VALUE>0);
+--
+tag: CREATE DOMAIN
+
+=== #187 (line 193)
+CREATE TABLE mf_jobs(id int PRIMARY KEY,state mf_state,n mf_positive);
+--
+tag: CREATE TABLE
+
+=== #188 (line 194)
+GRANT INSERT,UPDATE,SELECT ON mf_jobs TO mf_writer;
+--
+tag: GRANT
+
+=== #189 (line 195)
+SET ROLE mf_writer;
+--
+tag: SET
+
+=== #190 (line 196)
+INSERT INTO mf_jobs VALUES(1,'open',5) ON CONFLICT(id) DO NOTHING RETURNING id,state::text,n;
+--
+columns: id (int4 23) | state (text 25) | n (int4 23)
+row: 1 | open | 5
+tag: INSERT 0 1
+
+=== #191 (line 197)
+INSERT INTO mf_jobs VALUES(1,'closed',6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,n=excluded.n RETURNING id,state::text,n;
+--
+columns: id (int4 23) | state (text 25) | n (int4 23)
+row: 1 | closed | 6
+tag: INSERT 0 1
+
+=== #192 (line 198)
+INSERT INTO mf_jobs VALUES(1,'open',0) ON CONFLICT(id) DO NOTHING RETURNING n;
+--
+ERROR 23514 value for domain mf_positive violates check constraint "mf_positive_check"
+
+=== #193 (line 199)
+INSERT INTO mf_jobs VALUES(1,'open',7) ON CONFLICT(id) DO UPDATE SET n=-1 RETURNING state::text,n;
+--
+ERROR 23514 value for domain mf_positive violates check constraint "mf_positive_check"
+
+=== #194 (line 200)
+INSERT INTO mf_jobs VALUES(2,'open',9) ON CONFLICT(id) DO UPDATE SET n=10 RETURNING id,state::text,n;
+--
+columns: id (int4 23) | state (text 25) | n (int4 23)
+row: 2 | open | 9
+tag: INSERT 0 1
+
+=== #195 (line 201)
+UPDATE mf_jobs j SET n=j.n+s.delta FROM mf_src s WHERE j.id=s.k AND s.k=1 RETURNING state::text,n,s.k;
+--
+columns: state (text 25) | n (int4 23) | k (int4 23)
+row: closed | 8 | 1
+tag: UPDATE 1
+
+=== #196 (line 202)
+SELECT id,state::text,n FROM mf_jobs ORDER BY id;
+--
+columns: id (int4 23) | state (text 25) | n (int4 23)
+row: 1 | closed | 8
+row: 2 | open | 9
+tag: SELECT 2
+
+=== #197 (line 203)
+RESET ROLE;
+--
+tag: RESET
+
+=== #198 (line 204)
+DROP TABLE mf_jobs;
+--
+tag: DROP TABLE
+
+=== #199 (line 205)
+DROP DOMAIN mf_positive;
+--
+tag: DROP DOMAIN
+
+=== #200 (line 206)
+DROP TYPE mf_state;
+--
+tag: DROP TYPE
+
+=== #201 (line 207)
+DROP TABLE mf_id;
+--
+tag: DROP TABLE
+
+=== #202 (line 208)
+DROP VIEW mf_numbers;
+--
+tag: DROP VIEW
+
+=== #203 (line 209)
+DROP TABLE mf_dest;
+--
+tag: DROP TABLE
+
+=== #204 (line 210)
+DROP SEQUENCE mf_seq;
+--
+tag: DROP SEQUENCE
+
+=== #205 (line 211)
+DROP MATERIALIZED VIEW mf_rec_mv,mf_lat_mv,mf_srf_mv,mf_save;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #206 (line 212)
+DROP TABLE mf_rec,mf_lateral,mf_series;
+--
+tag: DROP TABLE
+
+=== #207 (line 213)
+DROP VIEW mf_rank,mf_v;
+--
+tag: DROP VIEW
+
+=== #208 (line 214)
+DROP FUNCTION mf_put(integer);
+--
+tag: DROP FUNCTION
+
+=== #209 (line 215)
+DROP FUNCTION mf_bump(integer);
+--
+tag: DROP FUNCTION
+
+=== #210 (line 216)
+DROP TABLE mf_src,mf_items;
+--
+tag: DROP TABLE
+
+=== #211 (line 217)
+DROP ROLE mf_guest,mf_writer;
+--
+tag: DROP ROLE

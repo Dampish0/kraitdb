@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "repl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/auth",
+        "//crates/tls",
+        "//crates/crc32c",
+        "//crates/store",
+        "//crates/types",
+        "//crates/types/sqlbase",
+        "//crates/wal",
+        "//crates/wire",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "repl_test",
+    size = "small",
+    crate = ":repl",
+)

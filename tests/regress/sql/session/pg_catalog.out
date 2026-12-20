@@ -1,0 +1,284 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_cat (id int PRIMARY KEY,n varchar(7),flag boolean DEFAULT false);
+--
+tag: CREATE TABLE
+
+=== #2 (line 7)
+SELECT relname FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name)
+row: rg_cat
+row: rg_cat_pkey
+tag: SELECT 2
+
+=== #3 (line 8)
+SELECT relname,relkind FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name) | relkind (char)
+row: rg_cat | r
+row: rg_cat_pkey | i
+tag: SELECT 2
+
+=== #4 (line 9)
+SELECT relname,relpersistence,relhasindex FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name) | relpersistence (char) | relhasindex (bool)
+row: rg_cat | p | t
+row: rg_cat_pkey | p | f
+tag: SELECT 2
+
+=== #5 (line 10)
+SELECT relname,relnatts,relchecks FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name) | relnatts (int2) | relchecks (int2)
+row: rg_cat | 3 | 0
+row: rg_cat_pkey | 1 | 0
+tag: SELECT 2
+
+=== #6 (line 11)
+SELECT relname,relispartition,relrowsecurity FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name) | relispartition (bool) | relrowsecurity (bool)
+row: rg_cat | f | f
+row: rg_cat_pkey | f | f
+tag: SELECT 2
+
+=== #7 (line 12)
+SELECT relname,pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name) | pg_get_userbyid (name)
+row: rg_cat | krait
+row: rg_cat_pkey | krait
+tag: SELECT 2
+
+=== #8 (line 13)
+SELECT relname,pg_catalog.pg_table_is_visible(oid) FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
+--
+columns: relname (name) | pg_table_is_visible (bool)
+row: rg_cat | t
+row: rg_cat_pkey | t
+tag: SELECT 2
+
+=== #9 (line 14)
+SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name)
+row: id
+row: n
+row: flag
+tag: SELECT 3
+
+=== #10 (line 15)
+SELECT attnum,attname FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attnum (int2) | attname (name)
+row: 1 | id
+row: 2 | n
+row: 3 | flag
+tag: SELECT 3
+
+=== #11 (line 16)
+SELECT attname,attnotnull,atthasdef FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name) | attnotnull (bool) | atthasdef (bool)
+row: id | t | f
+row: n | f | f
+row: flag | f | t
+tag: SELECT 3
+
+=== #12 (line 17)
+SELECT attname,atttypid::regtype::text FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name) | atttypid (text)
+row: id | integer
+row: n | character varying
+row: flag | boolean
+tag: SELECT 3
+
+=== #13 (line 18)
+SELECT attname,attlen,atttypmod FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name) | attlen (int2) | atttypmod (int4)
+row: id | 4 | -1
+row: n | -1 | 11
+row: flag | 1 | -1
+tag: SELECT 3
+
+=== #14 (line 19)
+SELECT attname,attidentity,attgenerated FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name) | attidentity (char) | attgenerated (char)
+row: id | "" | ""
+row: n | "" | ""
+row: flag | "" | ""
+tag: SELECT 3
+
+=== #15 (line 20)
+SELECT attname,format_type(atttypid,atttypmod) FROM pg_catalog.pg_attribute WHERE attrelid='rg_cat'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name) | format_type (text)
+row: id | integer
+row: n | character varying(7)
+row: flag | boolean
+tag: SELECT 3
+
+=== #16 (line 21)
+SELECT nspname FROM pg_namespace WHERE nspname IN ('public','pg_catalog','information_schema') ORDER BY 1;
+--
+columns: nspname (name)
+row: information_schema
+row: pg_catalog
+row: public
+tag: SELECT 3
+
+=== #17 (line 22)
+SELECT nspname,pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname IN ('public','pg_catalog','information_schema') ORDER BY 1;
+--
+columns: nspname (name) | pg_get_userbyid (name)
+row: information_schema | krait
+row: pg_catalog | krait
+row: public | pg_database_owner
+tag: SELECT 3
+
+=== #18 (line 23)
+SELECT nspname,has_schema_privilege(oid,'USAGE') FROM pg_namespace WHERE nspname IN ('public','pg_catalog','information_schema') ORDER BY 1;
+--
+columns: nspname (name) | has_schema_privilege (bool)
+row: information_schema | t
+row: pg_catalog | t
+row: public | t
+tag: SELECT 3
+
+=== #19 (line 24)
+SELECT tablename,tableowner FROM pg_tables WHERE tablename='rg_cat' ORDER BY 1;
+--
+columns: tablename (name) | tableowner (name)
+row: rg_cat | krait
+tag: SELECT 1
+
+=== #20 (line 25)
+SELECT indexname,indexdef FROM pg_indexes WHERE tablename='rg_cat' ORDER BY 1;
+--
+columns: indexname (name) | indexdef (text)
+row: rg_cat_pkey | CREATE UNIQUE INDEX rg_cat_pkey ON public.rg_cat USING btree (id)
+tag: SELECT 1
+
+=== #21 (line 26)
+SELECT conname,contype FROM pg_constraint WHERE conrelid='rg_cat'::regclass ORDER BY 1;
+--
+columns: conname (name) | contype (char)
+row: rg_cat_pkey | p
+tag: SELECT 1
+
+=== #22 (line 27)
+SELECT attname FROM pg_attribute WHERE attnum>0 AND attrelid=(SELECT oid FROM pg_class WHERE relname='rg_cat') ORDER BY attnum;
+--
+columns: attname (name)
+row: id
+row: n
+row: flag
+tag: SELECT 3
+
+=== #23 (line 30)
+SELECT typname FROM pg_catalog.pg_type WHERE typname IN ('bool','int2','int4','int8','float4','float8','numeric','varchar','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name)
+row: bool
+row: float4
+row: float8
+row: int2
+row: int4
+row: int8
+row: jsonb
+row: numeric
+row: uuid
+row: varchar
+tag: SELECT 10
+
+=== #24 (line 31)
+SELECT typname,typtype,typcategory FROM pg_catalog.pg_type WHERE typname IN ('bool','int2','int4','int8','float4','float8','numeric','varchar','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name) | typtype (char) | typcategory (char)
+row: bool | b | B
+row: float4 | b | N
+row: float8 | b | N
+row: int2 | b | N
+row: int4 | b | N
+row: int8 | b | N
+row: jsonb | b | U
+row: numeric | b | N
+row: uuid | b | U
+row: varchar | b | S
+tag: SELECT 10
+
+=== #25 (line 32)
+SELECT typname,typlen,typbyval FROM pg_catalog.pg_type WHERE typname IN ('bool','int2','int4','int8','float4','float8','numeric','varchar','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name) | typlen (int2) | typbyval (bool)
+row: bool | 1 | t
+row: float4 | 4 | t
+row: float8 | 8 | t
+row: int2 | 2 | t
+row: int4 | 4 | t
+row: int8 | 8 | t
+row: jsonb | -1 | f
+row: numeric | -1 | f
+row: uuid | 16 | f
+row: varchar | -1 | f
+tag: SELECT 10
+
+=== #26 (line 33)
+SELECT typname,typdelim,typalign FROM pg_catalog.pg_type WHERE typname IN ('bool','int2','int4','int8','float4','float8','numeric','varchar','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name) | typdelim (char) | typalign (char)
+row: bool | , | c
+row: float4 | , | i
+row: float8 | , | d
+row: int2 | , | s
+row: int4 | , | i
+row: int8 | , | d
+row: jsonb | , | i
+row: numeric | , | i
+row: uuid | , | c
+row: varchar | , | i
+tag: SELECT 10
+
+=== #27 (line 34)
+SELECT typname,typstorage,typisdefined FROM pg_catalog.pg_type WHERE typname IN ('bool','int2','int4','int8','float4','float8','numeric','varchar','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name) | typstorage (char) | typisdefined (bool)
+row: bool | p | t
+row: float4 | p | t
+row: float8 | p | t
+row: int2 | p | t
+row: int4 | p | t
+row: int8 | p | t
+row: jsonb | x | t
+row: numeric | m | t
+row: uuid | p | t
+row: varchar | x | t
+tag: SELECT 10
+
+=== #28 (line 35)
+SELECT typname,format_type(oid,NULL) FROM pg_catalog.pg_type WHERE typname IN ('bool','int2','int4','int8','float4','float8','numeric','varchar','jsonb','uuid') ORDER BY typname;
+--
+columns: typname (name) | format_type (text)
+row: bool | boolean
+row: float4 | real
+row: float8 | double precision
+row: int2 | smallint
+row: int4 | integer
+row: int8 | bigint
+row: jsonb | jsonb
+row: numeric | numeric
+row: uuid | uuid
+row: varchar | character varying
+tag: SELECT 10
+
+=== #29 (line 38)
+DROP TABLE rg_cat;
+--
+tag: DROP TABLE

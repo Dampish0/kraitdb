@@ -1,0 +1,230 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP TABLE IF EXISTS ins_t;
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+-- setup
+DROP TABLE IF EXISTS ins_f;
+--
+(setup: output not checked)
+
+=== #3 (line 8)
+CREATE TABLE ins_t (id int, name text, big bigint, ok boolean);
+--
+tag: CREATE TABLE
+
+=== #4 (line 10)
+INSERT INTO ins_t VALUES (1, 'one', 10, true);
+--
+tag: INSERT 0 1
+
+=== #5 (line 11)
+INSERT INTO ins_t VALUES (2, 'two', 20, false), (3, 'three', 30, NULL), (4, NULL, NULL, NULL);
+--
+tag: INSERT 0 3
+
+=== #6 (line 13)
+INSERT INTO ins_t (ok, big, name, id) VALUES (true, 50, 'five', 5);
+--
+tag: INSERT 0 1
+
+=== #7 (line 15)
+INSERT INTO ins_t (id) VALUES (6);
+--
+tag: INSERT 0 1
+
+=== #8 (line 17)
+INSERT INTO ins_t VALUES (7, 'seven');
+--
+tag: INSERT 0 1
+
+=== #9 (line 18)
+SELECT * FROM ins_t ORDER BY id;
+--
+columns: id (int4 23) | name (text 25) | big (int8 20) | ok (bool 16)
+row: 1 | one | 10 | t
+row: 2 | two | 20 | f
+row: 3 | three | 30 | NULL
+row: 4 | NULL | NULL | NULL
+row: 5 | five | 50 | t
+row: 6 | NULL | NULL | NULL
+row: 7 | seven | NULL | NULL
+tag: SELECT 7
+
+=== #10 (line 21)
+INSERT INTO ins_t VALUES ('8', 'eight', '80', 't');
+--
+tag: INSERT 0 1
+
+=== #11 (line 22)
+INSERT INTO ins_t VALUES (' 9 ', 'nine', '-90', 'yes');
+--
+tag: INSERT 0 1
+
+=== #12 (line 24)
+INSERT INTO ins_t (id, big) VALUES (10, 9223372036854775807);
+--
+tag: INSERT 0 1
+
+=== #13 (line 25)
+INSERT INTO ins_t (id, big) VALUES (11, -9223372036854775808);
+--
+tag: INSERT 0 1
+
+=== #14 (line 27)
+INSERT INTO ins_t VALUES (6 * 2, 'tw' || 'elve', 2 + 3 * 4, 1 < 2);
+--
+tag: INSERT 0 1
+
+=== #15 (line 29)
+INSERT INTO ins_t (id, name) VALUES (13, 13);
+--
+tag: INSERT 0 1
+
+=== #16 (line 30)
+SELECT * FROM ins_t WHERE id >= 8 ORDER BY id;
+--
+columns: id (int4 23) | name (text 25) | big (int8 20) | ok (bool 16)
+row: 8 | eight | 80 | t
+row: 9 | nine | -90 | t
+row: 10 | NULL | 9223372036854775807 | NULL
+row: 11 | NULL | -9223372036854775808 | NULL
+row: 12 | twelve | 14 | t
+row: 13 | 13 | NULL | NULL
+tag: SELECT 6
+
+=== #17 (line 33)
+INSERT INTO ins_t VALUES ('x');
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 27]
+
+=== #18 (line 34)
+INSERT INTO ins_t VALUES (1.5::float8::int, 'ok'), ('bad', 'no');
+--
+ERROR 22P02 invalid input syntax for type integer: "bad" [position 53]
+
+=== #19 (line 35)
+INSERT INTO ins_t (id) VALUES (2147483648);
+--
+ERROR 22003 integer out of range
+
+=== #20 (line 36)
+INSERT INTO ins_t (id) VALUES (1), (2147483648);
+--
+ERROR 22003 integer out of range
+
+=== #21 (line 37)
+INSERT INTO ins_t (id) VALUES (true);
+--
+ERROR 42804 column "id" is of type integer but expression is of type boolean [position 32]
+
+=== #22 (line 38)
+INSERT INTO ins_t (ok) VALUES (1);
+--
+ERROR 42804 column "ok" is of type boolean but expression is of type integer [position 32]
+
+=== #23 (line 39)
+INSERT INTO ins_t (ok) VALUES ('maybe');
+--
+ERROR 22P02 invalid input syntax for type boolean: "maybe" [position 32]
+
+=== #24 (line 40)
+INSERT INTO ins_t (id, nope) VALUES (1, 2);
+--
+ERROR 42703 column "nope" of relation "ins_t" does not exist [position 24]
+
+=== #25 (line 41)
+INSERT INTO ins_t (id, id) VALUES (1, 2);
+--
+ERROR 42701 column "id" specified more than once [position 24]
+
+=== #26 (line 42)
+INSERT INTO ins_t VALUES (1, 'a', 2, true, 'extra');
+--
+ERROR 42601 INSERT has more expressions than target columns [position 44]
+
+=== #27 (line 43)
+INSERT INTO ins_t (id, name) VALUES (1);
+--
+ERROR 42601 INSERT has more target columns than expressions [position 24]
+
+=== #28 (line 44)
+INSERT INTO ins_t (id) VALUES (1, 2);
+--
+ERROR 42601 INSERT has more expressions than target columns [position 35]
+
+=== #29 (line 45)
+INSERT INTO ins_t VALUES (id);
+--
+ERROR 42703 column "id" does not exist [position 27]
+
+=== #30 (line 46)
+INSERT INTO ins_nope VALUES (1);
+--
+ERROR 42P01 relation "ins_nope" does not exist [position 13]
+
+=== #31 (line 47)
+SELECT count(*) FROM ins_t;
+--
+columns: count (int8 20)
+row: 13
+tag: SELECT 1
+
+=== #32 (line 50)
+CREATE TABLE ins_f (id int, f float8);
+--
+tag: CREATE TABLE
+
+=== #33 (line 51)
+INSERT INTO ins_f VALUES (1, 1.5), (2, -0.25), (3, 1e10), (4, '1e-5'), (5, 7), (6, '  2.5  ');
+--
+tag: INSERT 0 6
+
+=== #34 (line 53)
+INSERT INTO ins_t (id) VALUES ('2.5'::float8), ('3.5'::float8);
+--
+tag: INSERT 0 2
+
+=== #35 (line 54)
+SELECT * FROM ins_f ORDER BY id;
+--
+columns: id (int4 23) | f (float8 701)
+row: 1 | 1.5
+row: 2 | -0.25
+row: 3 | 10000000000
+row: 4 | 1e-05
+row: 5 | 7
+row: 6 | 2.5
+tag: SELECT 6
+
+=== #36 (line 55)
+SELECT id FROM ins_t WHERE id < 5 ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 2
+row: 3
+row: 4
+row: 4
+tag: SELECT 6
+
+=== #37 (line 56)
+INSERT INTO ins_f VALUES (7, 'abc');
+--
+ERROR 22P02 invalid input syntax for type double precision: "abc" [position 30]
+
+=== #38 (line 58)
+DROP TABLE ins_t;
+--
+tag: DROP TABLE
+
+=== #39 (line 59)
+DROP TABLE ins_f;
+--
+tag: DROP TABLE

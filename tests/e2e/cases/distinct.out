@@ -1,0 +1,118 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS ds_t;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE ds_t (i int, j int, s text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO ds_t VALUES (1,1,'x'),(1,1,'x'),(1,2,'y'),(2,1,'y'),(NULL,1,NULL),(NULL,2,'x');
+--
+tag: INSERT 0 6
+
+=== #4 (line 5)
+SELECT DISTINCT i FROM ds_t ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+row: NULL
+tag: SELECT 3
+
+=== #5 (line 6)
+SELECT DISTINCT * FROM ds_t ORDER BY 1,2,3;
+--
+columns: i (int4 23) | j (int4 23) | s (text 25)
+row: 1 | 1 | x
+row: 1 | 2 | y
+row: 2 | 1 | y
+row: NULL | 1 | NULL
+row: NULL | 2 | x
+tag: SELECT 5
+
+=== #6 (line 7)
+SELECT DISTINCT lower(s) AS x FROM ds_t ORDER BY x LIMIT 1 OFFSET 1;
+--
+columns: x (text 25)
+row: y
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT DISTINCT ON (i) * FROM ds_t ORDER BY 1 NULLS FIRST, j DESC;
+--
+columns: i (int4 23) | j (int4 23) | s (text 25)
+row: NULL | 2 | x
+row: 1 | 2 | y
+row: 2 | 1 | y
+tag: SELECT 3
+
+=== #8 (line 9)
+SELECT DISTINCT ON (1,2) i,j,s FROM ds_t ORDER BY j,i,s;
+--
+columns: i (int4 23) | j (int4 23) | s (text 25)
+row: 1 | 1 | x
+row: 2 | 1 | y
+row: NULL | 1 | NULL
+row: 1 | 2 | y
+row: NULL | 2 | x
+tag: SELECT 5
+
+=== #9 (line 10)
+SELECT DISTINCT ON (k) i AS k,j FROM ds_t ORDER BY k,j;
+--
+columns: k (int4 23) | j (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: NULL | 1
+tag: SELECT 3
+
+=== #10 (line 11)
+SELECT DISTINCT ON (i%2) j FROM ds_t ORDER BY i%2,j;
+--
+columns: j (int4 23)
+row: 1
+row: 1
+row: 1
+tag: SELECT 3
+
+=== #11 (line 12)
+SELECT DISTINCT i FROM ds_t ORDER BY j;
+--
+ERROR 42P10 for SELECT DISTINCT, ORDER BY expressions must appear in select list [position 38]
+
+=== #12 (line 13)
+SELECT DISTINCT ON (i) * FROM ds_t ORDER BY j,i;
+--
+ERROR 42P10 SELECT DISTINCT ON expressions must match initial ORDER BY expressions [position 21]
+
+=== #13 (line 14)
+SELECT DISTINCT ON (i,j) * FROM ds_t ORDER BY i,s,j;
+--
+ERROR 42P10 SELECT DISTINCT ON expressions must match initial ORDER BY expressions [position 23]
+
+=== #14 (line 15)
+SELECT DISTINCT ON (i,j) * FROM ds_t ORDER BY i,s;
+--
+ERROR 42P10 SELECT DISTINCT ON expressions must match initial ORDER BY expressions [position 23]
+
+=== #15 (line 16)
+SELECT DISTINCT ON (3) i FROM ds_t;
+--
+ERROR 42P10 DISTINCT ON position 3 is not in select list [position 21]
+
+=== #16 (line 17)
+SELECT DISTINCT ON (i) FROM ds_t ORDER BY i LIMIT 1;
+--
+ERROR 42601 syntax error at or near "FROM" [position 24]
+
+=== #17 (line 18)
+DROP TABLE ds_t;
+--
+tag: DROP TABLE

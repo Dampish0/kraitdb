@@ -22,7 +22,7 @@ Krait is not a fork, a port or a wrapper of PostgreSQL. It shares no code with i
 - Bit-for-bit compatibility with PostgreSQL's on-disk format, its extensions (PostGIS, etc.), PL/pgSQL, or its C extension API.
 - Platforms other than x86-64 Linux, since Rattle supports only that.
 - Distributed transactions or sharding across nodes. Krait is a single primary with replicas.
-- Being a drop-in for every PostgreSQL feature. The supported subset is listed in `docs/COMPATIBILITY.md` and tracked by tests.
+- Being a drop-in for every PostgreSQL feature. The supported subset is measured in [compat.md](compat.md) and tracked by tests.
 
 ## 2. Constraints from Rattle
 
@@ -80,7 +80,7 @@ These shape the design more than any preference does. Each is from upstream's do
 - **WAL writer**: one thread that batches commit records and calls `fdatasync` (group commit).
 - **Background**: checkpointer, garbage collector for old row versions, and WAL sender(s) for replication.
 
-Version 1 may start with a simpler thread-per-connection model on std's blocking sockets (milestone M1). The session code is written as a state machine from the start so that moving it onto the reactor is a scheduling change, not a rewrite.
+**As built today**: one acceptor thread and one blocking session thread per connection, WAL sender threads for standbys, and per-commit `fdatasync`. The reactor, worker pool, I/O threads and group commit above are the M4 target; the plan is in `docs/moon/PLAN.md` on the `w13-moon` research branch. Execution is row-at-a-time, not vectorized, until then.
 
 ## 4. Storage
 
@@ -123,22 +123,33 @@ Tables are heaps of slotted pages, as in PostgreSQL, addressed by a tuple ID (pa
 
 ## 5. Transactions and MVCC
 
-### 5.1 Semantics (what users see)
+### 5.1 Isolation targets and current implementation
 
-Same as PostgreSQL:
+[Wave 1](mvcc.md) implements concurrent snapshot reads on a primary.
+Each connection owns its execution state and acquires one committed
+catalog and row image for a statement or transaction. The bridge keeps
+the existing store, WAL and physical replication formats. A FIFO queue
+admits one physical writer. DDL waits for conflicting schema pins.
+The remaining parts of this section describe the longer-term design.
+
+The isolation targets are as follows.
 
 | Isolation level | Krait implementation |
 |---|---|
 | `READ UNCOMMITTED` | Treated as `READ COMMITTED`, as PostgreSQL does |
 | `READ COMMITTED` (default) | New snapshot per statement |
 | `REPEATABLE READ` | One snapshot per transaction (snapshot isolation) |
-| `SERIALIZABLE` | Serializable snapshot isolation (SSI): track read/write dependencies and abort with SQLSTATE `40001` on a dangerous structure |
+| `SERIALIZABLE` | Serialized today. Future SSI tracks read/write dependencies and aborts with SQLSTATE `40001` on dangerous structures. |
 
-Row-level locks (`SELECT ... FOR UPDATE/SHARE`), `SAVEPOINT`/`ROLLBACK TO`, and deadlock detection with SQLSTATE `40P01` all behave as in PostgreSQL. Transaction deadlocks come from what users write and can't be ruled out by proofs. Krait detects them with a wait-for graph.
+Wave 1 supports `SAVEPOINT` and `ROLLBACK TO`. Wave 2 will add row-level
+locks (`SELECT ... FOR UPDATE/SHARE`) and a wait-for graph to detect
+deadlocks and abort a victim with SQLSTATE `40P01`.
 
 ### 5.2 Implementation (how it differs from PostgreSQL)
 
-PostgreSQL keeps every row version in the heap and relies on `VACUUM` to remove dead ones, which causes bloat and unpredictable latency. Krait instead:
+> **Superseded.** The undo-chain design below was the day-one plan. The plan of record is now one ordered history of committed decisions with snapshot images (`docs/moon/PLAN.md` on the `w13-moon` branch); [wave 1](mvcc.md) is its first step. This section is kept for its goals: no `VACUUM` pauses, 64-bit IDs, one pure visibility function.
+
+PostgreSQL keeps every row version in the heap and relies on `VACUUM` to remove dead ones, which causes bloat and unpredictable latency. The original plan was:
 
 - **Updates in place, with an undo chain.** The heap holds the newest version of each row. Before overwriting, the old version is copied into an **undo log**, and the row header points to it. Readers with older snapshots follow the chain.
 - **Each row header holds** the creating transaction ID, a pointer into undo, and lock bits.
@@ -248,56 +259,50 @@ Tests still matter as much as proofs: proofs cover what we specify, and tests ca
 - **Driver matrix**: connection and basic-use tests with `psql`, libpq, JDBC, psycopg, asyncpg, pgx and node-postgres.
 - **Crash testing**: a loop that runs a workload, kills `kraitd` with `SIGKILL` at random points, restarts, and checks invariants (no lost commits, no visible uncommitted data, indexes match tables).
 - **Fuzzing**: protocol messages and SQL text. Rattle has no fuzzing tooling yet, so Krait includes a simple mutation fuzzer.
-- **Benchmarks**: `pgbench` (TPC-B-like), sysbench OLTP, and a TPC-C-like workload, always compared against PostgreSQL on the same machine and recorded in `bench/results/`.
+- **Benchmarks**: `pgbench` (TPC-B-like), sysbench OLTP, and a TPC-C-like workload, always compared against PostgreSQL (and pgrust) on the same machine. The harness is planned in `docs/moon/BENCH.md` on the `w13-moon` branch; no results directory exists yet.
 
 ## 13. Repository layout
 
+As built (the original plan named `catalog/`, `plan/`, `exec/`, `txn/` and `runtime/` crates; that logic lives in `engine` and `kraitd` today):
+
 ```
 kraitdb/
-  MODULE.bazel            depends on rattle's rules, pinned to the commit above
-  .bazelrc
-  TOOLCHAIN.md            how to get the pinned compiler and check its hash
-  docs/
-    DESIGN.md             this file
-    COMPATIBILITY.md      supported SQL, types and protocol features
+  MODULE.bazel  TOOLCHAIN.md  LICENSE
+  docs/                   this file, one doc per feature, compat.md, milestones/
   crates/
-    wire/                 protocol v3 messages, codecs, session state machine
-    auth/                 hba rules, password, SCRAM-SHA-256, SHA-256/HMAC/PBKDF2
-    sql/                  lexer, parser, AST
-    catalog/              system tables, pg_catalog / information_schema views
-    plan/                 binder, logical and physical planning, EXPLAIN
-    exec/                 vectorized operators and expression programs
-    txn/                  transaction manager, snapshots, lock manager, SSI
-    storage/              page formats, buffer pool, heap, B+tree
-    wal/                  log records, WAL writer, checkpoints, recovery
-    repl/                 WAL sender/receiver, promotion
-    runtime/              epoll reactor, worker pool, I/O threads
-    kraitd/               the server binary
+    kraitd/               the server binary: sockets, sessions, admission, protocol loop, login, COPY
+    krait/                command-line client
+    engine/               binder, planner, executor, catalog cache, snapshots, roles, triggers
+    sql/  plpgsql/        parser; procedural language
+    types/ builtins/      values, SQLSTATEs, casts; scalar functions
+    numeric/ datetime/ json/ array/ range/ net/ regex/   type families
+    store/                durable transactions, recovery, snapshot images
+    storage/ btree/ wal/ crc32c/   pages and heap; indexes; log; checksums
+    repl/                 streaming replication and promotion
+    wire/ auth/ tls/ crypto/       protocol v3; HBA and SCRAM; TLS 1.3; primitives
   tests/
-    slt/                  sqllogictest files
-    drivers/              driver matrix
-    crash/                kill-and-recover harness
-  bench/
+    e2e/ regress/ isolation/ clients/ crash/ replication/ tls/ crypto/ soak/
+  tools/                  toolchain setup
 ```
 
 ## 14. Milestones
 
 | Milestone | Scope | Done when |
 |---|---|---|
-| **M0: skeleton** | Bazel module, pinned toolchain, CI, `kraitd` accepts a TCP connection | CI builds and proves an empty server |
+| **M0: skeleton** | Bazel module, pinned toolchain, `kraitd` accepts a TCP connection | The proved build links an empty server |
 | **M1: talks like PostgreSQL** | Startup, `trust` auth, simple query, `CREATE TABLE`/`INSERT`/`SELECT` with `WHERE` over in-memory tables, basic types (`int4`, `int8`, `text`, `bool`, `float8`), `pg_catalog` stubs | `psql` connects and runs basic queries |
 | **M2: durable** | Pages, buffer pool, heap, WAL, recovery, single writer | Survives the kill-and-recover loop |
 | **M3: concurrent** | MVCC, isolation levels, row locks, B+tree indexes, extended query protocol, joins, aggregates, `ORDER BY`, `COPY` | `pgbench -i` and `pgbench` run unmodified |
 | **M4: fast** | Epoll reactor, vectorized executor, group commit, cost-based planner, SCRAM | Beats PostgreSQL on `pgbench` on the same machine, published with method |
 | **M5: available** | Streaming replication, hot standby, promotion, base backup | Replica takes over with no lost synchronously committed transactions |
-| **M6: proven core** | Tier 3 targets 1–4 | Proofs checked in CI on every change |
+| **M6: proven core** | Tier 3 targets 1–4 | Proofs checked on every change (there is no CI: the proved build is the gate) |
 
 ## 15. Open questions
 
 1. **Bypassing the page cache**: can a raw `openat` with `O_DIRECT` be declared, given that std's `open` refuses the flag? If not, Krait relies on the page cache plus `fdatasync`, and double buffering costs memory.
-2. **Socket options**: confirm that `TCP_NODELAY` and `SO_REUSEPORT` are reachable (the std tests exercise some options).
+2. **Socket options**: settled. `TCP_NODELAY` is set on every session; nothing depends on `SO_REUSEPORT` yet.
 3. **Proof cost at scale**: how long proving takes for crates of Krait's size, and where AnTT's step limit forces splitting functions or crates.
 4. **Generic code speed**: Rattle may compile a generic function once and pass sizes at run time. Measure whether hot generic code in the executor gets specialized at `-O3`, and use concrete types where it doesn't.
 5. **Upstream status**: Rattle is a research preview that is not maintained. Krait pins one commit. Moving to a newer one is a deliberate project with a full proof re-check.
-6. **CI capacity**: whether free GitHub runners (16 GB) can check the proofs within time limits as Krait grows, or a self-hosted runner is needed.
-7. **License**: Apache-2.0, matching Rattle, unless there is a reason to choose otherwise.
+6. **CI capacity**: settled for now. There is no CI; every change is checked with the proved build and the integration suites before it is committed. Revisit before 1.0.
+7. **License**: settled. Apache-2.0, matching Rattle.

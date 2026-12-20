@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "sql",
+    large = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/types",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "sql_test",
+    size = "small",
+    crate = ":sql",
+)

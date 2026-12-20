@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "engine",
+    large = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/btree", "//crates/auth",
+        "//crates/repl",
+        "//crates/plpgsql",
+        "//crates/sql",
+        "//crates/store",
+        "//crates/array", "//crates/builtins", "//crates/net", "//crates/range",
+        "//crates/types",
+        "//crates/numeric", "//crates/datetime", "//crates/json", "//crates/regex", "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "engine_test",
+    size = "small",
+    crate = ":engine",
+)

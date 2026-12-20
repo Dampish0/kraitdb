@@ -1,0 +1,688 @@
+//! Evaluating bound expressions against a row, and computing aggregates.
+
+use std::cmp::Ordering;
+
+use types::{arithmetic, codes, compare, negate, Numeric, SqlError, Type, Value};
+
+use crate::bind::{AggFunc, AggSpec, Bound, CmpOp, Func, Kind};
+use crate::SERVER_VERSION;
+
+fn overflow() -> SqlError {
+    SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("value out of range: overflow"))
+}
+
+fn as_bool(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(b) => Some(*b),
+        _ => None,
+    }
+}
+
+fn matches_order(op: CmpOp, o: Ordering) -> bool {
+    match op {
+        CmpOp::Eq => o == Ordering::Equal,
+        CmpOp::NotEq => o != Ordering::Equal,
+        CmpOp::Lt => o == Ordering::Less,
+        CmpOp::LtEq => o != Ordering::Greater,
+        CmpOp::Gt => o == Ordering::Greater,
+        CmpOp::GtEq => o != Ordering::Less,
+    }
+}
+
+fn three_valued(value: Option<bool>) -> Value {
+    match value {
+        Some(b) => Value::Bool(b),
+        None => Value::Null,
+    }
+}
+
+/// Evaluates `b` for one row. `aggregates` holds the finished aggregate values of the query.
+pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregates: &[Value]) -> Result<Value, SqlError> {
+    if engine.missing.contains(b) { return Ok(Value::Null); }
+    match &b.kind {
+        Kind::Extra(i) => Ok(aggregates.iter().rev().nth(*i).cloned().unwrap_or(Value::Null)),
+        Kind::Grouping(args) => {
+            let mut mask = 0i32;
+            for a in args { mask = mask.saturating_mul(2).saturating_add(i32::from(engine.missing.contains(a))); }
+            Ok(Value::Int4(mask))
+        }
+        Kind::TypeOf(arg) => {
+            eval(engine,arg,row,aggregates)?;
+            let name = match arg.wire() {
+                Some(2206) => "regtype", Some(2249) => "record", Some(2287) => "record[]",
+                _ => arg.ty.name(),
+            };
+            Ok(Value::Text(name.to_string()))
+        }
+        Kind::Call(name,args) => {
+            let mut values = Vec::new();
+            for a in args { values.push(eval(engine,a,row,aggregates)?); }
+            if matches!(name.as_str(), "#identity" | "nextval" | "setval" | "currval" | "lastval" | "pg_get_serial_sequence") {
+                return engine.engine.counter(name,&values,args.first().map_or(b.pos, |a| a.pos));
+            }
+            if name == "#row" {
+                let fields = args.iter().zip(values).map(|(a,v)| (if a.ty == Type::Unknown { Type::Text } else { a.ty },v)).collect();
+                return Ok(Value::Record(2249,fields));
+            }
+            if let Some(n) = name.strip_prefix("#attr") {
+                if let Some(Value::Record(_,fields)) = values.first() {
+                    return Ok(n.parse::<usize>().ok().and_then(|i| fields.get(i)).map_or(Value::Null,|p| p.1.clone()));
+                }
+                return Ok(Value::Null);
+            }
+            if let Some(id) = name.strip_prefix("#domain") {
+                let v = values.pop().unwrap_or(Value::Null);
+                engine.engine.check_domain(id.parse().map_err(|_| crate::no_transaction())?,&v)?;
+                return Ok(v);
+            }
+            if name == "#named" {
+                return engine.engine.named_value(b.ty,values.first().unwrap_or(&Value::Null));
+            }
+            if name.starts_with("#enum_") { return engine.engine.enum_function(name,b.ty,&values); }
+            if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
+                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| e.or_at(b.pos));
+            }
+            crate::scalar::apply(engine.engine,name,&values,b.ty)
+        }
+        Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
+        Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
+        Kind::Stable(_,v) | Kind::Const(v) => Ok(v.clone()),
+        Kind::NumericLiteral(text) => Numeric::parse(text).map(Value::Number),
+        Kind::WireColumn(i,_) | Kind::Column(i) => Ok(row.get(*i).cloned().unwrap_or(Value::Null)),
+        Kind::OuterAgg(i) => engine.outer.get(*i).cloned().ok_or_else(crate::no_transaction),
+        Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
+        Kind::Cast { operand, truncate } => {
+            let v = eval(engine, operand, row, aggregates)?;
+            let v = if (operand.ty == Type::Interval || operand.wire().is_some()) && b.ty.is_text() {
+                engine.engine.settings.format(&v).map(Value::Text).unwrap_or(Value::Null)
+            } else { types::cast_in(&v, operand.ty, b.ty, engine.engine.clock()?)? };
+            Ok(match (v, truncate) {
+                (Value::Array(t,a),Some(n)) => crate::arrays::typmod(t,&a,*n,true)?,
+                (Value::Number(x), Some(n)) => {
+                    let (p,s) = crate::bind::precision(*n);
+                    Value::Number(x.coerce(p,s)?)
+                }
+                (Value::Bpchar(s), Some(n)) => types::bpchar(&s, *n, true)?,
+                (Value::Text(s), Some(n)) => Value::Text(s.chars().take(*n).collect()),
+                (v, _) => v,
+            })
+        }
+        Kind::Arith(op, l, r) => {
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
+            arithmetic(*op, &lv, &rv)
+        }
+        Kind::Pow(l, r) => {
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
+            match (lv, rv) {
+                (Value::Float8(x), Value::Float8(y)) => power(x, y),
+                _ => Ok(Value::Null),
+            }
+        }
+        Kind::Neg(operand) => negate(&eval(engine, operand, row, aggregates)?),
+        Kind::Cmp(op, l, r) => {
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
+            Ok(three_valued(compare(&lv, &rv)?.map(|o| matches_order(*op, o))))
+        }
+        Kind::ArrayQuery(plan) => {
+            let values: Vec<_> = plan.subquery(engine,row,aggregates)?.into_iter()
+                .map(|r| r.into_iter().next().unwrap_or(Value::Null)).collect();
+            let nested = plan.targets.first().map_or(false,|t| t.bound.ty.element().is_some());
+            crate::arrays::construct(b.ty,&values,nested)
+        }
+        Kind::Scalar(plan) => {
+            let result = plan.subquery(engine,row,aggregates)?;
+            if result.len() > 1 {
+                return Err(SqlError::new("21000", String::from("more than one row returned by a subquery used as an expression")));
+            }
+            Ok(result.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null))
+        }
+        Kind::Exists(plan) => Ok(Value::Bool(!plan.subquery(engine,row,aggregates)?.is_empty())),
+        Kind::Quantified { left, op, ty, all, plan } => {
+            let lhs = eval(engine, left, row, aggregates)?;
+            let from = plan.targets.first().map_or(*ty, |t| t.bound.ty);
+            let mut answer = Value::Bool(*all);
+            for r in plan.subquery(engine,row,aggregates)? {
+                let rhs = types::cast_in(r.first().unwrap_or(&Value::Null), from, *ty, engine.engine.clock()?)?;
+                match compare(&lhs, &rhs)? {
+                    None => answer = Value::Null,
+                    Some(o) if matches_order(*op, o) != *all => return Ok(Value::Bool(!*all)),
+                    _ => {}
+                }
+            }
+            Ok(answer)
+        }
+        Kind::Distinct { left, right, negated } => {
+            let lv = eval(engine, left, row, aggregates)?;
+            let rv = eval(engine, right, row, aggregates)?;
+            let distinct = match (lv.is_null(), rv.is_null()) {
+                (true, true) => false,
+                (true, false) | (false, true) => true,
+                (false, false) => compare(&lv, &rv)? != Some(Ordering::Equal),
+            };
+            Ok(Value::Bool(distinct != *negated))
+        }
+        Kind::Concat(l, r) => {
+            let lv = eval(engine, l, row, aggregates)?;
+            let rv = eval(engine, r, row, aggregates)?;
+            match (lv, rv) {
+                (Value::Text(mut a), Value::Text(c)) => {
+                    a.push_str(&c);
+                    Ok(Value::Text(a))
+                }
+                _ => Ok(Value::Null),
+            }
+        }
+        Kind::Not(operand) => {
+            let v = eval(engine, operand, row, aggregates)?;
+            Ok(three_valued(as_bool(&v).map(|x| !x)))
+        }
+        Kind::And(l, r) => {
+            let lv = as_bool(&eval(engine, l, row, aggregates)?);
+            if lv == Some(false) {
+                return Ok(Value::Bool(false));
+            }
+            let rv = as_bool(&eval(engine, r, row, aggregates)?);
+            Ok(match (lv, rv) {
+                (_, Some(false)) => Value::Bool(false),
+                (Some(true), Some(true)) => Value::Bool(true),
+                _ => Value::Null,
+            })
+        }
+        Kind::Or(l, r) => {
+            let lv = as_bool(&eval(engine, l, row, aggregates)?);
+            if lv == Some(true) {
+                return Ok(Value::Bool(true));
+            }
+            let rv = as_bool(&eval(engine, r, row, aggregates)?);
+            Ok(match (lv, rv) {
+                (_, Some(true)) => Value::Bool(true),
+                (Some(false), Some(false)) => Value::Bool(false),
+                _ => Value::Null,
+            })
+        }
+        Kind::IsNull { operand, negated } => {
+            let v = eval(engine, operand, row, aggregates)?;
+            if let Value::Record(_,fields) = &v {
+                return Ok(Value::Bool(fields.iter().all(|(_,f)| f.is_null() != *negated)));
+            }
+            Ok(Value::Bool(v.is_null() != *negated))
+        }
+        Kind::IsBool { operand, value, negated } => {
+            let v = as_bool(&eval(engine, operand, row, aggregates)?);
+            Ok(Value::Bool((v == *value) != *negated))
+        }
+        Kind::InList { tests, negated } => {
+            let mut saw_null = false;
+            for test in tests {
+                match as_bool(&eval(engine, test, row, aggregates)?) {
+                    Some(true) => return Ok(Value::Bool(!*negated)),
+                    Some(false) => {}
+                    None => saw_null = true,
+                }
+            }
+            if saw_null {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::Bool(*negated))
+            }
+        }
+        Kind::Like { operand, pattern, escape, negated, case_insensitive } => {
+            let v = eval(engine, operand, row, aggregates)?;
+            let p = eval(engine, pattern, row, aggregates)?;
+            let e = match escape {
+                Some(e) => Some(eval(engine, e, row, aggregates)?),
+                None => None,
+            };
+            let (text, pattern) = match (v, p) {
+                (Value::Text(t), Value::Text(p)) => (t, p),
+                _ => return Ok(Value::Null),
+            };
+            let escape = match &e {
+                Some(Value::Text(s)) => Some(s.as_str()),
+                None => None,
+                _ => return Ok(Value::Null),
+            };
+            let matched = regex::like(&text,&pattern,escape,*case_insensitive,|| engine.engine.check_cancel().is_err())?;
+            Ok(Value::Bool(matched != *negated))
+        }
+        Kind::Case { whens, else_result } => {
+            for (condition, result) in whens {
+                if as_bool(&eval(engine, condition, row, aggregates)?) == Some(true) {
+                    return eval(engine, result, row, aggregates);
+                }
+            }
+            match else_result {
+                Some(e) => eval(engine, e, row, aggregates),
+                None => Ok(Value::Null),
+            }
+        }
+        Kind::Coalesce(args) => {
+            for arg in args {
+                let v = eval(engine, arg, row, aggregates)?;
+                if !v.is_null() {
+                    return Ok(v);
+                }
+            }
+            Ok(Value::Null)
+        }
+        Kind::Extreme { args, greatest } => {
+            let mut best = Value::Null;
+            for arg in args {
+                let v = eval(engine, arg, row, aggregates)?;
+                if v.is_null() {
+                    continue;
+                }
+                let better = match compare(&v, &best)? {
+                    None => true,
+                    Some(o) => (o == Ordering::Greater) == *greatest && o != Ordering::Equal,
+                };
+                if better {
+                    best = v;
+                }
+            }
+            Ok(best)
+        }
+        Kind::NullIf { test, value } => {
+            if as_bool(&eval(engine, test, row, aggregates)?) == Some(true) {
+                Ok(Value::Null)
+            } else {
+                eval(engine, value, row, aggregates)
+            }
+        }
+        Kind::Func(func, args) => {
+            let mut values = Vec::new();
+            for arg in args {
+                values.push(eval(engine, arg, row, aggregates)?);
+            }
+            if let Func::Replication(name) = func {
+                let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
+                if matches!(*name, "pg_promote" | "pg_create_physical_replication_slot" | "pg_drop_replication_slot")
+                    && engine.engine.tx()?.read_view() {
+                    engine.engine.tx()?.deny();
+                    return Err(crate::no_transaction());
+                }
+                return node.function(engine.engine.store()?, engine.engine.superuser(), name, &values);
+            }
+            function(*func, values, &engine.engine.settings)
+        }
+    }
+}
+
+pub(crate) fn power(x: f64, y: f64) -> Result<Value, SqlError> {
+    if x == 0.0 && y < 0.0 {
+        return Err(SqlError::new(
+            codes::INVALID_ARGUMENT_FOR_POWER_FUNCTION,
+            String::from("zero raised to a negative power is undefined"),
+        ));
+    }
+    if x < 0.0 && y.is_finite() && y.floor() != y {
+        return Err(SqlError::new(
+            codes::INVALID_ARGUMENT_FOR_POWER_FUNCTION,
+            String::from("a negative number raised to a non-integer power yields a complex result"),
+        ));
+    }
+    let result = x.powf(y);
+    if result.is_infinite() && x.is_finite() && y.is_finite() {
+        return Err(overflow());
+    }
+    if result == 0.0 && x != 0.0 && x.is_finite() && y.is_finite() {
+        return Err(SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("value out of range: underflow")));
+    }
+    Ok(Value::Float8(result))
+}
+
+fn function(func: Func, mut values: Vec<Value>, settings: &crate::Settings) -> Result<Value, SqlError> {
+    if let Func::Builtin(f) = func { return crate::functions::apply(f, &values, settings); }
+    if func == Func::Version {
+        return Ok(Value::Text(format!(
+            "PostgreSQL {} on x86_64-pc-linux-gnu, compiled by rattle, 64-bit",
+            SERVER_VERSION
+        )));
+    }
+    let v = match values.pop() {
+        Some(v) => v,
+        None => return Ok(Value::Null),
+    };
+    match (func, v) {
+        (_, Value::Null) => Ok(Value::Null),
+        (Func::Lower, Value::Text(s)) => Ok(Value::Text(s.to_ascii_lowercase())),
+        (Func::Upper, Value::Text(s)) => Ok(Value::Text(s.to_ascii_uppercase())),
+        (Func::Length, Value::Text(s)) => {
+            let n = s.chars().count();
+            Ok(Value::Int4(i32::try_from(n).unwrap_or(i32::MAX)))
+        }
+        (Func::Abs, Value::Int4(n)) => n
+            .checked_abs()
+            .map(Value::Int4)
+            .ok_or_else(|| SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("integer out of range"))),
+        (Func::Abs, Value::Int8(n)) => n
+            .checked_abs()
+            .map(Value::Int8)
+            .ok_or_else(|| SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("bigint out of range"))),
+        (Func::Abs, Value::Int2(x)) => builtins::numbers::int2("abs",x,0).map(Value::Int2),
+        (Func::Abs, Value::Float4(x)) => Ok(Value::Float4(x.abs())),
+        (Func::Abs, Value::Float8(f)) => Ok(Value::Float8(f.abs())),
+        (Func::Abs, Value::Number(d)) => Ok(Value::Number(d.abs())),
+        _ => Ok(Value::Null),
+    }
+}
+
+/// The running state of one aggregate.
+pub(crate) struct AggState {
+    value: Accumulator,
+    count: i64,
+    seen: std::collections::BTreeSet<Vec<u8>>,
+    ordered: Vec<crate::stats::Item>,
+}
+
+impl AggState {
+    pub fn new(spec: &AggSpec) -> AggState {
+        AggState { value: Accumulator::new(spec), count: 0, ordered: Vec::new(), seen: std::collections::BTreeSet::new() }
+    }
+
+    pub fn step(&mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value], finished: &[Value]) -> Result<(), SqlError> {
+        if let Some(f) = &spec.filter {
+            if !crate::is_true(&eval(engine,f,row,finished)?) { return Ok(()); }
+        }
+        let value = match &spec.arg {
+            Some(arg) => eval(engine, arg, row, finished)?,
+            None => Value::Null,
+        };
+        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::JsonArray(_) | AggFunc::JsonObject(_) | AggFunc::Ordered("rank"|"dense_rank"|"percent_rank"|"cume_dist")) {
+            return Ok(());
+        }
+        let sep = match &spec.separator {
+            Some(arg) => eval(engine, arg, row, finished)?,
+            None => Value::Null,
+        };
+        if spec.distinct {
+            let mut key = Vec::new();
+            crate::catalog::encode_key_part(&value, &mut key);
+            crate::catalog::encode_key_part(&sep, &mut key);
+            if !self.seen.insert(key) { return Ok(()); }
+        }
+        if !spec.order.is_empty() {
+            let mut keys = Vec::new();
+            for k in &spec.order {
+                keys.push(if spec.arg.as_ref() == Some(&k.bound) { value.clone() } else { eval(engine,&k.bound,row,finished)? });
+            }
+            self.ordered.push((keys,value,sep));
+            return Ok(());
+        }
+        self.add(engine,spec,value,sep)
+    }
+
+    fn add(&mut self, engine: &crate::Execution, spec: &AggSpec, value: Value, sep: Value) -> Result<(),SqlError> {
+        let zone = engine.engine.settings.zone;
+        match &mut self.value {
+            Accumulator::Collect(_,a,nested) => {
+                if *nested {
+                    return a.push_array(match &value { Value::Array(_,v) => Some(v.as_ref()), _ => None });
+                }
+                return a.push(types::arrays::item(value));
+            }
+            Accumulator::Array(a,_) => return a.add(crate::scalar::input(&value,&types::format_in(&value,zone).unwrap_or_default())),
+            Accumulator::Object(a,b) => {
+                let k = types::format_in(&value,zone).unwrap_or_default();
+                let v = types::format_in(&sep,zone).unwrap_or_default();
+                let key = crate::scalar::input(&value,&k);
+                let item = crate::scalar::input(&sep,&v);
+                return if *b { a.add_jsonb(key,item) } else { a.add(key,item) };
+            }
+            _ => {}
+        }
+        if spec.func == AggFunc::Avg && spec.ty == Type::Float8 {
+            self.count = self.count.checked_add(1).ok_or_else(overflow)?;
+        }
+        self.value.add(spec.func, value, sep)
+    }
+
+    /// Combine disjoint blocks left to right. Only bounded-size states
+    /// participate. A collection must still write every output element.
+    pub fn merge(&mut self, spec: &AggSpec, rhs: &AggState) -> Result<(),SqlError> {
+        use Accumulator::*;
+        self.count = self.count.checked_add(rhs.count).ok_or_else(overflow)?;
+        match (&mut self.value,&rhs.value) {
+            (Count(a),Count(b)) => *a = a.checked_add(*b).ok_or_else(overflow)?,
+            (Numbers(a),Numbers(b)) => a.merge(b)?,
+            (FloatStats(_,a),FloatStats(_,b)) => a.merge(b)?,
+            (_,SumInt(Some(v))) => self.value.add(spec.func,Value::Int8(*v),Value::Null)?,
+            (_,SumFloat(Some(v))) => self.value.add(spec.func,Value::Float8(*v),Value::Null)?,
+            (_,Extreme(v) | Fold(_,v)) => self.value.add(spec.func,v.clone(),Value::Null)?,
+            (_,SumInt(None) | SumFloat(None)) => {}
+            _ => return Err(crate::scalar::bad()),
+        }
+        Ok(())
+    }
+
+    /// Read a running prefix without consuming its transition state.
+    pub fn current(&self) -> Result<Option<Value>,SqlError> {
+        use Accumulator::*;
+        Ok(Some(match &self.value {
+            Count(n) => Value::Int8(*n),
+            SumInt(n) => n.map(Value::Int8).unwrap_or(Value::Null),
+            SumFloat(n) => n.map(|v| Value::Float8(if self.count == 0 { v } else { v / self.count as f64 })).unwrap_or(Value::Null),
+            Extreme(v) | Fold(_,v) => v.clone(),
+            Numbers(a) => a.finish()?.map(Value::Number).unwrap_or(Value::Null),
+            FloatStats(op,a) => a.finish(op),
+            _ => return Ok(None),
+        }))
+    }
+
+    pub fn finish(mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value]) -> Result<Value, SqlError> {
+        if !spec.order.is_empty() {
+            let mut items = std::mem::take(&mut self.ordered);
+            items.sort_by(|a,b| crate::compare_keys(&a.0,&b.0,&spec.order));
+            if let AggFunc::Ordered(op) = spec.func {
+                let v = match &spec.direct { Some(b) => eval(engine,b,row,&[])?, None => Value::Null };
+                return crate::stats::ordered(op,&items,v,&spec.order);
+            }
+            for (_,v,sep) in items { self.add(engine,spec,v,sep)?; }
+        }
+        let value = self.value.finish()?;
+        if self.count == 0 { return Ok(value); }
+        match value {
+            Value::Float8(x) => Ok(Value::Float8(x / self.count as f64)),
+            v => Ok(v),
+        }
+    }
+}
+
+enum Accumulator {
+    Collect(Type,array::ArrayAgg<Value>,bool),
+    Ranges(Type,&'static str,Vec<Value>),
+    Fold(&'static str,Value),
+    Bytes(Option<Vec<u8>>),
+    Strings(Option<String>),
+    Count(i64),
+    SumInt(Option<i64>),
+    Numbers(numeric::Accumulator),
+    FloatStats(&'static str,crate::stats::Moments),
+    Array(json::ArrayAgg,bool),
+    Object(json::ObjectAgg,bool),
+    SumFloat(Option<f64>),
+    Extreme(Value),
+}
+
+impl Accumulator {
+    pub fn new(spec: &AggSpec) -> Accumulator {
+        match spec.func {
+            AggFunc::Collect => Accumulator::Collect(spec.ty,array::ArrayAgg::new(),
+                spec.arg.as_ref().map_or(false,|a| a.ty.element().is_some())),
+            AggFunc::Ranges(name) => Accumulator::Ranges(spec.ty,name,Vec::new()),
+            AggFunc::Bits(op) => Accumulator::Fold(op,Value::Null),
+            AggFunc::CountStar | AggFunc::Count => Accumulator::Count(0),
+            AggFunc::Ordered(_) => Accumulator::Extreme(Value::Null),
+            AggFunc::FloatStats(op) => Accumulator::FloatStats(op,crate::stats::Moments::default()),
+            AggFunc::Stats(op) => Accumulator::Numbers(numeric::Accumulator::new(op)),
+            AggFunc::JsonArray(b) => Accumulator::Array(json::ArrayAgg::default(),b),
+            AggFunc::JsonObject(b) => Accumulator::Object(json::ObjectAgg::default(),b),
+            AggFunc::Sum | AggFunc::Avg => match spec.ty {
+                Type::Int8 => Accumulator::SumInt(None),
+                Type::Float4 => Accumulator::Fold("+",Value::Null),
+                Type::Float8 => Accumulator::SumFloat(None),
+                _ => Accumulator::Numbers(numeric::Accumulator::new(
+                    if spec.func == AggFunc::Avg { numeric::Aggregate::Avg } else { numeric::Aggregate::Sum })),
+            },
+            AggFunc::StringAgg if spec.ty == Type::Bytea => Accumulator::Bytes(None),
+            AggFunc::StringAgg => Accumulator::Strings(None),
+            AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr => Accumulator::Extreme(Value::Null),
+        }
+    }
+
+    /// Adds one row's value of the aggregate's argument (`Null` for `count(*)`).
+    pub fn add(&mut self, func: AggFunc, value: Value, sep: Value) -> Result<(), SqlError> {
+        if func == AggFunc::CountStar {
+            if let Accumulator::Count(n) = self {
+                *n = n.saturating_add(1);
+            }
+            return Ok(());
+        }
+        if value.is_null() {
+            return Ok(());
+        }
+        match self {
+            Accumulator::Count(n) => *n = n.saturating_add(1),
+            Accumulator::SumInt(sum) => {
+                let x = match value {
+                    Value::Int2(x) => x as i64,
+                    Value::Int4(x) => x as i64,
+                    Value::Int8(x) => x,
+                    _ => return Ok(()),
+                };
+                let next = match sum {
+                    None => Some(x),
+                    Some(s) => match s.checked_add(x) {
+                        Some(n) => Some(n),
+                        None => {
+                            return Err(SqlError::new(
+                                codes::NUMERIC_VALUE_OUT_OF_RANGE,
+                                String::from("bigint out of range"),
+                            ))
+                        }
+                    },
+                };
+                *sum = next;
+            }
+            Accumulator::FloatStats(op,a) => a.add(op,value,sep)?,
+            Accumulator::Numbers(a) => match value {
+                Value::Int2(x) => a.add_i64(x as i64)?,
+                Value::Int4(x) => a.add_i64(x as i64)?,
+                Value::Int8(x) => a.add_i64(x)?,
+                Value::Number(x) => a.add(&x)?,
+                _ => {}
+            }
+            Accumulator::Array(..) | Accumulator::Object(..) => {}
+            Accumulator::SumFloat(sum) => {
+                let x = match value {
+                    Value::Float4(x) => x as f64,
+                    Value::Float8(x) => x,
+                    _ => return Ok(()),
+                };
+                let next = match sum {
+                    None => x,
+                    Some(s) => {
+                        let r = *s + x;
+                        if r.is_infinite() && s.is_finite() && x.is_finite() {
+                            return Err(overflow());
+                        }
+                        r
+                    }
+                };
+                *sum = Some(next);
+            }
+            Accumulator::Collect(..) => {}
+            Accumulator::Ranges(_,_,items) => items.push(value),
+            Accumulator::Fold(op,v) => {
+                *v = if v.is_null() { value } else if *op == "+" {
+                    arithmetic(types::ArithmeticOp::Add,v,&value)?
+                } else { crate::extras::bits(op,v,&value)? };
+            }
+            Accumulator::Bytes(buf) => {
+                if let Value::Bytea(bytes) = value {
+                    if let Some(out) = buf {
+                        if let Value::Bytea(delim) = sep { out.extend_from_slice(&delim); }
+                        out.extend_from_slice(&bytes);
+                    } else { *buf = Some(bytes); }
+                }
+            }
+            Accumulator::Strings(buf) => {
+                if let Value::Text(s) = value {
+                    match buf {
+                        None => *buf = Some(s),
+                        Some(out) => {
+                            if let Value::Text(delim) = sep { out.push_str(&delim); }
+                            out.push_str(&s);
+                        }
+                    }
+                }
+            }
+            Accumulator::Extreme(best) => {
+                let greatest = func == AggFunc::Max || func == AggFunc::BoolOr;
+                let better = match compare(&value, best)? {
+                    None => true,
+                    Some(o) => o != Ordering::Equal && (o == Ordering::Greater) == greatest,
+                };
+                if better {
+                    *best = value;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<Value,SqlError> {
+        Ok(match self {
+            Accumulator::Collect(ty,a,_) => match a.finish() {
+                Some(x) => Value::Array(ty.element().ok_or_else(crate::scalar::bad)?,Box::new(x)),
+                None => Value::Null,
+            },
+            Accumulator::Bytes(b) => b.map(Value::Bytea).unwrap_or(Value::Null),
+            Accumulator::Ranges(t,op,items) => types::spans::call(t,op,&items)?,
+            Accumulator::Fold(_,v) => v,
+            Accumulator::Count(n) => Value::Int8(n),
+            Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
+            Accumulator::FloatStats(op,a) => a.finish(op),
+            Accumulator::Numbers(s) => s.finish()?.map(Value::Number).unwrap_or(Value::Null),
+            Accumulator::Array(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
+            Accumulator::Array(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
+            Accumulator::Object(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
+            Accumulator::Object(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
+            Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
+            Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
+            Accumulator::Extreme(v) => v,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_patterns() {
+        let cases: [(&str, &str, bool); 12] = [
+            ("abc", "abc", true),
+            ("abc", "a%", true),
+            ("abc", "%c", true),
+            ("abc", "%b%", true),
+            ("abc", "a_c", true),
+            ("abc", "a_", false),
+            ("abc", "", false),
+            ("", "%", true),
+            ("aaab", "%ab", true),
+            ("mississippi", "%iss%ppi", true),
+            ("a%c", "a\\%c", true),
+            ("abc", "a\\%c", false),
+        ];
+        for (text, pattern, expected) in cases {
+            assert!(regex::like(text, pattern, None, false, || false) == Ok(expected));
+        }
+        // PostgreSQL raises the escape error only if input remains.
+        assert!(regex::like("a", "a\\", None, false, || false) == Ok(false));
+        assert!(regex::like("ab", "a\\", None, false, || false).is_err());
+    }
+}

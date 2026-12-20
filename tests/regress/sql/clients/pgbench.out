@@ -1,0 +1,123 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_pb_branches (bid int NOT NULL, bbalance int, filler char(10)) WITH (fillfactor=100);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+CREATE TABLE rg_pb_tellers (tid int NOT NULL, tbalance int, filler char(10)) WITH (fillfactor=100);
+--
+tag: CREATE TABLE
+
+=== #3 (line 6)
+CREATE TABLE rg_pb_accounts (aid int NOT NULL, abalance int, filler char(10)) WITH (fillfactor=100);
+--
+tag: CREATE TABLE
+
+=== #4 (line 9)
+CREATE TABLE rg_pb_history (tid int,bid int,aid int,delta int,mtime timestamp,filler char(22));
+--
+tag: CREATE TABLE
+
+=== #5 (line 13)
+-- stdin "1\t0\t\\N\n"
+COPY rg_pb_branches FROM STDIN;
+--
+tag: COPY 1
+
+=== #6 (line 14)
+ALTER TABLE rg_pb_branches ADD PRIMARY KEY (bid);
+--
+tag: ALTER TABLE
+
+=== #7 (line 15)
+VACUUM ANALYZE rg_pb_branches;
+--
+tag: VACUUM
+
+=== #8 (line 17)
+-- stdin "1\t0\t\\N\n"
+COPY rg_pb_tellers FROM STDIN;
+--
+tag: COPY 1
+
+=== #9 (line 18)
+ALTER TABLE rg_pb_tellers ADD PRIMARY KEY (tid);
+--
+tag: ALTER TABLE
+
+=== #10 (line 19)
+VACUUM ANALYZE rg_pb_tellers;
+--
+tag: VACUUM
+
+=== #11 (line 21)
+-- stdin "1\t0\t\\N\n"
+COPY rg_pb_accounts FROM STDIN;
+--
+tag: COPY 1
+
+=== #12 (line 22)
+ALTER TABLE rg_pb_accounts ADD PRIMARY KEY (aid);
+--
+tag: ALTER TABLE
+
+=== #13 (line 23)
+VACUUM ANALYZE rg_pb_accounts;
+--
+tag: VACUUM
+
+=== #14 (line 26)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #15 (line 27)
+UPDATE rg_pb_accounts SET abalance=abalance+5 WHERE aid=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #16 (line 28)
+SELECT abalance FROM rg_pb_accounts WHERE aid=1;
+--
+columns: abalance (int4)
+row: 5
+tag: SELECT 1
+transaction status: T
+
+=== #17 (line 29)
+UPDATE rg_pb_tellers SET tbalance=tbalance+5 WHERE tid=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #18 (line 30)
+UPDATE rg_pb_branches SET bbalance=bbalance+5 WHERE bid=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #19 (line 33)
+INSERT INTO rg_pb_history (tid,bid,aid,delta,mtime) VALUES (1,1,1,5,CURRENT_TIMESTAMP);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #20 (line 34)
+END;
+--
+tag: COMMIT
+
+=== #21 (line 35)
+DROP TABLE rg_pb_history;
+--
+tag: DROP TABLE
+
+=== #22 (line 38)
+DROP TABLE rg_pb_branches,rg_pb_tellers,rg_pb_accounts;
+--
+tag: DROP TABLE

@@ -1,0 +1,370 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_limit (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_limit VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 0 OFFSET 0;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #4 (line 9)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 0 OFFSET 2;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #5 (line 10)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 0 OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #6 (line 11)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 0 OFFSET NULL;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #7 (line 12)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 0 OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #8 (line 13)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1 OFFSET 0;
+--
+columns: id (int4)
+row: 5
+tag: SELECT 1
+
+=== #9 (line 14)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1 OFFSET 2;
+--
+columns: id (int4)
+row: 6
+tag: SELECT 1
+
+=== #10 (line 15)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1 OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #11 (line 16)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1 OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+tag: SELECT 1
+
+=== #12 (line 17)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1 OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #13 (line 18)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 3 OFFSET 0;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+tag: SELECT 3
+
+=== #14 (line 19)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 3 OFFSET 2;
+--
+columns: id (int4)
+row: 6
+row: 1
+row: 4
+tag: SELECT 3
+
+=== #15 (line 20)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 3 OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #16 (line 21)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 3 OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+tag: SELECT 3
+
+=== #17 (line 22)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 3 OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #18 (line 23)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 9 OFFSET 0;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 6
+
+=== #19 (line 24)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 9 OFFSET 2;
+--
+columns: id (int4)
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 4
+
+=== #20 (line 25)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 9 OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #21 (line 26)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 9 OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 6
+
+=== #22 (line 27)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 9 OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #23 (line 28)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT ALL OFFSET 0;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 6
+
+=== #24 (line 29)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT ALL OFFSET 2;
+--
+columns: id (int4)
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 4
+
+=== #25 (line 30)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT ALL OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #26 (line 31)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT ALL OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 6
+
+=== #27 (line 32)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT ALL OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #28 (line 33)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT NULL OFFSET 0;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 6
+
+=== #29 (line 34)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT NULL OFFSET 2;
+--
+columns: id (int4)
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 4
+
+=== #30 (line 35)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT NULL OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #31 (line 36)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT NULL OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+row: 2
+row: 6
+row: 1
+row: 4
+row: 3
+tag: SELECT 6
+
+=== #32 (line 37)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT NULL OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #33 (line 38)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT -1 OFFSET 0;
+--
+ERROR 2201W LIMIT must not be negative
+
+=== #34 (line 39)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT -1 OFFSET 2;
+--
+ERROR 2201W LIMIT must not be negative
+
+=== #35 (line 40)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT -1 OFFSET 8;
+--
+ERROR 2201W LIMIT must not be negative
+
+=== #36 (line 41)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT -1 OFFSET NULL;
+--
+ERROR 2201W LIMIT must not be negative
+
+=== #37 (line 42)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT -1 OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #38 (line 43)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1+1 OFFSET 0;
+--
+columns: id (int4)
+row: 5
+row: 2
+tag: SELECT 2
+
+=== #39 (line 44)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1+1 OFFSET 2;
+--
+columns: id (int4)
+row: 6
+row: 1
+tag: SELECT 2
+
+=== #40 (line 45)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1+1 OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #41 (line 46)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1+1 OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+row: 2
+tag: SELECT 2
+
+=== #42 (line 47)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT 1+1 OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #43 (line 48)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT (SELECT 2) OFFSET 0;
+--
+columns: id (int4)
+row: 5
+row: 2
+tag: SELECT 2
+
+=== #44 (line 49)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT (SELECT 2) OFFSET 2;
+--
+columns: id (int4)
+row: 6
+row: 1
+tag: SELECT 2
+
+=== #45 (line 50)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT (SELECT 2) OFFSET 8;
+--
+columns: id (int4)
+tag: SELECT 0
+
+=== #46 (line 51)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT (SELECT 2) OFFSET NULL;
+--
+columns: id (int4)
+row: 5
+row: 2
+tag: SELECT 2
+
+=== #47 (line 52)
+SELECT id FROM rg_limit ORDER BY n,id LIMIT (SELECT 2) OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #48 (line 55)
+SELECT id FROM rg_limit ORDER BY id FETCH FIRST ROW ONLY;
+--
+columns: id (int4)
+row: 1
+tag: SELECT 1
+
+=== #49 (line 56)
+SELECT id FROM rg_limit ORDER BY id FETCH NEXT 2 ROWS ONLY;
+--
+columns: id (int4)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #50 (line 57)
+SELECT id FROM rg_limit ORDER BY id FETCH FIRST 3 ROWS WITH TIES;
+--
+columns: id (int4)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #51 (line 60)
+DROP TABLE rg_limit;
+--
+tag: DROP TABLE

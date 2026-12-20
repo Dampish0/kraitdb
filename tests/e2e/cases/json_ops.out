@@ -1,0 +1,56 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_doc;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_doc(j json,b jsonb);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_doc VALUES ('{ "a": 1, "b": [2,3] }','{"b":[2,3],"a":1}'),('null','null');
+--
+tag: INSERT 0 2
+
+=== #4 (line 6)
+UPDATE m_doc SET b=b || '{"c":true}' WHERE b ? 'a';
+--
+tag: UPDATE 1
+
+=== #5 (line 7)
+SELECT j,j->'a',j->>'a',j#>'{b,0}',b,b#>>'{b,1}',b->'b'->-1 FROM m_doc ORDER BY b;
+--
+columns: j (? 114) | ?column? (? 114) | ?column? (text 25) | ?column? (? 114) | b (? 3802) | ?column? (text 25) | ?column? (? 3802)
+row: null | NULL | NULL | NULL | null | NULL | NULL
+row: "{ \"a\": 1, \"b\": [2,3] }" | 1 | 1 | 2 | "{\"a\": 1, \"b\": [2, 3], \"c\": true}" | 3 | 3
+tag: SELECT 2
+
+=== #6 (line 8)
+SELECT b @> '{"a":1}',b <@ '{}',b ?| ARRAY['a','b'],b ?& '{a,c}' FROM m_doc ORDER BY b;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | f | f | f
+row: t | f | t | t
+tag: SELECT 2
+
+=== #7 (line 9)
+SELECT b-'a', b#-'{b,0}',(b->'c')::boolean,(b->'a')::int,(b->'a')::numeric FROM m_doc WHERE b ? 'a';
+--
+columns: ?column? (? 3802) | ?column? (? 3802) | bool (bool 16) | int4 (int4 23) | numeric (numeric 1700)
+row: "{\"b\": [2, 3], \"c\": true}" | "{\"a\": 1, \"b\": [3], \"c\": true}" | t | 1 | 1
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT '"abc"'::jsonb::int;
+--
+ERROR 22023 cannot cast jsonb string to type integer
+
+=== #9 (line 11)
+DROP TABLE m_doc;
+--
+tag: DROP TABLE

@@ -1,0 +1,909 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+SAVEPOINT s;
+--
+ERROR 25P01 SAVEPOINT can only be used in transaction blocks
+
+=== #2 (line 2)
+RELEASE s;
+--
+ERROR 25P01 RELEASE SAVEPOINT can only be used in transaction blocks
+
+=== #3 (line 3)
+ROLLBACK TO s;
+--
+ERROR 25P01 ROLLBACK TO SAVEPOINT can only be used in transaction blocks
+
+=== #4 (line 4)
+CREATE TABLE dv (i serial PRIMARY KEY, v int UNIQUE CHECK(v>0));
+--
+tag: CREATE TABLE
+
+=== #5 (line 5)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #6 (line 6)
+SAVEPOINT a;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #7 (line 7)
+INSERT INTO dv(v) VALUES(1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #8 (line 8)
+SAVEPOINT a;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #9 (line 9)
+INSERT INTO dv(v) VALUES(2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #10 (line 10)
+ROLLBACK TO a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #11 (line 11)
+RELEASE SAVEPOINT a;
+--
+tag: RELEASE
+transaction status: T
+
+=== #12 (line 12)
+SELECT * FROM dv;
+--
+columns: i (int4 23) | v (int4 23)
+row: 1 | 1
+tag: SELECT 1
+transaction status: T
+
+=== #13 (line 13)
+ROLLBACK TO SAVEPOINT a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #14 (line 14)
+SELECT * FROM dv;
+--
+columns: i (int4 23) | v (int4 23)
+tag: SELECT 0
+transaction status: T
+
+=== #15 (line 15)
+ROLLBACK TO missing;
+--
+ERROR 3B001 savepoint "missing" does not exist
+transaction status: E
+
+=== #16 (line 16)
+SELECT * FROM dv;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #17 (line 17)
+ROLLBACK TO a;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #18 (line 18)
+COMMIT;
+--
+tag: COMMIT
+
+=== #19 (line 20)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #20 (line 21)
+INSERT INTO dv(v) VALUES(1) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+tag: INSERT 0 1
+transaction status: T
+
+=== #21 (line 22)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #22 (line 23)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #23 (line 24)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #24 (line 25)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #25 (line 26)
+SELECT 1/0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #26 (line 27)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #27 (line 28)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 3
+tag: SELECT 1
+transaction status: T
+
+=== #28 (line 29)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #29 (line 30)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #30 (line 31)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #31 (line 32)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 3
+tag: SELECT 1
+transaction status: T
+
+=== #32 (line 33)
+COMMIT;
+--
+tag: COMMIT
+
+=== #33 (line 34)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+tag: SELECT 1
+
+=== #34 (line 36)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #35 (line 37)
+INSERT INTO dv(v) VALUES(2) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 4 | 2
+tag: INSERT 0 1
+transaction status: T
+
+=== #36 (line 38)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #37 (line 39)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #38 (line 40)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #39 (line 41)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #40 (line 42)
+INSERT INTO dv(v) VALUES(1);
+--
+ERROR 23505 duplicate key value violates unique constraint "dv_v_key" [DETAIL: Key (v)=(1) already exists.]
+transaction status: E
+
+=== #41 (line 43)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #42 (line 44)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 2 | 6
+tag: SELECT 1
+transaction status: T
+
+=== #43 (line 45)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #44 (line 46)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #45 (line 47)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #46 (line 48)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 5
+tag: SELECT 1
+transaction status: T
+
+=== #47 (line 49)
+COMMIT;
+--
+tag: COMMIT
+
+=== #48 (line 50)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+tag: SELECT 2
+
+=== #49 (line 52)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #50 (line 53)
+INSERT INTO dv(v) VALUES(3) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 6 | 3
+tag: INSERT 0 1
+transaction status: T
+
+=== #51 (line 54)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #52 (line 55)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #53 (line 56)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #54 (line 57)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #55 (line 58)
+UPDATE dv SET v=-1;
+--
+ERROR 23514 new row for relation "dv" violates check constraint "dv_v_check"
+transaction status: E
+
+=== #56 (line 59)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #57 (line 60)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 3 | 9
+tag: SELECT 1
+transaction status: T
+
+=== #58 (line 61)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #59 (line 62)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #60 (line 63)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #61 (line 64)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 6
+tag: SELECT 1
+transaction status: T
+
+=== #62 (line 65)
+COMMIT;
+--
+tag: COMMIT
+
+=== #63 (line 66)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+row: 6 | 3
+tag: SELECT 3
+
+=== #64 (line 68)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #65 (line 69)
+INSERT INTO dv(v) VALUES(4) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 7 | 4
+tag: INSERT 0 1
+transaction status: T
+
+=== #66 (line 70)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #67 (line 71)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #68 (line 72)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #69 (line 73)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #70 (line 74)
+SELECT absent FROM dv;
+--
+ERROR 42703 column "absent" does not exist [position 8]
+transaction status: E
+
+=== #71 (line 75)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #72 (line 76)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 4 | 12
+tag: SELECT 1
+transaction status: T
+
+=== #73 (line 77)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #74 (line 78)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #75 (line 79)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #76 (line 80)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 7
+tag: SELECT 1
+transaction status: T
+
+=== #77 (line 81)
+COMMIT;
+--
+tag: COMMIT
+
+=== #78 (line 82)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+row: 6 | 3
+row: 7 | 4
+tag: SELECT 4
+
+=== #79 (line 84)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #80 (line 85)
+INSERT INTO dv(v) VALUES(5) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 8 | 5
+tag: INSERT 0 1
+transaction status: T
+
+=== #81 (line 86)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #82 (line 87)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #83 (line 88)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #84 (line 89)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #85 (line 90)
+INSERT INTO dv(v) VALUES(0);
+--
+ERROR 23514 new row for relation "dv" violates check constraint "dv_v_check"
+transaction status: E
+
+=== #86 (line 91)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #87 (line 92)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 15
+tag: SELECT 1
+transaction status: T
+
+=== #88 (line 93)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #89 (line 94)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #90 (line 95)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #91 (line 96)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 9
+tag: SELECT 1
+transaction status: T
+
+=== #92 (line 97)
+COMMIT;
+--
+tag: COMMIT
+
+=== #93 (line 98)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+row: 6 | 3
+row: 7 | 4
+row: 8 | 5
+tag: SELECT 5
+
+=== #94 (line 100)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #95 (line 101)
+INSERT INTO dv(v) VALUES(6) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 10 | 6
+tag: INSERT 0 1
+transaction status: T
+
+=== #96 (line 102)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #97 (line 103)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #98 (line 104)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #99 (line 105)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #100 (line 106)
+DELETE FROM missing;
+--
+ERROR 42P01 relation "missing" does not exist [position 13]
+transaction status: E
+
+=== #101 (line 107)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #102 (line 108)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 6 | 18
+tag: SELECT 1
+transaction status: T
+
+=== #103 (line 109)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #104 (line 110)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #105 (line 111)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #106 (line 112)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 10
+tag: SELECT 1
+transaction status: T
+
+=== #107 (line 113)
+COMMIT;
+--
+tag: COMMIT
+
+=== #108 (line 114)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+row: 6 | 3
+row: 7 | 4
+row: 8 | 5
+row: 10 | 6
+tag: SELECT 6
+
+=== #109 (line 116)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #110 (line 117)
+INSERT INTO dv(v) VALUES(7) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 11 | 7
+tag: INSERT 0 1
+transaction status: T
+
+=== #111 (line 118)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #112 (line 119)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #113 (line 120)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #114 (line 121)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #115 (line 122)
+ALTER TABLE dv ADD v text;
+--
+ERROR 42701 column "v" of relation "dv" already exists
+transaction status: E
+
+=== #116 (line 123)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #117 (line 124)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 7 | 21
+tag: SELECT 1
+transaction status: T
+
+=== #118 (line 125)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #119 (line 126)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #120 (line 127)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #121 (line 128)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 11
+tag: SELECT 1
+transaction status: T
+
+=== #122 (line 129)
+COMMIT;
+--
+tag: COMMIT
+
+=== #123 (line 130)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+row: 6 | 3
+row: 7 | 4
+row: 8 | 5
+row: 10 | 6
+row: 11 | 7
+tag: SELECT 7
+
+=== #124 (line 132)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #125 (line 133)
+INSERT INTO dv(v) VALUES(8) RETURNING *;
+--
+columns: i (int4 23) | v (int4 23)
+row: 12 | 8
+tag: INSERT 0 1
+transaction status: T
+
+=== #126 (line 134)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #127 (line 135)
+CREATE INDEX dv_tmp ON dv(v);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #128 (line 136)
+ALTER TABLE dv ADD extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #129 (line 137)
+SAVEPOINT inner_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #130 (line 138)
+CREATE TABLE dv(x int);
+--
+ERROR 42P07 relation "dv" already exists
+transaction status: E
+
+=== #131 (line 139)
+ROLLBACK TO inner_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #132 (line 140)
+SELECT count(*),sum(extra) FROM dv;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 24
+tag: SELECT 1
+transaction status: T
+
+=== #133 (line 141)
+DROP TABLE dv;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #134 (line 142)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #135 (line 143)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #136 (line 144)
+SELECT currval('dv_i_seq');
+--
+columns: currval (int8 20)
+row: 12
+tag: SELECT 1
+transaction status: T
+
+=== #137 (line 145)
+COMMIT;
+--
+tag: COMMIT
+
+=== #138 (line 146)
+SELECT * FROM dv ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 3 | 1
+row: 4 | 2
+row: 6 | 3
+row: 7 | 4
+row: 8 | 5
+row: 10 | 6
+row: 11 | 7
+row: 12 | 8
+tag: SELECT 8
+
+=== #139 (line 147)
+DROP TABLE dv;
+--
+tag: DROP TABLE

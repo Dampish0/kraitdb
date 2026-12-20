@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "regex",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/types",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "regex_test",
+    size = "small",
+    crate = ":regex",
+)

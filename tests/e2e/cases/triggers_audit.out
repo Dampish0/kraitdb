@@ -1,0 +1,246 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE ta_base(id int PRIMARY KEY,v text,revision int,updated_at timestamptz);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+CREATE TABLE ta_log(id int,ver int,stamped boolean,op text,who text,prior text,nowval text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+CREATE FUNCTION ta_stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.revision:=coalesce(OLD.revision,0)+1; NEW.updated_at:=now(); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 5)
+CREATE TRIGGER stamp BEFORE INSERT OR UPDATE ON ta_base FOR EACH ROW EXECUTE FUNCTION ta_stamp();
+--
+tag: CREATE TRIGGER
+
+=== #5 (line 6)
+CREATE FUNCTION ta_audit() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE src text; BEGIN src:=TG_TABLE_SCHEMA||'.'||TG_TABLE_NAME||':'||TG_ARGV[0]||':'||TG_NARGS::text; INSERT INTO ta_log VALUES(coalesce(NEW.id,OLD.id),coalesce(NEW.revision,OLD.revision),CASE WHEN TG_OP='DELETE' THEN OLD.updated_at IS NOT NULL ELSE NEW.updated_at=now() END,TG_OP,src,OLD.v,NEW.v); RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 7)
+CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON ta_base FOR EACH ROW EXECUTE FUNCTION ta_audit('actor','test');
+--
+tag: CREATE TRIGGER
+
+=== #7 (line 8)
+INSERT INTO ta_base VALUES(1,'abc'),(2,'def');
+--
+tag: INSERT 0 2
+
+=== #8 (line 9)
+SELECT id,v,revision,updated_at IS NOT NULL AS stamped FROM ta_base ORDER BY id;
+--
+columns: id (int4 23) | v (text 25) | revision (int4 23) | stamped (bool 16)
+row: 1 | abc | 1 | t
+row: 2 | def | 1 | t
+tag: SELECT 2
+
+=== #9 (line 10)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+tag: SELECT 2
+
+=== #10 (line 11)
+UPDATE ta_base SET v=upper(v) WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #11 (line 12)
+UPDATE ta_base SET v='x' WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #12 (line 13)
+SELECT id,v,revision,updated_at IS NOT NULL AS stamped FROM ta_base ORDER BY id;
+--
+columns: id (int4 23) | v (text 25) | revision (int4 23) | stamped (bool 16)
+row: 1 | x | 3 | t
+row: 2 | def | 1 | t
+tag: SELECT 2
+
+=== #13 (line 14)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 1 | 2 | t | UPDATE | public.ta_base:actor:2 | abc | ABC
+row: 1 | 3 | t | UPDATE | public.ta_base:actor:2 | ABC | x
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+tag: SELECT 4
+
+=== #14 (line 15)
+DELETE FROM ta_base WHERE id=2;
+--
+tag: DELETE 1
+
+=== #15 (line 16)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 1 | 2 | t | UPDATE | public.ta_base:actor:2 | abc | ABC
+row: 1 | 3 | t | UPDATE | public.ta_base:actor:2 | ABC | x
+row: 2 | 1 | t | DELETE | public.ta_base:actor:2 | def | NULL
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+tag: SELECT 5
+
+=== #16 (line 17)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #17 (line 18)
+UPDATE ta_base SET v=NULL;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #18 (line 19)
+DELETE FROM ta_base;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #19 (line 20)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 1 | 2 | t | UPDATE | public.ta_base:actor:2 | abc | ABC
+row: 1 | 3 | t | UPDATE | public.ta_base:actor:2 | ABC | x
+row: 1 | 4 | t | DELETE | public.ta_base:actor:2 | NULL | NULL
+row: 1 | 4 | t | UPDATE | public.ta_base:actor:2 | x | NULL
+row: 2 | 1 | t | DELETE | public.ta_base:actor:2 | def | NULL
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+tag: SELECT 7
+transaction status: T
+
+=== #20 (line 21)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #21 (line 22)
+SELECT id,v,revision,updated_at IS NOT NULL AS stamped FROM ta_base ORDER BY id;
+--
+columns: id (int4 23) | v (text 25) | revision (int4 23) | stamped (bool 16)
+row: 1 | x | 3 | t
+tag: SELECT 1
+
+=== #22 (line 23)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 1 | 2 | t | UPDATE | public.ta_base:actor:2 | abc | ABC
+row: 1 | 3 | t | UPDATE | public.ta_base:actor:2 | ABC | x
+row: 2 | 1 | t | DELETE | public.ta_base:actor:2 | def | NULL
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+tag: SELECT 5
+
+=== #23 (line 24)
+CREATE TABLE ta_counts(i int);
+--
+tag: CREATE TABLE
+
+=== #24 (line 25)
+CREATE FUNCTION ta_count() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ta_counts VALUES(NEW.id); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #25 (line 26)
+CREATE TRIGGER second_level AFTER INSERT ON ta_log FOR EACH ROW EXECUTE FUNCTION ta_count();
+--
+tag: CREATE TRIGGER
+
+=== #26 (line 27)
+INSERT INTO ta_base VALUES(3,'zzz');
+--
+tag: INSERT 0 1
+
+=== #27 (line 28)
+UPDATE ta_base SET v=NULL WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #28 (line 29)
+SELECT * FROM ta_counts ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #29 (line 30)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 1 | 2 | t | UPDATE | public.ta_base:actor:2 | abc | ABC
+row: 1 | 3 | t | UPDATE | public.ta_base:actor:2 | ABC | x
+row: 1 | 4 | t | UPDATE | public.ta_base:actor:2 | x | NULL
+row: 2 | 1 | t | DELETE | public.ta_base:actor:2 | def | NULL
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+row: 3 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | zzz
+tag: SELECT 7
+
+=== #30 (line 31)
+TRUNCATE ta_base;
+--
+tag: TRUNCATE TABLE
+
+=== #31 (line 32)
+SELECT * FROM ta_log ORDER BY id,ver,op;
+--
+columns: id (int4 23) | ver (int4 23) | stamped (bool 16) | op (text 25) | who (text 25) | prior (text 25) | nowval (text 25)
+row: 1 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | abc
+row: 1 | 2 | t | UPDATE | public.ta_base:actor:2 | abc | ABC
+row: 1 | 3 | t | UPDATE | public.ta_base:actor:2 | ABC | x
+row: 1 | 4 | t | UPDATE | public.ta_base:actor:2 | x | NULL
+row: 2 | 1 | t | DELETE | public.ta_base:actor:2 | def | NULL
+row: 2 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | def
+row: 3 | 1 | t | INSERT | public.ta_base:actor:2 | NULL | zzz
+tag: SELECT 7
+
+=== #32 (line 33)
+DROP TABLE ta_base;
+--
+tag: DROP TABLE
+
+=== #33 (line 34)
+DROP TABLE ta_log;
+--
+tag: DROP TABLE
+
+=== #34 (line 35)
+DROP TABLE ta_counts;
+--
+tag: DROP TABLE
+
+=== #35 (line 36)
+DROP FUNCTION ta_count();
+--
+tag: DROP FUNCTION
+
+=== #36 (line 37)
+DROP FUNCTION ta_audit();
+--
+tag: DROP FUNCTION
+
+=== #37 (line 38)
+DROP FUNCTION ta_stamp();
+--
+tag: DROP FUNCTION

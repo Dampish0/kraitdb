@@ -1,0 +1,615 @@
+//! The syntax tree that the parser produces. Positions are byte offsets into the query text.
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Statement {
+    /// Routine and trigger utilities keep their source for the durable catalog.
+    Routine(String),
+    TypeDdl(QualifiedName,TypeAction,String),
+    DropType(DropTable,bool),
+    View(View),
+    Refresh(QualifiedName, bool, bool),
+    DropView(DropTable, bool),
+    AlterView(QualifiedName, Alter),
+    ViewSecurity(QualifiedName, bool),
+    ViewOwner(QualifiedName, bool, String),
+    Temporary(CreateTable, OnCommit),
+    TableAs(CreateTable, Option<OnCommit>, Vec<Ident>, Box<Select>, bool),
+    Call(Expr),
+    LockShare(Vec<QualifiedName>),
+    Owner(QualifiedName, bool, String),
+    CreateSchema(String, bool, Option<String>),
+    DropSchema(Vec<String>, bool, bool),
+    RenameSchema(String, String),
+    Comment(String, QualifiedName, Option<String>, Option<String>),
+    Select(Select),
+    With(Vec<Cte>,Box<Statement>),
+    Insert(Insert),
+    Update(Update),
+    Delete(Delete),
+    Explain(Box<Statement>),
+    CreateIndex(CreateIndex),
+    SetConstraints(Vec<Ident>, bool),
+    DropIndex(DropTable),
+    CreateTable(CreateTable),
+    DropTable(DropTable),
+    Alter(QualifiedName, Alter),
+    Truncate(Vec<QualifiedName>, bool, bool),
+    Savepoint(String),
+    Release(String),
+    RollbackTo(String),
+    Sequence { name: QualifiedName, alter: bool, missing_ok: bool, options: SequenceOptions },
+    DropSequence(DropTable),
+    Maintenance { vacuum: bool, table: Option<QualifiedName> },
+    Prepare(String, Vec<TypeName>, Box<Statement>),
+    Execute(String, Vec<Expr>),
+    Deallocate(Option<String>),
+    Copy(CopyStatement),
+    Setting { command: String, name: String, value: Option<String> },
+    Start(Option<bool>),
+    Begin,
+    BeginReadWrite,
+    BeginReadOnly,
+    Commit,
+    Rollback,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Alter {
+    SetSchema(String),
+    Multiple(Vec<Alter>),
+    AddMissing(ColumnDef),
+    DropExisting(Ident,bool),
+    ColumnType(Ident, TypeName, Option<Expr>),
+    RenameConstraint(Ident,Ident),
+    RenameIndex(Ident),
+    Reindex,
+    PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
+    Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
+    DropConstraint(Ident),
+    Constraint(Constraint, bool),
+    Validate(Ident),
+    Default(Ident, Option<Expr>),
+    Identity(Ident, IdentityChange),
+    NotNull(Ident, bool),
+    Add(ColumnDef),
+    Drop(Ident, bool),
+    RenameRelation(Ident),
+    Rename(Ident, Ident),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OnCommit { Preserve, Delete, Drop }
+
+#[derive(Debug,Clone,PartialEq)]
+pub enum TypeAction {
+    Owner(String,bool),
+    Enum(Vec<String>),
+    Composite(Vec<(String,TypeName)>),
+    Domain(TypeName,Vec<DomainAction>),
+    AddValue(String,Option<(bool,String)>,bool),
+    RenameValue(String,String),
+    AlterDomain(DomainAction),
+}
+
+#[derive(Debug,Clone,PartialEq)]
+pub enum DomainAction {
+    Default(Option<Expr>),
+    NotNull(bool),
+    Check(Option<String>,Expr),
+    Drop(String,bool),
+}
+
+/// Keep the defining query text for recovery and bind the parsed tree now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub name: QualifiedName,
+    pub replace: bool,
+    pub temporary: bool,
+    pub materialized: bool,
+    pub invoker: bool,
+    pub skip: bool,
+    pub populated: bool,
+    pub columns: Vec<Ident>,
+    pub check: String,
+    pub query: Box<Select>,
+    pub source: String,
+}
+
+/// A name and where it appears.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ident {
+    pub name: String,
+    pub position: usize,
+}
+
+/// A possibly schema-qualified name, such as `t` or `public.t`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QualifiedName {
+    pub schema: Option<String>,
+    pub name: String,
+    pub position: usize,
+}
+
+/// A type as written, with multi-word names joined by one space (`double precision`) and
+/// synonyms of the same spelling family normalized (`char varying` → `character varying`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeName {
+    pub dimensions: u16,
+    pub name: String,
+    pub modifiers: Vec<i64>,
+    pub position: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdentityChange {
+    Add(bool, SequenceOptions),
+    Set(bool),
+    Drop(bool),
+    Restart(Option<i64>),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SequenceOptions {
+    pub temporary: bool,
+    pub name: Option<QualifiedName>,
+    pub ty: Option<String>,
+    pub start: Option<i64>,
+    pub restart: Option<Option<i64>>,
+    pub increment: Option<i64>,
+    pub min: Option<Option<i64>>,
+    pub max: Option<Option<i64>>,
+    pub cycle: Option<bool>,
+    pub cache: Option<i64>,
+    pub owner: Option<Option<(QualifiedName, String)>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    NoAction, Restrict, Cascade, SetNull(Vec<Ident>), SetDefault(Vec<Ident>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Constraint {
+    Check(Option<String>, Expr),
+    Foreign {
+        name: Option<String>, columns: Vec<Ident>, parent: QualifiedName, keys: Vec<Ident>,
+        mode: Option<bool>, full: bool, delete: Action, update: Action,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnDef {
+    pub generated: Option<Expr>,
+    pub primary_mode: Option<bool>,
+    pub options: KeyOptions,
+    pub constraints: Vec<Constraint>,
+    pub identity: Option<(bool, SequenceOptions)>,
+    pub name: Ident,
+    pub type_name: TypeName,
+    pub not_null: bool,
+    pub primary_key: bool,
+    pub key_name: Option<String>,
+    pub unique: bool,
+    pub unique_name: Option<String>,
+    pub default: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateTable {
+    pub primary_mode: Option<bool>,
+    pub constraints: Vec<Constraint>,
+    pub name: QualifiedName,
+    pub if_not_exists: bool,
+    pub fillfactor: Option<i64>,
+    pub columns: Vec<ColumnDef>,
+    /// A table constraint `PRIMARY KEY (a, b)`.
+    pub primary_key: Option<Vec<Ident>>,
+    pub key_name: Option<String>,
+    pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KeyOptions {
+    /// None means NOT DEFERRABLE. Otherwise store the initial mode.
+    pub mode: Option<bool>,
+    pub nulls_equal: bool,
+    pub exclude: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateIndex {
+    pub include: Vec<Ident>,
+    pub predicate: Option<Expr>,
+    pub nulls_equal: bool,
+    pub fillfactor: Option<i64>,
+    pub name: Option<String>,
+    pub table: QualifiedName,
+    pub unique: bool,
+    pub if_not_exists: bool,
+    /// Column, descending, NULLS FIRST (defaults resolved by parser).
+    pub columns: Vec<(Expr, bool, bool)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DropTable {
+    pub names: Vec<QualifiedName>,
+    pub if_exists: bool,
+    pub cascade: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InsertSource {
+    Values(Vec<Vec<Expr>>),
+    Select(Box<Select>),
+    DefaultValues,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conflict {
+    pub predicate: Option<Expr>,
+    pub columns: Vec<Expr>,
+    pub constraint: Option<Ident>,
+    pub assignments: Vec<Assignment>,
+    pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Insert {
+    pub alias: Option<String>,
+    pub conflict: Option<Conflict>,
+    /// True for OVERRIDING SYSTEM VALUE, false for USER.
+    pub overriding: Option<bool>,
+    pub returning: Vec<SelectItem>,
+    pub table: QualifiedName,
+    pub columns: Option<Vec<Ident>>,
+    pub source: InsertSource,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableRef {
+    pub lateral: bool,
+    pub rows_from: Vec<Expr>,
+    pub function: Option<(Expr, bool)>,
+    pub derived: Option<Box<Select>>,
+    pub name: QualifiedName,
+    pub alias: Option<String>,
+    pub columns: Vec<Ident>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JoinKind { Inner, Left, Right, Full }
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JoinCondition {
+    Cross,
+    On(Expr),
+    Using(Vec<Ident>),
+    Natural,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Join {
+    pub kind: JoinKind,
+    pub table: TableRef,
+    pub condition: JoinCondition,
+}
+
+/// Explicit joins bind more tightly than commas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FromItem {
+    pub first: TableRef,
+    pub joins: Vec<Join>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SelectItem {
+    /// `*`
+    Wildcard { position: usize },
+    /// `t.*`
+    TableWildcard { table: String, position: usize },
+    Expr { expr: Expr, alias: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderItem {
+    pub expr: Expr,
+    pub descending: bool,
+    /// `NULLS FIRST` or `NULLS LAST` if given. PostgreSQL's default puts nulls last when
+    /// ascending and first when descending.
+    pub nulls_first: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SetOp { Union, Intersect, Except }
+
+impl SetOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            SetOp::Union => "UNION",
+            SetOp::Intersect => "INTERSECT",
+            SetOp::Except => "EXCEPT",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compound {
+    pub op: SetOp,
+    pub all: bool,
+    pub left: Select,
+    pub right: Select,
+    pub height: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Search {
+    pub breadth: bool,
+    pub keys: Vec<Ident>,
+    pub column: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cycle {
+    pub keys: Vec<Ident>,
+    pub mark: Ident,
+    pub values: Option<(Expr, Expr)>,
+    pub path: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cte {
+    pub change: Option<Box<Statement>>,
+    pub recursive: bool,
+    pub materialized: Option<bool>,
+    pub search: Option<Search>,
+    pub cycle: Option<Cycle>,
+    pub name: Ident,
+    pub columns: Vec<Ident>,
+    pub query: Box<Select>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Select {
+    pub with_ties: bool,
+    pub ctes: Vec<Cte>,
+    pub set: Option<Box<Compound>>,
+    /// An empty list means plain DISTINCT, a nonempty one means DISTINCT ON.
+    pub distinct: Option<Vec<Expr>>,
+    pub items: Vec<SelectItem>,
+    pub from: Vec<FromItem>,
+    pub filter: Option<Expr>,
+    pub group_by: Vec<Expr>,
+    /// Each set indexes group_by, before alias resolution.
+    pub sets: Vec<Vec<usize>>,
+    pub group_distinct: bool,
+    pub windows: Vec<(Ident, Window)>,
+    pub having: Option<Expr>,
+    pub order_by: Vec<OrderItem>,
+    /// `None` for no limit; `LIMIT ALL` is also `None`.
+    pub limit: Option<Expr>,
+    pub offset: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assignment {
+    pub column: Ident,
+    pub value: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Update {
+    pub from: Vec<FromItem>,
+    pub returning: Vec<SelectItem>,
+    pub table: TableRef,
+    pub assignments: Vec<Assignment>,
+    pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Delete {
+    pub from: Vec<FromItem>,
+    pub returning: Vec<SelectItem>,
+    pub table: TableRef,
+    pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expr {
+    pub kind: ExprKind,
+    /// Where PostgreSQL would point an error about this expression: an operator's symbol, a
+    /// function's name, a literal's first character.
+    pub position: usize,
+    /// The height of the tree under this node, which bounds recursion over it.
+    pub height: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnaryOp {
+    Not,
+    Minus,
+    Plus,
+    /// An operator that Krait doesn't know, kept so the error can name it.
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BinaryOp {
+    And,
+    Or,
+    Eq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Pow,
+    Concat,
+    Other(String),
+}
+
+impl BinaryOp {
+    pub fn symbol(&self) -> &str {
+        match self {
+            BinaryOp::And => "AND",
+            BinaryOp::Or => "OR",
+            BinaryOp::Eq => "=",
+            BinaryOp::NotEq => "<>",
+            BinaryOp::Lt => "<",
+            BinaryOp::LtEq => "<=",
+            BinaryOp::Gt => ">",
+            BinaryOp::GtEq => ">=",
+            BinaryOp::Add => "+",
+            BinaryOp::Sub => "-",
+            BinaryOp::Mul => "*",
+            BinaryOp::Div => "/",
+            BinaryOp::Mod => "%",
+            BinaryOp::Pow => "^",
+            BinaryOp::Concat => "||",
+            BinaryOp::Other(s) => s.as_str(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhenClause {
+    pub condition: Expr,
+    pub result: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edge {
+    Before(Option<Expr>),
+    Current,
+    After(Option<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub position: usize,
+    pub unit: String,
+    pub start: Edge,
+    pub end: Edge,
+    pub exclude: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Window {
+    pub base: Option<Ident>,
+    pub direct: bool,
+    pub partition: Vec<Expr>,
+    pub order: Vec<OrderItem>,
+    pub frame: Option<Frame>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Options {
+    pub order: Vec<OrderItem>,
+    pub within: bool,
+    pub filter: Option<Expr>,
+    pub over: Option<Window>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExprKind {
+    Modified(Box<Expr>, Box<Options>),
+    Param(usize),
+    Null,
+    Bool(bool),
+    /// A numeric literal as written; a leading `-` is folded in, as PostgreSQL does, so that
+    /// `-2147483648` is an `integer`.
+    Number(String),
+    String(String),
+    /// `DEFAULT` in `INSERT ... VALUES` or `UPDATE ... SET`.
+    Default,
+    Column { table: Option<String>, name: String },
+    Unary { op: UnaryOp, operand: Box<Expr> },
+    Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
+    IsNull { operand: Box<Expr>, negated: bool },
+    /// `IS [NOT] TRUE`, `IS [NOT] FALSE`, or `IS [NOT] UNKNOWN` (`value` is `None`).
+    IsBool { operand: Box<Expr>, value: Option<bool>, negated: bool },
+    IsDistinctFrom { left: Box<Expr>, right: Box<Expr>, negated: bool },
+    Between { operand: Box<Expr>, low: Box<Expr>, high: Box<Expr>, negated: bool, symmetric: bool },
+    Scalar(Box<Select>),
+    ArrayQuery(Box<Select>),
+    Exists(Box<Select>),
+    Quantified { operand: Box<Expr>, op: BinaryOp, all: bool, query: Box<Select> },
+    InList { operand: Box<Expr>, list: Vec<Expr>, negated: bool },
+    Like { operand: Box<Expr>, pattern: Box<Expr>, escape: Option<Box<Expr>>, negated: bool, case_insensitive: bool },
+    Cast { operand: Box<Expr>, type_name: TypeName },
+    /// A function call; `star` is `count(*)`. The name is lower case without `pg_catalog.`.
+    Function { name: String, args: Vec<Expr>, star: bool, distinct: bool },
+    Case { operand: Option<Box<Expr>>, whens: Vec<WhenClause>, else_result: Option<Box<Expr>> },
+}
+
+impl ExprKind {
+    /// The height of the tallest child, or 0 for a leaf.
+    pub fn child_height(&self) -> usize {
+        fn h(e: &Expr) -> usize {
+            e.height
+        }
+        fn opt(e: &Option<Box<Expr>>) -> usize {
+            match e {
+                Some(e) => e.height,
+                None => 0,
+            }
+        }
+        match self {
+            ExprKind::Param(_) | ExprKind::Null | ExprKind::Bool(_) | ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Default => 0,
+            ExprKind::Column { .. } | ExprKind::ArrayQuery(_) | ExprKind::Scalar(_) | ExprKind::Exists(_) => 0,
+            ExprKind::Quantified { operand, .. } => h(operand),
+            ExprKind::Unary { operand, .. } => h(operand),
+            ExprKind::Binary { left, right, .. } => h(left).max(h(right)),
+            ExprKind::IsNull { operand, .. } | ExprKind::IsBool { operand, .. } => h(operand),
+            ExprKind::IsDistinctFrom { left, right, .. } => h(left).max(h(right)),
+            ExprKind::Between { operand, low, high, .. } => h(operand).max(h(low)).max(h(high)),
+            ExprKind::InList { operand, list, .. } => list.iter().map(h).fold(h(operand), usize::max),
+            ExprKind::Like { operand, pattern, escape, .. } => h(operand).max(h(pattern)).max(opt(escape)),
+            ExprKind::Cast { operand, .. } => h(operand),
+            ExprKind::Modified(call, opts) => {
+                let mut n = call.height.max(opts.filter.as_ref().map_or(0, h));
+                for k in &opts.order { n = n.max(k.expr.height); }
+                if let Some(w) = &opts.over {
+                    for k in &w.order { n = n.max(k.expr.height); }
+                    for e in &w.partition { n = n.max(e.height); }
+                    if let Some(f) = &w.frame {
+                        for edge in [&f.start, &f.end] {
+                            if let Edge::Before(Some(e)) | Edge::After(Some(e)) = edge { n = n.max(e.height); }
+                        }
+                    }
+                }
+                n
+            }
+            ExprKind::Function { args, .. } => args.iter().map(h).fold(0, usize::max),
+            ExprKind::Case { operand, whens, else_result } => whens
+                .iter()
+                .map(|w| w.condition.height.max(w.result.height))
+                .fold(opt(operand).max(opt(else_result)), usize::max),
+        }
+    }
+}
+
+/// COPY retains identifiers for column lookup and diagnostics. None for a
+/// force list means no forced quoting, an empty list means all columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyStatement {
+    pub source: CopySource,
+    pub input: bool,
+    pub csv: bool,
+    pub header: bool,
+    pub delimiter: u8,
+    pub quote: u8,
+    pub escape: u8,
+    pub null: String,
+    pub force: Option<Vec<Ident>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CopySource {
+    Table(QualifiedName, Option<Vec<Ident>>),
+    Query(Box<Select>),
+}

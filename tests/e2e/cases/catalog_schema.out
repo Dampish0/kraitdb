@@ -1,0 +1,576 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA cat_a AUTHORIZATION krait;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+CREATE SCHEMA cat_b;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+CREATE SCHEMA IF NOT EXISTS cat_b;
+--
+notice: NOTICE 42P06 schema "cat_b" already exists, skipping
+tag: CREATE SCHEMA
+
+=== #4 (line 5)
+CREATE SCHEMA cat_b;
+--
+ERROR 42P06 schema "cat_b" already exists
+
+=== #5 (line 6)
+CREATE TABLE cat_a.item(id integer PRIMARY KEY, code varchar(8) NOT NULL UNIQUE, price numeric(8,2) DEFAULT 42, active boolean DEFAULT true);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE TABLE cat_b.item(id integer PRIMARY KEY, code text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+CREATE INDEX code_index ON cat_a.item(code DESC);
+--
+tag: CREATE INDEX
+
+=== #8 (line 9)
+CREATE INDEX code_index ON cat_b.item(code);
+--
+tag: CREATE INDEX
+
+=== #9 (line 10)
+INSERT INTO cat_a.item VALUES(1,'first',12.34,true);
+--
+tag: INSERT 0 1
+
+=== #10 (line 11)
+INSERT INTO cat_b.item VALUES(2,'second');
+--
+tag: INSERT 0 1
+
+=== #11 (line 12)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #12 (line 13)
+SET search_path = absent,cat_b,cat_a;
+--
+tag: SET
+
+=== #13 (line 14)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: absent, cat_b, cat_a
+tag: SHOW
+
+=== #14 (line 15)
+SELECT current_schema(),current_schemas(true),current_schemas(false);
+--
+columns: current_schema (name 19) | current_schemas (? 1003) | current_schemas (? 1003)
+row: cat_b | {pg_catalog,cat_b,cat_a} | {cat_b,cat_a}
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT id FROM item;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT id FROM cat_a.item;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT 'cat_a.item'::regclass::text,'cat_b.item'::regclass::text;
+--
+columns: text (text 25) | text (text 25)
+row: cat_a.item | item
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT pg_table_is_visible('cat_a.item'::regclass),pg_table_is_visible('cat_b.item'::regclass);
+--
+columns: pg_table_is_visible (bool 16) | pg_table_is_visible (bool 16)
+row: f | t
+tag: SELECT 1
+
+=== #19 (line 20)
+UPDATE cat_b.item SET code='changed' WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #20 (line 21)
+SELECT * FROM item;
+--
+columns: id (int4 23) | code (text 25)
+row: 2 | changed
+tag: SELECT 1
+
+=== #21 (line 22)
+DELETE FROM cat_b.item;
+--
+tag: DELETE 1
+
+=== #22 (line 23)
+DROP INDEX cat_b.code_index;
+--
+tag: DROP INDEX
+
+=== #23 (line 24)
+DROP TABLE item;
+--
+tag: DROP TABLE
+
+=== #24 (line 25)
+SELECT * FROM item;
+--
+columns: id (int4 23) | code (varchar 1043) | price (numeric 1700) | active (bool 16)
+row: 1 | first | 12.34 | t
+tag: SELECT 1
+
+=== #25 (line 26)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #26 (line 27)
+ALTER TABLE cat_a.item SET SCHEMA cat_b;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #27 (line 28)
+SELECT to_regclass('cat_a.item')::text,to_regclass('cat_b.item')::text;
+--
+columns: to_regclass (text 25) | to_regclass (text 25)
+row: NULL | item
+tag: SELECT 1
+transaction status: T
+
+=== #28 (line 29)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #29 (line 30)
+ALTER SCHEMA cat_b RENAME TO cat_new;
+--
+tag: ALTER SCHEMA
+
+=== #30 (line 31)
+CREATE TABLE cat_new."Odd.Table"("Odd Column" int);
+--
+tag: CREATE TABLE
+
+=== #31 (line 32)
+INSERT INTO cat_new."Odd.Table" VALUES(3);
+--
+tag: INSERT 0 1
+
+=== #32 (line 33)
+SELECT * FROM cat_new."Odd.Table";
+--
+columns: "Odd Column" (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #33 (line 34)
+DROP SCHEMA cat_new;
+--
+ERROR 2BP01 cannot drop schema cat_new because other objects depend on it
+
+=== #34 (line 35)
+DROP TABLE cat_new."Odd.Table";
+--
+tag: DROP TABLE
+
+=== #35 (line 36)
+DROP SCHEMA cat_new;
+--
+tag: DROP SCHEMA
+
+=== #36 (line 37)
+DROP SCHEMA IF EXISTS cat_new;
+--
+notice: NOTICE 00000 schema "cat_new" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #37 (line 38)
+SET search_path TO cat_a,public;
+--
+tag: SET
+
+=== #38 (line 39)
+CREATE TABLE other(i int);
+--
+tag: CREATE TABLE
+
+=== #39 (line 40)
+SELECT to_regclass('other')::text;
+--
+columns: to_regclass (text 25)
+row: other
+tag: SELECT 1
+
+=== #40 (line 41)
+ALTER TABLE other SET SCHEMA public;
+--
+tag: ALTER TABLE
+
+=== #41 (line 42)
+DROP TABLE public.other;
+--
+tag: DROP TABLE
+
+=== #42 (line 43)
+COMMENT ON SCHEMA cat_a IS 'Catalog fixture';
+--
+tag: COMMENT
+
+=== #43 (line 44)
+COMMENT ON TABLE item IS 'Some items';
+--
+tag: COMMENT
+
+=== #44 (line 45)
+COMMENT ON INDEX code_index IS 'Lookup';
+--
+tag: COMMENT
+
+=== #45 (line 46)
+COMMENT ON COLUMN item.code IS 'Short name';
+--
+tag: COMMENT
+
+=== #46 (line 47)
+SELECT obj_description('item'::regclass,'pg_class'),col_description('item'::regclass,2);
+--
+columns: obj_description (text 25) | col_description (text 25)
+row: Some items | Short name
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT obj_description('cat_a'::regnamespace,'pg_namespace');
+--
+columns: obj_description (text 25)
+row: Catalog fixture
+tag: SELECT 1
+
+=== #48 (line 49)
+SELECT obj_description('code_index'::regclass,'pg_class');
+--
+columns: obj_description (text 25)
+row: Lookup
+tag: SELECT 1
+
+=== #49 (line 50)
+SELECT objsubid,description FROM pg_description WHERE objoid='item'::regclass ORDER BY 1;
+--
+columns: objsubid (int4 23) | description (text 25)
+row: 0 | Some items
+row: 2 | Short name
+tag: SELECT 2
+
+=== #50 (line 51)
+COMMENT ON COLUMN cat_a.item.code IS NULL;
+--
+tag: COMMENT
+
+=== #51 (line 52)
+SELECT col_description('item'::regclass,2);
+--
+columns: col_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #52 (line 53)
+SELECT n.nspname,c.relname,c.relkind,c.relhasindex,c.relpersistence FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='cat_a' ORDER BY 2;
+--
+columns: nspname (name 19) | relname (name 19) | relkind (char 18) | relhasindex (bool 16) | relpersistence (char 18)
+row: cat_a | code_index | i | f | p
+row: cat_a | item | r | t | p
+row: cat_a | item_code_key | i | f | p
+row: cat_a | item_pkey | i | f | p
+tag: SELECT 4
+
+=== #53 (line 54)
+SELECT attname,attnum,atttypid::regtype::text,atttypmod,attnotnull,atthasdef,attisdropped FROM pg_attribute WHERE attrelid='item'::regclass AND attnum>0 ORDER BY 2;
+--
+columns: attname (name 19) | attnum (int2 21) | atttypid (text 25) | atttypmod (int4 23) | attnotnull (bool 16) | atthasdef (bool 16) | attisdropped (bool 16)
+row: id | 1 | integer | -1 | t | f | f
+row: code | 2 | character varying | 12 | t | f | f
+row: price | 3 | numeric | 524294 | f | t | f
+row: active | 4 | boolean | -1 | f | t | f
+tag: SELECT 4
+
+=== #54 (line 55)
+SELECT adnum,pg_get_expr(adbin,adrelid) FROM pg_attrdef WHERE adrelid='item'::regclass ORDER BY 1;
+--
+columns: adnum (int2 21) | pg_get_expr (text 25)
+row: 3 | 42
+row: 4 | true
+tag: SELECT 2
+
+=== #55 (line 56)
+SELECT conname,contype,pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='item'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | pg_get_constraintdef (text 25)
+row: item_code_key | u | UNIQUE (code)
+row: item_pkey | p | PRIMARY KEY (id)
+tag: SELECT 2
+
+=== #56 (line 57)
+SELECT indexrelid::regclass::text,indisprimary,indisunique,indkey::text FROM pg_index WHERE indrelid='item'::regclass ORDER BY 1;
+--
+columns: indexrelid (text 25) | indisprimary (bool 16) | indisunique (bool 16) | indkey (text 25)
+row: code_index | f | f | 2
+row: item_code_key | f | t | 2
+row: item_pkey | t | t | 1
+tag: SELECT 3
+
+=== #57 (line 58)
+SELECT pg_get_indexdef('code_index'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX code_index ON cat_a.item USING btree (code DESC)
+tag: SELECT 1
+
+=== #58 (line 59)
+SELECT tablename,tableowner,hasindexes FROM pg_tables WHERE schemaname='cat_a';
+--
+columns: tablename (name 19) | tableowner (name 19) | hasindexes (bool 16)
+row: item | krait | t
+tag: SELECT 1
+
+=== #59 (line 60)
+SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='cat_a' ORDER BY 1;
+--
+columns: indexname (name 19) | indexdef (text 25)
+row: code_index | CREATE INDEX code_index ON cat_a.item USING btree (code DESC)
+row: item_code_key | CREATE UNIQUE INDEX item_code_key ON cat_a.item USING btree (code)
+row: item_pkey | CREATE UNIQUE INDEX item_pkey ON cat_a.item USING btree (id)
+tag: SELECT 3
+
+=== #60 (line 61)
+SELECT schemaname,viewname FROM pg_views WHERE schemaname='cat_a';
+--
+columns: schemaname (name 19) | viewname (name 19)
+tag: SELECT 0
+
+=== #61 (line 62)
+SELECT sequencename FROM pg_sequences WHERE schemaname='cat_a';
+--
+columns: sequencename (name 19)
+tag: SELECT 0
+
+=== #62 (line 63)
+SELECT count(*) FROM pg_inherits WHERE inhparent='item'::regclass;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #63 (line 64)
+SELECT count(*) FROM pg_trigger WHERE tgrelid='item'::regclass;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #64 (line 65)
+SELECT pg_relation_size('item')>0,pg_table_size('item')>0,pg_indexes_size('item')>0,pg_total_relation_size('item')>=pg_table_size('item');
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t
+tag: SELECT 1
+
+=== #65 (line 66)
+SELECT has_table_privilege('item','SELECT'),has_schema_privilege('cat_a','USAGE'),has_database_privilege(current_database(),'CONNECT');
+--
+columns: has_table_privilege (bool 16) | has_schema_privilege (bool 16) | has_database_privilege (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #66 (line 67)
+SELECT schema_name,schema_owner FROM information_schema.schemata WHERE schema_name='cat_a';
+--
+columns: schema_name (name 19) | schema_owner (name 19)
+row: cat_a | krait
+tag: SELECT 1
+
+=== #67 (line 68)
+SELECT table_name,table_type FROM information_schema.tables WHERE table_schema='cat_a';
+--
+columns: table_name (name 19) | table_type (varchar 1043)
+row: item | BASE TABLE
+tag: SELECT 1
+
+=== #68 (line 69)
+SELECT column_name,data_type,numeric_precision,numeric_scale,character_maximum_length,udt_name,is_nullable,ordinal_position FROM information_schema.columns WHERE table_schema='cat_a' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | numeric_precision (int4 23) | numeric_scale (int4 23) | character_maximum_length (int4 23) | udt_name (name 19) | is_nullable (varchar 1043) | ordinal_position (int4 23)
+row: id | integer | 32 | 0 | NULL | int4 | NO | 1
+row: code | character varying | NULL | NULL | 8 | varchar | NO | 2
+row: price | numeric | 8 | 2 | NULL | numeric | YES | 3
+row: active | boolean | NULL | NULL | NULL | bool | YES | 4
+tag: SELECT 4
+
+=== #69 (line 70)
+SELECT constraint_type,is_deferrable FROM information_schema.table_constraints WHERE table_schema='cat_a' ORDER BY 1;
+--
+columns: constraint_type (varchar 1043) | is_deferrable (varchar 1043)
+row: CHECK | NO
+row: CHECK | NO
+row: PRIMARY KEY | NO
+row: UNIQUE | NO
+tag: SELECT 4
+
+=== #70 (line 71)
+SELECT constraint_name,column_name,ordinal_position FROM information_schema.key_column_usage WHERE table_schema='cat_a' ORDER BY 1;
+--
+columns: constraint_name (name 19) | column_name (name 19) | ordinal_position (int4 23)
+row: item_code_key | code | 1
+row: item_pkey | id | 1
+tag: SELECT 2
+
+=== #71 (line 72)
+SELECT constraint_name,column_name FROM information_schema.constraint_column_usage WHERE table_schema='cat_a' ORDER BY 1;
+--
+columns: constraint_name (name 19) | column_name (name 19)
+row: item_code_key | code
+row: item_pkey | id
+tag: SELECT 2
+
+=== #72 (line 73)
+SELECT constraint_name FROM information_schema.referential_constraints WHERE constraint_schema='cat_a';
+--
+columns: constraint_name (name 19)
+tag: SELECT 0
+
+=== #73 (line 74)
+SELECT table_name FROM information_schema.views WHERE table_schema='cat_a';
+--
+columns: table_name (name 19)
+tag: SELECT 0
+
+=== #74 (line 75)
+SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema='cat_a';
+--
+columns: sequence_name (name 19)
+tag: SELECT 0
+
+=== #75 (line 76)
+SELECT routine_name FROM information_schema.routines WHERE routine_schema='cat_a';
+--
+columns: routine_name (name 19)
+tag: SELECT 0
+
+=== #76 (line 77)
+SELECT parameter_name FROM information_schema.parameters WHERE specific_schema='cat_a';
+--
+columns: parameter_name (name 19)
+tag: SELECT 0
+
+=== #77 (line 78)
+SELECT character_set_name,character_repertoire,form_of_use FROM information_schema.character_sets;
+--
+columns: character_set_name (name 19) | character_repertoire (name 19) | form_of_use (name 19)
+row: UTF8 | UCS | UTF8
+tag: SELECT 1
+
+=== #78 (line 79)
+SELECT role_name FROM information_schema.enabled_roles WHERE role_name='krait';
+--
+columns: role_name (name 19)
+row: krait
+tag: SELECT 1
+
+=== #79 (line 80)
+DROP SCHEMA cat_a CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table item
+tag: DROP SCHEMA
+
+=== #80 (line 81)
+RESET search_path;
+--
+tag: RESET
+
+=== #81 (line 82)
+CREATE SCHEMA krait;
+--
+tag: CREATE SCHEMA
+
+=== #82 (line 83)
+SELECT current_schema(),current_schemas(true);
+--
+columns: current_schema (name 19) | current_schemas (? 1003)
+row: krait | {pg_catalog,krait,public}
+tag: SELECT 1
+
+=== #83 (line 84)
+CREATE TABLE cat_path(x int);
+--
+tag: CREATE TABLE
+
+=== #84 (line 85)
+SELECT to_regclass('krait.cat_path')::text;
+--
+columns: to_regclass (text 25)
+row: cat_path
+tag: SELECT 1
+
+=== #85 (line 86)
+DROP TABLE cat_path;
+--
+tag: DROP TABLE
+
+=== #86 (line 87)
+DROP SCHEMA krait;
+--
+tag: DROP SCHEMA
+
+=== #87 (line 88)
+SET search_path TO public, pg_temp, pg_catalog;
+--
+tag: SET
+
+=== #88 (line 89)
+SELECT current_schema(),current_schemas(true);
+--
+columns: current_schema (name 19) | current_schemas (? 1003)
+row: public | {public,pg_catalog}
+tag: SELECT 1
+
+=== #89 (line 90)
+SET search_path TO absent;
+--
+tag: SET
+
+=== #90 (line 91)
+CREATE TABLE nowhere(i int);
+--
+ERROR 3F000 no schema has been selected to create in [position 14]
+
+=== #91 (line 92)
+CREATE TABLE absent.nowhere(i int);
+--
+ERROR 3F000 schema "absent" does not exist [position 14]
+
+=== #92 (line 93)
+RESET search_path;
+--
+tag: RESET

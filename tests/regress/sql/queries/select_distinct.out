@@ -1,0 +1,449 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_select_distinct (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_select_distinct VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+SELECT DISTINCT g FROM rg_select_distinct ORDER BY 1;
+--
+columns: g (int4)
+row: 1
+row: 2
+row: NULL
+tag: SELECT 3
+
+=== #4 (line 9)
+SELECT DISTINCT g FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: g (int4)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #5 (line 10)
+SELECT DISTINCT g FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: g (int4)
+row: 2
+row: NULL
+tag: SELECT 2
+
+=== #6 (line 11)
+SELECT DISTINCT n FROM rg_select_distinct ORDER BY 1;
+--
+columns: n (int4)
+row: 0
+row: 2
+row: 4
+row: NULL
+tag: SELECT 4
+
+=== #7 (line 12)
+SELECT DISTINCT n FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: n (int4)
+row: 0
+row: 2
+tag: SELECT 2
+
+=== #8 (line 13)
+SELECT DISTINCT n FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: n (int4)
+row: 2
+row: 4
+row: NULL
+tag: SELECT 3
+
+=== #9 (line 14)
+SELECT DISTINCT s FROM rg_select_distinct ORDER BY 1;
+--
+columns: s (text)
+row: a
+row: b
+row: c
+row: NULL
+tag: SELECT 4
+
+=== #10 (line 15)
+SELECT DISTINCT s FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: s (text)
+row: a
+row: b
+tag: SELECT 2
+
+=== #11 (line 16)
+SELECT DISTINCT s FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: s (text)
+row: b
+row: c
+row: NULL
+tag: SELECT 3
+
+=== #12 (line 17)
+SELECT DISTINCT g,n FROM rg_select_distinct ORDER BY 1,2;
+--
+columns: g (int4) | n (int4)
+row: 1 | 2
+row: 1 | 4
+row: 2 | 4
+row: 2 | NULL
+row: NULL | 0
+tag: SELECT 5
+
+=== #13 (line 18)
+SELECT DISTINCT g,n FROM rg_select_distinct ORDER BY 1,2 LIMIT 2;
+--
+columns: g (int4) | n (int4)
+row: 1 | 2
+row: 1 | 4
+tag: SELECT 2
+
+=== #14 (line 19)
+SELECT DISTINCT g,n FROM rg_select_distinct ORDER BY 1,2 OFFSET 1;
+--
+columns: g (int4) | n (int4)
+row: 1 | 4
+row: 2 | 4
+row: 2 | NULL
+row: NULL | 0
+tag: SELECT 4
+
+=== #15 (line 20)
+SELECT DISTINCT s,g FROM rg_select_distinct ORDER BY 1,2;
+--
+columns: s (text) | g (int4)
+row: a | 1
+row: a | 2
+row: b | 1
+row: c | NULL
+row: NULL | 2
+tag: SELECT 5
+
+=== #16 (line 21)
+SELECT DISTINCT s,g FROM rg_select_distinct ORDER BY 1,2 LIMIT 2;
+--
+columns: s (text) | g (int4)
+row: a | 1
+row: a | 2
+tag: SELECT 2
+
+=== #17 (line 22)
+SELECT DISTINCT s,g FROM rg_select_distinct ORDER BY 1,2 OFFSET 1;
+--
+columns: s (text) | g (int4)
+row: a | 2
+row: b | 1
+row: c | NULL
+row: NULL | 2
+tag: SELECT 4
+
+=== #18 (line 23)
+SELECT DISTINCT n,s,g FROM rg_select_distinct ORDER BY 1,2,3;
+--
+columns: n (int4) | s (text) | g (int4)
+row: 0 | c | NULL
+row: 2 | b | 1
+row: 4 | a | 1
+row: 4 | NULL | 2
+row: NULL | a | 2
+tag: SELECT 5
+
+=== #19 (line 24)
+SELECT DISTINCT n,s,g FROM rg_select_distinct ORDER BY 1,2,3 LIMIT 2;
+--
+columns: n (int4) | s (text) | g (int4)
+row: 0 | c | NULL
+row: 2 | b | 1
+tag: SELECT 2
+
+=== #20 (line 25)
+SELECT DISTINCT n,s,g FROM rg_select_distinct ORDER BY 1,2,3 OFFSET 1;
+--
+columns: n (int4) | s (text) | g (int4)
+row: 2 | b | 1
+row: 4 | a | 1
+row: 4 | NULL | 2
+row: NULL | a | 2
+tag: SELECT 4
+
+=== #21 (line 26)
+SELECT DISTINCT id FROM rg_select_distinct ORDER BY 1;
+--
+columns: id (int4)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+tag: SELECT 6
+
+=== #22 (line 27)
+SELECT DISTINCT id FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: id (int4)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #23 (line 28)
+SELECT DISTINCT id FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: id (int4)
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+tag: SELECT 5
+
+=== #24 (line 29)
+SELECT DISTINCT n+g FROM rg_select_distinct ORDER BY 1;
+--
+columns: ?column? (int4)
+row: 3
+row: 5
+row: 6
+row: NULL
+tag: SELECT 4
+
+=== #25 (line 30)
+SELECT DISTINCT n+g FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: ?column? (int4)
+row: 3
+row: 5
+tag: SELECT 2
+
+=== #26 (line 31)
+SELECT DISTINCT n+g FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: ?column? (int4)
+row: 5
+row: 6
+row: NULL
+tag: SELECT 3
+
+=== #27 (line 32)
+SELECT DISTINCT coalesce(g,0) FROM rg_select_distinct ORDER BY 1;
+--
+columns: coalesce (int4)
+row: 0
+row: 1
+row: 2
+tag: SELECT 3
+
+=== #28 (line 33)
+SELECT DISTINCT coalesce(g,0) FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: coalesce (int4)
+row: 0
+row: 1
+tag: SELECT 2
+
+=== #29 (line 34)
+SELECT DISTINCT coalesce(g,0) FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: coalesce (int4)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #30 (line 35)
+SELECT DISTINCT s IS NULL FROM rg_select_distinct ORDER BY 1;
+--
+columns: ?column? (bool)
+row: f
+row: t
+tag: SELECT 2
+
+=== #31 (line 36)
+SELECT DISTINCT s IS NULL FROM rg_select_distinct ORDER BY 1 LIMIT 2;
+--
+columns: ?column? (bool)
+row: f
+row: t
+tag: SELECT 2
+
+=== #32 (line 37)
+SELECT DISTINCT s IS NULL FROM rg_select_distinct ORDER BY 1 OFFSET 1;
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT DISTINCT ON (g) * FROM rg_select_distinct ORDER BY g,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+row: 5 | NULL | 0 | c
+tag: SELECT 3
+
+=== #34 (line 39)
+SELECT DISTINCT ON (g) * FROM rg_select_distinct ORDER BY g,n DESC,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+row: 5 | NULL | 0 | c
+tag: SELECT 3
+
+=== #35 (line 40)
+SELECT DISTINCT ON (g) * FROM rg_select_distinct ORDER BY g,s NULLS FIRST,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+tag: SELECT 3
+
+=== #36 (line 41)
+SELECT DISTINCT ON (n) * FROM rg_select_distinct ORDER BY n,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 5 | NULL | 0 | c
+row: 2 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+tag: SELECT 4
+
+=== #37 (line 42)
+SELECT DISTINCT ON (n) * FROM rg_select_distinct ORDER BY n,n DESC,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 5 | NULL | 0 | c
+row: 2 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 3 | 2 | NULL | a
+tag: SELECT 4
+
+=== #38 (line 43)
+SELECT DISTINCT ON (n) * FROM rg_select_distinct ORDER BY n,s NULLS FIRST,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 5 | NULL | 0 | c
+row: 2 | 1 | 2 | b
+row: 4 | 2 | 4 | NULL
+row: 3 | 2 | NULL | a
+tag: SELECT 4
+
+=== #39 (line 44)
+SELECT DISTINCT ON (s) * FROM rg_select_distinct ORDER BY s,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 4
+
+=== #40 (line 45)
+SELECT DISTINCT ON (s) * FROM rg_select_distinct ORDER BY s,n DESC,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 3 | 2 | NULL | a
+row: 2 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 4
+
+=== #41 (line 46)
+SELECT DISTINCT ON (s) * FROM rg_select_distinct ORDER BY s,s NULLS FIRST,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 4
+
+=== #42 (line 47)
+SELECT DISTINCT ON (g,n) * FROM rg_select_distinct ORDER BY g,n,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 2 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 4 | 2 | 4 | NULL
+row: 3 | 2 | NULL | a
+row: 5 | NULL | 0 | c
+tag: SELECT 5
+
+=== #43 (line 48)
+SELECT DISTINCT ON (g,n) * FROM rg_select_distinct ORDER BY g,n,n DESC,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 2 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 4 | 2 | 4 | NULL
+row: 3 | 2 | NULL | a
+row: 5 | NULL | 0 | c
+tag: SELECT 5
+
+=== #44 (line 49)
+SELECT DISTINCT ON (g,n) * FROM rg_select_distinct ORDER BY g,n,s NULLS FIRST,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 2 | 1 | 2 | b
+row: 1 | 1 | 4 | a
+row: 4 | 2 | 4 | NULL
+row: 3 | 2 | NULL | a
+row: 5 | NULL | 0 | c
+tag: SELECT 5
+
+=== #45 (line 50)
+SELECT DISTINCT ON (lower(s)) * FROM rg_select_distinct ORDER BY lower(s),id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 4
+
+=== #46 (line 51)
+SELECT DISTINCT ON (lower(s)) * FROM rg_select_distinct ORDER BY lower(s),n DESC,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 3 | 2 | NULL | a
+row: 2 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 4
+
+=== #47 (line 52)
+SELECT DISTINCT ON (lower(s)) * FROM rg_select_distinct ORDER BY lower(s),s NULLS FIRST,id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 1 | 4 | a
+row: 2 | 1 | 2 | b
+row: 5 | NULL | 0 | c
+row: 4 | 2 | 4 | NULL
+tag: SELECT 4
+
+=== #48 (line 53)
+SELECT DISTINCT n FROM rg_select_distinct ORDER BY id;
+--
+ERROR 42P10 for SELECT DISTINCT, ORDER BY expressions must appear in select list [position 52]
+
+=== #49 (line 54)
+SELECT DISTINCT ON(g) * FROM rg_select_distinct ORDER BY n,id;
+--
+ERROR 42P10 SELECT DISTINCT ON expressions must match initial ORDER BY expressions [position 20]
+
+=== #50 (line 57)
+DROP TABLE rg_select_distinct;
+--
+tag: DROP TABLE

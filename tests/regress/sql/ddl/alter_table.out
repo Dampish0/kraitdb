@@ -1,0 +1,289 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_alt (id int PRIMARY KEY,n int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_alt VALUES (1,NULL),(2,5);
+--
+tag: INSERT 0 2
+
+=== #3 (line 6)
+ALTER TABLE rg_alt ADD COLUMN s text;
+--
+tag: ALTER TABLE
+
+=== #4 (line 7)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text)
+row: 1 | NULL | NULL
+row: 2 | 5 | NULL
+tag: SELECT 2
+
+=== #5 (line 8)
+ALTER TABLE rg_alt ADD COLUMN s int;
+--
+ERROR 42701 column "s" of relation "rg_alt" already exists
+
+=== #6 (line 9)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text)
+row: 1 | NULL | NULL
+row: 2 | 5 | NULL
+tag: SELECT 2
+
+=== #7 (line 10)
+ALTER TABLE rg_alt ADD COLUMN IF NOT EXISTS s text;
+--
+notice: NOTICE 42701 column "s" of relation "rg_alt" already exists, skipping
+tag: ALTER TABLE
+
+=== #8 (line 11)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text)
+row: 1 | NULL | NULL
+row: 2 | 5 | NULL
+tag: SELECT 2
+
+=== #9 (line 12)
+ALTER TABLE rg_alt ADD COLUMN k int DEFAULT 1 NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #10 (line 13)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #11 (line 14)
+ALTER TABLE rg_alt ADD COLUMN bad int NOT NULL;
+--
+ERROR 23502 column "bad" of relation "rg_alt" contains null values
+
+=== #12 (line 15)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #13 (line 16)
+ALTER TABLE rg_alt ALTER n SET NOT NULL;
+--
+ERROR 23502 column "n" of relation "rg_alt" contains null values
+
+=== #14 (line 17)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #15 (line 18)
+ALTER TABLE rg_alt ALTER k DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #16 (line 19)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #17 (line 20)
+ALTER TABLE rg_alt ALTER k SET DEFAULT 9;
+--
+tag: ALTER TABLE
+
+=== #18 (line 21)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #19 (line 22)
+ALTER TABLE rg_alt ALTER k DROP DEFAULT;
+--
+tag: ALTER TABLE
+
+=== #20 (line 23)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int4) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #21 (line 24)
+ALTER TABLE rg_alt ALTER n TYPE bigint;
+--
+tag: ALTER TABLE
+
+=== #22 (line 25)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (int8) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #23 (line 26)
+ALTER TABLE rg_alt ALTER n TYPE text USING n::text;
+--
+tag: ALTER TABLE
+
+=== #24 (line 27)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | s (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #25 (line 28)
+ALTER TABLE rg_alt RENAME COLUMN s TO label;
+--
+tag: ALTER TABLE
+
+=== #26 (line 29)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | label (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #27 (line 30)
+ALTER TABLE rg_alt RENAME COLUMN label TO id;
+--
+ERROR 42701 column "id" of relation "rg_alt" already exists
+
+=== #28 (line 31)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | label (text) | k (int4)
+row: 1 | NULL | NULL | 1
+row: 2 | 5 | NULL | 1
+tag: SELECT 2
+
+=== #29 (line 32)
+ALTER TABLE rg_alt DROP COLUMN label;
+--
+tag: ALTER TABLE
+
+=== #30 (line 33)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | k (int4)
+row: 1 | NULL | 1
+row: 2 | 5 | 1
+tag: SELECT 2
+
+=== #31 (line 34)
+ALTER TABLE rg_alt DROP COLUMN IF EXISTS missing;
+--
+notice: NOTICE 00000 column "missing" of relation "rg_alt" does not exist, skipping
+tag: ALTER TABLE
+
+=== #32 (line 35)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | k (int4)
+row: 1 | NULL | 1
+row: 2 | 5 | 1
+tag: SELECT 2
+
+=== #33 (line 36)
+ALTER TABLE rg_alt DROP COLUMN k;
+--
+tag: ALTER TABLE
+
+=== #34 (line 37)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text)
+row: 1 | NULL
+row: 2 | 5
+tag: SELECT 2
+
+=== #35 (line 38)
+ALTER TABLE rg_alt ADD COLUMN s varchar(5), ADD COLUMN k int;
+--
+tag: ALTER TABLE
+
+=== #36 (line 39)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | s (varchar) | k (int4)
+row: 1 | NULL | NULL | NULL
+row: 2 | 5 | NULL | NULL
+tag: SELECT 2
+
+=== #37 (line 40)
+ALTER TABLE rg_alt DROP CONSTRAINT rg_alt_pkey;
+--
+tag: ALTER TABLE
+
+=== #38 (line 41)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | s (varchar) | k (int4)
+row: 1 | NULL | NULL | NULL
+row: 2 | 5 | NULL | NULL
+tag: SELECT 2
+
+=== #39 (line 42)
+ALTER TABLE rg_alt ADD PRIMARY KEY (id);
+--
+tag: ALTER TABLE
+
+=== #40 (line 43)
+SELECT * FROM rg_alt ORDER BY id;
+--
+columns: id (int4) | n (text) | s (varchar) | k (int4)
+row: 1 | NULL | NULL | NULL
+row: 2 | 5 | NULL | NULL
+tag: SELECT 2
+
+=== #41 (line 44)
+ALTER TABLE rg_alt RENAME TO rg_alt2;
+--
+tag: ALTER TABLE
+
+=== #42 (line 45)
+TRUNCATE rg_alt2;
+--
+tag: TRUNCATE TABLE
+
+=== #43 (line 46)
+SELECT count(*) FROM rg_alt2;
+--
+columns: count (int8)
+row: 0
+tag: SELECT 1
+
+=== #44 (line 47)
+DROP TABLE rg_alt2;
+--
+tag: DROP TABLE
+
+=== #45 (line 48)
+DROP TABLE IF EXISTS rg_alt;
+--
+notice: NOTICE 00000 table "rg_alt" does not exist, skipping
+tag: DROP TABLE

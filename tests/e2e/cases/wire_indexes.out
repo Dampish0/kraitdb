@@ -1,0 +1,3873 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS wi_int2;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE wi_int2 (v int2 PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_int2 ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_int2_pkey on wi_int2"
+tag: EXPLAIN
+
+=== #4 (line 6)
+INSERT INTO wi_int2 VALUES ('13','second'), ('-32768','first');
+--
+tag: INSERT 0 2
+
+=== #5 (line 7)
+INSERT INTO wi_int2 VALUES ('-32768','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_int2_pkey" [DETAIL: Key (v)=(-32768) already exists.]
+
+=== #6 (line 8)
+SELECT * FROM wi_int2 WHERE v='13';
+--
+columns: v (int2 21) | label (text 25)
+row: 13 | second
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT * FROM wi_int2 ORDER BY v DESC;
+--
+columns: v (int2 21) | label (text 25)
+row: 13 | second
+row: -32768 | first
+tag: SELECT 2
+
+=== #8 (line 10)
+CREATE UNIQUE INDEX wi_int2_d ON wi_int2(v DESC);
+--
+tag: CREATE INDEX
+
+=== #9 (line 11)
+SELECT * FROM wi_int2 WHERE v >= '-32768' ORDER BY v;
+--
+columns: v (int2 21) | label (text 25)
+row: -32768 | first
+row: 13 | second
+tag: SELECT 2
+
+=== #10 (line 12)
+UPDATE wi_int2 SET label='changed' WHERE v='-32768';
+--
+tag: UPDATE 1
+
+=== #11 (line 13)
+SELECT v::text,label FROM wi_int2 ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: -32768 | changed
+row: 13 | second
+tag: SELECT 2
+
+=== #12 (line 14)
+SELECT '-32768'::int2 < '13'::int2, '-32768'::int2 = '13'::int2, '-32768'::int2 <> '13'::int2;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT '-32768'::int2 IS DISTINCT FROM NULL::int2;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT '13'::int2 = NULL::int2;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT coalesce(NULL::int2,'13'::int2);
+--
+columns: coalesce (int2 21)
+row: 13
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT ARRAY['-32768'::int2,'13'::int2];
+--
+columns: array (? 1005)
+row: {-32768,13}
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT 'invalid'::int2 AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type smallint: "invalid" [position 8]
+
+=== #18 (line 20)
+DELETE FROM wi_int2 WHERE v = '-32768';
+--
+tag: DELETE 1
+
+=== #19 (line 21)
+SELECT * FROM wi_int2 ORDER BY v;
+--
+columns: v (int2 21) | label (text 25)
+row: 13 | second
+tag: SELECT 1
+
+=== #20 (line 22)
+DROP TABLE wi_int2;
+--
+tag: DROP TABLE
+
+=== #21 (line 23)
+SELECT int2 '13' AS literal;
+--
+columns: literal (int2 21)
+row: 13
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT (ARRAY['-32768'::int2,'13'::int2])[2];
+--
+columns: array (int2 21)
+row: 13
+tag: SELECT 1
+
+=== #23 (line 28)
+-- setup
+DROP TABLE IF EXISTS wi_float4;
+--
+(setup: output not checked)
+
+=== #24 (line 29)
+CREATE TABLE wi_float4 (v float4 PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #25 (line 30)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_float4 ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_float4_pkey on wi_float4"
+tag: EXPLAIN
+
+=== #26 (line 31)
+INSERT INTO wi_float4 VALUES ('NaN','second'), ('-3.5','first');
+--
+tag: INSERT 0 2
+
+=== #27 (line 32)
+INSERT INTO wi_float4 VALUES ('-3.5','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_float4_pkey" [DETAIL: Key (v)=(-3.5) already exists.]
+
+=== #28 (line 33)
+SELECT * FROM wi_float4 WHERE v='NaN';
+--
+columns: v (float4 700) | label (text 25)
+row: NaN | second
+tag: SELECT 1
+
+=== #29 (line 34)
+SELECT * FROM wi_float4 ORDER BY v DESC;
+--
+columns: v (float4 700) | label (text 25)
+row: NaN | second
+row: -3.5 | first
+tag: SELECT 2
+
+=== #30 (line 35)
+CREATE UNIQUE INDEX wi_float4_d ON wi_float4(v DESC);
+--
+tag: CREATE INDEX
+
+=== #31 (line 36)
+SELECT * FROM wi_float4 WHERE v >= '-3.5' ORDER BY v;
+--
+columns: v (float4 700) | label (text 25)
+row: -3.5 | first
+row: NaN | second
+tag: SELECT 2
+
+=== #32 (line 37)
+UPDATE wi_float4 SET label='changed' WHERE v='-3.5';
+--
+tag: UPDATE 1
+
+=== #33 (line 38)
+SELECT v::text,label FROM wi_float4 ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: -3.5 | changed
+row: NaN | second
+tag: SELECT 2
+
+=== #34 (line 39)
+SELECT '-3.5'::float4 < 'NaN'::float4, '-3.5'::float4 = 'NaN'::float4, '-3.5'::float4 <> 'NaN'::float4;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #35 (line 40)
+SELECT '-3.5'::float4 IS DISTINCT FROM NULL::float4;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #36 (line 41)
+SELECT 'NaN'::float4 = NULL::float4;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #37 (line 42)
+SELECT coalesce(NULL::float4,'NaN'::float4);
+--
+columns: coalesce (float4 700)
+row: NaN
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT ARRAY['-3.5'::float4,'NaN'::float4];
+--
+columns: array (? 1021)
+row: {-3.5,NaN}
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT 'invalid'::float4 AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type real: "invalid" [position 8]
+
+=== #40 (line 45)
+DELETE FROM wi_float4 WHERE v = '-3.5';
+--
+tag: DELETE 1
+
+=== #41 (line 46)
+SELECT * FROM wi_float4 ORDER BY v;
+--
+columns: v (float4 700) | label (text 25)
+row: NaN | second
+tag: SELECT 1
+
+=== #42 (line 47)
+DROP TABLE wi_float4;
+--
+tag: DROP TABLE
+
+=== #43 (line 48)
+SELECT float4 'NaN' AS literal;
+--
+columns: literal (float4 700)
+row: NaN
+tag: SELECT 1
+
+=== #44 (line 49)
+SELECT (ARRAY['-3.5'::float4,'NaN'::float4])[2];
+--
+columns: array (float4 700)
+row: NaN
+tag: SELECT 1
+
+=== #45 (line 53)
+-- setup
+DROP TABLE IF EXISTS wi_bytea;
+--
+(setup: output not checked)
+
+=== #46 (line 54)
+CREATE TABLE wi_bytea (v bytea PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #47 (line 55)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_bytea ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_bytea_pkey on wi_bytea"
+tag: EXPLAIN
+
+=== #48 (line 56)
+INSERT INTO wi_bytea VALUES ('\x00ff','second'), ('\x0001','first');
+--
+tag: INSERT 0 2
+
+=== #49 (line 57)
+INSERT INTO wi_bytea VALUES ('\x0001','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_bytea_pkey" [DETAIL: Key (v)=(\x0001) already exists.]
+
+=== #50 (line 58)
+SELECT * FROM wi_bytea WHERE v='\x00ff';
+--
+columns: v (bytea 17) | label (text 25)
+row: "\\x00ff" | second
+tag: SELECT 1
+
+=== #51 (line 59)
+SELECT * FROM wi_bytea ORDER BY v DESC;
+--
+columns: v (bytea 17) | label (text 25)
+row: "\\x00ff" | second
+row: "\\x0001" | first
+tag: SELECT 2
+
+=== #52 (line 60)
+CREATE UNIQUE INDEX wi_bytea_d ON wi_bytea(v DESC);
+--
+tag: CREATE INDEX
+
+=== #53 (line 61)
+SELECT * FROM wi_bytea WHERE v >= '\x0001' ORDER BY v;
+--
+columns: v (bytea 17) | label (text 25)
+row: "\\x0001" | first
+row: "\\x00ff" | second
+tag: SELECT 2
+
+=== #54 (line 62)
+UPDATE wi_bytea SET label='changed' WHERE v='\x0001';
+--
+tag: UPDATE 1
+
+=== #55 (line 63)
+SELECT v::text,label FROM wi_bytea ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: "\\x0001" | changed
+row: "\\x00ff" | second
+tag: SELECT 2
+
+=== #56 (line 64)
+SELECT '\x0001'::bytea < '\x00ff'::bytea, '\x0001'::bytea = '\x00ff'::bytea, '\x0001'::bytea <> '\x00ff'::bytea;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #57 (line 65)
+SELECT '\x0001'::bytea IS DISTINCT FROM NULL::bytea;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #58 (line 66)
+SELECT '\x00ff'::bytea = NULL::bytea;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #59 (line 67)
+SELECT coalesce(NULL::bytea,'\x00ff'::bytea);
+--
+columns: coalesce (bytea 17)
+row: "\\x00ff"
+tag: SELECT 1
+
+=== #60 (line 68)
+SELECT ARRAY['\x0001'::bytea,'\x00ff'::bytea];
+--
+columns: array (? 1001)
+row: "{\"\\\\x0001\",\"\\\\x00ff\"}"
+tag: SELECT 1
+
+=== #61 (line 69)
+SELECT '\xzz'::bytea AS invalid_input;
+--
+ERROR 22023 invalid hexadecimal digit: "z" [position 8]
+
+=== #62 (line 70)
+DELETE FROM wi_bytea WHERE v = '\x0001';
+--
+tag: DELETE 1
+
+=== #63 (line 71)
+SELECT * FROM wi_bytea ORDER BY v;
+--
+columns: v (bytea 17) | label (text 25)
+row: "\\x00ff" | second
+tag: SELECT 1
+
+=== #64 (line 72)
+DROP TABLE wi_bytea;
+--
+tag: DROP TABLE
+
+=== #65 (line 73)
+SELECT bytea '\x00ff' AS literal;
+--
+columns: literal (bytea 17)
+row: "\\x00ff"
+tag: SELECT 1
+
+=== #66 (line 74)
+SELECT (ARRAY['\x0001'::bytea,'\x00ff'::bytea])[2];
+--
+columns: array (bytea 17)
+row: "\\x00ff"
+tag: SELECT 1
+
+=== #67 (line 78)
+-- setup
+DROP TABLE IF EXISTS wi_uuid;
+--
+(setup: output not checked)
+
+=== #68 (line 79)
+CREATE TABLE wi_uuid (v uuid PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #69 (line 80)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_uuid ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_uuid_pkey on wi_uuid"
+tag: EXPLAIN
+
+=== #70 (line 81)
+INSERT INTO wi_uuid VALUES ('12345678-9abc-4def-9123-456789abcdef','second'), ('00224466-88aa-cc00-8000-0123456789ab','first');
+--
+tag: INSERT 0 2
+
+=== #71 (line 82)
+INSERT INTO wi_uuid VALUES ('00224466-88aa-cc00-8000-0123456789ab','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_uuid_pkey" [DETAIL: Key (v)=(00224466-88aa-cc00-8000-0123456789ab) already exists.]
+
+=== #72 (line 83)
+SELECT * FROM wi_uuid WHERE v='12345678-9abc-4def-9123-456789abcdef';
+--
+columns: v (? 2950) | label (text 25)
+row: 12345678-9abc-4def-9123-456789abcdef | second
+tag: SELECT 1
+
+=== #73 (line 84)
+SELECT * FROM wi_uuid ORDER BY v DESC;
+--
+columns: v (? 2950) | label (text 25)
+row: 12345678-9abc-4def-9123-456789abcdef | second
+row: 00224466-88aa-cc00-8000-0123456789ab | first
+tag: SELECT 2
+
+=== #74 (line 85)
+CREATE UNIQUE INDEX wi_uuid_d ON wi_uuid(v DESC);
+--
+tag: CREATE INDEX
+
+=== #75 (line 86)
+SELECT * FROM wi_uuid WHERE v >= '00224466-88aa-cc00-8000-0123456789ab' ORDER BY v;
+--
+columns: v (? 2950) | label (text 25)
+row: 00224466-88aa-cc00-8000-0123456789ab | first
+row: 12345678-9abc-4def-9123-456789abcdef | second
+tag: SELECT 2
+
+=== #76 (line 87)
+UPDATE wi_uuid SET label='changed' WHERE v='00224466-88aa-cc00-8000-0123456789ab';
+--
+tag: UPDATE 1
+
+=== #77 (line 88)
+SELECT v::text,label FROM wi_uuid ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: 00224466-88aa-cc00-8000-0123456789ab | changed
+row: 12345678-9abc-4def-9123-456789abcdef | second
+tag: SELECT 2
+
+=== #78 (line 89)
+SELECT '00224466-88aa-cc00-8000-0123456789ab'::uuid < '12345678-9abc-4def-9123-456789abcdef'::uuid, '00224466-88aa-cc00-8000-0123456789ab'::uuid = '12345678-9abc-4def-9123-456789abcdef'::uuid, '00224466-88aa-cc00-8000-0123456789ab'::uuid <> '12345678-9abc-4def-9123-456789abcdef'::uuid;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #79 (line 90)
+SELECT '00224466-88aa-cc00-8000-0123456789ab'::uuid IS DISTINCT FROM NULL::uuid;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #80 (line 91)
+SELECT '12345678-9abc-4def-9123-456789abcdef'::uuid = NULL::uuid;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #81 (line 92)
+SELECT coalesce(NULL::uuid,'12345678-9abc-4def-9123-456789abcdef'::uuid);
+--
+columns: coalesce (? 2950)
+row: 12345678-9abc-4def-9123-456789abcdef
+tag: SELECT 1
+
+=== #82 (line 93)
+SELECT ARRAY['00224466-88aa-cc00-8000-0123456789ab'::uuid,'12345678-9abc-4def-9123-456789abcdef'::uuid];
+--
+columns: array (? 2951)
+row: {00224466-88aa-cc00-8000-0123456789ab,12345678-9abc-4def-9123-456789abcdef}
+tag: SELECT 1
+
+=== #83 (line 94)
+SELECT 'invalid'::uuid AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type uuid: "invalid" [position 8]
+
+=== #84 (line 95)
+DELETE FROM wi_uuid WHERE v = '00224466-88aa-cc00-8000-0123456789ab';
+--
+tag: DELETE 1
+
+=== #85 (line 96)
+SELECT * FROM wi_uuid ORDER BY v;
+--
+columns: v (? 2950) | label (text 25)
+row: 12345678-9abc-4def-9123-456789abcdef | second
+tag: SELECT 1
+
+=== #86 (line 97)
+DROP TABLE wi_uuid;
+--
+tag: DROP TABLE
+
+=== #87 (line 98)
+SELECT uuid '12345678-9abc-4def-9123-456789abcdef' AS literal;
+--
+columns: literal (? 2950)
+row: 12345678-9abc-4def-9123-456789abcdef
+tag: SELECT 1
+
+=== #88 (line 99)
+SELECT (ARRAY['00224466-88aa-cc00-8000-0123456789ab'::uuid,'12345678-9abc-4def-9123-456789abcdef'::uuid])[2];
+--
+columns: array (? 2950)
+row: 12345678-9abc-4def-9123-456789abcdef
+tag: SELECT 1
+
+=== #89 (line 103)
+-- setup
+DROP TABLE IF EXISTS wi_inet;
+--
+(setup: output not checked)
+
+=== #90 (line 104)
+CREATE TABLE wi_inet (v inet PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #91 (line 105)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_inet ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_inet_pkey on wi_inet"
+tag: EXPLAIN
+
+=== #92 (line 106)
+INSERT INTO wi_inet VALUES ('2001:db8::1/64','second'), ('10.0.0.12/24','first');
+--
+tag: INSERT 0 2
+
+=== #93 (line 107)
+INSERT INTO wi_inet VALUES ('10.0.0.12/24','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_inet_pkey" [DETAIL: Key (v)=(10.0.0.12/24) already exists.]
+
+=== #94 (line 108)
+SELECT * FROM wi_inet WHERE v='2001:db8::1/64';
+--
+columns: v (? 869) | label (text 25)
+row: 2001:db8::1/64 | second
+tag: SELECT 1
+
+=== #95 (line 109)
+SELECT * FROM wi_inet ORDER BY v DESC;
+--
+columns: v (? 869) | label (text 25)
+row: 2001:db8::1/64 | second
+row: 10.0.0.12/24 | first
+tag: SELECT 2
+
+=== #96 (line 110)
+CREATE UNIQUE INDEX wi_inet_d ON wi_inet(v DESC);
+--
+tag: CREATE INDEX
+
+=== #97 (line 111)
+SELECT * FROM wi_inet WHERE v >= '10.0.0.12/24' ORDER BY v;
+--
+columns: v (? 869) | label (text 25)
+row: 10.0.0.12/24 | first
+row: 2001:db8::1/64 | second
+tag: SELECT 2
+
+=== #98 (line 112)
+UPDATE wi_inet SET label='changed' WHERE v='10.0.0.12/24';
+--
+tag: UPDATE 1
+
+=== #99 (line 113)
+SELECT v::text,label FROM wi_inet ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: 10.0.0.12/24 | changed
+row: 2001:db8::1/64 | second
+tag: SELECT 2
+
+=== #100 (line 114)
+SELECT '10.0.0.12/24'::inet < '2001:db8::1/64'::inet, '10.0.0.12/24'::inet = '2001:db8::1/64'::inet, '10.0.0.12/24'::inet <> '2001:db8::1/64'::inet;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #101 (line 115)
+SELECT '10.0.0.12/24'::inet IS DISTINCT FROM NULL::inet;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #102 (line 116)
+SELECT '2001:db8::1/64'::inet = NULL::inet;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #103 (line 117)
+SELECT coalesce(NULL::inet,'2001:db8::1/64'::inet);
+--
+columns: coalesce (? 869)
+row: 2001:db8::1/64
+tag: SELECT 1
+
+=== #104 (line 118)
+SELECT ARRAY['10.0.0.12/24'::inet,'2001:db8::1/64'::inet];
+--
+columns: array (? 1041)
+row: {10.0.0.12/24,2001:db8::1/64}
+tag: SELECT 1
+
+=== #105 (line 119)
+SELECT 'invalid'::inet AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type inet: "invalid" [position 8]
+
+=== #106 (line 120)
+DELETE FROM wi_inet WHERE v = '10.0.0.12/24';
+--
+tag: DELETE 1
+
+=== #107 (line 121)
+SELECT * FROM wi_inet ORDER BY v;
+--
+columns: v (? 869) | label (text 25)
+row: 2001:db8::1/64 | second
+tag: SELECT 1
+
+=== #108 (line 122)
+DROP TABLE wi_inet;
+--
+tag: DROP TABLE
+
+=== #109 (line 123)
+SELECT inet '2001:db8::1/64' AS literal;
+--
+columns: literal (? 869)
+row: 2001:db8::1/64
+tag: SELECT 1
+
+=== #110 (line 124)
+SELECT (ARRAY['10.0.0.12/24'::inet,'2001:db8::1/64'::inet])[2];
+--
+columns: array (? 869)
+row: 2001:db8::1/64
+tag: SELECT 1
+
+=== #111 (line 128)
+-- setup
+DROP TABLE IF EXISTS wi_cidr;
+--
+(setup: output not checked)
+
+=== #112 (line 129)
+CREATE TABLE wi_cidr (v cidr PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #113 (line 130)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_cidr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_cidr_pkey on wi_cidr"
+tag: EXPLAIN
+
+=== #114 (line 131)
+INSERT INTO wi_cidr VALUES ('2001:db8::/32','second'), ('10.0.0.0/8','first');
+--
+tag: INSERT 0 2
+
+=== #115 (line 132)
+INSERT INTO wi_cidr VALUES ('10.0.0.0/8','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_cidr_pkey" [DETAIL: Key (v)=(10.0.0.0/8) already exists.]
+
+=== #116 (line 133)
+SELECT * FROM wi_cidr WHERE v='2001:db8::/32';
+--
+columns: v (? 650) | label (text 25)
+row: 2001:db8::/32 | second
+tag: SELECT 1
+
+=== #117 (line 134)
+SELECT * FROM wi_cidr ORDER BY v DESC;
+--
+columns: v (? 650) | label (text 25)
+row: 2001:db8::/32 | second
+row: 10.0.0.0/8 | first
+tag: SELECT 2
+
+=== #118 (line 135)
+CREATE UNIQUE INDEX wi_cidr_d ON wi_cidr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #119 (line 136)
+SELECT * FROM wi_cidr WHERE v >= '10.0.0.0/8' ORDER BY v;
+--
+columns: v (? 650) | label (text 25)
+row: 10.0.0.0/8 | first
+row: 2001:db8::/32 | second
+tag: SELECT 2
+
+=== #120 (line 137)
+UPDATE wi_cidr SET label='changed' WHERE v='10.0.0.0/8';
+--
+tag: UPDATE 1
+
+=== #121 (line 138)
+SELECT v::text,label FROM wi_cidr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: 10.0.0.0/8 | changed
+row: 2001:db8::/32 | second
+tag: SELECT 2
+
+=== #122 (line 139)
+SELECT '10.0.0.0/8'::cidr < '2001:db8::/32'::cidr, '10.0.0.0/8'::cidr = '2001:db8::/32'::cidr, '10.0.0.0/8'::cidr <> '2001:db8::/32'::cidr;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #123 (line 140)
+SELECT '10.0.0.0/8'::cidr IS DISTINCT FROM NULL::cidr;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #124 (line 141)
+SELECT '2001:db8::/32'::cidr = NULL::cidr;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #125 (line 142)
+SELECT coalesce(NULL::cidr,'2001:db8::/32'::cidr);
+--
+columns: coalesce (? 650)
+row: 2001:db8::/32
+tag: SELECT 1
+
+=== #126 (line 143)
+SELECT ARRAY['10.0.0.0/8'::cidr,'2001:db8::/32'::cidr];
+--
+columns: array (? 651)
+row: {10.0.0.0/8,2001:db8::/32}
+tag: SELECT 1
+
+=== #127 (line 144)
+SELECT 'invalid'::cidr AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type cidr: "invalid" [position 8]
+
+=== #128 (line 145)
+DELETE FROM wi_cidr WHERE v = '10.0.0.0/8';
+--
+tag: DELETE 1
+
+=== #129 (line 146)
+SELECT * FROM wi_cidr ORDER BY v;
+--
+columns: v (? 650) | label (text 25)
+row: 2001:db8::/32 | second
+tag: SELECT 1
+
+=== #130 (line 147)
+DROP TABLE wi_cidr;
+--
+tag: DROP TABLE
+
+=== #131 (line 148)
+SELECT cidr '2001:db8::/32' AS literal;
+--
+columns: literal (? 650)
+row: 2001:db8::/32
+tag: SELECT 1
+
+=== #132 (line 149)
+SELECT (ARRAY['10.0.0.0/8'::cidr,'2001:db8::/32'::cidr])[2];
+--
+columns: array (? 650)
+row: 2001:db8::/32
+tag: SELECT 1
+
+=== #133 (line 153)
+-- setup
+DROP TABLE IF EXISTS wi_macaddr;
+--
+(setup: output not checked)
+
+=== #134 (line 154)
+CREATE TABLE wi_macaddr (v macaddr PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #135 (line 155)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_macaddr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_macaddr_pkey on wi_macaddr"
+tag: EXPLAIN
+
+=== #136 (line 156)
+INSERT INTO wi_macaddr VALUES ('08:00:2b:01:02:04','second'), ('08:00:2b:01:02:03','first');
+--
+tag: INSERT 0 2
+
+=== #137 (line 157)
+INSERT INTO wi_macaddr VALUES ('08:00:2b:01:02:03','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_macaddr_pkey" [DETAIL: Key (v)=(08:00:2b:01:02:03) already exists.]
+
+=== #138 (line 158)
+SELECT * FROM wi_macaddr WHERE v='08:00:2b:01:02:04';
+--
+columns: v (? 829) | label (text 25)
+row: 08:00:2b:01:02:04 | second
+tag: SELECT 1
+
+=== #139 (line 159)
+SELECT * FROM wi_macaddr ORDER BY v DESC;
+--
+columns: v (? 829) | label (text 25)
+row: 08:00:2b:01:02:04 | second
+row: 08:00:2b:01:02:03 | first
+tag: SELECT 2
+
+=== #140 (line 160)
+CREATE UNIQUE INDEX wi_macaddr_d ON wi_macaddr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #141 (line 161)
+SELECT * FROM wi_macaddr WHERE v >= '08:00:2b:01:02:03' ORDER BY v;
+--
+columns: v (? 829) | label (text 25)
+row: 08:00:2b:01:02:03 | first
+row: 08:00:2b:01:02:04 | second
+tag: SELECT 2
+
+=== #142 (line 162)
+UPDATE wi_macaddr SET label='changed' WHERE v='08:00:2b:01:02:03';
+--
+tag: UPDATE 1
+
+=== #143 (line 163)
+SELECT v::text,label FROM wi_macaddr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: 08:00:2b:01:02:03 | changed
+row: 08:00:2b:01:02:04 | second
+tag: SELECT 2
+
+=== #144 (line 164)
+SELECT '08:00:2b:01:02:03'::macaddr < '08:00:2b:01:02:04'::macaddr, '08:00:2b:01:02:03'::macaddr = '08:00:2b:01:02:04'::macaddr, '08:00:2b:01:02:03'::macaddr <> '08:00:2b:01:02:04'::macaddr;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #145 (line 165)
+SELECT '08:00:2b:01:02:03'::macaddr IS DISTINCT FROM NULL::macaddr;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #146 (line 166)
+SELECT '08:00:2b:01:02:04'::macaddr = NULL::macaddr;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #147 (line 167)
+SELECT coalesce(NULL::macaddr,'08:00:2b:01:02:04'::macaddr);
+--
+columns: coalesce (? 829)
+row: 08:00:2b:01:02:04
+tag: SELECT 1
+
+=== #148 (line 168)
+SELECT ARRAY['08:00:2b:01:02:03'::macaddr,'08:00:2b:01:02:04'::macaddr];
+--
+columns: array (? 1040)
+row: {08:00:2b:01:02:03,08:00:2b:01:02:04}
+tag: SELECT 1
+
+=== #149 (line 169)
+SELECT 'invalid'::macaddr AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type macaddr: "invalid" [position 8]
+
+=== #150 (line 170)
+DELETE FROM wi_macaddr WHERE v = '08:00:2b:01:02:03';
+--
+tag: DELETE 1
+
+=== #151 (line 171)
+SELECT * FROM wi_macaddr ORDER BY v;
+--
+columns: v (? 829) | label (text 25)
+row: 08:00:2b:01:02:04 | second
+tag: SELECT 1
+
+=== #152 (line 172)
+DROP TABLE wi_macaddr;
+--
+tag: DROP TABLE
+
+=== #153 (line 173)
+SELECT macaddr '08:00:2b:01:02:04' AS literal;
+--
+columns: literal (? 829)
+row: 08:00:2b:01:02:04
+tag: SELECT 1
+
+=== #154 (line 174)
+SELECT (ARRAY['08:00:2b:01:02:03'::macaddr,'08:00:2b:01:02:04'::macaddr])[2];
+--
+columns: array (? 829)
+row: 08:00:2b:01:02:04
+tag: SELECT 1
+
+=== #155 (line 178)
+-- setup
+DROP TABLE IF EXISTS wi_macaddr8;
+--
+(setup: output not checked)
+
+=== #156 (line 179)
+CREATE TABLE wi_macaddr8 (v macaddr8 PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #157 (line 180)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_macaddr8 ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_macaddr8_pkey on wi_macaddr8"
+tag: EXPLAIN
+
+=== #158 (line 181)
+INSERT INTO wi_macaddr8 VALUES ('08:00:2b:01:02:03:04:06','second'), ('08:00:2b:01:02:03:04:05','first');
+--
+tag: INSERT 0 2
+
+=== #159 (line 182)
+INSERT INTO wi_macaddr8 VALUES ('08:00:2b:01:02:03:04:05','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_macaddr8_pkey" [DETAIL: Key (v)=(08:00:2b:01:02:03:04:05) already exists.]
+
+=== #160 (line 183)
+SELECT * FROM wi_macaddr8 WHERE v='08:00:2b:01:02:03:04:06';
+--
+columns: v (? 774) | label (text 25)
+row: 08:00:2b:01:02:03:04:06 | second
+tag: SELECT 1
+
+=== #161 (line 184)
+SELECT * FROM wi_macaddr8 ORDER BY v DESC;
+--
+columns: v (? 774) | label (text 25)
+row: 08:00:2b:01:02:03:04:06 | second
+row: 08:00:2b:01:02:03:04:05 | first
+tag: SELECT 2
+
+=== #162 (line 185)
+CREATE UNIQUE INDEX wi_macaddr8_d ON wi_macaddr8(v DESC);
+--
+tag: CREATE INDEX
+
+=== #163 (line 186)
+SELECT * FROM wi_macaddr8 WHERE v >= '08:00:2b:01:02:03:04:05' ORDER BY v;
+--
+columns: v (? 774) | label (text 25)
+row: 08:00:2b:01:02:03:04:05 | first
+row: 08:00:2b:01:02:03:04:06 | second
+tag: SELECT 2
+
+=== #164 (line 187)
+UPDATE wi_macaddr8 SET label='changed' WHERE v='08:00:2b:01:02:03:04:05';
+--
+tag: UPDATE 1
+
+=== #165 (line 188)
+SELECT v::text,label FROM wi_macaddr8 ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: 08:00:2b:01:02:03:04:05 | changed
+row: 08:00:2b:01:02:03:04:06 | second
+tag: SELECT 2
+
+=== #166 (line 189)
+SELECT '08:00:2b:01:02:03:04:05'::macaddr8 < '08:00:2b:01:02:03:04:06'::macaddr8, '08:00:2b:01:02:03:04:05'::macaddr8 = '08:00:2b:01:02:03:04:06'::macaddr8, '08:00:2b:01:02:03:04:05'::macaddr8 <> '08:00:2b:01:02:03:04:06'::macaddr8;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #167 (line 190)
+SELECT '08:00:2b:01:02:03:04:05'::macaddr8 IS DISTINCT FROM NULL::macaddr8;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #168 (line 191)
+SELECT '08:00:2b:01:02:03:04:06'::macaddr8 = NULL::macaddr8;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #169 (line 192)
+SELECT coalesce(NULL::macaddr8,'08:00:2b:01:02:03:04:06'::macaddr8);
+--
+columns: coalesce (? 774)
+row: 08:00:2b:01:02:03:04:06
+tag: SELECT 1
+
+=== #170 (line 193)
+SELECT ARRAY['08:00:2b:01:02:03:04:05'::macaddr8,'08:00:2b:01:02:03:04:06'::macaddr8];
+--
+columns: array (? 775)
+row: {08:00:2b:01:02:03:04:05,08:00:2b:01:02:03:04:06}
+tag: SELECT 1
+
+=== #171 (line 194)
+SELECT 'invalid'::macaddr8 AS invalid_input;
+--
+ERROR 22P02 invalid input syntax for type macaddr8: "invalid" [position 8]
+
+=== #172 (line 195)
+DELETE FROM wi_macaddr8 WHERE v = '08:00:2b:01:02:03:04:05';
+--
+tag: DELETE 1
+
+=== #173 (line 196)
+SELECT * FROM wi_macaddr8 ORDER BY v;
+--
+columns: v (? 774) | label (text 25)
+row: 08:00:2b:01:02:03:04:06 | second
+tag: SELECT 1
+
+=== #174 (line 197)
+DROP TABLE wi_macaddr8;
+--
+tag: DROP TABLE
+
+=== #175 (line 198)
+SELECT macaddr8 '08:00:2b:01:02:03:04:06' AS literal;
+--
+columns: literal (? 774)
+row: 08:00:2b:01:02:03:04:06
+tag: SELECT 1
+
+=== #176 (line 199)
+SELECT (ARRAY['08:00:2b:01:02:03:04:05'::macaddr8,'08:00:2b:01:02:03:04:06'::macaddr8])[2];
+--
+columns: array (? 774)
+row: 08:00:2b:01:02:03:04:06
+tag: SELECT 1
+
+=== #177 (line 203)
+-- setup
+DROP TABLE IF EXISTS wi_int4_arr;
+--
+(setup: output not checked)
+
+=== #178 (line 204)
+CREATE TABLE wi_int4_arr (v int4[] PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #179 (line 205)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_int4_arr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_int4_arr_pkey on wi_int4_arr"
+tag: EXPLAIN
+
+=== #180 (line 206)
+INSERT INTO wi_int4_arr VALUES ('{1,NULL}','second'), ('[0:1]={1,NULL}','first');
+--
+tag: INSERT 0 2
+
+=== #181 (line 207)
+INSERT INTO wi_int4_arr VALUES ('[0:1]={1,NULL}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_int4_arr_pkey" [DETAIL: Key (v)=([0:1]={1,NULL}) already exists.]
+
+=== #182 (line 208)
+SELECT * FROM wi_int4_arr WHERE v='{1,NULL}';
+--
+columns: v (? 1007) | label (text 25)
+row: {1,NULL} | second
+tag: SELECT 1
+
+=== #183 (line 209)
+SELECT * FROM wi_int4_arr ORDER BY v DESC;
+--
+columns: v (? 1007) | label (text 25)
+row: {1,NULL} | second
+row: [0:1]={1,NULL} | first
+tag: SELECT 2
+
+=== #184 (line 210)
+CREATE UNIQUE INDEX wi_int4_arr_d ON wi_int4_arr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #185 (line 211)
+SELECT * FROM wi_int4_arr WHERE v >= '[0:1]={1,NULL}' ORDER BY v;
+--
+columns: v (? 1007) | label (text 25)
+row: [0:1]={1,NULL} | first
+row: {1,NULL} | second
+tag: SELECT 2
+
+=== #186 (line 212)
+UPDATE wi_int4_arr SET label='changed' WHERE v='[0:1]={1,NULL}';
+--
+tag: UPDATE 1
+
+=== #187 (line 213)
+SELECT v::text,label FROM wi_int4_arr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: [0:1]={1,NULL} | changed
+row: {1,NULL} | second
+tag: SELECT 2
+
+=== #188 (line 214)
+SELECT '[0:1]={1,NULL}'::int4[] < '{1,NULL}'::int4[], '[0:1]={1,NULL}'::int4[] = '{1,NULL}'::int4[], '[0:1]={1,NULL}'::int4[] <> '{1,NULL}'::int4[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #189 (line 215)
+SELECT '[0:1]={1,NULL}'::int4[] IS DISTINCT FROM NULL::int4[];
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #190 (line 216)
+SELECT '{1,NULL}'::int4[] = NULL::int4[];
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #191 (line 217)
+SELECT coalesce(NULL::int4[],'{1,NULL}'::int4[]);
+--
+columns: coalesce (? 1007)
+row: {1,NULL}
+tag: SELECT 1
+
+=== #192 (line 218)
+SELECT ARRAY['[0:1]={1,NULL}'::int4[],'{1,NULL}'::int4[]];
+--
+ERROR 2202E multidimensional arrays must have array expressions with matching dimensions
+
+=== #193 (line 219)
+SELECT 'invalid'::int4[] AS invalid_input;
+--
+ERROR 22P02 malformed array literal: "invalid" [position 8]
+
+=== #194 (line 220)
+DELETE FROM wi_int4_arr WHERE v = '[0:1]={1,NULL}';
+--
+tag: DELETE 1
+
+=== #195 (line 221)
+SELECT * FROM wi_int4_arr ORDER BY v;
+--
+columns: v (? 1007) | label (text 25)
+row: {1,NULL} | second
+tag: SELECT 1
+
+=== #196 (line 222)
+DROP TABLE wi_int4_arr;
+--
+tag: DROP TABLE
+
+=== #197 (line 226)
+-- setup
+DROP TABLE IF EXISTS wi_text_arr;
+--
+(setup: output not checked)
+
+=== #198 (line 227)
+CREATE TABLE wi_text_arr (v text[] PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #199 (line 228)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_text_arr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_text_arr_pkey on wi_text_arr"
+tag: EXPLAIN
+
+=== #200 (line 229)
+INSERT INTO wi_text_arr VALUES ('{a,b,NULL}','second'), ('{a,b}','first');
+--
+tag: INSERT 0 2
+
+=== #201 (line 230)
+INSERT INTO wi_text_arr VALUES ('{a,b}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_text_arr_pkey" [DETAIL: Key (v)=({a,b}) already exists.]
+
+=== #202 (line 231)
+SELECT * FROM wi_text_arr WHERE v='{a,b,NULL}';
+--
+columns: v (? 1009) | label (text 25)
+row: {a,b,NULL} | second
+tag: SELECT 1
+
+=== #203 (line 232)
+SELECT * FROM wi_text_arr ORDER BY v DESC;
+--
+columns: v (? 1009) | label (text 25)
+row: {a,b,NULL} | second
+row: {a,b} | first
+tag: SELECT 2
+
+=== #204 (line 233)
+CREATE UNIQUE INDEX wi_text_arr_d ON wi_text_arr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #205 (line 234)
+SELECT * FROM wi_text_arr WHERE v >= '{a,b}' ORDER BY v;
+--
+columns: v (? 1009) | label (text 25)
+row: {a,b} | first
+row: {a,b,NULL} | second
+tag: SELECT 2
+
+=== #206 (line 235)
+UPDATE wi_text_arr SET label='changed' WHERE v='{a,b}';
+--
+tag: UPDATE 1
+
+=== #207 (line 236)
+SELECT v::text,label FROM wi_text_arr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {a,b,NULL} | second
+row: {a,b} | changed
+tag: SELECT 2
+
+=== #208 (line 237)
+SELECT '{a,b}'::text[] < '{a,b,NULL}'::text[], '{a,b}'::text[] = '{a,b,NULL}'::text[], '{a,b}'::text[] <> '{a,b,NULL}'::text[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #209 (line 238)
+SELECT '{a,b}'::text[] IS DISTINCT FROM NULL::text[];
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #210 (line 239)
+SELECT '{a,b,NULL}'::text[] = NULL::text[];
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #211 (line 240)
+SELECT coalesce(NULL::text[],'{a,b,NULL}'::text[]);
+--
+columns: coalesce (? 1009)
+row: {a,b,NULL}
+tag: SELECT 1
+
+=== #212 (line 241)
+SELECT ARRAY['{a,b}'::text[],'{a,b,NULL}'::text[]];
+--
+ERROR 2202E multidimensional arrays must have array expressions with matching dimensions
+
+=== #213 (line 242)
+SELECT 'invalid'::text[] AS invalid_input;
+--
+ERROR 22P02 malformed array literal: "invalid" [position 8]
+
+=== #214 (line 243)
+DELETE FROM wi_text_arr WHERE v = '{a,b}';
+--
+tag: DELETE 1
+
+=== #215 (line 244)
+SELECT * FROM wi_text_arr ORDER BY v;
+--
+columns: v (? 1009) | label (text 25)
+row: {a,b,NULL} | second
+tag: SELECT 1
+
+=== #216 (line 245)
+DROP TABLE wi_text_arr;
+--
+tag: DROP TABLE
+
+=== #217 (line 249)
+-- setup
+DROP TABLE IF EXISTS wi_numeric_arr;
+--
+(setup: output not checked)
+
+=== #218 (line 250)
+CREATE TABLE wi_numeric_arr (v numeric[] PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #219 (line 251)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_numeric_arr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_numeric_arr_pkey on wi_numeric_arr"
+tag: EXPLAIN
+
+=== #220 (line 252)
+INSERT INTO wi_numeric_arr VALUES ('{1.0,3}','second'), ('{1.00,2}','first');
+--
+tag: INSERT 0 2
+
+=== #221 (line 253)
+INSERT INTO wi_numeric_arr VALUES ('{1.00,2}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_numeric_arr_pkey" [DETAIL: Key (v)=({1.00,2}) already exists.]
+
+=== #222 (line 254)
+SELECT * FROM wi_numeric_arr WHERE v='{1.0,3}';
+--
+columns: v (? 1231) | label (text 25)
+row: {1.0,3} | second
+tag: SELECT 1
+
+=== #223 (line 255)
+SELECT * FROM wi_numeric_arr ORDER BY v DESC;
+--
+columns: v (? 1231) | label (text 25)
+row: {1.0,3} | second
+row: {1.00,2} | first
+tag: SELECT 2
+
+=== #224 (line 256)
+CREATE UNIQUE INDEX wi_numeric_arr_d ON wi_numeric_arr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #225 (line 257)
+SELECT * FROM wi_numeric_arr WHERE v >= '{1.00,2}' ORDER BY v;
+--
+columns: v (? 1231) | label (text 25)
+row: {1.00,2} | first
+row: {1.0,3} | second
+tag: SELECT 2
+
+=== #226 (line 258)
+UPDATE wi_numeric_arr SET label='changed' WHERE v='{1.00,2}';
+--
+tag: UPDATE 1
+
+=== #227 (line 259)
+SELECT v::text,label FROM wi_numeric_arr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {1.0,3} | second
+row: {1.00,2} | changed
+tag: SELECT 2
+
+=== #228 (line 260)
+SELECT '{1.00,2}'::numeric[] < '{1.0,3}'::numeric[], '{1.00,2}'::numeric[] = '{1.0,3}'::numeric[], '{1.00,2}'::numeric[] <> '{1.0,3}'::numeric[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #229 (line 261)
+SELECT '{1.00,2}'::numeric[] IS DISTINCT FROM NULL::numeric[];
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #230 (line 262)
+SELECT '{1.0,3}'::numeric[] = NULL::numeric[];
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #231 (line 263)
+SELECT coalesce(NULL::numeric[],'{1.0,3}'::numeric[]);
+--
+columns: coalesce (? 1231)
+row: {1.0,3}
+tag: SELECT 1
+
+=== #232 (line 264)
+SELECT ARRAY['{1.00,2}'::numeric[],'{1.0,3}'::numeric[]];
+--
+columns: array (? 1231)
+row: {{1.00,2},{1.0,3}}
+tag: SELECT 1
+
+=== #233 (line 265)
+SELECT 'invalid'::numeric[] AS invalid_input;
+--
+ERROR 22P02 malformed array literal: "invalid" [position 8]
+
+=== #234 (line 266)
+DELETE FROM wi_numeric_arr WHERE v = '{1.00,2}';
+--
+tag: DELETE 1
+
+=== #235 (line 267)
+SELECT * FROM wi_numeric_arr ORDER BY v;
+--
+columns: v (? 1231) | label (text 25)
+row: {1.0,3} | second
+tag: SELECT 1
+
+=== #236 (line 268)
+DROP TABLE wi_numeric_arr;
+--
+tag: DROP TABLE
+
+=== #237 (line 272)
+-- setup
+DROP TABLE IF EXISTS wi_date_arr;
+--
+(setup: output not checked)
+
+=== #238 (line 273)
+CREATE TABLE wi_date_arr (v date[] PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #239 (line 274)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_date_arr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_date_arr_pkey on wi_date_arr"
+tag: EXPLAIN
+
+=== #240 (line 275)
+INSERT INTO wi_date_arr VALUES ('{2000-01-02}','second'), ('{2000-01-01}','first');
+--
+tag: INSERT 0 2
+
+=== #241 (line 276)
+INSERT INTO wi_date_arr VALUES ('{2000-01-01}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_date_arr_pkey" [DETAIL: Key (v)=({2000-01-01}) already exists.]
+
+=== #242 (line 277)
+SELECT * FROM wi_date_arr WHERE v='{2000-01-02}';
+--
+columns: v (? 1182) | label (text 25)
+row: {2000-01-02} | second
+tag: SELECT 1
+
+=== #243 (line 278)
+SELECT * FROM wi_date_arr ORDER BY v DESC;
+--
+columns: v (? 1182) | label (text 25)
+row: {2000-01-02} | second
+row: {2000-01-01} | first
+tag: SELECT 2
+
+=== #244 (line 279)
+CREATE UNIQUE INDEX wi_date_arr_d ON wi_date_arr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #245 (line 280)
+SELECT * FROM wi_date_arr WHERE v >= '{2000-01-01}' ORDER BY v;
+--
+columns: v (? 1182) | label (text 25)
+row: {2000-01-01} | first
+row: {2000-01-02} | second
+tag: SELECT 2
+
+=== #246 (line 281)
+UPDATE wi_date_arr SET label='changed' WHERE v='{2000-01-01}';
+--
+tag: UPDATE 1
+
+=== #247 (line 282)
+SELECT v::text,label FROM wi_date_arr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {2000-01-01} | changed
+row: {2000-01-02} | second
+tag: SELECT 2
+
+=== #248 (line 283)
+SELECT '{2000-01-01}'::date[] < '{2000-01-02}'::date[], '{2000-01-01}'::date[] = '{2000-01-02}'::date[], '{2000-01-01}'::date[] <> '{2000-01-02}'::date[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #249 (line 284)
+SELECT '{2000-01-01}'::date[] IS DISTINCT FROM NULL::date[];
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #250 (line 285)
+SELECT '{2000-01-02}'::date[] = NULL::date[];
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #251 (line 286)
+SELECT coalesce(NULL::date[],'{2000-01-02}'::date[]);
+--
+columns: coalesce (? 1182)
+row: {2000-01-02}
+tag: SELECT 1
+
+=== #252 (line 287)
+SELECT ARRAY['{2000-01-01}'::date[],'{2000-01-02}'::date[]];
+--
+columns: array (? 1182)
+row: {{2000-01-01},{2000-01-02}}
+tag: SELECT 1
+
+=== #253 (line 288)
+SELECT 'invalid'::date[] AS invalid_input;
+--
+ERROR 22P02 malformed array literal: "invalid" [position 8]
+
+=== #254 (line 289)
+DELETE FROM wi_date_arr WHERE v = '{2000-01-01}';
+--
+tag: DELETE 1
+
+=== #255 (line 290)
+SELECT * FROM wi_date_arr ORDER BY v;
+--
+columns: v (? 1182) | label (text 25)
+row: {2000-01-02} | second
+tag: SELECT 1
+
+=== #256 (line 291)
+DROP TABLE wi_date_arr;
+--
+tag: DROP TABLE
+
+=== #257 (line 295)
+-- setup
+DROP TABLE IF EXISTS wi_jsonb_arr;
+--
+(setup: output not checked)
+
+=== #258 (line 296)
+CREATE TABLE wi_jsonb_arr (v jsonb[] PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #259 (line 297)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_jsonb_arr ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_jsonb_arr_pkey on wi_jsonb_arr"
+tag: EXPLAIN
+
+=== #260 (line 298)
+INSERT INTO wi_jsonb_arr VALUES ('{1,3}','second'), ('{1,2}','first');
+--
+tag: INSERT 0 2
+
+=== #261 (line 299)
+INSERT INTO wi_jsonb_arr VALUES ('{1,2}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_jsonb_arr_pkey" [DETAIL: Key (v)=({1,2}) already exists.]
+
+=== #262 (line 300)
+SELECT * FROM wi_jsonb_arr WHERE v='{1,3}';
+--
+columns: v (? 3807) | label (text 25)
+row: {1,3} | second
+tag: SELECT 1
+
+=== #263 (line 301)
+SELECT * FROM wi_jsonb_arr ORDER BY v DESC;
+--
+columns: v (? 3807) | label (text 25)
+row: {1,3} | second
+row: {1,2} | first
+tag: SELECT 2
+
+=== #264 (line 302)
+CREATE UNIQUE INDEX wi_jsonb_arr_d ON wi_jsonb_arr(v DESC);
+--
+tag: CREATE INDEX
+
+=== #265 (line 303)
+SELECT * FROM wi_jsonb_arr WHERE v >= '{1,2}' ORDER BY v;
+--
+columns: v (? 3807) | label (text 25)
+row: {1,2} | first
+row: {1,3} | second
+tag: SELECT 2
+
+=== #266 (line 304)
+UPDATE wi_jsonb_arr SET label='changed' WHERE v='{1,2}';
+--
+tag: UPDATE 1
+
+=== #267 (line 305)
+SELECT v::text,label FROM wi_jsonb_arr ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {1,2} | changed
+row: {1,3} | second
+tag: SELECT 2
+
+=== #268 (line 306)
+SELECT '{1,2}'::jsonb[] < '{1,3}'::jsonb[], '{1,2}'::jsonb[] = '{1,3}'::jsonb[], '{1,2}'::jsonb[] <> '{1,3}'::jsonb[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #269 (line 307)
+SELECT '{1,2}'::jsonb[] IS DISTINCT FROM NULL::jsonb[];
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #270 (line 308)
+SELECT '{1,3}'::jsonb[] = NULL::jsonb[];
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #271 (line 309)
+SELECT coalesce(NULL::jsonb[],'{1,3}'::jsonb[]);
+--
+columns: coalesce (? 3807)
+row: {1,3}
+tag: SELECT 1
+
+=== #272 (line 310)
+SELECT ARRAY['{1,2}'::jsonb[],'{1,3}'::jsonb[]];
+--
+columns: array (? 3807)
+row: {{1,2},{1,3}}
+tag: SELECT 1
+
+=== #273 (line 311)
+SELECT 'invalid'::jsonb[] AS invalid_input;
+--
+ERROR 22P02 malformed array literal: "invalid" [position 8]
+
+=== #274 (line 312)
+DELETE FROM wi_jsonb_arr WHERE v = '{1,2}';
+--
+tag: DELETE 1
+
+=== #275 (line 313)
+SELECT * FROM wi_jsonb_arr ORDER BY v;
+--
+columns: v (? 3807) | label (text 25)
+row: {1,3} | second
+tag: SELECT 1
+
+=== #276 (line 314)
+DROP TABLE wi_jsonb_arr;
+--
+tag: DROP TABLE
+
+=== #277 (line 318)
+-- setup
+DROP TABLE IF EXISTS wi_int4range;
+--
+(setup: output not checked)
+
+=== #278 (line 319)
+CREATE TABLE wi_int4range (v int4range PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #279 (line 320)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_int4range ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_int4range_pkey on wi_int4range"
+tag: EXPLAIN
+
+=== #280 (line 321)
+INSERT INTO wi_int4range VALUES ('[-1,4)','second'), ('empty','first');
+--
+tag: INSERT 0 2
+
+=== #281 (line 322)
+INSERT INTO wi_int4range VALUES ('empty','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_int4range_pkey" [DETAIL: Key (v)=(empty) already exists.]
+
+=== #282 (line 323)
+SELECT * FROM wi_int4range WHERE v='[-1,4)';
+--
+columns: v (? 3904) | label (text 25)
+row: [-1,4) | second
+tag: SELECT 1
+
+=== #283 (line 324)
+SELECT * FROM wi_int4range ORDER BY v DESC;
+--
+columns: v (? 3904) | label (text 25)
+row: [-1,4) | second
+row: empty | first
+tag: SELECT 2
+
+=== #284 (line 325)
+CREATE UNIQUE INDEX wi_int4range_d ON wi_int4range(v DESC);
+--
+tag: CREATE INDEX
+
+=== #285 (line 326)
+SELECT * FROM wi_int4range WHERE v >= 'empty' ORDER BY v;
+--
+columns: v (? 3904) | label (text 25)
+row: empty | first
+row: [-1,4) | second
+tag: SELECT 2
+
+=== #286 (line 327)
+UPDATE wi_int4range SET label='changed' WHERE v='empty';
+--
+tag: UPDATE 1
+
+=== #287 (line 328)
+SELECT v::text,label FROM wi_int4range ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: [-1,4) | second
+row: empty | changed
+tag: SELECT 2
+
+=== #288 (line 329)
+SELECT 'empty'::int4range < '[-1,4)'::int4range, 'empty'::int4range = '[-1,4)'::int4range, 'empty'::int4range <> '[-1,4)'::int4range;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #289 (line 330)
+SELECT 'empty'::int4range IS DISTINCT FROM NULL::int4range;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #290 (line 331)
+SELECT '[-1,4)'::int4range = NULL::int4range;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #291 (line 332)
+SELECT coalesce(NULL::int4range,'[-1,4)'::int4range);
+--
+columns: coalesce (? 3904)
+row: [-1,4)
+tag: SELECT 1
+
+=== #292 (line 333)
+SELECT ARRAY['empty'::int4range,'[-1,4)'::int4range];
+--
+columns: array (? 3905)
+row: "{empty,\"[-1,4)\"}"
+tag: SELECT 1
+
+=== #293 (line 334)
+SELECT 'invalid'::int4range AS invalid_input;
+--
+ERROR 22P02 malformed range literal: "invalid" [position 8]
+
+=== #294 (line 335)
+DELETE FROM wi_int4range WHERE v = 'empty';
+--
+tag: DELETE 1
+
+=== #295 (line 336)
+SELECT * FROM wi_int4range ORDER BY v;
+--
+columns: v (? 3904) | label (text 25)
+row: [-1,4) | second
+tag: SELECT 1
+
+=== #296 (line 337)
+DROP TABLE wi_int4range;
+--
+tag: DROP TABLE
+
+=== #297 (line 338)
+SELECT int4range '[-1,4)' AS literal;
+--
+columns: literal (? 3904)
+row: [-1,4)
+tag: SELECT 1
+
+=== #298 (line 339)
+SELECT (ARRAY['empty'::int4range,'[-1,4)'::int4range])[2];
+--
+columns: array (? 3904)
+row: [-1,4)
+tag: SELECT 1
+
+=== #299 (line 340)
+SELECT lower('[-1,4)'::int4range),upper('[-1,4)'::int4range),isempty('empty'::int4range);
+--
+columns: lower (int4 23) | upper (int4 23) | isempty (bool 16)
+row: -1 | 4 | t
+tag: SELECT 1
+
+=== #300 (line 341)
+SELECT lower_inc('[-1,4)'::int4range),upper_inc('[-1,4)'::int4range),lower_inf('[-1,4)'::int4range),upper_inf('[-1,4)'::int4range);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #301 (line 342)
+SELECT 'empty'::int4range && '[-1,4)'::int4range, '[-1,4)'::int4range @> 'empty'::int4range, 'empty'::int4range <@ '[-1,4)'::int4range;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #302 (line 343)
+SELECT 'empty'::int4range + '[-1,4)'::int4range, 'empty'::int4range * '[-1,4)'::int4range, '[-1,4)'::int4range - 'empty'::int4range;
+--
+columns: ?column? (? 3904) | ?column? (? 3904) | ?column? (? 3904)
+row: [-1,4) | empty | [-1,4)
+tag: SELECT 1
+
+=== #303 (line 344)
+SELECT range_agg('[-1,4)'::int4range),range_intersect_agg('[-1,4)'::int4range);
+--
+columns: range_agg (? 4451) | range_intersect_agg (? 3904)
+row: {[-1,4)} | [-1,4)
+tag: SELECT 1
+
+=== #304 (line 348)
+-- setup
+DROP TABLE IF EXISTS wi_int4multirange;
+--
+(setup: output not checked)
+
+=== #305 (line 349)
+CREATE TABLE wi_int4multirange (v int4multirange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #306 (line 350)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_int4multirange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_int4multirange_pkey on wi_int4multirange"
+tag: EXPLAIN
+
+=== #307 (line 351)
+INSERT INTO wi_int4multirange VALUES ('{[-1,4)}','second'), ('{}','first');
+--
+tag: INSERT 0 2
+
+=== #308 (line 352)
+INSERT INTO wi_int4multirange VALUES ('{}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_int4multirange_pkey" [DETAIL: Key (v)=({}) already exists.]
+
+=== #309 (line 353)
+SELECT * FROM wi_int4multirange WHERE v='{[-1,4)}';
+--
+columns: v (? 4451) | label (text 25)
+row: {[-1,4)} | second
+tag: SELECT 1
+
+=== #310 (line 354)
+SELECT * FROM wi_int4multirange ORDER BY v DESC;
+--
+columns: v (? 4451) | label (text 25)
+row: {[-1,4)} | second
+row: {} | first
+tag: SELECT 2
+
+=== #311 (line 355)
+CREATE UNIQUE INDEX wi_int4multirange_d ON wi_int4multirange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #312 (line 356)
+SELECT * FROM wi_int4multirange WHERE v >= '{}' ORDER BY v;
+--
+columns: v (? 4451) | label (text 25)
+row: {} | first
+row: {[-1,4)} | second
+tag: SELECT 2
+
+=== #313 (line 357)
+UPDATE wi_int4multirange SET label='changed' WHERE v='{}';
+--
+tag: UPDATE 1
+
+=== #314 (line 358)
+SELECT v::text,label FROM wi_int4multirange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {[-1,4)} | second
+row: {} | changed
+tag: SELECT 2
+
+=== #315 (line 359)
+SELECT '{}'::int4multirange < '{[-1,4)}'::int4multirange, '{}'::int4multirange = '{[-1,4)}'::int4multirange, '{}'::int4multirange <> '{[-1,4)}'::int4multirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #316 (line 360)
+SELECT '{}'::int4multirange IS DISTINCT FROM NULL::int4multirange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #317 (line 361)
+SELECT '{[-1,4)}'::int4multirange = NULL::int4multirange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #318 (line 362)
+SELECT coalesce(NULL::int4multirange,'{[-1,4)}'::int4multirange);
+--
+columns: coalesce (? 4451)
+row: {[-1,4)}
+tag: SELECT 1
+
+=== #319 (line 363)
+SELECT ARRAY['{}'::int4multirange,'{[-1,4)}'::int4multirange];
+--
+columns: array (? 6150)
+row: "{\"{}\",\"{[-1,4)}\"}"
+tag: SELECT 1
+
+=== #320 (line 364)
+SELECT 'invalid'::int4multirange AS invalid_input;
+--
+ERROR 22P02 malformed multirange literal: "invalid" [position 8]
+
+=== #321 (line 365)
+DELETE FROM wi_int4multirange WHERE v = '{}';
+--
+tag: DELETE 1
+
+=== #322 (line 366)
+SELECT * FROM wi_int4multirange ORDER BY v;
+--
+columns: v (? 4451) | label (text 25)
+row: {[-1,4)} | second
+tag: SELECT 1
+
+=== #323 (line 367)
+DROP TABLE wi_int4multirange;
+--
+tag: DROP TABLE
+
+=== #324 (line 368)
+SELECT int4multirange '{[-1,4)}' AS literal;
+--
+columns: literal (? 4451)
+row: {[-1,4)}
+tag: SELECT 1
+
+=== #325 (line 369)
+SELECT (ARRAY['{}'::int4multirange,'{[-1,4)}'::int4multirange])[2];
+--
+columns: array (? 4451)
+row: {[-1,4)}
+tag: SELECT 1
+
+=== #326 (line 370)
+SELECT lower('{[-1,4)}'::int4multirange),upper('{[-1,4)}'::int4multirange),isempty('{}'::int4multirange);
+--
+columns: lower (int4 23) | upper (int4 23) | isempty (bool 16)
+row: -1 | 4 | t
+tag: SELECT 1
+
+=== #327 (line 371)
+SELECT lower_inc('{[-1,4)}'::int4multirange),upper_inc('{[-1,4)}'::int4multirange),lower_inf('{[-1,4)}'::int4multirange),upper_inf('{[-1,4)}'::int4multirange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #328 (line 372)
+SELECT '{}'::int4multirange && '{[-1,4)}'::int4multirange, '{[-1,4)}'::int4multirange @> '{}'::int4multirange, '{}'::int4multirange <@ '{[-1,4)}'::int4multirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #329 (line 373)
+SELECT '{}'::int4multirange + '{[-1,4)}'::int4multirange, '{}'::int4multirange * '{[-1,4)}'::int4multirange, '{[-1,4)}'::int4multirange - '{}'::int4multirange;
+--
+columns: ?column? (? 4451) | ?column? (? 4451) | ?column? (? 4451)
+row: {[-1,4)} | {} | {[-1,4)}
+tag: SELECT 1
+
+=== #330 (line 374)
+SELECT range_agg('{[-1,4)}'::int4multirange),range_intersect_agg('{[-1,4)}'::int4multirange);
+--
+columns: range_agg (? 4451) | range_intersect_agg (? 4451)
+row: {[-1,4)} | {[-1,4)}
+tag: SELECT 1
+
+=== #331 (line 378)
+-- setup
+DROP TABLE IF EXISTS wi_int8range;
+--
+(setup: output not checked)
+
+=== #332 (line 379)
+CREATE TABLE wi_int8range (v int8range PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #333 (line 380)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_int8range ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_int8range_pkey on wi_int8range"
+tag: EXPLAIN
+
+=== #334 (line 381)
+INSERT INTO wi_int8range VALUES ('[3000000000,4000000000)','second'), ('empty','first');
+--
+tag: INSERT 0 2
+
+=== #335 (line 382)
+INSERT INTO wi_int8range VALUES ('empty','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_int8range_pkey" [DETAIL: Key (v)=(empty) already exists.]
+
+=== #336 (line 383)
+SELECT * FROM wi_int8range WHERE v='[3000000000,4000000000)';
+--
+columns: v (? 3926) | label (text 25)
+row: [3000000000,4000000000) | second
+tag: SELECT 1
+
+=== #337 (line 384)
+SELECT * FROM wi_int8range ORDER BY v DESC;
+--
+columns: v (? 3926) | label (text 25)
+row: [3000000000,4000000000) | second
+row: empty | first
+tag: SELECT 2
+
+=== #338 (line 385)
+CREATE UNIQUE INDEX wi_int8range_d ON wi_int8range(v DESC);
+--
+tag: CREATE INDEX
+
+=== #339 (line 386)
+SELECT * FROM wi_int8range WHERE v >= 'empty' ORDER BY v;
+--
+columns: v (? 3926) | label (text 25)
+row: empty | first
+row: [3000000000,4000000000) | second
+tag: SELECT 2
+
+=== #340 (line 387)
+UPDATE wi_int8range SET label='changed' WHERE v='empty';
+--
+tag: UPDATE 1
+
+=== #341 (line 388)
+SELECT v::text,label FROM wi_int8range ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: [3000000000,4000000000) | second
+row: empty | changed
+tag: SELECT 2
+
+=== #342 (line 389)
+SELECT 'empty'::int8range < '[3000000000,4000000000)'::int8range, 'empty'::int8range = '[3000000000,4000000000)'::int8range, 'empty'::int8range <> '[3000000000,4000000000)'::int8range;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #343 (line 390)
+SELECT 'empty'::int8range IS DISTINCT FROM NULL::int8range;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #344 (line 391)
+SELECT '[3000000000,4000000000)'::int8range = NULL::int8range;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #345 (line 392)
+SELECT coalesce(NULL::int8range,'[3000000000,4000000000)'::int8range);
+--
+columns: coalesce (? 3926)
+row: [3000000000,4000000000)
+tag: SELECT 1
+
+=== #346 (line 393)
+SELECT ARRAY['empty'::int8range,'[3000000000,4000000000)'::int8range];
+--
+columns: array (? 3927)
+row: "{empty,\"[3000000000,4000000000)\"}"
+tag: SELECT 1
+
+=== #347 (line 394)
+SELECT 'invalid'::int8range AS invalid_input;
+--
+ERROR 22P02 malformed range literal: "invalid" [position 8]
+
+=== #348 (line 395)
+DELETE FROM wi_int8range WHERE v = 'empty';
+--
+tag: DELETE 1
+
+=== #349 (line 396)
+SELECT * FROM wi_int8range ORDER BY v;
+--
+columns: v (? 3926) | label (text 25)
+row: [3000000000,4000000000) | second
+tag: SELECT 1
+
+=== #350 (line 397)
+DROP TABLE wi_int8range;
+--
+tag: DROP TABLE
+
+=== #351 (line 398)
+SELECT int8range '[3000000000,4000000000)' AS literal;
+--
+columns: literal (? 3926)
+row: [3000000000,4000000000)
+tag: SELECT 1
+
+=== #352 (line 399)
+SELECT (ARRAY['empty'::int8range,'[3000000000,4000000000)'::int8range])[2];
+--
+columns: array (? 3926)
+row: [3000000000,4000000000)
+tag: SELECT 1
+
+=== #353 (line 400)
+SELECT lower('[3000000000,4000000000)'::int8range),upper('[3000000000,4000000000)'::int8range),isempty('empty'::int8range);
+--
+columns: lower (int8 20) | upper (int8 20) | isempty (bool 16)
+row: 3000000000 | 4000000000 | t
+tag: SELECT 1
+
+=== #354 (line 401)
+SELECT lower_inc('[3000000000,4000000000)'::int8range),upper_inc('[3000000000,4000000000)'::int8range),lower_inf('[3000000000,4000000000)'::int8range),upper_inf('[3000000000,4000000000)'::int8range);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #355 (line 402)
+SELECT 'empty'::int8range && '[3000000000,4000000000)'::int8range, '[3000000000,4000000000)'::int8range @> 'empty'::int8range, 'empty'::int8range <@ '[3000000000,4000000000)'::int8range;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #356 (line 403)
+SELECT 'empty'::int8range + '[3000000000,4000000000)'::int8range, 'empty'::int8range * '[3000000000,4000000000)'::int8range, '[3000000000,4000000000)'::int8range - 'empty'::int8range;
+--
+columns: ?column? (? 3926) | ?column? (? 3926) | ?column? (? 3926)
+row: [3000000000,4000000000) | empty | [3000000000,4000000000)
+tag: SELECT 1
+
+=== #357 (line 404)
+SELECT range_agg('[3000000000,4000000000)'::int8range),range_intersect_agg('[3000000000,4000000000)'::int8range);
+--
+columns: range_agg (? 4536) | range_intersect_agg (? 3926)
+row: {[3000000000,4000000000)} | [3000000000,4000000000)
+tag: SELECT 1
+
+=== #358 (line 408)
+-- setup
+DROP TABLE IF EXISTS wi_int8multirange;
+--
+(setup: output not checked)
+
+=== #359 (line 409)
+CREATE TABLE wi_int8multirange (v int8multirange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #360 (line 410)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_int8multirange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_int8multirange_pkey on wi_int8multirange"
+tag: EXPLAIN
+
+=== #361 (line 411)
+INSERT INTO wi_int8multirange VALUES ('{[3000000000,4000000000)}','second'), ('{}','first');
+--
+tag: INSERT 0 2
+
+=== #362 (line 412)
+INSERT INTO wi_int8multirange VALUES ('{}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_int8multirange_pkey" [DETAIL: Key (v)=({}) already exists.]
+
+=== #363 (line 413)
+SELECT * FROM wi_int8multirange WHERE v='{[3000000000,4000000000)}';
+--
+columns: v (? 4536) | label (text 25)
+row: {[3000000000,4000000000)} | second
+tag: SELECT 1
+
+=== #364 (line 414)
+SELECT * FROM wi_int8multirange ORDER BY v DESC;
+--
+columns: v (? 4536) | label (text 25)
+row: {[3000000000,4000000000)} | second
+row: {} | first
+tag: SELECT 2
+
+=== #365 (line 415)
+CREATE UNIQUE INDEX wi_int8multirange_d ON wi_int8multirange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #366 (line 416)
+SELECT * FROM wi_int8multirange WHERE v >= '{}' ORDER BY v;
+--
+columns: v (? 4536) | label (text 25)
+row: {} | first
+row: {[3000000000,4000000000)} | second
+tag: SELECT 2
+
+=== #367 (line 417)
+UPDATE wi_int8multirange SET label='changed' WHERE v='{}';
+--
+tag: UPDATE 1
+
+=== #368 (line 418)
+SELECT v::text,label FROM wi_int8multirange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {[3000000000,4000000000)} | second
+row: {} | changed
+tag: SELECT 2
+
+=== #369 (line 419)
+SELECT '{}'::int8multirange < '{[3000000000,4000000000)}'::int8multirange, '{}'::int8multirange = '{[3000000000,4000000000)}'::int8multirange, '{}'::int8multirange <> '{[3000000000,4000000000)}'::int8multirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #370 (line 420)
+SELECT '{}'::int8multirange IS DISTINCT FROM NULL::int8multirange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #371 (line 421)
+SELECT '{[3000000000,4000000000)}'::int8multirange = NULL::int8multirange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #372 (line 422)
+SELECT coalesce(NULL::int8multirange,'{[3000000000,4000000000)}'::int8multirange);
+--
+columns: coalesce (? 4536)
+row: {[3000000000,4000000000)}
+tag: SELECT 1
+
+=== #373 (line 423)
+SELECT ARRAY['{}'::int8multirange,'{[3000000000,4000000000)}'::int8multirange];
+--
+columns: array (? 6157)
+row: "{\"{}\",\"{[3000000000,4000000000)}\"}"
+tag: SELECT 1
+
+=== #374 (line 424)
+SELECT 'invalid'::int8multirange AS invalid_input;
+--
+ERROR 22P02 malformed multirange literal: "invalid" [position 8]
+
+=== #375 (line 425)
+DELETE FROM wi_int8multirange WHERE v = '{}';
+--
+tag: DELETE 1
+
+=== #376 (line 426)
+SELECT * FROM wi_int8multirange ORDER BY v;
+--
+columns: v (? 4536) | label (text 25)
+row: {[3000000000,4000000000)} | second
+tag: SELECT 1
+
+=== #377 (line 427)
+DROP TABLE wi_int8multirange;
+--
+tag: DROP TABLE
+
+=== #378 (line 428)
+SELECT int8multirange '{[3000000000,4000000000)}' AS literal;
+--
+columns: literal (? 4536)
+row: {[3000000000,4000000000)}
+tag: SELECT 1
+
+=== #379 (line 429)
+SELECT (ARRAY['{}'::int8multirange,'{[3000000000,4000000000)}'::int8multirange])[2];
+--
+columns: array (? 4536)
+row: {[3000000000,4000000000)}
+tag: SELECT 1
+
+=== #380 (line 430)
+SELECT lower('{[3000000000,4000000000)}'::int8multirange),upper('{[3000000000,4000000000)}'::int8multirange),isempty('{}'::int8multirange);
+--
+columns: lower (int8 20) | upper (int8 20) | isempty (bool 16)
+row: 3000000000 | 4000000000 | t
+tag: SELECT 1
+
+=== #381 (line 431)
+SELECT lower_inc('{[3000000000,4000000000)}'::int8multirange),upper_inc('{[3000000000,4000000000)}'::int8multirange),lower_inf('{[3000000000,4000000000)}'::int8multirange),upper_inf('{[3000000000,4000000000)}'::int8multirange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #382 (line 432)
+SELECT '{}'::int8multirange && '{[3000000000,4000000000)}'::int8multirange, '{[3000000000,4000000000)}'::int8multirange @> '{}'::int8multirange, '{}'::int8multirange <@ '{[3000000000,4000000000)}'::int8multirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #383 (line 433)
+SELECT '{}'::int8multirange + '{[3000000000,4000000000)}'::int8multirange, '{}'::int8multirange * '{[3000000000,4000000000)}'::int8multirange, '{[3000000000,4000000000)}'::int8multirange - '{}'::int8multirange;
+--
+columns: ?column? (? 4536) | ?column? (? 4536) | ?column? (? 4536)
+row: {[3000000000,4000000000)} | {} | {[3000000000,4000000000)}
+tag: SELECT 1
+
+=== #384 (line 434)
+SELECT range_agg('{[3000000000,4000000000)}'::int8multirange),range_intersect_agg('{[3000000000,4000000000)}'::int8multirange);
+--
+columns: range_agg (? 4536) | range_intersect_agg (? 4536)
+row: {[3000000000,4000000000)} | {[3000000000,4000000000)}
+tag: SELECT 1
+
+=== #385 (line 438)
+-- setup
+DROP TABLE IF EXISTS wi_numrange;
+--
+(setup: output not checked)
+
+=== #386 (line 439)
+CREATE TABLE wi_numrange (v numrange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #387 (line 440)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_numrange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_numrange_pkey on wi_numrange"
+tag: EXPLAIN
+
+=== #388 (line 441)
+INSERT INTO wi_numrange VALUES ('[-1.10,2.3)','second'), ('empty','first');
+--
+tag: INSERT 0 2
+
+=== #389 (line 442)
+INSERT INTO wi_numrange VALUES ('empty','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_numrange_pkey" [DETAIL: Key (v)=(empty) already exists.]
+
+=== #390 (line 443)
+SELECT * FROM wi_numrange WHERE v='[-1.10,2.3)';
+--
+columns: v (? 3906) | label (text 25)
+row: [-1.10,2.3) | second
+tag: SELECT 1
+
+=== #391 (line 444)
+SELECT * FROM wi_numrange ORDER BY v DESC;
+--
+columns: v (? 3906) | label (text 25)
+row: [-1.10,2.3) | second
+row: empty | first
+tag: SELECT 2
+
+=== #392 (line 445)
+CREATE UNIQUE INDEX wi_numrange_d ON wi_numrange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #393 (line 446)
+SELECT * FROM wi_numrange WHERE v >= 'empty' ORDER BY v;
+--
+columns: v (? 3906) | label (text 25)
+row: empty | first
+row: [-1.10,2.3) | second
+tag: SELECT 2
+
+=== #394 (line 447)
+UPDATE wi_numrange SET label='changed' WHERE v='empty';
+--
+tag: UPDATE 1
+
+=== #395 (line 448)
+SELECT v::text,label FROM wi_numrange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: [-1.10,2.3) | second
+row: empty | changed
+tag: SELECT 2
+
+=== #396 (line 449)
+SELECT 'empty'::numrange < '[-1.10,2.3)'::numrange, 'empty'::numrange = '[-1.10,2.3)'::numrange, 'empty'::numrange <> '[-1.10,2.3)'::numrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #397 (line 450)
+SELECT 'empty'::numrange IS DISTINCT FROM NULL::numrange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #398 (line 451)
+SELECT '[-1.10,2.3)'::numrange = NULL::numrange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #399 (line 452)
+SELECT coalesce(NULL::numrange,'[-1.10,2.3)'::numrange);
+--
+columns: coalesce (? 3906)
+row: [-1.10,2.3)
+tag: SELECT 1
+
+=== #400 (line 453)
+SELECT ARRAY['empty'::numrange,'[-1.10,2.3)'::numrange];
+--
+columns: array (? 3907)
+row: "{empty,\"[-1.10,2.3)\"}"
+tag: SELECT 1
+
+=== #401 (line 454)
+SELECT 'invalid'::numrange AS invalid_input;
+--
+ERROR 22P02 malformed range literal: "invalid" [position 8]
+
+=== #402 (line 455)
+DELETE FROM wi_numrange WHERE v = 'empty';
+--
+tag: DELETE 1
+
+=== #403 (line 456)
+SELECT * FROM wi_numrange ORDER BY v;
+--
+columns: v (? 3906) | label (text 25)
+row: [-1.10,2.3) | second
+tag: SELECT 1
+
+=== #404 (line 457)
+DROP TABLE wi_numrange;
+--
+tag: DROP TABLE
+
+=== #405 (line 458)
+SELECT numrange '[-1.10,2.3)' AS literal;
+--
+columns: literal (? 3906)
+row: [-1.10,2.3)
+tag: SELECT 1
+
+=== #406 (line 459)
+SELECT (ARRAY['empty'::numrange,'[-1.10,2.3)'::numrange])[2];
+--
+columns: array (? 3906)
+row: [-1.10,2.3)
+tag: SELECT 1
+
+=== #407 (line 460)
+SELECT lower('[-1.10,2.3)'::numrange),upper('[-1.10,2.3)'::numrange),isempty('empty'::numrange);
+--
+columns: lower (numeric 1700) | upper (numeric 1700) | isempty (bool 16)
+row: -1.10 | 2.3 | t
+tag: SELECT 1
+
+=== #408 (line 461)
+SELECT lower_inc('[-1.10,2.3)'::numrange),upper_inc('[-1.10,2.3)'::numrange),lower_inf('[-1.10,2.3)'::numrange),upper_inf('[-1.10,2.3)'::numrange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #409 (line 462)
+SELECT 'empty'::numrange && '[-1.10,2.3)'::numrange, '[-1.10,2.3)'::numrange @> 'empty'::numrange, 'empty'::numrange <@ '[-1.10,2.3)'::numrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #410 (line 463)
+SELECT 'empty'::numrange + '[-1.10,2.3)'::numrange, 'empty'::numrange * '[-1.10,2.3)'::numrange, '[-1.10,2.3)'::numrange - 'empty'::numrange;
+--
+columns: ?column? (? 3906) | ?column? (? 3906) | ?column? (? 3906)
+row: [-1.10,2.3) | empty | [-1.10,2.3)
+tag: SELECT 1
+
+=== #411 (line 464)
+SELECT range_agg('[-1.10,2.3)'::numrange),range_intersect_agg('[-1.10,2.3)'::numrange);
+--
+columns: range_agg (? 4532) | range_intersect_agg (? 3906)
+row: {[-1.10,2.3)} | [-1.10,2.3)
+tag: SELECT 1
+
+=== #412 (line 468)
+-- setup
+DROP TABLE IF EXISTS wi_nummultirange;
+--
+(setup: output not checked)
+
+=== #413 (line 469)
+CREATE TABLE wi_nummultirange (v nummultirange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #414 (line 470)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_nummultirange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_nummultirange_pkey on wi_nummultirange"
+tag: EXPLAIN
+
+=== #415 (line 471)
+INSERT INTO wi_nummultirange VALUES ('{[-1.10,2.3)}','second'), ('{}','first');
+--
+tag: INSERT 0 2
+
+=== #416 (line 472)
+INSERT INTO wi_nummultirange VALUES ('{}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_nummultirange_pkey" [DETAIL: Key (v)=({}) already exists.]
+
+=== #417 (line 473)
+SELECT * FROM wi_nummultirange WHERE v='{[-1.10,2.3)}';
+--
+columns: v (? 4532) | label (text 25)
+row: {[-1.10,2.3)} | second
+tag: SELECT 1
+
+=== #418 (line 474)
+SELECT * FROM wi_nummultirange ORDER BY v DESC;
+--
+columns: v (? 4532) | label (text 25)
+row: {[-1.10,2.3)} | second
+row: {} | first
+tag: SELECT 2
+
+=== #419 (line 475)
+CREATE UNIQUE INDEX wi_nummultirange_d ON wi_nummultirange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #420 (line 476)
+SELECT * FROM wi_nummultirange WHERE v >= '{}' ORDER BY v;
+--
+columns: v (? 4532) | label (text 25)
+row: {} | first
+row: {[-1.10,2.3)} | second
+tag: SELECT 2
+
+=== #421 (line 477)
+UPDATE wi_nummultirange SET label='changed' WHERE v='{}';
+--
+tag: UPDATE 1
+
+=== #422 (line 478)
+SELECT v::text,label FROM wi_nummultirange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {[-1.10,2.3)} | second
+row: {} | changed
+tag: SELECT 2
+
+=== #423 (line 479)
+SELECT '{}'::nummultirange < '{[-1.10,2.3)}'::nummultirange, '{}'::nummultirange = '{[-1.10,2.3)}'::nummultirange, '{}'::nummultirange <> '{[-1.10,2.3)}'::nummultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #424 (line 480)
+SELECT '{}'::nummultirange IS DISTINCT FROM NULL::nummultirange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #425 (line 481)
+SELECT '{[-1.10,2.3)}'::nummultirange = NULL::nummultirange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #426 (line 482)
+SELECT coalesce(NULL::nummultirange,'{[-1.10,2.3)}'::nummultirange);
+--
+columns: coalesce (? 4532)
+row: {[-1.10,2.3)}
+tag: SELECT 1
+
+=== #427 (line 483)
+SELECT ARRAY['{}'::nummultirange,'{[-1.10,2.3)}'::nummultirange];
+--
+columns: array (? 6151)
+row: "{\"{}\",\"{[-1.10,2.3)}\"}"
+tag: SELECT 1
+
+=== #428 (line 484)
+SELECT 'invalid'::nummultirange AS invalid_input;
+--
+ERROR 22P02 malformed multirange literal: "invalid" [position 8]
+
+=== #429 (line 485)
+DELETE FROM wi_nummultirange WHERE v = '{}';
+--
+tag: DELETE 1
+
+=== #430 (line 486)
+SELECT * FROM wi_nummultirange ORDER BY v;
+--
+columns: v (? 4532) | label (text 25)
+row: {[-1.10,2.3)} | second
+tag: SELECT 1
+
+=== #431 (line 487)
+DROP TABLE wi_nummultirange;
+--
+tag: DROP TABLE
+
+=== #432 (line 488)
+SELECT nummultirange '{[-1.10,2.3)}' AS literal;
+--
+columns: literal (? 4532)
+row: {[-1.10,2.3)}
+tag: SELECT 1
+
+=== #433 (line 489)
+SELECT (ARRAY['{}'::nummultirange,'{[-1.10,2.3)}'::nummultirange])[2];
+--
+columns: array (? 4532)
+row: {[-1.10,2.3)}
+tag: SELECT 1
+
+=== #434 (line 490)
+SELECT lower('{[-1.10,2.3)}'::nummultirange),upper('{[-1.10,2.3)}'::nummultirange),isempty('{}'::nummultirange);
+--
+columns: lower (numeric 1700) | upper (numeric 1700) | isempty (bool 16)
+row: -1.10 | 2.3 | t
+tag: SELECT 1
+
+=== #435 (line 491)
+SELECT lower_inc('{[-1.10,2.3)}'::nummultirange),upper_inc('{[-1.10,2.3)}'::nummultirange),lower_inf('{[-1.10,2.3)}'::nummultirange),upper_inf('{[-1.10,2.3)}'::nummultirange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #436 (line 492)
+SELECT '{}'::nummultirange && '{[-1.10,2.3)}'::nummultirange, '{[-1.10,2.3)}'::nummultirange @> '{}'::nummultirange, '{}'::nummultirange <@ '{[-1.10,2.3)}'::nummultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #437 (line 493)
+SELECT '{}'::nummultirange + '{[-1.10,2.3)}'::nummultirange, '{}'::nummultirange * '{[-1.10,2.3)}'::nummultirange, '{[-1.10,2.3)}'::nummultirange - '{}'::nummultirange;
+--
+columns: ?column? (? 4532) | ?column? (? 4532) | ?column? (? 4532)
+row: {[-1.10,2.3)} | {} | {[-1.10,2.3)}
+tag: SELECT 1
+
+=== #438 (line 494)
+SELECT range_agg('{[-1.10,2.3)}'::nummultirange),range_intersect_agg('{[-1.10,2.3)}'::nummultirange);
+--
+columns: range_agg (? 4532) | range_intersect_agg (? 4532)
+row: {[-1.10,2.3)} | {[-1.10,2.3)}
+tag: SELECT 1
+
+=== #439 (line 498)
+-- setup
+DROP TABLE IF EXISTS wi_daterange;
+--
+(setup: output not checked)
+
+=== #440 (line 499)
+CREATE TABLE wi_daterange (v daterange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #441 (line 500)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_daterange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_daterange_pkey on wi_daterange"
+tag: EXPLAIN
+
+=== #442 (line 501)
+INSERT INTO wi_daterange VALUES ('[2000-01-01,2000-01-05)','second'), ('empty','first');
+--
+tag: INSERT 0 2
+
+=== #443 (line 502)
+INSERT INTO wi_daterange VALUES ('empty','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_daterange_pkey" [DETAIL: Key (v)=(empty) already exists.]
+
+=== #444 (line 503)
+SELECT * FROM wi_daterange WHERE v='[2000-01-01,2000-01-05)';
+--
+columns: v (? 3912) | label (text 25)
+row: [2000-01-01,2000-01-05) | second
+tag: SELECT 1
+
+=== #445 (line 504)
+SELECT * FROM wi_daterange ORDER BY v DESC;
+--
+columns: v (? 3912) | label (text 25)
+row: [2000-01-01,2000-01-05) | second
+row: empty | first
+tag: SELECT 2
+
+=== #446 (line 505)
+CREATE UNIQUE INDEX wi_daterange_d ON wi_daterange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #447 (line 506)
+SELECT * FROM wi_daterange WHERE v >= 'empty' ORDER BY v;
+--
+columns: v (? 3912) | label (text 25)
+row: empty | first
+row: [2000-01-01,2000-01-05) | second
+tag: SELECT 2
+
+=== #448 (line 507)
+UPDATE wi_daterange SET label='changed' WHERE v='empty';
+--
+tag: UPDATE 1
+
+=== #449 (line 508)
+SELECT v::text,label FROM wi_daterange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: [2000-01-01,2000-01-05) | second
+row: empty | changed
+tag: SELECT 2
+
+=== #450 (line 509)
+SELECT 'empty'::daterange < '[2000-01-01,2000-01-05)'::daterange, 'empty'::daterange = '[2000-01-01,2000-01-05)'::daterange, 'empty'::daterange <> '[2000-01-01,2000-01-05)'::daterange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #451 (line 510)
+SELECT 'empty'::daterange IS DISTINCT FROM NULL::daterange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #452 (line 511)
+SELECT '[2000-01-01,2000-01-05)'::daterange = NULL::daterange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #453 (line 512)
+SELECT coalesce(NULL::daterange,'[2000-01-01,2000-01-05)'::daterange);
+--
+columns: coalesce (? 3912)
+row: [2000-01-01,2000-01-05)
+tag: SELECT 1
+
+=== #454 (line 513)
+SELECT ARRAY['empty'::daterange,'[2000-01-01,2000-01-05)'::daterange];
+--
+columns: array (? 3913)
+row: "{empty,\"[2000-01-01,2000-01-05)\"}"
+tag: SELECT 1
+
+=== #455 (line 514)
+SELECT 'invalid'::daterange AS invalid_input;
+--
+ERROR 22P02 malformed range literal: "invalid" [position 8]
+
+=== #456 (line 515)
+DELETE FROM wi_daterange WHERE v = 'empty';
+--
+tag: DELETE 1
+
+=== #457 (line 516)
+SELECT * FROM wi_daterange ORDER BY v;
+--
+columns: v (? 3912) | label (text 25)
+row: [2000-01-01,2000-01-05) | second
+tag: SELECT 1
+
+=== #458 (line 517)
+DROP TABLE wi_daterange;
+--
+tag: DROP TABLE
+
+=== #459 (line 518)
+SELECT daterange '[2000-01-01,2000-01-05)' AS literal;
+--
+columns: literal (? 3912)
+row: [2000-01-01,2000-01-05)
+tag: SELECT 1
+
+=== #460 (line 519)
+SELECT (ARRAY['empty'::daterange,'[2000-01-01,2000-01-05)'::daterange])[2];
+--
+columns: array (? 3912)
+row: [2000-01-01,2000-01-05)
+tag: SELECT 1
+
+=== #461 (line 520)
+SELECT lower('[2000-01-01,2000-01-05)'::daterange),upper('[2000-01-01,2000-01-05)'::daterange),isempty('empty'::daterange);
+--
+columns: lower (date 1082) | upper (date 1082) | isempty (bool 16)
+row: 2000-01-01 | 2000-01-05 | t
+tag: SELECT 1
+
+=== #462 (line 521)
+SELECT lower_inc('[2000-01-01,2000-01-05)'::daterange),upper_inc('[2000-01-01,2000-01-05)'::daterange),lower_inf('[2000-01-01,2000-01-05)'::daterange),upper_inf('[2000-01-01,2000-01-05)'::daterange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #463 (line 522)
+SELECT 'empty'::daterange && '[2000-01-01,2000-01-05)'::daterange, '[2000-01-01,2000-01-05)'::daterange @> 'empty'::daterange, 'empty'::daterange <@ '[2000-01-01,2000-01-05)'::daterange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #464 (line 523)
+SELECT 'empty'::daterange + '[2000-01-01,2000-01-05)'::daterange, 'empty'::daterange * '[2000-01-01,2000-01-05)'::daterange, '[2000-01-01,2000-01-05)'::daterange - 'empty'::daterange;
+--
+columns: ?column? (? 3912) | ?column? (? 3912) | ?column? (? 3912)
+row: [2000-01-01,2000-01-05) | empty | [2000-01-01,2000-01-05)
+tag: SELECT 1
+
+=== #465 (line 524)
+SELECT range_agg('[2000-01-01,2000-01-05)'::daterange),range_intersect_agg('[2000-01-01,2000-01-05)'::daterange);
+--
+columns: range_agg (? 4535) | range_intersect_agg (? 3912)
+row: {[2000-01-01,2000-01-05)} | [2000-01-01,2000-01-05)
+tag: SELECT 1
+
+=== #466 (line 528)
+-- setup
+DROP TABLE IF EXISTS wi_datemultirange;
+--
+(setup: output not checked)
+
+=== #467 (line 529)
+CREATE TABLE wi_datemultirange (v datemultirange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #468 (line 530)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_datemultirange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_datemultirange_pkey on wi_datemultirange"
+tag: EXPLAIN
+
+=== #469 (line 531)
+INSERT INTO wi_datemultirange VALUES ('{[2000-01-01,2000-01-05)}','second'), ('{}','first');
+--
+tag: INSERT 0 2
+
+=== #470 (line 532)
+INSERT INTO wi_datemultirange VALUES ('{}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_datemultirange_pkey" [DETAIL: Key (v)=({}) already exists.]
+
+=== #471 (line 533)
+SELECT * FROM wi_datemultirange WHERE v='{[2000-01-01,2000-01-05)}';
+--
+columns: v (? 4535) | label (text 25)
+row: {[2000-01-01,2000-01-05)} | second
+tag: SELECT 1
+
+=== #472 (line 534)
+SELECT * FROM wi_datemultirange ORDER BY v DESC;
+--
+columns: v (? 4535) | label (text 25)
+row: {[2000-01-01,2000-01-05)} | second
+row: {} | first
+tag: SELECT 2
+
+=== #473 (line 535)
+CREATE UNIQUE INDEX wi_datemultirange_d ON wi_datemultirange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #474 (line 536)
+SELECT * FROM wi_datemultirange WHERE v >= '{}' ORDER BY v;
+--
+columns: v (? 4535) | label (text 25)
+row: {} | first
+row: {[2000-01-01,2000-01-05)} | second
+tag: SELECT 2
+
+=== #475 (line 537)
+UPDATE wi_datemultirange SET label='changed' WHERE v='{}';
+--
+tag: UPDATE 1
+
+=== #476 (line 538)
+SELECT v::text,label FROM wi_datemultirange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: {[2000-01-01,2000-01-05)} | second
+row: {} | changed
+tag: SELECT 2
+
+=== #477 (line 539)
+SELECT '{}'::datemultirange < '{[2000-01-01,2000-01-05)}'::datemultirange, '{}'::datemultirange = '{[2000-01-01,2000-01-05)}'::datemultirange, '{}'::datemultirange <> '{[2000-01-01,2000-01-05)}'::datemultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #478 (line 540)
+SELECT '{}'::datemultirange IS DISTINCT FROM NULL::datemultirange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #479 (line 541)
+SELECT '{[2000-01-01,2000-01-05)}'::datemultirange = NULL::datemultirange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #480 (line 542)
+SELECT coalesce(NULL::datemultirange,'{[2000-01-01,2000-01-05)}'::datemultirange);
+--
+columns: coalesce (? 4535)
+row: {[2000-01-01,2000-01-05)}
+tag: SELECT 1
+
+=== #481 (line 543)
+SELECT ARRAY['{}'::datemultirange,'{[2000-01-01,2000-01-05)}'::datemultirange];
+--
+columns: array (? 6155)
+row: "{\"{}\",\"{[2000-01-01,2000-01-05)}\"}"
+tag: SELECT 1
+
+=== #482 (line 544)
+SELECT 'invalid'::datemultirange AS invalid_input;
+--
+ERROR 22P02 malformed multirange literal: "invalid" [position 8]
+
+=== #483 (line 545)
+DELETE FROM wi_datemultirange WHERE v = '{}';
+--
+tag: DELETE 1
+
+=== #484 (line 546)
+SELECT * FROM wi_datemultirange ORDER BY v;
+--
+columns: v (? 4535) | label (text 25)
+row: {[2000-01-01,2000-01-05)} | second
+tag: SELECT 1
+
+=== #485 (line 547)
+DROP TABLE wi_datemultirange;
+--
+tag: DROP TABLE
+
+=== #486 (line 548)
+SELECT datemultirange '{[2000-01-01,2000-01-05)}' AS literal;
+--
+columns: literal (? 4535)
+row: {[2000-01-01,2000-01-05)}
+tag: SELECT 1
+
+=== #487 (line 549)
+SELECT (ARRAY['{}'::datemultirange,'{[2000-01-01,2000-01-05)}'::datemultirange])[2];
+--
+columns: array (? 4535)
+row: {[2000-01-01,2000-01-05)}
+tag: SELECT 1
+
+=== #488 (line 550)
+SELECT lower('{[2000-01-01,2000-01-05)}'::datemultirange),upper('{[2000-01-01,2000-01-05)}'::datemultirange),isempty('{}'::datemultirange);
+--
+columns: lower (date 1082) | upper (date 1082) | isempty (bool 16)
+row: 2000-01-01 | 2000-01-05 | t
+tag: SELECT 1
+
+=== #489 (line 551)
+SELECT lower_inc('{[2000-01-01,2000-01-05)}'::datemultirange),upper_inc('{[2000-01-01,2000-01-05)}'::datemultirange),lower_inf('{[2000-01-01,2000-01-05)}'::datemultirange),upper_inf('{[2000-01-01,2000-01-05)}'::datemultirange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #490 (line 552)
+SELECT '{}'::datemultirange && '{[2000-01-01,2000-01-05)}'::datemultirange, '{[2000-01-01,2000-01-05)}'::datemultirange @> '{}'::datemultirange, '{}'::datemultirange <@ '{[2000-01-01,2000-01-05)}'::datemultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #491 (line 553)
+SELECT '{}'::datemultirange + '{[2000-01-01,2000-01-05)}'::datemultirange, '{}'::datemultirange * '{[2000-01-01,2000-01-05)}'::datemultirange, '{[2000-01-01,2000-01-05)}'::datemultirange - '{}'::datemultirange;
+--
+columns: ?column? (? 4535) | ?column? (? 4535) | ?column? (? 4535)
+row: {[2000-01-01,2000-01-05)} | {} | {[2000-01-01,2000-01-05)}
+tag: SELECT 1
+
+=== #492 (line 554)
+SELECT range_agg('{[2000-01-01,2000-01-05)}'::datemultirange),range_intersect_agg('{[2000-01-01,2000-01-05)}'::datemultirange);
+--
+columns: range_agg (? 4535) | range_intersect_agg (? 4535)
+row: {[2000-01-01,2000-01-05)} | {[2000-01-01,2000-01-05)}
+tag: SELECT 1
+
+=== #493 (line 558)
+-- setup
+DROP TABLE IF EXISTS wi_tsrange;
+--
+(setup: output not checked)
+
+=== #494 (line 559)
+CREATE TABLE wi_tsrange (v tsrange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #495 (line 560)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_tsrange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_tsrange_pkey on wi_tsrange"
+tag: EXPLAIN
+
+=== #496 (line 561)
+INSERT INTO wi_tsrange VALUES ('[2000-01-01 01:00,2000-01-02 02:00)','second'), ('empty','first');
+--
+tag: INSERT 0 2
+
+=== #497 (line 562)
+INSERT INTO wi_tsrange VALUES ('empty','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_tsrange_pkey" [DETAIL: Key (v)=(empty) already exists.]
+
+=== #498 (line 563)
+SELECT * FROM wi_tsrange WHERE v='[2000-01-01 01:00,2000-01-02 02:00)';
+--
+columns: v (? 3908) | label (text 25)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")" | second
+tag: SELECT 1
+
+=== #499 (line 564)
+SELECT * FROM wi_tsrange ORDER BY v DESC;
+--
+columns: v (? 3908) | label (text 25)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")" | second
+row: empty | first
+tag: SELECT 2
+
+=== #500 (line 565)
+CREATE UNIQUE INDEX wi_tsrange_d ON wi_tsrange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #501 (line 566)
+SELECT * FROM wi_tsrange WHERE v >= 'empty' ORDER BY v;
+--
+columns: v (? 3908) | label (text 25)
+row: empty | first
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")" | second
+tag: SELECT 2
+
+=== #502 (line 567)
+UPDATE wi_tsrange SET label='changed' WHERE v='empty';
+--
+tag: UPDATE 1
+
+=== #503 (line 568)
+SELECT v::text,label FROM wi_tsrange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")" | second
+row: empty | changed
+tag: SELECT 2
+
+=== #504 (line 569)
+SELECT 'empty'::tsrange < '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange, 'empty'::tsrange = '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange, 'empty'::tsrange <> '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #505 (line 570)
+SELECT 'empty'::tsrange IS DISTINCT FROM NULL::tsrange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #506 (line 571)
+SELECT '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange = NULL::tsrange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #507 (line 572)
+SELECT coalesce(NULL::tsrange,'[2000-01-01 01:00,2000-01-02 02:00)'::tsrange);
+--
+columns: coalesce (? 3908)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")"
+tag: SELECT 1
+
+=== #508 (line 573)
+SELECT ARRAY['empty'::tsrange,'[2000-01-01 01:00,2000-01-02 02:00)'::tsrange];
+--
+columns: array (? 3909)
+row: "{empty,\"[\\\"2000-01-01 01:00:00\\\",\\\"2000-01-02 02:00:00\\\")\"}"
+tag: SELECT 1
+
+=== #509 (line 574)
+SELECT 'invalid'::tsrange AS invalid_input;
+--
+ERROR 22P02 malformed range literal: "invalid" [position 8]
+
+=== #510 (line 575)
+DELETE FROM wi_tsrange WHERE v = 'empty';
+--
+tag: DELETE 1
+
+=== #511 (line 576)
+SELECT * FROM wi_tsrange ORDER BY v;
+--
+columns: v (? 3908) | label (text 25)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")" | second
+tag: SELECT 1
+
+=== #512 (line 577)
+DROP TABLE wi_tsrange;
+--
+tag: DROP TABLE
+
+=== #513 (line 578)
+SELECT tsrange '[2000-01-01 01:00,2000-01-02 02:00)' AS literal;
+--
+columns: literal (? 3908)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")"
+tag: SELECT 1
+
+=== #514 (line 579)
+SELECT (ARRAY['empty'::tsrange,'[2000-01-01 01:00,2000-01-02 02:00)'::tsrange])[2];
+--
+columns: array (? 3908)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")"
+tag: SELECT 1
+
+=== #515 (line 580)
+SELECT lower('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange),upper('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange),isempty('empty'::tsrange);
+--
+columns: lower (timestamp 1114) | upper (timestamp 1114) | isempty (bool 16)
+row: 2000-01-01 01:00:00 | 2000-01-02 02:00:00 | t
+tag: SELECT 1
+
+=== #516 (line 581)
+SELECT lower_inc('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange),upper_inc('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange),lower_inf('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange),upper_inf('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #517 (line 582)
+SELECT 'empty'::tsrange && '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange, '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange @> 'empty'::tsrange, 'empty'::tsrange <@ '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #518 (line 583)
+SELECT 'empty'::tsrange + '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange, 'empty'::tsrange * '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange, '[2000-01-01 01:00,2000-01-02 02:00)'::tsrange - 'empty'::tsrange;
+--
+columns: ?column? (? 3908) | ?column? (? 3908) | ?column? (? 3908)
+row: "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")" | empty | "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")"
+tag: SELECT 1
+
+=== #519 (line 584)
+SELECT range_agg('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange),range_intersect_agg('[2000-01-01 01:00,2000-01-02 02:00)'::tsrange);
+--
+columns: range_agg (? 4533) | range_intersect_agg (? 3908)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | "[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")"
+tag: SELECT 1
+
+=== #520 (line 588)
+-- setup
+DROP TABLE IF EXISTS wi_tsmultirange;
+--
+(setup: output not checked)
+
+=== #521 (line 589)
+CREATE TABLE wi_tsmultirange (v tsmultirange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #522 (line 590)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_tsmultirange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_tsmultirange_pkey on wi_tsmultirange"
+tag: EXPLAIN
+
+=== #523 (line 591)
+INSERT INTO wi_tsmultirange VALUES ('{[2000-01-01 01:00,2000-01-02 02:00)}','second'), ('{}','first');
+--
+tag: INSERT 0 2
+
+=== #524 (line 592)
+INSERT INTO wi_tsmultirange VALUES ('{}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_tsmultirange_pkey" [DETAIL: Key (v)=({}) already exists.]
+
+=== #525 (line 593)
+SELECT * FROM wi_tsmultirange WHERE v='{[2000-01-01 01:00,2000-01-02 02:00)}';
+--
+columns: v (? 4533) | label (text 25)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | second
+tag: SELECT 1
+
+=== #526 (line 594)
+SELECT * FROM wi_tsmultirange ORDER BY v DESC;
+--
+columns: v (? 4533) | label (text 25)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | second
+row: {} | first
+tag: SELECT 2
+
+=== #527 (line 595)
+CREATE UNIQUE INDEX wi_tsmultirange_d ON wi_tsmultirange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #528 (line 596)
+SELECT * FROM wi_tsmultirange WHERE v >= '{}' ORDER BY v;
+--
+columns: v (? 4533) | label (text 25)
+row: {} | first
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | second
+tag: SELECT 2
+
+=== #529 (line 597)
+UPDATE wi_tsmultirange SET label='changed' WHERE v='{}';
+--
+tag: UPDATE 1
+
+=== #530 (line 598)
+SELECT v::text,label FROM wi_tsmultirange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | second
+row: {} | changed
+tag: SELECT 2
+
+=== #531 (line 599)
+SELECT '{}'::tsmultirange < '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange, '{}'::tsmultirange = '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange, '{}'::tsmultirange <> '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #532 (line 600)
+SELECT '{}'::tsmultirange IS DISTINCT FROM NULL::tsmultirange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #533 (line 601)
+SELECT '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange = NULL::tsmultirange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #534 (line 602)
+SELECT coalesce(NULL::tsmultirange,'{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange);
+--
+columns: coalesce (? 4533)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}"
+tag: SELECT 1
+
+=== #535 (line 603)
+SELECT ARRAY['{}'::tsmultirange,'{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange];
+--
+columns: array (? 6152)
+row: "{\"{}\",\"{[\\\"2000-01-01 01:00:00\\\",\\\"2000-01-02 02:00:00\\\")}\"}"
+tag: SELECT 1
+
+=== #536 (line 604)
+SELECT 'invalid'::tsmultirange AS invalid_input;
+--
+ERROR 22P02 malformed multirange literal: "invalid" [position 8]
+
+=== #537 (line 605)
+DELETE FROM wi_tsmultirange WHERE v = '{}';
+--
+tag: DELETE 1
+
+=== #538 (line 606)
+SELECT * FROM wi_tsmultirange ORDER BY v;
+--
+columns: v (? 4533) | label (text 25)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | second
+tag: SELECT 1
+
+=== #539 (line 607)
+DROP TABLE wi_tsmultirange;
+--
+tag: DROP TABLE
+
+=== #540 (line 608)
+SELECT tsmultirange '{[2000-01-01 01:00,2000-01-02 02:00)}' AS literal;
+--
+columns: literal (? 4533)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}"
+tag: SELECT 1
+
+=== #541 (line 609)
+SELECT (ARRAY['{}'::tsmultirange,'{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange])[2];
+--
+columns: array (? 4533)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}"
+tag: SELECT 1
+
+=== #542 (line 610)
+SELECT lower('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange),upper('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange),isempty('{}'::tsmultirange);
+--
+columns: lower (timestamp 1114) | upper (timestamp 1114) | isempty (bool 16)
+row: 2000-01-01 01:00:00 | 2000-01-02 02:00:00 | t
+tag: SELECT 1
+
+=== #543 (line 611)
+SELECT lower_inc('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange),upper_inc('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange),lower_inf('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange),upper_inf('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #544 (line 612)
+SELECT '{}'::tsmultirange && '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange, '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange @> '{}'::tsmultirange, '{}'::tsmultirange <@ '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #545 (line 613)
+SELECT '{}'::tsmultirange + '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange, '{}'::tsmultirange * '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange, '{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange - '{}'::tsmultirange;
+--
+columns: ?column? (? 4533) | ?column? (? 4533) | ?column? (? 4533)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | {} | "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}"
+tag: SELECT 1
+
+=== #546 (line 614)
+SELECT range_agg('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange),range_intersect_agg('{[2000-01-01 01:00,2000-01-02 02:00)}'::tsmultirange);
+--
+columns: range_agg (? 4533) | range_intersect_agg (? 4533)
+row: "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}" | "{[\"2000-01-01 01:00:00\",\"2000-01-02 02:00:00\")}"
+tag: SELECT 1
+
+=== #547 (line 618)
+-- setup
+DROP TABLE IF EXISTS wi_tstzrange;
+--
+(setup: output not checked)
+
+=== #548 (line 619)
+CREATE TABLE wi_tstzrange (v tstzrange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #549 (line 620)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_tstzrange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_tstzrange_pkey on wi_tstzrange"
+tag: EXPLAIN
+
+=== #550 (line 621)
+INSERT INTO wi_tstzrange VALUES ('[2000-01-01 01:00+02,2000-01-02 02:00+02)','second'), ('empty','first');
+--
+tag: INSERT 0 2
+
+=== #551 (line 622)
+INSERT INTO wi_tstzrange VALUES ('empty','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_tstzrange_pkey" [DETAIL: Key (v)=(empty) already exists.]
+
+=== #552 (line 623)
+SELECT * FROM wi_tstzrange WHERE v='[2000-01-01 01:00+02,2000-01-02 02:00+02)';
+--
+columns: v (? 3910) | label (text 25)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")" | second
+tag: SELECT 1
+
+=== #553 (line 624)
+SELECT * FROM wi_tstzrange ORDER BY v DESC;
+--
+columns: v (? 3910) | label (text 25)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")" | second
+row: empty | first
+tag: SELECT 2
+
+=== #554 (line 625)
+CREATE UNIQUE INDEX wi_tstzrange_d ON wi_tstzrange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #555 (line 626)
+SELECT * FROM wi_tstzrange WHERE v >= 'empty' ORDER BY v;
+--
+columns: v (? 3910) | label (text 25)
+row: empty | first
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")" | second
+tag: SELECT 2
+
+=== #556 (line 627)
+UPDATE wi_tstzrange SET label='changed' WHERE v='empty';
+--
+tag: UPDATE 1
+
+=== #557 (line 628)
+SELECT v::text,label FROM wi_tstzrange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")" | second
+row: empty | changed
+tag: SELECT 2
+
+=== #558 (line 629)
+SELECT 'empty'::tstzrange < '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange, 'empty'::tstzrange = '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange, 'empty'::tstzrange <> '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #559 (line 630)
+SELECT 'empty'::tstzrange IS DISTINCT FROM NULL::tstzrange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #560 (line 631)
+SELECT '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange = NULL::tstzrange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #561 (line 632)
+SELECT coalesce(NULL::tstzrange,'[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange);
+--
+columns: coalesce (? 3910)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")"
+tag: SELECT 1
+
+=== #562 (line 633)
+SELECT ARRAY['empty'::tstzrange,'[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange];
+--
+columns: array (? 3911)
+row: "{empty,\"[\\\"1999-12-31 23:00:00+00\\\",\\\"2000-01-02 00:00:00+00\\\")\"}"
+tag: SELECT 1
+
+=== #563 (line 634)
+SELECT 'invalid'::tstzrange AS invalid_input;
+--
+ERROR 22P02 malformed range literal: "invalid" [position 8]
+
+=== #564 (line 635)
+DELETE FROM wi_tstzrange WHERE v = 'empty';
+--
+tag: DELETE 1
+
+=== #565 (line 636)
+SELECT * FROM wi_tstzrange ORDER BY v;
+--
+columns: v (? 3910) | label (text 25)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")" | second
+tag: SELECT 1
+
+=== #566 (line 637)
+DROP TABLE wi_tstzrange;
+--
+tag: DROP TABLE
+
+=== #567 (line 638)
+SELECT tstzrange '[2000-01-01 01:00+02,2000-01-02 02:00+02)' AS literal;
+--
+columns: literal (? 3910)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")"
+tag: SELECT 1
+
+=== #568 (line 639)
+SELECT (ARRAY['empty'::tstzrange,'[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange])[2];
+--
+columns: array (? 3910)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")"
+tag: SELECT 1
+
+=== #569 (line 640)
+SELECT lower('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange),upper('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange),isempty('empty'::tstzrange);
+--
+columns: lower (timestamptz 1184) | upper (timestamptz 1184) | isempty (bool 16)
+row: 1999-12-31 23:00:00+00 | 2000-01-02 00:00:00+00 | t
+tag: SELECT 1
+
+=== #570 (line 641)
+SELECT lower_inc('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange),upper_inc('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange),lower_inf('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange),upper_inf('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #571 (line 642)
+SELECT 'empty'::tstzrange && '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange, '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange @> 'empty'::tstzrange, 'empty'::tstzrange <@ '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #572 (line 643)
+SELECT 'empty'::tstzrange + '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange, 'empty'::tstzrange * '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange, '[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange - 'empty'::tstzrange;
+--
+columns: ?column? (? 3910) | ?column? (? 3910) | ?column? (? 3910)
+row: "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")" | empty | "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")"
+tag: SELECT 1
+
+=== #573 (line 644)
+SELECT range_agg('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange),range_intersect_agg('[2000-01-01 01:00+02,2000-01-02 02:00+02)'::tstzrange);
+--
+columns: range_agg (? 4534) | range_intersect_agg (? 3910)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | "[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")"
+tag: SELECT 1
+
+=== #574 (line 648)
+-- setup
+DROP TABLE IF EXISTS wi_tstzmultirange;
+--
+(setup: output not checked)
+
+=== #575 (line 649)
+CREATE TABLE wi_tstzmultirange (v tstzmultirange PRIMARY KEY, label text);
+--
+tag: CREATE TABLE
+
+=== #576 (line 650)
+EXPLAIN (COSTS OFF) SELECT * FROM wi_tstzmultirange ORDER BY v LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Limit
+row: "  ->  Index Scan using wi_tstzmultirange_pkey on wi_tstzmultirange"
+tag: EXPLAIN
+
+=== #577 (line 651)
+INSERT INTO wi_tstzmultirange VALUES ('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}','second'), ('{}','first');
+--
+tag: INSERT 0 2
+
+=== #578 (line 652)
+INSERT INTO wi_tstzmultirange VALUES ('{}','duplicate');
+--
+ERROR 23505 duplicate key value violates unique constraint "wi_tstzmultirange_pkey" [DETAIL: Key (v)=({}) already exists.]
+
+=== #579 (line 653)
+SELECT * FROM wi_tstzmultirange WHERE v='{[2000-01-01 01:00+02,2000-01-02 02:00+02)}';
+--
+columns: v (? 4534) | label (text 25)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | second
+tag: SELECT 1
+
+=== #580 (line 654)
+SELECT * FROM wi_tstzmultirange ORDER BY v DESC;
+--
+columns: v (? 4534) | label (text 25)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | second
+row: {} | first
+tag: SELECT 2
+
+=== #581 (line 655)
+CREATE UNIQUE INDEX wi_tstzmultirange_d ON wi_tstzmultirange(v DESC);
+--
+tag: CREATE INDEX
+
+=== #582 (line 656)
+SELECT * FROM wi_tstzmultirange WHERE v >= '{}' ORDER BY v;
+--
+columns: v (? 4534) | label (text 25)
+row: {} | first
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | second
+tag: SELECT 2
+
+=== #583 (line 657)
+UPDATE wi_tstzmultirange SET label='changed' WHERE v='{}';
+--
+tag: UPDATE 1
+
+=== #584 (line 658)
+SELECT v::text,label FROM wi_tstzmultirange ORDER BY v;
+--
+columns: v (text 25) | label (text 25)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | second
+row: {} | changed
+tag: SELECT 2
+
+=== #585 (line 659)
+SELECT '{}'::tstzmultirange < '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange, '{}'::tstzmultirange = '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange, '{}'::tstzmultirange <> '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #586 (line 660)
+SELECT '{}'::tstzmultirange IS DISTINCT FROM NULL::tstzmultirange;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #587 (line 661)
+SELECT '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange = NULL::tstzmultirange;
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #588 (line 662)
+SELECT coalesce(NULL::tstzmultirange,'{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange);
+--
+columns: coalesce (? 4534)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}"
+tag: SELECT 1
+
+=== #589 (line 663)
+SELECT ARRAY['{}'::tstzmultirange,'{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange];
+--
+columns: array (? 6153)
+row: "{\"{}\",\"{[\\\"1999-12-31 23:00:00+00\\\",\\\"2000-01-02 00:00:00+00\\\")}\"}"
+tag: SELECT 1
+
+=== #590 (line 664)
+SELECT 'invalid'::tstzmultirange AS invalid_input;
+--
+ERROR 22P02 malformed multirange literal: "invalid" [position 8]
+
+=== #591 (line 665)
+DELETE FROM wi_tstzmultirange WHERE v = '{}';
+--
+tag: DELETE 1
+
+=== #592 (line 666)
+SELECT * FROM wi_tstzmultirange ORDER BY v;
+--
+columns: v (? 4534) | label (text 25)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | second
+tag: SELECT 1
+
+=== #593 (line 667)
+DROP TABLE wi_tstzmultirange;
+--
+tag: DROP TABLE
+
+=== #594 (line 668)
+SELECT tstzmultirange '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}' AS literal;
+--
+columns: literal (? 4534)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}"
+tag: SELECT 1
+
+=== #595 (line 669)
+SELECT (ARRAY['{}'::tstzmultirange,'{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange])[2];
+--
+columns: array (? 4534)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}"
+tag: SELECT 1
+
+=== #596 (line 670)
+SELECT lower('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange),upper('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange),isempty('{}'::tstzmultirange);
+--
+columns: lower (timestamptz 1184) | upper (timestamptz 1184) | isempty (bool 16)
+row: 1999-12-31 23:00:00+00 | 2000-01-02 00:00:00+00 | t
+tag: SELECT 1
+
+=== #597 (line 671)
+SELECT lower_inc('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange),upper_inc('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange),lower_inf('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange),upper_inf('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange);
+--
+columns: lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16)
+row: t | f | f | f
+tag: SELECT 1
+
+=== #598 (line 672)
+SELECT '{}'::tstzmultirange && '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange, '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange @> '{}'::tstzmultirange, '{}'::tstzmultirange <@ '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #599 (line 673)
+SELECT '{}'::tstzmultirange + '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange, '{}'::tstzmultirange * '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange, '{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange - '{}'::tstzmultirange;
+--
+columns: ?column? (? 4534) | ?column? (? 4534) | ?column? (? 4534)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | {} | "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}"
+tag: SELECT 1
+
+=== #600 (line 674)
+SELECT range_agg('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange),range_intersect_agg('{[2000-01-01 01:00+02,2000-01-02 02:00+02)}'::tstzmultirange);
+--
+columns: range_agg (? 4534) | range_intersect_agg (? 4534)
+row: "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}" | "{[\"1999-12-31 23:00:00+00\",\"2000-01-02 00:00:00+00\")}"
+tag: SELECT 1

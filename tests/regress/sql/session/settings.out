@@ -1,0 +1,514 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SHOW TimeZone;
+--
+columns: TimeZone (text)
+row: UTC
+tag: SHOW
+
+=== #2 (line 5)
+SET TimeZone TO 'Europe/Stockholm';
+--
+tag: SET
+
+=== #3 (line 6)
+SHOW TimeZone;
+--
+columns: TimeZone (text)
+row: Europe/Stockholm
+tag: SHOW
+
+=== #4 (line 7)
+RESET TimeZone;
+--
+tag: RESET
+
+=== #5 (line 8)
+SHOW TimeZone;
+--
+columns: TimeZone (text)
+row: UTC
+tag: SHOW
+
+=== #6 (line 9)
+SHOW DateStyle;
+--
+columns: DateStyle (text)
+row: ISO, MDY
+tag: SHOW
+
+=== #7 (line 10)
+SET DateStyle TO 'SQL, DMY';
+--
+tag: SET
+
+=== #8 (line 11)
+SHOW DateStyle;
+--
+columns: DateStyle (text)
+row: SQL, DMY
+tag: SHOW
+
+=== #9 (line 12)
+RESET DateStyle;
+--
+tag: RESET
+
+=== #10 (line 13)
+SHOW DateStyle;
+--
+columns: DateStyle (text)
+row: ISO, MDY
+tag: SHOW
+
+=== #11 (line 14)
+SHOW search_path;
+--
+columns: search_path (text)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #12 (line 15)
+SET search_path TO public;
+--
+tag: SET
+
+=== #13 (line 16)
+SHOW search_path;
+--
+columns: search_path (text)
+row: public
+tag: SHOW
+
+=== #14 (line 17)
+RESET search_path;
+--
+tag: RESET
+
+=== #15 (line 18)
+SHOW search_path;
+--
+columns: search_path (text)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #16 (line 19)
+SHOW application_name;
+--
+columns: application_name (text)
+row: regress
+tag: SHOW
+
+=== #17 (line 20)
+SET application_name TO 'rg_app';
+--
+tag: SET
+
+=== #18 (line 21)
+SHOW application_name;
+--
+columns: application_name (text)
+row: rg_app
+tag: SHOW
+
+=== #19 (line 22)
+RESET application_name;
+--
+tag: RESET
+
+=== #20 (line 23)
+SHOW application_name;
+--
+columns: application_name (text)
+row: regress
+tag: SHOW
+
+=== #21 (line 24)
+SHOW work_mem;
+--
+columns: work_mem (text)
+row: 4MB
+tag: SHOW
+
+=== #22 (line 25)
+SET work_mem TO '8MB';
+--
+tag: SET
+
+=== #23 (line 26)
+SHOW work_mem;
+--
+columns: work_mem (text)
+row: 8MB
+tag: SHOW
+
+=== #24 (line 27)
+RESET work_mem;
+--
+tag: RESET
+
+=== #25 (line 28)
+SHOW work_mem;
+--
+columns: work_mem (text)
+row: 4MB
+tag: SHOW
+
+=== #26 (line 29)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text)
+row: 0
+tag: SHOW
+
+=== #27 (line 30)
+SET statement_timeout TO 30000;
+--
+tag: SET
+
+=== #28 (line 31)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text)
+row: 30s
+tag: SHOW
+
+=== #29 (line 32)
+RESET statement_timeout;
+--
+tag: RESET
+
+=== #30 (line 33)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text)
+row: 0
+tag: SHOW
+
+=== #31 (line 34)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text)
+row: 0
+tag: SHOW
+
+=== #32 (line 35)
+SET lock_timeout TO 5000;
+--
+tag: SET
+
+=== #33 (line 36)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text)
+row: 5s
+tag: SHOW
+
+=== #34 (line 37)
+RESET lock_timeout;
+--
+tag: RESET
+
+=== #35 (line 38)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text)
+row: 0
+tag: SHOW
+
+=== #36 (line 39)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text)
+row: 1
+tag: SHOW
+
+=== #37 (line 40)
+SET extra_float_digits TO 1;
+--
+tag: SET
+
+=== #38 (line 41)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text)
+row: 1
+tag: SHOW
+
+=== #39 (line 42)
+RESET extra_float_digits;
+--
+tag: RESET
+
+=== #40 (line 43)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text)
+row: 1
+tag: SHOW
+
+=== #41 (line 44)
+SHOW client_min_messages;
+--
+columns: client_min_messages (text)
+row: notice
+tag: SHOW
+
+=== #42 (line 45)
+SET client_min_messages TO warning;
+--
+tag: SET
+
+=== #43 (line 46)
+SHOW client_min_messages;
+--
+columns: client_min_messages (text)
+row: warning
+tag: SHOW
+
+=== #44 (line 47)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #45 (line 48)
+SHOW client_min_messages;
+--
+columns: client_min_messages (text)
+row: notice
+tag: SHOW
+
+=== #46 (line 49)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text)
+row: on
+tag: SHOW
+
+=== #47 (line 50)
+SET standard_conforming_strings TO off;
+--
+tag: SET
+
+=== #48 (line 51)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text)
+row: off
+tag: SHOW
+
+=== #49 (line 52)
+RESET standard_conforming_strings;
+--
+tag: RESET
+
+=== #50 (line 53)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text)
+row: on
+tag: SHOW
+
+=== #51 (line 54)
+SHOW bytea_output;
+--
+columns: bytea_output (text)
+row: hex
+tag: SHOW
+
+=== #52 (line 55)
+SET bytea_output TO escape;
+--
+tag: SET
+
+=== #53 (line 56)
+SHOW bytea_output;
+--
+columns: bytea_output (text)
+row: escape
+tag: SHOW
+
+=== #54 (line 57)
+RESET bytea_output;
+--
+tag: RESET
+
+=== #55 (line 58)
+SHOW bytea_output;
+--
+columns: bytea_output (text)
+row: hex
+tag: SHOW
+
+=== #56 (line 59)
+SHOW default_transaction_isolation;
+--
+columns: default_transaction_isolation (text)
+row: read committed
+tag: SHOW
+
+=== #57 (line 60)
+SET default_transaction_isolation TO 'repeatable read';
+--
+tag: SET
+
+=== #58 (line 61)
+SHOW default_transaction_isolation;
+--
+columns: default_transaction_isolation (text)
+row: repeatable read
+tag: SHOW
+
+=== #59 (line 62)
+RESET default_transaction_isolation;
+--
+tag: RESET
+
+=== #60 (line 63)
+SHOW default_transaction_isolation;
+--
+columns: default_transaction_isolation (text)
+row: read committed
+tag: SHOW
+
+=== #61 (line 64)
+SHOW synchronous_commit;
+--
+columns: synchronous_commit (text)
+row: on
+tag: SHOW
+
+=== #62 (line 65)
+SET synchronous_commit TO off;
+--
+tag: SET
+
+=== #63 (line 66)
+SHOW synchronous_commit;
+--
+columns: synchronous_commit (text)
+row: off
+tag: SHOW
+
+=== #64 (line 67)
+RESET synchronous_commit;
+--
+tag: RESET
+
+=== #65 (line 68)
+SHOW synchronous_commit;
+--
+columns: synchronous_commit (text)
+row: on
+tag: SHOW
+
+=== #66 (line 69)
+SHOW IntervalStyle;
+--
+columns: IntervalStyle (text)
+row: postgres
+tag: SHOW
+
+=== #67 (line 70)
+SET IntervalStyle TO iso_8601;
+--
+tag: SET
+
+=== #68 (line 71)
+SHOW IntervalStyle;
+--
+columns: IntervalStyle (text)
+row: iso_8601
+tag: SHOW
+
+=== #69 (line 72)
+RESET IntervalStyle;
+--
+tag: RESET
+
+=== #70 (line 73)
+SHOW IntervalStyle;
+--
+columns: IntervalStyle (text)
+row: postgres
+tag: SHOW
+
+=== #71 (line 74)
+SHOW client_encoding;
+--
+columns: client_encoding (text)
+row: UTF8
+tag: SHOW
+
+=== #72 (line 75)
+SET client_encoding TO 'UTF8';
+--
+tag: SET
+
+=== #73 (line 76)
+SHOW client_encoding;
+--
+columns: client_encoding (text)
+row: UTF8
+tag: SHOW
+
+=== #74 (line 77)
+RESET client_encoding;
+--
+tag: RESET
+
+=== #75 (line 78)
+SHOW client_encoding;
+--
+columns: client_encoding (text)
+row: UTF8
+tag: SHOW
+
+=== #76 (line 79)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #77 (line 80)
+SHOW unknown_setting;
+--
+ERROR 42704 unrecognized configuration parameter "unknown_setting"
+
+=== #78 (line 81)
+RESET ALL;
+--
+tag: RESET
+
+=== #79 (line 82)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #80 (line 83)
+SET LOCAL application_name='inside';
+--
+tag: SET
+transaction status: T
+
+=== #81 (line 84)
+SHOW application_name;
+--
+columns: application_name (text)
+row: inside
+tag: SHOW
+transaction status: T
+
+=== #82 (line 85)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #83 (line 86)
+SHOW application_name;
+--
+columns: application_name (text)
+row: regress
+tag: SHOW

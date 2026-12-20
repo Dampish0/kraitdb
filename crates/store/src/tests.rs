@@ -1,0 +1,348 @@
+use super::*;
+use types::{Decimal, Value};
+
+fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => panic!("test failed: {:?}", e),
+    }
+}
+
+fn scratch(name: &str) -> String {
+    format!("{}/{}", ok(std::env::var("TEST_TMPDIR")), name)
+}
+
+fn open(path: &str) -> Store {
+    ok(Store::open(path, Options { frames: 2, segment_size: 4096,
+        checkpoint_bytes: 0, synchronous_commit: true }))
+}
+
+fn row(n: i32) -> Vec<Value> {
+    vec![Value::Int4(n), Value::Null]
+}
+
+fn setup(db: &Store) -> (u32, Tid) {
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    let tid = ok(tx.insert(rel, &row(1)));
+    ok(tx.catalog_put(rel, b"table"));
+    ok(tx.commit());
+    (rel, tid)
+}
+
+fn check(db: &Store, rel: u32, tid: Tid) {
+    let mut tx = ok(db.begin());
+    assert!(ok(tx.scan(rel)) == vec![(tid, row(1))]);
+    assert!(ok(tx.catalog_scan()) == vec![(rel, b"table".to_vec())]);
+    ok(tx.abort());
+}
+
+#[test]
+fn cancel_and_undo_index_work() {
+    let db = open(&scratch("indexed_mark"));
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let cancelled = || SqlError::new("57014", "cancelled".to_string());
+    assert!(matches!(tx.scan_checked(rel, || Err(cancelled())), Err(e) if e.code == "57014"));
+    let spec = btree::Spec {
+        name: "idx".to_string(), unique: true,
+        columns: vec![btree::Column { ty: types::Type::Int4, desc: false, nulls_first: false }],
+    };
+    let entries = vec![(vec![Value::Int4(1)], tid)];
+    let start = tx.mark();
+    let mut calls = 0;
+    let result = tx.build_index_checked(spec.clone(), &entries, || {
+        calls += 1;
+        if calls == 3 { Err(cancelled()) } else { Ok(()) }
+    });
+    assert!(matches!(result, Err(e) if e.code == "57014"));
+    ok(tx.rollback_to(start));
+    let index = ok(tx.build_index(spec, &entries));
+    let mark = tx.mark();
+    let extra = ok(tx.insert(rel, &row(2)));
+    assert!(ok(tx.index_edit(index, &[Value::Int4(2)], extra, true)));
+    ok(tx.rollback_to(mark));
+    let mut pairs = Vec::new();
+    ok(tx.range(index, btree::Bound::Unbounded, btree::Bound::Unbounded,
+        btree::Direction::Forward, |_, t| {
+            pairs.push((t, tx.get(rel, t)?));
+            Ok(true)
+        }));
+    assert!(pairs == vec![(tid, Some(row(1)))]);
+    ok(tx.rollback_to(start));
+    assert!(tx.check_index(index).is_err());
+    ok(tx.commit());
+}
+
+#[test]
+fn codec() {
+    let values = vec![Value::Null, Value::Bool(false), Value::Bool(true), Value::Int4(i32::MIN),
+        Value::Int8(i64::MAX), Value::Bpchar("x  ".to_string()), Value::Text("é\0🐍".to_string()),
+        Value::Numeric(Decimal { mantissa: -123456789012345678901234567890, scale: 22 }),
+        Value::Float8(-0.0), Value::Float8(f64::from_bits(0x7ff8000000000035)),
+        Value::Float8(f64::INFINITY), Value::Float8(f64::NEG_INFINITY)];
+    let bytes = ok(encode_row(&values));
+    assert!(ok(encode_row(&ok(decode_row(&bytes)))) == bytes);
+    for end in 0..bytes.len() {
+        if let Some(prefix) = bytes.get(..end) {
+            assert!(decode_row(prefix).is_err());
+        }
+    }
+    assert!(decode_row(&[1, 1, 0, 0, 0, 6, 1, 0, 0, 0, 255]).is_err());
+    let mut seed = 59u32;
+    for n in 0..512 {
+        let mut bytes = vec![1, 1, 0, 0, 0, (n % 10) as u8];
+        for _ in 0..n % 39 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            bytes.push((seed >> 24) as u8);
+        }
+        if let Ok(values) = decode_row(&bytes) {
+            assert!(ok(encode_row(&values)) == bytes);
+        }
+        if let Some(tail) = bytes.get(5..) {
+            let _ = decode_row(tail);
+        }
+    }
+}
+
+#[test]
+fn commit_reopen_and_clean_close() {
+    let dir = scratch("commit");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    drop(db);
+    let db = open(&dir);
+    check(&db, rel, tid);
+    ok(db.close());
+    let control = ok(Control::read(&dir));
+    assert!(control.map_or(false, |c| c.clean_shutdown && c.redo_lsn == c.checkpoint_lsn));
+    let db = open(&dir);
+    check(&db, rel, tid);
+    assert!(ok(Control::read(&dir)).map_or(false, |c| !c.clean_shutdown));
+}
+
+#[test]
+fn abort_move_reuse_and_catalog() {
+    let db = open(&scratch("abort"));
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let big = vec![Value::Text("b".repeat(6000))];
+    ok(tx.insert(rel, &big));
+    let moved = ok(tx.update(rel, tid, &big));
+    assert!(moved.0 != tid.0);
+    assert!(ok(tx.get(rel, tid)).is_none());
+    ok(tx.delete(rel, moved));
+    ok(tx.insert(rel, &row(3)));
+    ok(tx.catalog_put(rel, b"replacement"));
+    ok(tx.abort());
+    check(&db, rel, tid);
+}
+
+#[test]
+fn savepoint_and_line_pointer_space() {
+    let dir = scratch("mark");
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    let big = vec![Value::Text("a".repeat(8150))];
+    let tid = ok(tx.insert(rel, &big));
+    let mark = tx.mark();
+    ok(tx.update(rel, tid, &row(2)));
+    let stale = tx.mark();
+    ok(tx.insert(rel, &row(3)));
+    ok(tx.rollback_to(mark));
+    assert!(ok(tx.get(rel, tid)) == Some(big.clone()));
+    ok(tx.catalog_put(1, b"new branch"));
+    assert!(tx.rollback_to(stale).is_err());
+    ok(tx.commit());
+    drop(db);
+    let db = open(&dir);
+    let tx = ok(db.begin());
+    assert!(ok(tx.scan(rel)) == vec![(tid, big)]);
+}
+
+#[test]
+fn transactional_files() {
+    let dir = scratch("ddl");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let gone = ok(tx.create_relation());
+    ok(tx.insert(gone, &row(4)));
+    ok(tx.drop_relation(rel));
+    ok(tx.catalog_delete(rel));
+    assert!(tx.scan(rel).is_err());
+    ok(tx.abort());
+    assert!(File::open(format!("{}/base/{}", dir, gone)).is_err());
+    drop(db);
+    let db = open(&dir);
+    check(&db, rel, tid);
+    let mut tx = ok(db.begin());
+    assert!(ok(tx.create_relation()) > gone);
+    ok(tx.catalog_delete(rel));
+    ok(tx.drop_relation(rel));
+    ok(tx.commit());
+    assert!(File::open(format!("{}/base/{}", dir, rel)).is_err());
+    drop(db);
+    let db = open(&dir);
+    let tx = ok(db.begin());
+    assert!(tx.scan(rel).is_err() && ok(tx.catalog_scan()).is_empty());
+}
+
+#[test]
+fn loser_and_repeated_restart() {
+    let dir = scratch("loser");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    ok(tx.delete(rel, tid));
+    let mark = tx.mark();
+    ok(tx.insert(rel, &row(5)));
+    ok(tx.rollback_to(mark));
+    ok(tx.drop_relation(rel));
+    let abandoned = ok(tx.create_relation());
+    ok(tx.insert(abandoned, &row(6)));
+    ok(db.checkpoint());
+    drop(tx);
+    drop(db);
+    let db = open(&dir);
+    check(&db, rel, tid);
+    assert!(File::open(format!("{}/base/{}", dir, abandoned)).is_err());
+    drop(db);
+    check(&open(&dir), rel, tid);
+}
+
+#[test]
+fn replay_compensations_before_data_sync() {
+    let dir = scratch("clr");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    ok(db.checkpoint());
+    let mut tx = ok(db.begin());
+    ok(tx.delete(rel, tid));
+    for n in 0..300 {
+        ok(tx.insert(rel, &row(n)));
+    }
+    ok(db.checkpoint());
+    drop(tx);
+    drop(db);
+    // Simulate another crash with forced CLR groups but the last page
+    // still in the restart cache, before publishing any new checkpoint.
+    {
+        let files = ok(DataFiles::open(&dir));
+        let mut present = ok(inventory(&dir, &files));
+        let mut handler = recovery::Restart::new(&files, &mut present);
+        let report = ok(wal::recover_with_segment_size(&dir, 4096, &mut handler));
+        assert!(report.undone == 301);
+    }
+    check(&open(&dir), rel, tid);
+}
+
+#[test]
+fn prune_and_undo_across_checkpoint() {
+    let dir = scratch("retention");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    ok(db.checkpoint());
+    assert!(File::open(format!("{}/wal/0000000000000000", dir)).is_err());
+    let mut tx = ok(db.begin());
+    ok(tx.update(rel, tid, &row(7)));
+    ok(db.checkpoint());
+    ok(tx.delete(rel, tid));
+    ok(db.inner.wal.flush_to(ok(db.inner.wal.end_lsn())));
+    drop(tx);
+    drop(db);
+    check(&open(&dir), rel, tid);
+}
+
+#[test]
+fn checkpoint_then_more_work_and_torn_page() {
+    use std::io::Write;
+    let dir = scratch("torn");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    ok(db.checkpoint());
+    let mut tx = ok(db.begin());
+    ok(tx.update(rel, tid, &row(8)));
+    ok(tx.commit());
+    drop(db);
+    let mut file = ok(fs::OpenOptions::new().write(true).open(format!("{}/base/{}", dir, rel)));
+    ok(file.write_all(&[255; 64]));
+    drop(file);
+    let db = open(&dir);
+    let tx = ok(db.begin());
+    assert!(ok(tx.get(rel, tid)) == Some(row(8)));
+}
+
+#[test]
+fn pin_move_reuse_and_rewind() {
+    let db = open(&scratch("pin_move"));
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let budget = Budget::new(1 << 20);
+    assert!(ok(tx.prepare_image(None,&Budget::new(1),1,1)).is_none());
+    let Some(base) = ok(tx.prepare_image(None,&budget,1,1)) else { panic!("no base"); };
+    assert!(base.changes().iter().next().is_none());
+    let id = base.row_id(rel,tid);
+    assert!(id.is_some());
+    tx.statement(1,budget.limit());
+    let moved = ok(tx.update(rel,tid,&row(2)));
+    let mark = tx.mark();
+    ok(tx.delete(rel,moved));
+    ok(tx.rollback_to(mark));
+    let Some(mut next) = ok(tx.prepare_image(Some(&base),&budget,2,1)) else { panic!("no image"); };
+    ok(tx.commit());
+    ok(next.seal(ok(db.durable())));
+    assert!(next.changes().iter().count() == 1);
+    assert!(next.row_id(rel,moved) == id);
+    let mut tx = ok(db.begin());
+    tx.statement(1,budget.limit());
+    ok(tx.delete(rel,moved));
+    let new = ok(tx.insert(rel,&row(3)));
+    let Some(last) = ok(tx.prepare_image(Some(&next),&budget,3,1)) else { panic!("no image"); };
+    ok(tx.commit());
+    assert!(last.row_id(rel,new) != id);
+    assert!(ok(Txn::reader(base).scan(rel)) == vec![(tid,row(1))]);
+    assert!(ok(Txn::reader(next).scan(rel)) == vec![(moved,row(2))]);
+    assert!(ok(Txn::reader(last).scan(rel)) == vec![(new,row(3))]);
+}
+
+/// Old and new roots share every untouched leaf. An image above half the
+/// limit must survive a commit while a reader still pins the old root.
+#[test]
+fn shared_leaves_are_charged_once() {
+    let db = open(&scratch("shared_leaves"));
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.catalog_put(rel, b"table"));
+    let wide = |n: i32| vec![Value::Int4(n), Value::Text("x".repeat(100))];
+    let mut tids = Vec::new();
+    for n in 0..2000 { tids.push(ok(tx.insert(rel, &wide(n)))); }
+    ok(tx.commit());
+    let mut tx = ok(db.begin());
+    let probe = Budget::new(1 << 30);
+    let Some(sized) = ok(tx.prepare_image(None,&probe,1,1)) else { panic!("no probe"); };
+    let size = sized.bytes();
+    drop(sized);
+    assert!(probe.live() == 0);
+    // The image is 60% of the limit.
+    let budget = Budget::new(size / 3 * 5);
+    let Some(base) = ok(tx.prepare_image(None,&budget,1,1)) else { panic!("no base"); };
+    ok(tx.commit());
+    let held = Txn::reader(base.clone());
+    let mut tx = ok(db.begin());
+    tx.statement(1,budget.limit());
+    let Some(&first) = tids.first() else { panic!("no rows"); };
+    let moved = ok(tx.update(rel,first,&wide(-1)));
+    let Some(next) = ok(tx.prepare_image(Some(&base),&budget,2,1)) else { panic!("second root disabled"); };
+    ok(tx.commit());
+    assert!(budget.live() <= budget.limit());
+    assert!(budget.live() < base.bytes() + next.bytes());
+    drop(base);
+    assert!(ok(held.get(rel,first)) == Some(wide(0)));
+    assert!(ok(Txn::reader(next.clone()).get(rel,moved)) == Some(wide(-1)));
+    drop(held);
+    let shared = budget.live();
+    drop(next);
+    assert!(budget.live() == 0 && shared > 0);
+}

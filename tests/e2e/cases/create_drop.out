@@ -1,0 +1,199 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS cd_basic;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+-- setup
+DROP TABLE IF EXISTS cd_types;
+--
+(setup: output not checked)
+
+=== #3 (line 9)
+-- setup
+DROP TABLE IF EXISTS cd_upper;
+--
+(setup: output not checked)
+
+=== #4 (line 11)
+-- setup
+DROP TABLE IF EXISTS "CD_Quoted";
+--
+(setup: output not checked)
+
+=== #5 (line 13)
+CREATE TABLE cd_basic (id integer, name text);
+--
+tag: CREATE TABLE
+
+=== #6 (line 14)
+SELECT * FROM cd_basic;
+--
+columns: id (int4 23) | name (text 25)
+tag: SELECT 0
+
+=== #7 (line 17)
+CREATE TABLE cd_basic (id integer);
+--
+ERROR 42P07 relation "cd_basic" already exists
+
+=== #8 (line 18)
+CREATE TABLE IF NOT EXISTS cd_basic (id integer);
+--
+notice: NOTICE 42P07 relation "cd_basic" already exists, skipping
+tag: CREATE TABLE
+
+=== #9 (line 20)
+SELECT * FROM cd_basic;
+--
+columns: id (int4 23) | name (text 25)
+tag: SELECT 0
+
+=== #10 (line 22)
+DROP TABLE cd_basic;
+--
+tag: DROP TABLE
+
+=== #11 (line 23)
+DROP TABLE cd_basic;
+--
+ERROR 42P01 table "cd_basic" does not exist
+
+=== #12 (line 24)
+DROP TABLE IF EXISTS cd_basic;
+--
+notice: NOTICE 00000 table "cd_basic" does not exist, skipping
+tag: DROP TABLE
+
+=== #13 (line 25)
+SELECT * FROM cd_basic;
+--
+ERROR 42P01 relation "cd_basic" does not exist [position 15]
+
+=== #14 (line 28)
+CREATE TABLE cd_types (
+    a boolean,
+    b bool,
+    c bigint,
+    d int8,
+    e integer,
+    f int,
+    g int4,
+    h text,
+    i varchar,
+    j varchar(10),
+    k character varying,
+    l character varying(3),
+    m double precision,
+    n float8
+);
+--
+tag: CREATE TABLE
+
+=== #15 (line 44)
+SELECT * FROM cd_types;
+--
+columns: a (bool 16) | b (bool 16) | c (int8 20) | d (int8 20) | e (int4 23) | f (int4 23) | g (int4 23) | h (text 25) | i (varchar 1043) | j (varchar 1043) | k (varchar 1043) | l (varchar 1043) | m (float8 701) | n (float8 701)
+tag: SELECT 0
+
+=== #16 (line 45)
+INSERT INTO cd_types VALUES (true, false, 1, 2, 3, 4, 5, 'h', 'i', 'j', 'k', 'l', 1.5, 2.5);
+--
+tag: INSERT 0 1
+
+=== #17 (line 46)
+SELECT * FROM cd_types;
+--
+columns: a (bool 16) | b (bool 16) | c (int8 20) | d (int8 20) | e (int4 23) | f (int4 23) | g (int4 23) | h (text 25) | i (varchar 1043) | j (varchar 1043) | k (varchar 1043) | l (varchar 1043) | m (float8 701) | n (float8 701)
+row: t | f | 1 | 2 | 3 | 4 | 5 | h | i | j | k | l | 1.5 | 2.5
+tag: SELECT 1
+
+=== #18 (line 47)
+DROP TABLE cd_types;
+--
+tag: DROP TABLE
+
+=== #19 (line 50)
+CREATE TABLE CD_Upper (ID Integer, MixedCase TEXT);
+--
+tag: CREATE TABLE
+
+=== #20 (line 51)
+INSERT INTO cd_upper (id, mixedcase) VALUES (1, 'one');
+--
+tag: INSERT 0 1
+
+=== #21 (line 52)
+SELECT ID, MIXEDCASE FROM CD_UPPER;
+--
+columns: id (int4 23) | mixedcase (text 25)
+row: 1 | one
+tag: SELECT 1
+
+=== #22 (line 53)
+SELECT * FROM cd_upper;
+--
+columns: id (int4 23) | mixedcase (text 25)
+row: 1 | one
+tag: SELECT 1
+
+=== #23 (line 54)
+DROP TABLE Cd_UpPeR;
+--
+tag: DROP TABLE
+
+=== #24 (line 56)
+CREATE TABLE "CD_Quoted" ("Id" int, "two words" text, "select" text);
+--
+tag: CREATE TABLE
+
+=== #25 (line 57)
+INSERT INTO "CD_Quoted" VALUES (1, 'a', 'b');
+--
+tag: INSERT 0 1
+
+=== #26 (line 58)
+SELECT "Id", "two words", "select" FROM "CD_Quoted";
+--
+columns: Id (int4 23) | "two words" (text 25) | select (text 25)
+row: 1 | a | b
+tag: SELECT 1
+
+=== #27 (line 59)
+SELECT * FROM cd_quoted;
+--
+ERROR 42P01 relation "cd_quoted" does not exist [position 15]
+
+=== #28 (line 60)
+SELECT Id FROM "CD_Quoted";
+--
+ERROR 42703 column "id" does not exist [position 8]
+
+=== #29 (line 61)
+DROP TABLE cd_quoted;
+--
+ERROR 42P01 table "cd_quoted" does not exist
+
+=== #30 (line 62)
+DROP TABLE "CD_Quoted";
+--
+tag: DROP TABLE
+
+=== #31 (line 65)
+CREATE TABLE cd_dup (a int, a text);
+--
+ERROR 42701 column "a" specified more than once
+
+=== #32 (line 66)
+CREATE TABLE cd_dup (a int, A text);
+--
+ERROR 42701 column "a" specified more than once
+
+=== #33 (line 67)
+SELECT * FROM cd_dup;
+--
+ERROR 42P01 relation "cd_dup" does not exist [position 15]

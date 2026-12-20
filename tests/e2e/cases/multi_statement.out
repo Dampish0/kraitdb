@@ -1,0 +1,214 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP TABLE IF EXISTS ms_t;
+--
+(setup: output not checked)
+
+=== #2 (line 8)
+-- multi
+SELECT 1 AS a; SELECT 'two' AS b, 2 AS c; SELECT 3 AS d
+-- end
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+columns: b (text 25) | c (int4 23)
+row: two | 2
+tag: SELECT 1
+columns: d (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #3 (line 13)
+-- multi
+SELECT 1 AS x;;; SELECT 2 AS y;  ;
+-- end
+--
+columns: x (int4 23)
+row: 1
+tag: SELECT 1
+columns: y (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #4 (line 18)
+-- multi
+CREATE TABLE ms_t (id int PRIMARY KEY, v text);
+INSERT INTO ms_t VALUES (1, 'a'), (2, 'b');
+UPDATE ms_t SET v = 'B' WHERE id = 2;
+SELECT * FROM ms_t ORDER BY id;
+DELETE FROM ms_t WHERE id = 1;
+SELECT count(*) FROM ms_t;
+-- end
+--
+tag: CREATE TABLE
+tag: INSERT 0 2
+tag: UPDATE 1
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+row: 2 | B
+tag: SELECT 2
+tag: DELETE 1
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #5 (line 28)
+-- multi
+SELECT 'before' AS step; SELECT 1 / 0; SELECT 'after' AS step;
+-- end
+--
+columns: step (text 25)
+row: before
+tag: SELECT 1
+ERROR 22012 division by zero
+
+=== #6 (line 32)
+-- multi
+SELECT nope; SELECT 'skipped' AS step;
+-- end
+--
+ERROR 42703 column "nope" does not exist [position 8]
+
+=== #7 (line 36)
+-- multi
+SELECT 'ok' AS step; SELEC 'syntax error anywhere'; SELECT 'skipped' AS step;
+-- end
+--
+ERROR 42601 syntax error at or near "SELEC" [position 22]
+
+=== #8 (line 40)
+SELECT 'still alive' AS step;
+--
+columns: step (text 25)
+row: still alive
+tag: SELECT 1
+
+=== #9 (line 47)
+-- multi
+INSERT INTO ms_t VALUES (3, 'c'); INSERT INTO ms_t VALUES (2, 'dup'); SELECT 'skipped' AS step;
+-- end
+--
+tag: INSERT 0 1
+ERROR 23505 duplicate key value violates unique constraint "ms_t_pkey" [DETAIL: Key (id)=(2) already exists.]
+
+=== #10 (line 49)
+SELECT * FROM ms_t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | B
+tag: SELECT 1
+
+=== #11 (line 52)
+-- multi
+UPDATE ms_t SET v = 'changed'; SELECT 1 / 0;
+-- end
+--
+tag: UPDATE 1
+ERROR 22012 division by zero
+
+=== #12 (line 54)
+SELECT * FROM ms_t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | B
+tag: SELECT 1
+
+=== #13 (line 57)
+-- multi
+DELETE FROM ms_t; SELECT nope FROM ms_t;
+-- end
+--
+tag: DELETE 1
+ERROR 42703 column "nope" does not exist [position 26]
+
+=== #14 (line 59)
+SELECT * FROM ms_t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | B
+tag: SELECT 1
+
+=== #15 (line 63)
+-- multi
+INSERT INTO ms_t VALUES (4, 'd'); UPDATE ms_t SET v = v || '!' WHERE id = 4;
+-- end
+--
+tag: INSERT 0 1
+tag: UPDATE 1
+
+=== #16 (line 65)
+SELECT * FROM ms_t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | B
+row: 4 | d!
+tag: SELECT 2
+
+=== #17 (line 69)
+-- multi
+-- leading comment
+SELECT 1 AS one; /* between */ SELECT 2 AS two; -- trailing comment
+-- end
+--
+columns: one (int4 23)
+row: 1
+tag: SELECT 1
+columns: two (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #18 (line 76)
+-- multi
+
+-- end
+--
+empty query
+
+=== #19 (line 78)
+-- multi
+   
+-- end
+--
+empty query
+
+=== #20 (line 80)
+;
+--
+empty query
+
+=== #21 (line 82)
+-- multi
+;;
+-- end
+--
+empty query
+
+=== #22 (line 85)
+-- multi
+-- just a comment
+-- end
+--
+empty query
+
+=== #23 (line 88)
+-- multi
+/* just a block comment */
+-- end
+--
+empty query
+
+=== #24 (line 91)
+-- multi
+/* comment */ ; -- and another
+-- end
+--
+empty query
+
+=== #25 (line 94)
+DROP TABLE ms_t;
+--
+tag: DROP TABLE

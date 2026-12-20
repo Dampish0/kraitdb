@@ -1,0 +1,287 @@
+//! PostgreSQL's text formats: how each type is printed in a result and parsed from a string.
+
+use crate::{Clock, Zone, format_float8, codes, Numeric, SqlError, Type, Value};
+
+/// A value's text form, as a `DataRow` carries it, or `None` for `NULL`.
+pub fn format_text(value: &Value) -> Option<String> {
+    format_in(value, Zone::UTC)
+}
+
+pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
+    match value {
+        Value::Timetz(t,z) => Some(format!("{}{}",t.format(*z),z.text())),
+        Value::Temporal(t) => Some(t.format(zone)),
+        Value::Json(j) => Some(j.as_str().to_string()),
+        Value::Jsonb(j) => Some(j.to_string()),
+        Value::JsonPath(p) => Some(p.to_string()),
+        Value::Enum(_,_,s) => Some(s.clone()),
+        Value::Record(_,fields) => {
+            let mut parts = Vec::new();
+            for (_,v) in fields {
+                let mut s = String::new();
+                if let Some(value) = format_in(v,zone) {
+                    if value.is_empty() || value.chars().any(|c| c.is_ascii_whitespace() || matches!(c,','|'('|')'|'"'|'\\')) {
+                        s.push('"');
+                        for c in value.chars() {
+                            if c == '"' || c == '\\' { s.push(c); }
+                            s.push(c);
+                        }
+                        s.push('"');
+                    } else { s = value; }
+                }
+                parts.push(s);
+            }
+            Some(format!("({})",parts.join(",")))
+        }
+        Value::Array(_,a) => Some(crate::arrays::output(a,zone)),
+        Value::SearchRecord(fields) => {
+            let mut out = String::new();
+            out.push('(');
+            for (i,field) in fields.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                if let Some(v) = format_in(field,zone) {
+                    let quote = v.is_empty() || v.chars().any(|c| c.is_ascii_whitespace()
+                        || matches!(c,','|'('|')'|'"'|'\\'));
+                    if quote { out.push('"'); }
+                    for c in v.chars() {
+                        if matches!(c,'"'|'\\') { out.push(c); }
+                        out.push(c);
+                    }
+                    if quote { out.push('"'); }
+                }
+            }
+            out.push(')');
+            Some(out)
+        }
+        Value::Int2(v) => Some(v.to_string()),
+        Value::Float4(v) => Some(builtins::numbers::real_out(*v,1)),
+        Value::Bytea(v) => Some(builtins::bytea::output(v,true)),
+        Value::Uuid(v) => Some(v.output()),
+        Value::Inet(v) => Some(v.format(net::Kind::Inet)),
+        Value::Cidr(v) => Some(v.format(net::Kind::Cidr)),
+        Value::Macaddr(v) => Some(v.format()),
+        Value::Macaddr8(v) => Some(v.format()),
+        Value::Range(t,v) => Some(v.format(t.multi(),zone)),
+        Value::Null => None,
+        Value::Bool(b) => Some(String::from(if *b { "t" } else { "f" })),
+        Value::Int4(n) => Some(n.to_string()),
+        Value::Int8(n) => Some(n.to_string()),
+        Value::Number(d) => Some(d.to_string()),
+        Value::Float8(f) => Some(format_float8(*f)),
+        Value::Text(s) | Value::Bpchar(s) => Some(s.clone()),
+    }
+}
+
+fn invalid(ty: Type, input: &str) -> SqlError {
+    SqlError::new(
+        codes::INVALID_TEXT_REPRESENTATION,
+        format!("invalid input syntax for type {}: \"{}\"", ty.name(), input),
+    )
+}
+
+fn out_of_range(ty: Type, input: &str) -> SqlError {
+    SqlError::new(
+        codes::NUMERIC_VALUE_OUT_OF_RANGE,
+        format!("value \"{}\" is out of range for type {}", input, ty.name()),
+    )
+}
+
+/// PostgreSQL's whitespace for number and boolean input: space, tab, newline, carriage return,
+/// vertical tab and form feed.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}')
+}
+
+/// Parses an integer the way PostgreSQL's `int4in` and `int8in` do: optional surrounding
+/// whitespace, an optional sign, and digits: decimal, or hexadecimal, octal or binary after a
+/// `0x`, `0o` or `0b` prefix. Single underscores may separate digits, as in `1_000`.
+fn parse_integer(input: &str, ty: Type) -> Result<i64, SqlError> {
+    let trimmed = input.trim_matches(is_space);
+    let (negative, unsigned) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    let prefixed = |lower: &str, upper: &str| unsigned.strip_prefix(lower).or_else(|| unsigned.strip_prefix(upper));
+    let (radix, body) = if let Some(rest) = prefixed("0x", "0X") {
+        (16, rest)
+    } else if let Some(rest) = prefixed("0o", "0O") {
+        (8, rest)
+    } else if let Some(rest) = prefixed("0b", "0B") {
+        (2, rest)
+    } else {
+        (10, unsigned)
+    };
+    let chars: Vec<char> = body.chars().collect();
+    let mut value: i64 = 0;
+    let mut digits = 0usize;
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '_' {
+            // An underscore must be followed by a digit, and a decimal number can't start with one.
+            let next_is_digit = chars.get(i + 1).map_or(false, |n| n.is_digit(radix));
+            if !next_is_digit || (radix == 10 && i == 0) {
+                return Err(invalid(ty, input));
+            }
+            continue;
+        }
+        let digit = match c.to_digit(radix) {
+            Some(d) => d as i64,
+            None => return Err(invalid(ty, input)),
+        };
+        digits += 1;
+        let next = value
+            .checked_mul(radix as i64)
+            .and_then(|v| if negative { v.checked_sub(digit) } else { v.checked_add(digit) });
+        value = match next {
+            Some(v) => v,
+            None => return Err(out_of_range(ty, input)),
+        };
+    }
+    if digits == 0 {
+        return Err(invalid(ty, input));
+    }
+    Ok(value)
+}
+
+fn parse_bool(input: &str) -> Result<bool, SqlError> {
+    let word = input.trim_matches(is_space).to_ascii_lowercase();
+    if word.is_empty() {
+        return Err(invalid(Type::Bool, input));
+    }
+    let result = match word.as_str() {
+        "1" => Some(true),
+        "0" => Some(false),
+        // "o" alone is ambiguous between "on" and "off".
+        "o" => None,
+        _ if "true".starts_with(word.as_str()) || "yes".starts_with(word.as_str()) => Some(true),
+        _ if "false".starts_with(word.as_str()) || "no".starts_with(word.as_str()) => Some(false),
+        "on" => Some(true),
+        _ if word.len() >= 2 && "off".starts_with(word.as_str()) => Some(false),
+        _ => None,
+    };
+    result.ok_or_else(|| invalid(Type::Bool, input))
+}
+
+/// Parses a string into a value of the type, as PostgreSQL's input functions do.
+pub fn parse_text(ty: Type, input: &str) -> Result<Value, SqlError> {
+    parse_in(ty, input, Clock::new(Zone::UTC, 0)?)
+}
+
+pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> {
+    match ty {
+        Type::Bool => parse_bool(input).map(Value::Bool),
+        Type::Int4 => {
+            let n = parse_integer(input, Type::Int4)?;
+            if n < i32::MIN as i64 || n > i32::MAX as i64 {
+                return Err(out_of_range(Type::Int4, input));
+            }
+            Ok(Value::Int4(n as i32))
+        }
+        Type::Int8 => parse_integer(input, Type::Int8).map(Value::Int8),
+        Type::Timetz => {
+            let t = clock.parse(crate::TimeKind::Time,input)?;
+            let z = match input.rfind(|c| c == '+' || c == '-').and_then(|i| input.get(i..)) {
+                Some(offset) => Zone::parse_iso(offset)?,
+                None => clock.zone,
+            };
+            Ok(Value::Timetz(t,z))
+        }
+        Type::Json => json::Json::parse(input).map(Value::Json),
+        Type::Jsonb => json::Jsonb::parse(input).map(Value::Jsonb),
+        Type::JsonPath => json::JsonPath::parse(input).map(Value::JsonPath),
+        Type::Array(_) => crate::arrays::parse(ty,input,clock),
+        Type::Int2 => builtins::numbers::smallint(input).map(Value::Int2),
+        Type::Float4 => builtins::numbers::float4(input).map(Value::Float4),
+        Type::Bytea => builtins::bytea::input(input).map(Value::Bytea),
+        Type::Uuid => crate::Uuid::input(input).map(Value::Uuid),
+        Type::Inet => net::Inet::parse(net::Kind::Inet,input).map(Value::Inet),
+        Type::Cidr => net::Inet::parse(net::Kind::Cidr,input).map(Value::Cidr),
+        Type::Macaddr => net::MacAddr::parse(input).map(Value::Macaddr),
+        Type::Macaddr8 => net::MacAddr8::parse(input).map(Value::Macaddr8),
+        _ if ty.family().is_some() => crate::spans::parse(ty,input,clock),
+        Type::Numeric => Numeric::parse(input).map(Value::Number),
+        Type::Date | Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval =>
+            clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),
+        Type::Float8 => builtins::numbers::float8(input).map(Value::Float8),
+        Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
+        Type::Named(_) | Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
+        _ => Err(invalid(ty,input)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn float(f: f64) -> String {
+        format_float8(f)
+    }
+
+    #[test]
+    fn formats_floats_like_postgres() {
+        assert!(float(1.5) == "1.5");
+        assert!(float(0.1) == "0.1");
+        assert!(float(100.0) == "100");
+        assert!(float(1e100) == "1e+100");
+        assert!(float(1e-7) == "1e-07");
+        assert!(float(0.0001) == "0.0001");
+        assert!(float(0.00001) == "1e-05");
+        assert!(float(1e14) == "100000000000000");
+        assert!(float(1e15) == "1e+15");
+        assert!(float(123456789012345680.0) == "1.2345678901234568e+17");
+        assert!(float(-2.5) == "-2.5");
+        assert!(float(-0.0) == "-0");
+        assert!(float(0.0) == "0");
+        assert!(float(f64::INFINITY) == "Infinity");
+        assert!(float(f64::NEG_INFINITY) == "-Infinity");
+        assert!(float(f64::NAN) == "NaN");
+        assert!(float(1.0 / 3.0) == "0.3333333333333333");
+    }
+
+    #[test]
+    fn parses_integers_like_postgres() {
+        assert!(parse_text(Type::Int4, " 42 ") == Ok(Value::Int4(42)));
+        assert!(parse_text(Type::Int4, "-2147483648") == Ok(Value::Int4(i32::MIN)));
+        assert!(parse_text(Type::Int4, "+7") == Ok(Value::Int4(7)));
+        assert!(parse_text(Type::Int8, "-9223372036854775808") == Ok(Value::Int8(i64::MIN)));
+        assert!(parse_text(Type::Int4, "0x1A") == Ok(Value::Int4(26)));
+        assert!(parse_text(Type::Int4, "-0o17") == Ok(Value::Int4(-15)));
+        assert!(parse_text(Type::Int4, "0b101") == Ok(Value::Int4(5)));
+        assert!(parse_text(Type::Int4, "1_000") == Ok(Value::Int4(1000)));
+        assert!(parse_text(Type::Int4, "0x_1") == Ok(Value::Int4(1)));
+        for bad in ["_1", "1_", "1__0", "0x", "0b2", ""] {
+            assert!(parse_text(Type::Int4, bad).is_err());
+        }
+        assert!(parse_text(Type::Float8, "1e-400").is_err());
+        assert!(parse_text(Type::Float8, "0e-400") == Ok(Value::Float8(0.0)));
+        let too_big = parse_text(Type::Int4, "2147483648");
+        assert!(matches!(too_big, Err(ref e) if e.code == codes::NUMERIC_VALUE_OUT_OF_RANGE));
+        let bad = parse_text(Type::Int4, "1.5");
+        assert!(matches!(bad, Err(ref e) if e.code == codes::INVALID_TEXT_REPRESENTATION
+            && e.message == "invalid input syntax for type integer: \"1.5\""));
+        assert!(parse_text(Type::Int4, "").is_err());
+        assert!(parse_text(Type::Int4, "-").is_err());
+        assert!(parse_text(Type::Int8, "99999999999999999999").is_err());
+    }
+
+    #[test]
+    fn parses_floats_and_booleans() {
+        assert!(parse_text(Type::Float8, " 1.5e3 ") == Ok(Value::Float8(1500.0)));
+        assert!(parse_text(Type::Float8, "-Infinity") == Ok(Value::Float8(f64::NEG_INFINITY)));
+        assert!(parse_text(Type::Float8, "abc").is_err());
+        assert!(parse_text(Type::Float8, "1e400").is_err());
+        assert!(parse_text(Type::Bool, "t") == Ok(Value::Bool(true)));
+        assert!(parse_text(Type::Bool, " YES ") == Ok(Value::Bool(true)));
+        assert!(parse_text(Type::Bool, "of") == Ok(Value::Bool(false)));
+        assert!(parse_text(Type::Bool, "0") == Ok(Value::Bool(false)));
+        assert!(parse_text(Type::Bool, "o").is_err());
+        assert!(parse_text(Type::Bool, "maybe").is_err());
+    }
+
+    #[test]
+    fn formats_values() {
+        assert!(format_text(&Value::Null) == None);
+        assert!(format_text(&Value::Bool(true)) == Some(String::from("t")));
+        assert!(format_text(&Value::Int8(-5)) == Some(String::from("-5")));
+        assert!(format_text(&Value::Text(String::from("hé"))) == Some(String::from("hé")));
+    }
+}

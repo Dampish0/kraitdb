@@ -1,0 +1,1558 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE ROLE ox_owner;
+--
+tag: CREATE ROLE
+
+=== #2 (line 3)
+CREATE ROLE ox_reader;
+--
+tag: CREATE ROLE
+
+=== #3 (line 4)
+CREATE ROLE ox_next;
+--
+tag: CREATE ROLE
+
+=== #4 (line 5)
+GRANT CREATE ON SCHEMA public TO ox_owner,ox_reader,ox_next;
+--
+tag: GRANT
+
+=== #5 (line 6)
+CREATE TABLE ox_base(id int PRIMARY KEY,n int NOT NULL,secret text);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+INSERT INTO ox_base VALUES(1,10,'hidden'),(2,20,'other'),(3,30,'private');
+--
+tag: INSERT 0 3
+
+=== #7 (line 8)
+GRANT SELECT(id,n),INSERT(id,n),UPDATE(n),DELETE ON ox_base TO ox_owner;
+--
+tag: GRANT
+
+=== #8 (line 9)
+SET ROLE ox_owner;
+--
+tag: SET
+
+=== #9 (line 10)
+CREATE VIEW ox_v AS SELECT id,n FROM ox_base WHERE n>0 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #10 (line 11)
+CREATE VIEW ox_inv WITH (security_invoker=true) AS SELECT id,n FROM ox_base;
+--
+tag: CREATE VIEW
+
+=== #11 (line 12)
+CREATE VIEW ox_outer AS SELECT id FROM ox_inv;
+--
+tag: CREATE VIEW
+
+=== #12 (line 13)
+CREATE VIEW ox_nested WITH (security_invoker=true) AS SELECT id FROM ox_v;
+--
+tag: CREATE VIEW
+
+=== #13 (line 14)
+CREATE MATERIALIZED VIEW ox_snap AS SELECT id,n FROM ox_base;
+--
+tag: SELECT 3
+
+=== #14 (line 15)
+SELECT viewname,viewowner FROM pg_views WHERE viewname LIKE 'ox_%' ORDER BY 1;
+--
+columns: viewname (name 19) | viewowner (name 19)
+row: ox_inv | ox_owner
+row: ox_nested | ox_owner
+row: ox_outer | ox_owner
+row: ox_v | ox_owner
+tag: SELECT 4
+
+=== #15 (line 16)
+SELECT matviewname,matviewowner FROM pg_matviews WHERE matviewname='ox_snap';
+--
+columns: matviewname (name 19) | matviewowner (name 19)
+row: ox_snap | ox_owner
+tag: SELECT 1
+
+=== #16 (line 17)
+RESET ROLE;
+--
+tag: RESET
+
+=== #17 (line 18)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #18 (line 19)
+SELECT * FROM ox_v;
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #19 (line 20)
+TABLE ox_snap;
+--
+ERROR 42501 permission denied for materialized view ox_snap
+
+=== #20 (line 21)
+INSERT INTO ox_v VALUES(4,40);
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #21 (line 22)
+UPDATE ox_v SET n=0;
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #22 (line 23)
+DELETE FROM ox_v;
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #23 (line 24)
+REFRESH MATERIALIZED VIEW ox_snap;
+--
+ERROR 42501 permission denied for materialized view ox_snap
+
+=== #24 (line 25)
+DROP MATERIALIZED VIEW ox_snap;
+--
+ERROR 42501 must be owner of materialized view ox_snap
+
+=== #25 (line 26)
+DROP VIEW ox_v;
+--
+ERROR 42501 must be owner of view ox_v
+
+=== #26 (line 27)
+ALTER VIEW ox_v OWNER TO ox_reader;
+--
+ERROR 42501 must be owner of view ox_v
+
+=== #27 (line 28)
+CREATE OR REPLACE VIEW ox_v AS SELECT id,n FROM ox_base;
+--
+ERROR 42501 must be owner of view ox_v
+
+=== #28 (line 29)
+RESET ROLE;
+--
+tag: RESET
+
+=== #29 (line 30)
+GRANT SELECT(id) ON ox_v TO ox_reader;
+--
+tag: GRANT
+
+=== #30 (line 31)
+GRANT SELECT ON ox_inv,ox_outer,ox_nested,ox_snap TO ox_reader;
+--
+tag: GRANT
+
+=== #31 (line 32)
+SELECT has_table_privilege('ox_reader','ox_v','SELECT'),has_column_privilege('ox_reader','ox_v','id','SELECT');
+--
+columns: has_table_privilege (bool 16) | has_column_privilege (bool 16)
+row: f | t
+tag: SELECT 1
+
+=== #32 (line 33)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #33 (line 34)
+SELECT id FROM ox_v ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #34 (line 35)
+SELECT n FROM ox_v;
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #35 (line 36)
+SELECT id FROM ox_v WHERE n>0;
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #36 (line 37)
+SELECT * FROM ox_inv;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #37 (line 38)
+SELECT * FROM ox_outer;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #38 (line 39)
+SELECT * FROM ox_nested ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #39 (line 40)
+SELECT * FROM ox_snap ORDER BY id;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 10
+row: 2 | 20
+row: 3 | 30
+tag: SELECT 3
+
+=== #40 (line 41)
+REFRESH MATERIALIZED VIEW ox_snap;
+--
+ERROR 42501 permission denied for materialized view ox_snap
+
+=== #41 (line 42)
+RESET ROLE;
+--
+tag: RESET
+
+=== #42 (line 43)
+GRANT SELECT,INSERT,UPDATE,DELETE ON ox_v TO ox_reader;
+--
+tag: GRANT
+
+=== #43 (line 44)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #44 (line 45)
+INSERT INTO ox_v VALUES(4,40) RETURNING id;
+--
+columns: id (int4 23)
+row: 4
+tag: INSERT 0 1
+
+=== #45 (line 46)
+UPDATE ox_v SET n=n+1 WHERE id=4 RETURNING n;
+--
+columns: n (int4 23)
+row: 41
+tag: UPDATE 1
+
+=== #46 (line 47)
+UPDATE ox_v SET id=5 WHERE id=4;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #47 (line 48)
+UPDATE ox_v SET n=-1 WHERE id=4;
+--
+ERROR 44000 new row violates check option for view "ox_v"
+
+=== #48 (line 49)
+DELETE FROM ox_v WHERE id=4 RETURNING id;
+--
+columns: id (int4 23)
+row: 4
+tag: DELETE 1
+
+=== #49 (line 50)
+SELECT * FROM ox_base;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #50 (line 51)
+RESET ROLE;
+--
+tag: RESET
+
+=== #51 (line 52)
+REVOKE SELECT(n) ON ox_base FROM ox_owner;
+--
+tag: REVOKE
+
+=== #52 (line 53)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #53 (line 54)
+SELECT id FROM ox_v;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #54 (line 55)
+SELECT count(*) FROM ox_snap;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #55 (line 56)
+RESET ROLE;
+--
+tag: RESET
+
+=== #56 (line 57)
+GRANT SELECT(n) ON ox_base TO ox_owner;
+--
+tag: GRANT
+
+=== #57 (line 58)
+ALTER VIEW ox_v SET (security_invoker=true);
+--
+tag: ALTER VIEW
+
+=== #58 (line 59)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #59 (line 60)
+SELECT * FROM ox_v;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #60 (line 61)
+UPDATE ox_v SET n=50;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #61 (line 62)
+RESET ROLE;
+--
+tag: RESET
+
+=== #62 (line 63)
+ALTER VIEW ox_v RESET (security_invoker);
+--
+tag: ALTER VIEW
+
+=== #63 (line 64)
+ALTER ROLE ox_owner RENAME TO ox_author;
+--
+tag: ALTER ROLE
+
+=== #64 (line 65)
+CREATE ROLE ox_owner;
+--
+tag: CREATE ROLE
+
+=== #65 (line 66)
+SET ROLE ox_owner;
+--
+tag: SET
+
+=== #66 (line 67)
+SELECT * FROM ox_v;
+--
+ERROR 42501 permission denied for view ox_v
+
+=== #67 (line 68)
+DROP VIEW ox_inv;
+--
+ERROR 42501 must be owner of view ox_inv
+
+=== #68 (line 69)
+RESET ROLE;
+--
+tag: RESET
+
+=== #69 (line 70)
+DROP ROLE ox_owner;
+--
+tag: DROP ROLE
+
+=== #70 (line 71)
+SELECT pg_get_userbyid(relowner),relacl::text FROM pg_class WHERE relname='ox_snap';
+--
+columns: pg_get_userbyid (name 19) | relacl (text 25)
+row: ox_author | {ox_author=arwdDxtm/ox_author,ox_reader=r/ox_author}
+tag: SELECT 1
+
+=== #71 (line 73)
+ALTER TABLE ox_base ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #72 (line 74)
+CREATE POLICY ox_nothing ON ox_base FOR SELECT TO ox_author;
+--
+tag: CREATE POLICY
+
+=== #73 (line 75)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #74 (line 76)
+SELECT * FROM ox_v;
+--
+columns: id (int4 23) | n (int4 23)
+tag: SELECT 0
+
+=== #75 (line 77)
+RESET ROLE;
+--
+tag: RESET
+
+=== #76 (line 78)
+CREATE POLICY ox_sel ON ox_base FOR SELECT TO ox_author USING(id<=2);
+--
+tag: CREATE POLICY
+
+=== #77 (line 79)
+CREATE POLICY ox_other ON ox_base FOR SELECT TO ox_reader USING(id=3);
+--
+tag: CREATE POLICY
+
+=== #78 (line 80)
+CREATE POLICY ox_mod ON ox_base FOR UPDATE TO ox_author USING(id>=2 AND n<=40);
+--
+tag: CREATE POLICY
+
+=== #79 (line 81)
+CREATE POLICY ox_del ON ox_base FOR DELETE TO ox_author USING(id>=2);
+--
+tag: CREATE POLICY
+
+=== #80 (line 82)
+CREATE POLICY ox_ins ON ox_base FOR INSERT TO ox_author WITH CHECK(id>5);
+--
+tag: CREATE POLICY
+
+=== #81 (line 83)
+GRANT SELECT(id,n) ON ox_base TO ox_reader;
+--
+tag: GRANT
+
+=== #82 (line 84)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #83 (line 85)
+SELECT * FROM ox_inv;
+--
+columns: id (int4 23) | n (int4 23)
+row: 3 | 30
+tag: SELECT 1
+
+=== #84 (line 86)
+SELECT * FROM ox_outer;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #85 (line 87)
+SELECT * FROM ox_v ORDER BY 1;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 10
+row: 2 | 20
+tag: SELECT 2
+
+=== #86 (line 88)
+SELECT * FROM ox_nested ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #87 (line 89)
+SELECT x.id FROM ox_v x JOIN ox_inv y ON x.id=y.id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #88 (line 90)
+SELECT id FROM ox_v WHERE id=3;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #89 (line 91)
+SELECT id FROM ox_v WHERE id=1;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #90 (line 92)
+UPDATE ox_v SET n=n+1 WHERE id>=1 RETURNING id;
+--
+columns: id (int4 23)
+row: 2
+tag: UPDATE 1
+
+=== #91 (line 93)
+UPDATE ox_v SET n=45 WHERE id=2;
+--
+ERROR 42501 new row violates row-level security policy for table "ox_base"
+
+=== #92 (line 94)
+INSERT INTO ox_v VALUES(5,15);
+--
+ERROR 42501 new row violates row-level security policy for table "ox_base"
+
+=== #93 (line 95)
+INSERT INTO ox_v VALUES(7,15);
+--
+tag: INSERT 0 1
+
+=== #94 (line 96)
+DELETE FROM ox_v WHERE id>=2 RETURNING id;
+--
+columns: id (int4 23)
+row: 2
+tag: DELETE 1
+
+=== #95 (line 97)
+SELECT * FROM ox_snap ORDER BY 1;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 10
+row: 2 | 20
+row: 3 | 30
+tag: SELECT 3
+
+=== #96 (line 98)
+RESET ROLE;
+--
+tag: RESET
+
+=== #97 (line 99)
+REFRESH MATERIALIZED VIEW ox_snap;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #98 (line 100)
+SELECT * FROM ox_snap ORDER BY 1;
+--
+columns: id (int4 23) | n (int4 23)
+row: 1 | 10
+tag: SELECT 1
+
+=== #99 (line 101)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: krait
+tag: SELECT 1
+
+=== #100 (line 102)
+CREATE MATERIALIZED VIEW ox_identity AS SELECT current_user::text AS who;
+--
+tag: SELECT 1
+
+=== #101 (line 103)
+ALTER MATERIALIZED VIEW ox_identity OWNER TO ox_author;
+--
+tag: ALTER MATERIALIZED VIEW
+
+=== #102 (line 104)
+REFRESH MATERIALIZED VIEW ox_identity;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #103 (line 105)
+TABLE ox_identity;
+--
+columns: who (text 25)
+row: ox_author
+tag: SELECT 1
+
+=== #104 (line 106)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: krait
+tag: SELECT 1
+
+=== #105 (line 107)
+DROP MATERIALIZED VIEW ox_identity;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #106 (line 109)
+CREATE DOMAIN ox_positive AS int CHECK(VALUE>0);
+--
+tag: CREATE DOMAIN
+
+=== #107 (line 110)
+CREATE TABLE ox_sensitive(k int PRIMARY KEY,n int NOT NULL,d ox_positive,hidden text DEFAULT 'never print');
+--
+tag: CREATE TABLE
+
+=== #108 (line 111)
+CREATE VIEW ox_write AS SELECT k,n,d FROM ox_sensitive;
+--
+tag: CREATE VIEW
+
+=== #109 (line 112)
+GRANT INSERT,UPDATE ON ox_write TO ox_reader;
+--
+tag: GRANT
+
+=== #110 (line 113)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #111 (line 114)
+INSERT INTO ox_write VALUES(1,1,1);
+--
+tag: INSERT 0 1
+
+=== #112 (line 115)
+INSERT INTO ox_write VALUES(1,2,2);
+--
+ERROR 23505 duplicate key value violates unique constraint "ox_sensitive_pkey"
+
+=== #113 (line 116)
+UPDATE ox_write SET n=NULL;
+--
+ERROR 23502 null value in column "n" of relation "ox_sensitive" violates not-null constraint [DETAIL: Failing row contains (n) = (null).]
+
+=== #114 (line 117)
+UPDATE ox_write SET d=-1;
+--
+ERROR 23514 value for domain ox_positive violates check constraint "ox_positive_check"
+
+=== #115 (line 118)
+RESET ROLE;
+--
+tag: RESET
+
+=== #116 (line 119)
+ALTER TABLE ox_sensitive ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #117 (line 120)
+ALTER VIEW ox_write OWNER TO ox_author;
+--
+tag: ALTER VIEW
+
+=== #118 (line 121)
+GRANT INSERT,UPDATE ON ox_sensitive TO ox_author;
+--
+tag: GRANT
+
+=== #119 (line 122)
+CREATE POLICY ox_all ON ox_sensitive FOR ALL TO ox_author USING(true);
+--
+tag: CREATE POLICY
+
+=== #120 (line 123)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #121 (line 124)
+INSERT INTO ox_write VALUES(1,2,2);
+--
+ERROR 23505 duplicate key value violates unique constraint "ox_sensitive_pkey"
+
+=== #122 (line 125)
+UPDATE ox_write SET n=NULL;
+--
+ERROR 23502 null value in column "n" of relation "ox_sensitive" violates not-null constraint
+
+=== #123 (line 126)
+UPDATE ox_write SET d=-2;
+--
+ERROR 23514 value for domain ox_positive violates check constraint "ox_positive_check"
+
+=== #124 (line 127)
+RESET ROLE;
+--
+tag: RESET
+
+=== #125 (line 128)
+DROP VIEW ox_write;
+--
+tag: DROP VIEW
+
+=== #126 (line 129)
+DROP TABLE ox_sensitive;
+--
+tag: DROP TABLE
+
+=== #127 (line 130)
+DROP DOMAIN ox_positive;
+--
+tag: DROP DOMAIN
+
+=== #128 (line 132)
+CREATE TABLE ox_pinned(i integer);
+--
+tag: CREATE TABLE
+
+=== #129 (line 133)
+INSERT INTO ox_pinned VALUES(42);
+--
+tag: INSERT 0 1
+
+=== #130 (line 134)
+CREATE VIEW ox_sub AS SELECT (SELECT i FROM ox_pinned) AS result;
+--
+tag: CREATE VIEW
+
+=== #131 (line 135)
+GRANT SELECT ON ox_sub TO ox_reader;
+--
+tag: GRANT
+
+=== #132 (line 136)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #133 (line 137)
+CREATE TEMP TABLE ox_pinned(i integer);
+--
+tag: CREATE TABLE
+
+=== #134 (line 138)
+INSERT INTO ox_pinned VALUES(9);
+--
+tag: INSERT 0 1
+
+=== #135 (line 139)
+SELECT * FROM ox_sub;
+--
+columns: result (int4 23)
+row: 42
+tag: SELECT 1
+
+=== #136 (line 140)
+DROP TABLE ox_pinned;
+--
+tag: DROP TABLE
+
+=== #137 (line 141)
+RESET ROLE;
+--
+tag: RESET
+
+=== #138 (line 142)
+DROP VIEW ox_sub;
+--
+tag: DROP VIEW
+
+=== #139 (line 143)
+DROP TABLE ox_pinned;
+--
+tag: DROP TABLE
+
+=== #140 (line 145)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #141 (line 146)
+CREATE VIEW ox_later AS SELECT secret FROM ox_base;
+--
+tag: CREATE VIEW
+
+=== #142 (line 147)
+CREATE MATERIALIZED VIEW ox_empty AS SELECT secret FROM ox_base WITH NO DATA;
+--
+tag: CREATE MATERIALIZED VIEW
+
+=== #143 (line 148)
+TABLE ox_later;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #144 (line 149)
+REFRESH MATERIALIZED VIEW ox_empty;
+--
+ERROR 42501 permission denied for table ox_base
+
+=== #145 (line 150)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: ox_reader
+tag: SELECT 1
+
+=== #146 (line 151)
+RESET ROLE;
+--
+tag: RESET
+
+=== #147 (line 152)
+GRANT SELECT(secret) ON ox_base TO ox_reader;
+--
+tag: GRANT
+
+=== #148 (line 153)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #149 (line 154)
+TABLE ox_later;
+--
+columns: secret (text 25)
+row: private
+tag: SELECT 1
+
+=== #150 (line 155)
+REFRESH MATERIALIZED VIEW ox_empty;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #151 (line 156)
+TABLE ox_empty;
+--
+columns: secret (text 25)
+row: private
+tag: SELECT 1
+
+=== #152 (line 157)
+DROP VIEW ox_later;
+--
+tag: DROP VIEW
+
+=== #153 (line 158)
+DROP MATERIALIZED VIEW ox_empty;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #154 (line 159)
+RESET ROLE;
+--
+tag: RESET
+
+=== #155 (line 161)
+CREATE TABLE ox_signed(i int,n int);
+--
+tag: CREATE TABLE
+
+=== #156 (line 162)
+CREATE VIEW ox_positive_view AS SELECT i,n FROM ox_signed WHERE n>0 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #157 (line 163)
+CREATE FUNCTION ox_swap() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.n := -NEW.n; RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #158 (line 164)
+CREATE TRIGGER ox_swap BEFORE INSERT ON ox_signed FOR EACH ROW EXECUTE FUNCTION ox_swap();
+--
+tag: CREATE TRIGGER
+
+=== #159 (line 165)
+GRANT SELECT,INSERT ON ox_positive_view TO ox_reader;
+--
+tag: GRANT
+
+=== #160 (line 166)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #161 (line 167)
+INSERT INTO ox_positive_view VALUES(1,1);
+--
+ERROR 44000 new row violates check option for view "ox_positive_view"
+
+=== #162 (line 168)
+INSERT INTO ox_positive_view VALUES(2,-2) RETURNING n;
+--
+columns: n (int4 23)
+row: 2
+tag: INSERT 0 1
+
+=== #163 (line 169)
+TABLE ox_positive_view;
+--
+columns: i (int4 23) | n (int4 23)
+row: 2 | 2
+tag: SELECT 1
+
+=== #164 (line 170)
+RESET ROLE;
+--
+tag: RESET
+
+=== #165 (line 171)
+DROP VIEW ox_positive_view;
+--
+tag: DROP VIEW
+
+=== #166 (line 172)
+DROP TABLE ox_signed;
+--
+tag: DROP TABLE
+
+=== #167 (line 173)
+DROP FUNCTION ox_swap();
+--
+tag: DROP FUNCTION
+
+=== #168 (line 175)
+CREATE TABLE ox_log(id integer, who text);
+--
+tag: CREATE TABLE
+
+=== #169 (line 176)
+CREATE VIEW ox_proxy AS SELECT id FROM ox_log;
+--
+tag: CREATE VIEW
+
+=== #170 (line 177)
+CREATE FUNCTION ox_trigger() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO ox_log VALUES(NEW.id,current_user); RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #171 (line 178)
+CREATE TRIGGER ox_write INSTEAD OF INSERT ON ox_proxy FOR EACH ROW EXECUTE FUNCTION ox_trigger();
+--
+tag: CREATE TRIGGER
+
+=== #172 (line 179)
+GRANT INSERT ON ox_proxy TO ox_reader;
+--
+tag: GRANT
+
+=== #173 (line 180)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #174 (line 181)
+INSERT INTO ox_proxy VALUES(1);
+--
+ERROR 42501 permission denied for table ox_log
+
+=== #175 (line 182)
+RESET ROLE;
+--
+tag: RESET
+
+=== #176 (line 183)
+GRANT INSERT ON ox_log TO ox_reader;
+--
+tag: GRANT
+
+=== #177 (line 184)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #178 (line 185)
+INSERT INTO ox_proxy VALUES(2);
+--
+tag: INSERT 0 1
+
+=== #179 (line 186)
+RESET ROLE;
+--
+tag: RESET
+
+=== #180 (line 187)
+REVOKE INSERT ON ox_log FROM ox_reader;
+--
+tag: REVOKE
+
+=== #181 (line 188)
+CREATE OR REPLACE FUNCTION ox_trigger() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_catalog AS $$BEGIN INSERT INTO ox_log VALUES(NEW.id,current_user); RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #182 (line 189)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #183 (line 190)
+INSERT INTO ox_proxy VALUES(3);
+--
+tag: INSERT 0 1
+
+=== #184 (line 191)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: ox_reader
+tag: SELECT 1
+
+=== #185 (line 192)
+RESET ROLE;
+--
+tag: RESET
+
+=== #186 (line 193)
+TABLE ox_log;
+--
+columns: id (int4 23) | who (text 25)
+row: 2 | ox_reader
+row: 3 | krait
+tag: SELECT 2
+
+=== #187 (line 194)
+DROP VIEW ox_proxy;
+--
+tag: DROP VIEW
+
+=== #188 (line 195)
+DROP FUNCTION ox_trigger();
+--
+tag: DROP FUNCTION
+
+=== #189 (line 196)
+DROP TABLE ox_log;
+--
+tag: DROP TABLE
+
+=== #190 (line 198)
+SET ROLE ox_author;
+--
+tag: SET
+
+=== #191 (line 199)
+CREATE TYPE ox_enum AS ENUM('a','b');
+--
+tag: CREATE TYPE
+
+=== #192 (line 200)
+CREATE DOMAIN ox_domain AS integer CHECK(VALUE>0);
+--
+tag: CREATE DOMAIN
+
+=== #193 (line 201)
+CREATE TYPE ox_record AS (id integer,label text);
+--
+tag: CREATE TYPE
+
+=== #194 (line 202)
+REVOKE USAGE ON TYPE ox_enum,ox_domain,ox_record FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #195 (line 203)
+SELECT typname,pg_get_userbyid(typowner),typacl::text FROM pg_type WHERE typname IN ('ox_enum','ox_domain','ox_record') ORDER BY 1;
+--
+columns: typname (name 19) | pg_get_userbyid (name 19) | typacl (text 25)
+row: ox_domain | ox_author | {ox_author=U/ox_author}
+row: ox_enum | ox_author | {ox_author=U/ox_author}
+row: ox_record | ox_author | {ox_author=U/ox_author}
+tag: SELECT 3
+
+=== #196 (line 204)
+RESET ROLE;
+--
+tag: RESET
+
+=== #197 (line 205)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #198 (line 206)
+SELECT has_type_privilege('ox_enum','USAGE'),has_type_privilege('ox_domain','USAGE'),has_type_privilege('ox_record','USAGE');
+--
+columns: has_type_privilege (bool 16) | has_type_privilege (bool 16) | has_type_privilege (bool 16)
+row: f | f | f
+tag: SELECT 1
+
+=== #199 (line 207)
+CREATE TABLE ox_denied(x ox_enum);
+--
+ERROR 42501 permission denied for type ox_enum
+
+=== #200 (line 208)
+CREATE TABLE ox_denied(x ox_domain);
+--
+ERROR 42501 permission denied for type ox_domain
+
+=== #201 (line 209)
+CREATE TABLE ox_denied(x ox_record);
+--
+ERROR 42501 permission denied for type ox_record
+
+=== #202 (line 210)
+SELECT 'a'::ox_enum::text;
+--
+columns: text (text 25)
+row: a
+tag: SELECT 1
+
+=== #203 (line 211)
+ALTER TYPE ox_enum ADD VALUE 'c';
+--
+ERROR 42501 must be owner of type ox_enum
+
+=== #204 (line 212)
+ALTER DOMAIN ox_domain SET NOT NULL;
+--
+ERROR 42501 must be owner of type ox_domain
+
+=== #205 (line 213)
+ALTER TYPE ox_record OWNER TO ox_reader;
+--
+ERROR 42501 must be owner of type ox_record
+
+=== #206 (line 214)
+DROP TYPE ox_enum;
+--
+ERROR 42501 must be owner of type ox_enum
+
+=== #207 (line 215)
+DROP TYPE ox_record;
+--
+ERROR 42501 must be owner of type ox_record
+
+=== #208 (line 216)
+DROP DOMAIN ox_domain;
+--
+ERROR 42501 must be owner of type ox_domain
+
+=== #209 (line 217)
+RESET ROLE;
+--
+tag: RESET
+
+=== #210 (line 218)
+GRANT USAGE ON TYPE ox_enum,ox_record TO ox_reader WITH GRANT OPTION;
+--
+tag: GRANT
+
+=== #211 (line 219)
+GRANT USAGE ON DOMAIN ox_domain TO ox_reader;
+--
+tag: GRANT
+
+=== #212 (line 220)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #213 (line 221)
+GRANT USAGE ON TYPE ox_enum TO ox_next;
+--
+tag: GRANT
+
+=== #214 (line 222)
+SELECT has_type_privilege('ox_next','ox_enum','USAGE');
+--
+columns: has_type_privilege (bool 16)
+row: t
+tag: SELECT 1
+
+=== #215 (line 223)
+CREATE TABLE ox_values(e ox_enum,d ox_domain,c ox_record);
+--
+tag: CREATE TABLE
+
+=== #216 (line 224)
+INSERT INTO ox_values VALUES('b',1,'(2,ok)');
+--
+tag: INSERT 0 1
+
+=== #217 (line 225)
+INSERT INTO ox_values VALUES('a',-3,NULL);
+--
+ERROR 23514 value for domain ox_domain violates check constraint "ox_domain_check"
+
+=== #218 (line 226)
+RESET ROLE;
+--
+tag: RESET
+
+=== #219 (line 227)
+REVOKE USAGE ON TYPE ox_enum FROM ox_reader CASCADE;
+--
+tag: REVOKE
+
+=== #220 (line 228)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #221 (line 229)
+SELECT has_type_privilege('ox_next','ox_enum','USAGE');
+--
+columns: has_type_privilege (bool 16)
+row: f
+tag: SELECT 1
+
+=== #222 (line 230)
+SELECT e::text,d,(c).id FROM ox_values;
+--
+columns: e (text 25) | d (int4 23) | id (int4 23)
+row: b | 1 | 2
+tag: SELECT 1
+
+=== #223 (line 231)
+ALTER TABLE ox_values ADD COLUMN denied ox_enum;
+--
+ERROR 42501 permission denied for type ox_enum
+
+=== #224 (line 232)
+DROP TABLE ox_values;
+--
+tag: DROP TABLE
+
+=== #225 (line 233)
+RESET ROLE;
+--
+tag: RESET
+
+=== #226 (line 234)
+ALTER TYPE ox_enum OWNER TO ox_next;
+--
+tag: ALTER TYPE
+
+=== #227 (line 235)
+ALTER TYPE ox_record OWNER TO ox_next;
+--
+tag: ALTER TYPE
+
+=== #228 (line 236)
+ALTER DOMAIN ox_domain OWNER TO ox_next;
+--
+tag: ALTER DOMAIN
+
+=== #229 (line 237)
+SELECT typname,pg_get_userbyid(typowner) FROM pg_type WHERE typname IN ('ox_enum','ox_domain','ox_record') ORDER BY 1;
+--
+columns: typname (name 19) | pg_get_userbyid (name 19)
+row: ox_domain | ox_next
+row: ox_enum | ox_next
+row: ox_record | ox_next
+tag: SELECT 3
+
+=== #230 (line 239)
+ALTER DEFAULT PRIVILEGES FOR ROLE ox_next REVOKE USAGE ON TYPES FROM PUBLIC;
+--
+tag: ALTER DEFAULT PRIVILEGES
+
+=== #231 (line 240)
+ALTER DEFAULT PRIVILEGES FOR ROLE ox_next GRANT USAGE ON TYPES TO ox_reader;
+--
+tag: ALTER DEFAULT PRIVILEGES
+
+=== #232 (line 241)
+ALTER DEFAULT PRIVILEGES FOR ROLE ox_next IN SCHEMA public GRANT SELECT ON TABLES TO ox_reader;
+--
+tag: ALTER DEFAULT PRIVILEGES
+
+=== #233 (line 242)
+SET ROLE ox_next;
+--
+tag: SET
+
+=== #234 (line 243)
+CREATE TYPE ox_default AS ENUM('one');
+--
+tag: CREATE TYPE
+
+=== #235 (line 244)
+CREATE DOMAIN ox_number AS integer;
+--
+tag: CREATE DOMAIN
+
+=== #236 (line 245)
+CREATE TYPE ox_pair AS (k integer);
+--
+tag: CREATE TYPE
+
+=== #237 (line 246)
+CREATE VIEW ox_public AS SELECT 1 AS id;
+--
+tag: CREATE VIEW
+
+=== #238 (line 247)
+CREATE MATERIALIZED VIEW ox_copy AS SELECT * FROM ox_public;
+--
+tag: SELECT 1
+
+=== #239 (line 248)
+CREATE TEMP TABLE ox_temp(id int);
+--
+tag: CREATE TABLE
+
+=== #240 (line 249)
+INSERT INTO ox_temp VALUES(42);
+--
+tag: INSERT 0 1
+
+=== #241 (line 250)
+SELECT relname,pg_get_userbyid(relowner) FROM pg_class WHERE relname IN ('ox_public','ox_copy','ox_temp') ORDER BY 1;
+--
+columns: relname (name 19) | pg_get_userbyid (name 19)
+row: ox_copy | ox_next
+row: ox_public | ox_next
+row: ox_temp | ox_next
+tag: SELECT 3
+
+=== #242 (line 251)
+SELECT has_type_privilege('ox_reader','ox_default','USAGE'),has_type_privilege('ox_author','ox_default','USAGE');
+--
+columns: has_type_privilege (bool 16) | has_type_privilege (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #243 (line 252)
+RESET ROLE;
+--
+tag: RESET
+
+=== #244 (line 253)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #245 (line 254)
+SELECT has_type_privilege('ox_number','USAGE'),has_type_privilege('ox_pair','USAGE');
+--
+columns: has_type_privilege (bool 16) | has_type_privilege (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #246 (line 255)
+TABLE ox_public;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #247 (line 256)
+TABLE ox_copy;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #248 (line 257)
+TABLE ox_temp;
+--
+ERROR 42501 permission denied for table ox_temp
+
+=== #249 (line 258)
+DROP TABLE ox_temp;
+--
+ERROR 42501 must be owner of table ox_temp
+
+=== #250 (line 259)
+RESET ROLE;
+--
+tag: RESET
+
+=== #251 (line 260)
+GRANT SELECT ON ox_temp TO ox_reader;
+--
+tag: GRANT
+
+=== #252 (line 261)
+SET ROLE ox_reader;
+--
+tag: SET
+
+=== #253 (line 262)
+TABLE ox_temp;
+--
+columns: id (int4 23)
+row: 42
+tag: SELECT 1
+
+=== #254 (line 263)
+RESET ROLE;
+--
+tag: RESET
+
+=== #255 (line 264)
+REASSIGN OWNED BY ox_next TO ox_author;
+--
+tag: REASSIGN OWNED
+
+=== #256 (line 265)
+SELECT relname,pg_get_userbyid(relowner) FROM pg_class WHERE relname IN ('ox_public','ox_copy','ox_temp') ORDER BY 1;
+--
+columns: relname (name 19) | pg_get_userbyid (name 19)
+row: ox_copy | ox_author
+row: ox_public | ox_author
+row: ox_temp | ox_author
+tag: SELECT 3
+
+=== #257 (line 266)
+SELECT typname,pg_get_userbyid(typowner) FROM pg_type WHERE typname IN ('ox_default','ox_number','ox_pair','ox_enum','ox_domain','ox_record') ORDER BY 1;
+--
+columns: typname (name 19) | pg_get_userbyid (name 19)
+row: ox_default | ox_author
+row: ox_domain | ox_author
+row: ox_enum | ox_author
+row: ox_number | ox_author
+row: ox_pair | ox_author
+row: ox_record | ox_author
+tag: SELECT 6
+
+=== #258 (line 267)
+DROP OWNED BY ox_next;
+--
+tag: DROP OWNED
+
+=== #259 (line 268)
+DROP ROLE ox_next;
+--
+tag: DROP ROLE
+
+=== #260 (line 269)
+DROP POLICY ox_nothing ON ox_base;
+--
+tag: DROP POLICY
+
+=== #261 (line 270)
+DROP POLICY ox_sel ON ox_base;
+--
+tag: DROP POLICY
+
+=== #262 (line 271)
+DROP POLICY ox_other ON ox_base;
+--
+tag: DROP POLICY
+
+=== #263 (line 272)
+DROP POLICY ox_mod ON ox_base;
+--
+tag: DROP POLICY
+
+=== #264 (line 273)
+DROP POLICY ox_del ON ox_base;
+--
+tag: DROP POLICY
+
+=== #265 (line 274)
+DROP POLICY ox_ins ON ox_base;
+--
+tag: DROP POLICY
+
+=== #266 (line 275)
+DROP OWNED BY ox_author;
+--
+tag: DROP OWNED
+
+=== #267 (line 276)
+SELECT count(*) FROM pg_class WHERE relname IN ('ox_public','ox_copy','ox_temp','ox_v','ox_snap');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #268 (line 277)
+DROP TABLE ox_base;
+--
+tag: DROP TABLE
+
+=== #269 (line 278)
+DROP OWNED BY ox_reader;
+--
+tag: DROP OWNED
+
+=== #270 (line 279)
+DROP ROLE ox_author,ox_reader;
+--
+tag: DROP ROLE
+
+=== #271 (line 281)
+CREATE TABLE ox_tr (i int);
+--
+tag: CREATE TABLE
+
+=== #272 (line 282)
+INSERT INTO ox_tr VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #273 (line 283)
+CREATE VIEW ox_tr_v AS SELECT * FROM ox_tr;
+--
+tag: CREATE VIEW
+
+=== #274 (line 284)
+CREATE MATERIALIZED VIEW ox_tr_mv AS SELECT * FROM ox_tr;
+--
+tag: SELECT 1
+
+=== #275 (line 285)
+TRUNCATE ox_tr_v;
+--
+ERROR 42809 "ox_tr_v" is not a table
+
+=== #276 (line 286)
+TRUNCATE ox_tr_mv;
+--
+ERROR 42809 "ox_tr_mv" is not a table
+
+=== #277 (line 287)
+TRUNCATE ox_tr, ox_tr_v;
+--
+ERROR 42809 "ox_tr_v" is not a table
+
+=== #278 (line 288)
+SELECT count(*) FROM ox_tr;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #279 (line 289)
+CREATE FUNCTION ox_tr_f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #280 (line 290)
+CREATE TRIGGER ox_t1 BEFORE INSERT ON ox_tr_mv FOR EACH ROW EXECUTE FUNCTION ox_tr_f();
+--
+ERROR 42809 relation "ox_tr_mv" cannot have triggers
+
+=== #281 (line 291)
+CREATE TRIGGER ox_t2 AFTER UPDATE ON ox_tr_mv FOR EACH STATEMENT EXECUTE FUNCTION ox_tr_f();
+--
+ERROR 42809 relation "ox_tr_mv" cannot have triggers
+
+=== #282 (line 292)
+CREATE TRIGGER ox_t3 INSTEAD OF INSERT ON ox_tr_mv FOR EACH ROW EXECUTE FUNCTION ox_tr_f();
+--
+ERROR 42809 relation "ox_tr_mv" cannot have triggers
+
+=== #283 (line 293)
+DROP MATERIALIZED VIEW ox_tr_mv;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #284 (line 294)
+DROP VIEW ox_tr_v;
+--
+tag: DROP VIEW
+
+=== #285 (line 295)
+DROP TABLE ox_tr;
+--
+tag: DROP TABLE
+
+=== #286 (line 296)
+DROP FUNCTION ox_tr_f();
+--
+tag: DROP FUNCTION

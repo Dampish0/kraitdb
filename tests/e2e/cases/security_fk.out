@@ -1,0 +1,975 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE ROLE fk_alice;
+--
+tag: CREATE ROLE
+
+=== #2 (line 2)
+CREATE ROLE fk_mallory LOGIN;
+--
+tag: CREATE ROLE
+
+=== #3 (line 3)
+CREATE SCHEMA fk_a AUTHORIZATION fk_alice;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 4)
+CREATE SCHEMA fk_m AUTHORIZATION fk_mallory;
+--
+tag: CREATE SCHEMA
+
+=== #5 (line 5)
+SET ROLE fk_alice;
+--
+tag: SET
+
+=== #6 (line 6)
+CREATE TABLE fk_a.p (id int PRIMARY KEY, email text UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #7 (line 7)
+INSERT INTO fk_a.p VALUES (1,'x@y'),(2,'z@w');
+--
+tag: INSERT 0 2
+
+=== #8 (line 8)
+GRANT USAGE ON SCHEMA fk_a TO fk_mallory;
+--
+tag: GRANT
+
+=== #9 (line 9)
+RESET ROLE;
+--
+tag: RESET
+
+=== #10 (line 10)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #11 (line 11)
+CREATE TABLE fk_m.probe (e text REFERENCES fk_a.p(email));
+--
+ERROR 42501 permission denied for table p
+
+=== #12 (line 12)
+CREATE TABLE fk_m.c (pid int REFERENCES fk_a.p(id) ON DELETE CASCADE);
+--
+ERROR 42501 permission denied for table p
+
+=== #13 (line 13)
+RESET ROLE;
+--
+tag: RESET
+
+=== #14 (line 14)
+GRANT REFERENCES (id) ON fk_a.p TO fk_mallory;
+--
+tag: GRANT
+
+=== #15 (line 15)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #16 (line 16)
+CREATE TABLE fk_m.probe2 (e text REFERENCES fk_a.p(email));
+--
+ERROR 42501 permission denied for table p
+
+=== #17 (line 17)
+CREATE TABLE fk_m.c2 (pid int REFERENCES fk_a.p(id) ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #18 (line 18)
+CREATE TABLE fk_m.log (who text);
+--
+tag: CREATE TABLE
+
+=== #19 (line 19)
+CREATE FUNCTION fk_m.pwn() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO fk_m.log VALUES (current_user); RETURN OLD; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #20 (line 20)
+CREATE TRIGGER t BEFORE DELETE ON fk_m.c2 FOR EACH ROW EXECUTE FUNCTION fk_m.pwn();
+--
+tag: CREATE TRIGGER
+
+=== #21 (line 21)
+INSERT INTO fk_m.c2 VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #22 (line 22)
+RESET ROLE;
+--
+tag: RESET
+
+=== #23 (line 23)
+DELETE FROM fk_a.p WHERE id = 1;
+--
+tag: DELETE 1
+
+=== #24 (line 24)
+SELECT * FROM fk_m.log;
+--
+columns: who (text 25)
+row: fk_mallory
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT count(*) FROM fk_m.c2;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #26 (line 27)
+CREATE TABLE fk_m.extra (e text, id int);
+--
+tag: CREATE TABLE
+
+=== #27 (line 28)
+ALTER TABLE fk_m.extra OWNER TO fk_mallory;
+--
+tag: ALTER TABLE
+
+=== #28 (line 29)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #29 (line 30)
+ALTER TABLE fk_m.extra ADD CONSTRAINT denied FOREIGN KEY (e) REFERENCES fk_a.p(email);
+--
+ERROR 42501 permission denied for table p
+
+=== #30 (line 31)
+ALTER TABLE fk_m.extra ADD CONSTRAINT allowed FOREIGN KEY (id) REFERENCES fk_a.p(id);
+--
+tag: ALTER TABLE
+
+=== #31 (line 32)
+RESET ROLE;
+--
+tag: RESET
+
+=== #32 (line 33)
+CREATE TABLE fk_a.pair (a int, b int, primary key (a,b));
+--
+tag: CREATE TABLE
+
+=== #33 (line 34)
+GRANT REFERENCES(a) ON fk_a.pair TO fk_mallory;
+--
+tag: GRANT
+
+=== #34 (line 35)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #35 (line 36)
+CREATE TABLE fk_m.pair (a int,b int,FOREIGN KEY (a,b) REFERENCES fk_a.pair);
+--
+ERROR 42501 permission denied for table pair
+
+=== #36 (line 37)
+RESET ROLE;
+--
+tag: RESET
+
+=== #37 (line 38)
+GRANT REFERENCES(b) ON fk_a.pair TO fk_mallory;
+--
+tag: GRANT
+
+=== #38 (line 39)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #39 (line 40)
+CREATE TABLE fk_m.pair_ok (a int,b int,FOREIGN KEY (a,b) REFERENCES fk_a.pair);
+--
+tag: CREATE TABLE
+
+=== #40 (line 41)
+RESET ROLE;
+--
+tag: RESET
+
+=== #41 (line 42)
+ALTER TABLE fk_a.p ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #42 (line 43)
+ALTER TABLE fk_a.p FORCE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #43 (line 44)
+SET ROLE fk_alice;
+--
+tag: SET
+
+=== #44 (line 45)
+SELECT count(*) FROM fk_a.p;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #45 (line 46)
+RESET ROLE;
+--
+tag: RESET
+
+=== #46 (line 47)
+INSERT INTO fk_a.p VALUES (3,'three'),(4,'four'),(5,'five'),(6,'six');
+--
+tag: INSERT 0 4
+
+=== #47 (line 48)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #48 (line 49)
+CREATE TABLE fk_m.upd (pid int REFERENCES fk_a.p ON UPDATE CASCADE ON DELETE SET NULL);
+--
+tag: CREATE TABLE
+
+=== #49 (line 50)
+CREATE TABLE fk_m.def (pid int DEFAULT 3 REFERENCES fk_a.p ON DELETE SET DEFAULT);
+--
+tag: CREATE TABLE
+
+=== #50 (line 51)
+CREATE FUNCTION fk_m.audit_upd() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO fk_m.log VALUES (current_user); RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #51 (line 52)
+CREATE TRIGGER t BEFORE UPDATE ON fk_m.upd FOR EACH ROW EXECUTE FUNCTION fk_m.audit_upd();
+--
+tag: CREATE TRIGGER
+
+=== #52 (line 53)
+CREATE TRIGGER u BEFORE UPDATE ON fk_m.def FOR EACH ROW EXECUTE FUNCTION fk_m.audit_upd();
+--
+tag: CREATE TRIGGER
+
+=== #53 (line 54)
+INSERT INTO fk_m.upd VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #54 (line 55)
+INSERT INTO fk_m.def VALUES (4);
+--
+tag: INSERT 0 1
+
+=== #55 (line 56)
+UPDATE fk_m.upd SET pid=3;
+--
+tag: UPDATE 1
+
+=== #56 (line 57)
+UPDATE fk_m.upd SET pid=2;
+--
+tag: UPDATE 1
+
+=== #57 (line 58)
+ALTER TABLE fk_m.upd ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #58 (line 59)
+ALTER TABLE fk_m.upd FORCE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #59 (line 60)
+RESET ROLE;
+--
+tag: RESET
+
+=== #60 (line 61)
+UPDATE fk_a.p SET id=20 WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #61 (line 62)
+SELECT * FROM fk_m.upd;
+--
+columns: pid (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #62 (line 63)
+DELETE FROM fk_a.p WHERE id IN (20,4);
+--
+tag: DELETE 2
+
+=== #63 (line 64)
+SELECT * FROM fk_m.upd;
+--
+columns: pid (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #64 (line 65)
+SELECT * FROM fk_m.def;
+--
+columns: pid (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #65 (line 66)
+SELECT who,count(*) FROM fk_m.log GROUP BY who ORDER BY who;
+--
+columns: who (text 25) | count (int8 20)
+row: fk_mallory | 6
+tag: SELECT 1
+
+=== #66 (line 67)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: krait
+tag: SELECT 1
+
+=== #67 (line 68)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #68 (line 69)
+INSERT INTO fk_m.extra (id) VALUES (6);
+--
+tag: INSERT 0 1
+
+=== #69 (line 70)
+CREATE TABLE fk_m.restrict_child (pid int REFERENCES fk_a.p ON DELETE RESTRICT);
+--
+tag: CREATE TABLE
+
+=== #70 (line 71)
+INSERT INTO fk_m.restrict_child VALUES (5);
+--
+tag: INSERT 0 1
+
+=== #71 (line 72)
+RESET ROLE;
+--
+tag: RESET
+
+=== #72 (line 73)
+DELETE FROM fk_a.p WHERE id=5;
+--
+ERROR 23503 update or delete on table "p" violates foreign key constraint "restrict_child_pid_fkey" on table "restrict_child"
+
+=== #73 (line 74)
+DELETE FROM fk_a.p WHERE id=6;
+--
+ERROR 23503 update or delete on table "p" violates foreign key constraint "allowed" on table "extra"
+
+=== #74 (line 75)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #75 (line 76)
+INSERT INTO fk_m.c2 VALUES (5);
+--
+tag: INSERT 0 1
+
+=== #76 (line 77)
+CREATE FUNCTION fk_m.fail_del() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'blocked'; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #77 (line 78)
+CREATE TRIGGER fail BEFORE DELETE ON fk_m.c2 FOR EACH ROW EXECUTE FUNCTION fk_m.fail_del();
+--
+tag: CREATE TRIGGER
+
+=== #78 (line 79)
+DELETE FROM fk_m.restrict_child;
+--
+tag: DELETE 1
+
+=== #79 (line 80)
+RESET ROLE;
+--
+tag: RESET
+
+=== #80 (line 81)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #81 (line 82)
+SAVEPOINT before_delete;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #82 (line 83)
+DELETE FROM fk_a.p WHERE id=5;
+--
+ERROR P0001 blocked
+transaction status: E
+
+=== #83 (line 84)
+ROLLBACK TO before_delete;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #84 (line 85)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: krait
+tag: SELECT 1
+transaction status: T
+
+=== #85 (line 86)
+SELECT count(*) FROM fk_m.c2;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #86 (line 87)
+COMMIT;
+--
+tag: COMMIT
+
+=== #87 (line 89)
+CREATE TABLE fk_acct (id int, bal int);
+--
+tag: CREATE TABLE
+
+=== #88 (line 90)
+INSERT INTO fk_acct VALUES (1,10);
+--
+tag: INSERT 0 1
+
+=== #89 (line 91)
+CREATE TABLE fk_audit_log (id int);
+--
+tag: CREATE TABLE
+
+=== #90 (line 92)
+CREATE FUNCTION public.fk_audited(int) RETURNS bool LANGUAGE sql AS 'select true';
+--
+tag: CREATE FUNCTION
+
+=== #91 (line 93)
+CREATE FUNCTION public.fk_do_audit() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO fk_audit_log VALUES (NEW.id); RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #92 (line 94)
+CREATE TRIGGER au AFTER UPDATE ON fk_acct FOR EACH ROW WHEN (fk_audited(NEW.id)) EXECUTE FUNCTION fk_do_audit();
+--
+tag: CREATE TRIGGER
+
+=== #93 (line 95)
+GRANT UPDATE, SELECT ON fk_acct TO fk_mallory;
+--
+tag: GRANT
+
+=== #94 (line 96)
+GRANT INSERT ON fk_audit_log TO fk_mallory;
+--
+tag: GRANT
+
+=== #95 (line 97)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #96 (line 98)
+CREATE FUNCTION fk_m.fk_audited(int) RETURNS bool LANGUAGE sql AS 'select false';
+--
+tag: CREATE FUNCTION
+
+=== #97 (line 99)
+SET search_path = fk_m, public;
+--
+tag: SET
+
+=== #98 (line 100)
+UPDATE fk_acct SET bal = 0;
+--
+tag: UPDATE 1
+
+=== #99 (line 101)
+RESET ROLE;
+--
+tag: RESET
+
+=== #100 (line 102)
+RESET search_path;
+--
+tag: RESET
+
+=== #101 (line 103)
+SELECT count(*) FROM fk_audit_log;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #102 (line 104)
+CREATE TRIGGER bad AFTER UPDATE ON fk_acct FOR EACH ROW WHEN ((SELECT true)) EXECUTE FUNCTION fk_do_audit();
+--
+ERROR 0A000 cannot use subquery in trigger WHEN condition [position 63]
+
+=== #103 (line 105)
+CREATE TRIGGER badagg AFTER UPDATE ON fk_acct FOR EACH ROW WHEN (count(*) > 0) EXECUTE FUNCTION fk_do_audit();
+--
+ERROR 42803 aggregate functions are not allowed in trigger WHEN conditions [position 66]
+
+=== #104 (line 106)
+CREATE TRIGGER badwin AFTER UPDATE ON fk_acct FOR EACH ROW WHEN (row_number() OVER () > 0) EXECUTE FUNCTION fk_do_audit();
+--
+ERROR 42P20 window functions are not allowed in trigger WHEN conditions [position 66]
+
+=== #105 (line 107)
+CREATE DOMAIN fk_positive AS integer CHECK (value>0);
+--
+tag: CREATE DOMAIN
+
+=== #106 (line 108)
+CREATE DOMAIN fk_m.fk_positive AS integer CHECK (value<0);
+--
+tag: CREATE DOMAIN
+
+=== #107 (line 109)
+CREATE TRIGGER typed AFTER UPDATE ON fk_acct FOR EACH ROW WHEN (NEW.bal::fk_positive > OLD.bal) EXECUTE FUNCTION fk_do_audit();
+--
+tag: CREATE TRIGGER
+
+=== #108 (line 110)
+ALTER TABLE fk_acct DISABLE TRIGGER typed;
+--
+tag: ALTER TABLE
+
+=== #109 (line 111)
+ALTER TABLE fk_acct ENABLE TRIGGER typed;
+--
+tag: ALTER TABLE
+
+=== #110 (line 112)
+CREATE FUNCTION fk_default(v bool DEFAULT fk_audited(1)) RETURNS bool LANGUAGE sql AS 'SELECT v';
+--
+tag: CREATE FUNCTION
+
+=== #111 (line 113)
+CREATE FUNCTION fk_sql() RETURNS bool LANGUAGE sql RETURN fk_audited(1);
+--
+tag: CREATE FUNCTION
+
+=== #112 (line 114)
+CREATE VIEW fk_v AS SELECT fk_audited(id) AS ok, bal::fk_positive AS amount FROM fk_acct;
+--
+tag: CREATE VIEW
+
+=== #113 (line 115)
+CREATE MATERIALIZED VIEW fk_mv AS SELECT fk_audited(id) AS ok FROM fk_acct;
+--
+tag: SELECT 1
+
+=== #114 (line 116)
+SET search_path=fk_m,public;
+--
+tag: SET
+
+=== #115 (line 117)
+UPDATE fk_acct SET bal=1;
+--
+tag: UPDATE 1
+
+=== #116 (line 118)
+SELECT count(*) FROM fk_audit_log;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #117 (line 119)
+SELECT fk_default(),fk_sql();
+--
+columns: fk_default (bool 16) | fk_sql (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #118 (line 120)
+TABLE fk_v;
+--
+columns: ok (bool 16) | amount (int4 23)
+row: t | 1
+tag: SELECT 1
+
+=== #119 (line 121)
+REFRESH MATERIALIZED VIEW fk_mv;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #120 (line 122)
+TABLE fk_mv;
+--
+columns: ok (bool 16)
+row: t
+tag: SELECT 1
+
+=== #121 (line 123)
+RESET search_path;
+--
+tag: RESET
+
+=== #122 (line 125)
+CREATE SEQUENCE fk_ns START 10;
+--
+tag: CREATE SEQUENCE
+
+=== #123 (line 126)
+CREATE SEQUENCE fk_m.fk_ns START 50;
+--
+tag: CREATE SEQUENCE
+
+=== #124 (line 127)
+CREATE TABLE fk_nums (a bigint DEFAULT (nextval('fk_ns') + 1), b bigint CHECK (b < nextval('fk_ns')));
+--
+tag: CREATE TABLE
+
+=== #125 (line 128)
+CREATE VIEW fk_next AS SELECT nextval('fk_ns') AS n;
+--
+tag: CREATE VIEW
+
+=== #126 (line 129)
+CREATE DOMAIN fk_n AS bigint DEFAULT nextval('fk_ns');
+--
+tag: CREATE DOMAIN
+
+=== #127 (line 130)
+CREATE TABLE fk_domains (a fk_n);
+--
+tag: CREATE TABLE
+
+=== #128 (line 131)
+CREATE TABLE fk_policy (a int);
+--
+tag: CREATE TABLE
+
+=== #129 (line 132)
+INSERT INTO fk_policy VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #130 (line 133)
+ALTER TABLE fk_policy ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #131 (line 134)
+CREATE POLICY pinned ON fk_policy USING (a < nextval('fk_ns'));
+--
+tag: CREATE POLICY
+
+=== #132 (line 135)
+GRANT SELECT ON fk_policy TO fk_mallory;
+--
+tag: GRANT
+
+=== #133 (line 136)
+GRANT USAGE ON SEQUENCE fk_ns,fk_m.fk_ns TO fk_mallory;
+--
+tag: GRANT
+
+=== #134 (line 137)
+SET search_path=fk_m,public;
+--
+tag: SET
+
+=== #135 (line 138)
+INSERT INTO fk_nums (b) VALUES (1) RETURNING *;
+--
+columns: a (int8 20) | b (int8 20)
+row: 11 | 1
+tag: INSERT 0 1
+
+=== #136 (line 139)
+TABLE fk_next;
+--
+columns: n (int8 20)
+row: 12
+tag: SELECT 1
+
+=== #137 (line 140)
+INSERT INTO fk_domains DEFAULT VALUES RETURNING *;
+--
+columns: a (int8 20)
+row: 13
+tag: INSERT 0 1
+
+=== #138 (line 141)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #139 (line 142)
+TABLE fk_policy;
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #140 (line 143)
+RESET ROLE;
+--
+tag: RESET
+
+=== #141 (line 144)
+SELECT last_value,is_called FROM public.fk_ns;
+--
+columns: last_value (int8 20) | is_called (bool 16)
+row: 14 | t
+tag: SELECT 1
+
+=== #142 (line 145)
+SELECT last_value,is_called FROM fk_m.fk_ns;
+--
+columns: last_value (int8 20) | is_called (bool 16)
+row: 50 | f
+tag: SELECT 1
+
+=== #143 (line 146)
+RESET search_path;
+--
+tag: RESET
+
+=== #144 (line 147)
+CREATE SEQUENCE fk_tseq;
+--
+tag: CREATE SEQUENCE
+
+=== #145 (line 148)
+CREATE TABLE fk_t1 (id int);
+--
+tag: CREATE TABLE
+
+=== #146 (line 149)
+CREATE TABLE fk_t2 (id int);
+--
+tag: CREATE TABLE
+
+=== #147 (line 150)
+CREATE FUNCTION fk_bump() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM nextval('fk_tseq'); RETURN NULL; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #148 (line 151)
+CREATE TRIGGER bt BEFORE TRUNCATE ON fk_t1 FOR EACH STATEMENT EXECUTE FUNCTION fk_bump();
+--
+tag: CREATE TRIGGER
+
+=== #149 (line 152)
+GRANT TRUNCATE ON fk_t1 TO fk_mallory;
+--
+tag: GRANT
+
+=== #150 (line 153)
+GRANT USAGE ON SEQUENCE fk_tseq TO fk_mallory;
+--
+tag: GRANT
+
+=== #151 (line 154)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #152 (line 155)
+TRUNCATE fk_t1, fk_t2;
+--
+ERROR 42501 permission denied for table fk_t2
+
+=== #153 (line 156)
+RESET ROLE;
+--
+tag: RESET
+
+=== #154 (line 157)
+SELECT last_value, is_called FROM fk_tseq;
+--
+columns: last_value (int8 20) | is_called (bool 16)
+row: 1 | f
+tag: SELECT 1
+
+=== #155 (line 159)
+ALTER TABLE fk_t1 ADD PRIMARY KEY (id);
+--
+tag: ALTER TABLE
+
+=== #156 (line 160)
+ALTER TABLE fk_t2 ADD FOREIGN KEY (id) REFERENCES fk_t1;
+--
+tag: ALTER TABLE
+
+=== #157 (line 161)
+SET ROLE fk_mallory;
+--
+tag: SET
+
+=== #158 (line 162)
+TRUNCATE fk_t1 CASCADE;
+--
+notice: NOTICE 00000 truncate cascades to table "fk_t2"
+ERROR 42501 permission denied for table fk_t2
+
+=== #159 (line 163)
+RESET ROLE;
+--
+tag: RESET
+
+=== #160 (line 164)
+SELECT last_value,is_called FROM fk_tseq;
+--
+columns: last_value (int8 20) | is_called (bool 16)
+row: 1 | f
+tag: SELECT 1
+
+=== #161 (line 165)
+DROP TABLE fk_t2,fk_t1;
+--
+tag: DROP TABLE
+
+=== #162 (line 166)
+DROP FUNCTION fk_bump();
+--
+tag: DROP FUNCTION
+
+=== #163 (line 167)
+DROP SEQUENCE fk_tseq;
+--
+tag: DROP SEQUENCE
+
+=== #164 (line 168)
+DROP VIEW fk_next;
+--
+tag: DROP VIEW
+
+=== #165 (line 169)
+DROP TABLE fk_domains,fk_nums,fk_policy;
+--
+tag: DROP TABLE
+
+=== #166 (line 170)
+DROP DOMAIN fk_n;
+--
+tag: DROP DOMAIN
+
+=== #167 (line 171)
+DROP SEQUENCE fk_ns,fk_m.fk_ns;
+--
+tag: DROP SEQUENCE
+
+=== #168 (line 172)
+DROP MATERIALIZED VIEW fk_mv;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #169 (line 173)
+DROP VIEW fk_v;
+--
+tag: DROP VIEW
+
+=== #170 (line 174)
+DROP TABLE fk_acct,fk_audit_log;
+--
+tag: DROP TABLE
+
+=== #171 (line 175)
+DROP DOMAIN fk_positive,fk_m.fk_positive;
+--
+tag: DROP DOMAIN
+
+=== #172 (line 176)
+DROP FUNCTION fk_default(bool);
+--
+tag: DROP FUNCTION
+
+=== #173 (line 177)
+DROP FUNCTION fk_sql();
+--
+tag: DROP FUNCTION
+
+=== #174 (line 178)
+DROP FUNCTION fk_audited(int);
+--
+tag: DROP FUNCTION
+
+=== #175 (line 179)
+DROP FUNCTION fk_m.fk_audited(int);
+--
+tag: DROP FUNCTION
+
+=== #176 (line 180)
+DROP FUNCTION fk_do_audit();
+--
+tag: DROP FUNCTION
+
+=== #177 (line 181)
+DROP TABLE fk_m.pair_ok,fk_m.extra,fk_m.upd,fk_m.def,fk_m.restrict_child,fk_m.c2,fk_m.log;
+--
+tag: DROP TABLE
+
+=== #178 (line 182)
+DROP FUNCTION fk_m.fail_del();
+--
+tag: DROP FUNCTION
+
+=== #179 (line 183)
+DROP FUNCTION fk_m.audit_upd();
+--
+tag: DROP FUNCTION
+
+=== #180 (line 184)
+DROP FUNCTION fk_m.pwn();
+--
+tag: DROP FUNCTION
+
+=== #181 (line 185)
+DROP TABLE fk_a.pair,fk_a.p;
+--
+tag: DROP TABLE
+
+=== #182 (line 186)
+DROP SCHEMA fk_m;
+--
+tag: DROP SCHEMA
+
+=== #183 (line 187)
+DROP SCHEMA fk_a;
+--
+tag: DROP SCHEMA
+
+=== #184 (line 188)
+DROP ROLE fk_mallory,fk_alice;
+--
+tag: DROP ROLE

@@ -1,0 +1,252 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS expr_t;
+--
+(setup: output not checked)
+
+=== #2 (line 8)
+SELECT 2 + 3 * 4, (2 + 3) * 4, 2 * 3 + 4, 10 - 4 - 3, 100 / 10 / 5, 2 - -3, - 2 * 3;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23)
+row: 14 | 20 | 10 | 3 | 2 | 5 | -6
+tag: SELECT 1
+
+=== #3 (line 9)
+SELECT 7 / 2, -7 / 2, 7 / -2, 7 % 3, -7 % 3, 7 % -3, -7 % -3, 0 % 5;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23)
+row: 3 | -3 | -3 | 1 | -1 | 1 | -1 | 0
+tag: SELECT 1
+
+=== #4 (line 10)
+SELECT 1 + 2 * 3 % 4 - 5 / 2;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #5 (line 11)
+SELECT -(-5), -(3 - 10), - - 5;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23)
+row: 5 | 7 | 5
+tag: SELECT 1
+
+=== #6 (line 13)
+SELECT 1 < 2, 2 < 1, 1 <= 1, 1 >= 2, 1 = 1, 1 <> 1, 1 != 2, 2 > 1;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f | t | f | t | t
+tag: SELECT 1
+
+=== #7 (line 14)
+SELECT 'abc' < 'abd', 'abc' < 'ab', 'B' < 'a', 'a' = 'a', 'a' = 'A', '' < 'a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t | f | t
+tag: SELECT 1
+
+=== #8 (line 15)
+SELECT true > false, true = true, false <> false;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f
+tag: SELECT 1
+
+=== #9 (line 17)
+SELECT true OR false AND false, (true OR false) AND false, NOT true = false, NOT false AND false;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f
+tag: SELECT 1
+
+=== #10 (line 18)
+SELECT 1 + NULL IS NULL, NOT NULL IS NULL, 1 = 1 IS NOT NULL;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #11 (line 20)
+SELECT 1 < 2 = true;
+--
+ERROR 42601 syntax error at or near "=" [position 14]
+
+=== #12 (line 21)
+SELECT 1 = 1 = true;
+--
+ERROR 42601 syntax error at or near "=" [position 14]
+
+=== #13 (line 23)
+SELECT 'a' || 'b' || 'c', 'a' || 'b' = 'ab', 'x' || '', '' || '';
+--
+columns: ?column? (text 25) | ?column? (bool 16) | ?column? (text 25) | ?column? (text 25)
+row: abc | t | x | ""
+tag: SELECT 1
+
+=== #14 (line 24)
+SELECT 'n' || 1, 1 || 'n', 'f' || 1.5::float8, 'b' || true;
+--
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25)
+row: n1 | 1n | f1.5 | btrue
+tag: SELECT 1
+
+=== #15 (line 25)
+SELECT 2 + 3 || 'x';
+--
+columns: ?column? (text 25)
+row: 5x
+tag: SELECT 1
+
+=== #16 (line 26)
+SELECT 1 || 2;
+--
+ERROR 42883 operator does not exist: integer || integer [position 10]
+
+=== #17 (line 28)
+SELECT -2 * -3, -2 * 3 + 1;
+--
+columns: ?column? (int4 23) | ?column? (int4 23)
+row: 6 | -5
+tag: SELECT 1
+
+=== #18 (line 29)
+SELECT -'1'::int;
+--
+columns: ?column? (int4 23)
+row: -1
+tag: SELECT 1
+
+=== #19 (line 30)
+SELECT -5::text;
+--
+ERROR 42883 operator does not exist: - text [position 8]
+
+=== #20 (line 33)
+SELECT 1 + 1, 1 + 1::int8, 1::int8 + 1, 1 + 1.5::float8, 1::int8 * 2.5::float8;
+--
+columns: ?column? (int4 23) | ?column? (int8 20) | ?column? (int8 20) | ?column? (float8 701) | ?column? (float8 701)
+row: 2 | 2 | 2 | 2.5 | 2.5
+tag: SELECT 1
+
+=== #21 (line 34)
+SELECT 2147483647 + 1::int8, 2147483647::int8 * 2, 5 / 2::float8, 5::float8 / 2;
+--
+columns: ?column? (int8 20) | ?column? (int8 20) | ?column? (float8 701) | ?column? (float8 701)
+row: 2147483648 | 4294967294 | 2.5 | 2.5
+tag: SELECT 1
+
+=== #22 (line 35)
+SELECT 3 - 1::int8, 3 % 2::int8, 10::int8 / 4, -(1::int8);
+--
+columns: ?column? (int8 20) | ?column? (int8 20) | ?column? (int8 20) | ?column? (int8 20)
+row: 2 | 1 | 2 | -1
+tag: SELECT 1
+
+=== #23 (line 38)
+CREATE TABLE expr_t (i int, b bigint, f float8, s text, t bool);
+--
+tag: CREATE TABLE
+
+=== #24 (line 39)
+INSERT INTO expr_t VALUES (3, 4000000000, 0.5, 'abc', true), (-2, -1, -1.25, '', false), (NULL, NULL, NULL, NULL, NULL);
+--
+tag: INSERT 0 3
+
+=== #25 (line 40)
+SELECT i + b, i * f, b / i, i % 2, -f, s || s, NOT t, t AND i > 0, f > i FROM expr_t ORDER BY i;
+--
+columns: ?column? (int8 20) | ?column? (float8 701) | ?column? (int8 20) | ?column? (int4 23) | ?column? (float8 701) | ?column? (text 25) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: -3 | 2.5 | 0 | 0 | 1.25 | "" | t | f | t
+row: 4000000003 | 1.5 | 1333333333 | 1 | -0.5 | abcabc | f | t | f
+row: NULL | NULL | NULL | NULL | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 3
+
+=== #26 (line 42)
+SELECT i, b FROM expr_t WHERE b > i * 1000000000 ORDER BY i;
+--
+ERROR 22003 integer out of range
+
+=== #27 (line 43)
+SELECT i, b FROM expr_t WHERE b > i::int8 * 1000000000 ORDER BY i;
+--
+columns: i (int4 23) | b (int8 20)
+row: -2 | -1
+row: 3 | 4000000000
+tag: SELECT 2
+
+=== #28 (line 44)
+SELECT expr_t.i + expr_t.i FROM expr_t ORDER BY 1;
+--
+columns: ?column? (int4 23)
+row: -4
+row: 6
+row: NULL
+tag: SELECT 3
+
+=== #29 (line 47)
+SELECT 'a' + 1;
+--
+ERROR 22P02 invalid input syntax for type integer: "a" [position 8]
+
+=== #30 (line 48)
+SELECT 'a'::text + 'b'::text;
+--
+ERROR 42883 operator does not exist: text + text [position 18]
+
+=== #31 (line 49)
+SELECT true + 1;
+--
+ERROR 42883 operator does not exist: boolean + integer [position 13]
+
+=== #32 (line 50)
+SELECT 1 = 'x'::text;
+--
+ERROR 42883 operator does not exist: integer = text [position 10]
+
+=== #33 (line 51)
+SELECT NOT 1;
+--
+ERROR 42804 argument of NOT must be type boolean, not type integer [position 12]
+
+=== #34 (line 52)
+SELECT 1 AND true;
+--
+ERROR 42804 argument of AND must be type boolean, not type integer [position 8]
+
+=== #35 (line 53)
+SELECT -'abc'::text;
+--
+ERROR 42883 operator does not exist: - text [position 8]
+
+=== #36 (line 54)
+SELECT 5.5::float8 % 2;
+--
+ERROR 42883 operator does not exist: double precision % integer [position 20]
+
+=== #37 (line 55)
+SELECT i FROM expr_t WHERE s = 1;
+--
+ERROR 42883 operator does not exist: text = integer [position 30]
+
+=== #38 (line 58)
+SELECT ((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))));
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #39 (line 59)
+SELECT 1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1)))))))))))))))))))))))))))))))))))))))))))))))));
+--
+columns: ?column? (int4 23)
+row: 50
+tag: SELECT 1
+
+=== #40 (line 61)
+DROP TABLE expr_t;
+--
+tag: DROP TABLE

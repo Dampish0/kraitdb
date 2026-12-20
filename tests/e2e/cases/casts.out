@@ -1,0 +1,300 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '42'::int, ' 42 '::int, '+7'::int, '-7'::int, '007'::int, '-2147483648'::int, CAST('5' AS integer);
+--
+columns: int4 (int4 23) | int4 (int4 23) | int4 (int4 23) | int4 (int4 23) | int4 (int4 23) | int4 (int4 23) | int4 (int4 23)
+row: 42 | 42 | 7 | -7 | 7 | -2147483648 | 5
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '9223372036854775807'::int8, '-9223372036854775808'::bigint, ' 12 '::int8;
+--
+columns: int8 (int8 20) | int8 (int8 20) | int8 (int8 20)
+row: 9223372036854775807 | -9223372036854775808 | 12
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT '0x1A'::int, '0o17'::int, '0b101'::int, '1_000'::int;
+--
+columns: int4 (int4 23) | int4 (int4 23) | int4 (int4 23) | int4 (int4 23)
+row: 26 | 15 | 5 | 1000
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT '1.5'::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "1.5" [position 8]
+
+=== #5 (line 8)
+SELECT ''::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "" [position 8]
+
+=== #6 (line 9)
+SELECT ' '::int;
+--
+ERROR 22P02 invalid input syntax for type integer: " " [position 8]
+
+=== #7 (line 10)
+SELECT 'abc'::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "abc" [position 8]
+
+=== #8 (line 11)
+SELECT '1 2'::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "1 2" [position 8]
+
+=== #9 (line 12)
+SELECT '2147483648'::int;
+--
+ERROR 22003 value "2147483648" is out of range for type integer [position 8]
+
+=== #10 (line 13)
+SELECT '-2147483649'::integer;
+--
+ERROR 22003 value "-2147483649" is out of range for type integer [position 8]
+
+=== #11 (line 14)
+SELECT '9223372036854775808'::int8;
+--
+ERROR 22003 value "9223372036854775808" is out of range for type bigint [position 8]
+
+=== #12 (line 15)
+SELECT '99999999999999999999'::bigint;
+--
+ERROR 22003 value "99999999999999999999" is out of range for type bigint [position 8]
+
+=== #13 (line 18)
+SELECT 't'::bool, 'true'::bool, 'TRUE'::bool, ' true '::bool, 'yes'::bool, 'y'::bool, 'on'::bool, '1'::bool;
+--
+columns: bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16)
+row: t | t | t | t | t | t | t | t
+tag: SELECT 1
+
+=== #14 (line 19)
+SELECT 'f'::bool, 'false'::bool, 'False'::boolean, 'no'::bool, 'n'::bool, 'off'::bool, '0'::bool;
+--
+columns: bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16)
+row: f | f | f | f | f | f | f
+tag: SELECT 1
+
+=== #15 (line 20)
+SELECT 'tr'::bool, 'fal'::bool, 'of'::bool;
+--
+columns: bool (bool 16) | bool (bool 16) | bool (bool 16)
+row: t | f | f
+tag: SELECT 1
+
+=== #16 (line 21)
+SELECT 'o'::bool;
+--
+ERROR 22P02 invalid input syntax for type boolean: "o" [position 8]
+
+=== #17 (line 22)
+SELECT 'maybe'::bool;
+--
+ERROR 22P02 invalid input syntax for type boolean: "maybe" [position 8]
+
+=== #18 (line 23)
+SELECT ''::bool;
+--
+ERROR 22P02 invalid input syntax for type boolean: "" [position 8]
+
+=== #19 (line 24)
+SELECT '2'::bool;
+--
+ERROR 22P02 invalid input syntax for type boolean: "2" [position 8]
+
+=== #20 (line 27)
+SELECT '1.5'::float8, ' -2.25 '::float8, '1e3'::float8, '1E-3'::float8, '.5'::float8, '5.'::float8, '-0'::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 1.5 | -2.25 | 1000 | 0.001 | 0.5 | 5 | -0
+tag: SELECT 1
+
+=== #21 (line 28)
+SELECT 'Infinity'::float8, '-Infinity'::float8, 'inf'::float8, '-inf'::float8, 'infinity'::float8, 'NaN'::float8, 'nan'::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: Infinity | -Infinity | Infinity | -Infinity | Infinity | NaN | NaN
+tag: SELECT 1
+
+=== #22 (line 29)
+SELECT '1.7976931348623157e308'::float8, '5e-324'::float8, '4.9e-324'::float8;
+--
+columns: float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 1.7976931348623157e+308 | 5e-324 | 5e-324
+tag: SELECT 1
+
+=== #23 (line 30)
+SELECT '1.5x'::float8;
+--
+ERROR 22P02 invalid input syntax for type double precision: "1.5x" [position 8]
+
+=== #24 (line 31)
+SELECT 'e5'::float8;
+--
+ERROR 22P02 invalid input syntax for type double precision: "e5" [position 8]
+
+=== #25 (line 32)
+SELECT ''::double precision;
+--
+ERROR 22P02 invalid input syntax for type double precision: "" [position 8]
+
+=== #26 (line 33)
+SELECT '1e400'::float8;
+--
+ERROR 22003 "1e400" is out of range for type double precision [position 8]
+
+=== #27 (line 34)
+SELECT '-1e400'::float8;
+--
+ERROR 22003 "-1e400" is out of range for type double precision [position 8]
+
+=== #28 (line 35)
+SELECT '1e-400'::float8;
+--
+ERROR 22003 "1e-400" is out of range for type double precision [position 8]
+
+=== #29 (line 38)
+SELECT 1::int8, 1::float8, 1::int8::int, 3000000000::int8::float8;
+--
+columns: int8 (int8 20) | float8 (float8 701) | int4 (int4 23) | float8 (float8 701)
+row: 1 | 1 | 1 | 3000000000
+tag: SELECT 1
+
+=== #30 (line 39)
+SELECT 2.5::float8::int, 3.5::float8::int, -2.5::float8::int, '-3.5'::float8::int, 2.4999::float8::int, '0.5'::float8::int8;
+--
+columns: int4 (int4 23) | int4 (int4 23) | ?column? (int4 23) | int4 (int4 23) | int4 (int4 23) | int8 (int8 20)
+row: 2 | 4 | -2 | -4 | 2 | 0
+tag: SELECT 1
+
+=== #31 (line 40)
+SELECT 1e9::float8::int, '-2147483648.4'::float8::int, '9.2e18'::float8::int8;
+--
+columns: int4 (int4 23) | int4 (int4 23) | int8 (int8 20)
+row: 1000000000 | -2147483648 | 9200000000000000000
+tag: SELECT 1
+
+=== #32 (line 41)
+SELECT 3000000000::int;
+--
+ERROR 22003 integer out of range
+
+=== #33 (line 42)
+SELECT (-3000000000)::int;
+--
+ERROR 22003 integer out of range
+
+=== #34 (line 43)
+SELECT '2147483647.5'::float8::int;
+--
+ERROR 22003 integer out of range
+
+=== #35 (line 44)
+SELECT 1e10::float8::int;
+--
+ERROR 22003 integer out of range
+
+=== #36 (line 45)
+SELECT 1e19::float8::int8;
+--
+ERROR 22003 bigint out of range
+
+=== #37 (line 46)
+SELECT 'NaN'::float8::int;
+--
+ERROR 22003 integer out of range
+
+=== #38 (line 47)
+SELECT 'Infinity'::float8::int8;
+--
+ERROR 22003 bigint out of range
+
+=== #39 (line 50)
+SELECT 123::text, (-5)::text, 9223372036854775807::text, 1.5::float8::text, 1e100::float8::text, '-0'::float8::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: 123 | -5 | 9223372036854775807 | 1.5 | 1e+100 | -0
+tag: SELECT 1
+
+=== #40 (line 51)
+SELECT true::text, false::text, CAST(true AS varchar), NULL::text;
+--
+columns: text (text 25) | text (text 25) | varchar (varchar 1043) | text (text 25)
+row: true | false | true | NULL
+tag: SELECT 1
+
+=== #41 (line 52)
+SELECT 'abc'::text::varchar, 'abc'::varchar::text, '12'::text::int, ' 1.25 '::text::float8, 'yes'::text::bool;
+--
+columns: varchar (varchar 1043) | text (text 25) | int4 (int4 23) | float8 (float8 701) | bool (bool 16)
+row: abc | abc | 12 | 1.25 | t
+tag: SELECT 1
+
+=== #42 (line 53)
+SELECT 'abc'::text::int;
+--
+ERROR 22P02 invalid input syntax for type integer: "abc"
+
+=== #43 (line 55)
+SELECT 'abcdef'::varchar(3), CAST('héllo' AS varchar(2)), 'ab'::varchar(5), length('abcdef'::varchar(3));
+--
+columns: varchar (varchar 1043) | varchar (varchar 1043) | varchar (varchar 1043) | length (int4 23)
+row: abc | hé | ab | 3
+tag: SELECT 1
+
+=== #44 (line 58)
+SELECT 1::bool, 0::bool, 5::bool, (-1)::bool, true::int, false::int, true::int + 1;
+--
+columns: bool (bool 16) | bool (bool 16) | bool (bool 16) | bool (bool 16) | int4 (int4 23) | int4 (int4 23) | ?column? (int4 23)
+row: t | f | t | t | 1 | 0 | 2
+tag: SELECT 1
+
+=== #45 (line 59)
+SELECT 1::int8::bool;
+--
+ERROR 42846 cannot cast type bigint to boolean [position 15]
+
+=== #46 (line 60)
+SELECT true::int8;
+--
+ERROR 42846 cannot cast type boolean to bigint [position 12]
+
+=== #47 (line 61)
+SELECT 1.5::float8::bool;
+--
+ERROR 42846 cannot cast type double precision to boolean [position 19]
+
+=== #48 (line 62)
+SELECT true::float8;
+--
+ERROR 42846 cannot cast type boolean to double precision [position 12]
+
+=== #49 (line 65)
+SELECT NULL::int, NULL::bool, NULL::float8, CAST(NULL AS bigint), NULL::varchar(2);
+--
+columns: int4 (int4 23) | bool (bool 16) | float8 (float8 701) | int8 (int8 20) | varchar (varchar 1043)
+row: NULL | NULL | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #50 (line 66)
+SELECT NULL::int IS NULL, NULL::int + 1;
+--
+columns: ?column? (bool 16) | ?column? (int4 23)
+row: t | NULL
+tag: SELECT 1
+
+=== #51 (line 69)
+SELECT 1::nosuchtype;
+--
+ERROR 42704 type "nosuchtype" does not exist [position 11]
+
+=== #52 (line 70)
+SELECT CAST(1 AS nosuchtype);
+--
+ERROR 42704 type "nosuchtype" does not exist [position 18]

@@ -1,0 +1,617 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '{}'::int[] AS value;
+--
+columns: value (int4[])
+row: {}
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '{1,2,3}'::int[] AS value;
+--
+columns: value (int4[])
+row: {1,2,3}
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT '{NULL,2}'::int[] AS value;
+--
+columns: value (int4[])
+row: {NULL,2}
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT '[0:1]={1,2}'::int[] AS value;
+--
+columns: value (int4[])
+row: [0:1]={1,2}
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT '{{1,2},{3,4}}'::int[] AS value;
+--
+columns: value (int4[])
+row: {{1,2},{3,4}}
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT '{{1},{2,3}}'::int[] AS value;
+--
+ERROR 22P02 malformed array literal: "{{1},{2,3}}" [position 8]
+
+=== #7 (line 10)
+SELECT '{1,}'::int[] AS value;
+--
+ERROR 22P02 malformed array literal: "{1,}" [position 8]
+
+=== #8 (line 11)
+SELECT 'oops'::int[] AS value;
+--
+ERROR 22P02 malformed array literal: "oops" [position 8]
+
+=== #9 (line 12)
+SELECT (ARRAY[1,2,3])[1];
+--
+columns: array (int4)
+row: 1
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT (ARRAY[1,2,3])[0];
+--
+columns: array (int4)
+row: NULL
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT (ARRAY[1,2,3])[2:4];
+--
+columns: array (int4[])
+row: {2,3}
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT (ARRAY[1,2,3]) || ARRAY[4];
+--
+columns: ?column? (int4[])
+row: {1,2,3,4}
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT (ARRAY[1,2,3]) @> ARRAY[1];
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT (ARRAY[1,2,3]) && ARRAY[2,3];
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT (ARRAY[1,2,3]) = ARRAY[1,2];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT cardinality(ARRAY[1,2,3]);
+--
+columns: cardinality (int4)
+row: 3
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT array_dims(ARRAY[1,2,3]);
+--
+columns: array_dims (text)
+row: [1:3]
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT array_length(ARRAY[1,2,3],1);
+--
+columns: array_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT array_position(ARRAY[1,2,3],1);
+--
+columns: array_position (int4)
+row: 1
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT array_remove(ARRAY[1,2,3],1);
+--
+columns: array_remove (int4[])
+row: {2,3}
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 1 = ANY(ARRAY[1,2,3]);
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT 2 <> ALL(ARRAY[1,2,3]);
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT array_to_string(ARRAY[1,2,3],',','?');
+--
+columns: array_to_string (text)
+row: 1,2,3
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT (ARRAY[1,NULL,1])[1];
+--
+columns: array (int4)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT (ARRAY[1,NULL,1])[0];
+--
+columns: array (int4)
+row: NULL
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT (ARRAY[1,NULL,1])[2:4];
+--
+columns: array (int4[])
+row: {NULL,1}
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT (ARRAY[1,NULL,1]) || ARRAY[4];
+--
+columns: ?column? (int4[])
+row: {1,NULL,1,4}
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT (ARRAY[1,NULL,1]) @> ARRAY[1];
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT (ARRAY[1,NULL,1]) && ARRAY[2,3];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT (ARRAY[1,NULL,1]) = ARRAY[1,2];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT cardinality(ARRAY[1,NULL,1]);
+--
+columns: cardinality (int4)
+row: 3
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT array_dims(ARRAY[1,NULL,1]);
+--
+columns: array_dims (text)
+row: [1:3]
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT array_length(ARRAY[1,NULL,1],1);
+--
+columns: array_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT array_position(ARRAY[1,NULL,1],1);
+--
+columns: array_position (int4)
+row: 1
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT array_remove(ARRAY[1,NULL,1],1);
+--
+columns: array_remove (int4[])
+row: {NULL}
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT 1 = ANY(ARRAY[1,NULL,1]);
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT 2 <> ALL(ARRAY[1,NULL,1]);
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT array_to_string(ARRAY[1,NULL,1],',','?');
+--
+columns: array_to_string (text)
+row: 1,?,1
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT (ARRAY[]::int[])[1];
+--
+columns: array (int4)
+row: NULL
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT (ARRAY[]::int[])[0];
+--
+columns: array (int4)
+row: NULL
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT (ARRAY[]::int[])[2:4];
+--
+columns: array (int4[])
+row: {}
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT (ARRAY[]::int[]) || ARRAY[4];
+--
+columns: ?column? (int4[])
+row: {4}
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT (ARRAY[]::int[]) @> ARRAY[1];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT (ARRAY[]::int[]) && ARRAY[2,3];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT (ARRAY[]::int[]) = ARRAY[1,2];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT cardinality(ARRAY[]::int[]);
+--
+columns: cardinality (int4)
+row: 0
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT array_dims(ARRAY[]::int[]);
+--
+columns: array_dims (text)
+row: NULL
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT array_length(ARRAY[]::int[],1);
+--
+columns: array_length (int4)
+row: NULL
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT array_position(ARRAY[]::int[],1);
+--
+columns: array_position (int4)
+row: NULL
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT array_remove(ARRAY[]::int[],1);
+--
+columns: array_remove (int4[])
+row: {}
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT 1 = ANY(ARRAY[]::int[]);
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT 2 <> ALL(ARRAY[]::int[]);
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT array_to_string(ARRAY[]::int[],',','?');
+--
+columns: array_to_string (text)
+row: ""
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT (NULL::int[])[1];
+--
+columns: int4 (int4)
+row: NULL
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT (NULL::int[])[0];
+--
+columns: int4 (int4)
+row: NULL
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT (NULL::int[])[2:4];
+--
+columns: int4 (int4[])
+row: NULL
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT (NULL::int[]) || ARRAY[4];
+--
+columns: ?column? (int4[])
+row: {4}
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT (NULL::int[]) @> ARRAY[1];
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT (NULL::int[]) && ARRAY[2,3];
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT (NULL::int[]) = ARRAY[1,2];
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT cardinality(NULL::int[]);
+--
+columns: cardinality (int4)
+row: NULL
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT array_dims(NULL::int[]);
+--
+columns: array_dims (text)
+row: NULL
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT array_length(NULL::int[],1);
+--
+columns: array_length (int4)
+row: NULL
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT array_position(NULL::int[],1);
+--
+columns: array_position (int4)
+row: NULL
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT array_remove(NULL::int[],1);
+--
+columns: array_remove (int4[])
+row: NULL
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT 1 = ANY(NULL::int[]);
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #67 (line 70)
+SELECT 2 <> ALL(NULL::int[]);
+--
+columns: ?column? (bool)
+row: NULL
+tag: SELECT 1
+
+=== #68 (line 71)
+SELECT array_to_string(NULL::int[],',','?');
+--
+columns: array_to_string (text)
+row: NULL
+tag: SELECT 1
+
+=== #69 (line 72)
+SELECT ( '[0:1]={1,2}'::int[])[1];
+--
+columns: int4 (int4)
+row: 2
+tag: SELECT 1
+
+=== #70 (line 73)
+SELECT ( '[0:1]={1,2}'::int[])[0];
+--
+columns: int4 (int4)
+row: 1
+tag: SELECT 1
+
+=== #71 (line 74)
+SELECT ( '[0:1]={1,2}'::int[])[2:4];
+--
+columns: int4 (int4[])
+row: {}
+tag: SELECT 1
+
+=== #72 (line 75)
+SELECT ( '[0:1]={1,2}'::int[]) || ARRAY[4];
+--
+columns: ?column? (int4[])
+row: [0:2]={1,2,4}
+tag: SELECT 1
+
+=== #73 (line 76)
+SELECT ( '[0:1]={1,2}'::int[]) @> ARRAY[1];
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT ( '[0:1]={1,2}'::int[]) && ARRAY[2,3];
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #75 (line 78)
+SELECT ( '[0:1]={1,2}'::int[]) = ARRAY[1,2];
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #76 (line 79)
+SELECT cardinality( '[0:1]={1,2}'::int[]);
+--
+columns: cardinality (int4)
+row: 2
+tag: SELECT 1
+
+=== #77 (line 80)
+SELECT array_dims( '[0:1]={1,2}'::int[]);
+--
+columns: array_dims (text)
+row: [0:1]
+tag: SELECT 1
+
+=== #78 (line 81)
+SELECT array_length( '[0:1]={1,2}'::int[],1);
+--
+columns: array_length (int4)
+row: 2
+tag: SELECT 1
+
+=== #79 (line 82)
+SELECT array_position( '[0:1]={1,2}'::int[],1);
+--
+columns: array_position (int4)
+row: 0
+tag: SELECT 1
+
+=== #80 (line 83)
+SELECT array_remove( '[0:1]={1,2}'::int[],1);
+--
+columns: array_remove (int4[])
+row: [0:0]={2}
+tag: SELECT 1
+
+=== #81 (line 84)
+SELECT 1 = ANY( '[0:1]={1,2}'::int[]);
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #82 (line 85)
+SELECT 2 <> ALL( '[0:1]={1,2}'::int[]);
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT array_to_string( '[0:1]={1,2}'::int[],',','?');
+--
+columns: array_to_string (text)
+row: 1,2
+tag: SELECT 1
+
+=== #84 (line 87)
+SELECT ARRAY[['a','b'],['c','d']];
+--
+columns: array (text[])
+row: {{a,b},{c,d}}
+tag: SELECT 1
+
+=== #85 (line 88)
+SELECT ARRAY[1,'x'];
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 16]
+
+=== #86 (line 89)
+SELECT ARRAY[1,2.0];
+--
+columns: array (numeric[])
+row: {1,2.0}
+tag: SELECT 1
+
+=== #87 (line 90)
+SELECT ARRAY[ARRAY[1],ARRAY[2,3]];
+--
+ERROR 2202E multidimensional arrays must have array expressions with matching dimensions
+
+=== #88 (line 91)
+SELECT string_to_array('a,b,c',',');
+--
+columns: string_to_array (text[])
+row: {a,b,c}
+tag: SELECT 1
+
+=== #89 (line 92)
+SELECT x FROM unnest(ARRAY[3,1,NULL]) AS x ORDER BY x;
+--
+columns: x (int4)
+row: 1
+row: 3
+row: NULL
+tag: SELECT 3

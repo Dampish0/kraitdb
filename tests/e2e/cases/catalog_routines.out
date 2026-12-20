@@ -1,0 +1,1162 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA cat_a;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+CREATE SCHEMA cat_b;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+CREATE TABLE cat_a.items(i integer primary key, label text, amount numeric(7,2));
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE cat_b.items(i integer primary key, label text, amount numeric(7,2));
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO cat_a.items VALUES(1,'first',10.22);
+--
+tag: INSERT 0 1
+
+=== #6 (line 7)
+INSERT INTO cat_b.items VALUES(1,'second',12.23);
+--
+tag: INSERT 0 1
+
+=== #7 (line 8)
+CREATE FUNCTION cat_a.bump(i integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS 'select i+1';
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 9)
+CREATE FUNCTION cat_b.bump(i integer) RETURNS integer LANGUAGE sql AS 'select i+2';
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 10)
+CREATE FUNCTION cat_a.read_it() RETURNS text LANGUAGE plpgsql AS $$DECLARE v cat_a.items.label%TYPE; BEGIN SELECT label INTO v FROM items; RETURN v; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 11)
+CREATE FUNCTION cat_a.round_it(v numeric) RETURNS numeric LANGUAGE plpgsql AS $$DECLARE a cat_a.items.amount%TYPE; BEGIN a := v; RETURN a; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 12)
+CREATE FUNCTION cat_a.mix(n integer, VARIADIC a integer[]) RETURNS TABLE(x int, y text) LANGUAGE sql AS 'select n,a[1]::text';
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 13)
+CREATE FUNCTION cat_a.split_it(n integer, OUT a integer, OUT b integer) LANGUAGE sql AS 'select n,n+1';
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 14)
+CREATE FUNCTION cat_a.nums() RETURNS SETOF integer LANGUAGE sql AS 'select 1 union all select 2';
+--
+tag: CREATE FUNCTION
+
+=== #14 (line 15)
+CREATE PROCEDURE cat_b.double_it(INOUT v integer) LANGUAGE plpgsql AS $$BEGIN v := v*2; END$$;
+--
+tag: CREATE PROCEDURE
+
+=== #15 (line 16)
+CREATE FUNCTION cat_a.mark_it() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.label := TG_TABLE_SCHEMA || TG_ARGV[0] || TG_TABLE_NAME; RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #16 (line 17)
+CREATE TRIGGER stamp BEFORE INSERT OR UPDATE ON cat_a.items FOR EACH ROW EXECUTE FUNCTION cat_a.mark_it('.');
+--
+tag: CREATE TRIGGER
+
+=== #17 (line 18)
+CREATE TRIGGER stamp BEFORE INSERT ON cat_b.items FOR EACH ROW EXECUTE FUNCTION cat_a.mark_it(':');
+--
+tag: CREATE TRIGGER
+
+=== #18 (line 19)
+SELECT cat_a.bump(3),cat_b.bump(3),cat_a.round_it(1.678);
+--
+columns: bump (int4 23) | bump (int4 23) | round_it (numeric 1700)
+row: 4 | 5 | 1.68
+tag: SELECT 1
+
+=== #19 (line 20)
+CALL cat_b.double_it(23);
+--
+columns: v (int4 23)
+row: 46
+tag: CALL
+
+=== #20 (line 21)
+SELECT * FROM cat_a.nums();
+--
+columns: nums (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #21 (line 22)
+SELECT * FROM cat_a.mix(2,9,10);
+--
+columns: x (int4 23) | y (text 25)
+row: 2 | 9
+tag: SELECT 1
+
+=== #22 (line 23)
+SET search_path=cat_a,cat_b,public;
+--
+tag: SET
+
+=== #23 (line 24)
+SELECT bump(42),cat_a.read_it();
+--
+columns: bump (int4 23) | read_it (text 25)
+row: 43 | first
+tag: SELECT 1
+
+=== #24 (line 25)
+SELECT 'bump'::regproc::text,'cat_b.bump'::regproc::text;
+--
+columns: text (text 25) | text (text 25)
+row: bump | cat_b.bump
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT pg_function_is_visible('cat_b.bump'::regproc);
+--
+columns: pg_function_is_visible (bool 16)
+row: f
+tag: SELECT 1
+
+=== #26 (line 27)
+SET search_path=cat_b,cat_a;
+--
+tag: SET
+
+=== #27 (line 28)
+SELECT bump(42),cat_a.read_it();
+--
+columns: bump (int4 23) | read_it (text 25)
+row: 44 | second
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT 'bump'::regproc::text,'cat_a.bump'::regproc::text;
+--
+columns: text (text 25) | text (text 25)
+row: bump | cat_a.bump
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT pg_function_is_visible('cat_a.bump'::regproc);
+--
+columns: pg_function_is_visible (bool 16)
+row: f
+tag: SELECT 1
+
+=== #30 (line 31)
+CALL double_it(4);
+--
+columns: v (int4 23)
+row: 8
+tag: CALL
+
+=== #31 (line 32)
+RESET search_path;
+--
+tag: RESET
+
+=== #32 (line 33)
+INSERT INTO cat_a.items(i) VALUES(2) RETURNING label;
+--
+columns: label (text 25)
+row: cat_a.items
+tag: INSERT 0 1
+
+=== #33 (line 34)
+INSERT INTO cat_b.items(i) VALUES(2) RETURNING label;
+--
+columns: label (text 25)
+row: cat_b:items
+tag: INSERT 0 1
+
+=== #34 (line 35)
+UPDATE cat_a.items SET amount=3 WHERE i=1 RETURNING label;
+--
+columns: label (text 25)
+row: cat_a.items
+tag: UPDATE 1
+
+=== #35 (line 36)
+ALTER TABLE cat_b.items DISABLE TRIGGER stamp;
+--
+tag: ALTER TABLE
+
+=== #36 (line 37)
+INSERT INTO cat_b.items(i) VALUES(3) RETURNING label;
+--
+columns: label (text 25)
+row: NULL
+tag: INSERT 0 1
+
+=== #37 (line 38)
+ALTER TABLE cat_b.items ENABLE TRIGGER stamp;
+--
+tag: ALTER TABLE
+
+=== #38 (line 39)
+SELECT tgname,tgtype,tgenabled,tgnargs,tgargs,pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='stamp' ORDER BY tgtype;
+--
+columns: tgname (name 19) | tgtype (int2 21) | tgenabled (char 18) | tgnargs (int2 21) | tgargs (bytea 17) | pg_get_triggerdef (text 25)
+row: stamp | 7 | O | 1 | "\\x3a00" | CREATE TRIGGER stamp BEFORE INSERT ON cat_b.items FOR EACH ROW EXECUTE FUNCTION cat_a.mark_it(':')
+row: stamp | 23 | O | 1 | "\\x2e00" | CREATE TRIGGER stamp BEFORE INSERT OR UPDATE ON cat_a.items FOR EACH ROW EXECUTE FUNCTION cat_a.mark_it('.')
+tag: SELECT 2
+
+=== #39 (line 40)
+SELECT trigger_schema,trigger_name,event_object_table,event_manipulation,action_orientation,action_timing,action_order,action_statement FROM information_schema.triggers WHERE trigger_schema IN ('cat_a','cat_b') ORDER BY 1,4;
+--
+columns: trigger_schema (name 19) | trigger_name (name 19) | event_object_table (name 19) | event_manipulation (varchar 1043) | action_orientation (varchar 1043) | action_timing (varchar 1043) | action_order (int4 23) | action_statement (varchar 1043)
+row: cat_a | stamp | items | INSERT | ROW | BEFORE | 1 | EXECUTE FUNCTION cat_a.mark_it('.')
+row: cat_a | stamp | items | UPDATE | ROW | BEFORE | 1 | EXECUTE FUNCTION cat_a.mark_it('.')
+row: cat_b | stamp | items | INSERT | ROW | BEFORE | 1 | EXECUTE FUNCTION cat_a.mark_it(':')
+tag: SELECT 3
+
+=== #40 (line 41)
+SELECT routine_schema,routine_name,routine_type,data_type,routine_body,external_language,is_deterministic,is_null_call,security_type FROM information_schema.routines WHERE routine_schema IN ('cat_a','cat_b') ORDER BY 1,2;
+--
+columns: routine_schema (name 19) | routine_name (name 19) | routine_type (varchar 1043) | data_type (varchar 1043) | routine_body (varchar 1043) | external_language (varchar 1043) | is_deterministic (varchar 1043) | is_null_call (varchar 1043) | security_type (varchar 1043)
+row: cat_a | bump | FUNCTION | integer | SQL | SQL | YES | YES | INVOKER
+row: cat_a | mark_it | FUNCTION | trigger | EXTERNAL | PLPGSQL | NO | NO | INVOKER
+row: cat_a | mix | FUNCTION | record | SQL | SQL | NO | NO | INVOKER
+row: cat_a | nums | FUNCTION | integer | SQL | SQL | NO | NO | INVOKER
+row: cat_a | read_it | FUNCTION | text | EXTERNAL | PLPGSQL | NO | NO | INVOKER
+row: cat_a | round_it | FUNCTION | numeric | EXTERNAL | PLPGSQL | NO | NO | INVOKER
+row: cat_a | split_it | FUNCTION | record | SQL | SQL | NO | NO | INVOKER
+row: cat_b | bump | FUNCTION | integer | SQL | SQL | NO | NO | INVOKER
+row: cat_b | double_it | PROCEDURE | NULL | EXTERNAL | PLPGSQL | NO | NULL | INVOKER
+tag: SELECT 9
+
+=== #41 (line 42)
+SELECT r.routine_name,p.ordinal_position,p.parameter_name,p.parameter_mode,p.data_type,p.udt_name FROM information_schema.parameters p JOIN information_schema.routines r ON p.specific_name=r.specific_name WHERE p.specific_schema='cat_a' ORDER BY 1,2;
+--
+columns: routine_name (name 19) | ordinal_position (int4 23) | parameter_name (name 19) | parameter_mode (varchar 1043) | data_type (varchar 1043) | udt_name (name 19)
+row: bump | 1 | i | IN | integer | int4
+row: mix | 1 | n | IN | integer | int4
+row: mix | 2 | a | IN | ARRAY | _int4
+row: mix | 3 | x | OUT | integer | int4
+row: mix | 4 | y | OUT | text | text
+row: round_it | 1 | v | IN | numeric | numeric
+row: split_it | 1 | n | IN | integer | int4
+row: split_it | 2 | a | OUT | integer | int4
+row: split_it | 3 | b | OUT | integer | int4
+tag: SELECT 9
+
+=== #42 (line 43)
+SELECT oid,lanname,lanispl,lanpltrusted FROM pg_language WHERE lanname IN ('sql','plpgsql') ORDER BY oid;
+--
+columns: oid (oid 26) | lanname (name 19) | lanispl (bool 16) | lanpltrusted (bool 16)
+row: 14 | sql | f | t
+row: 13671 | plpgsql | t | t
+tag: SELECT 2
+
+=== #43 (line 44)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='bump';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: bump | f | 14 | 23 | 0 | f | i | t
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='bump';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: 23 | NULL | NULL | {i} | 1
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='bump';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: select i+1 | i integer | integer
+tag: SELECT 1
+
+=== #46 (line 47)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='bump';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.bump(i integer)\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE STRICT\nAS $function$select i+1$function$\n"
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='read_it';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: read_it | f | 13671 | 25 | 0 | f | v | f
+tag: SELECT 1
+
+=== #48 (line 49)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='read_it';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: "" | NULL | NULL | NULL | 0
+tag: SELECT 1
+
+=== #49 (line 50)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='read_it';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: DECLARE v cat_a.items.label%TYPE; BEGIN SELECT label INTO v FROM items; RETURN v; END | "" | text
+tag: SELECT 1
+
+=== #50 (line 51)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='read_it';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.read_it()\n RETURNS text\n LANGUAGE plpgsql\nAS $function$DECLARE v cat_a.items.label%TYPE; BEGIN SELECT label INTO v FROM items; RETURN v; END$function$\n"
+tag: SELECT 1
+
+=== #51 (line 52)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='round_it';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: round_it | f | 13671 | 1700 | 0 | f | v | f
+tag: SELECT 1
+
+=== #52 (line 53)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='round_it';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: 1700 | NULL | NULL | {v} | 1
+tag: SELECT 1
+
+=== #53 (line 54)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='round_it';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: DECLARE a cat_a.items.amount%TYPE; BEGIN a := v; RETURN a; END | v numeric | numeric
+tag: SELECT 1
+
+=== #54 (line 55)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='round_it';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.round_it(v numeric)\n RETURNS numeric\n LANGUAGE plpgsql\nAS $function$DECLARE a cat_a.items.amount%TYPE; BEGIN a := v; RETURN a; END$function$\n"
+tag: SELECT 1
+
+=== #55 (line 56)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mix';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: mix | f | 14 | 2249 | 23 | t | v | f
+tag: SELECT 1
+
+=== #56 (line 57)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mix';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: 23 1007 | {23,1007,23,25} | {i,v,t,t} | {n,a,x,y} | 2
+tag: SELECT 1
+
+=== #57 (line 58)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mix';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: select n,a[1]::text | n integer, VARIADIC a integer[] | TABLE(x integer, y text)
+tag: SELECT 1
+
+=== #58 (line 59)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mix';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.mix(n integer, VARIADIC a integer[])\n RETURNS TABLE(x integer, y text)\n LANGUAGE sql\nAS $function$select n,a[1]::text$function$\n"
+tag: SELECT 1
+
+=== #59 (line 60)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='split_it';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: split_it | f | 14 | 2249 | 0 | f | v | f
+tag: SELECT 1
+
+=== #60 (line 61)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='split_it';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: 23 | {23,23,23} | {i,o,o} | {n,a,b} | 1
+tag: SELECT 1
+
+=== #61 (line 62)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='split_it';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: select n,n+1 | n integer, OUT a integer, OUT b integer | record
+tag: SELECT 1
+
+=== #62 (line 63)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='split_it';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.split_it(n integer, OUT a integer, OUT b integer)\n RETURNS record\n LANGUAGE sql\nAS $function$select n,n+1$function$\n"
+tag: SELECT 1
+
+=== #63 (line 64)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='nums';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: nums | f | 14 | 23 | 0 | t | v | f
+tag: SELECT 1
+
+=== #64 (line 65)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='nums';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: "" | NULL | NULL | NULL | 0
+tag: SELECT 1
+
+=== #65 (line 66)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='nums';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: select 1 union all select 2 | "" | SETOF integer
+tag: SELECT 1
+
+=== #66 (line 67)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='nums';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.nums()\n RETURNS SETOF integer\n LANGUAGE sql\nAS $function$select 1 union all select 2$function$\n"
+tag: SELECT 1
+
+=== #67 (line 68)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mark_it';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: mark_it | f | 13671 | 2279 | 0 | f | v | f
+tag: SELECT 1
+
+=== #68 (line 69)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mark_it';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: "" | NULL | NULL | NULL | 0
+tag: SELECT 1
+
+=== #69 (line 70)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mark_it';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: "BEGIN NEW.label := TG_TABLE_SCHEMA || TG_ARGV[0] || TG_TABLE_NAME; RETURN NEW; END" | "" | trigger
+tag: SELECT 1
+
+=== #70 (line 71)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_a'::regnamespace AND proname='mark_it';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_a.mark_it()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$BEGIN NEW.label := TG_TABLE_SCHEMA || TG_ARGV[0] || TG_TABLE_NAME; RETURN NEW; END$function$\n"
+tag: SELECT 1
+
+=== #71 (line 72)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='bump';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: bump | f | 14 | 23 | 0 | f | v | f
+tag: SELECT 1
+
+=== #72 (line 73)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='bump';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: 23 | NULL | NULL | {i} | 1
+tag: SELECT 1
+
+=== #73 (line 74)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='bump';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: select i+2 | i integer | integer
+tag: SELECT 1
+
+=== #74 (line 75)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='bump';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION cat_b.bump(i integer)\n RETURNS integer\n LANGUAGE sql\nAS $function$select i+2$function$\n"
+tag: SELECT 1
+
+=== #75 (line 76)
+SELECT proname,prokind,prolang,prorettype,provariadic,proretset,provolatile,proisstrict FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='double_it';
+--
+columns: proname (name 19) | prokind (char 18) | prolang (oid 26) | prorettype (oid 26) | provariadic (oid 26) | proretset (bool 16) | provolatile (char 18) | proisstrict (bool 16)
+row: double_it | p | 13671 | 2249 | 0 | f | v | f
+tag: SELECT 1
+
+=== #76 (line 77)
+SELECT proargtypes,proallargtypes,proargmodes,proargnames,pronargs FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='double_it';
+--
+columns: proargtypes (? 30) | proallargtypes (? 1028) | proargmodes (? 1002) | proargnames (? 1009) | pronargs (int2 21)
+row: 23 | {23} | {b} | {v} | 1
+tag: SELECT 1
+
+=== #77 (line 78)
+SELECT prosrc,pg_get_function_arguments(oid),pg_get_function_result(oid) FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='double_it';
+--
+columns: prosrc (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: BEGIN v := v*2; END | INOUT v integer | NULL
+tag: SELECT 1
+
+=== #78 (line 79)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE pronamespace='cat_b'::regnamespace AND proname='double_it';
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE PROCEDURE cat_b.double_it(INOUT v integer)\n LANGUAGE plpgsql\nAS $procedure$BEGIN v := v*2; END$procedure$\n"
+tag: SELECT 1
+
+=== #79 (line 80)
+CREATE TABLE cat_a.arrays(a integer[][], b varchar(12)[], c numeric(9,3)[], d inet[], e uuid[], f int4range[]);
+--
+tag: CREATE TABLE
+
+=== #80 (line 81)
+CREATE INDEX fields_idx ON cat_a.arrays(a,c DESC);
+--
+tag: CREATE INDEX
+
+=== #81 (line 82)
+SELECT attname,atttypid,attndims,format_type(atttypid,atttypmod) FROM pg_attribute WHERE attrelid='cat_a.arrays'::regclass AND attnum>0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (oid 26) | attndims (int2 21) | format_type (text 25)
+row: a | 1007 | 2 | integer[]
+row: b | 1015 | 1 | character varying(12)[]
+row: c | 1231 | 1 | numeric(9,3)[]
+row: d | 1041 | 1 | inet[]
+row: e | 2951 | 1 | uuid[]
+row: f | 3905 | 1 | int4range[]
+tag: SELECT 6
+
+=== #82 (line 83)
+SELECT indkey,indoption,indkey[0],indkey[1],indkey::text FROM pg_index WHERE indexrelid='cat_a.fields_idx'::regclass;
+--
+columns: indkey (? 22) | indoption (? 22) | indkey (int2 21) | indkey (int2 21) | indkey (text 25)
+row: 1 3 | 0 3 | 1 | 3 | 1 3
+tag: SELECT 1
+
+=== #83 (line 84)
+SELECT rngtypid,rngsubtype,rngmultitypid,rngcollation,rngsubopc,rngcanonical,rngsubdiff FROM pg_range ORDER BY 1;
+--
+columns: rngtypid (oid 26) | rngsubtype (oid 26) | rngmultitypid (oid 26) | rngcollation (oid 26) | rngsubopc (oid 26) | rngcanonical (? 24) | rngsubdiff (? 24)
+row: 3904 | 23 | 4451 | 0 | 1978 | int4range_canonical | int4range_subdiff
+row: 3906 | 1700 | 4532 | 0 | 3125 | - | numrange_subdiff
+row: 3908 | 1114 | 4533 | 0 | 3128 | - | tsrange_subdiff
+row: 3910 | 1184 | 4534 | 0 | 3127 | - | tstzrange_subdiff
+row: 3912 | 1082 | 4535 | 0 | 3122 | daterange_canonical | daterange_subdiff
+row: 3926 | 20 | 4536 | 0 | 3124 | int8range_canonical | int8range_subdiff
+tag: SELECT 6
+
+=== #84 (line 85)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int2';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 21 | int2 | b | N | 0 | 1005 | smallint
+tag: SELECT 1
+
+=== #85 (line 86)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int2';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1005 | _int2 | b | A | 21 | 0 | smallint[]
+tag: SELECT 1
+
+=== #86 (line 87)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int4';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 23 | int4 | b | N | 0 | 1007 | integer
+tag: SELECT 1
+
+=== #87 (line 88)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int4';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1007 | _int4 | b | A | 23 | 0 | integer[]
+tag: SELECT 1
+
+=== #88 (line 89)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int8';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 20 | int8 | b | N | 0 | 1016 | bigint
+tag: SELECT 1
+
+=== #89 (line 90)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int8';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1016 | _int8 | b | A | 20 | 0 | bigint[]
+tag: SELECT 1
+
+=== #90 (line 91)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='float4';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 700 | float4 | b | N | 0 | 1021 | real
+tag: SELECT 1
+
+=== #91 (line 92)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_float4';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1021 | _float4 | b | A | 700 | 0 | real[]
+tag: SELECT 1
+
+=== #92 (line 93)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='float8';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 701 | float8 | b | N | 0 | 1022 | double precision
+tag: SELECT 1
+
+=== #93 (line 94)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_float8';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1022 | _float8 | b | A | 701 | 0 | double precision[]
+tag: SELECT 1
+
+=== #94 (line 95)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='bool';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 16 | bool | b | B | 0 | 1000 | boolean
+tag: SELECT 1
+
+=== #95 (line 96)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_bool';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1000 | _bool | b | A | 16 | 0 | boolean[]
+tag: SELECT 1
+
+=== #96 (line 97)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='bytea';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 17 | bytea | b | U | 0 | 1001 | bytea
+tag: SELECT 1
+
+=== #97 (line 98)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_bytea';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1001 | _bytea | b | A | 17 | 0 | bytea[]
+tag: SELECT 1
+
+=== #98 (line 99)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='uuid';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 2950 | uuid | b | U | 0 | 2951 | uuid
+tag: SELECT 1
+
+=== #99 (line 100)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_uuid';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 2951 | _uuid | b | A | 2950 | 0 | uuid[]
+tag: SELECT 1
+
+=== #100 (line 101)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='numeric';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1700 | numeric | b | N | 0 | 1231 | numeric
+tag: SELECT 1
+
+=== #101 (line 102)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_numeric';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1231 | _numeric | b | A | 1700 | 0 | numeric[]
+tag: SELECT 1
+
+=== #102 (line 103)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='text';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 25 | text | b | S | 0 | 1009 | text
+tag: SELECT 1
+
+=== #103 (line 104)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_text';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1009 | _text | b | A | 25 | 0 | text[]
+tag: SELECT 1
+
+=== #104 (line 105)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='varchar';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1043 | varchar | b | S | 0 | 1015 | character varying
+tag: SELECT 1
+
+=== #105 (line 106)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_varchar';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1015 | _varchar | b | A | 1043 | 0 | character varying[]
+tag: SELECT 1
+
+=== #106 (line 107)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='bpchar';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1042 | bpchar | b | S | 0 | 1014 | character
+tag: SELECT 1
+
+=== #107 (line 108)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_bpchar';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1014 | _bpchar | b | A | 1042 | 0 | character[]
+tag: SELECT 1
+
+=== #108 (line 109)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='date';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1082 | date | b | D | 0 | 1182 | date
+tag: SELECT 1
+
+=== #109 (line 110)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_date';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1182 | _date | b | A | 1082 | 0 | date[]
+tag: SELECT 1
+
+=== #110 (line 111)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='time';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1083 | time | b | D | 0 | 1183 | time without time zone
+tag: SELECT 1
+
+=== #111 (line 112)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_time';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1183 | _time | b | A | 1083 | 0 | time without time zone[]
+tag: SELECT 1
+
+=== #112 (line 113)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='timetz';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1266 | timetz | b | D | 0 | 1270 | time with time zone
+tag: SELECT 1
+
+=== #113 (line 114)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_timetz';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1270 | _timetz | b | A | 1266 | 0 | time with time zone[]
+tag: SELECT 1
+
+=== #114 (line 115)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='timestamp';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1114 | timestamp | b | D | 0 | 1115 | timestamp without time zone
+tag: SELECT 1
+
+=== #115 (line 116)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_timestamp';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1115 | _timestamp | b | A | 1114 | 0 | timestamp without time zone[]
+tag: SELECT 1
+
+=== #116 (line 117)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='timestamptz';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1184 | timestamptz | b | D | 0 | 1185 | timestamp with time zone
+tag: SELECT 1
+
+=== #117 (line 118)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_timestamptz';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1185 | _timestamptz | b | A | 1184 | 0 | timestamp with time zone[]
+tag: SELECT 1
+
+=== #118 (line 119)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='interval';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1186 | interval | b | T | 0 | 1187 | interval
+tag: SELECT 1
+
+=== #119 (line 120)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_interval';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1187 | _interval | b | A | 1186 | 0 | interval[]
+tag: SELECT 1
+
+=== #120 (line 121)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='inet';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 869 | inet | b | I | 0 | 1041 | inet
+tag: SELECT 1
+
+=== #121 (line 122)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_inet';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1041 | _inet | b | A | 869 | 0 | inet[]
+tag: SELECT 1
+
+=== #122 (line 123)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='cidr';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 650 | cidr | b | I | 0 | 651 | cidr
+tag: SELECT 1
+
+=== #123 (line 124)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_cidr';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 651 | _cidr | b | A | 650 | 0 | cidr[]
+tag: SELECT 1
+
+=== #124 (line 125)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='macaddr';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 829 | macaddr | b | U | 0 | 1040 | macaddr
+tag: SELECT 1
+
+=== #125 (line 126)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_macaddr';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 1040 | _macaddr | b | A | 829 | 0 | macaddr[]
+tag: SELECT 1
+
+=== #126 (line 127)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='macaddr8';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 774 | macaddr8 | b | U | 0 | 775 | macaddr8
+tag: SELECT 1
+
+=== #127 (line 128)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_macaddr8';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 775 | _macaddr8 | b | A | 774 | 0 | macaddr8[]
+tag: SELECT 1
+
+=== #128 (line 129)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int4range';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3904 | int4range | r | R | 0 | 3905 | int4range
+tag: SELECT 1
+
+=== #129 (line 130)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int4range';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3905 | _int4range | b | A | 3904 | 0 | int4range[]
+tag: SELECT 1
+
+=== #130 (line 131)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int8range';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3926 | int8range | r | R | 0 | 3927 | int8range
+tag: SELECT 1
+
+=== #131 (line 132)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int8range';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3927 | _int8range | b | A | 3926 | 0 | int8range[]
+tag: SELECT 1
+
+=== #132 (line 133)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='numrange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3906 | numrange | r | R | 0 | 3907 | numrange
+tag: SELECT 1
+
+=== #133 (line 134)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_numrange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3907 | _numrange | b | A | 3906 | 0 | numrange[]
+tag: SELECT 1
+
+=== #134 (line 135)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='tsrange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3908 | tsrange | r | R | 0 | 3909 | tsrange
+tag: SELECT 1
+
+=== #135 (line 136)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_tsrange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3909 | _tsrange | b | A | 3908 | 0 | tsrange[]
+tag: SELECT 1
+
+=== #136 (line 137)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='tstzrange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3910 | tstzrange | r | R | 0 | 3911 | tstzrange
+tag: SELECT 1
+
+=== #137 (line 138)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_tstzrange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3911 | _tstzrange | b | A | 3910 | 0 | tstzrange[]
+tag: SELECT 1
+
+=== #138 (line 139)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='daterange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3912 | daterange | r | R | 0 | 3913 | daterange
+tag: SELECT 1
+
+=== #139 (line 140)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_daterange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3913 | _daterange | b | A | 3912 | 0 | daterange[]
+tag: SELECT 1
+
+=== #140 (line 141)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int4multirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4451 | int4multirange | m | R | 0 | 6150 | int4multirange
+tag: SELECT 1
+
+=== #141 (line 142)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int4multirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 6150 | _int4multirange | b | A | 4451 | 0 | int4multirange[]
+tag: SELECT 1
+
+=== #142 (line 143)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='int8multirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4536 | int8multirange | m | R | 0 | 6157 | int8multirange
+tag: SELECT 1
+
+=== #143 (line 144)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_int8multirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 6157 | _int8multirange | b | A | 4536 | 0 | int8multirange[]
+tag: SELECT 1
+
+=== #144 (line 145)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='nummultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4532 | nummultirange | m | R | 0 | 6151 | nummultirange
+tag: SELECT 1
+
+=== #145 (line 146)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_nummultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 6151 | _nummultirange | b | A | 4532 | 0 | nummultirange[]
+tag: SELECT 1
+
+=== #146 (line 147)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='tsmultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4533 | tsmultirange | m | R | 0 | 6152 | tsmultirange
+tag: SELECT 1
+
+=== #147 (line 148)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_tsmultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 6152 | _tsmultirange | b | A | 4533 | 0 | tsmultirange[]
+tag: SELECT 1
+
+=== #148 (line 149)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='tstzmultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4534 | tstzmultirange | m | R | 0 | 6153 | tstzmultirange
+tag: SELECT 1
+
+=== #149 (line 150)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_tstzmultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 6153 | _tstzmultirange | b | A | 4534 | 0 | tstzmultirange[]
+tag: SELECT 1
+
+=== #150 (line 151)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='datemultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4535 | datemultirange | m | R | 0 | 6155 | datemultirange
+tag: SELECT 1
+
+=== #151 (line 152)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_datemultirange';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 6155 | _datemultirange | b | A | 4535 | 0 | datemultirange[]
+tag: SELECT 1
+
+=== #152 (line 153)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='json';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 114 | json | b | U | 0 | 199 | json
+tag: SELECT 1
+
+=== #153 (line 154)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_json';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 199 | _json | b | A | 114 | 0 | json[]
+tag: SELECT 1
+
+=== #154 (line 155)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='jsonb';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3802 | jsonb | b | U | 0 | 3807 | jsonb
+tag: SELECT 1
+
+=== #155 (line 156)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_jsonb';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 3807 | _jsonb | b | A | 3802 | 0 | jsonb[]
+tag: SELECT 1
+
+=== #156 (line 157)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='jsonpath';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4072 | jsonpath | b | U | 0 | 4073 | jsonpath
+tag: SELECT 1
+
+=== #157 (line 158)
+SELECT oid,typname,typtype,typcategory,typelem,typarray,format_type(oid,NULL) FROM pg_type WHERE typname='_jsonpath';
+--
+columns: oid (oid 26) | typname (name 19) | typtype (char 18) | typcategory (char 18) | typelem (oid 26) | typarray (oid 26) | format_type (text 25)
+row: 4073 | _jsonpath | b | A | 4072 | 0 | jsonpath[]
+tag: SELECT 1
+
+=== #158 (line 159)
+ALTER SCHEMA cat_a RENAME TO cat_moved;
+--
+tag: ALTER SCHEMA
+
+=== #159 (line 160)
+SELECT cat_moved.bump(5);
+--
+columns: bump (int4 23)
+row: 6
+tag: SELECT 1
+
+=== #160 (line 161)
+INSERT INTO cat_moved.items(i) VALUES(5) RETURNING label;
+--
+columns: label (text 25)
+row: cat_moved.items
+tag: INSERT 0 1
+
+=== #161 (line 162)
+INSERT INTO cat_b.items(i) VALUES(5) RETURNING label;
+--
+columns: label (text 25)
+row: cat_b:items
+tag: INSERT 0 1
+
+=== #162 (line 163)
+DROP TRIGGER stamp ON cat_b.items;
+--
+tag: DROP TRIGGER
+
+=== #163 (line 164)
+INSERT INTO cat_b.items(i) VALUES(6) RETURNING label;
+--
+columns: label (text 25)
+row: NULL
+tag: INSERT 0 1
+
+=== #164 (line 165)
+DROP PROCEDURE cat_b.double_it(integer);
+--
+tag: DROP PROCEDURE
+
+=== #165 (line 166)
+DROP FUNCTION cat_b.bump(integer);
+--
+tag: DROP FUNCTION
+
+=== #166 (line 167)
+DROP TABLE cat_b.items;
+--
+tag: DROP TABLE
+
+=== #167 (line 168)
+DROP SCHEMA cat_b;
+--
+tag: DROP SCHEMA
+
+=== #168 (line 169)
+DROP SCHEMA cat_moved CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 9 other objects
+tag: DROP SCHEMA
+
+=== #169 (line 170)
+SELECT count(*) FROM pg_trigger WHERE tgname='stamp';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #170 (line 171)
+SELECT to_regproc('cat_moved.bump');
+--
+columns: to_regproc (? 24)
+row: NULL
+tag: SELECT 1

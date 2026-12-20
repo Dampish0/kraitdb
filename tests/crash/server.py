@@ -1,0 +1,672 @@
+"""Whole-server restart and SIGKILL tests. Run in the Linux build tree.
+
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|readers|e2e] [iterations]
+"""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import random
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+E2E = ROOT / "tests/e2e"
+sys.path.insert(0, str(E2E))
+import pgclient
+from protocol import bind, done, execute, parse, sync, transcript
+
+PORT = int(os.environ.get("KRAIT_PORT", "47361"))
+if os.environ.get("KRAIT_SEED"):
+    random.seed(int(os.environ["KRAIT_SEED"]))
+ADDR = f"0.0.0.0:{PORT}"
+CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd"), "--listen", ADDR,
+       "--buffers", "2", "--data"]
+
+
+def connect():
+    return pgclient.connect("127.0.0.1", PORT, timeout=30)
+
+
+@contextmanager
+def server(root, stop=signal.SIGTERM):
+    log = root / "log"
+    with log.open("wb") as out:
+        proc = subprocess.Popen([*CMD, root / "db"], stdout=out, stderr=out)
+        try:
+            deadline = time.monotonic() + 60
+            while proc.poll() is None and time.monotonic() < deadline:
+                if b"listening on" in log.read_bytes():
+                    break
+                time.sleep(.005)
+            else:
+                raise RuntimeError("startup failed or timed out")
+            yield proc
+            if proc.poll() is None:
+                if stop == signal.SIGTERM:
+                    proc.terminate()
+                else:
+                    proc.send_signal(stop)
+                assert proc.wait(30) == 0
+                assert b"clean shutdown" in log.read_bytes()
+            else:
+                assert proc.returncode == -signal.SIGKILL
+            assert b"store recovery" in log.read_bytes()
+        except BaseException:
+            print(log.read_text(), file=sys.stderr)
+            raise
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def query(conn, sql, status="I"):
+    response = conn.query(sql)
+    for result in response:
+        if result.error:
+            raise AssertionError((sql[:180], result.error))
+    assert response.status == status, (sql[:180], response.status)
+    return response[-1]
+
+
+def error(conn, sql, code, status="I"):
+    response = conn.query(sql)
+    assert response.status == status and response[-1].error["C"] == code, response
+
+
+def snapshot(conn):
+    error(conn, "select * from gone", "42P01")
+    assert query(conn, "select * from emptied").rows == []
+    result = query(conn, "select * from items order by id")
+    assert result.rows == [["1", "Ab", "X  ", "42"], ["2", "cd", "X  ", "42"]]
+    return result.column_info, result.rows
+
+
+def check_protocol(c):
+    # A committed snapshot remains readable during someone else's DDL.
+    query(c, "create table shapes(x int); insert into shapes values (1),(2)")
+    # One parsed statement must choose a fresh path with the parameter
+    # value at Execute, including DDL since the preceding execution.
+    assert list(transcript(c, [parse("explain select * from shapes where x=$1", "path"), sync])) == ["1", "Z 49"]
+
+    def check_path(label, status):
+        result = list(transcript(c, [bind([b"1"], "path"), execute(), sync]))
+        assert label.encode().hex() in result[1] and result[-1] == status, result
+
+    check_path("Seq Scan on shapes", "Z 49")
+    query(c, "begin; create index by_x on shapes(x)", "T")
+    check_path("Index Scan using by_x on shapes", "Z 54")
+    query(c, "rollback")
+    check_path("Seq Scan on shapes", "Z 49")
+    query(c, "prepare star as select * from shapes")
+    with connect() as writer:
+        query(writer, "begin; alter table shapes add y text", "T")
+        assert list(transcript(c, [parse("select * from shapes", "old"), sync])) == ["1", "Z 49"]
+        assert list(transcript(writer, [parse("select y from shapes"), sync])) == ["1", "Z 54"]
+        query(writer, "rollback")
+        assert query(c, "execute star").rows == [["1"], ["2"]]
+        query(writer, "alter table shapes add y text")
+    error(c, "execute star", "0A000")
+    result = list(transcript(c, [bind(stmt="old"), execute(), sync]))
+    assert "'C': '0A000'" in result[0] and result[-1] == "Z 49", result
+    query(c, "drop table shapes")
+    error(c, "execute star", "42P01")
+
+    # A suspended portal lives across Sync only in an explicit block.
+    assert list(transcript(c, [parse("begin"), bind(), execute(), sync]))[-1] == "Z 54"
+    result = list(transcript(c, [parse("select id from items where id>=1 order by id limit 2"), bind(portal="p"), execute("p", 1), sync]))
+    assert result[-2:] == ["s", "Z 54"], result
+    query(c, "commit")
+    result = list(transcript(c, [execute("p"), sync]))
+    assert "'C': '34000'" in result[0] and result[-1] == "Z 49", result
+
+    # A duplicate in the second record must undo both the first record
+    # and the preceding write. Verify the empty heap again after restart.
+    result = list(transcript(c, [parse("insert into emptied values(1)"), bind(), execute(),
+                                 parse("copy emptied from stdin"), bind(), execute(),
+                                 (b"d", b"2\n2\n"), done, sync]))
+    assert "'C': '23505'" in result[-2] and result[-1] == "Z 49", result
+    assert query(c, "select * from emptied").rows == []
+
+
+def objects(root):
+    """Kill a session with temp state after a committed indexed refresh."""
+    base = root / "db/base"
+    with server(root) as proc, connect() as c:
+        query(c, """create type state as enum ('z','a');
+                   create type point_pair as (i int, v text);
+                   create domain positive as int check(value>0);
+                   create table source(i positive, s state, p point_pair);
+                   insert into source values(1,'z',row(1,'one'));
+                   create view feed as select * from source;
+                   create materialized view snapshot as select * from feed;
+                   create unique index snap_pk on snapshot(i);
+                   insert into source values(2,'a',row(2,'two'));
+                   refresh materialized view concurrently snapshot;
+                   create role object_reader;
+                   create view caller_feed with (security_invoker=true) as select i from source;
+                   create function show_i(i int) returns int language sql as 'select i';
+                   create view invoke_feed as select show_i(i) as n from source;
+                   create schema shadow authorization object_reader;
+                   create function original(i int default show_i(7)) returns int language sql return show_i(i);
+                   create table parent(i int primary key);
+                   insert into parent values (1);
+                   grant references on parent to object_reader;
+                   set role object_reader;
+                   create table shadow.child(i int references public.parent on delete cascade);
+                   create table shadow.deleted(who text);
+                   create function shadow.log_del() returns trigger language plpgsql as $$
+                       begin insert into shadow.deleted values (current_user); return old; end $$;
+                   create trigger log_del after delete on shadow.child for each row execute function shadow.log_del();
+                   insert into shadow.child values (1);
+                   reset role;
+                   revoke references on parent from object_reader;
+                   create table audit_input(i int);
+                   create function log_i() returns trigger language plpgsql as $$
+                       begin new.i := new.i + 1; return new; end $$;
+                   create trigger pinned before insert on audit_input for each row
+                       when (show_i(new.i::positive) = 7) execute function log_i();
+                   alter table audit_input disable trigger pinned;
+                   alter table audit_input enable trigger pinned;
+                   grant insert,select on audit_input to object_reader;
+                   grant select on feed,caller_feed,snapshot,invoke_feed to object_reader;
+                   revoke usage on type state,positive,point_pair from public;
+                   grant usage on type state to object_reader""")
+        files = set(base.iterdir())
+        query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
+        query(c, "create temp view scratch_v as select i from scratch")
+        assert query(c, "table scratch_v").rows == [["42"]]
+        assert query(c, "select pg_get_userbyid(relowner) from pg_class where relname='scratch'").rows == [["object_reader"]]
+        with connect() as other:
+            query(other, "set role object_reader")
+            error(other, "table scratch", "42P01")
+            error(other, "table scratch_v", "42P01")
+            query(other, "create temp table scratch(i int); insert into scratch values(1)")
+            assert query(other, "table scratch").rows == [["1"]]
+        assert set(base.iterdir()) == files
+        proc.kill()
+        assert proc.wait(30) == -signal.SIGKILL
+    with server(root), connect() as c:
+        error(c, "table scratch", "42P01")
+        error(c, "table scratch_v", "42P01")
+        assert set(base.iterdir()) == files
+        assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
+        # A queued action must never lend the parent's privileges to
+        # child trigger code, even after REFERENCES has been revoked.
+        query(c, "delete from parent")
+        assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","krait"]]
+        error(c, "insert into source(i) values(0)", "23514")
+        query(c, "set role object_reader")
+        assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
+        assert query(c, "select i from snapshot order by i").rows == [["1"], ["2"]]
+        assert query(c, "select n from invoke_feed order by n").rows == [["1"], ["2"]]
+        query(c, "create function shadow.show_i(i int) returns int language sql as 'select 99'; "
+                 "set search_path=shadow,public")
+        assert query(c, "select n from invoke_feed order by n").rows == [["1"], ["2"]]
+        assert query(c, "select original()").rows == [["7"]]
+        query(c, "create domain shadow.positive as int check(value<0)")
+        assert query(c, "insert into audit_input values (7),(9) returning i").rows == [["8"], ["9"]]
+        query(c, "reset search_path")
+        error(c, "table caller_feed", "42501")
+        error(c, "table source", "42501")
+        assert query(c, """select has_type_privilege('state','usage'),
+            has_type_privilege('positive','usage'),has_type_privilege('point_pair','usage')""").rows == [["t","f","f"]]
+    print("object crash passed, private temp ACLs, two refreshed rows and recovered grants")
+
+
+def restart(root):
+    # Refusal must precede even creation of a lock file or base directory.
+    other = root / "other"
+    other.mkdir()
+    (other / "sentinel").touch()
+    refused = subprocess.run([*CMD, other], capture_output=True, timeout=10)
+    assert refused.returncode != 0 and b"not a Krait cluster" in refused.stderr
+    assert list(other.iterdir()) == [other / "sentinel"]
+    with server(root), connect() as c:
+        query(c, """create table items(id int, v varchar(3) not null, obsolete bool);
+                   insert into items values (1,'Ab',true),(2,'cd',null);
+                   alter table items add constraint item_key primary key(id);
+                   alter table items drop column obsolete;
+                   alter table items rename v to label;
+                   alter table items add padded char(3) default upper('x');
+                   alter table items add n int default (6 * 7);
+                   create table emptied(i int primary key); insert into emptied values(1);
+                   truncate emptied; create table gone(i int); drop table gone""")
+        query(c, "begin; truncate items; drop table items; rollback")
+        query(c, """create function increment(x int) returns int language sql return x+1;
+                    create table counters(n int);
+                    create function bump() returns trigger language plpgsql as $$
+                    begin new.n:=increment(new.n); return new; end $$;
+                    create trigger bump before insert on counters for each row execute function bump()""")
+        query(c, "begin; drop function bump() cascade; rollback")
+        query(c, "create schema old_catalog; create table old_catalog.docs(id int primary key); "
+                 "comment on table old_catalog.docs is 'saved'; alter schema old_catalog rename to library")
+        probe = ("select 'library.docs'::regclass::oid, 'library.docs_pkey'::regclass::oid, "
+                 "'library'::regnamespace::oid, obj_description('library.docs'::regclass,'pg_class')")
+        identities = query(c, probe).rows
+        assert identities[0][-1] == "saved"
+        check_protocol(c)
+        query(c, r"""create table typed_restart(k text[] primary key, v numeric(8,2)[],
+                    s varchar(3)[], n inet unique, r int4multirange, b bytea, x real, i smallint);
+                    insert into typed_restart values ('[0:1]={a,NULL}','{2.345}','{abc}',
+                    '10.0.0.1/24','{[1,3),[3,5)}','\x00ff',1.25,7)""")
+        typed = "select * from typed_restart where k='[0:1]={a,NULL}'"
+        persisted = query(c, typed).rows
+        assert persisted == [["[0:1]={a,NULL}", "{2.35}", "{abc}", "10.0.0.1/24",
+                              "{[1,5)}", r"\x00ff", "1.25", "7"]]
+        before = snapshot(c)
+        query(c, "begin; delete from items where id=1", "T")
+        error(c, "insert into items(id,label) values(2,'z')", "23505", "E")
+        error(c, "select 1", "25P02", "E")
+        assert query(c, "commit").tag == "ROLLBACK"
+        with connect() as abandoned:
+            query(abandoned, "begin; drop table items", "T")
+        assert snapshot(c) == before
+
+        # Even before expansion, 256 x 300 bytes takes more than two pages.
+        values = ",".join(f"({i},repeat('a',300))" for i in range(256))
+        query(c, "create table big(i int primary key,v text)")
+        query(c, "insert into big values " + values)
+        assert query(c, "update big set v=v || repeat('b',200)").tag == "UPDATE 256"
+        query(c, "alter table big add n int not null default 17")
+        assert query(c, "delete from big where i%2=0").tag == "DELETE 128"
+        check_big(c)
+    with server(root, signal.SIGINT), connect() as c:
+        assert snapshot(c) == before
+        query(c, "insert into counters values(41)")
+        assert query(c, "select n,increment(n) from counters").rows == [["42","43"]]
+        assert query(c, typed).rows == persisted
+        error(c, "update typed_restart set s='{abcd}'", "22001")
+        query(c, "update typed_restart set v='{3.456}'")
+        assert query(c, "select v from typed_restart").rows == [["{3.46}"]]
+        assert query(c, probe).rows == identities
+        # The startup schema for Parse must come from the recovered catalog.
+        assert list(transcript(c, [parse("select label from items"), sync])) == ["1", "Z 49"]
+        error(c, "insert into items(id,label) values(1,'x')", "23505")
+        error(c, "insert into items(id) values(3)", "23502")
+        error(c, "insert into items(id,label) values(3,'abcd')", "22001")
+        query(c, "insert into items(id,label) values(3,'abc')")
+        assert query(c, "select * from items where id=3").rows == [["3", "abc", "X  ", "42"]]
+        query(c, "insert into emptied values(1)")
+        check_big(c)
+    print("restart passed, SIGTERM and SIGINT, 256 rows updated, 128 retained, 2 frames")
+
+
+def check_big(c):
+    rows = query(c, "select * from big order by i").rows
+    assert rows == [[str(i), "a" * 300 + "b" * 200, "17"] for i in range(1, 256, 2)]
+
+
+def written(proc):
+    return int(next(line.split()[1] for line in Path(f"/proc/{proc.pid}/io").read_text().splitlines()
+                    if line.startswith("wchar:")))
+
+
+def extended(c, value):
+    """Flush both provisional tags without ending the implicit transaction."""
+    for sql, tag in [("insert into ledger values($1)", "INSERT 0 1"),
+                     ("update total set n=n+$1", "UPDATE 1")]:
+        for message in (parse(sql), bind([str(value).encode()]), execute(), (b"H", b"")):
+            c._send(*message)
+        for expected in "12C":
+            kind, body = c._read_message()
+            assert kind == expected, kind
+        assert body.cstring() == tag
+
+
+def ready(c):
+    # All expected CommandComplete messages have already been read.
+    kind, body = c._read_message()
+    assert kind == "Z" and body.body == b"I", kind
+    return True
+
+
+def race(proc, c, implicit):
+    if implicit:
+        c._send(*sync)
+    else:
+        c._send(b"Q", b"COMMIT\0")
+    time.sleep(random.uniform(0, .002))
+    proc.kill()
+    assert proc.wait(30) == -signal.SIGKILL
+    try:
+        if not implicit:
+            kind, body = c._read_message()
+            assert kind == "C" and body.cstring() == "COMMIT", kind
+        return ready(c)
+    except pgclient.ProtocolError:
+        # Without ReadyForQuery the outcome is unknown until recovery.
+        return False
+
+
+def interrupt_copy(proc, c):
+    for message in (parse("copy payload from stdin"), bind(), execute()):
+        c._send(*message)
+    for expected in "12G":
+        kind, _ = c._read_message()
+        assert kind == expected, kind
+    # Positive proof of store writes before SIGKILL. Never send CopyDone.
+    # Require more than a single row's WAL and page writes. By then the
+    # primary and secondary trees have both received uncommitted pairs.
+    threshold = written(proc) + random.randint(64000, 96000)
+    c._send(b"d", b"".join(f"{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, 97)))
+    deadline = time.monotonic() + 30
+    while written(proc) < threshold:
+        assert time.monotonic() < deadline and not select.select([c.sock], [], [], .001)[0]
+    proc.kill()
+    assert proc.wait(30) == -signal.SIGKILL
+    assert received_tag(c) is None
+
+
+def interrupt(proc, c, statement):
+    # Wait until the writer has actually issued writes, then kill it at a
+    # random point in the page work. Do not send COMMIT for these attempts.
+    threshold = written(proc) + random.randint(1, 32000)
+    c._send(b"Q", statement.encode() + b"\0")
+    deadline = time.monotonic() + 30
+    while written(proc) < threshold:
+        assert time.monotonic() < deadline, statement
+        if select.select([c.sock], [], [], 0)[0]:
+            break
+        time.sleep(random.uniform(.0001, .001))
+    proc.kill()
+    assert proc.wait(30) == -signal.SIGKILL
+    return not received_tag(c)
+
+
+def received_tag(c):
+    # Drain after SIGKILL to distinguish an interrupted operation from
+    # one that completed within a still uncommitted transaction.
+    try:
+        kind, body = c._read_message()
+    except pgclient.ProtocolError:
+        return None
+    assert kind == "C", kind
+    return body.cstring()
+
+
+def verify(c, committed, pending, audit=False):
+    assert query(c, "select has_table_privilege('ledger_reader','ledger','SELECT')").rows == [['t']]
+    assert query(c, "select has_table_privilege('ledger_reader','ledger','DELETE')").rows == [['f']]
+    assert query(c, "select count(*) from pg_namespace where nspname='abandoned'").rows == [["0"]]
+    assert query(c, "select * from durable.marker").rows == [["1"]]
+    assert query(c, "select * from typed").rows == [
+        ["123456789012345678901234567890123456789.460", "2024-01-01 00:00:00+00", '{"a": 2}']]
+    actual = query(c, "select i from ledger order by i").rows
+    if audit:
+        # Exact equality excludes missing, duplicate and orphan audit rows.
+        assert query(c, "select id from audit_log order by id").rows == actual
+    expected = [[str(i)] for i in committed]
+    if pending is not None and actual == expected + [[str(pending)]]:
+        committed.append(pending)
+    else:
+        assert actual == expected, (actual, expected, pending)
+    assert query(c, "select * from total").rows == [[str(sum(committed))]]
+    assert query(c, "select * from payload order by i").rows == [
+        [str(i), "x" * 800] for i in range(96)]
+    # The unfiltered queries above use heap scans. Repeat via indexed
+    # ranges that include every provisional ledger key and COPY sentinel.
+    assert query(c, "select i from ledger where i>=0 order by i").rows == actual
+    assert not query(c, "select i from payload where i<0").rows
+    assert not query(c, "select i from payload where v>='y'").rows
+    error(c, "select * from transient", "42P01")
+
+
+def crash(root, n, audit=False):
+    committed = []
+    pending = None
+    mid = [0, 0, 0]
+    copies = before_sync = sync_races = 0
+    acks = 0
+    with server(root), connect() as c:
+        query(c, """create schema durable; create table durable.marker(i int);
+                    insert into durable.marker values(1);
+                    create table ledger(i int primary key);
+                    create table typed(n numeric(44,3), z timestamptz, j jsonb);
+                    insert into typed values (123456789012345678901234567890123456789.4599,
+                                              '2024-01-01 02:00:00+02','{"a":2}');
+                    create table total(n int); insert into total values(0);
+                    create table payload(i int primary key, v text);
+                    create unique index payload_vi on payload(v,i);
+                    create index ledger_desc on ledger(i desc); create role ledger_reader; grant select on ledger to ledger_reader""")
+        if audit:
+            query(c, """create table audit_log(id int primary key);
+                        create function audit_write() returns trigger language plpgsql as $$
+                        begin insert into audit_log values(new.i); return null; end $$;
+                        create trigger audit after insert on ledger for each row execute function audit_write()""")
+        query(c, "insert into payload values " +
+              ",".join(f"({i},repeat('x',800))" for i in range(96)))
+    with (root / "acks").open("w") as log:
+        for i in range(1, n + 1):
+            with server(root) as proc, connect() as c:
+                verify(c, committed, pending, audit)
+                pending = None
+                # Both the ledger and its independent checksum must survive.
+                if i % 2:
+                    extended(c, 2*i)
+                    c._send(*sync)
+                    assert ready(c)
+                else:
+                    query(c, f"begin; insert into ledger values({2*i}); update total set n=n+{2*i}", "T")
+                    assert query(c, "commit").tag == "COMMIT"
+                print(2*i, file=log, flush=True)
+                committed.append(2*i)
+                acks += 1
+                query(c, f"begin; insert into ledger values(-{i}); delete from total; delete from typed; rollback")
+                mode = i % 7
+                if mode <= 3:
+                    query(c, f"begin; insert into ledger values({2*i+1}); update total set n=n+{2*i+1}", "T")
+                elif mode in (4, 5):
+                    extended(c, 2*i+1)
+                if mode in (3, 4):
+                    sync_races += int(mode == 4)
+                    if race(proc, c, mode == 4):
+                        print(2*i+1, file=log, flush=True)
+                        committed.append(2*i+1)
+                        acks += 1
+                    else:
+                        pending = 2*i+1
+                elif mode == 5:
+                    # Even after both CommandComplete replies, without Sync
+                    # neither the ledger entry nor its checksum may survive.
+                    proc.kill()
+                    assert proc.wait(30) == -signal.SIGKILL
+                    before_sync += 1
+                elif mode == 6:
+                    interrupt_copy(proc, c)
+                    copies += 1
+                else:
+                    query(c, "create schema abandoned; create table abandoned.docs(x int); create table transient(i int); insert into transient values(1)", "T")
+                    operations = ["alter table payload add extra int default 7",
+                                  "update payload set v=repeat('z',800)", "truncate payload"]
+                    mid[mode] += interrupt(proc, c, operations[mode])
+            if i % 10 == 0:
+                print(i, "kills,", acks, "ACKs, interrupted ALTER/UPDATE/TRUNCATE", mid, flush=True)
+        with server(root), connect() as c:
+            verify(c, committed, pending, audit)
+            error(c, "insert into ledger values(2)", "23505")
+    if n >= 7:
+        assert copies and before_sync and sync_races
+    if n >= 100:
+        assert all(mid), mid
+    print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies)
+    print(n, "kills passed,", acks, "ACKs,", len(committed) - acks, "unacknowledged commits")
+
+
+def dml(root, n):
+    """Kill before, during and after commit. Verify every recovered prefix."""
+    seen, committed = set(), set()
+    acks = 0
+
+    def allocate(c, status):
+        value = int(query(c, "select nextval('numbers')", status).rows[0][0])
+        assert value not in seen, value
+        seen.add(value)
+        return value
+
+    def verify(c, possible):
+        actual = {int(i) for i, in query(c, "select id from parent").rows}
+        assert actual == committed or possible is not None and actual == committed | {possible}
+        committed.update(actual)
+        children = query(c, "select id,p,n from child order by id").rows
+        assert children == [[str(i), str(i), "1"] for i in sorted(actual)]
+        assert not query(c, "select c.id from child c left join parent p on c.p=p.id where p.id is null or c.n<=0").rows
+        error(c, "select * from discarded", "42P01")
+        allocate(c, "I")
+
+    with server(root), connect() as c:
+        query(c, """create sequence numbers cache 7;
+                 create table parent(id bigint primary key);
+                 create table child(id bigint primary key, p bigint references parent on delete cascade
+                    on update cascade, n int check(n>0)); create index by_parent on child(p)""")
+    for step in range(n):
+        possible = None
+        with server(root) as proc, connect() as c:
+            query(c, "begin", "T")
+            i = allocate(c, "T")
+            query(c, f"insert into parent values({i}); insert into child values({i},{i},1); savepoint keep", "T")
+            allocate(c, "T")
+            query(c, f"create table discarded(i int); update parent set id=-id where id={i}", "T")
+            assert query(c, f"select p from child where id={i}", "T").rows == [[str(-i)]]
+            query(c, "delete from parent", "T")
+            assert not query(c, "select * from child", "T").rows
+            error(c, "insert into child values(-1,0,0)", "23514", "E")
+            query(c, "rollback to keep", "T")
+            if step % 3 == 0:
+                query(c, "commit")
+                committed.add(i)
+                acks += 1
+                query(c, "begin", "T")
+                allocate(c, "T")
+                interrupt(proc, c, "delete from parent")
+            elif step % 3 == 1:
+                if race(proc, c, False):
+                    committed.add(i)
+                    acks += 1
+                else:
+                    possible = i
+            else:
+                allocate(c, "T")
+                proc.kill()
+                assert proc.wait(30) == -signal.SIGKILL
+        with server(root), connect() as c:
+            verify(c, possible)
+    print(n, "DML crashes passed,", len(seen), "distinct values,", acks, "ACKs,", len(committed), "committed")
+
+
+def readers(root):
+    """Kill with two old guards, a committed transfer and an incomplete one."""
+    with server(root) as proc, connect() as w, connect() as r, connect() as s:
+        query(w, "create table pair(k int primary key,v int); insert into pair values(1,40),(2,60)")
+        read = "select k,v from pair order by k"
+        old = query(w, read).rows
+        query(r, "begin isolation level repeatable read", "T")
+        assert query(r, read, "T").rows == old
+        query(w, "begin; update pair set k=3,v=30 where k=1", "T")
+        assert query(s, read).rows == old
+        query(w, "update pair set k=4,v=70 where k=2; commit")
+        query(s, "begin isolation level repeatable read", "T")
+        new = query(s, read, "T").rows
+        assert new == [["3","30"],["4","70"]]
+        query(w, "begin; delete from pair where k=3", "T")
+        assert query(r, read, "T").rows == old and query(s, read, "T").rows == new
+        proc.kill()
+        proc.wait()
+    with server(root), connect() as c:
+        assert query(c, read).rows == new
+        assert query(c, "select v from pair where k=4").rows == [["70"]]
+    print("old readers, partial writer, restart and index passed")
+
+
+def concurrent(root):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    clients, rounds, keys = 8, 100, 5
+    start = Barrier(clients, timeout=30)
+
+    def worker(_):
+        with connect() as c:
+            values = []
+            error(c, "select currval('numbers')", "55000")
+            start.wait()
+            for j in range(rounds):
+                sql = (f"insert into counters values({j % keys},1) on conflict(k) do update "
+                       "set n=counters.n+excluded.n returning nextval('numbers')")
+                value = query(c, sql).rows[0][0]
+                assert query(c, "select currval('numbers'),lastval()").rows == [[value, value]]
+                query(c, f"insert into events values({value},{j % keys})")
+                values.append(int(value))
+            return values
+
+    def race_fk(worker_id):
+        # Either the insert wins and RESTRICT prevents deletion, or the
+        # delete wins and the insert must fail. Race four pairs of clients.
+        with connect() as c:
+            start.wait()
+            results = set()
+            for j in range(rounds):
+                key = (worker_id // 2) * rounds + j
+                sql = (f"delete from parents where id={key}" if worker_id % 2
+                       else f"insert into children values({key})")
+                reply = c.query(sql)
+                assert reply.status == "I"
+                if reply[-1].error:
+                    assert reply[-1].error["C"] == "23503", reply
+                else:
+                    assert reply[-1].tag in ("DELETE 1", "INSERT 0 1")
+                    results.add(key)
+            return results
+
+    with server(root), connect() as c, ThreadPoolExecutor(clients) as pool:
+        query(c, """create sequence numbers cache 5; create table counters(k int primary key,n int);
+                    create table events(id bigint primary key, k int references counters on delete cascade);
+                    create index events_by_key on events(k)""")
+        values = [v for group in pool.map(worker, range(clients)) for v in group]
+        assert sorted(values) == list(range(1, clients * rounds + 1))
+        assert query(c, "select * from counters order by k").rows == [
+            [str(k), str(clients * rounds // keys)] for k in range(keys)]
+        assert query(c, "select k,count(*) from events group by k order by k").rows == [
+            [str(k), str(clients * rounds // keys)] for k in range(keys)]
+        query(c, "delete from counters")
+        assert not query(c, "select * from events").rows
+        total = clients // 2 * rounds
+        query(c, f"""create table parents(id int primary key);
+                     create table children(id int primary key references parents on delete restrict);
+                     insert into parents select g from generate_series(0,{total-1}) g""")
+        results = list(pool.map(race_fk, range(clients)))
+        inserted = set().union(*results[::2])
+        deleted = set().union(*results[1::2])
+        assert inserted.isdisjoint(deleted) and inserted | deleted == set(range(total))
+        for table in ("parents", "children"):
+            assert query(c, f"select id from {table} order by id").rows == [[str(k)] for k in sorted(inserted)]
+        print(clients, "clients,", len(values), "distinct values and cascading rows,", keys,
+              "exact counters,", total, "FK races,", len(inserted), "insert wins,", len(deleted), "delete wins")
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
+    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
+        root = Path(tmp)
+        if mode == "objects":
+            objects(root)
+        elif mode == "restart":
+            restart(root)
+        elif mode == "dml":
+            dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif mode == "readers":
+            readers(root)
+        elif mode == "concurrent":
+            concurrent(root)
+        elif mode in ("crash", "audit"):
+            crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
+        elif mode == "e2e":
+            with server(root):
+                subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
+                                "--server", f"127.0.0.1:{PORT}"], check=True)
+        else:
+            raise SystemExit("use restart, crash, audit, dml, concurrent, readers or e2e")

@@ -1,0 +1,444 @@
+//! Catalog functions operate on the same definitions used by name lookup.
+//! Keep OIDs numeric through joins. Resolve symbolic output at a text cast
+//! or at the protocol boundary.
+use super::*;
+use system::quote;
+use Value::{Int8 as L,Int4 as I,Bool as B,Null as N,Text as S};
+
+pub(super) fn cast_alias(name: &str) -> Option<(Type,u32)> {
+    Some(match name {
+        "oid[]" => (Type::Array(20),1028),
+        "oid" => (Type::Int8,26), "regclass" => (Type::Int8,2205),
+        "regtype" => (Type::Int8,2206), "regproc" => (Type::Int8,24),
+        "regrole" => (Type::Int8,4096), "regnamespace" => (Type::Int8,4089), "name" => (Type::Text,19),
+        _ => return None,
+    })
+}
+
+pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
+    let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };
+    Some(match name {
+        "pg_get_userbyid"|"current_user"|"current_role"|"user"|"session_user"|"current_database"|
+        "current_schema"|"current_catalog"|"pg_encoding_to_char"|"cast_name" => (19,64),
+        "current_schemas" => (1003,-1),
+        "pg_my_temp_schema" => (26,4),
+        _ => (cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1,4),
+    })
+}
+
+pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
+    use Type::*;
+    Some(match (name,n) {
+        ("current_user"|"session_user"|"user"|"current_role"|"current_catalog"|"current_schema"|"current_database",0) => Text,
+        ("acldefault",2)|("current_schemas",1) => Array(25),
+        ("pg_get_function_sqlbody"|"vector_text"|"pg_get_functiondef"|"pg_get_function_identity_arguments"|"quote_ident"|"quote_literal"|"pg_get_function_result"|"pg_get_function_arguments"|"pg_get_statisticsobjdef_columns",1) |
+        ("pg_get_triggerdef",1|2) | ("catalog_byte",2) | ("set_config",3) => Text,
+        ("pg_get_ruledef",1|2) | ("pg_get_viewdef",1|2) | ("current_setting",1|2) | ("format_type",2) | ("pg_get_indexdef",1|3) |
+        ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char",1) |
+        ("obj_description",1|2) | ("col_description"|"shobj_description",2) => Text,
+        ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace",1) |
+        ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size",1) => Int8,
+        ("pg_my_temp_schema",0) => Int8,
+        ("ssl_is_used",0) => Bool,
+        ("pg_backend_pid"|"inet_server_port",0) => Int4,
+        ("pg_postmaster_start_time",0) => Timestamptz,
+        ("has_column_privilege",3|4) | ("pg_has_role"|"has_type_privilege"|"has_function_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
+        ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
+        _ => return None,
+    })
+}
+
+fn number(v: &Value) -> Option<i64> {
+    match v { L(n) => Some(*n), I(n) => Some(i64::from(*n)), _ => format_text(v)?.parse().ok() }
+}
+
+pub(super) fn object(s: &str) -> Option<QualifiedName> {
+    use sql::lexer::TokenKind::*;
+    let tokens = sql::lexer::tokenize(s).ok()?;
+    let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
+    let (schema,name) = match kinds.as_slice() {
+        [Word { text,.. },Eof] => (None,text),
+        [Word { text: schema,.. },Dot,Word { text,.. },Eof] => (Some(schema.clone()),text),
+        _ => return None,
+    };
+    Some(QualifiedName { schema,name: name.clone(),position: 0 })
+}
+
+fn type_oid(s: &str) -> Option<u32> {
+    let lower = s.trim().to_ascii_lowercase();
+    let name = lower.strip_prefix("pg_catalog.").unwrap_or(&lower);
+    let name = match name { "char" if !lower.starts_with("pg_catalog.") => "bpchar", "int" => "int4", "int[]" => "_int4", "decimal" => "numeric", "float" => "float8", _ => name };
+    for line in metadata::TYPES.lines().chain(metadata::COMPOSITES.lines()) {
+        let mut f = line.split('|');
+        let id = f.next()?;
+        let internal = f.next()?;
+        let sql = f.next()?;
+        if internal == name || (sql == name && !sql.bytes().all(|c| c.is_ascii_digit())) || internal.strip_prefix('_').map_or(false, |n| name.strip_suffix("[]") == Some(n)) {
+            return id.parse().ok();
+        }
+    }
+    None
+}
+
+fn fields(data: &'static str,oid: u32) -> Option<&'static str> {
+    let key = oid.to_string();
+    data.lines().find(|line| line.split('|').next() == Some(key.as_str()))
+}
+
+pub(super) fn format_type(oid: u32,modifier: Option<i64>) -> Option<String> {
+    if let Some(element) = Type::extended(oid).and_then(|t| t.element()) {
+        return Some(format!("{}[]",scalar_name(element.oid(),modifier)?));
+    }
+    scalar_name(oid,modifier)
+}
+
+fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
+    if let Some(line) = fields(metadata::COMPOSITES,oid) { return Some(line.split('|').nth(1)?.to_string()); }
+    let sql = fields(metadata::TYPES,oid)?.split('|').nth(2)?;
+    if let Some(n) = modifier {
+        if n >= 0 && matches!(oid,1083|1114|1184|1266) {
+            let base = if matches!(oid,1083|1266) {"time"} else {"timestamp"};
+            let zone = if matches!(oid,1184|1266) {"with"} else {"without"};
+            return Some(format!("{}({}) {} time zone",base,n,zone));
+        }
+        if n >= 4 && n <= i64::from(i32::MAX) {
+            if matches!(oid,1042|1043) { return Some(format!("{}({})",sql,n-4)); }
+            if oid == 1700 {
+                let (p,s) = bind::precision((n-4) as usize);
+                return Some(format!("numeric({},{})",p,s));
+            }
+        }
+        if oid == 1042 && n == -1 { return Some("bpchar".to_string()); }
+    }
+    Some(sql.to_string())
+}
+
+impl Engine {
+    fn relation(&self,oid: u32) -> Option<(u32,&str)> {
+        if let Some(s) = self.objects.sequences.values().find(|s| s.id == oid) { return Some((s.schema,&s.name)); }
+        for t in self.tables.values().chain(self.virtuals.values()) {
+            if t.oid == oid { return Some((t.schema,&t.name)); }
+            if let Some(x) = t.indexes.iter().find(|x| x.oid == oid) { return Some((t.schema,&x.spec.name)); }
+        }
+        None
+    }
+
+    /// Only literal reg* inputs are early bound. Explicit text and
+    /// to_regclass expressions retain PostgreSQL's runtime lookup.
+    pub(super) fn literal_oid(&self,kind:&str,raw:&str,pos:usize) -> Result<u32,SqlError> {
+        self.reg_oid(kind,raw).ok_or_else(|| {
+            let (code,label)=match kind {
+                "regrole"=>("42704","role"),"regtype"=>("42704","type"),"regnamespace"=>("3F000","schema"),
+                "regproc"=>("42883","function"),_=>("42P01","relation"),
+            };
+            SqlError::at(code,format!("{} \"{}\" does not exist",label,raw),pos)
+        })
+    }
+
+    pub(super) fn stored_literal(&self,kind:&str,arg:&sql::Expr,b:&mut Bound) -> Result<(),SqlError> {
+        let ExprKind::String(raw)=&arg.kind else { return Ok(()); };
+        if self.bindings.try_borrow().map_err(|_|no_transaction())?.is_none() { return Ok(()); }
+        let id=match self.pinned()? {
+            Some(id)=>id,
+            None=>self.literal_oid(kind,raw,arg.position)?,
+        };
+        self.record_binding(id,false)?;
+        b.kind=Kind::Const(Value::Text(id.to_string()));
+        Ok(())
+    }
+
+    pub(super) fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
+        if let Ok(n) = s.parse::<u32>() { return Some(n); }
+        if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
+        let n = object(s)?;
+        match kind {
+            "regrole" => self.sec().id(&n.name),
+            "regnamespace" => self.space_id(&n.name),
+            "regproc" => {
+                let raw = n.schema.as_ref().map_or_else(|| n.name.clone(),|s| format!("{}\0{}",s,n.name));
+                let ids = self.candidates(&raw).ok()?;
+                if !ids.is_empty() { return if ids.len()==1 { ids.first().copied() } else { None }; }
+                if n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return None; }
+                let mut matches = metadata::PROCS.lines().filter(|l| l.split('|').nth(1) == Some(n.name.as_str()));
+                let id = matches.next()?.split('|').next()?.parse().ok();
+                if matches.next().is_some() { None } else { id }
+            }
+            "regclass" => {
+                let schema = self.resolve_schema(&n);
+                let key = namespace::key(schema,&n.name);
+                if let Some(s) = self.objects.sequences.get(&key) { return Some(s.id); }
+                if let Some(t) = self.tables.get(&key).or_else(|| self.virtuals.get(&key)) { return Some(t.oid); }
+                self.tables.values().filter(|t| t.schema == schema).find_map(|t|
+                    t.indexes.iter().find(|x| x.spec.name == n.name).map(|x| x.oid))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn function_visible(&self,oid:u32) -> bool {
+        self.objects.functions.get(&oid).map_or(false, |f|
+            self.candidates(&f.name).map_or(false,|ids| ids.contains(&oid)))
+    }
+
+    pub(super) fn visible(&self,oid: u32) -> bool {
+        self.relation(oid).map_or(false,|(schema,name)| self.resolve_schema(&QualifiedName {
+            schema: None,name: name.to_string(),position: 0 }) == schema)
+    }
+
+    fn type_label(&self,oid: u32) -> Option<String> {
+        let (id,ty,suffix) = match self.objects.types.get(&oid) {
+            Some(t) => (oid,t,""),
+            None => { let id = oid.checked_sub(1)?; (id,self.objects.types.get(&id)?,"[]") }
+        };
+        let prefix = if self.named(&ty.name).map(|p| p.0) == Some(id) { String::new() }
+            else { format!("{}.",quote(self.space_name(ty.schema))) };
+        Some(format!("{}{}{}",prefix,quote(&ty.name),suffix))
+    }
+
+    pub(super) fn reg_name(&self,kind: u32,oid: u32) -> String {
+        if oid == 0 { return "-".to_string(); }
+        let name = match kind {
+            2205 => self.relation(oid).map(|(schema,name)| if self.visible(oid) { quote(name) }
+                else { format!("{}.{}",quote(self.space_name(schema)),quote(name)) }),
+            2206 => self.type_label(oid).or_else(|| format_type(oid,None)),
+            4096 => self.sec().roles.get(&oid).map(|r|quote(&r.name)),
+            4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
+            24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).map(quote)
+                .or_else(|| self.objects.functions.get(&oid).map(|f|
+                    if self.function_visible(oid) { quote(&f.name) }
+                    else { format!("{}.{}",quote(self.space_name(f.schema)),quote(&f.name)) })),
+            _ => None,
+        };
+        name.unwrap_or_else(|| oid.to_string())
+    }
+
+    fn size(&self,oid: u32,kind: &str) -> Result<Value,SqlError> {
+        for t in self.tables.values() {
+            if t.oid == oid {
+                let mut bytes = if kind == "pg_indexes_size" { 0 } else { self.tx()?.relation_bytes(oid)? };
+                if matches!(kind,"pg_indexes_size"|"pg_total_relation_size") {
+                    for x in &t.indexes { bytes = bytes.saturating_add(self.tx()?.relation_bytes(x.oid)?); }
+                }
+                return Ok(L(bytes));
+            }
+            if t.indexes.iter().any(|x| x.oid == oid) { return Ok(L(self.tx()?.relation_bytes(oid)?)); }
+        }
+        Ok(if self.relation(oid).is_some() { L(0) } else { N })
+    }
+}
+
+fn pretty(n: i64) -> String {
+    let v = i128::from(n).abs();
+    let mut unit = 1i128;
+    for label in ["bytes","kB","MB","GB","TB","PB"] {
+        if v < unit * 10240 || label == "PB" {
+            return format!("{}{} {}",if n < 0 { "-" } else { "" },(v+unit/2)/unit,label);
+        }
+        unit *= 1024;
+    }
+    n.to_string()
+}
+
+pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError> {
+    let v = a.first().unwrap_or(&N);
+    let s = format_text(v).unwrap_or_default();
+    let oid = number(v).unwrap_or(0) as u32;
+    let settings = &db.settings;
+    if v.is_null() && !a.is_empty() { return Ok(N); }
+    if let Some(kind) = name.strip_prefix("regout_") {
+        return Ok(S(db.reg_name(kind.parse().unwrap_or(0),oid)));
+    }
+    if let Some(kind) = name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_").filter(|k| k.starts_with("reg"))) {
+        if kind == "name" { return Ok(S(s)); }
+        if kind == "oid" && matches!(v,I(_)|L(_)) {
+            return Ok(L(i64::from(oid)));
+        }
+        if kind == "oid[]" { return types::parse_text(Type::Array(20),&s); }
+        if let Some(id) = db.reg_oid(kind,&s) { return Ok(L(i64::from(id))); }
+        if name.starts_with("to_") { return Ok(N); }
+        let (code,label) = match kind {
+            "regrole" => ("42704","role"),"regclass" => ("42P01","relation"),"regtype" => ("42704","type"),"regnamespace" => ("3F000","schema"),
+            "regproc" => ("42883","function"),_ => return Err(SqlError::new("22P02",format!("invalid input syntax for type oid: \"{}\"",s))),
+        };
+        return Err(SqlError::new(code,format!("{} \"{}\" does not exist",label,s)));
+    }
+    Ok(match name {
+        "session_user" => S(settings.session.clone()),
+        "current_user"|"current_role"|"user" => S(settings.user.clone()),
+        "current_database"|"current_catalog" => S(settings.database.clone()),
+        "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
+        "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
+        "pg_my_temp_schema" => L(i64::from(db.space_id("pg_temp").unwrap_or(0))),
+        "ssl_is_used" => B(settings.encrypted),
+        "pg_backend_pid" => I(settings.pid as i32),
+        "inet_server_port" => I(settings.port),
+        "pg_postmaster_start_time" => Value::Temporal(types::Clock::new(settings.zone,db.started)?.parse(types::TimeKind::Timestamptz,"now")?),
+        "catalog_byte" => a.get(1).and_then(number).and_then(|n| s.as_bytes().get(n as usize))
+            .map_or(N,|c| S(char::from(*c).to_string())),
+        "pg_get_function_sqlbody" => db.objects.functions.get(&oid).filter(|f| f.sql_body)
+            .map_or(N,|f| S(format!("BEGIN ATOMIC\n {};\nEND",f.body))),
+        "vector_text" => system::vector_text(v).map_or(N,S),
+        "pg_get_ruledef" => N,
+        "pg_get_viewdef" => {
+            let id = if oid == 0 { db.reg_oid("regclass",&s).unwrap_or(0) } else { oid };
+            db.tables.values().find(|t| t.oid == id && t.view.is_some()).map_or(N,|t| S(db.view_sql(t,a.get(1)==Some(&B(true)))))
+        }
+        "pg_get_triggerdef" => db.trigger_definition(oid,a.get(1)==Some(&B(true))).map_or(N,S),
+        "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments" if db.objects.functions.contains_key(&oid) =>
+            db.function_definition(oid,name).map_or(N,S),
+        "pg_get_function_result"|"pg_get_function_arguments" => {
+            let mut f = fields(metadata::PROCS,oid).unwrap_or("").split('|');
+            let args = f.nth(2).unwrap_or("");
+            let result = f.next().unwrap_or("");
+            let parts: Vec<_> = (if name=="pg_get_function_result" { result } else { args }).split_whitespace()
+                .filter_map(|n| format_type(n.parse().ok()?,None)).collect();
+            S(parts.join(", "))
+        }
+        "quote_ident" => S(quote(&s)),
+        "quote_literal" => S(format!("'{}'",s.replace('\'',"''"))),
+        "set_config" => a.get(1).cloned().unwrap_or(N),
+        "acldefault" if s=="n" && a.get(1).and_then(number)==Some(6171) =>
+            types::parse_text(Type::Array(25),"{pg_database_owner=UC/pg_database_owner}")?,
+        "acldefault" if matches!(s.as_str(),"T"|"r") => {
+            let owner=a.get(1).and_then(number).and_then(|n|u32::try_from(n).ok()).ok_or_else(no_transaction)?;
+            let acl=grants::Acl::new(16384,owner,if s=="T" { "type" } else { "table" });
+            types::arrays::strings(acl.strings(db.sec(),"").into_iter().map(Some).collect())?
+        }
+        "acldefault" => types::arrays::strings(Vec::new())?,
+        "current_setting" => match settings.values.iter().find(|(k,_)| k.eq_ignore_ascii_case(&s)) {
+            Some((_,value)) => S(value.clone()),
+            None if matches!(a.get(1),Some(B(true))) => N,
+            None => return Err(SqlError::new("42704",format!("unrecognized configuration parameter \"{}\"",s))),
+        }
+        "pg_encoding_to_char" => S(match oid { 0=>"SQL_ASCII",6=>"UTF8",8=>"LATIN1",_=>"" }.to_string()),
+        "pg_get_userbyid" => S(db.sec().roles.get(&oid).map_or_else(||format!("unknown (OID={})",oid),|r|r.name.clone())),
+        "pg_table_is_visible" => db.relation(oid).map_or(N,|_| B(db.visible(oid))),
+        "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.type_label(oid).map_or(false,|s| !s.contains('.'))),
+        "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
+        "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
+        "pg_function_is_visible" => fields(metadata::PROCS,oid).map_or(N,|_| B(true)),
+        "pg_relation_is_publishable" => B(db.tables.values().any(|t| t.oid == oid)),
+        "format_type" => S(db.type_label(oid).or_else(|| format_type(oid,a.get(1).and_then(number))).unwrap_or_else(|| "???".to_string())),
+        "pg_get_expr" => v.clone(),
+        "pg_get_indexdef"|"pg_get_constraintdef" => {
+            for t in db.tables.values() {
+                if name=="pg_get_constraintdef" {
+                    if let Some(rule) = t.rules.iter().find(|r| r.oid==oid) {
+                        return Ok(system::rule_sql(db,rule,a.get(1)==Some(&B(true))).map_or(N,S));
+                    }
+                }
+                if let Some(x) = t.indexes.iter().find(|x| x.oid==oid) {
+                    if name == "pg_get_constraintdef" {
+                        return Ok(if x.owner == index::Owner::None { N } else { S(system::constraint(t,x)) });
+                    }
+                    let n = a.get(1).and_then(number).unwrap_or(0);
+                    if n > 0 {
+                        let mut names = system::index_columns(t,x,false);
+                        names.extend(x.extra.include.iter().filter_map(|&i| t.columns.get(i).map(|c| system::quote(&c.name))));
+                        return Ok(S(names.get((n-1) as usize).cloned().unwrap_or_default()));
+                    }
+                    return Ok(S(system::indexdef(db,t,x,matches!(a.get(2),Some(B(true))))));
+                }
+            }
+            N
+        }
+        "obj_description"|"col_description" => {
+            if name == "obj_description" && a.get(1).and_then(format_text).as_deref()==Some("pg_namespace") {
+                db.spaces.get(&oid).filter(|s| !s.comment.is_empty()).map_or(N,|s| S(s.comment.clone()))
+            } else {
+                let col = if name=="col_description" { a.get(1).and_then(number).unwrap_or(-1) as usize } else { 0 };
+                db.tables.values().find_map(|t| t.comments.get(&(oid,col)).cloned()).map_or(N,S)
+            }
+        }
+        "shobj_description" => N,
+        "has_schema_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_database_privilege"|"has_column_privilege"|
+        "has_type_privilege"|"has_function_privilege"|"pg_has_role" => privilege(db,name,a)?,
+        "pg_size_pretty" => S(pretty(number(v).unwrap_or(0))),
+        "pg_relation_size"|"pg_table_size"|"pg_total_relation_size"|"pg_indexes_size" => {
+            db.size(db.reg_oid("regclass",&s).unwrap_or(0),name)?
+        }
+        _ => N,
+    })
+}
+
+fn privilege(db:&Engine,name:&str,a:&[Value]) -> Result<Value,SqlError> {
+    if a.iter().any(Value::is_null) { return Ok(N); }
+    let column=name=="has_column_privilege";
+    let mut args=a.iter();
+    let role=|v:&Value| match v {
+        S(n)=>db.grantee(n),
+        _=>Ok(number(v).unwrap_or(0) as u32),
+    };
+    let who=if a.len()==if column {4} else {3} { role(args.next().ok_or_else(no_transaction)?)? } else { db.uid() };
+    let obj=args.next().ok_or_else(no_transaction)?;
+    let raw=format_text(obj).unwrap_or_default();
+    let input=a.last().and_then(format_text).unwrap_or_default();
+    let (id,kind)=match name {
+        "pg_has_role"=>(role(obj)?,"role"),
+        "has_database_privilege"=>{
+            if raw!=db.settings.database && raw!="16384" {
+                if !matches!(obj,S(_)) { return Ok(N); }
+                return Err(SqlError::new("3D000",format!("database \"{}\" does not exist",raw)));
+            }
+            (5,"database")
+        }
+        "has_schema_privilege"=>{
+            let Some(id)=db.reg_oid("regnamespace",&raw).filter(|n|db.spaces.contains_key(n)) else {
+                if !matches!(obj,S(_)) { return Ok(N); }
+                return Err(SqlError::new("3F000",format!("schema \"{}\" does not exist",raw)));
+            };
+            (id,"schema")
+        }
+        "has_type_privilege"=>{
+            let Some(id)=db.reg_oid("regtype",&raw).filter(|n|db.objects.types.contains_key(n) || fields(metadata::TYPES,*n).is_some()) else {
+                if !matches!(obj,S(_)) { return Ok(N); }
+                return Err(SqlError::new("42704",format!("type \"{}\" does not exist",raw)));
+            };
+            (id,"type")
+        }
+        "has_function_privilege"=>{
+            let id=if let Some(n)=number(obj) { n as u32 } else { db.routine_oid(&mut plpgsql::Cursor::new(&raw)?,"routine")? };
+            if !db.objects.functions.contains_key(&id) && fields(metadata::PROCS,id).is_none() { return Ok(N); }
+            (id,"function")
+        }
+        _=>{
+            let Some(id)=db.reg_oid("regclass",&raw).filter(|&n|db.relation(n).is_some()) else {
+                if !matches!(obj,S(_)) { return Ok(N); }
+                return Err(SqlError::new("42P01",format!("relation \"{}\" does not exist",raw)));
+            };
+            if name=="has_sequence_privilege" {
+                if !db.objects.sequences.values().any(|s|s.id==id) {
+                    return Err(SqlError::new("42809",format!("\"{}\" is not a sequence",raw)));
+                }
+                (id,"sequence")
+            } else { (id,"table") }
+        }
+    };
+    let mut col=String::new();
+    if column {
+        let v=args.next().ok_or_else(no_transaction)?;
+        let t=db.tables.values().chain(db.virtuals.values()).find(|t|t.oid==id).ok_or_else(no_transaction)?;
+        col=match v {
+            S(n) if t.column_index(n).is_some()=>n.clone(),
+            S(n)=>return Err(SqlError::new("42703",format!("column \"{}\" of relation \"{}\" does not exist",n,t.name))),
+            _=>match number(v).and_then(|i|usize::try_from(i).ok()).and_then(|i|i.checked_sub(1)).and_then(|i|t.columns.get(i)) {
+                Some(c)=>c.name.clone(),None=>return Ok(N),
+            }
+        };
+    }
+    let mut result=false;
+    for part in input.split(',') {
+        let p=part.trim().to_ascii_lowercase();
+        let base=p.strip_suffix(" with grant option").or_else(||p.strip_suffix(" with admin option"));
+        let mut right=base.unwrap_or(&p);
+        if right=="temporary" { right="temp"; }
+        if kind=="role" && matches!(right,"member"|"usage"|"set") {
+            result |= db.sec().has(who,id,if base.is_some() {"admin"} else {right});
+        } else if grants::rights(if column {"column"} else {kind}).contains(&right) {
+            result |= db.allowed(who,id,kind,right,&col,base.is_some());
+        } else {
+            return Err(SqlError::new("22023",format!("unrecognized privilege type: \"{}\"",part.trim())));
+        }
+    }
+    Ok(B(result))
+}

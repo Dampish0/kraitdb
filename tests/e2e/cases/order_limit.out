@@ -1,0 +1,492 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS ord_t;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+-- setup
+DROP TABLE IF EXISTS ord_s;
+--
+(setup: output not checked)
+
+=== #3 (line 9)
+CREATE TABLE ord_t (id int, grp int, name text, f float8, b bool);
+--
+tag: CREATE TABLE
+
+=== #4 (line 10)
+INSERT INTO ord_t VALUES
+    (1, 2, 'pear', 1.5, true),
+    (2, 1, 'Apple', -3, false),
+    (3, NULL, 'apple', NULL, NULL),
+    (4, 2, NULL, 'Infinity', true),
+    (5, 1, 'banana', '-Infinity', false),
+    (6, NULL, 'Zebra', 'NaN', true),
+    (7, 3, 'éclair', 0, NULL),
+    (8, 3, '', '-0', false);
+--
+tag: INSERT 0 8
+
+=== #5 (line 21)
+SELECT id, grp FROM ord_t ORDER BY grp, id;
+--
+columns: id (int4 23) | grp (int4 23)
+row: 2 | 1
+row: 5 | 1
+row: 1 | 2
+row: 4 | 2
+row: 7 | 3
+row: 8 | 3
+row: 3 | NULL
+row: 6 | NULL
+tag: SELECT 8
+
+=== #6 (line 22)
+SELECT id, grp FROM ord_t ORDER BY grp ASC, id ASC;
+--
+columns: id (int4 23) | grp (int4 23)
+row: 2 | 1
+row: 5 | 1
+row: 1 | 2
+row: 4 | 2
+row: 7 | 3
+row: 8 | 3
+row: 3 | NULL
+row: 6 | NULL
+tag: SELECT 8
+
+=== #7 (line 23)
+SELECT id, grp FROM ord_t ORDER BY grp DESC, id;
+--
+columns: id (int4 23) | grp (int4 23)
+row: 3 | NULL
+row: 6 | NULL
+row: 7 | 3
+row: 8 | 3
+row: 1 | 2
+row: 4 | 2
+row: 2 | 1
+row: 5 | 1
+tag: SELECT 8
+
+=== #8 (line 24)
+SELECT id, grp FROM ord_t ORDER BY grp DESC, id DESC;
+--
+columns: id (int4 23) | grp (int4 23)
+row: 6 | NULL
+row: 3 | NULL
+row: 8 | 3
+row: 7 | 3
+row: 4 | 2
+row: 1 | 2
+row: 5 | 1
+row: 2 | 1
+tag: SELECT 8
+
+=== #9 (line 26)
+SELECT id, name FROM ord_t ORDER BY name, id;
+--
+columns: id (int4 23) | name (text 25)
+row: 8 | ""
+row: 2 | Apple
+row: 6 | Zebra
+row: 3 | apple
+row: 5 | banana
+row: 1 | pear
+row: 7 | éclair
+row: 4 | NULL
+tag: SELECT 8
+
+=== #10 (line 27)
+SELECT id, name FROM ord_t ORDER BY name DESC, id;
+--
+columns: id (int4 23) | name (text 25)
+row: 4 | NULL
+row: 7 | éclair
+row: 1 | pear
+row: 5 | banana
+row: 3 | apple
+row: 6 | Zebra
+row: 2 | Apple
+row: 8 | ""
+tag: SELECT 8
+
+=== #11 (line 29)
+SELECT id, f FROM ord_t ORDER BY f, id;
+--
+columns: id (int4 23) | f (float8 701)
+row: 5 | -Infinity
+row: 2 | -3
+row: 7 | 0
+row: 8 | -0
+row: 1 | 1.5
+row: 4 | Infinity
+row: 6 | NaN
+row: 3 | NULL
+tag: SELECT 8
+
+=== #12 (line 30)
+SELECT id, f FROM ord_t ORDER BY f DESC, id;
+--
+columns: id (int4 23) | f (float8 701)
+row: 3 | NULL
+row: 6 | NaN
+row: 4 | Infinity
+row: 1 | 1.5
+row: 7 | 0
+row: 8 | -0
+row: 2 | -3
+row: 5 | -Infinity
+tag: SELECT 8
+
+=== #13 (line 32)
+SELECT id, b FROM ord_t ORDER BY b, id;
+--
+columns: id (int4 23) | b (bool 16)
+row: 2 | f
+row: 5 | f
+row: 8 | f
+row: 1 | t
+row: 4 | t
+row: 6 | t
+row: 3 | NULL
+row: 7 | NULL
+tag: SELECT 8
+
+=== #14 (line 33)
+SELECT id, b FROM ord_t ORDER BY b DESC, id DESC;
+--
+columns: id (int4 23) | b (bool 16)
+row: 7 | NULL
+row: 3 | NULL
+row: 6 | t
+row: 4 | t
+row: 1 | t
+row: 8 | f
+row: 5 | f
+row: 2 | f
+tag: SELECT 8
+
+=== #15 (line 36)
+SELECT id FROM ord_t ORDER BY -id;
+--
+columns: id (int4 23)
+row: 8
+row: 7
+row: 6
+row: 5
+row: 4
+row: 3
+row: 2
+row: 1
+tag: SELECT 8
+
+=== #16 (line 37)
+SELECT id, grp FROM ord_t ORDER BY grp * 10 - id, id;
+--
+columns: id (int4 23) | grp (int4 23)
+row: 5 | 1
+row: 2 | 1
+row: 4 | 2
+row: 1 | 2
+row: 8 | 3
+row: 7 | 3
+row: 3 | NULL
+row: 6 | NULL
+tag: SELECT 8
+
+=== #17 (line 38)
+SELECT name FROM ord_t ORDER BY id DESC;
+--
+columns: name (text 25)
+row: ""
+row: éclair
+row: Zebra
+row: banana
+row: NULL
+row: apple
+row: Apple
+row: pear
+tag: SELECT 8
+
+=== #18 (line 39)
+SELECT id AS k, name FROM ord_t ORDER BY k DESC;
+--
+columns: k (int4 23) | name (text 25)
+row: 8 | ""
+row: 7 | éclair
+row: 6 | Zebra
+row: 5 | banana
+row: 4 | NULL
+row: 3 | apple
+row: 2 | Apple
+row: 1 | pear
+tag: SELECT 8
+
+=== #19 (line 40)
+SELECT name, id FROM ord_t ORDER BY 2;
+--
+columns: name (text 25) | id (int4 23)
+row: pear | 1
+row: Apple | 2
+row: apple | 3
+row: NULL | 4
+row: banana | 5
+row: Zebra | 6
+row: éclair | 7
+row: "" | 8
+tag: SELECT 8
+
+=== #20 (line 41)
+SELECT name, id FROM ord_t ORDER BY 2 DESC;
+--
+columns: name (text 25) | id (int4 23)
+row: "" | 8
+row: éclair | 7
+row: Zebra | 6
+row: banana | 5
+row: NULL | 4
+row: apple | 3
+row: Apple | 2
+row: pear | 1
+tag: SELECT 8
+
+=== #21 (line 42)
+SELECT id, upper(name) AS u FROM ord_t ORDER BY u, id;
+--
+columns: id (int4 23) | u (text 25)
+row: 8 | ""
+row: 2 | APPLE
+row: 3 | APPLE
+row: 5 | BANANA
+row: 1 | PEAR
+row: 6 | ZEBRA
+row: 7 | éCLAIR
+row: 4 | NULL
+tag: SELECT 8
+
+=== #22 (line 43)
+SELECT id, length(name) FROM ord_t ORDER BY length(name), id;
+--
+columns: id (int4 23) | length (int4 23)
+row: 8 | 0
+row: 1 | 4
+row: 2 | 5
+row: 3 | 5
+row: 6 | 5
+row: 5 | 6
+row: 7 | 6
+row: 4 | NULL
+tag: SELECT 8
+
+=== #23 (line 44)
+SELECT id FROM ord_t ORDER BY id IS NULL, grp IS NULL, id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 4
+row: 5
+row: 7
+row: 8
+row: 3
+row: 6
+tag: SELECT 8
+
+=== #24 (line 47)
+SELECT id FROM ord_t ORDER BY id LIMIT 3;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #25 (line 48)
+SELECT id FROM ord_t ORDER BY id LIMIT 3 OFFSET 2;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+row: 5
+tag: SELECT 3
+
+=== #26 (line 49)
+SELECT id FROM ord_t ORDER BY id OFFSET 6;
+--
+columns: id (int4 23)
+row: 7
+row: 8
+tag: SELECT 2
+
+=== #27 (line 50)
+SELECT id FROM ord_t ORDER BY id OFFSET 8;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #28 (line 51)
+SELECT id FROM ord_t ORDER BY id OFFSET 100;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #29 (line 52)
+SELECT id FROM ord_t ORDER BY id LIMIT 0;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #30 (line 53)
+SELECT id FROM ord_t ORDER BY id LIMIT 100;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+tag: SELECT 8
+
+=== #31 (line 54)
+SELECT id FROM ord_t ORDER BY id DESC LIMIT 1;
+--
+columns: id (int4 23)
+row: 8
+tag: SELECT 1
+
+=== #32 (line 55)
+SELECT id FROM ord_t WHERE grp IS NOT NULL ORDER BY grp DESC, id LIMIT 2 OFFSET 1;
+--
+columns: id (int4 23)
+row: 8
+row: 1
+tag: SELECT 2
+
+=== #33 (line 56)
+SELECT id FROM ord_t ORDER BY id LIMIT 9223372036854775807;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+tag: SELECT 8
+
+=== #34 (line 57)
+SELECT 1 AS x LIMIT 1;
+--
+columns: x (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #35 (line 58)
+SELECT 1 AS x LIMIT 0;
+--
+columns: x (int4 23)
+tag: SELECT 0
+
+=== #36 (line 59)
+SELECT 1 AS x OFFSET 1;
+--
+columns: x (int4 23)
+tag: SELECT 0
+
+=== #37 (line 62)
+SELECT id FROM ord_t ORDER BY id LIMIT -1;
+--
+ERROR 2201W LIMIT must not be negative
+
+=== #38 (line 63)
+SELECT id FROM ord_t ORDER BY id OFFSET -1;
+--
+ERROR 2201X OFFSET must not be negative
+
+=== #39 (line 64)
+SELECT id FROM ord_t ORDER BY id LIMIT 'x';
+--
+ERROR 22P02 invalid input syntax for type bigint: "x" [position 40]
+
+=== #40 (line 65)
+SELECT id FROM ord_t ORDER BY nope;
+--
+ERROR 42703 column "nope" does not exist [position 31]
+
+=== #41 (line 66)
+SELECT id FROM ord_t ORDER BY 3;
+--
+ERROR 42P10 ORDER BY position 3 is not in select list [position 31]
+
+=== #42 (line 67)
+SELECT id FROM ord_t ORDER BY 0;
+--
+ERROR 42P10 ORDER BY position 0 is not in select list [position 31]
+
+=== #43 (line 68)
+SELECT id AS x, grp AS x FROM ord_t ORDER BY x;
+--
+ERROR 42702 ORDER BY "x" is ambiguous [position 46]
+
+=== #44 (line 71)
+CREATE TABLE ord_s (k int, v text);
+--
+tag: CREATE TABLE
+
+=== #45 (line 72)
+INSERT INTO ord_s VALUES (1, 'b'), (1, 'a'), (2, 'c'), (1, 'c'), (2, 'a');
+--
+tag: INSERT 0 5
+
+=== #46 (line 73)
+SELECT k, v FROM ord_s ORDER BY k, v;
+--
+columns: k (int4 23) | v (text 25)
+row: 1 | a
+row: 1 | b
+row: 1 | c
+row: 2 | a
+row: 2 | c
+tag: SELECT 5
+
+=== #47 (line 74)
+SELECT k, v FROM ord_s ORDER BY k DESC, v DESC;
+--
+columns: k (int4 23) | v (text 25)
+row: 2 | c
+row: 2 | a
+row: 1 | c
+row: 1 | b
+row: 1 | a
+tag: SELECT 5
+
+=== #48 (line 75)
+SELECT k, v FROM ord_s ORDER BY v, k DESC;
+--
+columns: k (int4 23) | v (text 25)
+row: 2 | a
+row: 1 | a
+row: 1 | b
+row: 2 | c
+row: 1 | c
+tag: SELECT 5
+
+=== #49 (line 77)
+DROP TABLE ord_t;
+--
+tag: DROP TABLE
+
+=== #50 (line 78)
+DROP TABLE ord_s;
+--
+tag: DROP TABLE

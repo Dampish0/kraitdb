@@ -1,0 +1,148 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_tr (id int PRIMARY KEY, v int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 7)
+CREATE FUNCTION rg_bump() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.v := coalesce(NEW.v,0)+1; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #3 (line 8)
+CREATE TRIGGER rg_before BEFORE INSERT ON rg_tr FOR EACH ROW EXECUTE FUNCTION rg_bump();
+--
+tag: CREATE TRIGGER
+
+=== #4 (line 9)
+INSERT INTO rg_tr VALUES (1,5);
+--
+tag: INSERT 0 1
+
+=== #5 (line 10)
+UPDATE rg_tr SET v=v+1;
+--
+tag: UPDATE 1
+
+=== #6 (line 11)
+SELECT * FROM rg_tr ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 1 | 7
+tag: SELECT 1
+
+=== #7 (line 12)
+ALTER TABLE rg_tr DISABLE TRIGGER rg_before;
+--
+tag: ALTER TABLE
+
+=== #8 (line 13)
+ALTER TABLE rg_tr ENABLE TRIGGER rg_before;
+--
+tag: ALTER TABLE
+
+=== #9 (line 14)
+DROP TRIGGER rg_before ON rg_tr;
+--
+tag: DROP TRIGGER
+
+=== #10 (line 15)
+DELETE FROM rg_tr;
+--
+tag: DELETE 1
+
+=== #11 (line 16)
+CREATE TRIGGER rg_before BEFORE UPDATE ON rg_tr FOR EACH ROW EXECUTE FUNCTION rg_bump();
+--
+tag: CREATE TRIGGER
+
+=== #12 (line 17)
+INSERT INTO rg_tr VALUES (1,5);
+--
+tag: INSERT 0 1
+
+=== #13 (line 18)
+UPDATE rg_tr SET v=v+1;
+--
+tag: UPDATE 1
+
+=== #14 (line 19)
+SELECT * FROM rg_tr ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 1 | 7
+tag: SELECT 1
+
+=== #15 (line 20)
+ALTER TABLE rg_tr DISABLE TRIGGER rg_before;
+--
+tag: ALTER TABLE
+
+=== #16 (line 21)
+ALTER TABLE rg_tr ENABLE TRIGGER rg_before;
+--
+tag: ALTER TABLE
+
+=== #17 (line 22)
+DROP TRIGGER rg_before ON rg_tr;
+--
+tag: DROP TRIGGER
+
+=== #18 (line 23)
+DELETE FROM rg_tr;
+--
+tag: DELETE 1
+
+=== #19 (line 24)
+CREATE TRIGGER rg_before BEFORE INSERT OR UPDATE ON rg_tr FOR EACH ROW EXECUTE FUNCTION rg_bump();
+--
+tag: CREATE TRIGGER
+
+=== #20 (line 25)
+INSERT INTO rg_tr VALUES (1,5);
+--
+tag: INSERT 0 1
+
+=== #21 (line 26)
+UPDATE rg_tr SET v=v+1;
+--
+tag: UPDATE 1
+
+=== #22 (line 27)
+SELECT * FROM rg_tr ORDER BY id;
+--
+columns: id (int4) | v (int4)
+row: 1 | 8
+tag: SELECT 1
+
+=== #23 (line 28)
+ALTER TABLE rg_tr DISABLE TRIGGER rg_before;
+--
+tag: ALTER TABLE
+
+=== #24 (line 29)
+ALTER TABLE rg_tr ENABLE TRIGGER rg_before;
+--
+tag: ALTER TABLE
+
+=== #25 (line 30)
+DROP TRIGGER rg_before ON rg_tr;
+--
+tag: DROP TRIGGER
+
+=== #26 (line 31)
+DELETE FROM rg_tr;
+--
+tag: DELETE 1
+
+=== #27 (line 32)
+DROP FUNCTION rg_bump();
+--
+tag: DROP FUNCTION
+
+=== #28 (line 35)
+DROP TABLE rg_tr;
+--
+tag: DROP TABLE

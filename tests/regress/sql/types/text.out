@@ -1,0 +1,501 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT ''::text;
+--
+columns: text (text)
+row: ""
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT length(''::text);
+--
+columns: length (int4)
+row: 0
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT octet_length(''::text);
+--
+columns: octet_length (int4)
+row: 0
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT ''::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT ''::text || '!';
+--
+columns: ?column? (text)
+row: !
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT ''::text::text AS converted;
+--
+columns: converted (text)
+row: ""
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT ''::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT 'a'::text;
+--
+columns: text (text)
+row: a
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT length('a'::text);
+--
+columns: length (int4)
+row: 1
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT octet_length('a'::text);
+--
+columns: octet_length (int4)
+row: 1
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT 'a'::text = 'a';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT 'a'::text || '!';
+--
+columns: ?column? (text)
+row: a!
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'a'::text::text AS converted;
+--
+columns: converted (text)
+row: a
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT 'a'::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT 'a '::text;
+--
+columns: text (text)
+row: "a "
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT length('a '::text);
+--
+columns: length (int4)
+row: 2
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT octet_length('a '::text);
+--
+columns: octet_length (int4)
+row: 2
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT 'a '::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT 'a '::text || '!';
+--
+columns: ?column? (text)
+row: a !
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT 'a '::text::text AS converted;
+--
+columns: converted (text)
+row: "a "
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 'a '::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT ' a'::text;
+--
+columns: text (text)
+row: " a"
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT length(' a'::text);
+--
+columns: length (int4)
+row: 2
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT octet_length(' a'::text);
+--
+columns: octet_length (int4)
+row: 2
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT ' a'::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT ' a'::text || '!';
+--
+columns: ?column? (text)
+row: " a!"
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT ' a'::text::text AS converted;
+--
+columns: converted (text)
+row: " a"
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT ' a'::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT 'abcd'::text;
+--
+columns: text (text)
+row: abcd
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT length('abcd'::text);
+--
+columns: length (int4)
+row: 4
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT octet_length('abcd'::text);
+--
+columns: octet_length (int4)
+row: 4
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT 'abcd'::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT 'abcd'::text || '!';
+--
+columns: ?column? (text)
+row: abcd!
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT 'abcd'::text::text AS converted;
+--
+columns: converted (text)
+row: abcd
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT 'abcd'::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT 'ab   '::text;
+--
+columns: text (text)
+row: "ab   "
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT length('ab   '::text);
+--
+columns: length (int4)
+row: 5
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT octet_length('ab   '::text);
+--
+columns: octet_length (int4)
+row: 5
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT 'ab   '::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT 'ab   '::text || '!';
+--
+columns: ?column? (text)
+row: ab   !
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT 'ab   '::text::text AS converted;
+--
+columns: converted (text)
+row: "ab   "
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT 'ab   '::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT 'é中😀'::text;
+--
+columns: text (text)
+row: é中😀
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT length('é中😀'::text);
+--
+columns: length (int4)
+row: 3
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT octet_length('é中😀'::text);
+--
+columns: octet_length (int4)
+row: 9
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT 'é中😀'::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT 'é中😀'::text || '!';
+--
+columns: ?column? (text)
+row: é中😀!
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT 'é中😀'::text::text AS converted;
+--
+columns: converted (text)
+row: é中😀
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT 'é中😀'::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT 'é'::text;
+--
+columns: text (text)
+row: é
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT length('é'::text);
+--
+columns: length (int4)
+row: 2
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT octet_length('é'::text);
+--
+columns: octet_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT 'é'::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT 'é'::text || '!';
+--
+columns: ?column? (text)
+row: é!
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT 'é'::text::text AS converted;
+--
+columns: converted (text)
+row: é
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT 'é'::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT 'a b'::text;
+--
+columns: text (text)
+row: a b
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT length('a b'::text);
+--
+columns: length (int4)
+row: 3
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT octet_length('a b'::text);
+--
+columns: octet_length (int4)
+row: 3
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT 'a b'::text = 'a';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT 'a b'::text || '!';
+--
+columns: ?column? (text)
+row: a b!
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT 'a b'::text::text AS converted;
+--
+columns: converted (text)
+row: a b
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT 'a b'::text LIKE 'a%';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #64 (line 67)
+CREATE TABLE rg_text (id int PRIMARY KEY, s text);
+--
+tag: CREATE TABLE
+
+=== #65 (line 68)
+INSERT INTO rg_text VALUES (0,NULL);
+--
+tag: INSERT 0 1
+
+=== #66 (line 69)
+INSERT INTO rg_text VALUES (1,'');
+--
+tag: INSERT 0 1
+
+=== #67 (line 70)
+INSERT INTO rg_text VALUES (2,'xy  ');
+--
+tag: INSERT 0 1
+
+=== #68 (line 71)
+INSERT INTO rg_text VALUES (3,'abcdef');
+--
+tag: INSERT 0 1
+
+=== #69 (line 72)
+INSERT INTO rg_text VALUES (4,'Åß界');
+--
+tag: INSERT 0 1
+
+=== #70 (line 73)
+INSERT INTO rg_text VALUES (5,'   ');
+--
+tag: INSERT 0 1
+
+=== #71 (line 74)
+INSERT INTO rg_text VALUES (6,'x ');
+--
+tag: INSERT 0 1
+
+=== #72 (line 75)
+SELECT id,s,length(s) FROM rg_text ORDER BY s,id;
+--
+columns: id (int4) | s (text) | length (int4)
+row: 1 | "" | 0
+row: 5 | "   " | 3
+row: 3 | abcdef | 6
+row: 6 | "x " | 2
+row: 2 | "xy  " | 4
+row: 4 | Åß界 | 3
+row: 0 | NULL | NULL
+tag: SELECT 7
+
+=== #73 (line 76)
+DROP TABLE rg_text;
+--
+tag: DROP TABLE

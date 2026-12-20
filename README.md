@@ -3,13 +3,13 @@
 A relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with formal verification.
 
 > [!WARNING]
-> Krait is at milestone M0: it accepts PostgreSQL connections and can't run a query yet. Don't store data in it.
+> Krait now persists tables and recovers committed transactions from WAL. It is experimental. Keep backups and avoid production data.
 
 ## Goals
 
 - **Speaks PostgreSQL.** The wire protocol v3, PostgreSQL's SQL dialect, type OIDs, error codes and enough of `pg_catalog` that `psql`, libpq, JDBC, psycopg, asyncpg, pgx and ORMs work unmodified, for a documented subset.
-- **Fast.** Thread-per-core networking with `epoll`, a vectorized executor, an optimistic-latch buffer pool and group commit. The yardstick is `pgbench`, compared against PostgreSQL on the same machine.
-- **Concurrent.** MVCC with an undo log instead of `VACUUM`, 64-bit transaction IDs with no wraparound, and PostgreSQL's isolation levels, including serializable snapshot isolation.
+- **Built to be fast.** The M4 target is a thread-per-core reactor, vectorized execution and group commit; today sessions run one thread per connection with row-at-a-time execution. The yardstick is `pgbench` and analytic queries, compared against PostgreSQL and pgrust on the same machine.
+- **Concurrent reads.** [Statement and transaction snapshots](docs/mvcc.md) share immutable data while one installer updates the physical store.
 - **Available.** Fast crash recovery, streaming replication to hot standbys, and later automatic failover.
 - **Proved where it matters.** Every crate is proved memory safe. Protocol decoders and storage codecs are proved panic-free, and MVCC visibility and B+tree invariants get functional proofs.
 
@@ -22,14 +22,24 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | Milestone | Scope | State |
 |---|---|---|
 | M0: skeleton | Bazel module, pinned toolchain, `kraitd` accepts connections | ✅ |
-| M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | next |
-| M2: durable | Pages, buffer pool, WAL, crash recovery | |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | |
+| M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
+| M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
+| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Wave 1](docs/mvcc.md) snapshot readers |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
-| M5: available | Replication, hot standby, promotion | |
+| M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-What M0 does today: `kraitd` listens for PostgreSQL clients, declines TLS (`N` to `SSLRequest`), and answers a startup with a proper `FATAL` error (SQLSTATE `0A000`). A malformed or oversized startup packet closes that connection and nothing else. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Writers and SERIALIZABLE transactions use FIFO admission.
+
+See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
+
+See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, savepoints, upserts, deferrable constraints and equality exclusions. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
+
+PostgreSQL 17.11 and durable Krait passed all 7,825 [end-to-end statements](tests/e2e) in 89 files and 123 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,837 of 3,919 statements, retaining all 3,751 prior matches. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 71 schedules.
+
+Rattle links the executable only after checking the proofs of the whole program, including the standard library.
+
+See [objects](docs/objects.md) and [roles, privileges and row security](docs/roles.md) for views, named types and access control. Extended table records use tag 160 alongside the existing v6 layout. See [catalog formats](docs/catalog.md) for upgrade compatibility.
 
 ## Building
 
@@ -47,9 +57,17 @@ bazel test //crates/...
 The first build checks the standard library's proofs, which takes several minutes. Then run the proved server:
 
 ```sh
-bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432
-psql -h 127.0.0.1 -U postgres
-# expected: psql: error: ... FATAL:  krait 0.0.0 accepts connections but can't run queries yet
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data
+psql -h 127.0.0.1 -U postgres -c "SELECT version()"
+```
+
+Use a missing or empty data directory for a new cluster. Restart with the same path to recover. The default pool has 256 pages of 8 KiB each. Set `--buffers N` to change it. SIGINT and SIGTERM abort an open block and checkpoint before exit.
+
+**Without `--hba`, anyone who can reach the server can claim the bootstrap superuser.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then configure SQL logins or supply a users file.
+
+```sh
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data \
+    --hba krait_hba.conf --users krait_users.conf
 ```
 
 ## Layout
@@ -57,8 +75,15 @@ psql -h 127.0.0.1 -U postgres
 | Path | Contents |
 |---|---|
 | `crates/wire` | The PostgreSQL protocol's messages |
+| `crates/types` | SQL types and values: text input and output, casts, comparison, checked arithmetic |
+| `crates/sql` | The lexer, the parser and the syntax tree |
+| `crates/engine` | The catalog, binding and type resolution, evaluation, and statement execution |
+| `crates/store`, `crates/storage`, `crates/wal` | Transactions, heaps, buffer pool, WAL and recovery |
+| `crates/repl` | WAL streaming, online backup, retention, timelines and synchronous commit |
 | `crates/kraitd` | The server |
+| `tests/e2e` | End-to-end tests whose expected output is recorded from PostgreSQL 17 |
 | `docs/DESIGN.md` | Architecture, constraints, milestones, open questions |
+| `docs/milestones/` | Each milestone's plan and progress log |
 | `tools/setup-toolchain.sh` | Pins and checks the Rattle toolchain |
 
 ## License

@@ -1,0 +1,235 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_insert_conflict (id int PRIMARY KEY, g int, n int, s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+INSERT INTO rg_insert_conflict VALUES (1,1,4,'a'),(2,1,2,'b'),(3,2,NULL,'a'),(4,2,4,NULL),(5,NULL,0,'c'),(6,1,2,'b');
+--
+tag: INSERT 0 6
+
+=== #3 (line 8)
+INSERT INTO rg_insert_conflict(id) VALUES (1) ON CONFLICT  DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #4 (line 9)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT  DO UPDATE SET n=excluded.n;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #5 (line 10)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT  DO UPDATE SET n=7 WHERE FALSE;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #6 (line 11)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT  DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #7 (line 12)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT  DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #8 (line 13)
+INSERT INTO rg_insert_conflict(id) VALUES (9) ON CONFLICT  DO NOTHING;
+--
+tag: INSERT 0 1
+
+=== #9 (line 14)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT  DO UPDATE SET n=excluded.n;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #10 (line 15)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT  DO UPDATE SET n=7 WHERE FALSE;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #11 (line 16)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT  DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #12 (line 17)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT  DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+ERROR 42601 ON CONFLICT DO UPDATE requires inference specification or constraint name [position 51]
+
+=== #13 (line 18)
+INSERT INTO rg_insert_conflict(id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #14 (line 19)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (id) DO UPDATE SET n=excluded.n;
+--
+tag: INSERT 0 1
+
+=== #15 (line 20)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (id) DO UPDATE SET n=7 WHERE FALSE;
+--
+tag: INSERT 0 0
+
+=== #16 (line 21)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (id) DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+tag: INSERT 0 1
+
+=== #17 (line 22)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (id) DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+tag: INSERT 0 1
+
+=== #18 (line 23)
+INSERT INTO rg_insert_conflict(id) VALUES (9) ON CONFLICT (id) DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #19 (line 24)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (id) DO UPDATE SET n=excluded.n;
+--
+tag: INSERT 0 1
+
+=== #20 (line 25)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (id) DO UPDATE SET n=7 WHERE FALSE;
+--
+tag: INSERT 0 0
+
+=== #21 (line 26)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (id) DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+tag: INSERT 0 1
+
+=== #22 (line 27)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (id) DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+tag: INSERT 0 1
+
+=== #23 (line 28)
+INSERT INTO rg_insert_conflict(id) VALUES (1) ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #24 (line 29)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET n=excluded.n;
+--
+tag: INSERT 0 1
+
+=== #25 (line 30)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET n=7 WHERE FALSE;
+--
+tag: INSERT 0 0
+
+=== #26 (line 31)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+tag: INSERT 0 1
+
+=== #27 (line 32)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+tag: INSERT 0 1
+
+=== #28 (line 33)
+INSERT INTO rg_insert_conflict(id) VALUES (9) ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #29 (line 34)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET n=excluded.n;
+--
+tag: INSERT 0 1
+
+=== #30 (line 35)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET n=7 WHERE FALSE;
+--
+tag: INSERT 0 0
+
+=== #31 (line 36)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+tag: INSERT 0 1
+
+=== #32 (line 37)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT ON CONSTRAINT rg_insert_conflict_pkey DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+tag: INSERT 0 1
+
+=== #33 (line 38)
+INSERT INTO rg_insert_conflict(id) VALUES (1) ON CONFLICT (g) DO NOTHING;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #34 (line 39)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (g) DO UPDATE SET n=excluded.n;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #35 (line 40)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (g) DO UPDATE SET n=7 WHERE FALSE;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #36 (line 41)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (g) DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #37 (line 42)
+INSERT INTO rg_insert_conflict VALUES (1,1,2,'x') ON CONFLICT (g) DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #38 (line 43)
+INSERT INTO rg_insert_conflict(id) VALUES (9) ON CONFLICT (g) DO NOTHING;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #39 (line 44)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (g) DO UPDATE SET n=excluded.n;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #40 (line 45)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (g) DO UPDATE SET n=7 WHERE FALSE;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #41 (line 46)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (g) DO UPDATE SET g=rg_insert_conflict.g+1;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #42 (line 47)
+INSERT INTO rg_insert_conflict VALUES (9,1,2,'x') ON CONFLICT (g) DO UPDATE SET s=excluded.s WHERE excluded.g=1;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #43 (line 48)
+INSERT INTO rg_insert_conflict(id) VALUES (1),(1) ON CONFLICT (id) DO UPDATE SET n=0;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+
+=== #44 (line 49)
+SELECT * FROM rg_insert_conflict ORDER BY id;
+--
+columns: id (int4) | g (int4) | n (int4) | s (text)
+row: 1 | 3 | 2 | x
+row: 2 | 1 | 2 | b
+row: 3 | 2 | NULL | a
+row: 4 | 2 | 4 | NULL
+row: 5 | NULL | 0 | c
+row: 6 | 1 | 2 | b
+row: 9 | NULL | 2 | x
+tag: SELECT 7
+
+=== #45 (line 52)
+DROP TABLE rg_insert_conflict;
+--
+tag: DROP TABLE

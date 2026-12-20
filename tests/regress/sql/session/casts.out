@@ -1,0 +1,605 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT CAST(TRUE AS boolean) AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT CAST(FALSE AS boolean) AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT CAST(0 AS boolean) AS value;
+--
+columns: value (bool)
+row: f
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT CAST(-42 AS boolean) AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT CAST(2147483648 AS boolean) AS value;
+--
+ERROR 42846 cannot cast type bigint to boolean [position 8]
+
+=== #6 (line 9)
+SELECT CAST(-3.5 AS boolean) AS value;
+--
+ERROR 42846 cannot cast type numeric to boolean [position 8]
+
+=== #7 (line 10)
+SELECT CAST(1.25::float8 AS boolean) AS value;
+--
+ERROR 42846 cannot cast type double precision to boolean [position 8]
+
+=== #8 (line 11)
+SELECT CAST('42'::text AS boolean) AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "42"
+
+=== #9 (line 12)
+SELECT CAST('t' AS boolean) AS value;
+--
+columns: value (bool)
+row: t
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT CAST('bad' AS boolean) AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "bad" [position 13]
+
+=== #11 (line 14)
+SELECT CAST('1234'::varchar AS boolean) AS value;
+--
+ERROR 22P02 invalid input syntax for type boolean: "1234"
+
+=== #12 (line 15)
+SELECT CAST(NULL AS boolean) AS value;
+--
+columns: value (bool)
+row: NULL
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT CAST(NULL::int AS boolean) AS value;
+--
+columns: value (bool)
+row: NULL
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT CAST(TRUE AS integer) AS value;
+--
+columns: value (int4)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT CAST(FALSE AS integer) AS value;
+--
+columns: value (int4)
+row: 0
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT CAST(0 AS integer) AS value;
+--
+columns: value (int4)
+row: 0
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT CAST(-42 AS integer) AS value;
+--
+columns: value (int4)
+row: -42
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT CAST(2147483648 AS integer) AS value;
+--
+ERROR 22003 integer out of range
+
+=== #19 (line 22)
+SELECT CAST(-3.5 AS integer) AS value;
+--
+columns: value (int4)
+row: -4
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT CAST(1.25::float8 AS integer) AS value;
+--
+columns: value (int4)
+row: 1
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT CAST('42'::text AS integer) AS value;
+--
+columns: value (int4)
+row: 42
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT CAST('t' AS integer) AS value;
+--
+ERROR 22P02 invalid input syntax for type integer: "t" [position 13]
+
+=== #23 (line 26)
+SELECT CAST('bad' AS integer) AS value;
+--
+ERROR 22P02 invalid input syntax for type integer: "bad" [position 13]
+
+=== #24 (line 27)
+SELECT CAST('1234'::varchar AS integer) AS value;
+--
+columns: value (int4)
+row: 1234
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT CAST(NULL AS integer) AS value;
+--
+columns: value (int4)
+row: NULL
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT CAST(NULL::int AS integer) AS value;
+--
+columns: value (int4)
+row: NULL
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT CAST(TRUE AS bigint) AS value;
+--
+ERROR 42846 cannot cast type boolean to bigint [position 8]
+
+=== #28 (line 31)
+SELECT CAST(FALSE AS bigint) AS value;
+--
+ERROR 42846 cannot cast type boolean to bigint [position 8]
+
+=== #29 (line 32)
+SELECT CAST(0 AS bigint) AS value;
+--
+columns: value (int8)
+row: 0
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT CAST(-42 AS bigint) AS value;
+--
+columns: value (int8)
+row: -42
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT CAST(2147483648 AS bigint) AS value;
+--
+columns: value (int8)
+row: 2147483648
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT CAST(-3.5 AS bigint) AS value;
+--
+columns: value (int8)
+row: -4
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT CAST(1.25::float8 AS bigint) AS value;
+--
+columns: value (int8)
+row: 1
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT CAST('42'::text AS bigint) AS value;
+--
+columns: value (int8)
+row: 42
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT CAST('t' AS bigint) AS value;
+--
+ERROR 22P02 invalid input syntax for type bigint: "t" [position 13]
+
+=== #36 (line 39)
+SELECT CAST('bad' AS bigint) AS value;
+--
+ERROR 22P02 invalid input syntax for type bigint: "bad" [position 13]
+
+=== #37 (line 40)
+SELECT CAST('1234'::varchar AS bigint) AS value;
+--
+columns: value (int8)
+row: 1234
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT CAST(NULL AS bigint) AS value;
+--
+columns: value (int8)
+row: NULL
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT CAST(NULL::int AS bigint) AS value;
+--
+columns: value (int8)
+row: NULL
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT CAST(TRUE AS float8) AS value;
+--
+ERROR 42846 cannot cast type boolean to double precision [position 8]
+
+=== #41 (line 44)
+SELECT CAST(FALSE AS float8) AS value;
+--
+ERROR 42846 cannot cast type boolean to double precision [position 8]
+
+=== #42 (line 45)
+SELECT CAST(0 AS float8) AS value;
+--
+columns: value (float8)
+row: 0
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT CAST(-42 AS float8) AS value;
+--
+columns: value (float8)
+row: -42
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT CAST(2147483648 AS float8) AS value;
+--
+columns: value (float8)
+row: 2147483648
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT CAST(-3.5 AS float8) AS value;
+--
+columns: value (float8)
+row: -3.5
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT CAST(1.25::float8 AS float8) AS value;
+--
+columns: value (float8)
+row: 1.25
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT CAST('42'::text AS float8) AS value;
+--
+columns: value (float8)
+row: 42
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT CAST('t' AS float8) AS value;
+--
+ERROR 22P02 invalid input syntax for type double precision: "t" [position 13]
+
+=== #49 (line 52)
+SELECT CAST('bad' AS float8) AS value;
+--
+ERROR 22P02 invalid input syntax for type double precision: "bad" [position 13]
+
+=== #50 (line 53)
+SELECT CAST('1234'::varchar AS float8) AS value;
+--
+columns: value (float8)
+row: 1234
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT CAST(NULL AS float8) AS value;
+--
+columns: value (float8)
+row: NULL
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT CAST(NULL::int AS float8) AS value;
+--
+columns: value (float8)
+row: NULL
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT CAST(TRUE AS text) AS value;
+--
+columns: value (text)
+row: true
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT CAST(FALSE AS text) AS value;
+--
+columns: value (text)
+row: false
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT CAST(0 AS text) AS value;
+--
+columns: value (text)
+row: 0
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT CAST(-42 AS text) AS value;
+--
+columns: value (text)
+row: -42
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT CAST(2147483648 AS text) AS value;
+--
+columns: value (text)
+row: 2147483648
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT CAST(-3.5 AS text) AS value;
+--
+columns: value (text)
+row: -3.5
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT CAST(1.25::float8 AS text) AS value;
+--
+columns: value (text)
+row: 1.25
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT CAST('42'::text AS text) AS value;
+--
+columns: value (text)
+row: 42
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT CAST('t' AS text) AS value;
+--
+columns: value (text)
+row: t
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT CAST('bad' AS text) AS value;
+--
+columns: value (text)
+row: bad
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT CAST('1234'::varchar AS text) AS value;
+--
+columns: value (text)
+row: 1234
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT CAST(NULL AS text) AS value;
+--
+columns: value (text)
+row: NULL
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT CAST(NULL::int AS text) AS value;
+--
+columns: value (text)
+row: NULL
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT CAST(TRUE AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: tr
+tag: SELECT 1
+
+=== #67 (line 70)
+SELECT CAST(FALSE AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: fa
+tag: SELECT 1
+
+=== #68 (line 71)
+SELECT CAST(0 AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: 0
+tag: SELECT 1
+
+=== #69 (line 72)
+SELECT CAST(-42 AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: -4
+tag: SELECT 1
+
+=== #70 (line 73)
+SELECT CAST(2147483648 AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: 21
+tag: SELECT 1
+
+=== #71 (line 74)
+SELECT CAST(-3.5 AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: -3
+tag: SELECT 1
+
+=== #72 (line 75)
+SELECT CAST(1.25::float8 AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: 1.
+tag: SELECT 1
+
+=== #73 (line 76)
+SELECT CAST('42'::text AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: 42
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT CAST('t' AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: t
+tag: SELECT 1
+
+=== #75 (line 78)
+SELECT CAST('bad' AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: ba
+tag: SELECT 1
+
+=== #76 (line 79)
+SELECT CAST('1234'::varchar AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: 12
+tag: SELECT 1
+
+=== #77 (line 80)
+SELECT CAST(NULL AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: NULL
+tag: SELECT 1
+
+=== #78 (line 81)
+SELECT CAST(NULL::int AS varchar(2)) AS value;
+--
+columns: value (varchar)
+row: NULL
+tag: SELECT 1
+
+=== #79 (line 82)
+SELECT CAST(TRUE AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: tru
+tag: SELECT 1
+
+=== #80 (line 83)
+SELECT CAST(FALSE AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: fal
+tag: SELECT 1
+
+=== #81 (line 84)
+SELECT CAST(0 AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: "0  "
+tag: SELECT 1
+
+=== #82 (line 85)
+SELECT CAST(-42 AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: -42
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT CAST(2147483648 AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: 214
+tag: SELECT 1
+
+=== #84 (line 87)
+SELECT CAST(-3.5 AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: -3.
+tag: SELECT 1
+
+=== #85 (line 88)
+SELECT CAST(1.25::float8 AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: 1.2
+tag: SELECT 1
+
+=== #86 (line 89)
+SELECT CAST('42'::text AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: "42 "
+tag: SELECT 1
+
+=== #87 (line 90)
+SELECT CAST('t' AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: "t  "
+tag: SELECT 1
+
+=== #88 (line 91)
+SELECT CAST('bad' AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: bad
+tag: SELECT 1
+
+=== #89 (line 92)
+SELECT CAST('1234'::varchar AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: 123
+tag: SELECT 1
+
+=== #90 (line 93)
+SELECT CAST(NULL AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: NULL
+tag: SELECT 1
+
+=== #91 (line 94)
+SELECT CAST(NULL::int AS char(3)) AS value;
+--
+columns: value (bpchar)
+row: NULL
+tag: SELECT 1

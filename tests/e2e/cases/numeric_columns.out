@@ -1,0 +1,75 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS m_num;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE TABLE m_num(n numeric(6,2), x numeric);
+--
+tag: CREATE TABLE
+
+=== #3 (line 5)
+INSERT INTO m_num VALUES (1.235,123456789012345678901234567890123456789.12345),(-2,'Infinity'),(3,'NaN');
+--
+tag: INSERT 0 3
+
+=== #4 (line 6)
+UPDATE m_num SET n=n+0.125 WHERE n<0;
+--
+tag: UPDATE 1
+
+=== #5 (line 7)
+SELECT n,x,x+1 FROM m_num ORDER BY x;
+--
+columns: n (numeric 1700) | x (numeric 1700) | ?column? (numeric 1700)
+row: 1.24 | 123456789012345678901234567890123456789.12345 | 123456789012345678901234567890123456790.12345
+row: -1.88 | Infinity | Infinity
+row: 3.00 | NaN | NaN
+tag: SELECT 3
+
+=== #6 (line 8)
+SELECT sum(n),avg(n),stddev(n),variance(n),var_pop(n),stddev_pop(n) FROM m_num;
+--
+columns: sum (numeric 1700) | avg (numeric 1700) | stddev (numeric 1700) | variance (numeric 1700) | var_pop (numeric 1700) | stddev_pop (numeric 1700)
+row: 2.36 | 0.78666666666666666667 | 2.4713828787408343 | 6.1077333333333333 | 4.0718222222222222 | 2.0178756706552121
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT round(2.555,2),trunc(-3.456,1),sqrt(4.0),power(2.0,4),2.0^3,exp(1.0),ln(2.0),log(2,8);
+--
+columns: round (numeric 1700) | trunc (numeric 1700) | sqrt (numeric 1700) | power (numeric 1700) | ?column? (numeric 1700) | exp (numeric 1700) | ln (numeric 1700) | log (numeric 1700)
+row: 2.56 | -3.4 | 2.000000000000000 | 16.000000000000000 | 8.0000000000000000 | 2.7182818284590452 | 0.6931471805599453 | 3.0000000000000000
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT mod(8.5,2),div(8.5,2),gcd(12.0,4),lcm(6,4),factorial(40),scale(2.300),trim_scale(2.300),width_bucket(4,0,10,5);
+--
+columns: mod (numeric 1700) | div (numeric 1700) | gcd (numeric 1700) | lcm (int4 23) | factorial (numeric 1700) | scale (int4 23) | trim_scale (numeric 1700) | width_bucket (int4 23)
+row: 0.5 | 4 | 4.0 | 12 | 815915283247897734345611269596115894272000000000 | 3 | 2.3 | 3
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT 127::numeric(4,-1), '-Infinity'::numeric;
+--
+columns: numeric (numeric 1700) | numeric (numeric 1700)
+row: 130 | -Infinity
+tag: SELECT 1
+
+=== #10 (line 12)
+INSERT INTO m_num VALUES (10000,0);
+--
+ERROR 22003 numeric field overflow
+
+=== #11 (line 13)
+UPDATE m_num SET n=10000;
+--
+ERROR 22003 numeric field overflow
+
+=== #12 (line 14)
+DROP TABLE m_num;
+--
+tag: DROP TABLE

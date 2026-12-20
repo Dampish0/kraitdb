@@ -1,0 +1,206 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA mn;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+CREATE TABLE mn.p(k int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #3 (line 3)
+INSERT INTO mn.p VALUES(1),(2);
+--
+tag: INSERT 0 2
+
+=== #4 (line 4)
+CREATE TABLE mn.t(id serial PRIMARY KEY, k int CONSTRAINT uq UNIQUE, pid int CONSTRAINT fk REFERENCES mn.p, n int CONSTRAINT ck CHECK(n>0));
+--
+tag: CREATE TABLE
+
+=== #5 (line 5)
+CREATE TABLE mn.log(op text,k int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 6)
+CREATE FUNCTION mn.record_op() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO mn.log VALUES(TG_OP,NEW.k); NEW.n:=NEW.n+1; RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 7)
+CREATE TRIGGER log BEFORE INSERT OR UPDATE ON mn.t FOR EACH ROW EXECUTE FUNCTION mn.record_op();
+--
+tag: CREATE TRIGGER
+
+=== #8 (line 8)
+CREATE FUNCTION mn.write_row(x int,y int,z int) RETURNS int LANGUAGE plpgsql AS $$DECLARE v int; BEGIN INSERT INTO mn.t(k,pid,n) VALUES (x,y,z) ON CONFLICT(k) DO UPDATE SET n=excluded.n,pid=excluded.pid RETURNING n INTO v; RETURN v; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 9)
+CREATE FUNCTION mn.test_error(x int,y int,z int) RETURNS text LANGUAGE plpgsql AS $$DECLARE c text; t text; s text; BEGIN INSERT INTO mn.t(k,pid,n) VALUES(x,y,z); RETURN 'ok'; EXCEPTION WHEN unique_violation OR foreign_key_violation OR check_violation THEN GET STACKED DIAGNOSTICS c=CONSTRAINT_NAME,t=TABLE_NAME,s=SCHEMA_NAME; RETURN SQLSTATE||':'||s||'.'||t||':'||c; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 10)
+SELECT mn.write_row(1,1,1);
+--
+columns: write_row (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT mn.write_row(1,2,2);
+--
+columns: write_row (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT * FROM mn.log;
+--
+columns: op (text 25) | k (int4 23)
+row: INSERT | 1
+row: INSERT | 1
+row: UPDATE | 1
+tag: SELECT 3
+
+=== #13 (line 13)
+SELECT mn.test_error(1,1,1);
+--
+columns: test_error (text 25)
+row: 23505:mn.t:uq
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT mn.test_error(2,9,1);
+--
+columns: test_error (text 25)
+row: 23503:mn.t:fk
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT mn.test_error(2,1,-1);
+--
+columns: test_error (text 25)
+row: 23514:mn.t:ck
+tag: SELECT 1
+
+=== #16 (line 16)
+SELECT * FROM mn.t;
+--
+columns: id (int4 23) | k (int4 23) | pid (int4 23) | n (int4 23)
+row: 1 | 1 | 2 | 4
+tag: SELECT 1
+
+=== #17 (line 17)
+SELECT currval('mn.t_id_seq');
+--
+columns: currval (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #18 (line 18)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 19)
+SAVEPOINT outer_point;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #20 (line 20)
+SELECT mn.test_error(3,9,1);
+--
+columns: test_error (text 25)
+row: 23503:mn.t:fk
+tag: SELECT 1
+transaction status: T
+
+=== #21 (line 21)
+SELECT mn.write_row(2,1,1);
+--
+columns: write_row (int4 23)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #22 (line 22)
+ROLLBACK TO outer_point;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #23 (line 23)
+SELECT currval('mn.t_id_seq');
+--
+columns: currval (int8 20)
+row: 7
+tag: SELECT 1
+transaction status: T
+
+=== #24 (line 24)
+SELECT mn.test_error(2,1,1);
+--
+columns: test_error (text 25)
+row: ok
+tag: SELECT 1
+transaction status: T
+
+=== #25 (line 25)
+RELEASE outer_point;
+--
+tag: RELEASE
+transaction status: T
+
+=== #26 (line 26)
+COMMIT;
+--
+tag: COMMIT
+
+=== #27 (line 27)
+SELECT * FROM mn.t ORDER BY k;
+--
+columns: id (int4 23) | k (int4 23) | pid (int4 23) | n (int4 23)
+row: 1 | 1 | 2 | 4
+row: 8 | 2 | 1 | 2
+tag: SELECT 2
+
+=== #28 (line 28)
+SELECT count(*) FROM mn.log;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #29 (line 29)
+DROP TABLE mn.log,mn.t,mn.p;
+--
+tag: DROP TABLE
+
+=== #30 (line 30)
+DROP FUNCTION mn.record_op();
+--
+tag: DROP FUNCTION
+
+=== #31 (line 31)
+DROP FUNCTION mn.write_row(int,int,int);
+--
+tag: DROP FUNCTION
+
+=== #32 (line 32)
+DROP FUNCTION mn.test_error(int,int,int);
+--
+tag: DROP FUNCTION
+
+=== #33 (line 33)
+DROP SCHEMA mn;
+--
+tag: DROP SCHEMA

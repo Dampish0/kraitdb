@@ -1,0 +1,446 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+SELECT '1 day'::interval AS value;
+--
+columns: value (interval)
+row: 1 day
+tag: SELECT 1
+
+=== #2 (line 5)
+SELECT '-2 years 3 months'::interval AS value;
+--
+columns: value (interval)
+row: -1 years -9 mons
+tag: SELECT 1
+
+=== #3 (line 6)
+SELECT '01:02:03.456'::interval AS value;
+--
+columns: value (interval)
+row: 01:02:03.456
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT '1.5 hours'::interval AS value;
+--
+columns: value (interval)
+row: 01:30:00
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT '2 weeks'::interval AS value;
+--
+columns: value (interval)
+row: 14 days
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT '-1 day +2 hours'::interval AS value;
+--
+columns: value (interval)
+row: -1 days +02:00:00
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT 'P1Y2M3DT4H5M6S'::interval AS value;
+--
+columns: value (interval)
+row: 1 year 2 mons 3 days 04:05:06
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT '@ 1 hour ago'::interval AS value;
+--
+columns: value (interval)
+row: -01:00:00
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT '1-2'::interval AS value;
+--
+columns: value (interval)
+row: 1 year 2 mons
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT '0'::interval AS value;
+--
+columns: value (interval)
+row: 00:00:00
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT '1 millennium'::interval AS value;
+--
+columns: value (interval)
+row: 1000 years
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT '1 foo'::interval AS value;
+--
+ERROR 22007 invalid input syntax for type interval: "1 foo" [position 8]
+
+=== #13 (line 16)
+SELECT ''::interval AS value;
+--
+ERROR 22007 invalid input syntax for type interval: "" [position 8]
+
+=== #14 (line 17)
+SELECT extract(year FROM interval '1 year 2 months 3 days');
+--
+columns: extract (numeric)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT extract(month FROM interval '1 year 2 months 3 days');
+--
+columns: extract (numeric)
+row: 2
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT extract(day FROM interval '1 year 2 months 3 days');
+--
+columns: extract (numeric)
+row: 3
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT extract(hour FROM interval '1 year 2 months 3 days');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT extract(second FROM interval '1 year 2 months 3 days');
+--
+columns: extract (numeric)
+row: 0.000000
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT extract(epoch FROM interval '1 year 2 months 3 days');
+--
+columns: extract (numeric)
+row: 37000800.000000
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT interval '1 year 2 months 3 days' + interval '1 day';
+--
+columns: ?column? (interval)
+row: 1 year 2 mons 4 days
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT interval '1 year 2 months 3 days' + interval '1 month';
+--
+columns: ?column? (interval)
+row: 1 year 3 mons 3 days
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT interval '1 year 2 months 3 days' + interval '90 minutes';
+--
+columns: ?column? (interval)
+row: 1 year 2 mons 3 days 01:30:00
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT interval '1 year 2 months 3 days' - interval '1 day';
+--
+columns: ?column? (interval)
+row: 1 year 2 mons 2 days
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT interval '1 year 2 months 3 days' - interval '1 month';
+--
+columns: ?column? (interval)
+row: 1 year 1 mon 3 days
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT interval '1 year 2 months 3 days' - interval '90 minutes';
+--
+columns: ?column? (interval)
+row: 1 year 2 mons 3 days -01:30:00
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT interval '1 year 2 months 3 days'::text;
+--
+columns: text (text)
+row: 1 year 2 mons 3 days
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT interval '1 year 2 months 3 days' < interval '1 year 2 months 3 days';
+--
+columns: ?column? (bool)
+row: f
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT interval '1 year 2 months 3 days' * 2;
+--
+columns: ?column? (interval)
+row: 2 years 4 mons 6 days
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT interval '1 year 2 months 3 days' / 3;
+--
+columns: ?column? (interval)
+row: 4 mons 21 days
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT justify_interval(interval '1 year 2 months 3 days');
+--
+columns: justify_interval (interval)
+row: 1 year 2 mons 3 days
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT extract(year FROM interval '-36 hours');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT extract(month FROM interval '-36 hours');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT extract(day FROM interval '-36 hours');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT extract(hour FROM interval '-36 hours');
+--
+columns: extract (numeric)
+row: -36
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT extract(second FROM interval '-36 hours');
+--
+columns: extract (numeric)
+row: 0.000000
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT extract(epoch FROM interval '-36 hours');
+--
+columns: extract (numeric)
+row: -129600.000000
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT interval '-36 hours' + interval '1 day';
+--
+columns: ?column? (interval)
+row: 1 day -36:00:00
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT interval '-36 hours' + interval '1 month';
+--
+columns: ?column? (interval)
+row: 1 mon -36:00:00
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT interval '-36 hours' + interval '90 minutes';
+--
+columns: ?column? (interval)
+row: -34:30:00
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT interval '-36 hours' - interval '1 day';
+--
+columns: ?column? (interval)
+row: -1 days -36:00:00
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT interval '-36 hours' - interval '1 month';
+--
+columns: ?column? (interval)
+row: -1 mons -36:00:00
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT interval '-36 hours' - interval '90 minutes';
+--
+columns: ?column? (interval)
+row: -37:30:00
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT interval '-36 hours'::text;
+--
+columns: text (text)
+row: -36:00:00
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT interval '-36 hours' < interval '1 year 2 months 3 days';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT interval '-36 hours' * 2;
+--
+columns: ?column? (interval)
+row: -72:00:00
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT interval '-36 hours' / 3;
+--
+columns: ?column? (interval)
+row: -12:00:00
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT justify_interval(interval '-36 hours');
+--
+columns: justify_interval (interval)
+row: -1 days -12:00:00
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT extract(year FROM interval '0.125 seconds');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT extract(month FROM interval '0.125 seconds');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT extract(day FROM interval '0.125 seconds');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT extract(hour FROM interval '0.125 seconds');
+--
+columns: extract (numeric)
+row: 0
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT extract(second FROM interval '0.125 seconds');
+--
+columns: extract (numeric)
+row: 0.125000
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT extract(epoch FROM interval '0.125 seconds');
+--
+columns: extract (numeric)
+row: 0.125000
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT interval '0.125 seconds' + interval '1 day';
+--
+columns: ?column? (interval)
+row: 1 day 00:00:00.125
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT interval '0.125 seconds' + interval '1 month';
+--
+columns: ?column? (interval)
+row: 1 mon 00:00:00.125
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT interval '0.125 seconds' + interval '90 minutes';
+--
+columns: ?column? (interval)
+row: 01:30:00.125
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT interval '0.125 seconds' - interval '1 day';
+--
+columns: ?column? (interval)
+row: -1 days +00:00:00.125
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT interval '0.125 seconds' - interval '1 month';
+--
+columns: ?column? (interval)
+row: -1 mons +00:00:00.125
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT interval '0.125 seconds' - interval '90 minutes';
+--
+columns: ?column? (interval)
+row: -01:29:59.875
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT interval '0.125 seconds'::text;
+--
+columns: text (text)
+row: 00:00:00.125
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT interval '0.125 seconds' < interval '1 year 2 months 3 days';
+--
+columns: ?column? (bool)
+row: t
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT interval '0.125 seconds' * 2;
+--
+columns: ?column? (interval)
+row: 00:00:00.25
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT interval '0.125 seconds' / 3;
+--
+columns: ?column? (interval)
+row: 00:00:00.041667
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT justify_interval(interval '0.125 seconds');
+--
+columns: justify_interval (interval)
+row: 00:00:00.125
+tag: SELECT 1

@@ -1,0 +1,243 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+CREATE TABLE rg_ct0 (id int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 5)
+DROP TABLE IF EXISTS rg_ct0;
+--
+tag: DROP TABLE
+
+=== #3 (line 6)
+CREATE TABLE rg_ct1 (id int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #4 (line 7)
+DROP TABLE IF EXISTS rg_ct1;
+--
+tag: DROP TABLE
+
+=== #5 (line 8)
+CREATE TABLE rg_ct2 (a int,b text, PRIMARY KEY(a,b));
+--
+tag: CREATE TABLE
+
+=== #6 (line 9)
+DROP TABLE IF EXISTS rg_ct2;
+--
+tag: DROP TABLE
+
+=== #7 (line 10)
+CREATE TABLE rg_ct3 (x int NOT NULL DEFAULT 3);
+--
+tag: CREATE TABLE
+
+=== #8 (line 11)
+DROP TABLE IF EXISTS rg_ct3;
+--
+tag: DROP TABLE
+
+=== #9 (line 12)
+CREATE TABLE rg_ct4 ("a b" int, "A" text);
+--
+tag: CREATE TABLE
+
+=== #10 (line 13)
+DROP TABLE IF EXISTS rg_ct4;
+--
+tag: DROP TABLE
+
+=== #11 (line 14)
+CREATE TABLE rg_ct5 (s character varying(2));
+--
+tag: CREATE TABLE
+
+=== #12 (line 15)
+DROP TABLE IF EXISTS rg_ct5;
+--
+tag: DROP TABLE
+
+=== #13 (line 16)
+CREATE TABLE rg_ct6 (a int,a int);
+--
+ERROR 42701 column "a" specified more than once
+
+=== #14 (line 17)
+DROP TABLE IF EXISTS rg_ct6;
+--
+notice: NOTICE 00000 table "rg_ct6" does not exist, skipping
+tag: DROP TABLE
+
+=== #15 (line 18)
+CREATE TABLE rg_ct7 (a int PRIMARY KEY,b int PRIMARY KEY);
+--
+ERROR 42P16 multiple primary keys for table "rg_ct7" are not allowed [position 46]
+
+=== #16 (line 19)
+DROP TABLE IF EXISTS rg_ct7;
+--
+notice: NOTICE 00000 table "rg_ct7" does not exist, skipping
+tag: DROP TABLE
+
+=== #17 (line 20)
+CREATE TABLE rg_ct8 (a int DEFAULT 1/0);
+--
+tag: CREATE TABLE
+
+=== #18 (line 21)
+DROP TABLE IF EXISTS rg_ct8;
+--
+tag: DROP TABLE
+
+=== #19 (line 22)
+CREATE TABLE rg_ct9 (a int DEFAULT NULL);
+--
+tag: CREATE TABLE
+
+=== #20 (line 23)
+DROP TABLE IF EXISTS rg_ct9;
+--
+tag: DROP TABLE
+
+=== #21 (line 24)
+CREATE TABLE rg_ct10 (x int DEFAULT 1, y int DEFAULT 2);
+--
+tag: CREATE TABLE
+
+=== #22 (line 25)
+DROP TABLE IF EXISTS rg_ct10;
+--
+tag: DROP TABLE
+
+=== #23 (line 26)
+CREATE TABLE rg_ct11 (x int DEFAULT x);
+--
+ERROR 0A000 cannot use column reference in DEFAULT expression [position 37]
+
+=== #24 (line 27)
+DROP TABLE IF EXISTS rg_ct11;
+--
+notice: NOTICE 00000 table "rg_ct11" does not exist, skipping
+tag: DROP TABLE
+
+=== #25 (line 28)
+CREATE TABLE rg_ct12 (x int, PRIMARY KEY(y));
+--
+ERROR 42703 column "y" named in key does not exist [position 30]
+
+=== #26 (line 29)
+DROP TABLE IF EXISTS rg_ct12;
+--
+notice: NOTICE 00000 table "rg_ct12" does not exist, skipping
+tag: DROP TABLE
+
+=== #27 (line 30)
+CREATE TABLE rg_ct13 (x int, PRIMARY KEY(x,x));
+--
+ERROR 42701 column "x" appears twice in primary key constraint [position 30]
+
+=== #28 (line 31)
+DROP TABLE IF EXISTS rg_ct13;
+--
+notice: NOTICE 00000 table "rg_ct13" does not exist, skipping
+tag: DROP TABLE
+
+=== #29 (line 32)
+CREATE TABLE rg_ct14 ();
+--
+tag: CREATE TABLE
+
+=== #30 (line 33)
+DROP TABLE IF EXISTS rg_ct14;
+--
+tag: DROP TABLE
+
+=== #31 (line 34)
+CREATE TABLE rg_ct (a int);
+--
+tag: CREATE TABLE
+
+=== #32 (line 35)
+CREATE TABLE rg_ct (b text);
+--
+ERROR 42P07 relation "rg_ct" already exists
+
+=== #33 (line 36)
+CREATE TABLE IF NOT EXISTS rg_ct (c boolean);
+--
+notice: NOTICE 42P07 relation "rg_ct" already exists, skipping
+tag: CREATE TABLE
+
+=== #34 (line 37)
+DROP TABLE rg_ct;
+--
+tag: DROP TABLE
+
+=== #35 (line 38)
+DROP TABLE rg_ct;
+--
+ERROR 42P01 table "rg_ct" does not exist
+
+=== #36 (line 41)
+CREATE TABLE rg_var (k int) WITH (fillfactor=75);
+--
+tag: CREATE TABLE
+
+=== #37 (line 42)
+DROP TABLE IF EXISTS rg_var;
+--
+tag: DROP TABLE
+
+=== #38 (line 43)
+CREATE TEMP TABLE rg_var (i int);
+--
+tag: CREATE TABLE
+
+=== #39 (line 44)
+DROP TABLE IF EXISTS rg_var;
+--
+tag: DROP TABLE
+
+=== #40 (line 45)
+CREATE UNLOGGED TABLE rg_var (i int);
+--
+tag: CREATE TABLE
+
+=== #41 (line 46)
+DROP TABLE IF EXISTS rg_var;
+--
+tag: DROP TABLE
+
+=== #42 (line 47)
+CREATE TABLE rg_var AS SELECT 1 AS a;
+--
+tag: SELECT 1
+
+=== #43 (line 48)
+DROP TABLE IF EXISTS rg_var;
+--
+tag: DROP TABLE
+
+=== #44 (line 49)
+CREATE TABLE rg_var (i int) PARTITION BY RANGE (i);
+--
+tag: CREATE TABLE
+
+=== #45 (line 50)
+DROP TABLE IF EXISTS rg_var;
+--
+tag: DROP TABLE
+
+=== #46 (line 51)
+CREATE TABLE rg_var (a int,b int GENERATED ALWAYS AS (a*2) STORED);
+--
+tag: CREATE TABLE
+
+=== #47 (line 52)
+DROP TABLE IF EXISTS rg_var;
+--
+tag: DROP TABLE

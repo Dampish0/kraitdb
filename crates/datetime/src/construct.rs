@@ -1,0 +1,102 @@
+//! Constructors and casts. Do the final offset subtraction in widened precision
+//! so even a local clock just outside the timestamp range can describe a valid instant.
+
+use super::*;
+
+pub(super) fn local_stamp(k: Kind, day: i64, t: i64, zone: Zone) -> Res<Temporal> {
+    let off = if k == Timestamptz { zone.micros() } else { 0 };
+    stamp(k, day as i128 * DAY as i128 + t as i128 - off as i128)
+}
+
+/// SQL make_date. Negative arguments count backwards from 1 BC (-1).
+pub fn make_date(year: i32, month: i32, day: i32) -> Res<Temporal> {
+    let y = if year < 0 { year as i64 + 1 } else { year as i64 };
+    let m = month as i64;
+    let d = day as i64;
+    if year == 0 || !valid(y,m,d) {
+        return Err(SqlError::new("22008",format!("date field value out of range: {}-{:02}-{:02}",y,m,d)));
+    }
+    date(days(y,m,d)).map_err(|_| SqlError::new("22008",
+        format!("date out of range: {}-{:02}-{:02}",y,m,d)))
+}
+
+fn hms(h: i32, m: i32, s: f64) -> String {
+    let sec = if s >= 0.0 && s < 10.0 && s.fract() == 0.0 {
+        format!("0{}",s as i32)
+    } else { sqlbase::format_float8(s) };
+    format!("{}:{:02}:{}", h,m,sec)
+}
+
+/// SQL make_time, including the end-of-day value 24:00.
+pub fn make_time(h: i32, m: i32, s: f64) -> Res<Temporal> {
+    if h < 0 || h > 24 || m < 0 || m >= 60 || !(s >= 0.0 && s <= 60.0)
+        || (h == 24 && (m != 0 || s != 0.0)) {
+        return Err(SqlError::new("22008",format!("time field value out of range: {}",hms(h,m,s))));
+    }
+    Ok(Temporal(T(h as i64 * HOUR + m as i64 * MINUTE + (s * SECOND as f64).round_ties_even() as i64)))
+}
+
+/// SQL make_timestamp in local civil time.
+pub fn make_timestamp(y: i32, mon: i32, d: i32, h: i32, m: i32, s: f64) -> Res<Temporal> {
+    let date = make_date(y,mon,d)?;
+    let time = make_time(h,m,s)?;
+    date.add(time,Zone::UTC).map_err(|_| SqlError::new("22008",
+        format!("timestamp out of range: {} {}",date.format(Zone::UTC),hms(h,m,s))))
+}
+
+/// SQL make_timestamptz. Pass the session zone for the six-argument overload.
+/// For a numeric literal use Zone::east (ISO sign), unlike AT TIME ZONE.
+pub fn make_timestamptz(y: i32, mon: i32, d: i32, h: i32, m: i32, s: f64, zone: Zone) -> Res<Temporal> {
+    make_timestamp(y,mon,d,h,m,s)?.timezone(zone)
+}
+
+/// Convert Unix seconds into a UTC instant, with PostgreSQL's float rounding.
+pub fn to_timestamp(seconds: f64) -> Res<Temporal> {
+    if seconds.is_nan() { return Err(err("22008","timestamp cannot be NaN")); }
+    if seconds.is_infinite() { return infinite(Timestamptz,seconds < 0.0); }
+    let us = ((seconds - 946684800.0) * SECOND as f64).round_ties_even();
+    if us >= (-JULIAN * DAY) as f64 && us < END_TS as f64 {
+        return stamp(Timestamptz, us as i128);
+    }
+    Err(SqlError::new("22008", format!("timestamp out of range: \"{}\"",sqlbase::format_float8(seconds))))
+}
+
+impl Temporal {
+    /// AT TIME ZONE. Attach a zone to a local timestamp or render an instant in that zone.
+    pub fn timezone(self, zone: Zone) -> Res<Self> {
+        let (k,v,off) = match self.0 {
+            Ts(t) => (Timestamptz,t,-zone.micros()),
+            Tz(t) => (Timestamp,t,zone.micros()),
+            _ => return Err(err("42883","expected timestamp")),
+        };
+        if !self.isfinite() { return infinite(k,v < 0); }
+        stamp(k,v as i128 + off as i128)
+    }
+
+    /// Explicit temporal casts. None is SQL NULL for an infinite timestamp cast to time.
+    pub fn cast(self, k: Kind, zone: Zone) -> Res<Option<Self>> {
+        if self.kind() == k { return Ok(Some(self)); }
+        let value = match (self.0,k) {
+            (D(d),Timestamp | Timestamptz) => {
+                if !self.isfinite() { infinite(k,d < 0)? }
+                else { local_stamp(k,d as i64,0,zone).map_err(|_| err("22008","date out of range for timestamp"))? }
+            }
+            (Ts(_),Timestamptz) | (Tz(_),Timestamp) => self.timezone(zone)?,
+            (Ts(_) | Tz(_),Date) => {
+                if !self.isfinite() { infinite(Date,self.infinity() < 0)? }
+                else { date(self.local(zone).0)? }
+            }
+            (Ts(_) | Tz(_),Time) => {
+                if !self.isfinite() { return Ok(None); }
+                Temporal(T(self.local(zone).1))
+            }
+            (T(t),Interval) => Temporal(I(0,0,t)),
+            (I(_,_,t),Time) => {
+                if !self.isfinite() { return Err(err("22008","cannot convert infinite interval to time")); }
+                Temporal(T(t.rem_euclid(DAY)))
+            }
+            _ => return Err(SqlError::new("42846", format!("cannot cast type {} to {}",self.kind().name(),k.name()))),
+        };
+        Ok(Some(value))
+    }
+}

@@ -1,0 +1,244 @@
+//! Session settings travel with the connection across writer reservations.
+use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+
+pub fn micros() -> Result<i64,SqlError> {
+    let bad = || SqlError::new("58030", "could not read system clock".to_string());
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| bad())?;
+    i64::try_from(d.as_micros()).ok().and_then(|n| n.checked_sub(946684800000000)).ok_or_else(bad)
+}
+
+impl Engine {
+    pub fn clock(&self) -> Result<types::Clock,SqlError> {
+        types::Clock::new(self.settings.zone, if self.tx_start == 0 { micros()? } else { self.tx_start })
+    }
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    pub user: String,
+    pub session: String,
+    pub login: String,
+    pub(crate) identities: [u32;3],
+    pub(crate) restricted: bool,
+    pub(crate) is_superuser: bool,
+    pub database: String,
+    pub pid: u32,
+    pub encrypted: bool,
+    pub cipher: String,
+    pub client_addr: String,
+    pub client_port: u16,
+    pub port: i32,
+    pub(crate) values: Arc<BTreeMap<String,String>>,
+    /// Clones across savepoints and nested calls share session-local values.
+    pub(super) counters: std::sync::Arc<std::sync::Mutex<sequence::Session>>,
+    application: String,
+    pub zone: types::Zone,
+    timeout: i64,
+    deadline: Option<i64>,
+    standby: bool,
+    queried: bool,
+}
+
+const DEFAULTS: [(&str,&str);31] = [
+    ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
+    ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
+    ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
+    ("lock_timeout","0"), ("idle_in_transaction_session_timeout","0"), ("transaction_timeout","0"),
+    ("row_security","on"), ("synchronize_seqscans","on"), ("check_function_bodies","on"),
+    ("xmloption","content"), ("client_min_messages","notice"), ("default_tablespace",""),
+    ("default_table_access_method","heap"), ("password_encryption","scram-sha-256"),
+    ("server_version","17.11"), ("server_version_num","170011"), ("server_encoding","UTF8"),
+    ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
+    ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
+    ("ssl","off"), ("ssl_min_protocol_version","TLSv1.3"), ("ssl_ciphers",""),
+];
+
+impl Settings {
+    pub fn new(application: &str) -> Self {
+        let mut values = BTreeMap::new();
+        for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
+        values.insert("application_name".to_string(),application.to_string());
+        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+    }
+
+    pub fn connection(&mut self, enabled: bool, suites: &str, encrypted: bool, cipher: &str, addr: String, port: u16) {
+        self.change("ssl",if enabled { "on" } else { "off" });
+        self.change("ssl_ciphers",suites);
+        self.encrypted = encrypted;
+        self.cipher = cipher.to_string();
+        self.client_addr = addr;
+        self.client_port = port;
+    }
+
+    /// Protocol frames, transaction rollback and Parse take frequent
+    /// snapshots. Copy the map only when a setting actually changes.
+    fn change(&mut self, key: &str, value: &str) {
+        if self.values.get(key).map(|s| s.as_str()) == Some(value) { return; }
+        let mut next = (*self.values).clone();
+        next.insert(key.to_string(),value.to_string());
+        self.values = Arc::new(next);
+    }
+
+    /// Recovery forces the current transaction read-only, even if a
+    /// session overrides its default. Recheck the role after promotion.
+    pub fn begin(&mut self, standby: bool) {
+        self.standby = standby;
+        self.queried = false;
+        let isolation = self.values.get("default_transaction_isolation").cloned().unwrap_or_default();
+        self.change("transaction_isolation",&isolation);
+        self.change("in_hot_standby",if standby { "on" } else { "off" });
+        let read_only = standby || self.values.get("default_transaction_read_only").map_or(false, |v| v == "on");
+        self.change("transaction_read_only",if read_only { "on" } else { "off" });
+    }
+
+    pub fn isolation(&self) -> &str {
+        self.values.get("transaction_isolation").map_or("read committed", |v| v.as_str())
+    }
+
+    pub fn set_isolation(&mut self, value: &str) -> Result<(),SqlError> {
+        self.run("set","transaction_isolation",Some(value)).map(|_| ())
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.standby || self.values.get("transaction_read_only").map_or(false, |v| v == "on")
+    }
+
+    pub fn note_query(&mut self) { self.queried = true; }
+
+    pub fn start(&mut self) -> Result<(),SqlError> {
+        self.deadline = if self.timeout > 0 { micros()?.checked_add(self.timeout) } else { None };
+        Ok(())
+    }
+
+    pub fn expired(&self) -> Result<bool,SqlError> {
+        match self.deadline { Some(end) => Ok(micros()? >= end), None => Ok(false) }
+    }
+
+    pub fn clock(&self) -> Result<types::Clock,SqlError> { types::Clock::new(self.zone, micros()?) }
+
+    pub fn format(&self, v: &Value) -> Option<String> {
+        if let Value::Temporal(t) = v {
+            let style = self.values.get("IntervalStyle").map_or("postgres",|s| s.as_str());
+            return Some(t.format_style(self.zone,style));
+        }
+        if let Value::Float4(f) = v {
+            let digits = self.values.get("extra_float_digits").and_then(|s| s.parse().ok()).unwrap_or(1);
+            return Some(builtins::numbers::real_out(*f,digits));
+        }
+        types::format_in(v,self.zone)
+    }
+
+    pub fn changes(&self, old: &Self) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        if self.is_superuser!=old.is_superuser {
+            out.push(("is_superuser",if self.is_superuser {"on"} else {"off"}.to_string()));
+        }
+        if self.session!=old.session { out.push(("session_authorization",self.session.clone())); }
+        for (name,_) in DEFAULTS.iter().take(8) {
+            if self.values.get(*name) != old.values.get(*name) {
+                if let Some(v) = self.values.get(*name) { out.push((*name,v.clone())); }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn run(&mut self, command: &str, name: &str, input: Option<&str>) -> Result<QueryResult,SqlError> {
+        if command == "reset" && name == "all" {
+            let mut reset = Self::new(&self.application);
+            reset.identities = self.identities;
+            reset.restricted = self.restricted;
+            reset.is_superuser = self.is_superuser;
+            reset.session = self.session.clone();
+            reset.login = self.login.clone();
+            reset.user = self.user.clone();
+            reset.database = self.database.clone();
+            reset.connection(self.values.get("ssl").map_or(false,|v| v == "on"),
+                self.values.get("ssl_ciphers").map_or("",|s| s.as_str()),self.encrypted,&self.cipher,
+                self.client_addr.clone(),self.client_port);
+            reset.pid = self.pid;
+            reset.port = self.port;
+            reset.begin(self.standby);
+            reset.queried = self.queried;
+            reset.change("transaction_isolation",self.isolation());
+            reset.counters = self.counters.clone();
+            if self.read_only() { reset.change("transaction_read_only","on"); }
+            *self = reset;
+            return Ok(QueryResult::command("RESET".to_string()));
+        }
+        let (key,default) = DEFAULTS.iter().copied().find(|(k,_)| k.eq_ignore_ascii_case(name))
+            .ok_or_else(|| SqlError::new("42704", format!("unrecognized configuration parameter \"{}\"", name)))?;
+        if command == "show" {
+            let mut r = QueryResult::command("SHOW".to_string());
+            r.columns = Some(vec![Column { name: key.to_string(), type_oid: 25, type_size: -1,
+                type_modifier: -1, table_oid: 0, column_number: 0 }]);
+            r.rows.push(vec![self.values.get(key).cloned()]);
+            return Ok(r);
+        }
+        let raw = input.unwrap_or(if key == "application_name" { &self.application } else { default });
+        let bad = || SqlError::new("22023", format!("invalid value for parameter \"{}\": \"{}\"", key,raw));
+        let lower = raw.to_ascii_lowercase();
+        let value = match key {
+            "transaction_isolation" | "default_transaction_isolation" => {
+                if !matches!(lower.as_str(),"read committed"|"read uncommitted"|"repeatable read"|"serializable") {
+                    return Err(bad());
+                }
+                if key == "transaction_isolation" && self.queried && lower != self.isolation() {
+                    return Err(SqlError::new("25001","SET TRANSACTION ISOLATION LEVEL must be called before any query".to_string()));
+                }
+                lower
+            }
+            "TimeZone" => {
+                self.zone = types::Zone::parse(raw).map_err(|_| bad())?;
+                raw.to_string()
+            }
+            "DateStyle" => {
+                for part in lower.split(',') {
+                    if !matches!(part.trim(),"iso"|"sql"|"postgres"|"german"|"mdy"|"dmy"|"ymd") { return Err(bad()); }
+                }
+                default.to_string()
+            }
+            "IntervalStyle" if matches!(lower.as_str(),"postgres"|"iso_8601"|"sql_standard"|"postgres_verbose") => lower,
+            "client_encoding" if matches!(lower.as_str(),"utf8"|"utf-8"|"unicode") => "UTF8".to_string(),
+            "in_hot_standby" => return Err(SqlError::new("55P02",
+                "parameter \"in_hot_standby\" cannot be changed".to_string())),
+            "transaction_read_only" | "default_transaction_read_only" | "standard_conforming_strings" => match lower.as_str() {
+                "on"|"true"|"1"|"yes" => "on".to_string(),
+                "off"|"false"|"0"|"no" => "off".to_string(),
+                _ => return Err(bad()),
+            },
+            "statement_timeout" => {
+                let n = lower.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let unit = lower.get(n.len()..).ok_or_else(bad)?;
+                let factor = match unit { ""|"ms" => 1, "s" => 1000, "min" => 60000, "h" => 3600000, _ => return Err(bad()) };
+                let ms = n.trim().parse::<i32>().ok().and_then(|x| x.checked_mul(factor)).filter(|x| *x >= 0).ok_or_else(bad)?;
+                self.timeout = ms as i64 * 1000;
+                if ms == 0 { "0".to_string() }
+                else if ms % 60000 == 0 { format!("{}min",ms/60000) }
+                else if ms % 1000 == 0 { format!("{}s",ms/1000) }
+                else { format!("{}ms",ms) }
+            }
+            "extra_float_digits" if matches!(raw.parse::<i32>(),Ok(-15..=3)) => raw.to_string(),
+            "lock_timeout"|"idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
+            "synchronize_seqscans"|"row_security"|"check_function_bodies" if matches!(lower.as_str(),"off"|"false"|"on"|"true") => lower,
+            "xmloption" if lower=="content" => lower,
+            "password_encryption" if lower=="scram-sha-256" => lower,
+            "default_table_access_method" if lower=="heap" => lower,
+            "default_tablespace" if raw.is_empty() => String::new(),
+            "client_min_messages" if matches!(lower.as_str(),"notice"|"warning"|"error") => lower,
+            "application_name" | "search_path" => raw.to_string(),
+            _ => return Err(bad()),
+        };
+        if key == "transaction_read_only" && value == "off" && self.read_only() {
+            if self.standby {
+                return Err(SqlError::new("0A000", "cannot set transaction read-write mode during recovery".to_string()));
+            }
+            if self.queried {
+                return Err(SqlError::new("25001", "transaction read-write mode must be set before any query".to_string()));
+            }
+        }
+        self.change(key,&value);
+        Ok(QueryResult::command(command.to_ascii_uppercase()))
+    }
+}

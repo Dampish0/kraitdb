@@ -1,0 +1,116 @@
+"""Dump Krait with pg_dump 17 and restore into empty PostgreSQL and Krait.
+
+Provide disposable, empty servers on KRAIT_PORT (source), KRAIT_RESTORE_PORT,
+and KRAIT_REF_NAME (the PostgreSQL reference container). No files are staged.
+"""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+from psql.run import docker
+
+SOURCE = docker(os.getenv("KRAIT_PORT", "47391"))
+DEST = docker(os.getenv("KRAIT_RESTORE_PORT", "47392"))
+REF = ["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
+TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved"]
+CLEAN = b"DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+
+
+def sql(client, script):
+    return subprocess.run(client + ["psql", "-XAtq", "-U", "krait", "-v", "ON_ERROR_STOP=1",
+                                    "-f", "-"], input=script, stdout=subprocess.PIPE,
+                          check=True, timeout=90).stdout
+
+
+def checksums(client, empty=False):
+    hashes = {}
+    for table in TABLES:
+        if empty and table == "public.goods_saved":
+            continue  # schema-only dumps leave materialized views unpopulated
+        # COPY escapes delimiters and distinguishes empty strings and NULLs.
+        data = sql(client, f"COPY (SELECT * FROM {table} ORDER BY 1) TO STDOUT;".encode())
+        assert bool(data) != empty, (table, data)
+        hashes[table] = hashlib.sha256(data).hexdigest()
+    return hashes
+
+
+def main():
+    sql(SOURCE, b"CREATE ROLE dump_owner; CREATE ROLE dump_reader;")
+    sql(SOURCE, (Path(__file__).parent / "psql" / "setup.sql").read_bytes())
+    try:
+        sql(SOURCE, b"""ALTER TABLE goods OWNER TO dump_owner;
+            GRANT SELECT ON goods,goods_view,goods_saved TO dump_reader;
+            REVOKE USAGE ON TYPE shipping_state,item_count,location_pair FROM PUBLIC;
+            GRANT USAGE ON TYPE shipping_state,item_count,location_pair TO dump_reader;
+            ALTER TABLE goods ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY visible_goods ON goods FOR SELECT TO dump_reader USING (id = 1);""")
+        roles = subprocess.run(SOURCE + ["pg_dumpall", "--roles-only"], stdout=subprocess.PIPE,
+                               check=True, timeout=90).stdout
+        assert b"CREATE ROLE dump_reader" in roles and b"CREATE ROLE dump_owner" in roles
+        # The bootstrap login already exists on the restore servers.
+        # Replay the fixture roles from pg_dumpall before restoring grants.
+        fixture = b"\n".join(line for line in roles.splitlines()
+                             if line.startswith((b"CREATE ROLE dump_", b"ALTER ROLE dump_")))
+        for client in (DEST, REF):
+            sql(client, fixture)
+            assert sql(client, b"SELECT rolname,rolcanlogin FROM pg_roles WHERE rolname IN ('dump_reader','dump_owner') ORDER BY 1;") == b"dump_owner|f\ndump_reader|f\n"
+        print("pg_dumpall restored two fixture roles on both servers")
+        original = checksums(SOURCE)
+        for args in (["--schema-only"], []):
+            result = subprocess.run(SOURCE + ["pg_dump", *args], stdout=subprocess.PIPE,
+                                    check=True, timeout=120)
+            data = result.stdout
+            assert b"CREATE SCHEMA warehouse" in data and b"COMMENT ON COLUMN" in data
+            assert b"FUNCTION public.price_plus" in data and b"FUNCTION warehouse.stamp_goods" in data
+            assert b"OWNER TO dump_owner" in data and b"GRANT SELECT" in data
+            assert b"CREATE POLICY visible_goods" in data and b"ENABLE ROW LEVEL SECURITY" in data
+            assert b"CREATE TRIGGER stamp_goods" in data
+            for ddl in [b"TYPE public.shipping_state", b"DOMAIN public.item_count", b"TYPE public.location_pair",
+                        b"VIEW public.goods_view", b"MATERIALIZED VIEW public.goods_saved"]:
+                assert ddl in data, ddl
+            for ddl in [b"GENERATED ALWAYS AS (lower(email)) STORED", b"CREATE UNIQUE INDEX directory_live",
+                        b"INCLUDE (id) WHERE (removed IS NULL)", b"DEFERRABLE INITIALLY DEFERRED", b"EXCLUDE USING btree"]:
+                assert ddl in data, (ddl, [line for line in data.splitlines() if b"directory" in line or b"folded" in line])
+            assert b"ADD CONSTRAINT" in data and b"CREATE INDEX" in data
+            assert b"CREATE SEQUENCE warehouse.batch_no" in data
+            assert b"GENERATED ALWAYS AS IDENTITY" in data
+            assert b"orders_qty_check" in data and b"UNIQUE (ref)" in data
+            assert b"orders_sku_fk" in data and b"ON DELETE CASCADE" in data
+            if not args:
+                assert b"setval" in data and data.index(b"COPY public.orders") < data.index(b"ADD CONSTRAINT orders_sku_fk")
+            assert (b"COPY public.goods" in data) == (not args)
+            for name, client in [("PostgreSQL", REF), ("Krait", DEST)]:
+                sql(client, data)
+                try:
+                    assert sql(client, b"SELECT tableowner FROM pg_tables WHERE tablename='goods';") == b"dump_owner\n"
+                    assert sql(client, b"SET ROLE dump_reader; SELECT id FROM goods;") == (b"" if args else b"1\n")
+                    assert sql(client, b"""SELECT has_table_privilege('dump_reader','goods_view','SELECT'),
+                        has_table_privilege('dump_reader','goods_saved','SELECT'),
+                        has_type_privilege('dump_reader','shipping_state','USAGE'),
+                        has_type_privilege('dump_reader','item_count','USAGE'),
+                        has_type_privilege('dump_reader','location_pair','USAGE'),
+                        has_type_privilege('dump_owner','shipping_state','USAGE');""") == b"t|t|t|t|t|f\n"
+                    assert sql(client, b"SELECT public.price_plus(41);") == b"42\n"
+                    assert sql(client, b"SELECT obj_description('public.goods'::regclass,'pg_class');") == b"Product directory\n"
+                    assert sql(client, b"BEGIN; INSERT INTO public.goods VALUES (99,'Z','trigger',false) RETURNING enabled; ROLLBACK;") == b"t\n"
+                    assert sql(client, b"""SELECT pg_get_userbyid(g.grantor), g.privilege_type
+                        FROM pg_class c CROSS JOIN aclexplode(c.relacl) g
+                        WHERE c.relname='goods' AND pg_get_userbyid(g.grantee)='dump_reader';""") == b"dump_owner|SELECT\n"
+                    assert sql(client, b"""BEGIN; INSERT INTO public.directory(id,email) VALUES(3,'CHECK') RETURNING folded;
+                        SELECT count(*) FROM public.directory WHERE lower(email)='check' AND removed IS NULL; ROLLBACK;""") == b"check\n1\n"
+                    restored = checksums(client, empty=bool(args))
+                    if not args:
+                        assert restored == original, (original, restored)
+                        assert sql(client, b"SELECT nextval('warehouse.batch_no'),nextval('public.orders_id_seq'),nextval('public.orders_ref_seq');") == b"66|16|12\n"
+                        assert sql(client, b"BEGIN; DELETE FROM warehouse.stock WHERE sku=1; SELECT count(*) FROM public.orders; ROLLBACK;") == b"1\n"
+                    print(name, args or "COPY", restored)
+                finally:
+                    sql(client, CLEAN)
+    finally:
+        sql(SOURCE, CLEAN)
+        for client in (SOURCE, DEST, REF):
+            sql(client, b"DROP ROLE dump_reader,dump_owner;")
+
+
+if __name__ == "__main__":
+    main()

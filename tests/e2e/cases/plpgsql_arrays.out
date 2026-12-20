@@ -1,0 +1,972 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE pa_types(c_int2 int2[], c_float4 float4[], c_bytea bytea[], c_uuid uuid[], c_inet inet[], c_cidr cidr[], c_macaddr macaddr[], c_macaddr8 macaddr8[], c_int4range int4range[], c_int8range int8range[], c_numrange numrange[], c_daterange daterange[], c_tsrange tsrange[], c_tstzrange tstzrange[], c_int4multirange int4multirange[], c_int8multirange int8multirange[], c_nummultirange nummultirange[], c_datemultirange datemultirange[], c_tsmultirange tsmultirange[], c_tstzmultirange tstzmultirange[]);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+CREATE FUNCTION pa_int2(x int2, a int2[]) RETURNS int2[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_int2%TYPE := a; y int2; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #3 (line 4)
+SELECT pa_int2('-32768'::int2, ARRAY[NULL]::int2[]);
+--
+columns: pa_int2 (? 1005)
+row: {NULL,-32768}
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT pa_int2(NULL, ARRAY['-32768'::int2]);
+--
+columns: pa_int2 (? 1005)
+row: {-32768,NULL}
+tag: SELECT 1
+
+=== #5 (line 6)
+DROP FUNCTION pa_int2(int2,int2[]);
+--
+tag: DROP FUNCTION
+
+=== #6 (line 7)
+CREATE FUNCTION pa_float4(x float4, a float4[]) RETURNS float4[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_float4%TYPE := a; y float4; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 8)
+SELECT pa_float4('1.25'::float4, ARRAY[NULL]::float4[]);
+--
+columns: pa_float4 (? 1021)
+row: {NULL,1.25}
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT pa_float4(NULL, ARRAY['1.25'::float4]);
+--
+columns: pa_float4 (? 1021)
+row: {1.25,NULL}
+tag: SELECT 1
+
+=== #9 (line 10)
+DROP FUNCTION pa_float4(float4,float4[]);
+--
+tag: DROP FUNCTION
+
+=== #10 (line 11)
+CREATE FUNCTION pa_bytea(x bytea, a bytea[]) RETURNS bytea[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_bytea%TYPE := a; y bytea; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 12)
+SELECT pa_bytea('\x01ffa0'::bytea, ARRAY[NULL]::bytea[]);
+--
+columns: pa_bytea (? 1001)
+row: "{NULL,\"\\\\x01ffa0\"}"
+tag: SELECT 1
+
+=== #12 (line 13)
+SELECT pa_bytea(NULL, ARRAY['\x01ffa0'::bytea]);
+--
+columns: pa_bytea (? 1001)
+row: "{\"\\\\x01ffa0\",NULL}"
+tag: SELECT 1
+
+=== #13 (line 14)
+DROP FUNCTION pa_bytea(bytea,bytea[]);
+--
+tag: DROP FUNCTION
+
+=== #14 (line 15)
+CREATE FUNCTION pa_uuid(x uuid, a uuid[]) RETURNS uuid[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_uuid%TYPE := a; y uuid; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #15 (line 16)
+SELECT pa_uuid('550e8400-e29b-41d4-a716-446655440000'::uuid, ARRAY[NULL]::uuid[]);
+--
+columns: pa_uuid (? 2951)
+row: {NULL,550e8400-e29b-41d4-a716-446655440000}
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT pa_uuid(NULL, ARRAY['550e8400-e29b-41d4-a716-446655440000'::uuid]);
+--
+columns: pa_uuid (? 2951)
+row: {550e8400-e29b-41d4-a716-446655440000,NULL}
+tag: SELECT 1
+
+=== #17 (line 18)
+DROP FUNCTION pa_uuid(uuid,uuid[]);
+--
+tag: DROP FUNCTION
+
+=== #18 (line 19)
+CREATE FUNCTION pa_inet(x inet, a inet[]) RETURNS inet[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_inet%TYPE := a; y inet; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 20)
+SELECT pa_inet('192.0.2.3/24'::inet, ARRAY[NULL]::inet[]);
+--
+columns: pa_inet (? 1041)
+row: {NULL,192.0.2.3/24}
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT pa_inet(NULL, ARRAY['192.0.2.3/24'::inet]);
+--
+columns: pa_inet (? 1041)
+row: {192.0.2.3/24,NULL}
+tag: SELECT 1
+
+=== #21 (line 22)
+DROP FUNCTION pa_inet(inet,inet[]);
+--
+tag: DROP FUNCTION
+
+=== #22 (line 23)
+CREATE FUNCTION pa_cidr(x cidr, a cidr[]) RETURNS cidr[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_cidr%TYPE := a; y cidr; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #23 (line 24)
+SELECT pa_cidr('2001:db8::/32'::cidr, ARRAY[NULL]::cidr[]);
+--
+columns: pa_cidr (? 651)
+row: {NULL,2001:db8::/32}
+tag: SELECT 1
+
+=== #24 (line 25)
+SELECT pa_cidr(NULL, ARRAY['2001:db8::/32'::cidr]);
+--
+columns: pa_cidr (? 651)
+row: {2001:db8::/32,NULL}
+tag: SELECT 1
+
+=== #25 (line 26)
+DROP FUNCTION pa_cidr(cidr,cidr[]);
+--
+tag: DROP FUNCTION
+
+=== #26 (line 27)
+CREATE FUNCTION pa_macaddr(x macaddr, a macaddr[]) RETURNS macaddr[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_macaddr%TYPE := a; y macaddr; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 28)
+SELECT pa_macaddr('08:00:2b:01:02:03'::macaddr, ARRAY[NULL]::macaddr[]);
+--
+columns: pa_macaddr (? 1040)
+row: {NULL,08:00:2b:01:02:03}
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT pa_macaddr(NULL, ARRAY['08:00:2b:01:02:03'::macaddr]);
+--
+columns: pa_macaddr (? 1040)
+row: {08:00:2b:01:02:03,NULL}
+tag: SELECT 1
+
+=== #29 (line 30)
+DROP FUNCTION pa_macaddr(macaddr,macaddr[]);
+--
+tag: DROP FUNCTION
+
+=== #30 (line 31)
+CREATE FUNCTION pa_macaddr8(x macaddr8, a macaddr8[]) RETURNS macaddr8[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_macaddr8%TYPE := a; y macaddr8; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #31 (line 32)
+SELECT pa_macaddr8('08:00:2b:01:02:03:04:05'::macaddr8, ARRAY[NULL]::macaddr8[]);
+--
+columns: pa_macaddr8 (? 775)
+row: {NULL,08:00:2b:01:02:03:04:05}
+tag: SELECT 1
+
+=== #32 (line 33)
+SELECT pa_macaddr8(NULL, ARRAY['08:00:2b:01:02:03:04:05'::macaddr8]);
+--
+columns: pa_macaddr8 (? 775)
+row: {08:00:2b:01:02:03:04:05,NULL}
+tag: SELECT 1
+
+=== #33 (line 34)
+DROP FUNCTION pa_macaddr8(macaddr8,macaddr8[]);
+--
+tag: DROP FUNCTION
+
+=== #34 (line 35)
+CREATE FUNCTION pa_int4range(x int4range, a int4range[]) RETURNS int4range[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_int4range%TYPE := a; y int4range; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 36)
+SELECT pa_int4range('(2,7]'::int4range, ARRAY[NULL]::int4range[]);
+--
+columns: pa_int4range (? 3905)
+row: "{NULL,\"[3,8)\"}"
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT pa_int4range(NULL, ARRAY['(2,7]'::int4range]);
+--
+columns: pa_int4range (? 3905)
+row: "{\"[3,8)\",NULL}"
+tag: SELECT 1
+
+=== #37 (line 38)
+DROP FUNCTION pa_int4range(int4range,int4range[]);
+--
+tag: DROP FUNCTION
+
+=== #38 (line 39)
+CREATE FUNCTION pa_int8range(x int8range, a int8range[]) RETURNS int8range[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_int8range%TYPE := a; y int8range; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #39 (line 40)
+SELECT pa_int8range('[10000000000,10000000002)'::int8range, ARRAY[NULL]::int8range[]);
+--
+columns: pa_int8range (? 3927)
+row: "{NULL,\"[10000000000,10000000002)\"}"
+tag: SELECT 1
+
+=== #40 (line 41)
+SELECT pa_int8range(NULL, ARRAY['[10000000000,10000000002)'::int8range]);
+--
+columns: pa_int8range (? 3927)
+row: "{\"[10000000000,10000000002)\",NULL}"
+tag: SELECT 1
+
+=== #41 (line 42)
+DROP FUNCTION pa_int8range(int8range,int8range[]);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 43)
+CREATE FUNCTION pa_numrange(x numrange, a numrange[]) RETURNS numrange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_numrange%TYPE := a; y numrange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #43 (line 44)
+SELECT pa_numrange('(1.25,4.5]'::numrange, ARRAY[NULL]::numrange[]);
+--
+columns: pa_numrange (? 3907)
+row: "{NULL,\"(1.25,4.5]\"}"
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT pa_numrange(NULL, ARRAY['(1.25,4.5]'::numrange]);
+--
+columns: pa_numrange (? 3907)
+row: "{\"(1.25,4.5]\",NULL}"
+tag: SELECT 1
+
+=== #45 (line 46)
+DROP FUNCTION pa_numrange(numrange,numrange[]);
+--
+tag: DROP FUNCTION
+
+=== #46 (line 47)
+CREATE FUNCTION pa_daterange(x daterange, a daterange[]) RETURNS daterange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_daterange%TYPE := a; y daterange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #47 (line 48)
+SELECT pa_daterange('[2024-01-01,2024-02-01)'::daterange, ARRAY[NULL]::daterange[]);
+--
+columns: pa_daterange (? 3913)
+row: "{NULL,\"[2024-01-01,2024-02-01)\"}"
+tag: SELECT 1
+
+=== #48 (line 49)
+SELECT pa_daterange(NULL, ARRAY['[2024-01-01,2024-02-01)'::daterange]);
+--
+columns: pa_daterange (? 3913)
+row: "{\"[2024-01-01,2024-02-01)\",NULL}"
+tag: SELECT 1
+
+=== #49 (line 50)
+DROP FUNCTION pa_daterange(daterange,daterange[]);
+--
+tag: DROP FUNCTION
+
+=== #50 (line 51)
+CREATE FUNCTION pa_tsrange(x tsrange, a tsrange[]) RETURNS tsrange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_tsrange%TYPE := a; y tsrange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #51 (line 52)
+SELECT pa_tsrange('[2024-01-01,2024-01-02)'::tsrange, ARRAY[NULL]::tsrange[]);
+--
+columns: pa_tsrange (? 3909)
+row: "{NULL,\"[\\\"2024-01-01 00:00:00\\\",\\\"2024-01-02 00:00:00\\\")\"}"
+tag: SELECT 1
+
+=== #52 (line 53)
+SELECT pa_tsrange(NULL, ARRAY['[2024-01-01,2024-01-02)'::tsrange]);
+--
+columns: pa_tsrange (? 3909)
+row: "{\"[\\\"2024-01-01 00:00:00\\\",\\\"2024-01-02 00:00:00\\\")\",NULL}"
+tag: SELECT 1
+
+=== #53 (line 54)
+DROP FUNCTION pa_tsrange(tsrange,tsrange[]);
+--
+tag: DROP FUNCTION
+
+=== #54 (line 55)
+CREATE FUNCTION pa_tstzrange(x tstzrange, a tstzrange[]) RETURNS tstzrange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_tstzrange%TYPE := a; y tstzrange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #55 (line 56)
+SELECT pa_tstzrange('[2024-01-01 01:00+01,2024-01-02 01:00+01)'::tstzrange, ARRAY[NULL]::tstzrange[]);
+--
+columns: pa_tstzrange (? 3911)
+row: "{NULL,\"[\\\"2024-01-01 00:00:00+00\\\",\\\"2024-01-02 00:00:00+00\\\")\"}"
+tag: SELECT 1
+
+=== #56 (line 57)
+SELECT pa_tstzrange(NULL, ARRAY['[2024-01-01 01:00+01,2024-01-02 01:00+01)'::tstzrange]);
+--
+columns: pa_tstzrange (? 3911)
+row: "{\"[\\\"2024-01-01 00:00:00+00\\\",\\\"2024-01-02 00:00:00+00\\\")\",NULL}"
+tag: SELECT 1
+
+=== #57 (line 58)
+DROP FUNCTION pa_tstzrange(tstzrange,tstzrange[]);
+--
+tag: DROP FUNCTION
+
+=== #58 (line 59)
+CREATE FUNCTION pa_int4multirange(x int4multirange, a int4multirange[]) RETURNS int4multirange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_int4multirange%TYPE := a; y int4multirange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #59 (line 60)
+SELECT pa_int4multirange('{[2,5),[9,11)}'::int4multirange, ARRAY[NULL]::int4multirange[]);
+--
+columns: pa_int4multirange (? 6150)
+row: "{NULL,\"{[2,5),[9,11)}\"}"
+tag: SELECT 1
+
+=== #60 (line 61)
+SELECT pa_int4multirange(NULL, ARRAY['{[2,5),[9,11)}'::int4multirange]);
+--
+columns: pa_int4multirange (? 6150)
+row: "{\"{[2,5),[9,11)}\",NULL}"
+tag: SELECT 1
+
+=== #61 (line 62)
+DROP FUNCTION pa_int4multirange(int4multirange,int4multirange[]);
+--
+tag: DROP FUNCTION
+
+=== #62 (line 63)
+CREATE FUNCTION pa_int8multirange(x int8multirange, a int8multirange[]) RETURNS int8multirange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_int8multirange%TYPE := a; y int8multirange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #63 (line 64)
+SELECT pa_int8multirange('{[5,9)}'::int8multirange, ARRAY[NULL]::int8multirange[]);
+--
+columns: pa_int8multirange (? 6157)
+row: "{NULL,\"{[5,9)}\"}"
+tag: SELECT 1
+
+=== #64 (line 65)
+SELECT pa_int8multirange(NULL, ARRAY['{[5,9)}'::int8multirange]);
+--
+columns: pa_int8multirange (? 6157)
+row: "{\"{[5,9)}\",NULL}"
+tag: SELECT 1
+
+=== #65 (line 66)
+DROP FUNCTION pa_int8multirange(int8multirange,int8multirange[]);
+--
+tag: DROP FUNCTION
+
+=== #66 (line 67)
+CREATE FUNCTION pa_nummultirange(x nummultirange, a nummultirange[]) RETURNS nummultirange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_nummultirange%TYPE := a; y nummultirange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #67 (line 68)
+SELECT pa_nummultirange('{[1.2,3.8)}'::nummultirange, ARRAY[NULL]::nummultirange[]);
+--
+columns: pa_nummultirange (? 6151)
+row: "{NULL,\"{[1.2,3.8)}\"}"
+tag: SELECT 1
+
+=== #68 (line 69)
+SELECT pa_nummultirange(NULL, ARRAY['{[1.2,3.8)}'::nummultirange]);
+--
+columns: pa_nummultirange (? 6151)
+row: "{\"{[1.2,3.8)}\",NULL}"
+tag: SELECT 1
+
+=== #69 (line 70)
+DROP FUNCTION pa_nummultirange(nummultirange,nummultirange[]);
+--
+tag: DROP FUNCTION
+
+=== #70 (line 71)
+CREATE FUNCTION pa_datemultirange(x datemultirange, a datemultirange[]) RETURNS datemultirange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_datemultirange%TYPE := a; y datemultirange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #71 (line 72)
+SELECT pa_datemultirange('{[2024-01-01,2024-02-01)}'::datemultirange, ARRAY[NULL]::datemultirange[]);
+--
+columns: pa_datemultirange (? 6155)
+row: "{NULL,\"{[2024-01-01,2024-02-01)}\"}"
+tag: SELECT 1
+
+=== #72 (line 73)
+SELECT pa_datemultirange(NULL, ARRAY['{[2024-01-01,2024-02-01)}'::datemultirange]);
+--
+columns: pa_datemultirange (? 6155)
+row: "{\"{[2024-01-01,2024-02-01)}\",NULL}"
+tag: SELECT 1
+
+=== #73 (line 74)
+DROP FUNCTION pa_datemultirange(datemultirange,datemultirange[]);
+--
+tag: DROP FUNCTION
+
+=== #74 (line 75)
+CREATE FUNCTION pa_tsmultirange(x tsmultirange, a tsmultirange[]) RETURNS tsmultirange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_tsmultirange%TYPE := a; y tsmultirange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #75 (line 76)
+SELECT pa_tsmultirange('{[2024-01-01,2024-01-02)}'::tsmultirange, ARRAY[NULL]::tsmultirange[]);
+--
+columns: pa_tsmultirange (? 6152)
+row: "{NULL,\"{[\\\"2024-01-01 00:00:00\\\",\\\"2024-01-02 00:00:00\\\")}\"}"
+tag: SELECT 1
+
+=== #76 (line 77)
+SELECT pa_tsmultirange(NULL, ARRAY['{[2024-01-01,2024-01-02)}'::tsmultirange]);
+--
+columns: pa_tsmultirange (? 6152)
+row: "{\"{[\\\"2024-01-01 00:00:00\\\",\\\"2024-01-02 00:00:00\\\")}\",NULL}"
+tag: SELECT 1
+
+=== #77 (line 78)
+DROP FUNCTION pa_tsmultirange(tsmultirange,tsmultirange[]);
+--
+tag: DROP FUNCTION
+
+=== #78 (line 79)
+CREATE FUNCTION pa_tstzmultirange(x tstzmultirange, a tstzmultirange[]) RETURNS tstzmultirange[] LANGUAGE plpgsql AS $$ DECLARE b pa_types.c_tstzmultirange%TYPE := a; y tstzmultirange; BEGIN EXECUTE 'SELECT $1' INTO y USING x; b[2] := y; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #79 (line 80)
+SELECT pa_tstzmultirange('{[2024-01-01 01:00+01,2024-01-02 01:00+01)}'::tstzmultirange, ARRAY[NULL]::tstzmultirange[]);
+--
+columns: pa_tstzmultirange (? 6153)
+row: "{NULL,\"{[\\\"2024-01-01 00:00:00+00\\\",\\\"2024-01-02 00:00:00+00\\\")}\"}"
+tag: SELECT 1
+
+=== #80 (line 81)
+SELECT pa_tstzmultirange(NULL, ARRAY['{[2024-01-01 01:00+01,2024-01-02 01:00+01)}'::tstzmultirange]);
+--
+columns: pa_tstzmultirange (? 6153)
+row: "{\"{[\\\"2024-01-01 00:00:00+00\\\",\\\"2024-01-02 00:00:00+00\\\")}\",NULL}"
+tag: SELECT 1
+
+=== #81 (line 82)
+DROP FUNCTION pa_tstzmultirange(tstzmultirange,tstzmultirange[]);
+--
+tag: DROP FUNCTION
+
+=== #82 (line 83)
+DROP TABLE pa_types;
+--
+tag: DROP TABLE
+
+=== #83 (line 86)
+CREATE FUNCTION pa_flat(a int[]) RETURNS int[] LANGUAGE plpgsql AS $$ DECLARE i bigint; b int[] := '{}'; BEGIN FOREACH i IN ARRAY a LOOP a := NULL; b := array_append(b,i::int); END LOOP; IF NOT FOUND THEN RETURN ARRAY[-1]; END IF; RETURN b; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #84 (line 87)
+SELECT pa_flat(ARRAY[[1,2],[NULL,4]]);
+--
+columns: pa_flat (? 1007)
+row: {1,2,NULL,4}
+tag: SELECT 1
+
+=== #85 (line 88)
+SELECT pa_flat('[0:2]={3,4,5}');
+--
+columns: pa_flat (? 1007)
+row: {3,4,5}
+tag: SELECT 1
+
+=== #86 (line 89)
+SELECT pa_flat('{}');
+--
+columns: pa_flat (? 1007)
+row: {-1}
+tag: SELECT 1
+
+=== #87 (line 90)
+SELECT pa_flat(NULL);
+--
+ERROR 22004 FOREACH expression must not be null
+
+=== #88 (line 91)
+CREATE FUNCTION pa_rows(a int[]) RETURNS SETOF int[] LANGUAGE plpgsql AS $$ DECLARE x int[]; BEGIN FOREACH x SLICE 1 IN ARRAY a LOOP RETURN NEXT x; END LOOP; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #89 (line 92)
+SELECT * FROM pa_rows(ARRAY[[1,2],[3,4]]) ORDER BY 1;
+--
+columns: pa_rows (? 1007)
+row: {1,2}
+row: {3,4}
+tag: SELECT 2
+
+=== #90 (line 93)
+SELECT * FROM pa_rows('[0:1][3:4]={{1,2},{3,4}}') ORDER BY 1;
+--
+columns: pa_rows (? 1007)
+row: [3:4]={1,2}
+row: [3:4]={3,4}
+tag: SELECT 2
+
+=== #91 (line 94)
+SELECT * FROM pa_rows(ARRAY[2,1,3]);
+--
+columns: pa_rows (? 1007)
+row: {2,1,3}
+tag: SELECT 1
+
+=== #92 (line 95)
+SELECT * FROM pa_rows('{}');
+--
+ERROR 2202E slice dimension (1) is out of the valid range 0..0
+
+=== #93 (line 96)
+CREATE FUNCTION pa_cube(a int[]) RETURNS SETOF int[] LANGUAGE plpgsql AS $$ DECLARE x int[]; BEGIN FOREACH x SLICE 2 IN ARRAY a LOOP x[1][1] := -1; RETURN NEXT x; END LOOP; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #94 (line 97)
+SELECT * FROM pa_cube(ARRAY[[[1,2],[3,4]],[[5,6],[7,8]]]) ORDER BY 1;
+--
+columns: pa_cube (? 1007)
+row: {{-1,2},{3,4}}
+row: {{-1,6},{7,8}}
+tag: SELECT 2
+
+=== #95 (line 98)
+SELECT * FROM pa_cube(ARRAY[1,2]);
+--
+ERROR 2202E slice dimension (2) is out of the valid range 0..1
+
+=== #96 (line 99)
+DO $$ DECLARE i int; BEGIN FOREACH i IN ARRAY 1 LOOP NULL; END LOOP; END $$;
+--
+ERROR 42804 FOREACH expression must yield an array, not type integer
+
+=== #97 (line 100)
+DO $$ DECLARE i int; BEGIN FOREACH i SLICE 1 IN ARRAY ARRAY[1] LOOP NULL; END LOOP; END $$;
+--
+ERROR 42804 FOREACH ... SLICE loop variable must be of an array type
+
+=== #98 (line 101)
+DO $$ DECLARE i int[]; BEGIN FOREACH i IN ARRAY ARRAY[1] LOOP NULL; END LOOP; END $$;
+--
+ERROR 42804 FOREACH loop variable must not be of an array type
+
+=== #99 (line 102)
+DO $$ DECLARE i int; s int:=0; BEGIN <<outerloop>> FOREACH i SLICE 0 IN ARRAY ARRAY[1,2,3,4] LOOP CONTINUE WHEN i=2; EXIT outerloop WHEN i=4; s:=s+i; END LOOP outerloop; ASSERT s=4; ASSERT FOUND; END $$;
+--
+tag: DO
+
+=== #100 (line 103)
+DROP FUNCTION pa_flat(int[]);
+--
+tag: DROP FUNCTION
+
+=== #101 (line 104)
+DROP FUNCTION pa_rows(int[]);
+--
+tag: DROP FUNCTION
+
+=== #102 (line 105)
+DROP FUNCTION pa_cube(int[]);
+--
+tag: DROP FUNCTION
+
+=== #103 (line 108)
+CREATE FUNCTION pa_write(a int[], i int, v bigint) RETURNS int[] LANGUAGE plpgsql AS $$ BEGIN a[i] := v; RETURN a; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #104 (line 109)
+SELECT pa_write(NULL,0,9);
+--
+columns: pa_write (? 1007)
+row: [0:0]={9}
+tag: SELECT 1
+
+=== #105 (line 110)
+SELECT pa_write('{2,3}',4,NULL);
+--
+columns: pa_write (? 1007)
+row: {2,3,NULL,NULL}
+tag: SELECT 1
+
+=== #106 (line 111)
+SELECT pa_write('{2,3}',NULL,1);
+--
+ERROR 22004 array subscript in assignment must not be null
+
+=== #107 (line 112)
+SELECT pa_write('{2,3}',1,2147483648);
+--
+ERROR 22003 integer out of range
+
+=== #108 (line 113)
+SELECT pa_write('[0:2]={1,2,3}',-1,4);
+--
+columns: pa_write (? 1007)
+row: [-1:2]={4,1,2,3}
+tag: SELECT 1
+
+=== #109 (line 114)
+CREATE FUNCTION pa_rect(a int[][]) RETURNS int[] LANGUAGE plpgsql AS $$ DECLARE i int := 1; BEGIN a[i+1][i] := a[i][i+1]; a[1:2][2:3] := ARRAY[[9,8],[6,5]]; RETURN a; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #110 (line 115)
+SELECT pa_rect(ARRAY[[1,2,3],[4,5,6]]);
+--
+columns: pa_rect (? 1007)
+row: {{1,9,8},{2,6,5}}
+tag: SELECT 1
+
+=== #111 (line 116)
+CREATE FUNCTION pa_slice(a int[], b int[]) RETURNS int[] LANGUAGE plpgsql AS $$ BEGIN a[:2] := b; a[3:] := a[1:2]; RETURN a; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #112 (line 117)
+SELECT pa_slice('{1,2,3,4}','{5,6}');
+--
+columns: pa_slice (? 1007)
+row: {5,6,5,6}
+tag: SELECT 1
+
+=== #113 (line 118)
+SELECT pa_slice('{1,2,3,4}','{7}');
+--
+ERROR 2202E source array too small
+
+=== #114 (line 119)
+CREATE TABLE pa_limits(n numeric(5,2)[], s varchar(3)[]);
+--
+tag: CREATE TABLE
+
+=== #115 (line 120)
+CREATE FUNCTION pa_limits_test(x numeric, y text) RETURNS TABLE(n numeric[], s varchar[]) LANGUAGE plpgsql AS $$ DECLARE a pa_limits.n%TYPE; b pa_limits.s%TYPE; BEGIN a[1] := x; b[1] := y; n:=a; s:=b; RETURN NEXT; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #116 (line 121)
+SELECT * FROM pa_limits_test(1.235,'abc');
+--
+columns: n (? 1231) | s (? 1015)
+row: {1.24} | {abc}
+tag: SELECT 1
+
+=== #117 (line 122)
+SELECT * FROM pa_limits_test(1000,'abc');
+--
+ERROR 22003 numeric field overflow
+
+=== #118 (line 123)
+SELECT * FROM pa_limits_test(0,'abcd');
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #119 (line 124)
+DROP FUNCTION pa_limits_test(numeric,text);
+--
+tag: DROP FUNCTION
+
+=== #120 (line 125)
+DROP TABLE pa_limits;
+--
+tag: DROP TABLE
+
+=== #121 (line 126)
+DROP FUNCTION pa_write(int[],int,bigint);
+--
+tag: DROP FUNCTION
+
+=== #122 (line 127)
+DROP FUNCTION pa_slice(int[],int[]);
+--
+tag: DROP FUNCTION
+
+=== #123 (line 128)
+DROP FUNCTION pa_rect(int[]);
+--
+tag: DROP FUNCTION
+
+=== #124 (line 131)
+CREATE FUNCTION pa_args(VARIADIC a int[]) RETURNS int[] LANGUAGE sql STRICT AS $$ SELECT $1 $$;
+--
+tag: CREATE FUNCTION
+
+=== #125 (line 132)
+SELECT pa_args(1,2,3);
+--
+columns: pa_args (? 1007)
+row: {1,2,3}
+tag: SELECT 1
+
+=== #126 (line 133)
+SELECT pa_args(NULL,2);
+--
+columns: pa_args (? 1007)
+row: {NULL,2}
+tag: SELECT 1
+
+=== #127 (line 134)
+SELECT pa_args(VARIADIC ARRAY[1,2,3]);
+--
+columns: pa_args (? 1007)
+row: {1,2,3}
+tag: SELECT 1
+
+=== #128 (line 135)
+SELECT pa_args(VARIADIC ARRAY[]::int[]);
+--
+columns: pa_args (? 1007)
+row: {}
+tag: SELECT 1
+
+=== #129 (line 136)
+SELECT pa_args(VARIADIC NULL::int[]);
+--
+columns: pa_args (? 1007)
+row: NULL
+tag: SELECT 1
+
+=== #130 (line 137)
+SELECT pa_args(VARIADIC '[0:2]={4,5,6}'::int[]);
+--
+columns: pa_args (? 1007)
+row: [0:2]={4,5,6}
+tag: SELECT 1
+
+=== #131 (line 138)
+CREATE FUNCTION pa_args(x int) RETURNS int LANGUAGE sql RETURN x+1;
+--
+tag: CREATE FUNCTION
+
+=== #132 (line 139)
+SELECT pa_args(8);
+--
+columns: pa_args (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #133 (line 140)
+SELECT pa_args(VARIADIC ARRAY[8]);
+--
+columns: pa_args (? 1007)
+row: {8}
+tag: SELECT 1
+
+=== #134 (line 141)
+CREATE FUNCTION pa_total(base int, VARIADIC a int[]) RETURNS int LANGUAGE plpgsql AS $$ DECLARE i int; BEGIN FOREACH i IN ARRAY a LOOP base:=base+i; END LOOP; RETURN base; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #135 (line 142)
+SELECT pa_total(1,2,3,4);
+--
+columns: pa_total (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #136 (line 143)
+SELECT pa_total(10,VARIADIC ARRAY[5,6]);
+--
+columns: pa_total (int4 23)
+row: 21
+tag: SELECT 1
+
+=== #137 (line 144)
+SELECT pa_total(7,VARIADIC '{}'::int[]);
+--
+columns: pa_total (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #138 (line 145)
+CREATE FUNCTION pa_sets(a int[]) RETURNS SETOF int[] LANGUAGE sql AS $$ SELECT a UNION ALL SELECT array_append(a,9) $$;
+--
+tag: CREATE FUNCTION
+
+=== #139 (line 146)
+SELECT * FROM pa_sets(ARRAY[1,2]) ORDER BY 1;
+--
+columns: pa_sets (? 1007)
+row: {1,2}
+row: {1,2,9}
+tag: SELECT 2
+
+=== #140 (line 147)
+SELECT pa_sets(ARRAY[3]) ORDER BY 1;
+--
+columns: pa_sets (? 1007)
+row: {3}
+row: {3,9}
+tag: SELECT 2
+
+=== #141 (line 148)
+CREATE FUNCTION pa_hosts(VARIADIC a inet[]) RETURNS SETOF inet LANGUAGE sql AS $$ SELECT * FROM unnest(a) $$;
+--
+tag: CREATE FUNCTION
+
+=== #142 (line 149)
+SELECT * FROM pa_hosts('192.0.2.1','::1') ORDER BY 1;
+--
+columns: pa_hosts (? 869)
+row: 192.0.2.1
+row: ::1
+tag: SELECT 2
+
+=== #143 (line 150)
+SELECT * FROM pa_hosts(VARIADIC ARRAY['192.0.2.2'::inet,'192.0.2.3'::inet]) ORDER BY 1;
+--
+columns: pa_hosts (? 869)
+row: 192.0.2.2
+row: 192.0.2.3
+tag: SELECT 2
+
+=== #144 (line 151)
+CREATE FUNCTION pa_bounds(r int4range, a int[]) RETURNS bool LANGUAGE sql RETURN r @> a[1];
+--
+tag: CREATE FUNCTION
+
+=== #145 (line 152)
+SELECT pa_bounds('[1,5)',ARRAY[3]);
+--
+columns: pa_bounds (bool 16)
+row: t
+tag: SELECT 1
+
+=== #146 (line 153)
+SELECT pa_bounds('[1,5)',ARRAY[5]);
+--
+columns: pa_bounds (bool 16)
+row: f
+tag: SELECT 1
+
+=== #147 (line 154)
+DROP FUNCTION pa_args(int[]);
+--
+tag: DROP FUNCTION
+
+=== #148 (line 155)
+DROP FUNCTION pa_args(int);
+--
+tag: DROP FUNCTION
+
+=== #149 (line 156)
+DROP FUNCTION pa_total(int,int[]);
+--
+tag: DROP FUNCTION
+
+=== #150 (line 157)
+DROP FUNCTION pa_sets(int[]);
+--
+tag: DROP FUNCTION
+
+=== #151 (line 158)
+DROP FUNCTION pa_hosts(inet[]);
+--
+tag: DROP FUNCTION
+
+=== #152 (line 159)
+DROP FUNCTION pa_bounds(int4range,int[]);
+--
+tag: DROP FUNCTION
+
+=== #153 (line 162)
+CREATE TABLE pa_data(id int PRIMARY KEY, a int[], r int4range, addr inet);
+--
+tag: CREATE TABLE
+
+=== #154 (line 163)
+CREATE FUNCTION pa_trig() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.r @> NEW.a[1] THEN NEW.a[2] := NEW.id; END IF; IF TG_OP='UPDATE' THEN NEW.a[1:2] := OLD.a[1:2]; END IF; IF NEW.addr IS NULL THEN NEW.addr:=TG_ARGV[0]; END IF; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #155 (line 164)
+CREATE TRIGGER pa_stamp BEFORE INSERT OR UPDATE ON pa_data FOR EACH ROW EXECUTE FUNCTION pa_trig('192.0.2.9');
+--
+tag: CREATE TRIGGER
+
+=== #156 (line 165)
+INSERT INTO pa_data VALUES(1,'{2}','[1,3)',NULL),(2,'{4}','[1,3)','::1') RETURNING *;
+--
+columns: id (int4 23) | a (? 1007) | r (? 3904) | addr (? 869)
+row: 1 | {2,1} | [1,3) | 192.0.2.9
+row: 2 | {4} | [1,3) | ::1
+tag: INSERT 0 2
+
+=== #157 (line 166)
+UPDATE pa_data SET a=ARRAY[9,8,7] WHERE id=1 RETURNING *;
+--
+columns: id (int4 23) | a (? 1007) | r (? 3904) | addr (? 869)
+row: 1 | {2,1,7} | [1,3) | 192.0.2.9
+tag: UPDATE 1
+
+=== #158 (line 167)
+CREATE FUNCTION pa_query(k int) RETURNS TABLE(a int[], r int4range, ip inet) LANGUAGE plpgsql AS $$ DECLARE rec pa_data%ROWTYPE; BEGIN SELECT * INTO rec FROM pa_data WHERE id=k; RETURN QUERY EXECUTE 'SELECT $1, $2, $3 WHERE $2 @> $1[1]' USING rec.a,rec.r,rec.addr; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #159 (line 168)
+SELECT * FROM pa_query(1);
+--
+columns: a (? 1007) | r (? 3904) | ip (? 869)
+row: {2,1,7} | [1,3) | 192.0.2.9
+tag: SELECT 1
+
+=== #160 (line 169)
+SELECT * FROM pa_query(2);
+--
+columns: a (? 1007) | r (? 3904) | ip (? 869)
+tag: SELECT 0
+
+=== #161 (line 170)
+DROP FUNCTION pa_query(int);
+--
+tag: DROP FUNCTION
+
+=== #162 (line 171)
+DROP TABLE pa_data;
+--
+tag: DROP TABLE
+
+=== #163 (line 172)
+DROP FUNCTION pa_trig();
+--
+tag: DROP FUNCTION

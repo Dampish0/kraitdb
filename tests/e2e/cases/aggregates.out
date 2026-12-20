@@ -1,0 +1,278 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP TABLE IF EXISTS agg_t;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+-- setup
+DROP TABLE IF EXISTS agg_empty;
+--
+(setup: output not checked)
+
+=== #3 (line 9)
+-- setup
+DROP TABLE IF EXISTS agg_big;
+--
+(setup: output not checked)
+
+=== #4 (line 11)
+CREATE TABLE agg_t (id int, i int, b bigint, f float8, s text, t bool);
+--
+tag: CREATE TABLE
+
+=== #5 (line 12)
+INSERT INTO agg_t VALUES
+    (1, 10, 100, 1.5, 'pear', true),
+    (2, -3, -7, -2.25, 'Apple', false),
+    (3, NULL, NULL, NULL, NULL, NULL),
+    (4, 7, 9000000000, 0.25, 'apple', true),
+    (5, 10, 1, 1e100, 'éclair', NULL);
+--
+tag: INSERT 0 5
+
+=== #6 (line 18)
+CREATE TABLE agg_empty (i int, b bigint, f float8, s text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 22)
+SELECT count(*), count(id), count(i), count(s), count(t) FROM agg_t;
+--
+columns: count (int8 20) | count (int8 20) | count (int8 20) | count (int8 20) | count (int8 20)
+row: 5 | 5 | 4 | 4 | 3
+tag: SELECT 1
+
+=== #8 (line 23)
+SELECT sum(i), sum(b), sum(f), sum(id) FROM agg_t;
+--
+columns: sum (int8 20) | sum (numeric 1700) | sum (float8 701) | sum (int8 20)
+row: 24 | 9000000094 | 1e+100 | 15
+tag: SELECT 1
+
+=== #9 (line 24)
+SELECT min(i), max(i), min(b), max(b), min(f), max(f) FROM agg_t;
+--
+columns: min (int4 23) | max (int4 23) | min (int8 20) | max (int8 20) | min (float8 701) | max (float8 701)
+row: -3 | 10 | -7 | 9000000000 | -2.25 | 1e+100
+tag: SELECT 1
+
+=== #10 (line 25)
+SELECT min(s), max(s) FROM agg_t;
+--
+columns: min (text 25) | max (text 25)
+row: Apple | éclair
+tag: SELECT 1
+
+=== #11 (line 26)
+SELECT min(id), max(id) FROM agg_t WHERE i = 10;
+--
+columns: min (int4 23) | max (int4 23)
+row: 1 | 5
+tag: SELECT 1
+
+=== #12 (line 29)
+SELECT count(*), count(i), sum(i), sum(b), sum(f), min(s), max(f) FROM agg_empty;
+--
+columns: count (int8 20) | count (int8 20) | sum (int8 20) | sum (numeric 1700) | sum (float8 701) | min (text 25) | max (float8 701)
+row: 0 | 0 | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #13 (line 30)
+SELECT count(*), sum(i), max(i) FROM agg_t WHERE false;
+--
+columns: count (int8 20) | sum (int8 20) | max (int4 23)
+row: 0 | NULL | NULL
+tag: SELECT 1
+
+=== #14 (line 31)
+SELECT count(*), sum(i) FROM agg_t WHERE i IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #15 (line 34)
+SELECT count(*);
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #16 (line 35)
+SELECT count(1), sum(5), min('x'), max(2.5::float8);
+--
+columns: count (int8 20) | sum (int8 20) | min (text 25) | max (float8 701)
+row: 1 | 5 | x | 2.5
+tag: SELECT 1
+
+=== #17 (line 36)
+SELECT count(NULL::int), sum(NULL::int);
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #18 (line 39)
+SELECT sum(i * 2), sum(i) * 2, max(i) - min(i), count(*) + 1, sum(i + id), max(length(s)) FROM agg_t;
+--
+columns: sum (int8 20) | ?column? (int8 20) | ?column? (int4 23) | ?column? (int8 20) | sum (int8 20) | max (int4 23)
+row: 48 | 48 | 13 | 6 | 36 | 6
+tag: SELECT 1
+
+=== #19 (line 40)
+SELECT count(*) AS n, sum(i) AS total FROM agg_t WHERE id > 1;
+--
+columns: n (int8 20) | total (int8 20)
+row: 4 | 14
+tag: SELECT 1
+
+=== #20 (line 41)
+SELECT max(upper(s)), min(-i), sum(abs(i)) FROM agg_t;
+--
+columns: max (text 25) | min (int4 23) | sum (int8 20)
+row: éCLAIR | -10 | 30
+tag: SELECT 1
+
+=== #21 (line 42)
+SELECT count(*) FROM agg_t ORDER BY 1;
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #22 (line 43)
+SELECT count(*) FROM agg_t LIMIT 1;
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #23 (line 44)
+SELECT count(*) FROM agg_t OFFSET 1;
+--
+columns: count (int8 20)
+tag: SELECT 0
+
+=== #24 (line 45)
+SELECT COUNT(*), Sum(i), MAX(i) FROM agg_t;
+--
+columns: count (int8 20) | sum (int8 20) | max (int4 23)
+row: 5 | 24 | 10
+tag: SELECT 1
+
+=== #25 (line 48)
+SELECT sum(f) FROM agg_t WHERE f < 1e99;
+--
+columns: sum (float8 701)
+row: -0.5
+tag: SELECT 1
+
+=== #26 (line 51)
+CREATE TABLE agg_big (b bigint, i int, f float8);
+--
+tag: CREATE TABLE
+
+=== #27 (line 52)
+INSERT INTO agg_big VALUES (9223372036854775807, 2147483647, 1e308), (9223372036854775807, 2147483647, 1e308), (1, 1, 'NaN');
+--
+tag: INSERT 0 3
+
+=== #28 (line 53)
+SELECT sum(b), sum(i), min(b), max(i) FROM agg_big;
+--
+columns: sum (numeric 1700) | sum (int8 20) | min (int8 20) | max (int4 23)
+row: 18446744073709551615 | 4294967295 | 1 | 2147483647
+tag: SELECT 1
+
+=== #29 (line 54)
+SELECT sum(f) FROM agg_big;
+--
+ERROR 22003 value out of range: overflow
+
+=== #30 (line 55)
+SELECT max(f), min(f) FROM agg_big;
+--
+columns: max (float8 701) | min (float8 701)
+row: NaN | 1e+308
+tag: SELECT 1
+
+=== #31 (line 56)
+SELECT sum(-b), min(-b) FROM agg_big;
+--
+columns: sum (numeric 1700) | min (int8 20)
+row: -18446744073709551615 | -9223372036854775807
+tag: SELECT 1
+
+=== #32 (line 59)
+SELECT id, count(*) FROM agg_t;
+--
+ERROR 42803 column "agg_t.id" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #33 (line 60)
+SELECT count(*), i FROM agg_t;
+--
+ERROR 42803 column "agg_t.i" must appear in the GROUP BY clause or be used in an aggregate function [position 18]
+
+=== #34 (line 61)
+SELECT count(*) FROM agg_t WHERE count(*) > 1;
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 34]
+
+=== #35 (line 62)
+SELECT sum(s) FROM agg_t;
+--
+ERROR 42883 function sum(text) does not exist [position 8]
+
+=== #36 (line 63)
+SELECT sum(t) FROM agg_t;
+--
+ERROR 42883 function sum(boolean) does not exist [position 8]
+
+=== #37 (line 64)
+SELECT min(t) FROM agg_t;
+--
+ERROR 42883 function min(boolean) does not exist [position 8]
+
+=== #38 (line 65)
+SELECT sum(*) FROM agg_t;
+--
+ERROR 42883 function sum() does not exist [position 8]
+
+=== #39 (line 66)
+SELECT count(nope) FROM agg_t;
+--
+ERROR 42703 column "nope" does not exist [position 14]
+
+=== #40 (line 67)
+SELECT sum(count(*)) FROM agg_t;
+--
+ERROR 42803 aggregate function calls cannot be nested [position 12]
+
+=== #41 (line 68)
+SELECT count(*) FROM agg_t ORDER BY id;
+--
+ERROR 42803 column "agg_t.id" must appear in the GROUP BY clause or be used in an aggregate function [position 37]
+
+=== #42 (line 69)
+UPDATE agg_t SET i = count(*);
+--
+ERROR 42803 aggregate functions are not allowed in UPDATE [position 22]
+
+=== #43 (line 71)
+DROP TABLE agg_t;
+--
+tag: DROP TABLE
+
+=== #44 (line 72)
+DROP TABLE agg_empty;
+--
+tag: DROP TABLE
+
+=== #45 (line 73)
+DROP TABLE agg_big;
+--
+tag: DROP TABLE

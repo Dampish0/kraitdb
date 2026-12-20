@@ -1,0 +1,218 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+DO $$ BEGIN NULL; END $$;
+--
+tag: DO
+
+=== #2 (line 2)
+DO LANGUAGE plpgsql $$ BEGIN NULL; END; $$;
+--
+tag: DO
+
+=== #3 (line 3)
+DO $block$ BEGIN RAISE NOTICE 'hello'; END $block$ LANGUAGE plpgsql;
+--
+notice: NOTICE 00000 hello
+tag: DO
+
+=== #4 (line 4)
+DO $$ BEGIN RAISE WARNING 'warning %',1; END $$;
+--
+notice: WARNING 01000 warning 1
+tag: DO
+
+=== #5 (line 5)
+DO $$ BEGIN RAISE INFO 'info %',NULL; END $$;
+--
+notice: INFO 00000 info <NULL>
+tag: DO
+
+=== #6 (line 6)
+DO $$ BEGIN RAISE DEBUG 'hidden'; END $$;
+--
+tag: DO
+
+=== #7 (line 7)
+DO $$ BEGIN RAISE LOG 'hidden'; END $$;
+--
+tag: DO
+
+=== #8 (line 8)
+CREATE TABLE db_vals(n int PRIMARY KEY, s text);
+--
+tag: CREATE TABLE
+
+=== #9 (line 9)
+DO $$ DECLARE i int:=1; BEGIN WHILE i<=3 LOOP INSERT INTO db_vals VALUES(i,'while'); i:=i+1; END LOOP; END $$;
+--
+tag: DO
+
+=== #10 (line 10)
+SELECT * FROM db_vals ORDER BY n;
+--
+columns: n (int4 23) | s (text 25)
+row: 1 | while
+row: 2 | while
+row: 3 | while
+tag: SELECT 3
+
+=== #11 (line 11)
+DO $$ BEGIN FOR i IN 4..8 BY 2 LOOP INSERT INTO db_vals VALUES(i,'for'); END LOOP; END $$;
+--
+tag: DO
+
+=== #12 (line 12)
+SELECT * FROM db_vals ORDER BY n;
+--
+columns: n (int4 23) | s (text 25)
+row: 1 | while
+row: 2 | while
+row: 3 | while
+row: 4 | for
+row: 6 | for
+row: 8 | for
+tag: SELECT 6
+
+=== #13 (line 13)
+DO $$ BEGIN UPDATE db_vals SET s='all'; ASSERT FOUND; END $$;
+--
+tag: DO
+
+=== #14 (line 14)
+DO $$ DECLARE r record; BEGIN FOR r IN SELECT n FROM db_vals LOOP UPDATE db_vals SET s='n'||r.n::text WHERE n=r.n; END LOOP; END $$;
+--
+tag: DO
+
+=== #15 (line 15)
+SELECT * FROM db_vals ORDER BY n;
+--
+columns: n (int4 23) | s (text 25)
+row: 1 | n1
+row: 2 | n2
+row: 3 | n3
+row: 4 | n4
+row: 6 | n6
+row: 8 | n8
+tag: SELECT 6
+
+=== #16 (line 16)
+DO $$ DECLARE i int:=0; BEGIN LOOP i:=i+1; EXIT WHEN i=3; DELETE FROM db_vals WHERE n=i; END LOOP; END $$;
+--
+tag: DO
+
+=== #17 (line 17)
+SELECT * FROM db_vals ORDER BY n;
+--
+columns: n (int4 23) | s (text 25)
+row: 3 | n3
+row: 4 | n4
+row: 6 | n6
+row: 8 | n8
+tag: SELECT 4
+
+=== #18 (line 18)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 19)
+DO $$ BEGIN TRUNCATE db_vals; END $$;
+--
+tag: DO
+transaction status: T
+
+=== #20 (line 20)
+SELECT * FROM db_vals;
+--
+columns: n (int4 23) | s (text 25)
+tag: SELECT 0
+transaction status: T
+
+=== #21 (line 21)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #22 (line 22)
+SELECT * FROM db_vals ORDER BY n;
+--
+columns: n (int4 23) | s (text 25)
+row: 3 | n3
+row: 4 | n4
+row: 6 | n6
+row: 8 | n8
+tag: SELECT 4
+
+=== #23 (line 23)
+DO $$ BEGIN DELETE FROM db_vals; RAISE EXCEPTION 'cancel'; END $$;
+--
+ERROR P0001 cancel
+
+=== #24 (line 24)
+SELECT * FROM db_vals ORDER BY n;
+--
+columns: n (int4 23) | s (text 25)
+row: 3 | n3
+row: 4 | n4
+row: 6 | n6
+row: 8 | n8
+tag: SELECT 4
+
+=== #25 (line 25)
+DO $$ DECLARE total bigint; BEGIN SELECT count(*) INTO total FROM db_vals; RAISE NOTICE 'count %',total; END $$;
+--
+notice: NOTICE 00000 count 4
+tag: DO
+
+=== #26 (line 26)
+DO $$ BEGIN BEGIN INSERT INTO db_vals VALUES(4,'duplicate'); EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'caught %',SQLSTATE; END; END $$;
+--
+notice: NOTICE 00000 caught 23505
+tag: DO
+
+=== #27 (line 27)
+DO $$ DECLARE x int:=1; BEGIN DECLARE x int:=2; BEGIN ASSERT x=2; END; ASSERT x=1; END $$;
+--
+tag: DO
+
+=== #28 (line 28)
+DO $$ BEGIN EXECUTE 'CREATE TABLE db_tmp(x text)'; END $$;
+--
+tag: DO
+
+=== #29 (line 29)
+INSERT INTO db_tmp VALUES('created');
+--
+tag: INSERT 0 1
+
+=== #30 (line 30)
+SELECT * FROM db_tmp;
+--
+columns: x (text 25)
+row: created
+tag: SELECT 1
+
+=== #31 (line 31)
+DO $$ BEGIN DROP TABLE db_tmp; END $$;
+--
+tag: DO
+
+=== #32 (line 32)
+DO $$ BEGIN DELETE FROM db_vals; END $$;
+--
+tag: DO
+
+=== #33 (line 33)
+SELECT count(*) FROM db_vals;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #34 (line 34)
+DROP TABLE db_vals;
+--
+tag: DROP TABLE

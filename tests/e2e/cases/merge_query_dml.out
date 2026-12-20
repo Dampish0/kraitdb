@@ -1,0 +1,1001 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA mq;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+CREATE TABLE mq.src(id int PRIMARY KEY, g int NOT NULL, v int NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO mq.src SELECT i, (i-1)/3+1, i*10 FROM generate_series(1,6) i;
+--
+tag: INSERT 0 6
+
+=== #4 (line 5)
+CREATE TABLE mq.win(k serial PRIMARY KEY, g int, n bigint, v bigint CHECK(v>0));
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO mq.win(g,n,v) SELECT g,row_number() OVER w,sum(v) OVER w FROM mq.src WINDOW w AS (PARTITION BY g ORDER BY id) ORDER BY id RETURNING *;
+--
+columns: k (int4 23) | g (int4 23) | n (int8 20) | v (int8 20)
+row: 1 | 1 | 1 | 10
+row: 2 | 1 | 2 | 30
+row: 3 | 1 | 3 | 60
+row: 4 | 2 | 1 | 40
+row: 5 | 2 | 2 | 90
+row: 6 | 2 | 3 | 150
+tag: INSERT 0 6
+
+=== #6 (line 7)
+SELECT g,array_agg(v ORDER BY n) FROM mq.win GROUP BY g ORDER BY g;
+--
+columns: g (int4 23) | array_agg (? 1016)
+row: 1 | {10,30,60}
+row: 2 | {40,90,150}
+tag: SELECT 2
+
+=== #7 (line 8)
+INSERT INTO mq.win(g,n,v) SELECT g+2,rank() OVER (PARTITION BY g ORDER BY v DESC),lead(v,1,1) OVER (ORDER BY id) FROM mq.src ORDER BY id RETURNING k,g,n,v;
+--
+columns: k (int4 23) | g (int4 23) | n (int8 20) | v (int8 20)
+row: 7 | 3 | 3 | 20
+row: 8 | 3 | 2 | 30
+row: 9 | 3 | 1 | 40
+row: 10 | 4 | 3 | 50
+row: 11 | 4 | 2 | 60
+row: 12 | 4 | 1 | 1
+tag: INSERT 0 6
+
+=== #8 (line 9)
+SELECT count(*),sum(v) FROM mq.win;
+--
+columns: count (int8 20) | sum (numeric 1700)
+row: 12 | 581
+tag: SELECT 1
+
+=== #9 (line 10)
+INSERT INTO mq.win(g,n,v) SELECT 5,dense_rank() OVER (ORDER BY g),lag(v,1,0) OVER (ORDER BY id) FROM mq.src ORDER BY id;
+--
+ERROR 23514 new row for relation "win" violates check constraint "win_v_check"
+
+=== #10 (line 11)
+SELECT currval('mq.win_k_seq'),count(*) FROM mq.win;
+--
+columns: currval (int8 20) | count (int8 20)
+row: 13 | 12
+tag: SELECT 1
+
+=== #11 (line 12)
+INSERT INTO mq.win(g,n,v) SELECT 6,ntile(2) OVER (ORDER BY id),max(v) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM mq.src ORDER BY id RETURNING k,n,v;
+--
+columns: k (int4 23) | n (int8 20) | v (int8 20)
+row: 14 | 1 | 10
+row: 15 | 1 | 20
+row: 16 | 1 | 30
+row: 17 | 2 | 40
+row: 18 | 2 | 50
+row: 19 | 2 | 60
+tag: INSERT 0 6
+
+=== #12 (line 13)
+SELECT g,n,min(v),max(v) FROM mq.win GROUP BY g,n ORDER BY g,n;
+--
+columns: g (int4 23) | n (int8 20) | min (int8 20) | max (int8 20)
+row: 1 | 1 | 10 | 10
+row: 1 | 2 | 30 | 30
+row: 1 | 3 | 60 | 60
+row: 2 | 1 | 40 | 40
+row: 2 | 2 | 90 | 90
+row: 2 | 3 | 150 | 150
+row: 3 | 1 | 40 | 40
+row: 3 | 2 | 30 | 30
+row: 3 | 3 | 20 | 20
+row: 4 | 1 | 1 | 1
+row: 4 | 2 | 60 | 60
+row: 4 | 3 | 50 | 50
+row: 6 | 1 | 10 | 30
+row: 6 | 2 | 40 | 60
+tag: SELECT 14
+
+=== #13 (line 14)
+UPDATE mq.win w SET v=t.s FROM (SELECT id,sum(v) OVER (ORDER BY id) AS s FROM mq.src) t WHERE w.k=t.id;
+--
+tag: UPDATE 6
+
+=== #14 (line 15)
+SELECT k,v FROM mq.win WHERE k<=6 ORDER BY k;
+--
+columns: k (int4 23) | v (int8 20)
+row: 1 | 10
+row: 2 | 30
+row: 3 | 60
+row: 4 | 100
+row: 5 | 150
+row: 6 | 210
+tag: SELECT 6
+
+=== #15 (line 16)
+UPDATE mq.win w SET v=t.s FROM (SELECT id,max(v) OVER () AS s FROM mq.src) t WHERE w.k=t.id AND w.k=abs(-3) RETURNING w.k,w.v,t.s;
+--
+columns: k (int4 23) | v (int8 20) | s (int4 23)
+row: 3 | 60 | 60
+tag: UPDATE 1
+
+=== #16 (line 17)
+DELETE FROM mq.win w USING (SELECT id,row_number() OVER (ORDER BY id DESC) AS r FROM mq.src) t WHERE w.k=t.id AND t.r=1 RETURNING w.*,t.r;
+--
+columns: k (int4 23) | g (int4 23) | n (int8 20) | v (int8 20) | r (int8 20)
+row: 6 | 2 | 3 | 210 | 1
+tag: DELETE 1
+
+=== #17 (line 18)
+SELECT min(k),max(k),count(*) FROM mq.win;
+--
+columns: min (int4 23) | max (int4 23) | count (int8 20)
+row: 1 | 19 | 17
+tag: SELECT 1
+
+=== #18 (line 21)
+CREATE TABLE mq.tot(g int PRIMARY KEY, n bigint, s bigint CHECK(s>0));
+--
+tag: CREATE TABLE
+
+=== #19 (line 22)
+INSERT INTO mq.tot SELECT coalesce(g,0),count(*),sum(v) FROM mq.src GROUP BY GROUPING SETS ((g),()) ORDER BY 1 RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 0 | 6 | 210
+row: 1 | 3 | 60
+row: 2 | 3 | 150
+tag: INSERT 0 3
+
+=== #20 (line 23)
+INSERT INTO mq.tot AS t SELECT coalesce(g,0),count(*),sum(v) FROM mq.src GROUP BY ROLLUP(g) ORDER BY 1 ON CONFLICT(g) DO UPDATE SET s=t.s+excluded.s RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 0 | 6 | 420
+row: 1 | 3 | 120
+row: 2 | 3 | 300
+tag: INSERT 0 3
+
+=== #21 (line 24)
+SELECT * FROM mq.tot ORDER BY g;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 0 | 6 | 420
+row: 1 | 3 | 120
+row: 2 | 3 | 300
+tag: SELECT 3
+
+=== #22 (line 25)
+INSERT INTO mq.tot AS t SELECT coalesce(g,0),count(*),sum(v) FILTER (WHERE v%20=0) FROM mq.src GROUP BY CUBE(g) ORDER BY 1 ON CONFLICT(g) DO UPDATE SET s=excluded.s WHERE t.g>0 RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 1 | 3 | 20
+row: 2 | 3 | 100
+tag: INSERT 0 2
+
+=== #23 (line 26)
+INSERT INTO mq.tot SELECT g,count(*),sum(v) FROM mq.src GROUP BY g ON CONFLICT DO NOTHING RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+tag: INSERT 0 0
+
+=== #24 (line 27)
+INSERT INTO mq.tot SELECT g+2,count(*),percentile_disc(0.5) WITHIN GROUP (ORDER BY v) FROM mq.src GROUP BY g ORDER BY 1 RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 3 | 3 | 20
+row: 4 | 3 | 50
+tag: INSERT 0 2
+
+=== #25 (line 28)
+INSERT INTO mq.tot SELECT g+4,count(*),mode() WITHIN GROUP (ORDER BY v) FROM mq.src GROUP BY g ORDER BY 1 RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 5 | 3 | 10
+row: 6 | 3 | 40
+tag: INSERT 0 2
+
+=== #26 (line 29)
+INSERT INTO mq.tot SELECT g+6,count(*),var_samp(v)::bigint FROM mq.src GROUP BY g ORDER BY 1 RETURNING *;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 7 | 3 | 100
+row: 8 | 3 | 100
+tag: INSERT 0 2
+
+=== #27 (line 30)
+INSERT INTO mq.tot SELECT g+8,grouping(g),sum(v) FROM mq.src GROUP BY GROUPING SETS ((g),(g)) ON CONFLICT(g) DO UPDATE SET n=excluded.n;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+
+=== #28 (line 31)
+SELECT * FROM mq.tot ORDER BY g;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 0 | 6 | 420
+row: 1 | 3 | 20
+row: 2 | 3 | 100
+row: 3 | 3 | 20
+row: 4 | 3 | 50
+row: 5 | 3 | 10
+row: 6 | 3 | 40
+row: 7 | 3 | 100
+row: 8 | 3 | 100
+tag: SELECT 9
+
+=== #29 (line 32)
+UPDATE mq.tot t SET n=q.n FROM (SELECT coalesce(g,0) AS key,count(*) FILTER (WHERE v>30) AS n FROM mq.src GROUP BY ROLLUP(g)) q WHERE q.key=t.g;
+--
+tag: UPDATE 3
+
+=== #30 (line 33)
+SELECT g,n FROM mq.tot ORDER BY g;
+--
+columns: g (int4 23) | n (int8 20)
+row: 0 | 3
+row: 1 | 0
+row: 2 | 3
+row: 3 | 3
+row: 4 | 3
+row: 5 | 3
+row: 6 | 3
+row: 7 | 3
+row: 8 | 3
+tag: SELECT 9
+
+=== #31 (line 34)
+DELETE FROM mq.tot WHERE g>2+2;
+--
+tag: DELETE 4
+
+=== #32 (line 35)
+SELECT * FROM mq.tot ORDER BY g;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 0 | 3 | 420
+row: 1 | 0 | 20
+row: 2 | 3 | 100
+row: 3 | 3 | 20
+row: 4 | 3 | 50
+tag: SELECT 5
+
+=== #33 (line 38)
+CREATE SEQUENCE mq.seq START 100;
+--
+tag: CREATE SEQUENCE
+
+=== #34 (line 39)
+CREATE TABLE mq.walk(k bigint PRIMARY KEY, i int, label text);
+--
+tag: CREATE TABLE
+
+=== #35 (line 40)
+INSERT INTO mq.walk WITH RECURSIVE r(i,k) AS (SELECT 1,nextval('mq.seq') UNION ALL SELECT i+1,nextval('mq.seq') FROM r WHERE i<4) SELECT k,i,'r' FROM r ORDER BY i RETURNING *;
+--
+columns: k (int8 20) | i (int4 23) | label (text 25)
+row: 100 | 1 | r
+row: 101 | 2 | r
+row: 102 | 3 | r
+row: 103 | 4 | r
+tag: INSERT 0 4
+
+=== #36 (line 41)
+SELECT currval('mq.seq'),lastval();
+--
+columns: currval (int8 20) | lastval (int8 20)
+row: 103 | 103
+tag: SELECT 1
+
+=== #37 (line 42)
+SELECT last_value,is_called FROM mq.seq;
+--
+columns: last_value (int8 20) | is_called (bool 16)
+row: 103 | t
+tag: SELECT 1
+
+=== #38 (line 43)
+INSERT INTO mq.walk WITH RECURSIVE r(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM r WHERE i<3) SEARCH DEPTH FIRST BY i SET d SELECT nextval('mq.seq'),i,d::text FROM r ORDER BY d RETURNING *;
+--
+columns: k (int8 20) | i (int4 23) | label (text 25)
+row: 104 | 3 | {(1),(2),(3)}
+row: 105 | 2 | {(1),(2)}
+row: 106 | 1 | {(1)}
+tag: INSERT 0 3
+
+=== #39 (line 44)
+INSERT INTO mq.walk WITH RECURSIVE r(i) AS (VALUES(1) UNION ALL SELECT i%3+1 FROM r) CYCLE i SET c USING path SELECT nextval('mq.seq'),i,path::text FROM r WHERE NOT c ORDER BY path RETURNING *;
+--
+columns: k (int8 20) | i (int4 23) | label (text 25)
+row: 107 | 3 | {(1),(2),(3)}
+row: 108 | 2 | {(1),(2)}
+row: 109 | 1 | {(1)}
+tag: INSERT 0 3
+
+=== #40 (line 45)
+SELECT currval('mq.seq');
+--
+columns: currval (int8 20)
+row: 109
+tag: SELECT 1
+
+=== #41 (line 46)
+INSERT INTO mq.walk WITH shared AS NOT MATERIALIZED (SELECT nextval('mq.seq') AS k) SELECT a.k,0,b.k::text FROM shared a,shared b RETURNING *;
+--
+columns: k (int8 20) | i (int4 23) | label (text 25)
+row: 110 | 0 | 110
+tag: INSERT 0 1
+
+=== #42 (line 47)
+SELECT last_value FROM mq.seq;
+--
+columns: last_value (int8 20)
+row: 110
+tag: SELECT 1
+
+=== #43 (line 48)
+DELETE FROM mq.walk w USING (WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<2) SELECT i FROM r) q WHERE w.i=q.i;
+--
+tag: DELETE 6
+
+=== #44 (line 49)
+SELECT * FROM mq.walk ORDER BY k;
+--
+columns: k (int8 20) | i (int4 23) | label (text 25)
+row: 102 | 3 | r
+row: 103 | 4 | r
+row: 104 | 3 | {(1),(2),(3)}
+row: 107 | 3 | {(1),(2),(3)}
+row: 110 | 0 | 110
+tag: SELECT 5
+
+=== #45 (line 50)
+UPDATE mq.walk w SET label=q.d FROM (WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<4) SEARCH BREADTH FIRST BY i SET ord SELECT i,ord::text AS d FROM r) q WHERE w.i=q.i AND w.k=100+3 RETURNING w.*,q.i;
+--
+columns: k (int8 20) | i (int4 23) | label (text 25) | i (int4 23)
+row: 103 | 4 | "(3,4)" | 4
+tag: UPDATE 1
+
+=== #46 (line 51)
+SELECT k,label FROM mq.walk ORDER BY k;
+--
+columns: k (int8 20) | label (text 25)
+row: 102 | r
+row: 103 | "(3,4)"
+row: 104 | {(1),(2),(3)}
+row: 107 | {(1),(2),(3)}
+row: 110 | 110
+tag: SELECT 5
+
+=== #47 (line 52)
+START TRANSACTION;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #48 (line 53)
+SAVEPOINT seq_mark;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #49 (line 54)
+INSERT INTO mq.walk SELECT nextval('mq.seq'),i,'save' FROM generate_series(1,3) i RETURNING k;
+--
+columns: k (int8 20)
+row: 111
+row: 112
+row: 113
+tag: INSERT 0 3
+transaction status: T
+
+=== #50 (line 55)
+ROLLBACK TO seq_mark;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #51 (line 56)
+SELECT currval('mq.seq'),count(*) FROM mq.walk;
+--
+columns: currval (int8 20) | count (int8 20)
+row: 113 | 5
+tag: SELECT 1
+transaction status: T
+
+=== #52 (line 57)
+RELEASE seq_mark;
+--
+tag: RELEASE
+transaction status: T
+
+=== #53 (line 58)
+COMMIT;
+--
+tag: COMMIT
+
+=== #54 (line 59)
+SELECT last_value FROM mq.seq;
+--
+columns: last_value (int8 20)
+row: 113
+tag: SELECT 1
+
+=== #55 (line 60)
+SELECT setval('mq.seq',1,false);
+--
+columns: setval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #56 (line 61)
+UPDATE mq.src SET v=v+1 WHERE id=nextval('mq.seq');
+--
+tag: UPDATE 6
+
+=== #57 (line 62)
+SELECT last_value FROM mq.seq;
+--
+columns: last_value (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #58 (line 63)
+SELECT * FROM mq.src ORDER BY id;
+--
+columns: id (int4 23) | g (int4 23) | v (int4 23)
+row: 1 | 1 | 11
+row: 2 | 1 | 21
+row: 3 | 1 | 31
+row: 4 | 2 | 41
+row: 5 | 2 | 51
+row: 6 | 2 | 61
+tag: SELECT 6
+
+=== #59 (line 64)
+UPDATE mq.src SET v=id*10;
+--
+tag: UPDATE 6
+
+=== #60 (line 65)
+DELETE FROM mq.walk WHERE k=nextval('mq.seq');
+--
+tag: DELETE 0
+
+=== #61 (line 66)
+SELECT currval('mq.seq');
+--
+columns: currval (int8 20)
+row: 11
+tag: SELECT 1
+
+=== #62 (line 69)
+CREATE TABLE mq.z(i int PRIMARY KEY, n int, a int[]);
+--
+tag: CREATE TABLE
+
+=== #63 (line 70)
+INSERT INTO mq.z(i,n) SELECT generate_series(1,4),unnest(ARRAY[10,20,30]) RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 1 | 10
+row: 2 | 20
+row: 3 | 30
+row: 4 | NULL
+tag: INSERT 0 4
+
+=== #64 (line 71)
+INSERT INTO mq.z(i,n) SELECT * FROM ROWS FROM(generate_series(5,7),unnest(ARRAY[50,60])) AS q(i,n) ORDER BY i RETURNING *;
+--
+columns: i (int4 23) | n (int4 23) | a (? 1007)
+row: 5 | 50 | NULL
+row: 6 | 60 | NULL
+row: 7 | NULL | NULL
+tag: INSERT 0 3
+
+=== #65 (line 72)
+INSERT INTO mq.z SELECT q.i,x.v,ARRAY[q.i,x.v] FROM generate_series(8,10) q(i) CROSS JOIN LATERAL (SELECT q.i*10 AS v) x ORDER BY i RETURNING i,n,a;
+--
+columns: i (int4 23) | n (int4 23) | a (? 1007)
+row: 8 | 80 | {8,80}
+row: 9 | 90 | {9,90}
+row: 10 | 100 | {10,100}
+tag: INSERT 0 3
+
+=== #66 (line 73)
+UPDATE mq.z z SET n=x.v FROM mq.src s CROSS JOIN LATERAL (SELECT s.id*11 AS v) x WHERE z.i=s.id;
+--
+tag: UPDATE 6
+
+=== #67 (line 74)
+SELECT i,n FROM mq.z ORDER BY i;
+--
+columns: i (int4 23) | n (int4 23)
+row: 1 | 11
+row: 2 | 22
+row: 3 | 33
+row: 4 | 44
+row: 5 | 55
+row: 6 | 66
+row: 7 | NULL
+row: 8 | 80
+row: 9 | 90
+row: 10 | 100
+tag: SELECT 10
+
+=== #68 (line 75)
+UPDATE mq.z z SET n=x.v FROM mq.src s, LATERAL (SELECT s.v+5 AS v) x WHERE z.i=s.id AND s.id=2 RETURNING z.i,z.n,s.v,x.v;
+--
+columns: i (int4 23) | n (int4 23) | v (int4 23) | v (int4 23)
+row: 2 | 25 | 20 | 25
+tag: UPDATE 1
+
+=== #69 (line 76)
+UPDATE mq.z z SET a[1]=s.n,a[2]=z.n FROM mq.z s WHERE z.i=9 AND s.i=2 RETURNING z.a,s.n;
+--
+columns: a (? 1007) | n (int4 23)
+row: {25,90} | 25
+tag: UPDATE 1
+
+=== #70 (line 77)
+SELECT * FROM mq.z WHERE i>=8 ORDER BY i;
+--
+columns: i (int4 23) | n (int4 23) | a (? 1007)
+row: 8 | 80 | {8,80}
+row: 9 | 90 | {25,90}
+row: 10 | 100 | {10,100}
+tag: SELECT 3
+
+=== #71 (line 78)
+DELETE FROM mq.z z USING mq.src s CROSS JOIN LATERAL (SELECT s.id+4 AS id) x WHERE z.i=x.id AND s.id=3 RETURNING z.i,s.id,x.id;
+--
+columns: i (int4 23) | id (int4 23) | id (int4 23)
+row: 7 | 3 | 7
+tag: DELETE 1
+
+=== #72 (line 79)
+SELECT * FROM mq.z ORDER BY i;
+--
+columns: i (int4 23) | n (int4 23) | a (? 1007)
+row: 1 | 11 | NULL
+row: 2 | 25 | NULL
+row: 3 | 33 | NULL
+row: 4 | 44 | NULL
+row: 5 | 55 | NULL
+row: 6 | 66 | NULL
+row: 8 | 80 | {8,80}
+row: 9 | 90 | {25,90}
+row: 10 | 100 | {10,100}
+tag: SELECT 9
+
+=== #73 (line 80)
+INSERT INTO mq.z(i,n) SELECT i,ordinality FROM unnest(ARRAY[11,12]) WITH ORDINALITY AS u(i,ordinality) ORDER BY i RETURNING *;
+--
+columns: i (int4 23) | n (int4 23) | a (? 1007)
+row: 11 | 1 | NULL
+row: 12 | 2 | NULL
+tag: INSERT 0 2
+
+=== #74 (line 81)
+INSERT INTO mq.z(i,n) SELECT i,v FROM generate_series(13,15) i LEFT JOIN LATERAL generate_series(1,i%2) t(v) ON true ORDER BY i RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 13 | 1
+row: 14 | NULL
+row: 15 | 1
+tag: INSERT 0 3
+
+=== #75 (line 82)
+SELECT count(*),count(n) FROM mq.z;
+--
+columns: count (int8 20) | count (int8 20)
+row: 14 | 13
+tag: SELECT 1
+
+=== #76 (line 83)
+CREATE FUNCTION mq.pair(x int) RETURNS SETOF int LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT x; RETURN NEXT x+1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #77 (line 84)
+SELECT mq.pair(4),generate_series(1,3);
+--
+columns: pair (int4 23) | generate_series (int4 23)
+row: 4 | 1
+row: 5 | 2
+row: NULL | 3
+tag: SELECT 3
+
+=== #78 (line 85)
+INSERT INTO mq.z(i,n) SELECT generate_series(16,18),mq.pair(7) RETURNING i,n;
+--
+columns: i (int4 23) | n (int4 23)
+row: 16 | 7
+row: 17 | 8
+row: 18 | NULL
+tag: INSERT 0 3
+
+=== #79 (line 86)
+SELECT * FROM ROWS FROM(generate_series(1,3),mq.pair(8)) WITH ORDINALITY AS q(i,n,k) ORDER BY k;
+--
+columns: i (int4 23) | n (int4 23) | k (int8 20)
+row: 1 | 8 | 1
+row: 2 | 9 | 2
+row: 3 | NULL | 3
+tag: SELECT 3
+
+=== #80 (line 87)
+SELECT s.id,m FROM mq.src s CROSS JOIN LATERAL mq.pair(s.v) m WHERE s.id<3 ORDER BY 1,2;
+--
+columns: id (int4 23) | m (int4 23)
+row: 1 | 10
+row: 1 | 11
+row: 2 | 20
+row: 2 | 21
+tag: SELECT 4
+
+=== #81 (line 88)
+SELECT i,n FROM mq.z WHERE i>10 ORDER BY i;
+--
+columns: i (int4 23) | n (int4 23)
+row: 11 | 1
+row: 12 | 2
+row: 13 | 1
+row: 14 | NULL
+row: 15 | 1
+row: 16 | 7
+row: 17 | 8
+row: 18 | NULL
+tag: SELECT 8
+
+=== #82 (line 89)
+DROP FUNCTION mq.pair(int);
+--
+tag: DROP FUNCTION
+
+=== #83 (line 92)
+CREATE TABLE mq.log(op text, k int, v int);
+--
+tag: CREATE TABLE
+
+=== #84 (line 93)
+CREATE TABLE mq.dst(k int PRIMARY KEY REFERENCES mq.src(id) ON DELETE CASCADE, v int NOT NULL CHECK(v>0));
+--
+tag: CREATE TABLE
+
+=== #85 (line 94)
+CREATE FUNCTION mq.bump() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.v:=NEW.v+1; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #86 (line 95)
+CREATE FUNCTION mq.audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO mq.log VALUES(TG_OP,NEW.k,NEW.v); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #87 (line 96)
+CREATE TRIGGER bump BEFORE INSERT ON mq.dst FOR EACH ROW EXECUTE FUNCTION mq.bump();
+--
+tag: CREATE TRIGGER
+
+=== #88 (line 97)
+CREATE TRIGGER audit AFTER INSERT OR UPDATE ON mq.dst FOR EACH ROW EXECUTE FUNCTION mq.audit();
+--
+tag: CREATE TRIGGER
+
+=== #89 (line 98)
+INSERT INTO mq.dst SELECT id,row_number() OVER (ORDER BY v DESC) FROM mq.src ORDER BY id RETURNING *;
+--
+columns: k (int4 23) | v (int4 23)
+row: 1 | 7
+row: 2 | 6
+row: 3 | 5
+row: 4 | 4
+row: 5 | 3
+row: 6 | 2
+tag: INSERT 0 6
+
+=== #90 (line 99)
+SELECT * FROM mq.log ORDER BY k;
+--
+columns: op (text 25) | k (int4 23) | v (int4 23)
+row: INSERT | 1 | 7
+row: INSERT | 2 | 6
+row: INSERT | 3 | 5
+row: INSERT | 4 | 4
+row: INSERT | 5 | 3
+row: INSERT | 6 | 2
+tag: SELECT 6
+
+=== #91 (line 100)
+INSERT INTO mq.dst SELECT g,sum(v) FROM mq.src GROUP BY g ORDER BY g ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING *;
+--
+columns: k (int4 23) | v (int4 23)
+row: 1 | 61
+row: 2 | 151
+tag: INSERT 0 2
+
+=== #92 (line 101)
+SELECT * FROM mq.log WHERE op='UPDATE' ORDER BY k;
+--
+columns: op (text 25) | k (int4 23) | v (int4 23)
+row: UPDATE | 1 | 61
+row: UPDATE | 2 | 151
+tag: SELECT 2
+
+=== #93 (line 102)
+SELECT count(*),sum(v) FROM mq.dst;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 6 | 226
+tag: SELECT 1
+
+=== #94 (line 103)
+INSERT INTO mq.dst SELECT 7,row_number() OVER () FROM (SELECT 1) q;
+--
+ERROR 23503 insert or update on table "dst" violates foreign key constraint "dst_k_fkey"
+
+=== #95 (line 104)
+INSERT INTO mq.dst SELECT 1,generate_series(1,2);
+--
+ERROR 23505 duplicate key value violates unique constraint "dst_pkey" [DETAIL: Key (k)=(1) already exists.]
+
+=== #96 (line 105)
+INSERT INTO mq.dst SELECT 9,unnest(ARRAY[NULL]::int[]);
+--
+ERROR 23502 null value in column "v" of relation "dst" violates not-null constraint
+
+=== #97 (line 106)
+INSERT INTO mq.dst SELECT 8,-count(*) FROM mq.src;
+--
+ERROR 23514 new row for relation "dst" violates check constraint "dst_v_check"
+
+=== #98 (line 107)
+SELECT count(*) FROM mq.log;
+--
+columns: count (int8 20)
+row: 8
+tag: SELECT 1
+
+=== #99 (line 108)
+START TRANSACTION READ WRITE;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #100 (line 109)
+SAVEPOINT before_edit;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #101 (line 110)
+UPDATE mq.dst d SET v=t.s FROM (SELECT id,sum(v) OVER (ORDER BY id) AS s FROM mq.src) t WHERE d.k=t.id;
+--
+tag: UPDATE 6
+transaction status: T
+
+=== #102 (line 111)
+SELECT count(*) FROM mq.log;
+--
+columns: count (int8 20)
+row: 14
+tag: SELECT 1
+transaction status: T
+
+=== #103 (line 112)
+UPDATE mq.dst d SET v=-q.i FROM generate_series(1,2) q(i) WHERE d.k=q.i;
+--
+ERROR 23514 new row for relation "dst" violates check constraint "dst_v_check"
+transaction status: E
+
+=== #104 (line 113)
+ROLLBACK TO before_edit;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #105 (line 114)
+SELECT * FROM mq.dst ORDER BY k;
+--
+columns: k (int4 23) | v (int4 23)
+row: 1 | 61
+row: 2 | 151
+row: 3 | 5
+row: 4 | 4
+row: 5 | 3
+row: 6 | 2
+tag: SELECT 6
+transaction status: T
+
+=== #106 (line 115)
+SELECT count(*) FROM mq.log;
+--
+columns: count (int8 20)
+row: 8
+tag: SELECT 1
+transaction status: T
+
+=== #107 (line 116)
+DELETE FROM mq.src USING (WITH RECURSIVE r(i) AS (SELECT 5 UNION ALL SELECT i+1 FROM r WHERE i<6) SELECT i FROM r) q WHERE id=q.i;
+--
+tag: DELETE 2
+transaction status: T
+
+=== #108 (line 117)
+SELECT * FROM mq.dst ORDER BY k;
+--
+columns: k (int4 23) | v (int4 23)
+row: 1 | 61
+row: 2 | 151
+row: 3 | 5
+row: 4 | 4
+tag: SELECT 4
+transaction status: T
+
+=== #109 (line 118)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #110 (line 119)
+SELECT count(*) FROM mq.dst;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #111 (line 120)
+SELECT count(*) FROM mq.src;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #112 (line 123)
+CREATE FUNCTION mq.running() RETURNS bigint LANGUAGE plpgsql AS $$ DECLARE rec record; total bigint:=0; BEGIN FOR rec IN SELECT id,sum(v) OVER (ORDER BY id) AS s FROM mq.src ORDER BY id LOOP total:=total+rec.s; END LOOP; RETURN total; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #113 (line 124)
+SELECT mq.running();
+--
+columns: running (int8 20)
+row: 560
+tag: SELECT 1
+
+=== #114 (line 125)
+CREATE FUNCTION mq.save_total(x int) RETURNS bigint LANGUAGE plpgsql AS $$ DECLARE answer bigint; BEGIN INSERT INTO mq.tot SELECT x,count(*),sum(v) FROM mq.src WHERE id<=x ON CONFLICT(g) DO UPDATE SET s=excluded.s RETURNING s INTO answer; RETURN answer; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #115 (line 126)
+SELECT mq.save_total(7);
+--
+columns: save_total (int8 20)
+row: 210
+tag: SELECT 1
+
+=== #116 (line 127)
+SELECT mq.save_total(2);
+--
+columns: save_total (int8 20)
+row: 30
+tag: SELECT 1
+
+=== #117 (line 128)
+SELECT * FROM mq.tot ORDER BY g;
+--
+columns: g (int4 23) | n (int8 20) | s (int8 20)
+row: 0 | 3 | 420
+row: 1 | 0 | 20
+row: 2 | 3 | 30
+row: 3 | 3 | 20
+row: 4 | 3 | 50
+row: 7 | 6 | 210
+tag: SELECT 6
+
+=== #118 (line 129)
+CREATE FUNCTION mq.fail() RETURNS text LANGUAGE plpgsql AS $$ BEGIN UPDATE mq.dst d SET v=-q.n FROM (SELECT id,row_number() OVER (ORDER BY id) AS n FROM mq.src) q WHERE d.k=q.id; RETURN 'ok'; EXCEPTION WHEN check_violation THEN RETURN SQLSTATE; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #119 (line 130)
+SELECT mq.fail();
+--
+columns: fail (text 25)
+row: 23514
+tag: SELECT 1
+
+=== #120 (line 131)
+SELECT count(*),sum(v) FROM mq.dst;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 6 | 226
+tag: SELECT 1
+
+=== #121 (line 132)
+SELECT op,count(*) FROM mq.log GROUP BY op ORDER BY op;
+--
+columns: op (text 25) | count (int8 20)
+row: INSERT | 6
+row: UPDATE | 2
+tag: SELECT 2
+
+=== #122 (line 133)
+DROP FUNCTION mq.fail();
+--
+tag: DROP FUNCTION
+
+=== #123 (line 134)
+DROP FUNCTION mq.save_total(int);
+--
+tag: DROP FUNCTION
+
+=== #124 (line 135)
+DROP FUNCTION mq.running();
+--
+tag: DROP FUNCTION
+
+=== #125 (line 136)
+DROP TABLE mq.dst;
+--
+tag: DROP TABLE
+
+=== #126 (line 137)
+DROP FUNCTION mq.audit();
+--
+tag: DROP FUNCTION
+
+=== #127 (line 138)
+DROP FUNCTION mq.bump();
+--
+tag: DROP FUNCTION
+
+=== #128 (line 139)
+DROP TABLE mq.log;
+--
+tag: DROP TABLE
+
+=== #129 (line 140)
+DROP TABLE mq.z;
+--
+tag: DROP TABLE
+
+=== #130 (line 141)
+DROP TABLE mq.walk;
+--
+tag: DROP TABLE
+
+=== #131 (line 142)
+DROP SEQUENCE mq.seq;
+--
+tag: DROP SEQUENCE
+
+=== #132 (line 143)
+DROP TABLE mq.tot;
+--
+tag: DROP TABLE
+
+=== #133 (line 144)
+DROP TABLE mq.win;
+--
+tag: DROP TABLE
+
+=== #134 (line 145)
+DROP TABLE mq.src;
+--
+tag: DROP TABLE
+
+=== #135 (line 146)
+DROP SCHEMA mq;
+--
+tag: DROP SCHEMA

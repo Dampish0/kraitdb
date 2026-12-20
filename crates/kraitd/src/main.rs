@@ -1,28 +1,232 @@
-//! kraitd, the Krait server.
-//!
-//! Milestone M0: it accepts PostgreSQL connections, declines TLS, and tells each client that
-//! queries aren't supported yet.
+//! kraitd, the Krait server. Each connection owns a session and shares one durable store.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+mod admission;
+mod batch;
+mod session;
+mod protocol;
+mod copy;
+mod login;
+
+use std::io::{self, Read, Write};
+use std::net::TcpListener;
+use tls::Stream as TcpStream;
+
+/// Load and validate both files before taking the publication lock.
+struct Security {
+    files: Option<(String,String)>,
+    ciphers: String,
+    proxy: Option<tls::Proxy>,
+    current: Mutex<Option<Arc<tls::Identity>>>,
+}
+
+impl Security {
+    fn reload(&self) -> Result<(),String> {
+        if let Some((cert,key)) = &self.files {
+            let next = tls::Identity::load(cert,key,&self.ciphers)?;
+            *self.current.lock().map_err(|_| "TLS lock failed".to_string())? = Some(Arc::new(next));
+        }
+        Ok(())
+    }
+}
+use std::signal::{Signal, Signals};
+use std::sync::{Arc, Mutex};
+use batch::Shared;
 use std::thread;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+type Registry = Mutex<BTreeMap<u32, (u32, Arc<AtomicBool>,u32)>>;
+
+use engine::Engine;
+use types::SqlError;
 use wire::Startup;
 
-const VERSION: &str = "0.0.0";
 const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
+const OUTPUT_LIMIT: usize = 64 * 1024;
+
+fn usage() -> ! {
+    eprintln!("usage: kraitd --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
+    eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
+    eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
+    eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
+    eprintln!("       kraitd --make-verifier USER");
+    std::process::exit(2);
+}
+
+fn make_verifier(user: &str) -> Result<String, String> {
+    let mut password = Vec::new();
+    let limit = wire::auth::MAX_PASSWORD_LENGTH;
+    let mut input = io::stdin().take(limit.saturating_add(2) as u64);
+    io::BufRead::read_until(&mut io::BufReader::new(&mut input), b'\n', &mut password)
+        .map_err(|_| "could not read password".to_string())?;
+    if password.last() == Some(&b'\n') {
+        password.pop();
+        if password.last() == Some(&b'\r') {
+            password.pop();
+        }
+    }
+    if password.len() >= limit {
+        return Err("password too long".to_string());
+    }
+    auth::make_verifier(user, &password)
+}
 
 fn main() {
-    let arguments: Vec<String> = std::env::args().collect();
-    let listen = if arguments.len() == 3 && arguments[1] == "--listen" {
-        arguments[2].clone()
-    } else if arguments.len() == 1 {
-        String::from(DEFAULT_LISTEN)
-    } else {
-        eprintln!("usage: kraitd [--listen ADDRESS:PORT]");
-        std::process::exit(2);
+    let mut args = std::env::args().skip(1).peekable();
+    let backup = args.peek().map_or(false, |s| s == "basebackup");
+    if backup { args.next(); }
+    let mut source = None;
+    let mut standby = None;
+    let mut slot = None;
+    let mut replication_user = None;
+    let mut required = None;
+    let mut cap = None;
+    let mut data = None;
+    let mut frames = None;
+    let mut listen = None;
+    let mut hba = None;
+    let mut users = None;
+    let mut timeout = None;
+    let mut cert = None;
+    let mut key = None;
+    let mut ssl = None;
+    let mut proxy = None;
+    let mut ciphers = tls::CIPHERS.to_string();
+    while let Some(flag) = args.next() {
+        let value = match args.next() {
+            Some(value) => value,
+            None => usage(),
+        };
+        match flag.as_str() {
+            "--tls-cert" if cert.is_none() => cert = Some(value),
+            "--tls-key" if key.is_none() => key = Some(value),
+            "--ssl" if ssl.is_none() => ssl = Some(match value.as_str() { "on" => true, "off" => false, _ => usage() }),
+            "--ssl-min-protocol-version" if value == "TLSv1.3" => {}
+            "--ssl-ciphers" => ciphers = value,
+            "--proxy-protocol-from" if proxy.is_none() => proxy = Some(tls::Proxy::parse(&value).unwrap_or_else(|| usage())),
+            "--data" if data.is_none() && !value.is_empty() => data = Some(value),
+            "--buffers" if frames.is_none() => match value.parse::<usize>() {
+                Ok(n) if n >= 2 && n <= 1048576 => frames = Some(n),
+                _ => usage(),
+            },
+            "--from" if backup && source.is_none() => source = Some(value),
+            "--standby-of" if standby.is_none() => standby = Some(value),
+            "--slot" if slot.is_none() => slot = Some(value),
+            "--replication-user" if replication_user.is_none() && !value.is_empty() => replication_user = Some(value),
+            "--sync-standbys" if required.is_none() => match value.parse::<usize>() {
+                Ok(n) => required = Some(n),
+                Err(_) => usage(),
+            },
+            "--max-slot-wal-keep" if cap.is_none() => match value.parse::<u64>().ok().and_then(|n| n.checked_mul(1048576)) {
+                Some(n) => cap = Some(n),
+                None => usage(),
+            },
+            "--listen" if listen.is_none() => listen = Some(value),
+            "--hba" if hba.is_none() => hba = Some(value),
+            "--users" if users.is_none() => users = Some(value),
+            "--authentication-timeout" if timeout.is_none() => match value.parse::<u64>() {
+                Ok(n) if n > 0 && n <= 600 => timeout = Some(n),
+                _ => usage(),
+            },
+            "--make-verifier" if data.is_none() && frames.is_none() && listen.is_none() && hba.is_none() && users.is_none()
+                && timeout.is_none() && args.next().is_none() => {
+                match make_verifier(&value) {
+                    Ok(record) => println!("{}", record),
+                    Err(error) => {
+                        eprintln!("kraitd: {}", error);
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
+            _ => usage(),
+        }
+    }
+    let dir = match data { Some(dir) => dir, None => usage() };
+    if backup {
+        let address = match source { Some(s) => s, None => usage() };
+        if let Err(e) = repl::basebackup(&address, &dir) {
+            eprintln!("kraitd: base backup failed: {} {}", e.code, e.message);
+            std::process::exit(1);
+        }
+        return;
+    }
+    let files = match (cert,key) {
+        (Some(c),Some(k)) if ssl != Some(false) => Some((c,k)),
+        (None,None) if ssl != Some(true) && ciphers == tls::CIPHERS => None,
+        _ => usage(),
     };
-
+    let security = Arc::new(Security { files,ciphers,proxy,current:Mutex::new(None) });
+    if let Err(e) = security.reload() {
+        eprintln!("kraitd: {}",e);
+        std::process::exit(1);
+    }
+    if slot.is_some() && standby.is_none() { usage(); }
+    let mut options = store::Options::default();
+    if let Some(n) = frames { options.frames = n; }
+    let listen = listen.unwrap_or_else(|| String::from(DEFAULT_LISTEN));
+    let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
+        Ok(policy) => Arc::new(policy),
+        Err(error) => {
+            eprintln!("kraitd: {}", error);
+            std::process::exit(1);
+        }
+    };
+    // Rattle blocks subscribed signals before any worker inherits the mask.
+    let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::Hangup, Signal::User1]) {
+        Ok(signals) => signals,
+        Err(e) => {
+            eprintln!("kraitd: cannot subscribe to signals: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let opened = repl::Node::open(&dir, options, standby.is_some(), required.unwrap_or(0), cap)
+        .and_then(|(node, store)| {
+            let node = Arc::new(node);
+            let mut names=policy.names();
+            if let Some(name)=&replication_user { names.insert(name.clone()); }
+            let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
+            engine.session_stack();
+            if !node.standby() { node.publish(engine.store()?)?; }
+            Shared::new(engine, node, replication_user)
+        });
+    let engine = match opened {
+        Ok(shared) => Arc::new(shared),
+        Err(e) => {
+            eprintln!("kraitd: cannot open {}: {} {}", dir, e.code, e.message);
+            std::process::exit(1);
+        }
+    };
+    let reload = Arc::clone(&security);
+    let shutdown = Arc::clone(&engine);
+    if let Err(e) = thread::Builder::new().spawn(move || {
+        loop {
+            match signals.wait() {
+                Ok(Signal::Hangup) => {
+                    if let Err(e) = reload.reload() { eprintln!("kraitd: retaining previous TLS identity: {}",e); }
+                }
+                Ok(Signal::User1) => {
+                    if let Err(e) = shutdown.promote() { eprintln!("kraitd: promotion failed: {}", e.message); }
+                }
+                Ok(_) => break,
+                Err(e) => { eprintln!("kraitd: signal wait failed: {}", e); break; }
+            }
+        }
+        match shutdown.close() {
+            Ok(()) => {
+                eprintln!("kraitd: clean shutdown");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("kraitd: shutdown failed: {}", e.message);
+                std::process::exit(1);
+            }
+        }
+    }) {
+        eprintln!("kraitd: cannot start signal waiter: {}", e);
+        std::process::exit(1);
+    }
     let listener = match TcpListener::bind(listen.as_str()) {
         Ok(listener) => listener,
         Err(error) => {
@@ -30,50 +234,223 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!("kraitd {}: listening on {}", VERSION, listen);
+    if let Some(address) = standby {
+        let host = engine.clone();
+        if let Err(e) = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            repl::follow(&host.node, host.as_ref(), &address, slot.as_deref());
+        }) {
+            eprintln!("kraitd: cannot start receiver: {}", e);
+            std::process::exit(1);
+        }
+    }
+    println!("kraitd: listening on {}", listen);
 
+    let sessions = Arc::new(Registry::new(BTreeMap::new()));
+    let mut next_pid = 1u32;
     for stream in listener.incoming() {
         match stream {
-            Ok(stream) => {
-                thread::spawn(move || serve(stream));
+            Ok(raw) => {
+                let security = Arc::clone(&security);
+                let mut stream = TcpStream::new(raw);
+                let pid = next_pid;
+                next_pid = next_pid.wrapping_add(1).max(1);
+                let shared = Arc::clone(&engine);
+                let policy = Arc::clone(&policy);
+                let sessions = Arc::clone(&sessions);
+                let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
+                    // A disconnect or a failed write ends just this session.
+                    let _ = serve(&mut stream, pid, &shared, &policy, &sessions, &security);
+                    stream.close_notify();
+                });
+                if let Err(error) = started {
+                    eprintln!("kraitd: can't start session: {}", error);
+                }
             }
             Err(error) => eprintln!("kraitd: accept failed: {}", error),
         }
     }
 }
 
-/// Answers one connection's startup packets, then closes it.
-fn serve(mut stream: TcpStream) {
+fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
+    stream.write_all(&wire::error_response("FATAL", code, message))
+}
+
+fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
+    // Send each protocol reply as soon as it is written. Without this,
+    // Nagle holds the tail of the login reply for the client's delayed
+    // ACK, adding about 40 ms to every connection.
+    stream.set_nodelay(true)?;
+    let deadline = login::Deadline::new(policy.timeout)?;
+    stream.set_write_timeout(Some(policy.timeout))?;
+    let identity = security.current.lock().map_err(|_| io::Error::from(io::ErrorKind::Other))?.clone();
+    if let Some(proxy) = &security.proxy { proxy.receive(stream)?; }
+    let mut negotiated = 0u8;
     loop {
         let mut header = [0u8; 4];
-        if stream.read_exact(&mut header).is_err() {
-            return;
+        deadline.read(stream, &mut header)?;
+        if header.first() == Some(&22) && negotiated == 0 {
+            if let Some(id) = &identity {
+                stream.deadline(Some(deadline.remaining()?))?;
+                stream.accept(id,&header)?;
+                negotiated = 2;
+                continue;
+            }
+            return Ok(());
         }
-        let length = match wire::startup_length(header) {
+        let length = match wire::startup_length(header).and_then(|n| n.checked_sub(4)) {
             Some(length) => length,
-            None => return,
+            None => return Ok(()),
         };
-        let mut body = vec![0u8; (length - 4) as usize];
-        if stream.read_exact(&mut body).is_err() {
-            return;
-        }
+        let mut body = vec![0u8; length as usize];
+        deadline.read(stream, &mut body)?;
         match wire::classify(&body) {
             Some(Startup::SslRequest) | Some(Startup::GssEncRequest) => {
-                if stream.write_all(b"N").is_err() {
-                    return;
+                if negotiated >= 2 || body.len() != 4 {
+                    return fatal(stream, "08P01", "too many encryption requests");
                 }
+                if wire::classify(&body) == Some(Startup::SslRequest) {
+                    if let Some(id) = &identity {
+                        stream.write_all(b"S")?;
+                        stream.deadline(Some(deadline.remaining()?))?;
+                        stream.accept(id,b"")?;
+                        negotiated = 2;
+                        continue;
+                    }
+                }
+                negotiated += 1;
+                stream.write_all(b"N")?;
+            }
+            Some(Startup::Cancel) => {
+                if let Some((id, key)) = wire::cancel_key(&body) {
+                    let live = sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((secret, flag,_)) = live.get(&id) {
+                        if *secret == key { flag.store(true, Ordering::Relaxed); }
+                    }
+                }
+                return Ok(());
+            }
+            None => return Ok(()),
+            Some(Startup::Unsupported(_)) => {
+                return fatal(stream, "0A000", "unsupported frontend protocol: Krait speaks protocol 3.0");
             }
             Some(Startup::Protocol3) => {
-                let message = "krait 0.0.0 accepts connections but can't run queries yet";
-                let _ = stream.write_all(&wire::error_response("FATAL", "0A000", message));
-                return;
+                let params = match wire::startup_params(&body) {
+                    Ok(params) => params,
+                    Err(error) => return fatal(stream, error.code, &error.message),
+                };
+                let mut user = "";
+                let mut application = "";
+                let mut database = None;
+                let mut replication = "false";
+                for (name, value) in &params {
+                    match name.as_str() {
+                        "user" => user = value.as_str(),
+                        "application_name" => application = value.as_str(),
+                        "replication" => replication = value.as_str(),
+                        "database" => database = Some(value.as_str()),
+                        "client_encoding" if !session::supports_encoding(value) => {
+                            let message = format!("invalid value for parameter \"client_encoding\": \"{}\"", value);
+                            return fatal(stream, "22023", &message);
+                        }
+                        _ => {}
+                    }
+                }
+                let database = database.filter(|name| !name.is_empty()).unwrap_or(user);
+                let replicate = match replication {
+                    "true" | "1" | "on" | "database" => true,
+                    "false" | "0" | "off" => false,
+                    _ => return fatal(stream, "22023", "invalid value for parameter replication"),
+                };
+                let role=match engine.admission(user) {
+                    Ok(r)=>r,Err(e)=>return fatal(stream,e.code,&e.message),
+                };
+                if !login::authenticate(stream, &deadline, policy, user, database, replicate,&role)? {
+                    return Ok(());
+                }
+                stream.deadline(None)?;
+                deadline.clear(stream)?;
+                let admin=role.admin;
+                let legacy=role.external && engine.replication_user.as_deref()==Some(user);
+                if replicate && !admin && !role.replication && !legacy {
+                    return fatal(stream,"42501","must be superuser or replication role to start walsender");
+                }
+                if role.oid==0 {
+                    return fatal(stream,"28000",&format!("role \"{}\" does not exist",user));
+                }
+                if !role.login && !(role.external && (policy.file_user(user) || legacy && replicate)) {
+                    return fatal(stream,"28000",&format!("role \"{}\" is not permitted to log in",user));
+                }
+                if !replicate && !role.connect {
+                    return fatal(stream,"42501",&format!("permission denied for database \"{}\"",database));
+                }
+                if replicate {
+                    welcome(stream, pid, 0, user, application, engine.node.standby(),admin)?;
+                    let db = if replication == "database" { Some(database) } else { None };
+                    if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
+                        return fatal(stream, e.code, &e.message);
+                    }
+                    return Ok(());
+                }
+                let mut bytes = [0u8; 4];
+                std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+                let secret = u32::from_be_bytes(bytes);
+                let flag = Arc::new(AtomicBool::new(false));
+                let mut settings=engine::Settings::new(application);
+                let peer = stream.peer_addr()?;
+                settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
+                    peer.ip().to_string(),peer.port());
+                if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
+                {
+                    let mut live=sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    if !admin && role.limit>=0 && live.values().filter(|(_,_,id)|*id==role.oid).count()>=role.limit as usize {
+                        drop(live);
+                        return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user));
+                    }
+                    live.insert(pid,(secret,Arc::clone(&flag),role.oid));
+                }
+                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
+                    .and_then(|_| protocol::messages(stream, engine, flag, admin, settings, database, pid));
+                sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
+                return result;
             }
-            Some(Startup::Unsupported(_)) => {
-                let message = "unsupported frontend protocol: Krait speaks protocol 3.0";
-                let _ = stream.write_all(&wire::error_response("FATAL", "0A000", message));
-                return;
-            }
-            Some(Startup::Cancel) | None => return,
         }
     }
+}
+
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool) -> io::Result<()> {
+    let mut out = Vec::new();
+    wire::put_authentication_ok(&mut out);
+    for (name, value) in session::parameter_status(user, application) {
+        let setting = match name {
+            "in_hot_standby" if standby => "on",
+            "is_superuser" if !admin => "off",
+            _ => value,
+        };
+        wire::put_parameter_status(&mut out, name, setting);
+    }
+    wire::put_backend_key_data(&mut out, pid, secret);
+    wire::put_ready_for_query(&mut out, b'I');
+    stream.write_all(&out)
+}
+
+fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::Notice<'a> {
+    wire::Notice {
+        severity,
+        code: error.state(),
+        message: &error.message,
+        detail: error.detail.as_deref(),
+        hint: if error.hint.is_some() { error.hint.as_deref() } else if error.code == "42883" && error.message.starts_with("function ") {
+            Some("No function matches the given name and argument types. You might need to add explicit type casts.")
+        } else if error.message.starts_with("set-returning functions are not allowed in") || error.message.starts_with("aggregate function calls cannot contain set-returning") {
+            Some("You might be able to move the set-returning function into a LATERAL FROM item.")
+        } else { None },
+        position: error.position.map(|offset| session::character_position(text, offset)),
+    }
+}
+
+fn flush_large(stream: &mut TcpStream, out: &mut Vec<u8>) -> io::Result<()> {
+    if out.len() >= OUTPUT_LIMIT {
+        stream.flush_batch(out,true)?;
+    }
+    Ok(())
 }

@@ -1,0 +1,632 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TEMP SEQUENCE temp14 START WITH 10 INCREMENT BY 2;
+--
+tag: CREATE SEQUENCE
+
+=== #2 (line 2)
+SELECT nextval('temp14'),currval('temp14');
+--
+columns: nextval (int8 20) | currval (int8 20)
+row: 10 | 10
+tag: SELECT 1
+
+=== #3 (line 3)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #4 (line 4)
+SELECT nextval('temp14');
+--
+columns: nextval (int8 20)
+row: 12
+tag: SELECT 1
+transaction status: T
+
+=== #5 (line 5)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #6 (line 6)
+SELECT nextval('temp14');
+--
+columns: nextval (int8 20)
+row: 14
+tag: SELECT 1
+
+=== #7 (line 7)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 8)
+ALTER SEQUENCE temp14 RESTART WITH 77;
+--
+tag: ALTER SEQUENCE
+transaction status: T
+
+=== #9 (line 9)
+SELECT nextval('temp14');
+--
+columns: nextval (int8 20)
+row: 77
+tag: SELECT 1
+transaction status: T
+
+=== #10 (line 10)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #11 (line 11)
+SELECT nextval('temp14');
+--
+columns: nextval (int8 20)
+row: 16
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT setval('temp14',38,false);
+--
+columns: setval (int8 20)
+row: 38
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT nextval('temp14');
+--
+columns: nextval (int8 20)
+row: 38
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT last_value,is_called FROM temp14;
+--
+columns: last_value (int8 20) | is_called (bool 16)
+row: 38 | t
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT relpersistence FROM pg_class WHERE relname='temp14';
+--
+columns: relpersistence (char 18)
+row: t
+tag: SELECT 1
+
+=== #16 (line 16)
+DROP SEQUENCE temp14;
+--
+tag: DROP SEQUENCE
+
+=== #17 (line 17)
+CREATE TEMP TABLE temp14(id serial PRIMARY KEY, v int);
+--
+tag: CREATE TABLE
+
+=== #18 (line 18)
+INSERT INTO temp14(v) VALUES(1),(2) RETURNING *;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 1
+row: 2 | 2
+tag: INSERT 0 2
+
+=== #19 (line 19)
+TRUNCATE temp14 RESTART IDENTITY;
+--
+tag: TRUNCATE TABLE
+
+=== #20 (line 20)
+INSERT INTO temp14(v) VALUES(5) RETURNING *;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 5
+tag: INSERT 0 1
+
+=== #21 (line 21)
+DROP TABLE temp14;
+--
+tag: DROP TABLE
+
+=== #22 (line 22)
+CREATE TABLE alt14(i int);
+--
+tag: CREATE TABLE
+
+=== #23 (line 23)
+INSERT INTO alt14 VALUES(0),(1);
+--
+tag: INSERT 0 2
+
+=== #24 (line 24)
+ALTER TABLE alt14 ADD CONSTRAINT pos CHECK(i>0) NOT VALID;
+--
+tag: ALTER TABLE
+
+=== #25 (line 25)
+ALTER TABLE alt14 VALIDATE CONSTRAINT pos;
+--
+ERROR 23514 check constraint "pos" of relation "alt14" is violated by some row
+
+=== #26 (line 26)
+UPDATE alt14 SET i=2 WHERE i=0;
+--
+tag: UPDATE 1
+
+=== #27 (line 27)
+ALTER TABLE alt14 VALIDATE CONSTRAINT pos;
+--
+tag: ALTER TABLE
+
+=== #28 (line 28)
+ALTER TABLE alt14 RENAME CONSTRAINT pos TO positive;
+--
+tag: ALTER TABLE
+
+=== #29 (line 29)
+INSERT INTO alt14 VALUES(-1);
+--
+ERROR 23514 new row for relation "alt14" violates check constraint "positive"
+
+=== #30 (line 30)
+SELECT conname,convalidated FROM pg_constraint WHERE conname='positive' AND conrelid='alt14'::regclass;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: positive | t
+tag: SELECT 1
+
+=== #31 (line 31)
+ALTER TABLE alt14 DROP CONSTRAINT positive;
+--
+tag: ALTER TABLE
+
+=== #32 (line 32)
+ALTER TABLE alt14 ADD COLUMN IF NOT EXISTS i text;
+--
+notice: NOTICE 42701 column "i" of relation "alt14" already exists, skipping
+tag: ALTER TABLE
+
+=== #33 (line 33)
+ALTER TABLE alt14 DROP COLUMN IF EXISTS missing;
+--
+notice: NOTICE 00000 column "missing" of relation "alt14" does not exist, skipping
+tag: ALTER TABLE
+
+=== #34 (line 34)
+ALTER TABLE alt14 ADD COLUMN z int, ADD COLUMN z text;
+--
+ERROR 42701 column "z" of relation "alt14" already exists
+
+=== #35 (line 35)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #36 (line 36)
+ALTER TABLE alt14 RENAME TO renamed14;
+--
+tag: ALTER TABLE
+
+=== #37 (line 37)
+DROP TABLE renamed14;
+--
+tag: DROP TABLE
+
+=== #38 (line 39)
+CREATE TABLE alt14(i int UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #39 (line 40)
+INSERT INTO alt14 VALUES (1),(2);
+--
+tag: INSERT 0 2
+
+=== #40 (line 41)
+ALTER TABLE alt14 ADD COLUMN label text DEFAULT 'new', ADD COLUMN n int;
+--
+tag: ALTER TABLE
+
+=== #41 (line 42)
+ALTER TABLE alt14 ALTER COLUMN i TYPE bigint USING i+1;
+--
+tag: ALTER TABLE
+
+=== #42 (line 43)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int8 20) | label (text 25) | n (int4 23)
+row: 2 | new | NULL
+row: 3 | new | NULL
+tag: SELECT 2
+
+=== #43 (line 44)
+ALTER TABLE alt14 ALTER n SET NOT NULL;
+--
+ERROR 23502 column "n" of relation "alt14" contains null values
+
+=== #44 (line 45)
+UPDATE alt14 SET n=0;
+--
+tag: UPDATE 2
+
+=== #45 (line 46)
+ALTER TABLE alt14 ALTER n SET DEFAULT 12, ALTER n SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #46 (line 47)
+INSERT INTO alt14(i) VALUES('7') RETURNING *;
+--
+columns: i (int8 20) | label (text 25) | n (int4 23)
+row: 7 | new | 12
+tag: INSERT 0 1
+
+=== #47 (line 48)
+ALTER TABLE alt14 ALTER n DROP DEFAULT, ALTER n DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #48 (line 49)
+INSERT INTO alt14(i) VALUES('8') RETURNING *;
+--
+columns: i (int8 20) | label (text 25) | n (int4 23)
+row: 8 | new | NULL
+tag: INSERT 0 1
+
+=== #49 (line 50)
+ALTER TABLE alt14 DROP label, DROP n;
+--
+tag: ALTER TABLE
+
+=== #50 (line 51)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int8 20)
+row: 2
+row: 3
+row: 7
+row: 8
+tag: SELECT 4
+
+=== #51 (line 52)
+DROP TABLE alt14;
+--
+tag: DROP TABLE
+
+=== #52 (line 54)
+CREATE TABLE alt14(i int UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #53 (line 55)
+INSERT INTO alt14 VALUES (1),(2);
+--
+tag: INSERT 0 2
+
+=== #54 (line 56)
+ALTER TABLE alt14 ADD COLUMN label text DEFAULT 'new', ADD COLUMN n int;
+--
+tag: ALTER TABLE
+
+=== #55 (line 57)
+ALTER TABLE alt14 ALTER COLUMN i TYPE text USING i::text;
+--
+tag: ALTER TABLE
+
+=== #56 (line 58)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (text 25) | label (text 25) | n (int4 23)
+row: 1 | new | NULL
+row: 2 | new | NULL
+tag: SELECT 2
+
+=== #57 (line 59)
+ALTER TABLE alt14 ALTER n SET NOT NULL;
+--
+ERROR 23502 column "n" of relation "alt14" contains null values
+
+=== #58 (line 60)
+UPDATE alt14 SET n=0;
+--
+tag: UPDATE 2
+
+=== #59 (line 61)
+ALTER TABLE alt14 ALTER n SET DEFAULT 12, ALTER n SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #60 (line 62)
+INSERT INTO alt14(i) VALUES('7') RETURNING *;
+--
+columns: i (text 25) | label (text 25) | n (int4 23)
+row: 7 | new | 12
+tag: INSERT 0 1
+
+=== #61 (line 63)
+ALTER TABLE alt14 ALTER n DROP DEFAULT, ALTER n DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #62 (line 64)
+INSERT INTO alt14(i) VALUES('8') RETURNING *;
+--
+columns: i (text 25) | label (text 25) | n (int4 23)
+row: 8 | new | NULL
+tag: INSERT 0 1
+
+=== #63 (line 65)
+ALTER TABLE alt14 DROP label, DROP n;
+--
+tag: ALTER TABLE
+
+=== #64 (line 66)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (text 25)
+row: 1
+row: 2
+row: 7
+row: 8
+tag: SELECT 4
+
+=== #65 (line 67)
+DROP TABLE alt14;
+--
+tag: DROP TABLE
+
+=== #66 (line 69)
+CREATE TABLE alt14(i int UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #67 (line 70)
+INSERT INTO alt14 VALUES (1),(2);
+--
+tag: INSERT 0 2
+
+=== #68 (line 71)
+ALTER TABLE alt14 ADD COLUMN label text DEFAULT 'new', ADD COLUMN n int;
+--
+tag: ALTER TABLE
+
+=== #69 (line 72)
+ALTER TABLE alt14 ALTER COLUMN i TYPE int USING i*2;
+--
+tag: ALTER TABLE
+
+=== #70 (line 73)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int4 23) | label (text 25) | n (int4 23)
+row: 2 | new | NULL
+row: 4 | new | NULL
+tag: SELECT 2
+
+=== #71 (line 74)
+ALTER TABLE alt14 ALTER n SET NOT NULL;
+--
+ERROR 23502 column "n" of relation "alt14" contains null values
+
+=== #72 (line 75)
+UPDATE alt14 SET n=0;
+--
+tag: UPDATE 2
+
+=== #73 (line 76)
+ALTER TABLE alt14 ALTER n SET DEFAULT 12, ALTER n SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #74 (line 77)
+INSERT INTO alt14(i) VALUES('7') RETURNING *;
+--
+columns: i (int4 23) | label (text 25) | n (int4 23)
+row: 7 | new | 12
+tag: INSERT 0 1
+
+=== #75 (line 78)
+ALTER TABLE alt14 ALTER n DROP DEFAULT, ALTER n DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #76 (line 79)
+INSERT INTO alt14(i) VALUES('8') RETURNING *;
+--
+columns: i (int4 23) | label (text 25) | n (int4 23)
+row: 8 | new | NULL
+tag: INSERT 0 1
+
+=== #77 (line 80)
+ALTER TABLE alt14 DROP label, DROP n;
+--
+tag: ALTER TABLE
+
+=== #78 (line 81)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int4 23)
+row: 2
+row: 4
+row: 7
+row: 8
+tag: SELECT 4
+
+=== #79 (line 82)
+DROP TABLE alt14;
+--
+tag: DROP TABLE
+
+=== #80 (line 84)
+CREATE TABLE alt14(i int UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #81 (line 85)
+INSERT INTO alt14 VALUES (1),(2);
+--
+tag: INSERT 0 2
+
+=== #82 (line 86)
+ALTER TABLE alt14 ADD COLUMN label text DEFAULT 'new', ADD COLUMN n int;
+--
+tag: ALTER TABLE
+
+=== #83 (line 87)
+ALTER TABLE alt14 ALTER COLUMN i TYPE smallint USING i::smallint;
+--
+tag: ALTER TABLE
+
+=== #84 (line 88)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int2 21) | label (text 25) | n (int4 23)
+row: 1 | new | NULL
+row: 2 | new | NULL
+tag: SELECT 2
+
+=== #85 (line 89)
+ALTER TABLE alt14 ALTER n SET NOT NULL;
+--
+ERROR 23502 column "n" of relation "alt14" contains null values
+
+=== #86 (line 90)
+UPDATE alt14 SET n=0;
+--
+tag: UPDATE 2
+
+=== #87 (line 91)
+ALTER TABLE alt14 ALTER n SET DEFAULT 12, ALTER n SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #88 (line 92)
+INSERT INTO alt14(i) VALUES('7') RETURNING *;
+--
+columns: i (int2 21) | label (text 25) | n (int4 23)
+row: 7 | new | 12
+tag: INSERT 0 1
+
+=== #89 (line 93)
+ALTER TABLE alt14 ALTER n DROP DEFAULT, ALTER n DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #90 (line 94)
+INSERT INTO alt14(i) VALUES('8') RETURNING *;
+--
+columns: i (int2 21) | label (text 25) | n (int4 23)
+row: 8 | new | NULL
+tag: INSERT 0 1
+
+=== #91 (line 95)
+ALTER TABLE alt14 DROP label, DROP n;
+--
+tag: ALTER TABLE
+
+=== #92 (line 96)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (int2 21)
+row: 1
+row: 2
+row: 7
+row: 8
+tag: SELECT 4
+
+=== #93 (line 97)
+DROP TABLE alt14;
+--
+tag: DROP TABLE
+
+=== #94 (line 99)
+CREATE TABLE alt14(i int UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #95 (line 100)
+INSERT INTO alt14 VALUES (1),(2);
+--
+tag: INSERT 0 2
+
+=== #96 (line 101)
+ALTER TABLE alt14 ADD COLUMN label text DEFAULT 'new', ADD COLUMN n int;
+--
+tag: ALTER TABLE
+
+=== #97 (line 102)
+ALTER TABLE alt14 ALTER COLUMN i TYPE varchar(8) USING i::text;
+--
+tag: ALTER TABLE
+
+=== #98 (line 103)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (varchar 1043) | label (text 25) | n (int4 23)
+row: 1 | new | NULL
+row: 2 | new | NULL
+tag: SELECT 2
+
+=== #99 (line 104)
+ALTER TABLE alt14 ALTER n SET NOT NULL;
+--
+ERROR 23502 column "n" of relation "alt14" contains null values
+
+=== #100 (line 105)
+UPDATE alt14 SET n=0;
+--
+tag: UPDATE 2
+
+=== #101 (line 106)
+ALTER TABLE alt14 ALTER n SET DEFAULT 12, ALTER n SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #102 (line 107)
+INSERT INTO alt14(i) VALUES('7') RETURNING *;
+--
+columns: i (varchar 1043) | label (text 25) | n (int4 23)
+row: 7 | new | 12
+tag: INSERT 0 1
+
+=== #103 (line 108)
+ALTER TABLE alt14 ALTER n DROP DEFAULT, ALTER n DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #104 (line 109)
+INSERT INTO alt14(i) VALUES('8') RETURNING *;
+--
+columns: i (varchar 1043) | label (text 25) | n (int4 23)
+row: 8 | new | NULL
+tag: INSERT 0 1
+
+=== #105 (line 110)
+ALTER TABLE alt14 DROP label, DROP n;
+--
+tag: ALTER TABLE
+
+=== #106 (line 111)
+SELECT * FROM alt14 ORDER BY i;
+--
+columns: i (varchar 1043)
+row: 1
+row: 2
+row: 7
+row: 8
+tag: SELECT 4
+
+=== #107 (line 112)
+DROP TABLE alt14;
+--
+tag: DROP TABLE
