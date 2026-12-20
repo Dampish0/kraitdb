@@ -191,7 +191,7 @@ pub(crate) struct Plan {
     set: Option<Box<SetPlan>>,
     width: usize,
     pub(super) targets: Vec<Target>,
-    filter: Option<Bound>,
+    pub(super) filter: Option<Bound>,
     group: Vec<Bound>,
     aggregates: Vec<AggSpec>,
     having: Option<Bound>,
@@ -202,6 +202,51 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(super) fn read_only(&self) -> Option<&'static str> {
+        if self.distinct.is_some() { return Some("Views containing DISTINCT are not automatically updatable."); }
+        if !self.group.is_empty() { return Some("Views containing GROUP BY are not automatically updatable."); }
+        if self.having.is_some() { return Some("Views containing HAVING are not automatically updatable."); }
+        if self.set.is_some() { return Some("Views containing UNION, INTERSECT, or EXCEPT are not automatically updatable."); }
+        if !self.ctes.is_empty() { return Some("Views containing WITH are not automatically updatable."); }
+        if self.limit.is_some() || self.offset.is_some() { return Some("Views containing LIMIT or OFFSET are not automatically updatable."); }
+        if !self.aggregates.is_empty() { return Some("Views that return aggregate functions are not automatically updatable."); }
+        if self.inputs.len() != 1 { return Some("Views that do not select from a single table or view are not automatically updatable."); }
+        if !self.targets.iter().any(|t| matches!(t.bound.kind,Kind::Column(_))) {
+            return Some("Views that have no updatable columns are not automatically updatable.");
+        }
+        None
+    }
+
+    /// Push only simple comparisons on projected slots. Recheck the outer
+    /// expression as usual and never cross a grouping or row-count boundary.
+    fn push_filter(&mut self, outer: &Bound) {
+        if self.read_only().is_some() || self.targets.iter().any(|t| t.bound.can_call()) { return; }
+        let map = |b: &Bound| -> Option<Bound> {
+            match b.kind {
+                Kind::Column(i) => {
+                    let t = self.targets.get(i)?;
+                    if matches!(t.bound.kind,Kind::Column(_)) { Some(t.bound.clone()) } else { None }
+                }
+                Kind::Const(_) | Kind::Param(_) | Kind::NumericLiteral(_) => Some(b.clone()),
+                _ => None,
+            }
+        };
+        let mut pushed = Vec::new();
+        for term in access::terms(Some(outer)).into_iter().take(32) {
+            if let Kind::Cmp(op,a,b) = &term.kind {
+                if let (Some(x),Some(y)) = (map(a),map(b)) {
+                    pushed.push(Bound::new(Kind::Cmp(*op,Box::new(x),Box::new(y)),Type::Bool,term.pos));
+                }
+            }
+        }
+        for b in pushed {
+            self.filter = Some(match self.filter.take() {
+                Some(f) => Bound::new(Kind::And(Box::new(f),Box::new(b)),Type::Bool,0),
+                None => b,
+            });
+        }
+    }
+
     /// EXISTS only needs the presence of a row. Its target expressions are
     /// never evaluated, but a global aggregate still produces its empty group.
     pub fn for_exists(&mut self) {
@@ -412,7 +457,7 @@ impl Engine {
             env.ctes.insert(c.name.name.clone(), (at, slots));
             ctes.push((at, plan));
         }
-        let (mut namespace, inputs) = join::bind_from(self, &env, &s.from, outer)?;
+        let (mut namespace, mut inputs) = join::bind_from(self, &env, &s.from, outer)?;
         let mut set = None;
         let mut targets = Vec::new();
         if let Some(compound) = &s.set {
@@ -464,6 +509,19 @@ impl Engine {
                     }
                 }
                 SelectItem::Expr { expr, alias } => {
+                    if let ExprKind::Function { name,args,.. } = &expr.kind {
+                        if name == "#field*" {
+                            let row = binder.bind(args.first().ok_or_else(no_transaction)?)?;
+                            let ty = self.objects.types.get(&row.ty.oid()).ok_or_else(no_transaction)?;
+                            if let named::Data::Composite(fields) = &ty.kind {
+                                for (i,(name,t)) in fields.iter().enumerate() {
+                                    let bound = Bound::new(Kind::Call(format!("#attr{}",i),vec![row.clone()]),*t,expr.position);
+                                    targets.push(Target { bound,name:name.clone(),origin:None,wire:None });
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     let bound = binder.bind(expr)?;
                     let bound = if resolve_unknown && bound.ty == Type::Unknown { binder.coerce_implicit(bound, Type::Text)? } else { bound };
                     let origin = match bound.kind {
@@ -548,6 +606,9 @@ impl Engine {
             for k in &sort { check_group(&k.bound, &group, &namespace, width, None)?; }
             if let Some(h) = &having { check_group(h, &group, &namespace, width, None)?; }
         }
+        if let ([input],Some(f)) = (inputs.as_mut_slice(),filter.as_ref()) {
+            if let Some(p) = input.projection() { p.push_filter(f); }
+        }
         Ok(Plan { inputs, ctes, set, width, targets, filter, group, aggregates, having, sort, distinct, limit, offset })
     }
 
@@ -580,7 +641,7 @@ impl Engine {
             out
         }).collect();
         let tag = format!("SELECT {}", rows.len());
-        let typed_rows = if self.params.is_some() && columns.iter().any(|c| Type::extended(c.type_oid).is_some()) {
+        let typed_rows = if self.params.is_some() && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some()) {
             values
         } else { Vec::new() };
         Ok(QueryResult { columns: Some(columns), rows, typed_rows, tag, notices: Vec::new() })

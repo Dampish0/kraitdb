@@ -5,6 +5,8 @@ use plpgsql::{Spi, Trigger, Var};
 
 pub(super) struct Events {
     table: String,
+    route: Option<views::Route>,
+    instead: bool,
     op: &'static str,
     triggers: Vec<Trigger>,
     after: Vec<(usize,Vec<Var>)>,
@@ -39,7 +41,12 @@ impl Engine {
         let projection = self.returning(name,items)?;
         let mut result = QueryResult::command(String::new());
         result.columns = projection.as_ref().map(|p| self.result_columns(p));
-        let e = Events { table: table.key(), op, triggers, after: Vec::new(), projection, result, count: 0 };
+        let instead = triggers.iter().any(|t| t.instead);
+        let key = table.key();
+        let route = if !instead && table.view.is_some() {
+            Some(self.route(table.clone(),op,cols)?)
+        } else { None };
+        let e = Events { table: key,route,instead, op, triggers, after: Vec::new(), projection, result, count: 0 };
         e.statement(self,true)?;
         Ok(e)
     }
@@ -53,7 +60,7 @@ impl Engine {
         };
         let mut vars = vec![record("old",old),record("new",new),
             Var::text("tg_op",op), Var::text("tg_name",&t.name),
-            Var::text("tg_when",if t.before { "BEFORE" } else { "AFTER" }),
+            Var::text("tg_when",if t.instead { "INSTEAD OF" } else if t.before { "BEFORE" } else { "AFTER" }),
             Var::text("tg_level",if t.row { "ROW" } else { "STATEMENT" }),
             Var::text("tg_table_name",&table.name), Var::text("tg_table_schema",self.space_name(table.schema)),
             Var::new("tg_nargs",Type::Int4,Value::Int4(i32::try_from(t.args.len()).unwrap_or(i32::MAX)))];
@@ -73,6 +80,12 @@ impl Engine {
 }
 
 impl Events {
+    pub fn view_rows(&self, db: &Engine) -> Result<Vec<(Option<store::Tid>,Row)>,SqlError> {
+        if let Some(route) = &self.route { return route.rows(db); }
+        let v = db.tables.get(&self.table).and_then(|t| t.view.as_ref()).ok_or_else(no_transaction)?;
+        Ok(db.expand(v)?.execute(&Execution::new(db),&[])?.into_iter().map(|r| (None,r)).collect())
+    }
+
     fn statement(&self, db: &mut Engine, before: bool) -> Result<(),SqlError> {
         for t in &self.triggers {
             if t.row || t.before != before { continue; }
@@ -108,13 +121,30 @@ impl Events {
                 if new.is_some() { new = Some(row); }
             }
         }
-        let (table,tx,settings) = db.writer(&self.table)?;
-        if let Some(row) = new.take() { new = Some(check_row(table,row)?); }
-        let changed = match (tid,&old,&new) {
-            (None,None,Some(row)) => { table.insert(tx,settings,row.clone())?; row }
-            (Some(id),Some(prev),Some(row)) => { table.update(tx,settings,id,prev,row)?; row }
-            (Some(id),Some(prev),None) => { table.delete(tx,settings,id,prev)?; prev }
-            _ => return Err(no_transaction()),
+        if let Some(row) = &mut new {
+            let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
+            for (c,v) in table.columns.iter().zip(row) {
+                if c.domain != 0 {
+                    apply_modifier(v,c.max_length)?;
+                    db.check_domain(c.domain,v)?;
+                }
+                if matches!(c.ty.element().unwrap_or(c.ty),Type::Named(_)) { *v = db.named_value(c.ty,v)?; }
+            }
+        }
+        let changed = if self.instead {
+            new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?
+        } else if let Some(route) = &mut self.route {
+            if !route.apply(db,tid,new.as_ref())? { return Ok(false); }
+            new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?
+        } else {
+            let (table,tx,settings) = db.writer(&self.table)?;
+            if let Some(row) = new.take() { new = Some(check_row(table,row)?); }
+            match (tid,&old,&new) {
+                (None,None,Some(row)) => { table.insert(tx,settings,row.clone())?; row }
+                (Some(id),Some(prev),Some(row)) => { table.update(tx,settings,id,prev,row)?; row }
+                (Some(id),Some(prev),None) => { table.delete(tx,settings,id,prev)?; prev }
+                _ => return Err(no_transaction()),
+            }
         };
         self.count = self.count.saturating_add(1);
         for (i,t) in self.triggers.iter().enumerate() {
@@ -133,6 +163,7 @@ impl Events {
     }
 
     pub fn fire(&mut self, db: &mut Engine) -> Result<(),SqlError> {
+        if let Some(route) = &mut self.route { route.base.fire(db)?; }
         for (i,vars) in std::mem::take(&mut self.after) {
             let t = self.triggers.get(i).ok_or_else(no_transaction)?;
             db.invoke(t.function_oid,Vec::new(),vars)?;

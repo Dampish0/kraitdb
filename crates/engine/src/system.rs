@@ -32,10 +32,10 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                     1002 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
-                columns.push(ColumnDef { dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
+                columns.push(ColumnDef { domain:0,dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
-        let table = Table { name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
+        let table = Table { view: None,name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
             primary_key: Vec::new(), indexes: Vec::new(), comments: BTreeMap::new() };
         out.insert(table.key(),table);
     }
@@ -113,13 +113,16 @@ pub(super) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
 }
 
 /// Stored expressions have already passed the parser and catalog depth checks.
-fn expression(e: &sql::Expr) -> Option<String> {
+pub(super) fn expression(e: &sql::Expr) -> Option<String> {
     use ExprKind::*;
     Some(match &e.kind {
         Null => "NULL".to_string(), Bool(b) => b.to_string(), Number(n) => n.clone(),
         String(s) => format!("'{}'",s.replace('\'',"''")),
         Binary {op,left,right} => format!("({} {} {})",expression(left)?,op.symbol(),expression(right)?),
         Cast {operand,type_name} => format!("{}::{}",expression(operand)?,type_name.name),
+        Column {name,..} => quote(name),
+        IsNull {operand,negated} => format!("({} IS {}NULL)",expression(operand)?,if *negated { "NOT " } else { "" }),
+        Function {name,star:true,..} => format!("{}(*)",name),
         Function {name,args,..} => {
             if name.starts_with("current_") { name.to_ascii_uppercase() }
             else {
@@ -152,22 +155,27 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
     let (oid,name,kind,n,am) = match index {
         Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len(),403),
         None => {
-            let kind = layout(t.oid).map_or("r",|v| v.0);
-            (t.oid,t.name.as_str(),kind,t.columns.len(),if kind == "r" { 2 } else { 0 })
+            let kind = match &t.view {
+                Some(v) if v.materialized => "m",
+                Some(_) => "v",
+                None => layout(t.oid).map_or("r",|v| v.0),
+            };
+            (t.oid,t.name.as_str(),kind,t.columns.len(),if matches!(kind,"r"|"m") { 2 } else { 0 })
         }
     };
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
         ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(10)),
         ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(0)),
         ("reltuples",Value::Float8(-1.0)),("relallvisible",I(0)),("reltoastrelid",id(0)),
-        ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text("p")),
-        ("relnatts",num(n)),("relchecks",I(0)),("relispopulated",B(true)),("relreplident",text(if kind=="r" {"d"} else {"n"})),
+        ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else { "p" })),
+        ("relnatts",num(n)),("relchecks",I(0)),("relispopulated",B(t.view.as_ref().map_or(true,|v| v.populated))),("relhasrules",B(t.view.is_some())),("relreplident",text(if matches!(kind,"r"|"m") {"d"} else {"n"})),
         ("relhastriggers",B(db.objects.triggers.values().any(|(tr,_)| tr.table_oid==oid))),("relrewrite",id(0))]);
 }
 
-fn attribute(rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool) {
+fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool) {
     let at = n.saturating_add(1);
-    let (ty,len) = wire(oid,column_number(n)).unwrap_or((c.ty.oid(),c.ty.size()));
+    let (ty,len) = wire(oid,column_number(n)).unwrap_or((if c.domain != 0 { c.domain } else { c.ty.oid() },c.ty.size()));
+    let len = if matches!(db.objects.types.get(&ty).map(|t| &t.kind),Some(named::Data::Enum(_))) { 4 } else { len };
     let align = match len { 1 => "c", 2 => "s", 8 => "d", _ => "i" };
     let storage = if matches!(ty,650|869|1700) { "m" } else if len < 0 { "x" } else { "p" };
     rows.push(&[("attrelid",id(oid)),("attname",text(&c.name)),("atttypid",id(ty)),("attnum",num(at)),
@@ -199,7 +207,7 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
     match rows.table.name.as_str() {
         "pg_class" => class(db,rows,t,Some(x)),
         "pg_attribute" => for (n,&k) in x.keys.iter().enumerate() {
-            if let Some(c) = t.columns.get(k) { attribute(rows,x.oid,n,c,true); }
+            if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true); }
         }
         "pg_indexes" => rows.push(&[("schemaname",text(db.space_name(t.schema))),("tablename",text(&t.name)),
             ("indexname",name),("indexdef",text(&indexdef(db,t,x,false)))]),
@@ -307,9 +315,20 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
         ("is_deferrable",yn(false)),("initially_deferred",yn(false)),("enforced",yn(true))];
     let name = rows.table.name.as_str();
     match name {
-        "tables" => {
+        "views" if t.kind() == "view" => {
+            if let Some(v) = &t.view {
+                let mut fields = base.to_vec();
+                let up = db.expand(v).map_or(false,|p| p.read_only().is_none());
+                let triggered = |op: &str| yn(db.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid && tr.instead && tr.events.iter().any(|e| e == op)));
+                fields.extend([("view_definition",text(&db.view_sql(t,false))),("check_option",text(if v.check.is_empty() { "NONE" } else { &v.check })),
+                    ("is_updatable",yn(up)),("is_insertable_into",yn(up)),("is_trigger_insertable_into",triggered("INSERT")),
+                    ("is_trigger_updatable",triggered("UPDATE")),("is_trigger_deletable",triggered("DELETE"))]);
+                rows.push(&fields);
+            }
+        }
+        "tables" if t.kind() != "materialized view" => {
             let mut fields = base.to_vec();
-            fields.extend([("table_type",text("BASE TABLE")),("is_insertable_into",yn(true)),("is_typed",yn(false))]);
+            fields.extend([("table_type",text(if t.view.is_some() { "VIEW" } else if t.schema == temporary::TEMP { "LOCAL TEMPORARY" } else { "BASE TABLE" })),("is_insertable_into",yn(true)),("is_typed",yn(false))]);
             rows.push(&fields);
         }
         "columns" => columns(rows,t,&base),
@@ -443,19 +462,27 @@ impl Engine {
                 }
             }
         }
+        if matches!(name,"pg_type"|"pg_enum"|"domains"|"pg_class"|"pg_attribute"|"pg_constraint") {
+            self.named_rows(&mut rows);
+        }
         if name == "pg_class" {
             for t in self.virtuals.values() { class(self,&mut rows,t,None); }
         } else if name == "pg_attribute" {
             for t in self.virtuals.values() {
                 self.check_cancel()?;
-                for (n,c) in t.columns.iter().enumerate() { attribute(&mut rows,t.oid,n,c,false); }
+                for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
             }
         }
         for t in self.tables.values() {
             self.check_cancel()?;
             match name {
+                "pg_type" => rows.push(&[("oid",id(t.oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),
+                    ("typowner",id(10)),("typlen",I(-1)),("typtype",text("c")),("typcategory",text("C")),
+                    ("typisdefined",B(true)),("typdelim",text(",")),("typrelid",id(t.oid)),("typelem",id(0)),
+                    ("typarray",id(0)),("typalign",text("d")),("typstorage",text("x")),("typcollation",id(0)),
+                    ("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]),
                 "pg_class" => class(self,&mut rows,t,None),
-                "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(&mut rows,t.oid,n,c,false); }
+                "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
                     if let Some(expr) = default_sql(c) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
@@ -465,7 +492,12 @@ impl Engine {
                 "pg_description" => for ((oid,n),comment) in &t.comments {
                     rows.push(&[("objoid",id(*oid)),("classoid",id(1259)),("objsubid",num(*n)),("description",text(comment))]);
                 }
-                "pg_tables" => rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
+                "pg_views" if t.kind()=="view" => rows.push(&[("schemaname",text(self.space_name(t.schema))),
+                    ("viewname",text(&t.name)),("viewowner",text(&t.owner)),("definition",text(&self.view_sql(t,false)))]),
+                "pg_matviews" if t.kind()=="materialized view" => rows.push(&[("schemaname",text(self.space_name(t.schema))),
+                    ("matviewname",text(&t.name)),("matviewowner",text(&t.owner)),("definition",text(&self.view_sql(t,false))),
+                    ("hasindexes",B(!t.indexes.is_empty())),("ispopulated",B(t.view.as_ref().map_or(false,|v| v.populated)))]),
+                "pg_tables" if t.view.is_none() => rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
                     ("tableowner",text(&t.owner)),("hastriggers",B(self.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid))),("hasindexes",B(!t.indexes.is_empty()))]),
                 _ if table.schema == 13317 => information(self,&mut rows,t),
                 _ => {}
@@ -642,5 +674,66 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+impl Engine {
+    fn named_rows(&self,rows: &mut Rows) {
+        use named::Data;
+        let name = rows.table.name.as_str();
+        for (&oid,t) in &self.objects.types {
+            let (kind,category,base,len,required,default) = match &t.kind {
+                Data::Composite(fields) => {
+                    if name == "pg_class" {
+                        rows.push(&[("oid",id(oid)),("relname",text(&t.name)),("relnamespace",id(t.schema)),("relowner",id(10)),
+                            ("relkind",text("c")),("reltype",id(oid)),("relam",id(0)),("relnatts",num(fields.len())),("relpersistence",text("p"))]);
+                    }
+                    if name == "pg_attribute" {
+                        for (i,(field,ty)) in fields.iter().enumerate() {
+                            attribute(self,rows,oid,i,&ColumnDef { domain:0,name:field.clone(),ty:*ty,max_length:None,
+                                dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false);
+                        }
+                    }
+                    ("c","C",0,-1,false,N)
+                }
+                Data::Enum(labels) => {
+                    if name == "pg_enum" {
+                        for (i,label) in labels.iter().enumerate() {
+                            rows.push(&[("oid",id(oid.wrapping_mul(65536).wrapping_add(i as u32))),("enumtypid",id(oid)),
+                                ("enumsortorder",Value::Float4(i as f32 + 1.0)),("enumlabel",text(label))]);
+                        }
+                    }
+                    ("e","E",0,4,false,N)
+                }
+                Data::Domain(d) => {
+                    let default = d.default.as_ref().and_then(expression).map_or(N,Value::Text);
+                    if name == "domains" {
+                        rows.push(&[("domain_catalog",text(&self.settings.database)),("domain_schema",text(self.space_name(t.schema))),
+                            ("domain_name",text(&t.name)),("data_type",text(d.ty.name())),
+                            ("domain_default",default.clone()),("udt_catalog",text(&self.settings.database)),("udt_schema",text("pg_catalog")),
+                            ("udt_name",text(d.ty.internal_name())),("dtd_identifier",text("1"))]);
+                    }
+                    if name == "pg_constraint" {
+                        for (i,(key,e)) in d.checks.iter().enumerate() {
+                            rows.push(&[("oid",id(oid.wrapping_mul(65536).wrapping_add(i as u32))),("conname",text(key)),
+                                ("connamespace",id(t.schema)),("contype",text("c")),("convalidated",B(true)),("conrelid",id(0)),
+                                ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(e).map_or(N,Value::Text))]);
+                        }
+                    }
+                    ("d",if d.ty.is_numeric() { "N" } else { "S" },d.ty.oid(),i32::from(d.ty.size()),d.required,default)
+                }
+            };
+            if name != "pg_type" { continue; }
+            rows.push(&[("oid",id(oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),("typowner",id(10)),
+                ("typlen",I(len)),("typbyval",B(len==4)),("typtype",text(kind)),("typcategory",text(category)),("typisdefined",B(true)),
+                ("typdelim",text(",")),("typrelid",id(if kind=="c" { oid } else { 0 })),("typelem",id(0)),
+                ("typarray",id(oid.saturating_add(1))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
+                ("typcollation",id(0)),("typbasetype",id(base)),("typnotnull",B(required)),("typdefault",default),
+                ("typtypmod",I(-1)),("typndims",I(0))]);
+            rows.push(&[("oid",id(oid.saturating_add(1))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
+                ("typowner",id(10)),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),
+                ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(oid)),("typarray",id(0)),("typalign",text("i")),
+                ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
+        }
     }
 }

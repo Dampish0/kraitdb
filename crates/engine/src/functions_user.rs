@@ -48,6 +48,7 @@ impl Engine {
 
 #[derive(Clone, Default)]
 pub(super) struct Catalog {
+    pub types: BTreeMap<u32,named::Named>,
     pub functions: BTreeMap<u32, Arc<Routine>>,
     programs: BTreeMap<u32, Arc<plpgsql::Program>>,
     legacy: Vec<u32>,
@@ -66,7 +67,11 @@ impl Catalog {
         };
         let text = std::str::from_utf8(src).map_err(|_| invalid())?;
         match parse_utility(text).map_err(|_| invalid())? {
-            Utility::Create(mut f) if tag == ROUTINE && function == 0 => {
+            Utility::Create(mut f) if tag == ROUTINE => {
+                if !f.named_result.is_empty() {
+                    if function < 16384 { return Err(invalid()); }
+                    f.outputs = vec![(String::new(),Type::Named(function))];
+                } else if function != 0 { return Err(invalid()); }
                 f.name = qualified(&f.name).name;
                 f.schema = parent;
                 self.install(oid, f)?;
@@ -193,6 +198,14 @@ impl Engine {
     fn create_routine(&mut self, mut f: Routine, src: &str) -> Result<QueryResult, SqlError> {
         let n = qualified(&f.name);
         f.schema = self.creation_schema(&n)?;
+        if f.schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary routines are not supported".to_string())); }
+        let mut result_oid = 0;
+        if !f.named_result.is_empty() {
+            let (ty,_,_) = self.resolve_column(&sql::parse_type(&f.named_result)?)?;
+            if !matches!(ty,Type::Named(_)) { return Err(SqlError::new("0A000","unsupported routine result".to_string())); }
+            result_oid = ty.oid();
+            f.outputs = vec![(String::new(),ty)];
+        }
         f.name = n.name;
         let args = inputs(&f.args);
         let mut id = None;
@@ -212,7 +225,7 @@ impl Engine {
             id = Some(oid);
         }
         if f.trigger && !args.is_empty() { return Err(SqlError::new("42P13", "trigger functions cannot have declared arguments".to_string())); }
-        let oid = self.save_object(id, ROUTINE, f.schema, 0, src)?;
+        let oid = self.save_object(id, ROUTINE, f.schema, result_oid, src)?;
         let tag = if f.procedure { "CREATE PROCEDURE" } else { "CREATE FUNCTION" };
         self.objects.install(oid, f)?;
         Ok(QueryResult::command(tag.to_string()))
@@ -300,6 +313,15 @@ impl Engine {
             }
             Utility::Trigger(mut t) => {
                 let table = self.writable(&qualified(&t.table))?;
+                if table.schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary triggers are not supported".to_string())); }
+                if t.instead && table.kind() != "view" {
+                    return Err(SqlError::new("42809",format!("\"{}\" is a table",table.name))
+                        .with_detail("Tables cannot have INSTEAD OF triggers.".to_string()));
+                }
+                if t.row && !t.instead && table.kind() == "view" {
+                    return Err(SqlError::new("42809",format!("\"{}\" is a view",table.name))
+                        .with_detail("Views cannot have row-level BEFORE or AFTER triggers.".to_string()));
+                }
                 t.table_oid = table.oid;
                 t.table = table.name.clone();
                 for col in &t.columns {
@@ -573,6 +595,12 @@ impl Engine {
             if f.outputs.is_empty() { return Ok(Vec::new()); }
             if !f.set { last.rows.truncate(1); }
             for row in &mut last.rows {
+                if let [(_,Type::Named(oid))] = f.outputs.as_slice() {
+                    let source = if let [v @ Value::Record(..)] = row.as_slice() { v.clone() }
+                        else { Value::Record(2249,last.columns.iter().zip(row.iter()).map(|((_,ty),v)| (*ty,v.clone())).collect()) };
+                    *row = vec![self.named_value(Type::Named(*oid),&source)?];
+                    continue;
+                }
                 if row.len() != f.outputs.len() { return Err(SqlError::new("42P13","return type mismatch in function declared result".to_string())); }
                 for ((v,(_,from)),(_,to)) in row.iter_mut().zip(&last.columns).zip(&f.outputs) {
                     *v = types::cast_in(v,*from,*to,self.clock()?)?;
@@ -757,19 +785,24 @@ impl Spi for Engine {
             return Ok(Var::record(name, self.lookup(&crate::builtin::object(t).ok_or_else(invalid)?)?.columns.iter()
                 .map(|c| Var::new(&c.name,c.ty,Value::Null).modified(c.max_length)).collect()));
         }
-        let (ty, modifier) = if let Some(path) = s.strip_suffix("%type") {
+        let (ty, modifier,domain) = if let Some(path) = s.strip_suffix("%type") {
             let (table,col) = path.rsplit_once('.').ok_or_else(|| SqlError::new("42703", "missing column name".to_string()))?;
             let c = self.lookup(&crate::builtin::object(table).ok_or_else(invalid)?)?.columns.iter().find(|c| c.name == col)
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{}\" does not exist",col)))?;
-            (c.ty,c.max_length)
+            (c.ty,c.max_length,c.domain)
         } else {
-            resolve_type(&sql::parse_type(spec)?)?
+            self.resolve_column(&sql::parse_type(spec)?)?
         };
-        Ok(Var::new(name,ty,Value::Null).modified(modifier))
+        let mut var = Var::new(name,ty,Value::Null).modified(modifier);
+        var.domain = domain;
+        Ok(var)
     }
+
+    fn domain(&self,id: u32,v: &Value) -> Result<(),SqlError> { self.check_domain(id,v) }
 
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value, SqlError> {
         let clock = self.clock()?;
+        if matches!(to,Type::Named(_)) { return self.named_value(to,value); }
         let mut v = match types::cast_in(value,from,to,clock) {
             // PL falls back to the source output and target input functions.
             Err(e) if e.code == "42846" => match self.settings.format(value) {

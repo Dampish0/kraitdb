@@ -12,6 +12,35 @@ use crate::namespace::{Namespace, Spaces, key};
 const VERSION: u8 = 5;
 const SCHEMA: u8 = 83;
 
+impl crate::named::Named {
+    pub fn save(&self, tx: &mut Txn, oid: u32) -> Result<(),SqlError> {
+        let mut w = Writer(vec![self.tag(),1]);
+        w.0.extend_from_slice(&self.schema.to_le_bytes());
+        w.short(self.history.len())?;
+        for src in &self.history { w.text(src)?; }
+        tx.catalog_put(oid,&w.0)
+    }
+
+    fn read(bytes: &[u8]) -> Result<Self,SqlError> {
+        let mut r = Reader(bytes);
+        let tag = r.byte()?;
+        if r.byte()? != 1 { return Err(invalid()); }
+        let schema = r.word()?;
+        let mut definition: Option<Self> = None;
+        for _ in 0..r.short()? {
+            let src = r.text()?;
+            let mut statements = sql::parse(&src).map_err(|_| invalid())?;
+            if let Some(sql::Statement::TypeDdl(n,a,_)) = statements.pop() {
+                if !statements.is_empty() { return Err(invalid()); }
+                if let Some(t) = &mut definition { t.alter(&a).map_err(|_| invalid())?; }
+                else { definition = Some(Self::new(schema,&n.name,&a).map_err(|_| invalid())?); }
+                definition.as_mut().ok_or_else(invalid)?.history.push(src);
+            } else { return Err(invalid()); }
+        }
+        definition.filter(|t| t.tag() == tag && r.0.is_empty()).ok_or_else(invalid)
+    }
+}
+
 impl Namespace {
     pub fn save(&self, tx: &mut Txn, oid: u32) -> Result<(), SqlError> {
         let mut w = Writer(vec![SCHEMA]);
@@ -39,6 +68,11 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
     let mut names = BTreeSet::new();
     for (oid, bytes) in tx.catalog_scan()? {
         super::params::check_cancel(cancel)?;
+        if matches!(bytes.first(),Some(124|125|126)) {
+            if oid < 16384 || !seen.insert(oid) { return Err(invalid()); }
+            objects.types.insert(oid,crate::named::Named::read(&bytes)?);
+            continue;
+        }
         if objects.load(oid, &bytes)? { if !seen.insert(oid) { return Err(invalid()); } continue; }
         if bytes.first() == Some(&SCHEMA) {
             if oid != 2200 && oid < 16384 { return Err(invalid()); }
@@ -73,13 +107,36 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
 
 impl Table {
     pub fn save(&self, tx: &mut Txn) -> Result<(), SqlError> {
-        let mut w = Writer(vec![VERSION]);
+        // The view envelope precedes a complete versioned table record.
+        let mut w = Writer(Vec::new());
+        if let Some(view) = &self.view {
+            w.0.push(if view.materialized { 121 } else { 120 });
+            w.flag(view.populated);
+            w.text(&view.check)?;
+            w.text(&view.source)?;
+            w.short(view.dependencies.len())?;
+            for &id in &view.dependencies { w.0.extend_from_slice(&id.to_le_bytes()); }
+        }
+        // OID extensions live outside the base format, including on views.
+        if self.columns.iter().any(|c| c.domain != 0 || matches!(c.ty.element().unwrap_or(c.ty),Type::Named(_))) {
+            w.0.push(123);
+            w.short(self.columns.len())?;
+            for c in &self.columns {
+                w.0.extend_from_slice(&c.domain.to_le_bytes());
+                let id = match c.ty.element().unwrap_or(c.ty) { Type::Named(id) => id, _ => 0 };
+                w.0.extend_from_slice(&id.to_le_bytes());
+            }
+        }
+        w.0.push(VERSION);
         w.text(&self.name)?;
         w.text(self.key_name.as_deref().unwrap_or(""))?;
         w.short(self.columns.len())?;
         for c in &self.columns {
             w.text(&c.name)?;
-            w.short(c.ty.oid() as usize)?;
+            let oid = if matches!(c.ty.element().unwrap_or(c.ty),Type::Named(_)) {
+                if c.ty.element().is_some() { 1009 } else { 25 }
+            } else { c.ty.oid() };
+            w.short(oid as usize)?;
             w.short(usize::from(c.dimensions))?;
             w.0.extend_from_slice(&c.typmod().to_le_bytes());
             w.flag(c.not_null);
@@ -274,13 +331,30 @@ impl<'a> Reader<'a> {
     }
 
     fn decode(&mut self, oid: u32) -> Result<(Table,bool), SqlError> {
-        let version = self.byte()?;
+        let mut version = self.byte()?;
+        let view = if matches!(version,120|121) {
+            let materialized = version == 121;
+            let populated = self.flag()?;
+            let check = self.text()?;
+            if !matches!(check.as_str(),""|"LOCAL"|"CASCADED") || (!materialized && !populated) { return Err(invalid()); }
+            let source = self.text()?;
+            let mut dependencies = Vec::new();
+            for _ in 0..self.short()? { dependencies.push(self.word()?); }
+            version = self.byte()?;
+            Some(crate::views::Definition { materialized,populated,check,source,dependencies })
+        } else { None };
+        let mut types = Vec::new();
+        if version == 123 {
+            for _ in 0..self.short()? { types.push((self.word()?,self.word()?)); }
+            version = self.byte()?;
+        }
         if !matches!(version, 1 | 2 | 3 | 4 | VERSION) { return Err(invalid()); }
         let name = self.text()?;
         let key = self.text()?;
         let key_name = if key.is_empty() { None } else { Some(key) };
         let count = self.short()?;
         if name.is_empty() || count > MAX_COLUMNS { return Err(invalid()); }
+        if !types.is_empty() && types.len() != count { return Err(invalid()); }
         let mut columns = Vec::new();
         let mut names = BTreeSet::new();
         for _ in 0..count {
@@ -310,7 +384,14 @@ impl<'a> Reader<'a> {
             };
             let not_null = self.flag()?;
             let default = if self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
-            let c = ColumnDef { dimensions, name, ty, max_length, not_null, default };
+            let (domain,id) = types.get(columns.len()).copied().unwrap_or((0,0));
+            let ty = match (id,ty) {
+                (0,t) => t,
+                (n,Type::Text) if n >= 16384 => Type::Named(n),
+                (n,Type::Array(25)) if n >= 16384 => Type::Array(n),
+                _ => return Err(invalid()),
+            };
+            let c = ColumnDef { domain,dimensions, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -374,7 +455,7 @@ impl<'a> Reader<'a> {
             }
         }
         if !self.0.is_empty() || (primary_key.is_empty() && key_name.is_some()) { return Err(invalid()); }
-        Ok((Table { schema, owner, comments, oid, name, columns, key_name, primary_key, indexes },old_keys))
+        Ok((Table { view,schema, owner, comments, oid, name, columns, key_name, primary_key, indexes },old_keys))
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {

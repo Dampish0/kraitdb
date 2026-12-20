@@ -3,10 +3,11 @@
 Krait resolves a relation by namespace OID and local identifier. Unqualified
 names use the connection's `search_path`. The default is `"$user", public`.
 Only existing schemas participate. Unless listed explicitly, `pg_catalog`
-comes first for reads. The first existing explicit entry is the creation
-target. Quoted identifiers can contain dots. There is no temporary storage
-manager yet. An absent `pg_temp` is skipped, and CREATE TEMP TABLE is still
-unsupported.
+precedes ordinary schemas for reads. The first existing explicit entry is the creation
+target. Quoted identifiers can contain dots. The session's temporary namespace precedes
+the implicit catalog entry unless the path explicitly positions pg_temp.
+The writer attaches this namespace only during the owning session's batch.
+See [objects](objects.md).
 
 ```sql
 CREATE SCHEMA inventory;
@@ -31,8 +32,29 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 4 | Legacy table. An exact end after the indexes identifies the types/PL layout. Otherwise a complete namespace trailer is required. |
 | 5 | Current table, with a little-endian u16 declared array rank after each column type OID, element typmods and mandatory namespace trailer |
 | 83 | Namespace |
+| 120 | View envelope followed by the relation definition |
+| 121 | Materialized view envelope followed by the relation definition |
+| 123 | Column type extension followed by the base table version |
+| 124 | Enum definition and changes |
+| 125 | Domain definition and changes |
+| 126 | Composite definition |
 | 241 | Routine |
 | 242, 243 | Enabled and disabled trigger, respectively |
+
+A view envelope contains a populated flag, check option and SELECT text,
+then a u16 count and u32 OIDs for the direct FROM entries. A column type
+extension contains a u16 column count and two u32 OIDs per column, for
+the domain and named scalar respectively. Zero indicates absence. The
+underlying table uses text or text[] as a placeholder for a named scalar
+or its array. An envelope may contain an extension. Both precede the
+ordinary table version byte so the table layout can evolve independently.
+
+Named type records contain version 1, the u32 namespace, a u16 statement
+count and length-prefixed SQL for CREATE and subsequent ALTERs. The next
+OID after the type is reserved for its array. Row tags 30, 31 and 32 store
+enums, flat records and enum arrays. Enum rows preserve both the rank
+and label. On ALTER the engine rewrites changed values and index keys.
+Temporary definitions use the same encodings inside the session only.
 
 The trailer stores a little-endian namespace OID, owner name and counted
 comments keyed by object OID and column number (zero for a table or index).
@@ -44,7 +66,7 @@ including those in the catalog branch's v4.
 
 Routine and trigger records have an independent second byte. Version 1
 contains UTF-8 definition SQL in public. Version 2 prefixes the SQL with
-two little-endian u32 values. Routines store the namespace OID and zero.
+two little-endian u32 values. Routines store the namespace OID and a named result type OID or zero.
 Triggers store the table OID and function OID. Recovery resolves v1 links
 after the catalog scan. Startup persists the trigger links before any table
 can change namespaces. Record size limits still apply. There is no downgrade.
@@ -100,8 +122,8 @@ for total size. There is no separate PostgreSQL TOAST relation.
   database name is still an alias for the single database. There is no
   separate storage or template cloning.
 - Register casts use integer values internally with symbolic display at the
-  query boundary. User-defined types, composite row types and stored reg*
-  columns remain incomplete.
+  query boundary. Named types and table row types have catalog entries. Stored reg*
+  columns and nested composite types remain incomplete.
 
 ## Utility statements
 
@@ -120,7 +142,7 @@ with a top-level sort or limit in the CTE.
 
 Use disposable empty databases, the cached postgres:17-alpine image and
 the reference server from tests/e2e/reference.sh. The psql runner compares
-the complete stdout from fourteen meta-commands with the PostgreSQL recording.
+the complete stdout from the psql script with the PostgreSQL recording.
 The dump runner uses pg_dump and psql from the same image, with
 ON_ERROR_STOP enabled for restores. It compares SHA-256 of ordered COPY
 streams for each table. KRAIT_PORT defaults to 47391 and KRAIT_RESTORE_PORT
@@ -133,9 +155,11 @@ python -B tests/clients/pgdump.py
 ```
 
 The fixture includes SQL and trigger functions, a row trigger, array, range,
-network and UUID columns, two schemas and comments. Each restore checks the
+network and UUID columns, two schemas, comments, a view, a materialized view,
+an enum, a domain and a composite column. Each restore checks the
 function result, trigger effect and table comment. The full restore also
-compares ordered COPY checksums. Thirteen of fourteen psql commands match exactly. The runner reports a
+compares ordered COPY checksums. All commands added for user objects match
+after normalizing the temporary schema suffix. The runner reports a
 difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
-and reports 16 kB for goods. Krait has one 8192-byte heap page. Both
+and reports 16 kB for goods and shipments. Krait has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.

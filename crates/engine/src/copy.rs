@@ -7,6 +7,8 @@ pub struct CopyTarget {
     defaults: Vec<Option<Bound>>,
     pub columns: Vec<(String, Type)>,
     slots: Vec<usize>,
+    domains: Vec<u32>,
+    pub invalid_field: Option<usize>,
 }
 
 impl Engine {
@@ -27,13 +29,14 @@ impl Engine {
         }
         let mut defaults = Vec::new();
         for (i,c) in table.columns.iter().enumerate() {
-            defaults.push(if slots.contains(&i) { None } else { Some(bind_default(c)?) });
+            defaults.push(if slots.contains(&i) { None } else { Some(self.column_default(c)?) });
         }
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
+        let domains = slots.iter().filter_map(|&i| table.columns.get(i).map(|c| c.domain)).collect();
         let mark = self.tx()?.mark();
         self.dirty = true;
         let events = self.events(name, "INSERT", &[], &[])?;
-        Ok(CopyTarget { mark, events, defaults, columns, slots })
+        Ok(CopyTarget { mark, events, defaults, columns, slots,domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
@@ -48,7 +51,14 @@ impl Engine {
         for (slot, default) in row.iter_mut().zip(&target.defaults) {
             if let Some(b) = default { *slot = eval(&Execution::new(self), b, &[], &[])?; }
         }
-        for (&i, value) in target.slots.iter().zip(values) {
+        for (field,(&i, value)) in target.slots.iter().zip(values).enumerate() {
+            if let Some(&id) = target.domains.get(field) {
+                if id != 0 {
+                    target.invalid_field = Some(field);
+                    self.check_domain(id,&value)?;
+                    target.invalid_field = None;
+                }
+            }
             if let Some(slot) = row.get_mut(i) { *slot = value; }
         }
         target.events.write(self,None,None,Some(row))

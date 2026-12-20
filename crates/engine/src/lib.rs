@@ -2,6 +2,10 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod definition;
+mod views;
+mod named;
+mod temporary;
+pub use temporary::Temporary;
 mod functions_user;
 mod trigger;
 use std::cell::{RefCell, Ref};
@@ -105,6 +109,8 @@ pub struct Engine {
     patterns: std::sync::Mutex<regex::Cache>,
     tx_start: i64,
     stmt_start: i64,
+    temporary: Temporary,
+    view_depth: std::cell::Cell<usize>,
     spaces: namespace::Spaces,
     virtuals: std::sync::Arc<BTreeMap<String,Table>>,
     started: i64,
@@ -315,7 +321,7 @@ impl Engine {
     pub fn from_store(store: Store, replication: Option<std::sync::Arc<repl::Node>>) -> Result<Engine, SqlError> {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        let mut engine = Engine { settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+        let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, admin: false,
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
             locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), explicit: false, stale: false, dirty: false, params: None, cancel: None };
@@ -396,7 +402,9 @@ impl Engine {
             let store = self.store.as_ref().ok_or_else(|| SqlError::new("57P01", "server is shutting down".to_string()))?;
             self.tx_start = micros()?;
             self.settings.begin(self.replication.as_ref().map_or(false, |node| node.standby()));
-            *self.batch.get_mut() = Some(store.begin()?);
+            let mut tx = store.begin()?;
+            tx.temp = std::mem::take(&mut self.temporary.data);
+            *self.batch.get_mut() = Some(tx);
         }
         if self.stale {
             self.reload_transaction()?;
@@ -409,16 +417,20 @@ impl Engine {
         self.explicit = false;
         if let Some(mut tx) = self.batch.get_mut().take() {
             let dirty = std::mem::take(&mut self.dirty);
+            let data = std::mem::take(&mut tx.temp);
             if !commit {
+                self.finish_temporary(data,false)?;
                 self.stale |= dirty;
                 return tx.abort();
             }
             if let Err(e) = tx.commit() {
+                self.finish_temporary(data,false)?;
                 self.stale |= dirty;
                 // After a failed sync only recovery can resolve the decision.
                 if e.code != "08007" { tx.abort()?; }
                 return Err(e);
             }
+            self.finish_temporary(data,true)?;
         }
         Ok(())
     }
@@ -476,7 +488,7 @@ impl Engine {
     }
 
     fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        if matches!(statement, Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
+        if matches!(statement, Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
             | Statement::Alter(..) | Statement::CreateIndex(_) | Statement::DropIndex(_)) {
             self.invalidate();
         }
@@ -492,7 +504,13 @@ impl Engine {
             Statement::DropSchema(..) => "DROP SCHEMA",
             Statement::RenameSchema(..) => "ALTER SCHEMA",
             Statement::Comment(..) => "COMMENT",
-            Statement::CreateTable(_) => "CREATE TABLE",
+            Statement::TypeDdl(..) => "CREATE TYPE",
+            Statement::DropType(..) => "DROP TYPE",
+            Statement::View(v) => if v.materialized { "CREATE MATERIALIZED VIEW" } else { "CREATE VIEW" },
+            Statement::Refresh(..) => "REFRESH MATERIALIZED VIEW",
+            Statement::AlterView(..) => "ALTER VIEW",
+            Statement::DropView(..) => "DROP VIEW",
+            Statement::Temporary(..) | Statement::CreateTable(_) => "CREATE TABLE",
             Statement::DropTable(_) => "DROP TABLE",
             Statement::CreateIndex(_) => "CREATE INDEX",
             Statement::DropIndex(_) => "DROP INDEX",
@@ -561,6 +579,13 @@ impl Engine {
             Statement::Explain(inner) => self.explain(inner),
             Statement::CreateIndex(s) => self.create_index(s),
             Statement::DropIndex(s) => self.drop_index(s),
+            Statement::TypeDdl(n,a,src) => self.type_ddl(n,a,src),
+            Statement::DropType(d,domain) => self.drop_type(d,*domain),
+            Statement::View(v) => self.create_view(v),
+            Statement::Refresh(n,c,data) => self.refresh_view(n,*c,*data),
+            Statement::DropView(d,m) => self.drop_relations(d,if *m { "materialized view" } else { "view" }),
+            Statement::AlterView(n,a) => self.alter_view(n,a),
+            Statement::Temporary(t,a,q) => self.temporary_table(t,*a,q.as_deref()),
             Statement::CreateTable(s) => self.create_table(s),
             Statement::DropTable(s) => self.drop_table(s),
             Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => {
@@ -647,7 +672,7 @@ impl Engine {
                         if b.ty == Type::Unknown { *b = binder.assign(b.clone(), column)?; }
                         projection.push(binder.assign(Bound::new(Kind::Column(n), b.ty, b.pos), column)?);
                     } else {
-                        projection.push(bind_default(column)?);
+                        projection.push(self.column_default(column)?);
                     }
                 }
                 return Ok(InsertPlan::Select(plan, projection));
@@ -655,7 +680,7 @@ impl Engine {
             InsertSource::DefaultValues => {
                 let mut row = Vec::new();
                 for column in &table.columns {
-                    row.push(bind_default(column)?);
+                    row.push(self.column_default(column)?);
                 }
                 bound_rows.push(row);
             }
@@ -703,7 +728,7 @@ impl Engine {
                         };
                         let b = match expr {
                             Some(b) => binder.assign(b, column)?,
-                            None => bind_default(column)?,
+                            None => self.column_default(column)?,
                         };
                         if let Some(slot) = given.get_mut(index) {
                             *slot = Some(b);
@@ -714,7 +739,7 @@ impl Engine {
                         match slot {
                             Some(b) => row.push(b),
                             None => match table.columns.get(index) {
-                                Some(column) => row.push(bind_default(column)?),
+                                Some(column) => row.push(self.column_default(column)?),
                                 None => {}
                             },
                         }
@@ -783,7 +808,7 @@ impl Engine {
             };
             let b = match value {
                 Some(b) => binder.assign(b, def)?,
-                None => bind_default(def)?,
+                None => self.column_default(def)?,
             };
             assignments.push((index, b));
         }
@@ -809,6 +834,7 @@ impl Engine {
         let columns: Vec<_> = s.assignments.iter().map(|a| a.column.name.clone()).collect();
         let mut events = self.events(&s.table.name, "UPDATE", &columns, &s.returning)?;
         let table = self.lookup(&s.table.name)?;
+        if table.view.is_some() { return self.change_view(events,filter,Some(assignments)); }
         // Evaluate subqueries against the pre-statement heap, even when
         // they refer back to the target of this UPDATE.
         let mut pending = Vec::new();
@@ -852,6 +878,7 @@ impl Engine {
     fn delete_bound(&mut self, s: &Delete, filter: &Option<Bound>) -> Result<QueryResult, SqlError> {
         let mut events = self.events(&s.table.name, "DELETE", &[], &s.returning)?;
         let table = self.lookup(&s.table.name)?;
+        if table.view.is_some() { return self.change_view(events,filter,None); }
         let mut pending = Vec::new();
         let plan = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
         plan.scan(self, table, filter.as_ref().map_or(false, Bound::can_call), |tid, row| {
@@ -931,9 +958,9 @@ impl Engine {
         }
         let mut columns: Vec<ColumnDef> = Vec::new();
         for (i, c) in s.columns.iter().enumerate() {
-            let (ty, max_length) = resolve_type(&c.type_name)?;
+            let (ty, max_length,domain) = self.resolve_column(&c.type_name)?;
             columns.push(ColumnDef {
-                dimensions: c.type_name.dimensions, name: c.name.name.clone(),
+                domain,dimensions: c.type_name.dimensions, name: c.name.name.clone(),
                 ty,
                 max_length,
                 not_null: c.not_null || primary_key.contains(&i),
@@ -948,9 +975,9 @@ impl Engine {
         }
 
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
-        let oid = tx.create_relation()?;
+        let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { schema, owner: self.settings.user.clone(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        let mut table = Table { view: None,schema, owner: self.settings.user.clone(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
         if !table.primary_key.is_empty() { self.primary(&mut table)?; }
         for c in &s.columns {
             if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()])?; }
@@ -962,7 +989,11 @@ impl Engine {
     }
 
     fn drop_table(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
-        let mut result = QueryResult::command(String::from("DROP TABLE"));
+        self.drop_relations(s,"table")
+    }
+
+    fn drop_relations(&mut self, s: &DropTable, kind: &str) -> Result<QueryResult, SqlError> {
+        let mut result = QueryResult::command(format!("DROP {}",kind.to_ascii_uppercase()));
         for name in &s.names {
             if let Some(schema) = &name.schema {
                 if self.space_id(schema).is_none() {
@@ -983,6 +1014,8 @@ impl Engine {
             namespace::allow(schema)?;
             match self.tables.remove(&namespace::key(schema,&name.name)) {
                 Some(table) => {
+                    if table.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",table.name,kind))); }
+                    self.dependents(&table,None,s.cascade,&mut result)?;
                     self.remove_triggers(table.oid, None)?;
                     let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
                     for index in table.indexes { tx.drop_relation(index.oid)?; }
@@ -998,13 +1031,13 @@ impl Engine {
                             "NOTICE",
                             SqlError::new(
                                 codes::SUCCESSFUL_COMPLETION,
-                                format!("table \"{}\" does not exist, skipping", name.name),
+                                format!("{} \"{}\" does not exist, skipping",kind,name.name),
                             ),
                         );
                     } else {
                         return Err(SqlError::new(
                             codes::UNDEFINED_TABLE,
-                            format!("table \"{}\" does not exist", name.name),
+                            format!("{} \"{}\" does not exist",kind,name.name),
                         ));
                     }
                 }
@@ -1017,6 +1050,26 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_boundaries() {
+        let mut db = database("objects");
+        assert!(run(&mut db,"create table src(id int primary key,n int); create view v as select id from src").is_ok());
+        let err = run(&mut db,"alter table src drop column id").err();
+        assert!(err.map_or(false,|e| e.code == "2BP01" && e.detail.as_deref() == Some("view v depends on column id of table src")));
+        assert!(run(&mut db,"alter table src drop column n; insert into v values(1)").is_ok());
+        assert!(run(&mut db,"create materialized view mv as select id from v; create unique index mv_key on mv(id)").is_ok());
+        assert!(run(&mut db,"begin; delete from v; refresh materialized view concurrently mv; rollback").is_ok());
+        assert!(rows(&mut db,"table mv") == vec![vec![s("1")]]);
+        // ROLLBACK inside a batch starts a fresh implicit transaction.
+        // Match ReadyForQuery before the independent session-local writes.
+        assert!(db.end_batch(true).is_ok());
+        assert!(run(&mut db,"create temp table src(id int primary key); insert into src values(2)").is_ok());
+        assert!(rows(&mut db,"table v") == vec![vec![s("1")]]);
+        assert!(run(&mut db,"begin; update src set id=3; rollback").is_ok());
+        assert!(rows(&mut db,"select id from src where id=2") == vec![vec![s("2")]]);
+        assert!(db.close().is_ok());
+    }
 
     #[test]
     fn catalog_visibility_and_write_barrier() {

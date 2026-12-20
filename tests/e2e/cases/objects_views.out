@@ -1,0 +1,600 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE ov_t (id integer PRIMARY KEY, n integer, label text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+INSERT INTO ov_t VALUES (1,5,'one'),(2,10,'two'),(3,NULL,'three');
+--
+tag: INSERT 0 3
+
+=== #3 (line 3)
+CREATE VIEW ov_v AS SELECT * FROM ov_t;
+--
+tag: CREATE VIEW
+
+=== #4 (line 4)
+SELECT pg_get_viewdef('ov_v'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    n,\n    label\n   FROM ov_t;"
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT definition FROM pg_views WHERE viewname='ov_v';
+--
+columns: definition (text 25)
+row: " SELECT id,\n    n,\n    label\n   FROM ov_t;"
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT table_name,check_option,is_updatable,is_insertable_into FROM information_schema.views WHERE table_name='ov_v';
+--
+columns: table_name (name 19) | check_option (varchar 1043) | is_updatable (varchar 1043) | is_insertable_into (varchar 1043)
+row: ov_v | NONE | YES | YES
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT relname,relkind FROM pg_class WHERE relname='ov_v';
+--
+columns: relname (name 19) | relkind (char 18)
+row: ov_v | v
+tag: SELECT 1
+
+=== #8 (line 8)
+EXPLAIN (COSTS OFF) SELECT * FROM ov_v WHERE id=2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ov_t_pkey on ov_t
+row: "  Index Cond: (id = 2)"
+tag: EXPLAIN
+
+=== #9 (line 9)
+DROP TABLE ov_t;
+--
+ERROR 2BP01 cannot drop table ov_t because other objects depend on it
+
+=== #10 (line 10)
+ALTER TABLE ov_t DROP COLUMN n;
+--
+ERROR 2BP01 cannot drop column n of table ov_t because other objects depend on it
+
+=== #11 (line 11)
+CREATE OR REPLACE VIEW ov_v AS SELECT * FROM ov_t WHERE n>0 WITH LOCAL CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #12 (line 12)
+SELECT pg_get_viewdef('ov_v'::regclass,true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    n,\n    label\n   FROM ov_t\n  WHERE n > 0;"
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT * FROM ov_v ORDER BY id;
+--
+columns: id (int4 23) | n (int4 23) | label (text 25)
+row: 1 | 5 | one
+row: 2 | 10 | two
+tag: SELECT 2
+
+=== #14 (line 14)
+UPDATE ov_v SET n=-1 WHERE id=1;
+--
+ERROR 44000 new row violates check option for view "ov_v"
+
+=== #15 (line 15)
+INSERT INTO ov_v VALUES (4,-1,'bad');
+--
+ERROR 44000 new row violates check option for view "ov_v"
+
+=== #16 (line 16)
+INSERT INTO ov_v VALUES (4,1,'four');
+--
+tag: INSERT 0 1
+
+=== #17 (line 17)
+UPDATE ov_v SET n=n+1 WHERE id=4;
+--
+tag: UPDATE 1
+
+=== #18 (line 18)
+DELETE FROM ov_v WHERE id=1;
+--
+tag: DELETE 1
+
+=== #19 (line 19)
+TABLE ov_v;
+--
+columns: id (int4 23) | n (int4 23) | label (text 25)
+row: 2 | 10 | two
+row: 4 | 2 | four
+tag: SELECT 2
+
+=== #20 (line 20)
+CREATE VIEW ov_child(i,v) AS SELECT id,n FROM ov_v WHERE n < 20 WITH CASCADED CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #21 (line 21)
+INSERT INTO ov_child VALUES (5,25);
+--
+ERROR 44000 new row violates check option for view "ov_child"
+
+=== #22 (line 22)
+SELECT * FROM ov_child ORDER BY i;
+--
+columns: i (int4 23) | v (int4 23)
+row: 2 | 10
+row: 4 | 2
+tag: SELECT 2
+
+=== #23 (line 23)
+DROP VIEW ov_v;
+--
+ERROR 2BP01 cannot drop view ov_v because other objects depend on it
+
+=== #24 (line 24)
+DROP VIEW ov_child;
+--
+tag: DROP VIEW
+
+=== #25 (line 25)
+CREATE OR REPLACE VIEW ov_v AS SELECT id,n FROM ov_t;
+--
+ERROR 42P16 cannot drop columns from view
+
+=== #26 (line 26)
+ALTER VIEW ov_v RENAME COLUMN label TO lbl;
+--
+tag: ALTER VIEW
+
+=== #27 (line 27)
+ALTER VIEW ov_v RENAME TO ov_new;
+--
+tag: ALTER VIEW
+
+=== #28 (line 28)
+CREATE SCHEMA ov_space;
+--
+tag: CREATE SCHEMA
+
+=== #29 (line 29)
+ALTER VIEW ov_new SET SCHEMA ov_space;
+--
+tag: ALTER VIEW
+
+=== #30 (line 30)
+SELECT id,lbl FROM ov_space.ov_new ORDER BY id;
+--
+columns: id (int4 23) | lbl (text 25)
+row: 2 | two
+row: 4 | four
+tag: SELECT 2
+
+=== #31 (line 31)
+DROP VIEW ov_space.ov_new;
+--
+tag: DROP VIEW
+
+=== #32 (line 32)
+DROP SCHEMA ov_space;
+--
+tag: DROP SCHEMA
+
+=== #33 (line 33)
+DROP VIEW IF EXISTS ov_v;
+--
+notice: NOTICE 00000 view "ov_v" does not exist, skipping
+tag: DROP VIEW
+
+=== #34 (line 34)
+CREATE VIEW ov_ag AS SELECT count(*) AS n FROM ov_t;
+--
+tag: CREATE VIEW
+
+=== #35 (line 35)
+UPDATE ov_ag SET n=1;
+--
+ERROR 55000 cannot update view "ov_ag"
+
+=== #36 (line 36)
+DELETE FROM ov_ag;
+--
+ERROR 55000 cannot delete from view "ov_ag"
+
+=== #37 (line 37)
+INSERT INTO ov_ag VALUES(1);
+--
+ERROR 55000 cannot insert into view "ov_ag"
+
+=== #38 (line 38)
+DROP VIEW ov_ag;
+--
+tag: DROP VIEW
+
+=== #39 (line 39)
+CREATE VIEW ov_proxy AS SELECT id,n FROM ov_t;
+--
+tag: CREATE VIEW
+
+=== #40 (line 40)
+CREATE FUNCTION ov_fn() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO ov_t(id,n) VALUES (NEW.id,NEW.n+1); RETURN NEW; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #41 (line 41)
+CREATE TRIGGER ov_ins INSTEAD OF INSERT ON ov_proxy FOR EACH ROW EXECUTE FUNCTION ov_fn();
+--
+tag: CREATE TRIGGER
+
+=== #42 (line 42)
+INSERT INTO ov_proxy VALUES (10,3);
+--
+tag: INSERT 0 1
+
+=== #43 (line 43)
+SELECT n FROM ov_t WHERE id=10;
+--
+columns: n (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #44 (line 44)
+DROP VIEW ov_proxy;
+--
+tag: DROP VIEW
+
+=== #45 (line 45)
+DROP FUNCTION ov_fn();
+--
+tag: DROP FUNCTION
+
+=== #46 (line 46)
+CREATE TEMP VIEW ov_tv AS SELECT id FROM ov_t;
+--
+tag: CREATE VIEW
+
+=== #47 (line 47)
+SELECT * FROM ov_tv ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+row: 4
+row: 10
+tag: SELECT 4
+
+=== #48 (line 48)
+DROP VIEW ov_tv;
+--
+tag: DROP VIEW
+
+=== #49 (line 49)
+CREATE VIEW ov_0 (key_id,amount) AS SELECT id,n FROM ov_t WHERE n >= 10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #50 (line 50)
+SELECT * FROM ov_0 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 2 | 10
+tag: SELECT 1
+
+=== #51 (line 51)
+INSERT INTO ov_0 VALUES (100,9);
+--
+ERROR 44000 new row violates check option for view "ov_0"
+
+=== #52 (line 52)
+INSERT INTO ov_0 VALUES (110,10);
+--
+tag: INSERT 0 1
+
+=== #53 (line 53)
+INSERT INTO ov_0 VALUES (120,11);
+--
+tag: INSERT 0 1
+
+=== #54 (line 54)
+UPDATE ov_0 SET amount=10 WHERE key_id=100;
+--
+tag: UPDATE 0
+
+=== #55 (line 55)
+SELECT * FROM ov_0 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 2 | 10
+row: 110 | 10
+row: 120 | 11
+tag: SELECT 3
+
+=== #56 (line 56)
+DELETE FROM ov_0 WHERE key_id>100;
+--
+tag: DELETE 2
+
+=== #57 (line 57)
+DROP VIEW ov_0;
+--
+tag: DROP VIEW
+
+=== #58 (line 58)
+CREATE VIEW ov_1 (key_id,amount) AS SELECT id,n FROM ov_t WHERE n > 10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #59 (line 59)
+SELECT * FROM ov_1 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+tag: SELECT 0
+
+=== #60 (line 60)
+INSERT INTO ov_1 VALUES (101,9);
+--
+ERROR 44000 new row violates check option for view "ov_1"
+
+=== #61 (line 61)
+INSERT INTO ov_1 VALUES (111,10);
+--
+ERROR 44000 new row violates check option for view "ov_1"
+
+=== #62 (line 62)
+INSERT INTO ov_1 VALUES (121,11);
+--
+tag: INSERT 0 1
+
+=== #63 (line 63)
+UPDATE ov_1 SET amount=10 WHERE key_id=101;
+--
+tag: UPDATE 0
+
+=== #64 (line 64)
+SELECT * FROM ov_1 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 121 | 11
+tag: SELECT 1
+
+=== #65 (line 65)
+DELETE FROM ov_1 WHERE key_id>100;
+--
+tag: DELETE 1
+
+=== #66 (line 66)
+DROP VIEW ov_1;
+--
+tag: DROP VIEW
+
+=== #67 (line 67)
+CREATE VIEW ov_2 (key_id,amount) AS SELECT id,n FROM ov_t WHERE n < 10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #68 (line 68)
+SELECT * FROM ov_2 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 4 | 2
+row: 10 | 4
+tag: SELECT 2
+
+=== #69 (line 69)
+INSERT INTO ov_2 VALUES (102,9);
+--
+tag: INSERT 0 1
+
+=== #70 (line 70)
+INSERT INTO ov_2 VALUES (112,10);
+--
+ERROR 44000 new row violates check option for view "ov_2"
+
+=== #71 (line 71)
+INSERT INTO ov_2 VALUES (122,11);
+--
+ERROR 44000 new row violates check option for view "ov_2"
+
+=== #72 (line 72)
+UPDATE ov_2 SET amount=10 WHERE key_id=102;
+--
+ERROR 44000 new row violates check option for view "ov_2"
+
+=== #73 (line 73)
+SELECT * FROM ov_2 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 4 | 2
+row: 10 | 4
+row: 102 | 9
+tag: SELECT 3
+
+=== #74 (line 74)
+DELETE FROM ov_2 WHERE key_id>100;
+--
+tag: DELETE 1
+
+=== #75 (line 75)
+DROP VIEW ov_2;
+--
+tag: DROP VIEW
+
+=== #76 (line 76)
+CREATE VIEW ov_3 (key_id,amount) AS SELECT id,n FROM ov_t WHERE n <= 10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #77 (line 77)
+SELECT * FROM ov_3 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 2 | 10
+row: 4 | 2
+row: 10 | 4
+tag: SELECT 3
+
+=== #78 (line 78)
+INSERT INTO ov_3 VALUES (103,9);
+--
+tag: INSERT 0 1
+
+=== #79 (line 79)
+INSERT INTO ov_3 VALUES (113,10);
+--
+tag: INSERT 0 1
+
+=== #80 (line 80)
+INSERT INTO ov_3 VALUES (123,11);
+--
+ERROR 44000 new row violates check option for view "ov_3"
+
+=== #81 (line 81)
+UPDATE ov_3 SET amount=10 WHERE key_id=103;
+--
+tag: UPDATE 1
+
+=== #82 (line 82)
+SELECT * FROM ov_3 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 2 | 10
+row: 4 | 2
+row: 10 | 4
+row: 103 | 10
+row: 113 | 10
+tag: SELECT 5
+
+=== #83 (line 83)
+DELETE FROM ov_3 WHERE key_id>100;
+--
+tag: DELETE 2
+
+=== #84 (line 84)
+DROP VIEW ov_3;
+--
+tag: DROP VIEW
+
+=== #85 (line 85)
+CREATE VIEW ov_4 (key_id,amount) AS SELECT id,n FROM ov_t WHERE n = 10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #86 (line 86)
+SELECT * FROM ov_4 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 2 | 10
+tag: SELECT 1
+
+=== #87 (line 87)
+INSERT INTO ov_4 VALUES (104,9);
+--
+ERROR 44000 new row violates check option for view "ov_4"
+
+=== #88 (line 88)
+INSERT INTO ov_4 VALUES (114,10);
+--
+tag: INSERT 0 1
+
+=== #89 (line 89)
+INSERT INTO ov_4 VALUES (124,11);
+--
+ERROR 44000 new row violates check option for view "ov_4"
+
+=== #90 (line 90)
+UPDATE ov_4 SET amount=10 WHERE key_id=104;
+--
+tag: UPDATE 0
+
+=== #91 (line 91)
+SELECT * FROM ov_4 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 2 | 10
+row: 114 | 10
+tag: SELECT 2
+
+=== #92 (line 92)
+DELETE FROM ov_4 WHERE key_id>100;
+--
+tag: DELETE 1
+
+=== #93 (line 93)
+DROP VIEW ov_4;
+--
+tag: DROP VIEW
+
+=== #94 (line 94)
+CREATE VIEW ov_5 (key_id,amount) AS SELECT id,n FROM ov_t WHERE n <> 10 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #95 (line 95)
+SELECT * FROM ov_5 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 4 | 2
+row: 10 | 4
+tag: SELECT 2
+
+=== #96 (line 96)
+INSERT INTO ov_5 VALUES (105,9);
+--
+tag: INSERT 0 1
+
+=== #97 (line 97)
+INSERT INTO ov_5 VALUES (115,10);
+--
+ERROR 44000 new row violates check option for view "ov_5"
+
+=== #98 (line 98)
+INSERT INTO ov_5 VALUES (125,11);
+--
+tag: INSERT 0 1
+
+=== #99 (line 99)
+UPDATE ov_5 SET amount=10 WHERE key_id=105;
+--
+ERROR 44000 new row violates check option for view "ov_5"
+
+=== #100 (line 100)
+SELECT * FROM ov_5 ORDER BY key_id;
+--
+columns: key_id (int4 23) | amount (int4 23)
+row: 4 | 2
+row: 10 | 4
+row: 105 | 9
+row: 125 | 11
+tag: SELECT 4
+
+=== #101 (line 101)
+DELETE FROM ov_5 WHERE key_id>100;
+--
+tag: DELETE 2
+
+=== #102 (line 102)
+DROP VIEW ov_5;
+--
+tag: DROP VIEW
+
+=== #103 (line 103)
+CREATE VIEW ov_dep AS SELECT n FROM ov_t;
+--
+tag: CREATE VIEW
+
+=== #104 (line 104)
+ALTER TABLE ov_t DROP COLUMN n CASCADE;
+--
+notice: NOTICE 00000 drop cascades to view ov_dep
+tag: ALTER TABLE
+
+=== #105 (line 105)
+DROP TABLE ov_t;
+--
+tag: DROP TABLE

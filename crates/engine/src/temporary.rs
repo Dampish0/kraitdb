@@ -1,0 +1,121 @@
+//! The session lends its local storage to the single writer for a batch.
+//! Detach before publishing a schema snapshot or allowing another session in.
+use super::*;
+
+#[derive(Default)]
+pub struct Temporary {
+    pub(super) data: store::Temporary,
+    tables: BTreeMap<String,Table>,
+    space: Option<namespace::Namespace>,
+    actions: BTreeMap<u32,sql::OnCommit>,
+}
+
+/// The first session-private allocation is always the namespace.
+pub(super) const TEMP: u32 = u32::MAX;
+
+impl Engine {
+    fn mount(&mut self, local: &Temporary) {
+        if let Some(space) = &local.space {
+            self.spaces.insert(TEMP,space.clone());
+            self.tables.extend(local.tables.clone());
+        }
+    }
+
+    fn unmount(&mut self) {
+        if self.spaces.remove(&TEMP).is_some() { self.tables.retain(|_,t| t.schema != TEMP); }
+    }
+
+    pub fn attach(&mut self, local: &mut Temporary) {
+        self.mount(local);
+        self.temporary = std::mem::take(local);
+        if let Some(tx) = self.batch.get_mut().as_mut() { tx.temp = std::mem::take(&mut self.temporary.data); }
+    }
+
+    pub fn detach(&mut self) -> Temporary {
+        self.unmount();
+        std::mem::take(&mut self.temporary)
+    }
+
+    pub(super) fn finish_temporary(&mut self, mut data: store::Temporary, commit: bool) -> Result<(),SqlError> {
+        if !self.spaces.contains_key(&TEMP) && self.temporary.space.is_none() && !data.contains(TEMP) {
+            return Ok(());
+        }
+        if commit {
+            let mut drop = Vec::new();
+            for t in self.tables.values().filter(|t| t.schema == TEMP) {
+                match self.temporary.actions.get(&t.oid) {
+                    Some(sql::OnCommit::Drop) => {
+                        for i in &t.indexes { data.remove(i.oid)?; }
+                        data.remove(t.oid)?;
+                        drop.push(t.key());
+                    }
+                    Some(sql::OnCommit::Delete) => {
+                        data.clear(t.oid);
+                        for i in &t.indexes { data.clear(i.oid); }
+                    }
+                    _ => {}
+                }
+            }
+            for key in drop { self.tables.remove(&key); }
+            data.commit();
+            self.temporary.tables = self.tables.iter().filter(|(_,t)| t.schema == TEMP).map(|(k,t)| (k.clone(),t.clone())).collect();
+            self.temporary.space = self.spaces.get(&TEMP).cloned();
+        } else {
+            data.rollback(0)?;
+            self.unmount();
+            let saved = std::mem::take(&mut self.temporary);
+            self.mount(&saved);
+            self.temporary = saved;
+        }
+        self.temporary.actions.retain(|id,_| data.contains(*id));
+        self.temporary.data = data;
+        Ok(())
+    }
+
+    pub(super) fn temp_schema(&mut self, name: &QualifiedName) -> Result<u32,SqlError> {
+        if let Some(s) = &name.schema {
+            if s != "pg_temp" && self.space_id(s) != Some(TEMP) {
+                return Err(SqlError::new("42P16","cannot create temporary relation in non-temporary schema".to_string()));
+            }
+        }
+        if !self.spaces.contains_key(&TEMP) {
+            let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+            let id = tx.temp.create()?;
+            if id != TEMP { return Err(no_transaction()); }
+            let space = namespace::Namespace { name: format!("pg_temp_{}",self.settings.pid),owner: self.settings.user.clone(),comment: String::new() };
+            space.save(tx,id)?;
+            self.spaces.insert(id,space);
+        }
+        Ok(TEMP)
+    }
+
+    pub(super) fn temporary_table(&mut self,s: &CreateTable,action: sql::OnCommit,q: Option<&Select>) -> Result<QueryResult,SqlError> {
+        let schema = self.temp_schema(&s.name)?;
+        let mut def = s.clone();
+        def.name.schema = Some("pg_temp".to_string());
+        let key = namespace::key(schema,&s.name.name);
+        let exists = self.tables.contains_key(&key);
+        let plan = match q { Some(q) => Some(self.plan(q,None,None)?),None => None };
+        let mut result = self.create_table(&def)?;
+        if exists { return Ok(result); }
+        let mut t = self.tables.get(&key).cloned().ok_or_else(no_transaction)?;
+        self.temporary.actions.insert(t.oid,action);
+        if let Some(plan) = plan {
+            t.columns = views::columns(&plan,&[])?;
+            t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+            result.tag = format!("SELECT {}",self.populate(&t,&plan)?);
+            self.tables.insert(key,t);
+        }
+        Ok(result)
+    }
+}
+
+impl Schema {
+    pub fn describe_local(&mut self, stmt: &Statement, declared: &[u32], settings: &Settings, local: &Temporary)
+        -> Result<Description,SqlError> {
+        self.0.mount(local);
+        let r = self.describe_in(stmt,declared,settings);
+        self.0.unmount();
+        r
+    }
+}

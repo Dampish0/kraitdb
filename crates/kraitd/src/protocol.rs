@@ -105,6 +105,10 @@ fn describe(out: &mut Vec<u8>, columns: &Option<Vec<Column>>, formats: &[i16]) {
 }
 
 fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
+    if oid >= 16384 {
+        if format == 1 { return Ok(Value::Bytea(bytes.to_vec())); }
+        if format == 0 { return Ok(Value::Text(wire::binary::text(bytes)?)); }
+    }
     if format == 1 {
         if let Some(ty) = types::Type::extended(oid) { return Ok(types::receive(ty, bytes)?); }
     }
@@ -143,7 +147,7 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
             None => None,
             Some(s) if wire::format_at(formats, i) == 1 => {
                 match result.typed_rows.get(index).and_then(|r| r.get(i)) {
-                    Some(v) if types::Type::extended(oid).is_some() => Some(types::send(v)?),
+                    Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => Some(types::send(v)?),
                     _ => Some(wire::binary::send(oid,s)?),
                 }
             }

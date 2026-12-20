@@ -55,6 +55,7 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 6106|11|pg_publication_rel|r|oid:26 prpubid:26 prrelid:26 prqual:194 prattrs:22
 6237|11|pg_publication_namespace|r|oid:26 pnpubid:26 pnnspid:26
 12000|11|pg_roles|v|rolname:19 rolsuper:16 rolinherit:16 rolcreaterole:16 rolcreatedb:16 rolcanlogin:16 rolreplication:16 rolconnlimit:23 rolpassword:25 rolvaliduntil:1184 rolbypassrls:16 rolconfig:1009 oid:26
+12038|11|pg_matviews|v|schemaname:19 matviewname:19 matviewowner:19 tablespace:19 hasindexes:16 ispopulated:16 definition:25
 12028|11|pg_views|v|schemaname:19 viewname:19 viewowner:19 definition:25
 12033|11|pg_tables|v|schemaname:19 tablename:19 tableowner:19 tablespace:19 hasindexes:16 hasrules:16 hastriggers:16 rowsecurity:16
 12043|11|pg_indexes|v|schemaname:19 tablename:19 indexname:19 tablespace:19 indexdef:25
@@ -79,6 +80,7 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 13520|13317|table_constraints|v|constraint_catalog:19 constraint_schema:19 constraint_name:19 table_catalog:19 table_schema:19 table_name:19 constraint_type:1043 is_deferrable:1043 initially_deferred:1043 enforced:1043 nulls_distinct:1043
 13530|13317|role_table_grants|v|grantor:19 grantee:19 table_catalog:19 table_schema:19 table_name:19 privilege_type:1043 is_grantable:1043 with_hierarchy:1043
 13534|13317|tables|v|table_catalog:19 table_schema:19 table_name:19 table_type:1043 self_referencing_column_name:19 reference_generation:1043 user_defined_type_catalog:19 user_defined_type_schema:19 user_defined_type_name:19 is_insertable_into:1043 is_typed:1043 commit_action:1043
+13429|13317|domains|v|domain_catalog:19 domain_schema:19 domain_name:19 data_type:1043 character_maximum_length:23 character_octet_length:23 character_set_catalog:19 character_set_schema:19 character_set_name:19 collation_catalog:19 collation_schema:19 collation_name:19 numeric_precision:23 numeric_precision_radix:23 numeric_scale:23 datetime_precision:23 interval_type:1043 interval_precision:23 domain_default:1043 udt_catalog:19 udt_schema:19 udt_name:19 scope_catalog:19 scope_schema:19 scope_name:19 maximum_cardinality:23 dtd_identifier:19
 13592|13317|views|v|table_catalog:19 table_schema:19 table_name:19 view_definition:1043 check_option:1043 is_updatable:1043 is_insertable_into:1043 is_trigger_updatable:1043 is_trigger_deletable:1043 is_trigger_insertable_into:1043";
 
 // OID | name | SQL | kind | category | element | array | length | byval | align | storage | collation | delimiter | input | output

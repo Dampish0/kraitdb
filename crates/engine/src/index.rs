@@ -211,14 +211,19 @@ impl Engine {
         let entries = index.entries(table, &self.tx()?, &self.settings, self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
         let cancel = self.cancel.clone();
-        index.oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.build_index_checked(
-            index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))?;
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        index.oid = if table.schema == temporary::TEMP { tx.temp.build(index.spec.clone(),&rows)? }
+            else { tx.build_index_checked(index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))? };
         table.indexes.push(index);
         Ok(())
     }
 
     pub fn create_index(&mut self, s: &sql::CreateIndex) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(&s.table)?.clone();
+        if table.kind() == "view" {
+            return Err(SqlError::new("42809",format!("cannot create index on relation \"{}\"",table.name))
+                .with_detail("This operation is not supported for views.".to_string()));
+        }
         let result = QueryResult::command("CREATE INDEX".to_string());
         if let Some(name) = &s.name {
             if s.if_not_exists && self.relation_exists(table.schema,name) {

@@ -11,6 +11,7 @@ use types::{format_text, Type, Value};
 /// A column as `CREATE TABLE` defined it.
 #[derive(Debug, Clone)]
 pub(crate) struct ColumnDef {
+    pub domain: u32,
     pub dimensions: u16,
     pub name: String,
     pub ty: Type,
@@ -47,6 +48,7 @@ pub(crate) type Row = Vec<Value>;
 
 #[derive(Clone)]
 pub(crate) struct Table {
+    pub view: Option<crate::views::Definition>,
     pub schema: u32,
     pub owner: String,
     /// Relation or index OID and column number (zero for the relation).

@@ -6,6 +6,7 @@ KRAIT_PORT. The runner cleans up the fixture tables, routines and schema.
 import argparse
 import difflib
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -43,6 +44,8 @@ def main():
         result = run(client, "\\set ON_ERROR_STOP off\n" + commands)
         if result.stderr:
             print(result.stderr, file=sys.stderr)
+        # Session numbers vary with the server and previous connections.
+        result.stdout = re.sub(r"pg_temp_[0-9]+", "pg_temp_N", result.stdout)
         expected = HERE / "expected.out"
         if args.record:
             if result.returncode or result.stderr:
@@ -56,7 +59,7 @@ def main():
             sys.exit(1)
         print(len(commands.splitlines()), "psql commands matched")
     finally:
-        cleanup = run(client, "DROP TABLE public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;")
+        cleanup = run(client, "DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP TABLE public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;")
         if cleanup.returncode:
             sys.exit(cleanup.stderr)
 

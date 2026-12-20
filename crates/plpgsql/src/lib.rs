@@ -17,6 +17,7 @@ fn err(code: &'static str, message: &str) -> SqlError {
 
 #[derive(Clone, Debug)]
 pub struct Var {
+    pub domain: u32,
     pub name: String,
     pub ty: Type,
     pub value: Value,
@@ -28,7 +29,7 @@ pub struct Var {
 
 impl Var {
     pub fn new(name: &str, ty: Type, value: Value) -> Var {
-        Var { name: name.to_string(), ty, value, modifier: None, fields: None, constant: false, required: false }
+        Var { domain:0,name: name.to_string(), ty, value, modifier: None, fields: None, constant: false, required: false }
     }
 
     pub fn modified(mut self, modifier: Option<usize>) -> Self {
@@ -58,6 +59,7 @@ pub trait Spi {
     type Mark;
     fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
     fn declare(&self, name: &str, spec: &str) -> Result<Var>;
+    fn domain(&self,id: u32,value: &Value) -> Result<()>;
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value>;
     fn format(&self, value: &Value) -> Option<String>;
     fn mark(&self) -> Result<Self::Mark>;

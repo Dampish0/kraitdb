@@ -129,6 +129,40 @@ def check_protocol(c):
     assert query(c, "select * from emptied").rows == []
 
 
+def objects(root):
+    """Kill a session with temp state after a committed indexed refresh."""
+    base = root / "db/base"
+    with server(root) as proc, connect() as c:
+        query(c, """create type state as enum ('z','a');
+                   create type point_pair as (i int, v text);
+                   create domain positive as int check(value>0);
+                   create table source(i positive, s state, p point_pair);
+                   insert into source values(1,'z',row(1,'one'));
+                   create view feed as select * from source;
+                   create materialized view snapshot as select * from feed;
+                   create unique index snap_pk on snapshot(i);
+                   insert into source values(2,'a',row(2,'two'));
+                   refresh materialized view concurrently snapshot""")
+        files = set(base.iterdir())
+        query(c, "create temp table scratch(i int primary key); insert into scratch values (42)")
+        query(c, "create temp view scratch_v as select i from scratch")
+        assert query(c, "table scratch_v").rows == [["42"]]
+        with connect() as other:
+            error(other, "table scratch", "42P01")
+            query(other, "create temp table scratch(i int); insert into scratch values(1)")
+            assert query(other, "table scratch").rows == [["1"]]
+        assert set(base.iterdir()) == files
+        proc.kill()
+        assert proc.wait(30) == -signal.SIGKILL
+    with server(root), connect() as c:
+        error(c, "table scratch", "42P01")
+        error(c, "table scratch_v", "42P01")
+        assert set(base.iterdir()) == files
+        assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
+        error(c, "insert into source(i) values(0)", "23514")
+    print("object crash passed, no temporary files, two refreshed rows")
+
+
 def restart(root):
     # Refusal must precede even creation of a lock file or base directory.
     other = root / "other"
@@ -410,7 +444,9 @@ if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
     with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
         root = Path(tmp)
-        if mode == "restart":
+        if mode == "objects":
+            objects(root)
+        elif mode == "restart":
             restart(root)
         elif mode in ("crash", "audit"):
             crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")

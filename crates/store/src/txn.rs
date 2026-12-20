@@ -26,6 +26,7 @@ enum Ddl {
 /// Statement boundary. The anchor rejects a stale mark from a discarded branch.
 #[derive(Clone, Copy)]
 pub struct Mark {
+    temporary: usize,
     xid: u64,
     depth: usize,
     anchor: Option<u64>,
@@ -34,6 +35,7 @@ pub struct Mark {
 /// Explicitly commit or abort. Abandoning a writer leaves recovery in
 /// charge of its undo chain and prevents any further work on this handle.
 pub struct Txn {
+    pub temp: crate::Temporary,
     owner: Option<Arc<Shared>>,
     xid: u64,
     last: u64,
@@ -85,7 +87,7 @@ fn find(s: &State, tag: u8, key: u32) -> Result<Option<Tid>, SqlError> {
 
 impl Txn {
     pub(super) fn new(owner: Arc<Shared>, xid: u64) -> Txn {
-        Txn { owner: Some(owner), xid, last: 0, steps: Vec::new(), failed: false }
+        Txn { temp: crate::Temporary::default(),owner: Some(owner), xid, last: 0, steps: Vec::new(), failed: false }
     }
 
     fn shared(&self) -> Result<Arc<Shared>, SqlError> {
@@ -120,6 +122,7 @@ impl Txn {
 
     /// The TID may be reused after deletion.
     pub fn insert(&mut self, rel: u32, row: &[Value]) -> Result<Tid, SqlError> {
+        if self.temp.contains(rel) { return self.temp.edit(rel,None,Some(row.to_vec())); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, None, Some(&encode_row(row)?))
@@ -127,6 +130,7 @@ impl Txn {
 
     /// Always keep the returned TID. A growing tuple may move.
     pub fn update(&mut self, rel: u32, tid: Tid, row: &[Value]) -> Result<Tid, SqlError> {
+        if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),Some(row.to_vec())); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, Some(tid), Some(&encode_row(row)?))
@@ -134,6 +138,7 @@ impl Txn {
 
     /// A missing tuple gives 02000.
     pub fn delete(&mut self, rel: u32, tid: Tid) -> Result<(), SqlError> {
+        if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),None).map(|_| ()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, Some(tid), None)?;
@@ -142,6 +147,7 @@ impl Txn {
 
     /// Read the transaction's current version of a tuple.
     pub fn get(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>, SqlError> {
+        if let Some(rows) = self.temp.rows(rel) { return Ok(rows.get(&tid).cloned()); }
         let db = self.shared()?;
         let s = db.lock()?;
         match heap(&s, user(rel)?)?.get(tid)? {
@@ -154,6 +160,10 @@ impl Txn {
     /// the same table. Heap::scan propagates our private stop signal.
     pub fn visit<F>(&self, rel: u32, mut visit: F) -> Result<(), SqlError>
     where F: FnMut(Tid, Vec<Value>) -> Result<bool, SqlError> {
+        if let Some(rows) = self.temp.rows(rel) {
+            for (&tid,row) in rows { if !visit(tid,row.clone())? { break; } }
+            return Ok(());
+        }
         let db = self.shared()?;
         let s = db.lock()?;
         let h = heap(&s, user(rel)?)?;
@@ -168,6 +178,7 @@ impl Txn {
     }
 
     pub fn open_index(&self, rel: u32, spec: btree::Spec) -> Result<(), SqlError> {
+        if self.temp.contains(rel) { return Ok(()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         heap(&s, user(rel)?)?;
@@ -212,12 +223,14 @@ impl Txn {
     pub fn range<F>(&self, rel: u32, lo: btree::Bound<'_>, hi: btree::Bound<'_>,
         direction: btree::Direction, visit: F) -> Result<(), SqlError>
     where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
+        if self.temp.contains(rel) { return self.temp.range(rel,lo,hi,direction,visit); }
         self.tree(rel)?.range_isolated(lo, hi, direction, visit)
     }
 
     /// Log the inverse before any structural or leaf change. The caller
     /// supplies a new pair for insertion and a live one for removal.
     pub fn index_edit(&mut self, rel: u32, key: &[Value], tid: Tid, insert: bool) -> Result<bool, SqlError> {
+        if self.temp.contains(rel) { return self.temp.pair(rel,key,tid,insert); }
         let tree = self.tree(rel)?;
         let db = self.shared()?;
         let mut s = db.lock()?;
@@ -244,6 +257,11 @@ impl Txn {
     /// allocating each row. The callback must not reenter the store.
     pub fn scan_checked<F>(&self, rel: u32, mut check: F) -> Result<Vec<(Tid, Vec<Value>)>, SqlError>
     where F: FnMut() -> Result<(), SqlError> {
+        if let Some(rows) = self.temp.rows(rel) {
+            let mut out = Vec::new();
+            for (&tid,row) in rows { check()?; out.push((tid,row.clone())); }
+            return Ok(out);
+        }
         let db = self.shared()?;
         let s = db.lock()?;
         let mut rows = Vec::new();
@@ -269,6 +287,7 @@ impl Txn {
 
     /// The physical relation length includes pages awaiting a checkpoint.
     pub fn relation_bytes(&self, oid: u32) -> Result<i64,SqlError> {
+        if self.temp.contains(oid) { return Ok(0); }
         Ok(i64::from(self.shared()?.pool.files().num_pages(user(oid)?)?) * 8192)
     }
 
@@ -294,6 +313,7 @@ impl Txn {
 
     /// Hide the relation now. Unlink only after a durable commit.
     pub fn drop_relation(&mut self, rel: u32) -> Result<(), SqlError> {
+        if self.temp.contains(rel) { return self.temp.remove(rel); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let tid = find(&s, 0, user(rel)?)?.ok_or_else(missing)?;
@@ -305,6 +325,7 @@ impl Txn {
 
     /// Insert or replace opaque engine metadata.
     pub fn catalog_put(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
+        if self.temp.contains(key) { return self.temp.define(key,value); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let old = find(&s, 1, key)?;
@@ -317,6 +338,7 @@ impl Txn {
 
     /// Removing a missing catalog key succeeds.
     pub fn catalog_delete(&mut self, key: u32) -> Result<(), SqlError> {
+        if self.temp.contains(key) { return self.temp.define(key,&[]); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         if let Some(tid) = find(&s, 1, key)? {
@@ -335,12 +357,13 @@ impl Txn {
             if tag == 1 { rows.push((id, bytes.to_vec())); }
             Ok(())
         })?;
+        self.temp.catalog(&mut rows);
         Ok(rows)
     }
 
     /// Capture a statement start without touching disk.
     pub fn mark(&self) -> Mark {
-        Mark { xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
+        Mark { temporary: self.temp.mark(),xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
     }
 
     fn rollback(&mut self, db: &Shared, s: &mut State, depth: usize) -> Result<(), SqlError> {
@@ -390,6 +413,7 @@ impl Txn {
         }
         let mut s = db.lock()?;
         self.failed = true;
+        self.temp.rollback(mark.temporary)?;
         self.rollback(&db, &mut s, mark.depth)?;
         self.failed = false;
         Ok(())

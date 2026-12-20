@@ -21,6 +21,7 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "pg_get_userbyid"|"current_user"|"current_role"|"user"|"session_user"|"current_database"|
         "current_schema"|"current_catalog"|"pg_encoding_to_char"|"cast_name" => (19,64),
         "current_schemas" => (1003,-1),
+        "pg_my_temp_schema" => (26,4),
         _ => (cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1,4),
     })
 }
@@ -32,11 +33,12 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("acldefault",2)|("current_schemas",1) => Array(25),
         ("pg_get_function_sqlbody"|"vector_text"|"pg_get_functiondef"|"pg_get_function_identity_arguments"|"quote_ident"|"quote_literal"|"pg_get_function_result"|"pg_get_function_arguments"|"pg_get_statisticsobjdef_columns",1) |
         ("pg_get_triggerdef",1|2) | ("catalog_byte",2) | ("set_config",3) => Text,
-        ("current_setting",1|2) | ("format_type",2) | ("pg_get_indexdef",1|3) |
+        ("pg_get_ruledef",1|2) | ("pg_get_viewdef",1|2) | ("current_setting",1|2) | ("format_type",2) | ("pg_get_indexdef",1|3) |
         ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char",1) |
         ("obj_description",1|2) | ("col_description"|"shobj_description",2) => Text,
         ("to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace",1) |
         ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size",1) => Int8,
+        ("pg_my_temp_schema",0) => Int8,
         ("pg_backend_pid"|"inet_server_port",0) => Int4,
         ("pg_postmaster_start_time",0) => Timestamptz,
         ("has_table_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
@@ -121,7 +123,7 @@ impl Engine {
 
     fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
         if let Ok(n) = s.parse::<u32>() { return Some(n); }
-        if kind == "regtype" { return type_oid(s); }
+        if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
         let n = object(s)?;
         match kind {
             "regnamespace" => self.space_id(&n.name),
@@ -155,12 +157,22 @@ impl Engine {
             schema: None,name: name.to_string(),position: 0 }) == schema)
     }
 
+    fn type_label(&self,oid: u32) -> Option<String> {
+        let (id,ty,suffix) = match self.objects.types.get(&oid) {
+            Some(t) => (oid,t,""),
+            None => { let id = oid.checked_sub(1)?; (id,self.objects.types.get(&id)?,"[]") }
+        };
+        let prefix = if self.named(&ty.name).map(|p| p.0) == Some(id) { String::new() }
+            else { format!("{}.",quote(self.space_name(ty.schema))) };
+        Some(format!("{}{}{}",prefix,quote(&ty.name),suffix))
+    }
+
     pub(super) fn reg_name(&self,kind: u32,oid: u32) -> String {
         if oid == 0 { return "-".to_string(); }
         let name = match kind {
             2205 => self.relation(oid).map(|(schema,name)| if self.visible(oid) { quote(name) }
                 else { format!("{}.{}",quote(self.space_name(schema)),quote(name)) }),
-            2206 => format_type(oid,None),
+            2206 => self.type_label(oid).or_else(|| format_type(oid,None)),
             4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
             24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).map(quote)
                 .or_else(|| self.objects.functions.get(&oid).map(|f|
@@ -226,6 +238,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "current_database"|"current_catalog" => S(settings.database.clone()),
         "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
         "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
+        "pg_my_temp_schema" => L(i64::from(db.space_id("pg_temp").unwrap_or(0))),
         "pg_backend_pid" => I(settings.pid as i32),
         "inet_server_port" => I(settings.port),
         "pg_postmaster_start_time" => Value::Temporal(types::Clock::new(settings.zone,db.started)?.parse(types::TimeKind::Timestamptz,"now")?),
@@ -234,6 +247,11 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_function_sqlbody" => db.objects.functions.get(&oid).filter(|f| f.sql_body)
             .map_or(N,|f| S(format!("BEGIN ATOMIC\n {};\nEND",f.body))),
         "vector_text" => system::vector_text(v).map_or(N,S),
+        "pg_get_ruledef" => N,
+        "pg_get_viewdef" => {
+            let id = if oid == 0 { db.reg_oid("regclass",&s).unwrap_or(0) } else { oid };
+            db.tables.values().find(|t| t.oid == id && t.view.is_some()).map_or(N,|t| S(db.view_sql(t,a.get(1)==Some(&B(true)))))
+        }
         "pg_get_triggerdef" => db.trigger_definition(oid,a.get(1)==Some(&B(true))).map_or(N,S),
         "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments" if db.objects.functions.contains_key(&oid) =>
             db.function_definition(oid,name).map_or(N,S),
@@ -260,11 +278,12 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_userbyid" => S(match oid { 10 => settings.user.clone(),6171 => "pg_database_owner".to_string(),
             _ => format!("unknown (OID={})",oid) }),
         "pg_table_is_visible" => db.relation(oid).map_or(N,|_| B(db.visible(oid))),
+        "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.type_label(oid).map_or(false,|s| !s.contains('.'))),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => fields(metadata::PROCS,oid).map_or(N,|_| B(true)),
         "pg_relation_is_publishable" => B(db.tables.values().any(|t| t.oid == oid)),
-        "format_type" => S(format_type(oid,a.get(1).and_then(number)).unwrap_or_else(|| "???".to_string())),
+        "format_type" => S(db.type_label(oid).or_else(|| format_type(oid,a.get(1).and_then(number))).unwrap_or_else(|| "???".to_string())),
         "pg_get_expr" => v.clone(),
         "pg_get_indexdef"|"pg_get_constraintdef" => {
             for t in db.tables.values() {

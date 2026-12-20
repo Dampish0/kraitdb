@@ -1,5 +1,17 @@
 # PostgreSQL 17 compatibility
 
+## Views, named types and temporary relations
+
+The objects worktree matched **3,467 of 3,919** statements against
+PostgreSQL 17.11. Comparing file and statement number with w9-trunk found
+95 gains and zero losses. Enum tests gained 36, view tests 29, domain tests
+28 and table creation 2. Of the 452 remaining cases, 76 have differing
+results, 156 have differing SQLSTATEs and 220 use unsupported features.
+The [objects notes](objects.md) describe scope, limitations and benchmarks.
+
+The six new end-to-end files add 632 statements. All 3,962 statements and
+93 protocol transcripts matched on a fresh PostgreSQL and durable Krait.
+
 ## Schema and routine integration
 
 On the managed durable server, 3,372 of 3,919 statements match PostgreSQL

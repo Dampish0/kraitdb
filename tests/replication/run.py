@@ -262,6 +262,28 @@ def converge():
                          "insert into archive.items values(86); alter schema archive rename to history")
                 caught_up(p, r)
                 assert scalar(r, "i from history.items") == "87"
+                query(p, """create type temperature as enum ('cold','warm');
+                    create domain positive as integer check (value > 0);
+                    create table readings(seq positive, state temperature);
+                    insert into readings values(1,'cold');
+                    create view recent as select * from readings;
+                    create materialized view frozen as select * from recent;
+                    create unique index frozen_seq on frozen(seq);
+                    insert into readings values(2,'warm')""")
+                caught_up(p, r)
+                before = scalar(p, "pg_current_wal_lsn()")
+                query(p, "create temp table private_rows(i int primary key); insert into private_rows values(1)")
+                assert scalar(p, "pg_current_wal_lsn()") == before
+                query(p, "alter type temperature add value 'hot'; insert into readings values(3,'hot')")
+                caught_up(p, r)
+                error(r, "table private_rows", "42P01")
+                assert query(r, "select state::text from recent order by seq").rows == [["cold"], ["warm"], ["hot"]]
+                assert query(r, "select seq from frozen").rows == [["1"]]
+                query(p, "refresh materialized view concurrently frozen")
+                caught_up(p, r)
+                assert scalar(r, "sum(seq) from frozen") == "6"
+                assert scalar(r, "count(*) from pg_type where typname='positive' and typtype='d'") == "1"
+                print("replicated enum, domain, view and indexed materialized refresh; temp WAL unchanged")
                 assert scalar(r, "tgfoid from pg_trigger where tgrelid='history.items'::regclass") == scalar(p, "'history.inc'::regproc::oid")
                 assert scalar(r, "'history.items'::regclass::oid") == scalar(p, "'history.items'::regclass::oid")
                 error(r, "drop schema history cascade", "25006")

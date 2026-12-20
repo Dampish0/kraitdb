@@ -301,6 +301,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
     match &expr.kind {
         ExprKind::Exists(_) => (Some(String::from("exists")), 2),
         ExprKind::ArrayQuery(_) => (Some("array".to_string()),2),
+        ExprKind::Function { name,.. } if name.starts_with("#field") =>
+            (name.strip_prefix("#field").map(|s| s.to_string()),2),
         ExprKind::Function { name,args,.. } if name.starts_with("#get") =>
             args.first().map(figure_name).unwrap_or((None,0)),
         ExprKind::Function { name,.. } if name.starts_with("#any") || name.starts_with("#all") => (None,0),
@@ -626,7 +628,15 @@ impl<'a> Binder<'a> {
                     let arg = self.bind(operand)?;
                     return Ok(Bound::new(Kind::Call(format!("cast_{}",type_name.name),vec![arg]),ty,pos));
                 }
-                let (ty, max_length) = resolve_type(type_name)?;
+                let (ty,max_length,domain) = match self.engine {
+                    Some(db) => db.resolve_column(type_name)?,
+                    None => { let (ty,m) = resolve_type(type_name)?; (ty,m,0) }
+                };
+                if domain != 0 {
+                    let b = self.bind(operand)?;
+                    let value = self.cast(b,ty,max_length,at,pos)?;
+                    return Ok(Bound::new(Kind::Call(format!("#domain{}",domain),vec![value]),ty,pos));
+                }
                 if let (Some(t),ExprKind::Function { name,args,.. }) = (ty.element(),&operand.kind) {
                     if name == "array" {
                         let value = self.array_expr(args,Some(t),pos)?;
@@ -771,6 +781,18 @@ impl<'a> Binder<'a> {
         pos: usize,
     ) -> Result<Option<Bound>, SqlError> {
         let mut b = b;
+        if matches!(to.element().unwrap_or(to),Type::Named(_)) && b.ty != to {
+            if let Some(db) = self.engine {
+                if let Kind::Const(v) = &b.kind {
+                    let value = db.named_value(to,v).map_err(|e| e.or_at(b.pos))?;
+                    return Ok(Some(Bound::new(Kind::Const(value),to,pos)));
+                }
+                if let Kind::Param(n) = b.kind {
+                    if b.ty == Type::Unknown { db.infer(n,to.oid(),b.pos)?; }
+                }
+            }
+            return Ok(Some(Bound::new(Kind::Call("#named".to_string(),vec![b]),to,pos)));
+        }
         let typmod = typmod_of(max_length);
         let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric) { max_length } else { None };
         if b.ty == Type::Unknown {
@@ -1062,6 +1084,31 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        if name == "row" {
+            let fields = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
+            return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));
+        }
+        if let Some(field) = name.strip_prefix("#field") {
+            if let (Some(db),[arg]) = (self.engine,args) {
+                let b = self.bind(arg)?;
+                if let Some(crate::named::Named { kind:crate::named::Data::Composite(fields),.. }) = db.objects.types.get(&b.ty.oid()) {
+                    if let Some((i,(_,ty))) = fields.iter().enumerate().find(|(_,p)| p.0 == field) {
+                        return Ok(Bound::new(Kind::Call(format!("#attr{}",i),vec![b]),*ty,pos));
+                    }
+                }
+            }
+            return Err(SqlError::at("42703",format!("column \"{}\" does not exist",field),at));
+        }
+        if matches!(name,"enum_first"|"enum_last"|"enum_range") {
+            let values = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
+            if let (Some(db),Some(first)) = (self.engine,values.first()) {
+                let ty = first.ty;
+                if let Some(crate::named::Named { kind:crate::named::Data::Enum(_),.. }) = db.objects.types.get(&ty.oid()) {
+                    let out = if name == "enum_range" { ty.array() } else { ty };
+                    return Ok(Bound::new(Kind::Call(format!("#{}",name),values),out,pos));
+                }
+            }
+        }
         if name == "array" { return self.array_expr(args,None,at); }
         if name == "\0variadic" {
             if let [arg] = args { return self.bind(arg); }

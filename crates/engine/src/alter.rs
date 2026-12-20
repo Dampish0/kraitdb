@@ -53,10 +53,14 @@ impl Engine {
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
         let old_key = table.key();
+        let mut result = QueryResult::command("ALTER TABLE".to_string());
         match action {
             Alter::SetSchema(dest) => {
                 let id = self.required_schema(dest)?;
                 namespace::allow(id)?;
+                if (table.schema == temporary::TEMP) != (id == temporary::TEMP) {
+                    return Err(SqlError::new("0A000","cannot move objects into or out of temporary schemas".to_string()));
+                }
                 if table.schema != id {
                     for n in std::iter::once(&table.name).chain(table.indexes.iter().map(|x| &x.spec.name)) {
                         if self.relation_exists(id,n) {
@@ -77,12 +81,12 @@ impl Engine {
                 if table.columns.len() >= MAX_COLUMNS {
                     return Err(SqlError::new(codes::TOO_MANY_COLUMNS, format!("tables can have at most {} columns", MAX_COLUMNS)));
                 }
-                let (ty, max_length) = resolve_type(&c.type_name)?;
+                let (ty, max_length,domain) = self.resolve_column(&c.type_name)?;
                 let column = ColumnDef {
-                    dimensions: c.type_name.dimensions, name: c.name.name.clone(), ty, max_length, not_null: c.not_null, default: c.default.clone(),
+                    domain,dimensions: c.type_name.dimensions, name: c.name.name.clone(), ty, max_length, not_null: c.not_null, default: c.default.clone(),
                 };
                 validate_default(&column)?;
-                let default = bind_default(&column)?;
+                let default = self.column_default(&column)?;
                 table.columns.push(column);
                 let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
                 for (tid, mut row) in rows {
@@ -105,7 +109,14 @@ impl Engine {
                 table.check_new_name(&new.name)?;
                 if let Some(c) = table.columns.get_mut(i) { c.name = new.name.clone(); }
             }
-            Alter::Drop(old) => {
+            Alter::RenameRelation(new) => {
+                if self.relation_exists(table.schema,&new.name) {
+                    return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",new.name)));
+                }
+                table.name = new.name.clone();
+            }
+            Alter::Drop(old,cascade) => {
+                self.dependents(&table,Some(&old.name),*cascade,&mut result)?;
                 let index = table.required_column(&old.name)?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) {
@@ -140,7 +151,7 @@ impl Engine {
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.remove(&old_key);
         self.tables.insert(table.key(), table);
-        Ok(QueryResult::command(String::from("ALTER TABLE")))
+        Ok(result)
     }
 }
 

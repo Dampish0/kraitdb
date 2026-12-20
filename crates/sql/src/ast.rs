@@ -4,6 +4,13 @@
 pub enum Statement {
     /// Routine and trigger utilities keep their source for the durable catalog.
     Routine(String),
+    TypeDdl(QualifiedName,TypeAction,String),
+    DropType(DropTable,bool),
+    View(View),
+    Refresh(QualifiedName, bool, bool),
+    DropView(DropTable, bool),
+    AlterView(QualifiedName, Alter),
+    Temporary(CreateTable, OnCommit, Option<Box<Select>>),
     Call(Expr),
     LockShare(Vec<QualifiedName>),
     Owner(QualifiedName, bool, String),
@@ -42,8 +49,46 @@ pub enum Alter {
     Unique { name: Option<String>, columns: Vec<Ident> },
     DropConstraint(Ident),
     Add(ColumnDef),
-    Drop(Ident),
+    Drop(Ident, bool),
+    RenameRelation(Ident),
     Rename(Ident, Ident),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OnCommit { Preserve, Delete, Drop }
+
+#[derive(Debug,Clone,PartialEq)]
+pub enum TypeAction {
+    Owner(String,bool),
+    Enum(Vec<String>),
+    Composite(Vec<(String,TypeName)>),
+    Domain(TypeName,Vec<DomainAction>),
+    AddValue(String,Option<(bool,String)>,bool),
+    RenameValue(String,String),
+    AlterDomain(DomainAction),
+}
+
+#[derive(Debug,Clone,PartialEq)]
+pub enum DomainAction {
+    Default(Option<Expr>),
+    NotNull(bool),
+    Check(Option<String>,Expr),
+    Drop(String,bool),
+}
+
+/// Keep the defining query text for recovery and bind the parsed tree now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub name: QualifiedName,
+    pub replace: bool,
+    pub temporary: bool,
+    pub materialized: bool,
+    pub skip: bool,
+    pub populated: bool,
+    pub columns: Vec<Ident>,
+    pub check: String,
+    pub query: Box<Select>,
+    pub source: String,
 }
 
 /// A name and where it appears.

@@ -179,7 +179,13 @@ impl Source {
                 return Ok((scope, Source::Cte(*id)));
             }
         }
-        Ok((Scope::table(engine.lookup(&r.name)?, r)?, Source::Table(r.name.clone())))
+        let t = engine.lookup(&r.name)?;
+        let scope = Scope::table(t,r)?;
+        if let Some(v) = &t.view {
+            if !v.materialized { return Ok((scope,Source::Derived(Box::new(engine.expand(v)?)))); }
+            if !v.populated { return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name))); }
+        }
+        Ok((scope,Source::Table(r.name.clone())))
     }
 
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
@@ -406,6 +412,12 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub fn projection(&mut self) -> Option<&mut query::Plan> {
+        if self.steps.is_empty() {
+            if let Source::Derived(p) = &mut self.first { return Some(p); }
+        }
+        None
+    }
     pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
         if self.steps.is_empty() {
             if let Source::Table(name) = &self.first { return Ok(Some(engine.lookup(name)?)); }
@@ -414,6 +426,9 @@ impl Input {
     }
 
     pub fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
+        if self.steps.is_empty() && depth == 0 {
+            if let Source::Derived(p) = &self.first { return p.explain(engine,lines); }
+        }
         let label = |source: &Source| match source {
             Source::Table(t) => format!("Seq Scan on {}", t.name),
             Source::Function(_) => "Function Scan".to_string(),

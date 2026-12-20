@@ -1,0 +1,341 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE ot_t(i int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+INSERT INTO ot_t VALUES (99);
+--
+tag: INSERT 0 1
+
+=== #3 (line 3)
+CREATE TEMP TABLE ot_t(i int PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+INSERT INTO ot_t VALUES (1,'one'),(2,'two');
+--
+tag: INSERT 0 2
+
+=== #5 (line 5)
+SELECT pg_my_temp_schema() <> 0;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT relpersistence,relkind FROM pg_class WHERE relname='ot_t' ORDER BY relpersistence;
+--
+columns: relpersistence (char 18) | relkind (char 18)
+row: p | r
+row: t | r
+tag: SELECT 2
+
+=== #7 (line 7)
+SELECT * FROM ot_t ORDER BY i;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+tag: SELECT 2
+
+=== #8 (line 8)
+SELECT * FROM public.ot_t;
+--
+columns: i (int4 23)
+row: 99
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT * FROM pg_temp.ot_t ORDER BY i;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+tag: SELECT 2
+
+=== #10 (line 10)
+CREATE INDEX ot_index ON ot_t(v);
+--
+tag: CREATE INDEX
+
+=== #11 (line 11)
+SELECT * FROM ot_t WHERE v='two';
+--
+columns: i (int4 23) | v (text 25)
+row: 2 | two
+tag: SELECT 1
+
+=== #12 (line 12)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #13 (line 13)
+INSERT INTO ot_t VALUES(3,'three');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #14 (line 14)
+UPDATE ot_t SET v='changed' WHERE i=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #15 (line 15)
+DELETE FROM ot_t WHERE i=2;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #16 (line 16)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #17 (line 17)
+SELECT * FROM ot_t ORDER BY i;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+tag: SELECT 2
+
+=== #18 (line 18)
+CREATE TEMP TABLE ot_copy AS SELECT * FROM ot_t;
+--
+tag: SELECT 2
+
+=== #19 (line 19)
+SELECT * FROM ot_copy ORDER BY i;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | one
+row: 2 | two
+tag: SELECT 2
+
+=== #20 (line 20)
+DROP TABLE ot_t;
+--
+tag: DROP TABLE
+
+=== #21 (line 21)
+TABLE ot_t;
+--
+columns: i (int4 23)
+row: 99
+tag: SELECT 1
+
+=== #22 (line 22)
+DROP TABLE ot_t;
+--
+tag: DROP TABLE
+
+=== #23 (line 23)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #24 (line 24)
+CREATE TEMPORARY TABLE ot_0(i int PRIMARY KEY) ON COMMIT DELETE ROWS;
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #25 (line 25)
+INSERT INTO ot_0 VALUES(1),(2);
+--
+tag: INSERT 0 2
+transaction status: T
+
+=== #26 (line 26)
+SELECT count(*) FROM ot_0;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #27 (line 27)
+COMMIT;
+--
+tag: COMMIT
+
+=== #28 (line 28)
+SELECT count(*) FROM ot_0;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #29 (line 29)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 30)
+CREATE TEMP TABLE ot_rollback AS SELECT 0 AS n;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #31 (line 31)
+TABLE ot_rollback;
+--
+columns: n (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #32 (line 32)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #33 (line 33)
+SELECT * FROM ot_rollback;
+--
+ERROR 42P01 relation "ot_rollback" does not exist [position 15]
+
+=== #34 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #35 (line 35)
+CREATE TEMPORARY TABLE ot_1(i int PRIMARY KEY) ON COMMIT PRESERVE ROWS;
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #36 (line 36)
+INSERT INTO ot_1 VALUES(1),(2);
+--
+tag: INSERT 0 2
+transaction status: T
+
+=== #37 (line 37)
+SELECT count(*) FROM ot_1;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #38 (line 38)
+COMMIT;
+--
+tag: COMMIT
+
+=== #39 (line 39)
+SELECT count(*) FROM ot_1;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #40 (line 40)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #41 (line 41)
+CREATE TEMP TABLE ot_rollback AS SELECT 1 AS n;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #42 (line 42)
+TABLE ot_rollback;
+--
+columns: n (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #43 (line 43)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #44 (line 44)
+SELECT * FROM ot_rollback;
+--
+ERROR 42P01 relation "ot_rollback" does not exist [position 15]
+
+=== #45 (line 45)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #46 (line 46)
+CREATE TEMPORARY TABLE ot_2(i int PRIMARY KEY) ON COMMIT DROP;
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #47 (line 47)
+INSERT INTO ot_2 VALUES(1),(2);
+--
+tag: INSERT 0 2
+transaction status: T
+
+=== #48 (line 48)
+SELECT count(*) FROM ot_2;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #49 (line 49)
+COMMIT;
+--
+tag: COMMIT
+
+=== #50 (line 50)
+SELECT count(*) FROM ot_2;
+--
+ERROR 42P01 relation "ot_2" does not exist [position 22]
+
+=== #51 (line 51)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #52 (line 52)
+CREATE TEMP TABLE ot_rollback AS SELECT 2 AS n;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #53 (line 53)
+TABLE ot_rollback;
+--
+columns: n (int4 23)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #54 (line 54)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #55 (line 55)
+SELECT * FROM ot_rollback;
+--
+ERROR 42P01 relation "ot_rollback" does not exist [position 15]

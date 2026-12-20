@@ -49,6 +49,7 @@ fn check_name(name: &str) -> Result<(),SqlError> {
 
 impl Engine {
     pub(super) fn space_id(&self,name: &str) -> Option<u32> {
+        if name == "pg_temp" && self.spaces.contains_key(&temporary::TEMP) { return Some(temporary::TEMP); }
         self.spaces.iter().find_map(|(id,s)| if s.name == name { Some(*id) } else { None })
     }
 
@@ -76,6 +77,7 @@ impl Engine {
             }
         }
         if implicit && !path.contains(&11) { path.insert(0,11); }
+        if implicit && self.spaces.contains_key(&temporary::TEMP) && !path.contains(&temporary::TEMP) { path.insert(0,temporary::TEMP); }
         path
     }
 
@@ -83,7 +85,7 @@ impl Engine {
         if let Some(s) = &n.schema { return self.space_id(s).unwrap_or(0); }
         // The default path is on every bind and every heap lookup. Avoid
         // allocating lexer tokens when no role schema shadows public.
-        if self.settings.values.get("search_path").map(|s| s.as_str()) == Some("\"$user\", public")
+        if !self.spaces.contains_key(&temporary::TEMP) && self.settings.values.get("search_path").map(|s| s.as_str()) == Some("\"$user\", public")
             && self.space_id(&self.settings.user).is_none() && self.space_name(2200) == "public" {
             if self.virtuals.contains_key(&key(11,&n.name)) { return 11; }
             if self.tables.contains_key(&n.name) { return 2200; }
@@ -161,6 +163,10 @@ impl Engine {
                 None => return Err(missing(name)),
             };
             allow(id)?;
+            if id == temporary::TEMP { return Err(SqlError::new("0A000","cannot drop temporary schema".to_string())); }
+            if self.objects.types.values().any(|t| t.schema == id) {
+                return Err(SqlError::new("2BP01",format!("cannot drop schema {} because other objects depend on it",name)));
+            }
             let mut members: Vec<_> = self.tables.values().filter(|t| t.schema == id).cloned().collect();
             members.sort_by(|a,b| a.oid.cmp(&b.oid));
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
@@ -185,9 +191,11 @@ impl Engine {
                 for oid in functions { self.delete_function(oid)?; }
             }
             if !members.is_empty() {
-                let names = members.iter().map(|t| QualifiedName {
-                    name: t.name.clone(),schema: Some(name.clone()),position: 0 }).collect();
-                self.drop_table(&DropTable { names,if_exists: false,cascade: true })?;
+                for t in members {
+                    if !self.tables.contains_key(&t.key()) { continue; }
+                    let n = QualifiedName { name: t.name.clone(),schema: Some(name.clone()),position: 0 };
+                    self.drop_relations(&DropTable { names: vec![n],if_exists: false,cascade: true },t.kind())?;
+                }
             }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if id == 2200 {

@@ -14,6 +14,25 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Json(j) => Some(j.as_str().to_string()),
         Value::Jsonb(j) => Some(j.to_string()),
         Value::JsonPath(p) => Some(p.to_string()),
+        Value::Enum(_,_,s) => Some(s.clone()),
+        Value::Record(_,fields) => {
+            let mut parts = Vec::new();
+            for (_,v) in fields {
+                let mut s = String::new();
+                if let Some(value) = format_in(v,zone) {
+                    if value.is_empty() || value.chars().any(|c| c.is_ascii_whitespace() || matches!(c,','|'('|')'|'"'|'\\')) {
+                        s.push('"');
+                        for c in value.chars() {
+                            if c == '"' || c == '\\' { s.push(c); }
+                            s.push(c);
+                        }
+                        s.push('"');
+                    } else { s = value; }
+                }
+                parts.push(s);
+            }
+            Some(format!("({})",parts.join(",")))
+        }
         Value::Array(_,a) => Some(crate::arrays::output(a,zone)),
         Value::Int2(v) => Some(v.to_string()),
         Value::Float4(v) => Some(builtins::numbers::real_out(*v,1)),
@@ -165,7 +184,7 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
             clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),
         Type::Float8 => builtins::numbers::float8(input).map(Value::Float8),
         Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
-        Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
+        Type::Named(_) | Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
         _ => Err(invalid(ty,input)),
     }
 }

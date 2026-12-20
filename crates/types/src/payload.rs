@@ -27,7 +27,20 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Int8(v) => v.to_be_bytes().to_vec(),
         Value::Float4(v) => v.to_be_bytes().to_vec(),
         Value::Float8(v) => v.to_be_bytes().to_vec(),
-        Value::Text(s) | Value::Bpchar(s) => s.as_bytes().to_vec(),
+        Value::Record(_,fields) => {
+            let mut out = i32::try_from(fields.len()).map_err(|_| invalid())?.to_be_bytes().to_vec();
+            for (ty,v) in fields {
+                out.extend_from_slice(&ty.oid().to_be_bytes());
+                if v.is_null() { out.extend_from_slice(&(-1i32).to_be_bytes()); }
+                else {
+                    let bytes = send(v)?;
+                    out.extend_from_slice(&i32::try_from(bytes.len()).map_err(|_| invalid())?.to_be_bytes());
+                    out.extend_from_slice(&bytes);
+                }
+            }
+            out
+        }
+        Value::Enum(_,_,s) | Value::Text(s) | Value::Bpchar(s) => s.as_bytes().to_vec(),
         Value::Bytea(v) => builtins::bytea::send(v),
         Value::Uuid(v) => v.send().to_vec(),
         Value::Inet(v) => v.send(NetKind::Inet),
@@ -63,7 +76,7 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float4 => Ok(Value::Float4(f32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float8 => Ok(Value::Float8(f64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
-        Type::Text | Type::Varchar | Type::Bpchar => parse_text(ty,utf8(bytes)?),
+        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar => parse_text(ty,utf8(bytes)?),
         Type::Bytea => builtins::bytea::recv(bytes).map(Value::Bytea),
         Type::Uuid => Uuid::recv(bytes).map(Value::Uuid),
         Type::Inet => Inet::recv(NetKind::Inet,bytes).map(Value::Inet),
@@ -78,4 +91,31 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         t if t.family().is_some() => spans::recv(t,bytes),
         _ => Temporal::recv(ty.temporal().ok_or_else(invalid)?, bytes).map(Value::Temporal),
     }
+}
+
+/// Flat composite wire values carry an OID and signed length per attribute.
+/// Only built-in fields may be decoded without consulting a catalog.
+pub fn record(id: u32, mut bytes: &[u8]) -> Result<Value,SqlError> {
+    fn word(input: &mut &[u8]) -> Result<u32,SqlError> {
+        let n = u32::from_be_bytes(input.get(..4).ok_or_else(invalid)?.try_into().map_err(|_| invalid())?);
+        *input = input.get(4..).ok_or_else(invalid)?;
+        Ok(n)
+    }
+    let count = word(&mut bytes)?;
+    if count > 1600 { return Err(invalid()); }
+    let mut fields = Vec::new();
+    for _ in 0..count {
+        let oid = word(&mut bytes)?;
+        if oid >= 16384 { return Err(invalid()); }
+        let ty = Type::scalar(oid).or_else(|| Type::extended(oid)).ok_or_else(invalid)?;
+        let n = word(&mut bytes)?;
+        let value = if n == u32::MAX { Value::Null } else {
+            let v = receive(ty,bytes.get(..n as usize).ok_or_else(invalid)?)?;
+            bytes = bytes.get(n as usize..).ok_or_else(invalid)?;
+            v
+        };
+        fields.push((ty,value));
+    }
+    if !bytes.is_empty() { return Err(invalid()); }
+    Ok(Value::Record(id,fields))
 }

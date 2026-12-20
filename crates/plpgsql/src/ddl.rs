@@ -24,6 +24,7 @@ pub struct Argument {
 
 #[derive(Default, Clone)]
 pub struct Routine {
+    pub named_result: String,
     pub schema: u32,
     pub table_result: bool,
     pub sql_body: bool,
@@ -48,6 +49,7 @@ pub struct Trigger {
     pub name: String,
     pub table: String,
     pub before: bool,
+    pub instead: bool,
     pub row: bool,
     pub events: Vec<String>,
     pub columns: Vec<String>,
@@ -70,7 +72,7 @@ impl Cursor<'_> {
         // float precision and array dimensions exactly as for locals.
         let start = self.i;
         let mut base = self.id()?;
-        if base == "pg_catalog" && self.eat(".") { base = self.id()?; }
+        if self.eat(".") { base = self.id()?; }
         if base == "double" { self.need("precision")?; }
         if matches!(base.as_str(),"character" | "char") { self.eat("varying"); }
         if self.eat("(") { self.until(&[")"]); self.need(")")?; }
@@ -134,7 +136,15 @@ impl Cursor<'_> {
                 for a in self.arguments()? { f.outputs.push((a.name, a.ty)); }
             } else if self.eat("trigger") { f.trigger = true; }
             else if !self.eat("void") && !self.eat("record") {
-                let t = self.ty()?;
+                let start = self.i;
+                let t = match self.ty() {
+                    Ok(t) => t,
+                    Err(e) if e.code == "42704" && f.outputs.is_empty() => {
+                        f.named_result = self.part(start,self.i);
+                        Type::Unknown
+                    }
+                    Err(e) => return Err(e),
+                };
                 if f.outputs.is_empty() { f.outputs.push((String::new(), t)); }
                 else if f.outputs.len() != 1 || f.outputs.first().map(|o| o.1) != Some(t) {
                     return Err(err("42P13", "function result type must be consistent with OUT parameters"));
@@ -184,7 +194,11 @@ impl Cursor<'_> {
 
     fn trigger(&mut self, replace: bool) -> Result<Trigger> {
         let mut t = Trigger { name: self.id()?, before: self.eat("before"), enabled: true, replace, ..Trigger::default() };
-        if !t.before { self.need("after")?; }
+        if !t.before && self.eat("instead") {
+            self.need("of")?;
+            t.instead = true;
+            t.before = true;
+        } else if !t.before { self.need("after")?; }
         loop {
             if !matches!(self.word(0), "insert" | "update" | "delete" | "truncate") { return Err(self.bad()); }
             t.events.push(self.id()?.to_ascii_uppercase());
@@ -203,6 +217,7 @@ impl Cursor<'_> {
             t.row = self.eat("row");
             if !t.row { self.need("statement")?; }
         }
+        if t.instead && !t.row { return Err(err("0A000","INSTEAD OF triggers must be FOR EACH ROW")); }
         if t.row && t.events.iter().any(|e| e == "TRUNCATE") {
             return Err(err("0A000", "TRUNCATE FOR EACH ROW triggers are not supported"));
         }

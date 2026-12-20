@@ -203,6 +203,20 @@ def cases():
     yield 'trigger copy', parse('copy proto_data from stdin'), bind(), execute(), (b'd', b'10\tone\n-1\tskip\n11\ttwo\n'), done, sync
     yield 'check trigger', simple("select a,b from proto_data where a<0 or a>8 order by a; "
                                   "drop trigger change on proto_data; drop function proto_change(); drop function proto_inc(int)")
+    # Do not request Describe here. User OIDs depend on the cluster's
+    # allocation history, while all field OIDs in the payload are stable.
+    yield 'named types', simple("create type proto_enum as enum ('z','a'); "
+                                "create type proto_record as (i integer,t text); "
+                                "create domain proto_positive as int check(value>0); "
+                                "create table proto_check(v proto_positive)")
+    yield 'enum binary', parse('select $1::proto_enum'), bind([b'z'], formats=[1], results=[1]), execute(), sync
+    yield 'enum text', parse('select $1::proto_enum'), bind([b'a']), execute(), sync
+    record = pack('!iIiiIi', 2, 23, 4, 42, 25, 3) + b'a,b'
+    yield 'composite binary', parse('select $1::proto_record'), bind([record], formats=[1], results=[1]), execute(), sync
+    yield 'composite null', parse("select row(9,null)::proto_record"), bind(results=[1]), execute(), sync
+    yield 'domain copy', parse('copy proto_check from stdin'), bind(), execute(), (b'd', b'1\n-1\n'), done, sync
+    yield 'domain copy rollback', simple('select count(*) from proto_check')
+    yield 'drop named types', simple('drop table proto_check; drop domain proto_positive; drop type proto_enum,proto_record')
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 

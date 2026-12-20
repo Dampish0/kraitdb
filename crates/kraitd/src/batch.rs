@@ -84,13 +84,14 @@ pub struct Batch<'a> {
     active: bool,
     refresh: bool,
     ddl: bool,
+    local: engine::Temporary,
     plans: engine::Plans,
     pub cancel: Arc<AtomicBool>,
 }
 
 impl<'a> Batch<'a> {
     pub fn new(shared: &'a Shared, cancel: Arc<AtomicBool>, admin: bool) -> Batch<'a> {
-        Batch { settings: engine::Settings::new(""), saved: None, refresh: true,
+        Batch { local: engine::Temporary::default(),settings: engine::Settings::new(""), saved: None, refresh: true,
             shared, admin, canceled_wait: false, status: b'I', active: false, ddl: false, plans: engine::Plans::default(), cancel }
     }
 
@@ -113,7 +114,7 @@ impl<'a> Batch<'a> {
         if self.active {
             self.shared.lock().engine.describe(stmt, types)
         } else {
-            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe_in(stmt, types, &self.settings)
+            self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()).describe_local(stmt, types, &self.settings,&self.local)
         }
     }
 
@@ -130,7 +131,9 @@ impl<'a> Batch<'a> {
             writer.engine.set_admin(self.admin);
             writer.engine.set_plans(self.plans.clone());
             writer.engine.set_cancel(Some(Arc::clone(&self.cancel)));
-            writer.engine.begin_batch()?;
+            let began = writer.engine.begin_batch();
+            writer.engine.attach(&mut self.local);
+            began?;
         }
         self.check_cancel()?;
         if std::mem::take(&mut self.refresh) { writer.engine.settings = self.settings.clone(); }
@@ -144,7 +147,8 @@ impl<'a> Batch<'a> {
 
     pub fn note_statement(&mut self, stmt: &Statement) {
         self.refresh = true;
-        self.ddl |= matches!(stmt, Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
+        self.ddl |= matches!(stmt, Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
+            | Statement::DropView(..) | Statement::Temporary(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
     }
@@ -157,6 +161,7 @@ impl<'a> Batch<'a> {
         let mut writer = self.shared.lock();
         let before = writer.engine.store().and_then(|store| store.position());
         let result = writer.engine.end_batch(commit);
+        self.local = writer.engine.detach();
         if let Some(saved) = self.saved.take() {
             if !commit || result.is_err() { self.settings = saved; }
         }
