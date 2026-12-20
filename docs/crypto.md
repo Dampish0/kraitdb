@@ -1,7 +1,7 @@
 # Cryptographic primitives
 
 This crate is experimental. Keep TLS disabled until an independent implementation
-review, compiler-level constant-time and erasure checks, and protocol tests are
+review, generated-code constant-time and erasure checks, and protocol tests are
 complete. Rattle's normal build checks memory safety. It gives no timing guarantee.
 
 ## How to call the crate
@@ -72,6 +72,61 @@ compiler-level timing proof or generated instruction audit was performed.
 | `PrivateKey::from_der/from_pem/public/sign`, `pkcs8/sec1`, `Reader`, `line/frame/range/digit` | Bounded schema, public OIDs and lengths. Base64 uses arithmetic masks. Private OCTET STRING contents go straight to fixed-width key handling. |
 | Both `decode` and `verify` paths | Verification branches on public inputs. Edwards `public_times` branches on bits of the group order and the verification challenge. Only use verification on public messages. Canonical encoding, scalar and subgroup checks apply. |
 
+## Measured timing
+
+`tests/crypto/leaks.py` runs a fixed-vs-random timing test in the style of
+dudect (Reparaz, Balasch and Verbauwhede, 2016) against the probe's `leaks`
+mode. The probe generates every input before timing starts. Class 0 uses one
+fixed secret and class 1 a fresh random secret, interleaved at random, with
+identical public inputs. Comparison targets differ in the first byte (class 0)
+or the last byte (class 1), so both classes fail the same way. Fast targets
+time batches of 8 or 64 calls. The script reports the largest |t| from Welch's
+test on the raw samples and on ten upper-cropped subsets, plus a second-order
+test on centred squares. |t| above 4.5 is treated as a possible leak.
+
+The `control` target is an early-exit comparison and must be flagged. It shows
+the harness can see a leak of a few nanoseconds.
+
+Measured December 20 on WSL x86-64, pinned to one CPU while other builds ran
+(noise lowers sensitivity but cannot create a class difference):
+
+| Target | Secret | Samples | Median | Max \|t\| 1st | \|t\| 2nd | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| control (early exit) | position of difference | 1M | 309 ns / 64 | 2135.11 | 3.75 | detected, as intended |
+| `equal`, 32 B | position of difference | 1M | 827 ns / 64 | 1.81 | 1.44 | no leak found |
+| ChaCha20-Poly1305 open, bad tag | position of difference | 1M | 2145 ns / 8 | 2.77 | 0.81 | no leak found |
+| HMAC-SHA-256 | key | 1M | 930 ns | 1.57 | 0.36 | no leak found |
+| AES-128-GCM key setup and seal, 64 B | key | 1M | 1916 ns | 0.73 | 0.88 | no leak found |
+| ChaCha20-Poly1305 key setup and seal, 64 B | key | 1M | 631 ns | 0.96 | 0.75 | no leak found |
+| X25519 | scalar | 1M | 24.5 µs | 1.54 | 1.13 | no leak found |
+| P-256 ECDH | scalar | 1M | 109 µs | 2.46 | 0.73 | no leak found |
+| Ed25519 sign | seed (scalar and nonce) | 1M | 38.1 µs | 1.58 | 0.42 | no leak found |
+| P-256 public key (fixed-base comb) | scalar | 1M | 50.6 µs | 1.87 | 2.31 | no leak found |
+| ECDSA P-256 sign | key (and so the nonce) | 1M / 4M | 59–69 µs | 5.94 / 9.74 | 1.12 / 2.04 | public-data effect, see below |
+| ECDSA P-256 sign, DER shape matched | key (and so the nonce) | 4M | 57.8 µs | 1.81 | 0.92 | no leak found |
+
+ECDSA signing first exceeded the threshold, and the effect grew with more
+samples. The cause was public. The DER encoder in `der::signature` branches
+on the signature itself: it strips leading zero bytes and pads high-bit
+integers. With a fixed key, class 0 always produces the same signature, so
+those branches predict perfectly. Class 1 signatures vary, so they mispredict.
+The `ecdsa-matched` target resamples class-1 keys (untimed) until their
+signature has the same DER shape as the fixed key's. That removes the effect
+(|t| 1.81 at 4M samples). The fixed-base comb alone (`p256-public`) is also
+clean. The signature is public output, so this is not a leak of the key or
+nonce.
+
+These results are evidence, not proof. They cover one CPU, one compiler build
+(proved, whole-program O3) and these input classes. They do not cover cache
+attacks from co-resident processes beyond what the timing shows, or other
+microarchitectures. Re-run after changing the arithmetic or the compiler:
+
+```sh
+bazel build //tests/crypto:probe
+python3 -B tests/crypto/leaks.py            # 1M samples per target
+python3 -B tests/crypto/leaks.py 4000000 ecdsa-matched
+```
+
 ## Storage and limits
 
 `Secret::bytes()` borrows. Secret buffers, loaded keys, AEAD schedules, Poly
@@ -89,7 +144,7 @@ From the WSL build root run `python3 -B tests/crypto/compare.py 2000` and
 `python3 -B tests/crypto/speed.py`. Use the installed Ubuntu Python bindings
 and OpenSSL only. The probe communicates over pipes and never listens.
 The optional `2000 chacha` arguments isolate the SIMD path. Published vectors
-are in the crypto unit tests. No timing-leak statistics are available.
+are in the crypto unit tests. Timing-leak measurements are under [Measured timing](#measured-timing).
 
 The December 20 workspace passed 23/23 proved test targets (247
 tests, including 14 crypto and 12 auth). OpenSSL 3.0.13 differential
