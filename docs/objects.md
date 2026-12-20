@@ -13,7 +13,7 @@ transaction as the statement that defines them. The examples below use a fresh d
     EXPLAIN (COSTS OFF) SELECT * FROM positive WHERE id=1;
     SELECT pg_get_viewdef('positive'::regclass);
 
-A direct FROM reference is resolved to the original relation OID when
+A FROM reference is resolved to the original relation OID when
 creating the view. Planning rebinds the query and pushes simple comparisons
 on projected columns into eligible inputs. The outer query rechecks its
 predicate. A view chain has an independent limit of 16 expansions.
@@ -23,12 +23,13 @@ tuple locator. Each layer checks visibility against its own input. LOCAL
 checks the current filter and any underlying explicit checks. CASCADED
 also checks the underlying filters. A matching row-level INSTEAD OF
 trigger takes precedence over automatic rewriting. Returning NULL skips
-that row. DROP checks transitive dependencies on direct FROM entries.
+that row. DROP checks transitive dependencies on recorded FROM entries.
 
 The deparser handles simple projections and predicates. Other shapes
 fall back to the original SELECT. Column dependencies use conservative
-identifier matching. Nested subqueries and CTEs lack full dependency
-tracking. A projected expression can make the whole view read-only.
+identifier matching. Rebinding checks the original input and routine OIDs.
+See [privileges through views](roles.md#privileges-through-views).
+A projected expression can make the whole view read-only.
 Renaming input columns or changing the shape of SELECT * may require
 replacing the view. Security barriers and rewrite rules are unsupported.
 
@@ -89,7 +90,8 @@ dependency cascades are incomplete. DROP of a referenced type is rejected.
 
 ## Reproduction
 
-The six objects_*.sql recordings contain 632 statements.
+The six original object recordings contain 632 statements.
+The objects_roles.sql recording adds 270 statements.
 The protocol suite checks text and binary enum binds, binary record fields,
 a NULL attribute and domain COPY rollback. In the proved build tree set
 TEST_TMPDIR and KRAIT_PORT to a disposable directory and listener, then run

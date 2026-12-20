@@ -30,6 +30,10 @@ impl Shared {
         }
     }
 
+    pub fn admission(&self,user:&str) -> Result<engine::Admission,SqlError> {
+        self.schema.lock().unwrap_or_else(|e|e.into_inner()).admission(user)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Writer> {
         self.writer.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -137,6 +141,7 @@ impl<'a> Batch<'a> {
         }
         self.check_cancel()?;
         if std::mem::take(&mut self.refresh) { writer.engine.settings = self.settings.clone(); }
+        writer.engine.refresh_identity()?;
         Ok(writer)
     }
 
@@ -147,7 +152,7 @@ impl<'a> Batch<'a> {
 
     pub fn note_statement(&mut self, stmt: &Statement) {
         self.refresh = true;
-        self.ddl |= matches!(stmt, Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
+        self.ddl |= matches!(stmt, Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
             | Statement::DropView(..) | Statement::Temporary(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
@@ -166,7 +171,8 @@ impl<'a> Batch<'a> {
             if !commit || result.is_err() { self.settings = saved; }
         }
         writer.engine.set_cancel(None);
-        if commit && ddl && result.is_ok() {
+        if commit && (ddl || writer.engine.catalog_changed()) && result.is_ok() {
+            writer.engine.catalog_published();
             *self.shared.schema.lock().unwrap_or_else(|e| e.into_inner()) = writer.engine.schema();
         }
         let published = result.and_then(|_| self.shared.node.publish(writer.engine.store()?));

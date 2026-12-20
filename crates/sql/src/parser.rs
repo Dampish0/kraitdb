@@ -1024,6 +1024,11 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
+            "grant" | "revoke" | "reassign" => self.utility(),
+            "set" | "reset" | "show" if self.is_kw_n(1,"role") ||
+                self.is_kw_n(1,"session") && matches!(self.keyword_n(2),Some("authorization"|"role")) => self.utility(),
+            "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default")) => self.utility(),
+            "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
             "set" | "show" | "reset" => {
                 self.bump();
                 if word == "set" && self.is_kw("transaction") && self.is_kw_n(1,"isolation") {
@@ -2004,6 +2009,22 @@ impl<'a> Parser<'a> {
         Ok(Statement::Temporary(table,action,Some(Box::new(self.select()?))))
     }
 
+    fn view_security(&mut self, reset: bool) -> Result<bool,SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        self.expect_kw("security_invoker")?;
+        let mut invoker = !reset;
+        if !reset && self.is_op("=") {
+            self.bump();
+            invoker = match self.copy_value()?.to_ascii_lowercase().as_str() {
+                "true"|"on"|"yes"|"1" => true,
+                "false"|"off"|"no"|"0" => false,
+                _ => return Err(SqlError::new("22023","invalid value for security_invoker".to_string())),
+            };
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok(invoker)
+    }
+
     fn view(&mut self, replace: bool, temporary: bool) -> Result<Statement,SqlError> {
         let materialized = !replace && !temporary && self.eat_kw("materialized");
         self.expect_kw("view")?;
@@ -2011,6 +2032,7 @@ impl<'a> Parser<'a> {
         if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
         let name = self.qualified_name()?;
         let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+        let invoker = !materialized && self.eat_kw("with") && self.view_security(false)?;
         self.expect_kw("as")?;
         let start = self.start();
         let query = Box::new(self.select()?);
@@ -2022,7 +2044,7 @@ impl<'a> Parser<'a> {
             self.expect_kw("check")?;
             self.expect_kw("option")?;
         }
-        Ok(Statement::View(View { name,replace,temporary,materialized,skip,populated,columns,check,query,source }))
+        Ok(Statement::View(View { name,replace,temporary,materialized,invoker,skip,populated,columns,check,query,source }))
     }
 
     fn create(&mut self) -> Result<Statement, SqlError> {
@@ -2096,9 +2118,16 @@ impl<'a> Parser<'a> {
         let table = self.qualified_name()?;
         if self.eat_kw("owner") {
             self.expect_kw("to")?;
+            if view { return Ok(Statement::ViewOwner(table,materialized,self.label()?)); }
             return Ok(Statement::Owner(table,false,self.label()?));
         }
+        if view && !materialized && self.eat_kw("reset") {
+            return Ok(Statement::ViewSecurity(table,self.view_security(true)?));
+        }
         let action = if self.eat_kw("set") {
+            if view && !materialized && self.is(&TokenKind::LParen) {
+                return Ok(Statement::ViewSecurity(table,self.view_security(false)?));
+            }
             self.expect_kw("schema")?;
             Alter::SetSchema(self.col_id()?.name)
         } else if self.eat_kw("add") {

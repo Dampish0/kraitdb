@@ -5,7 +5,7 @@ mod run;
 mod ddl;
 mod errors;
 pub use ddl::{parse_utility, Utility, Routine, Argument, Trigger};
-pub use parser::{parse, Program};
+pub use parser::{Cursor, parse, Program};
 pub use run::execute;
 
 use types::{SqlError, Type, Value};

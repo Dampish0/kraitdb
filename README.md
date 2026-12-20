@@ -29,9 +29,9 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([configurable authentication](docs/auth.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md), [schemas and catalogs](docs/catalog.md), and [views, materialized views, temporary tables and named types](docs/objects.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md). The [end-to-end suite](tests/e2e) compares SQL statements and wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) ([authentication](docs/auth.md), [roles, privileges and row security](docs/roles.md), no TLS). [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. A single transaction runs at a time. See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md), [schemas and catalogs](docs/catalog.md), and [views, materialized views, temporary tables and named types](docs/objects.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md). The [end-to-end suite](tests/e2e) compares SQL statements and wire transcripts with PostgreSQL 17, including deliberate deviations checked by SQLSTATE. The executable is the program's *verdict*: Rattle only links it once the proofs of the whole program, including the standard library, have checked.
 
-Catalog v4 adds namespace OIDs, ownership and comments to v3 definitions. The reader opens v1, both v2 layouts and v3 with existing relations in `public`. It builds missing primary indexes on first open and reuses existing trees. Older binaries cannot read v4 definitions. The row codec keeps tags 0-8 and adds tags 9-19 for the new types.
+The [catalog](docs/catalog.md) keeps v5 table definitions and adds separate records for roles, grants and row security. Older binaries cannot read the new records. The row codec keeps tags 0-8 and adds tags 9-19 for the new types.
 
 ## Building
 
@@ -49,20 +49,24 @@ bazel test //crates/...
 The first build checks the standard library's proofs, which takes several minutes. Then run the proved server:
 
 ```sh
-bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432 --data ./krait-data
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data
 psql -h 127.0.0.1 -U postgres -c "SELECT version()"
 ```
 
 Use a missing or empty data directory for a new cluster. Restart with the same path to recover. The default pool has 256 pages of 8 KiB each. Set `--buffers N` to change it. SIGINT and SIGTERM abort an open block and checkpoint before exit.
 
-**Without `--hba`, anyone who can reach the server can log in as any user.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then start the server with both files.
+**Without `--hba`, anyone who can reach the server can claim the bootstrap superuser.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then configure SQL logins or supply a users file.
 
 ```sh
-bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:5432 --data ./krait-data \
+bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data \
     --hba krait_hba.conf --users krait_users.conf
 ```
 
-The end-to-end tests compare a running `kraitd` with PostgreSQL 17. See [tests/e2e](tests/e2e/README.md).
+PostgreSQL 17.11 and durable Krait each matched all **5,081** recorded
+statements across 71 files, including 270 [object privilege cases](tests/e2e/cases/objects_roles.sql).
+The [regression comparison](docs/compat.md) matched **3,467 of 3,919**
+with no lost passes against either input branch. Both servers matched
+all 100 wire transcripts. See [tests/e2e](tests/e2e/README.md).
 
 ## Layout
 

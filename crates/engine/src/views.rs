@@ -5,10 +5,12 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct Definition {
     pub materialized: bool,
+    pub invoker: bool,
     pub populated: bool,
     pub source: String,
     pub check: String,
     pub dependencies: Vec<u32>,
+    pub calls: Vec<u32>,
 }
 
 fn invalid() -> SqlError { SqlError::new("XX001","invalid view definition".to_string()) }
@@ -23,9 +25,79 @@ impl Table {
     }
 }
 
-fn references(s: &mut Select) -> impl Iterator<Item=&mut sql::TableRef> {
-    s.from.iter_mut().flat_map(|f| std::iter::once(&mut f.first).chain(f.joins.iter_mut().map(|j| &mut j.table)))
-        .filter(|r| r.function.is_none() && r.derived.is_none())
+/// Pin subqueries too. Otherwise a caller's search_path could substitute
+/// a different table to be read with the view owner's privileges. Keep the
+/// direct inputs first so old definitions retain their original ordering.
+fn references(query:&mut Select) -> Vec<&mut sql::TableRef> {
+    let mut out=Vec::new();
+    let mut pending=vec![(query,BTreeSet::<String>::new())];
+    while let Some((s,mut names))=pending.pop() {
+        for c in &mut s.ctes {
+            if c.recursive { names.insert(c.name.name.clone()); }
+            pending.push((&mut *c.query,names.clone()));
+            names.insert(c.name.name.clone());
+        }
+        if let Some(set)=&mut s.set {
+            let sql::Compound { left,right,.. }=&mut **set;
+            pending.push((left,names.clone()));
+            pending.push((right,names.clone()));
+        }
+        let mut expressions=Vec::new();
+        for f in &mut s.from {
+            let mut inputs=vec![&mut f.first];
+            for j in &mut f.joins {
+                inputs.push(&mut j.table);
+                if let sql::JoinCondition::On(e)=&mut j.condition { expressions.push(e); }
+            }
+            for r in inputs {
+                if r.derived.is_some() {
+                    if let Some(q)=&mut r.derived { pending.push((&mut **q,names.clone())); }
+                } else if r.function.is_some() {
+                    if let Some((e,_))=&mut r.function { expressions.push(e); }
+                } else if r.name.schema.is_some() || !names.contains(&r.name.name) { out.push(r); }
+            }
+        }
+        for item in &mut s.items {
+            if let SelectItem::Expr { expr,.. }=item { expressions.push(expr); }
+        }
+        expressions.extend(s.filter.iter_mut());
+        expressions.extend(s.having.iter_mut());
+        expressions.extend(s.group_by.iter_mut());
+        expressions.extend(s.order_by.iter_mut().map(|o|&mut o.expr));
+        expressions.extend(s.distinct.iter_mut().flatten());
+        expressions.extend(s.limit.iter_mut());
+        expressions.extend(s.offset.iter_mut());
+        while let Some(e)=expressions.pop() {
+            use sql::ExprKind::*;
+            match &mut e.kind {
+                Scalar(q)|Exists(q)|ArrayQuery(q) => pending.push((&mut **q,names.clone())),
+                Quantified { operand,query,.. } => {
+                    pending.push((&mut **query,names.clone()));
+                    expressions.push(operand);
+                }
+                Binary { left,right,.. }|IsDistinctFrom { left,right,.. } => {
+                    expressions.push(left); expressions.push(right);
+                }
+                Unary { operand,.. }|IsNull { operand,.. }|IsBool { operand,.. }|Cast { operand,.. } => expressions.push(operand),
+                Between { operand,low,high,.. } => {
+                    expressions.push(operand); expressions.push(low); expressions.push(high);
+                }
+                InList { operand,list,.. } => { expressions.push(operand); expressions.extend(list.iter_mut()); }
+                Like { operand,pattern,escape,.. } => {
+                    expressions.push(operand); expressions.push(pattern);
+                    if let Some(x)=escape { expressions.push(x); }
+                }
+                Function { args,.. } => expressions.extend(args.iter_mut()),
+                Case { operand,whens,else_result } => {
+                    if let Some(x)=operand { expressions.push(x); }
+                    if let Some(x)=else_result { expressions.push(x); }
+                    for w in whens { expressions.push(&mut w.condition); expressions.push(&mut w.result); }
+                }
+                Param(_)|Null|Bool(_)|Number(_)|String(_)|Default|Column { .. } => {}
+            }
+        }
+    }
+    out
 }
 
 impl Definition {
@@ -71,15 +143,50 @@ pub(super) fn columns(plan: &query::Plan, names: &[sql::Ident]) -> Result<Vec<Co
 }
 
 impl Engine {
+    /// Only relation checks change principal. SQL expressions, user
+    /// functions and triggers still see the execution identity.
+    pub(super) fn relation_role(&self) -> u32 {
+        self.view_role.get().unwrap_or_else(|| self.uid())
+    }
+
+    fn view_principal(&self,id:u32,v:&Definition) -> Result<u32,SqlError> {
+        let role=if v.invoker { self.uid() } else { self.owner_id(id) };
+        if role==0 || !self.sec().roles.contains_key(&role) {
+            return Err(roles::denied("view owner is unavailable".to_string()));
+        }
+        Ok(role)
+    }
+
+    /// Rebinding must not let search_path substitute a caller-supplied
+    /// routine into a privileged expression. Nested views own separate lists.
+    fn view_plan(&self,s:&Select,role:Option<u32>,expected:Option<&[u32]>,target:Option<&Table>)
+        -> Result<(query::Plan,Vec<u32>),SqlError> {
+        let saved=self.view_calls.try_borrow_mut().map_err(|_|invalid())?.replace(Vec::new());
+        let previous=self.view_role.replace(role);
+        let result=match target {
+            Some(t) => self.target_plan(s,t,true),
+            None => self.plan(s,None,None),
+        };
+        self.view_role.set(previous);
+        let calls=std::mem::replace(&mut *self.view_calls.try_borrow_mut().map_err(|_|invalid())?,saved)
+            .ok_or_else(invalid)?;
+        let plan=result?;
+        if expected.map_or(false,|ids|ids!=calls.as_slice()) {
+            return Err(roles::denied("view function resolution changed".to_string()));
+        }
+        Ok((plan,calls))
+    }
+
     /// Each expansion adds native planner frames independently of SQL nesting.
-    pub(super) fn expand(&self, v: &Definition) -> Result<query::Plan,SqlError> {
+    pub(super) fn expand(&self, id:u32, v: &Definition) -> Result<query::Plan,SqlError> {
         let depth = self.view_depth.get();
         if depth >= 16 { return Err(SqlError::new("54001","stack depth limit exceeded".to_string())); }
         let s = v.query(self)?;
+        let who=self.view_principal(id,v)?;
         self.view_depth.set(depth + 1);
-        let plan = self.plan(&s,None,None);
+        let plan = self.view_plan(&s,Some(who),Some(&v.calls),None);
         self.view_depth.set(depth);
-        plan
+        plan.map(|(p,_)|p)
     }
 
     pub(super) fn create_view(&mut self, v: &sql::View) -> Result<QueryResult,SqlError> {
@@ -91,10 +198,19 @@ impl Engine {
             if v.skip { return Ok(QueryResult::command("CREATE MATERIALIZED VIEW".to_string())
                 .with_notice("NOTICE",SqlError::new("42P07",format!("{}, skipping",msg)))); }
             if !v.replace { return Err(SqlError::new("42P07",msg)); }
+            if let Some(t)=&old { self.require_owner(t.oid,"view",name)?; }
             if old.as_ref().map(Table::kind) != Some("view") { return Err(SqlError::new("42809",format!("\"{}\" is not a view",name))); }
         }
-        let plan = self.plan(&v.query,None,None)?;
+        // Unexecuted definitions need schema access and column metadata.
+        // Never execute the resulting unchecked plan. A populated snapshot
+        // takes the normal query path even at creation.
+        let populate=v.materialized && v.populated;
+        self.defining_view.set(!populate);
+        let bound=self.view_plan(&v.query,None,None,None);
+        self.defining_view.set(false);
+        let (plan,calls)=bound?;
         let cols = columns(&plan,&v.columns)?;
+        for c in &cols { self.type_usage(c.ty,c.domain)?; }
         if !v.check.is_empty() {
             if let Some(reason) = plan.read_only() {
                 return Err(SqlError::new("0A000","WITH CHECK OPTION is supported only on automatically updatable views".to_string())
@@ -132,13 +248,14 @@ impl Engine {
         } else {
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
-            Table { name: name.clone(),schema,owner: self.settings.user.clone(),oid,view: None,columns: Vec::new(),
+            self.initial_acl(oid,"table",schema,self.uid())?;
+            Table { name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
                 key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new() }
         };
         table.columns = cols;
-        table.view = Some(Definition { source: v.source.clone(),dependencies,check: v.check.clone(),
-            materialized: v.materialized,populated: v.populated });
-        let tag = if v.materialized && v.populated {
+        table.view = Some(Definition { source: v.source.clone(),dependencies,calls,check: v.check.clone(),
+            materialized: v.materialized,invoker: v.invoker,populated: v.populated });
+        let tag = if populate {
             format!("SELECT {}",self.populate(&table,&plan)?)
         } else if v.materialized { "CREATE MATERIALIZED VIEW".to_string() } else { "CREATE VIEW".to_string() };
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
@@ -151,13 +268,31 @@ impl Engine {
         let count = rows.len();
         for row in rows {
             self.check_cancel()?;
-            table.insert(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,row)?;
+            table.insert(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,row,&Visibility::default())?;
         }
         Ok(count)
     }
 
     pub(super) fn refresh_view(&mut self, name: &QualifiedName, concurrent: bool, data: bool) -> Result<QueryResult,SqlError> {
-        let mut table = self.ddl_table(name)?.clone();
+        let table = self.ddl_table(name)?.clone();
+        if !self.sec().has(self.uid(),self.owner_id(table.oid),"usage") {
+            return Err(roles::denied(format!("permission denied for materialized view {}",table.name)));
+        }
+        let owner=self.owner_id(table.oid);
+        if owner==0 { return Err(roles::denied("materialized view owner is unavailable".to_string())); }
+        let saved=self.settings.clone();
+        let [login,session,_]=saved.identities;
+        self.settings.identities=[login,session,owner];
+        self.settings.user=self.sec().name(owner).to_string();
+        self.settings.restricted=true;
+        // Never allow the invoker to supply a routine via search_path.
+        let result=self.settings.run("set","search_path",Some("pg_catalog, pg_temp"))
+            .and_then(|_|self.refresh_as_owner(table,name,concurrent,data));
+        self.settings=saved;
+        result
+    }
+
+    fn refresh_as_owner(&mut self, mut table:Table, name:&QualifiedName, concurrent:bool, data:bool) -> Result<QueryResult,SqlError> {
         let v = table.view.as_mut().filter(|v| v.materialized)
             .ok_or_else(|| SqlError::new("42809",format!("\"{}\" is not a materialized view",name.name)))?;
         if concurrent && !v.populated {
@@ -170,13 +305,13 @@ impl Engine {
             return Err(SqlError::new("55000",format!("cannot refresh materialized view \"{}.{}\" concurrently",self.space_name(table.schema),table.name)));
         }
         v.populated = data;
-        let plan = self.expand(v)?;
+        let plan = if data { Some(self.expand(table.oid,v)?) } else { None };
         let old = table.scan(&self.tx()?,self.cancel.as_deref())?;
         for (tid,row) in old {
             self.check_cancel()?;
             table.delete(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,tid,&row)?;
         }
-        if data { self.populate(&table,&plan)?; }
+        if let Some(plan)=plan { self.populate(&table,&plan)?; }
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(table.key(),table);
         Ok(QueryResult::command("REFRESH MATERIALIZED VIEW".to_string()))
@@ -226,6 +361,7 @@ impl Engine {
         result.notices.push(Notice { severity:"NOTICE",error });
         for (key,_) in victims {
             let table = self.tables.remove(&key).ok_or_else(invalid)?;
+            self.remove_acl(table.oid)?;
             self.remove_triggers(table.oid,None)?;
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             for index in table.indexes { tx.drop_relation(index.oid)?; }
@@ -241,23 +377,40 @@ impl Engine {
 pub(super) struct Route {
     pub base: Box<trigger::Events>,
     oid: u32,
-    layers: Vec<(String,query::Plan,bool)>,
+    projection: Projection,
+    policies: Vec<policies::Filter>,
     mapping: Vec<usize>,
     defaults: Vec<Bound>,
 }
 
+/// Validate and return the actual row after BEFORE triggers and RLS.
+pub(super) struct Projection {
+    layers: Vec<(u32,query::Plan,bool,Visibility)>,
+    protected: bool,
+}
+
 impl Engine {
-    pub(super) fn route(&mut self, mut table: Table, op: &'static str, cols: &[String]) -> Result<Route,SqlError> {
+    pub(super) fn route(&mut self, mut table: Table, op: &'static str, cols: &[String], mut selected:BTreeSet<usize>) -> Result<Route,SqlError> {
         let mut layers = Vec::new();
         let mut cascade = false;
         let mut mapping: Vec<_> = (0..table.columns.len()).collect();
         let mut changed = cols.to_vec();
+        let mut who=self.uid();
         while let Some(v) = &table.view {
             if v.materialized {
                 return Err(SqlError::new("42809",format!("cannot change materialized view \"{}\"",table.name)));
             }
             if layers.len() >= 16 { return Err(invalid()); }
-            let plan = self.expand(v)?;
+            who=self.view_principal(table.oid,v)?;
+            let s=v.query(self)?;
+            let plan = match (s.from.as_slice(),v.dependencies.as_slice()) {
+                ([item],[id]) if item.joins.is_empty() && item.first.derived.is_none() &&
+                    item.first.function.is_none() && s.ctes.is_empty() && s.set.is_none() => {
+                    let input=self.trigger_table(*id)?;
+                    self.view_plan(&s,Some(who),Some(&v.calls),Some(input))?.0
+                }
+                _ => self.expand(table.oid,v)?,
+            };
             let reject = |reason: &str| SqlError::new("55000",format!("cannot {} view \"{}\"",
                 match op { "INSERT" => "insert into", "DELETE" => "delete from", _ => "update" },table.name)).with_detail(reason.to_string());
             if let Some(reason) = plan.read_only() { return Err(reject(reason)); }
@@ -270,18 +423,35 @@ impl Engine {
                 _ => Err(reject("View columns that are not columns of their base relation are not updatable.")),
             };
             for i in &mut mapping { *i = slot(*i)?; }
+            let visible=self.visibility(&table,&changed);
             for c in &mut changed {
                 let i = slot(table.column_index(c).ok_or_else(invalid)?)?;
                 *c = base.columns.get(i).ok_or_else(invalid)?.name.clone();
             }
+            let slots = changed.iter().map(|name|base.column_index(name).ok_or_else(invalid)).collect::<Result<Vec<_>,_>>()?;
+            self.table_right_as(who,&base,&op.to_ascii_lowercase(),&slots)?;
+            selected=selected.iter().map(|&i|slot(i)).collect::<Result<_,_>>()?;
+            if !selected.is_empty() {
+                let read:Vec<_>=selected.iter().copied().collect();
+                self.table_right_as(who,&base,"select",&read)?;
+            }
             cascade |= v.check == "CASCADED";
-            layers.push((table.name.clone(),plan,cascade || v.check == "LOCAL"));
+            layers.push((table.oid,plan,cascade || v.check == "LOCAL",visible));
             table = base;
         }
         let defaults = table.columns.iter().map(bind_default).collect::<Result<Vec<_>,_>>()?;
-        let name = QualifiedName { schema: Some(self.space_name(table.schema).to_string()),name: table.name,position: 0 };
-        let base = Box::new(self.events(&name,op,&changed,&[])?);
-        Ok(Route { base,oid: table.oid,layers,mapping,defaults })
+        let reads=!selected.is_empty();
+        let mut policies=Vec::new();
+        if op!="INSERT" {
+            if let Some(f)=self.row_filter_as(&table,op,false,who)? { policies.push(f); }
+            if reads {
+                if let Some(f)=self.row_filter_as(&table,"select",false,who)? { policies.push(f); }
+            }
+        }
+        let protected=self.protected_as(&table,who) || self.protected(&table);
+        let base = Box::new(self.table_events(&table,op,&changed,None,who,selected)?);
+        let projection=Projection { layers,protected };
+        Ok(Route { base,oid: table.oid,projection,mapping,defaults,policies })
     }
 
     pub(super) fn change_view(&mut self, mut events: trigger::Events, filter: &Option<Bound>, assignments: Option<&[(usize,Bound)]>)
@@ -305,18 +475,19 @@ impl Engine {
     }
 }
 
-impl Route {
-    fn project(&self, db: &Engine, mut row: Row, writing: bool) -> Result<Option<Row>,SqlError> {
+impl Projection {
+    pub fn project(&self, db: &Engine, mut row: Row, writing: bool) -> Result<Option<Row>,SqlError> {
         let exec = Execution::new(db);
-        for (name,plan,check) in self.layers.iter().rev() {
+        for (id,plan,check,visible) in self.layers.iter().rev() {
             let projected = plan.targets.iter().map(|t| eval(&exec,&t.bound,&row,&[])).collect::<Result<Row,_>>()?;
             if !writing || *check {
                 if let Some(f) = &plan.filter {
                     if !is_true(&eval(&exec,f,&row,&[])?) {
                         if !writing { return Ok(None); }
-                        let detail: Vec<_> = projected.iter().map(display).collect();
-                        return Err(SqlError::new("44000",format!("new row violates check option for view \"{}\"",name))
-                            .with_detail(format!("Failing row contains ({}).",detail.join(", "))));
+                        let t=db.trigger_table(*id)?;
+                        let error=SqlError::new("44000",format!("new row violates check option for view \"{}\"",t.name));
+                        if self.protected { return Err(error); }
+                        return Err(visible.failure(error,t,&projected));
                     }
                 }
             }
@@ -325,27 +496,30 @@ impl Route {
         Ok(Some(row))
     }
 
+}
+
+impl Route {
     pub fn rows(&self, db: &Engine) -> Result<Vec<(Option<store::Tid>,Row)>,SqlError> {
         let mut rows = Vec::new();
-        for (tid,row) in db.trigger_table(self.oid)?.scan(&db.tx()?,db.cancel.as_deref())? {
-            if let Some(r) = self.project(db,row,false)? { rows.push((Some(tid),r)); }
+        'scan: for (tid,row) in db.trigger_table(self.oid)?.scan(&db.tx()?,db.cancel.as_deref())? {
+            for f in &self.policies { if !f.passes(db,&row)? { continue 'scan; } }
+            if let Some(r) = self.projection.project(db,row,false)? { rows.push((Some(tid),r)); }
         }
         Ok(rows)
     }
 
-    pub fn apply(&mut self, db: &mut Engine, tid: Option<store::Tid>, new: Option<&Row>) -> Result<bool,SqlError> {
+    pub fn apply(&mut self, db: &mut Engine, tid: Option<store::Tid>, new: Option<&mut Row>) -> Result<bool,SqlError> {
         let old = match tid { Some(id) => db.tx()?.get(self.oid,id)?, None => None };
         let mut replacement = None;
-        if let Some(values) = new {
+        if let Some(values) = new.as_ref() {
             let mut row = match &old {
                 Some(r) => r.clone(),
                 None => self.defaults.iter().map(|b| eval(&Execution::new(db),b,&[],&[])).collect::<Result<Row,_>>()?,
             };
-            for (&i,v) in self.mapping.iter().zip(values) { *row.get_mut(i).ok_or_else(invalid)? = v.clone(); }
-            self.project(db,row.clone(),true)?;
+            for (&i,v) in self.mapping.iter().zip(values.iter()) { *row.get_mut(i).ok_or_else(invalid)? = v.clone(); }
             replacement = Some(row);
         }
-        self.base.write(db,tid,old,replacement)
+        self.base.write_checked(db,tid,old,replacement,new.map(|out|(&self.projection,out)))
     }
 }
 

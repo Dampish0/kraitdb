@@ -2,7 +2,7 @@
 use super::*;
 use sql::lexer::{tokenize, Token, TokenKind as K};
 
-pub(super) struct Cursor<'a> {
+pub struct Cursor<'a> {
     pub src: &'a str,
     tokens: Vec<Token>,
     pub i: usize,

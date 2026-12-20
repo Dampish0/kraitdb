@@ -283,7 +283,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                     return Err(SqlError::new("25006", format!("cannot execute {}() in a read-only transaction", name)));
                 }
                 let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
-                return node.function(engine.engine.store()?, engine.engine.admin, name, &values);
+                return node.function(engine.engine.store()?, engine.engine.superuser(), name, &values);
             }
             function(*func, values, &engine.engine.settings)
         }

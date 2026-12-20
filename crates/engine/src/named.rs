@@ -229,12 +229,35 @@ impl Engine {
         resolve_type(t).map(|(ty,m)| (ty,m,0))
     }
 
+    /// USAGE controls dependencies created by DDL. Existing data and casts
+    /// remain usable when the privilege is revoked.
+    pub(super) fn declared_column(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+        let column = self.resolve_column(t)?;
+        self.type_usage(column.0,column.2)?;
+        Ok(column)
+    }
+
+    pub(super) fn type_usage(&self,ty:Type,domain:u32) -> Result<(),SqlError> {
+        let oid = if domain != 0 { domain } else { ty.element().unwrap_or(ty).oid() };
+        if let Some(t) = self.objects.types.get(&oid) {
+            self.require(t.schema,"schema",self.space_name(t.schema),"usage")?;
+            self.require(oid,"type",&t.name,"usage")?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn named_oid(&self,n:&QualifiedName) -> Result<u32,SqlError> {
+        let (id,t) = self.named(&namespace::display_name(n))
+            .ok_or_else(|| SqlError::new("42704",format!("type \"{}\" does not exist",n.name)))?;
+        self.require(t.schema,"schema",self.space_name(t.schema),"usage")?;
+        Ok(id)
+    }
+
     pub(super) fn type_ddl(&mut self,n: &QualifiedName,a: &TypeAction,src: &str) -> Result<QueryResult,SqlError> {
         if let TypeAction::Owner(role,domain) = a {
-            if self.named(&namespace::display_name(n)).is_none() {
-                return Err(SqlError::new("42704",format!("type \"{}\" does not exist",n.name)));
-            }
-            if *role != self.settings.user { return Err(SqlError::new("0A000","changing ownership is not supported yet".to_string())); }
+            let id = self.named_oid(n)?;
+            let schema = self.objects.types.get(&id).ok_or_else(invalid)?.schema;
+            self.change_owner(id,"type",&n.name,role,schema)?;
             return Ok(QueryResult::command(if *domain { "ALTER DOMAIN" } else { "ALTER TYPE" }.to_string()));
         }
         let create = matches!(a,TypeAction::Enum(_) | TypeAction::Composite(_) | TypeAction::Domain(..));
@@ -252,6 +275,7 @@ impl Engine {
             (oid,t)
         } else {
             let (id,t) = self.named(&namespace::display_name(n)).ok_or_else(|| SqlError::new("42704",format!("type \"{}\" does not exist",n.name)))?;
+            self.require_owner(id,"type",&n.name)?;
             let mut ty = t.clone();
             ty.alter(a)?;
             (id,ty)
@@ -261,7 +285,8 @@ impl Engine {
         if let Data::Domain(d) = &ty.kind {
             for e in d.checks.values() { self.bind_check(d,e)?; }
         }
-        if !create { self.revalidate(id,a)?; }
+        if create { self.initial_acl(id,"type",ty.schema,self.uid())?; }
+        else { self.revalidate(id,a)?; }
         ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
         Ok(QueryResult::command(format!("{} {}",if create {"CREATE"} else {"ALTER"},if domain {"DOMAIN"} else {"TYPE"})))
     }
@@ -278,6 +303,7 @@ impl Engine {
                 }
                 None => return Err(SqlError::new("42704",format!("type \"{}\" does not exist",name))),
             };
+            self.require_owner(id,"type",&name)?;
             if self.objects.functions.values().any(|f| f.outputs.iter().any(|(_,ty)| *ty == Type::Named(id))) {
                 return Err(SqlError::new("2BP01",format!("cannot drop type {} because other objects depend on it",name)));
             }
@@ -289,6 +315,7 @@ impl Engine {
             }
             self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
             self.objects.types.remove(&id);
+            self.remove_acl(id)?;
         }
         Ok(result)
     }
@@ -374,7 +401,7 @@ impl Engine {
                     replacements.push(row);
                 }
             }
-            for row in replacements { table.insert(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,row)?; }
+            for row in replacements { table.insert(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,&self.settings,row,&Visibility::default())?; }
         }
         Ok(())
     }

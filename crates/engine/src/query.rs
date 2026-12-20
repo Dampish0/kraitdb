@@ -378,7 +378,12 @@ impl Plan {
                     || self.filter.as_ref().map_or(false, Bound::can_call) || self.group.iter().any(Bound::can_call)
                     || self.aggregates.iter().any(|a| a.arg.as_ref().map_or(false, Bound::can_call)
                         || a.separator.as_ref().map_or(false, Bound::can_call)));
-                path.scan(engine.engine, table, calls, |_, row| consume(row))?;
+                let who=self.inputs.first().and_then(|i|i.principal()).ok_or_else(no_transaction)?;
+                let policy=engine.engine.row_filter_as(table,"select",false,who)?;
+                path.scan(engine.engine, table, calls, |_, row| {
+                    if let Some(f)=&policy { if !f.passes(engine.engine,&row)? { return Ok(true); } }
+                    consume(row)
+                })?;
             }
         } else {
             let source = match &self.set {
@@ -424,11 +429,17 @@ impl Engine {
     }
 
     pub(super) fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
-        self.plan_query(s,outer,hidden,resolve_unknown,None)
+        self.plan_query(s,outer,hidden,resolve_unknown,None,None)
+    }
+
+    /// RETURNING checks each referenced column. An automatic view rewrite
+    /// binds its mapping first and checks the actual read/write sets later.
+    pub(super) fn target_plan(&self,s:&Select,table:&Table,mapping:bool) -> Result<Plan,SqlError> {
+        self.plan_query(s,None,None,true,None,Some((table,mapping)))
     }
 
     fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
-        resolve_unknown: bool,recursive: Option<&sql::Cte>) -> Result<Plan,SqlError> {
+        resolve_unknown: bool,recursive: Option<&sql::Cte>,target:Option<(&Table,bool)>) -> Result<Plan,SqlError> {
         let mut env = hidden.cloned().unwrap_or_default();
         if hidden.is_none() {
             if let Some(scope) = outer { env.ctes = scope.ctes.clone(); }
@@ -441,7 +452,7 @@ impl Engine {
                 return Err(SqlError::at("42712", format!("WITH query name \"{}\" specified more than once", c.name.name), at));
             }
             let work = if c.recursive { Some(c) } else { None };
-            let plan = self.plan_query(&c.query,outer,Some(&env),true,work)?;
+            let plan = self.plan_query(&c.query,outer,Some(&env),true,work,None)?;
             if c.columns.len() > plan.targets.len() {
                 return Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE, format!(
                     "WITH query \"{}\" has {} columns available but {} columns specified",
@@ -457,7 +468,12 @@ impl Engine {
             env.ctes.insert(c.name.name.clone(), (at, slots));
             ctes.push((at, plan));
         }
-        let (mut namespace, mut inputs) = join::bind_from(self, &env, &s.from, outer)?;
+        let (mut namespace, mut inputs) = if let Some((table,mapping))=target {
+            let [item]=s.from.as_slice() else { return Err(no_transaction()); };
+            let mut scope=Scope::table(table,&item.first)?;
+            if mapping { for c in &mut scope.columns { c.origin=None; } }
+            (scope,vec![join::Input::target(table,self.relation_role())])
+        } else { join::bind_from(self, &env, &s.from, outer)? };
         let mut set = None;
         let mut targets = Vec::new();
         if let Some(compound) = &s.set {
@@ -633,7 +649,7 @@ impl Engine {
             for ((col,v),formatted) in columns.iter().zip(r).zip(&mut out) {
                 if matches!(col.type_oid,22|30) { *formatted = system::vector_text(v); }
                 if let Value::Int8(n) = v {
-                    if matches!(col.type_oid,24|2205|2206|4089) {
+                    if matches!(col.type_oid,24|2205|2206|4089|4096) {
                         *formatted = Some(self.reg_name(col.type_oid,*n as u32));
                     }
                 }

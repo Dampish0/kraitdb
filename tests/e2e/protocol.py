@@ -217,6 +217,13 @@ def cases():
     yield 'domain copy', parse('copy proto_check from stdin'), bind(), execute(), (b'd', b'1\n-1\n'), done, sync
     yield 'domain copy rollback', simple('select count(*) from proto_check')
     yield 'drop named types', simple('drop table proto_check; drop domain proto_positive; drop type proto_enum,proto_record')
+    yield 'prepare reader', simple('create role copy_reader; grant select(a),insert(a) on proto_data to copy_reader; set role copy_reader')
+    yield 'column copy', simple('copy proto_data(a) to stdout')
+    yield 'deny copy out', simple('copy proto_data to stdout')
+    yield 'deny copy in', simple('copy proto_data from stdin')
+    yield 'reader extended', parse('select a from proto_data order by a','reader'), bind([], 'reader'), execute(), sync
+    yield 'reader revoke', simple('reset role; revoke select(a) on proto_data from copy_reader; set role copy_reader')
+    yield 'reader cleanup', simple('reset role; revoke insert(a) on proto_data from copy_reader; drop role copy_reader')
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 

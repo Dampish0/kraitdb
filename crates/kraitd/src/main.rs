@@ -15,7 +15,7 @@ use std::thread;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-type Registry = Mutex<BTreeMap<u32, (u32, Arc<AtomicBool>)>>;
+type Registry = Mutex<BTreeMap<u32, (u32, Arc<AtomicBool>,u32)>>;
 
 use engine::Engine;
 use types::SqlError;
@@ -141,7 +141,9 @@ fn main() {
     let opened = repl::Node::open(&dir, options, standby.is_some(), required.unwrap_or(0), cap)
         .and_then(|(node, store)| {
             let node = Arc::new(node);
-            let mut engine = Engine::from_store(store, Some(node.clone()))?;
+            let mut names=policy.names();
+            if let Some(name)=&replication_user { names.insert(name.clone()); }
+            let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
             engine.session_stack();
             if !node.standby() { node.publish(engine.store()?)?; }
             Ok(Shared::new(engine, node, replication_user))
@@ -247,7 +249,7 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
             Some(Startup::Cancel) => {
                 if let Some((id, key)) = wire::cancel_key(&body) {
                     let live = sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some((secret, flag)) = live.get(&id) {
+                    if let Some((secret, flag,_)) = live.get(&id) {
                         if *secret == key { flag.store(true, Ordering::Relaxed); }
                     }
                 }
@@ -285,16 +287,29 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                     "false" | "0" | "off" => false,
                     _ => return fatal(stream, "22023", "invalid value for parameter replication"),
                 };
-                if !login::authenticate(stream, &deadline, policy, user, database, replicate)? {
+                let role=match engine.admission(user) {
+                    Ok(r)=>r,Err(e)=>return fatal(stream,e.code,&e.message),
+                };
+                if !login::authenticate(stream, &deadline, policy, user, database, replicate,&role)? {
                     return Ok(());
                 }
                 deadline.clear(stream)?;
-                let admin = user == "postgres";
+                let admin=role.admin;
+                let legacy=role.external && engine.replication_user.as_deref()==Some(user);
+                if replicate && !admin && !role.replication && !legacy {
+                    return fatal(stream,"42501","must be superuser or replication role to start walsender");
+                }
+                if role.oid==0 {
+                    return fatal(stream,"28000",&format!("role \"{}\" does not exist",user));
+                }
+                if !role.login && !(role.external && (policy.file_user(user) || legacy && replicate)) {
+                    return fatal(stream,"28000",&format!("role \"{}\" is not permitted to log in",user));
+                }
+                if !replicate && !role.connect {
+                    return fatal(stream,"42501",&format!("permission denied for database \"{}\"",database));
+                }
                 if replicate {
-                    if !admin && engine.replication_user.as_deref() != Some(user) {
-                        return fatal(stream, "42501", "must be superuser or replication role to start walsender");
-                    }
-                    welcome(stream, pid, 0, user, application, engine.node.standby())?;
+                    welcome(stream, pid, 0, user, application, engine.node.standby(),admin)?;
                     let db = if replication == "database" { Some(database) } else { None };
                     if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
                         return fatal(stream, e.code, &e.message);
@@ -305,9 +320,18 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                 std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
                 let secret = u32::from_be_bytes(bytes);
                 let flag = Arc::new(AtomicBool::new(false));
-                sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, (secret, Arc::clone(&flag)));
-                let result = welcome(stream, pid, secret, user, application, engine.node.standby())
-                    .and_then(|_| protocol::messages(stream, engine, flag, admin, application, user, database, pid));
+                let mut settings=engine::Settings::new(application);
+                if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
+                {
+                    let mut live=sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    if !admin && role.limit>=0 && live.values().filter(|(_,_,id)|*id==role.oid).count()>=role.limit as usize {
+                        drop(live);
+                        return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user));
+                    }
+                    live.insert(pid,(secret,Arc::clone(&flag),role.oid));
+                }
+                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
+                    .and_then(|_| protocol::messages(stream, engine, flag, admin, settings, database, pid));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
                 return result;
             }
@@ -315,13 +339,13 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
     }
 }
 
-fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool) -> io::Result<()> {
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool) -> io::Result<()> {
     let mut out = Vec::new();
     wire::put_authentication_ok(&mut out);
     for (name, value) in session::parameter_status(user, application) {
         let setting = match name {
             "in_hot_standby" if standby => "on",
-            "is_superuser" if user != "postgres" => "off",
+            "is_superuser" if !admin => "off",
             _ => value,
         };
         wire::put_parameter_status(&mut out, name, setting);

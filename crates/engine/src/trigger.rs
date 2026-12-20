@@ -10,6 +10,9 @@ pub(super) struct Events {
     op: &'static str,
     triggers: Vec<Trigger>,
     after: Vec<(usize,Vec<Var>)>,
+    pub reads: bool,
+    visible: Visibility,
+    checks: Vec<policies::Filter>,
     projection: Option<query::Plan>,
     result: QueryResult,
     count: usize,
@@ -24,29 +27,51 @@ impl Engine {
         if items.is_empty() { return Ok(None); }
         let mut s = Select::default();
         s.items = items.to_vec();
+        let table=self.writable(name)?;
         let name = name.clone();
         let first = sql::TableRef { name, derived: None, function: None, alias: None, columns: Vec::new() };
         s.from.push(sql::FromItem { first, joins: Vec::new() });
-        Ok(Some(self.plan(&s,None,None)?))
+        Ok(Some(self.target_plan(&s,table,false)?))
     }
 
-    pub(super) fn events(&mut self, name: &QualifiedName, op: &'static str, cols: &[String], items: &[SelectItem])
+    pub(super) fn events(&mut self, name: &QualifiedName, op: &'static str, cols: &[String], items: &[SelectItem], reads: Vec<&Bound>)
         -> Result<Events,SqlError> {
-        let table = self.writable(name)?;
+        let table = self.writable(name)?.clone();
+        let projection = self.returning(name,items)?;
+        let mut selected=BTreeSet::new();
+        for b in reads { b.read_columns(table.columns.len(),&mut selected); }
+        if let Some(p)=&projection {
+            for t in &p.targets { t.bound.read_columns(table.columns.len(),&mut selected); }
+        }
+        self.table_events(&table,op,cols,projection,self.uid(),selected)
+    }
+
+    /// The relation principal selects policies. Triggers and error detail
+    /// checks continue to use the session's effective identity.
+    pub(super) fn table_events(&mut self, table:&Table, op:&'static str, cols:&[String],
+        projection:Option<query::Plan>, who:u32, selected:BTreeSet<usize>) -> Result<Events,SqlError> {
+        let reads=!selected.is_empty();
         let mut triggers: Vec<_> = self.objects.triggers.values().filter(|(t,_)|
             t.enabled && t.table_oid == table.oid && t.events.iter().any(|e| e == op) &&
             (op != "UPDATE" || t.columns.is_empty() || t.columns.iter().any(|c| cols.contains(c))))
             .map(|(t,_)| t.clone()).collect();
         triggers.sort_by(|a,b| a.name.cmp(&b.name));
-        let projection = self.returning(name,items)?;
         let mut result = QueryResult::command(String::new());
         result.columns = projection.as_ref().map(|p| self.result_columns(p));
+        let mut checks=Vec::new();
+        if matches!(op,"INSERT"|"UPDATE") {
+            if let Some(f)=self.row_filter_as(table,op,true,who)? { checks.push(f); }
+            if reads {
+                if let Some(f)=self.row_filter_as(table,"select",false,who)? { checks.push(f); }
+            }
+        }
+        let visible = if self.protected_as(table,who) { Visibility::default() } else { self.visibility(table,cols) };
         let instead = triggers.iter().any(|t| t.instead);
         let key = table.key();
         let route = if !instead && table.view.is_some() {
-            Some(self.route(table.clone(),op,cols)?)
+            Some(self.route(table.clone(),op,cols,selected)?)
         } else { None };
-        let e = Events { table: key,route,instead, op, triggers, after: Vec::new(), projection, result, count: 0 };
+        let e = Events { visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), projection, result, count: 0 };
         e.statement(self,true)?;
         Ok(e)
     }
@@ -82,8 +107,9 @@ impl Engine {
 impl Events {
     pub fn view_rows(&self, db: &Engine) -> Result<Vec<(Option<store::Tid>,Row)>,SqlError> {
         if let Some(route) = &self.route { return route.rows(db); }
-        let v = db.tables.get(&self.table).and_then(|t| t.view.as_ref()).ok_or_else(no_transaction)?;
-        Ok(db.expand(v)?.execute(&Execution::new(db),&[])?.into_iter().map(|r| (None,r)).collect())
+        let table=db.tables.get(&self.table).ok_or_else(no_transaction)?;
+        let v=table.view.as_ref().ok_or_else(no_transaction)?;
+        Ok(db.expand(table.oid,v)?.execute(&Execution::new(db),&[])?.into_iter().map(|r| (None,r)).collect())
     }
 
     fn statement(&self, db: &mut Engine, before: bool) -> Result<(),SqlError> {
@@ -98,8 +124,13 @@ impl Events {
 
     /// BEFORE ROW runs before constraints and key projection. A NULL result
     /// skips the physical edit, the RETURNING row and the affected-row count.
-    pub fn write(&mut self, db: &mut Engine, tid: Option<store::Tid>, old: Option<Row>, mut new: Option<Row>)
+    pub fn write(&mut self, db: &mut Engine, tid: Option<store::Tid>, old: Option<Row>, new: Option<Row>)
         -> Result<bool,SqlError> {
+        self.write_checked(db,tid,old,new,None)
+    }
+
+    pub fn write_checked(&mut self, db:&mut Engine, tid:Option<store::Tid>, old:Option<Row>, mut new:Option<Row>,
+        view:Option<(&views::Projection,&mut Row)>) -> Result<bool,SqlError> {
         db.check_cancel()?;
         // BEFORE sees the assigned column values, including numeric scale.
         // Leave NOT NULL until the trigger has had a chance to fill fields.
@@ -121,6 +152,14 @@ impl Events {
                 if new.is_some() { new = Some(row); }
             }
         }
+        if let Some(row)=&new {
+            for f in &self.checks {
+                if !f.passes(db,row)? {
+                    let t=db.tables.get(&self.table).ok_or_else(no_transaction)?;
+                    return Err(roles::denied(format!("new row violates row-level security policy for table \"{}\"",t.name)));
+                }
+            }
+        }
         if let Some(row) = &mut new {
             let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
             for (c,v) in table.columns.iter().zip(row) {
@@ -134,14 +173,17 @@ impl Events {
         let changed = if self.instead {
             new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?
         } else if let Some(route) = &mut self.route {
-            if !route.apply(db,tid,new.as_ref())? { return Ok(false); }
+            if !route.apply(db,tid,new.as_mut())? { return Ok(false); }
             new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?
         } else {
+            if let (Some((projection,out)),Some(row))=(view,&new) {
+                *out=projection.project(db,row.clone(),true)?.ok_or_else(no_transaction)?;
+            }
             let (table,tx,settings) = db.writer(&self.table)?;
-            if let Some(row) = new.take() { new = Some(check_row(table,row)?); }
+            if let Some(row) = new.take() { new = Some(check_row(table,row,&self.visible)?); }
             match (tid,&old,&new) {
-                (None,None,Some(row)) => { table.insert(tx,settings,row.clone())?; row }
-                (Some(id),Some(prev),Some(row)) => { table.update(tx,settings,id,prev,row)?; row }
+                (None,None,Some(row)) => { table.insert(tx,settings,row.clone(),&self.visible)?; row }
+                (Some(id),Some(prev),Some(row)) => { table.update(tx,settings,id,prev,row,&self.visible)?; row }
                 (Some(id),Some(prev),None) => { table.delete(tx,settings,id,prev)?; prev }
                 _ => return Err(no_transaction()),
             }

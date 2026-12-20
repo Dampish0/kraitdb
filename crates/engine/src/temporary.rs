@@ -6,6 +6,7 @@ use super::*;
 pub struct Temporary {
     pub(super) data: store::Temporary,
     tables: BTreeMap<String,Table>,
+    acls: BTreeMap<u32,grants::Acl>,
     space: Option<namespace::Namespace>,
     actions: BTreeMap<u32,sql::OnCommit>,
 }
@@ -18,11 +19,15 @@ impl Engine {
         if let Some(space) = &local.space {
             self.spaces.insert(TEMP,space.clone());
             self.tables.extend(local.tables.clone());
+            self.objects.security.acls.extend(local.acls.clone());
         }
     }
 
     fn unmount(&mut self) {
-        if self.spaces.remove(&TEMP).is_some() { self.tables.retain(|_,t| t.schema != TEMP); }
+        if self.spaces.remove(&TEMP).is_some() {
+            for t in self.tables.values().filter(|t|t.schema==TEMP) { self.objects.security.acls.remove(&t.oid); }
+            self.tables.retain(|_,t| t.schema != TEMP);
+        }
     }
 
     pub fn attach(&mut self, local: &mut Temporary) {
@@ -46,6 +51,7 @@ impl Engine {
                 match self.temporary.actions.get(&t.oid) {
                     Some(sql::OnCommit::Drop) => {
                         for i in &t.indexes { data.remove(i.oid)?; }
+                        if let Some(a)=self.objects.security.acls.remove(&t.oid) { data.remove(a.id)?; }
                         data.remove(t.oid)?;
                         drop.push(t.key());
                     }
@@ -59,6 +65,8 @@ impl Engine {
             for key in drop { self.tables.remove(&key); }
             data.commit();
             self.temporary.tables = self.tables.iter().filter(|(_,t)| t.schema == TEMP).map(|(k,t)| (k.clone(),t.clone())).collect();
+            self.temporary.acls = self.objects.security.acls.iter().filter(|(_,a)|data.contains(a.id))
+                .map(|(&id,a)|(id,a.clone())).collect();
             self.temporary.space = self.spaces.get(&TEMP).cloned();
         } else {
             data.rollback(0)?;
@@ -78,6 +86,7 @@ impl Engine {
                 return Err(SqlError::new("42P16","cannot create temporary relation in non-temporary schema".to_string()));
             }
         }
+        self.require(5,"database",&self.settings.database,"temp")?;
         if !self.spaces.contains_key(&TEMP) {
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let id = tx.temp.create()?;
@@ -102,6 +111,7 @@ impl Engine {
         self.temporary.actions.insert(t.oid,action);
         if let Some(plan) = plan {
             t.columns = views::columns(&plan,&[])?;
+            for c in &t.columns { self.type_usage(c.ty,c.domain)?; }
             t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             result.tag = format!("SELECT {}",self.populate(&t,&plan)?);
             self.tables.insert(key,t);

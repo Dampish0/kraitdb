@@ -29,7 +29,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                     24 if name != "typinput" && name != "typoutput" => Type::Int8,
                     22 => Type::Array(21),
                     30 | 1028 => Type::Array(20),
-                    1002 | 1009 | 1034 => Type::Array(25),
+                    1002 | 1003 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
                 columns.push(ColumnDef { domain:0,dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
@@ -164,7 +164,13 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
         }
     };
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
-        ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(10)),
+        ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(db.owner_id(t.oid))),
+        ("reloptions",if kind=="v" && t.view.as_ref().map_or(false,|v|v.invoker) {
+            types::arrays::strings(vec![Some("security_invoker=true".to_string())]).unwrap_or(N)
+        } else { N }),
+        ("relacl",db.acl_value(oid,"table","").unwrap_or(N)),
+        ("relrowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.enabled))),
+        ("relforcerowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.force))),
         ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(0)),
         ("reltuples",Value::Float8(-1.0)),("relallvisible",I(0)),("reltoastrelid",id(0)),
         ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else { "p" })),
@@ -178,7 +184,7 @@ fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: 
     let len = if matches!(db.objects.types.get(&ty).map(|t| &t.kind),Some(named::Data::Enum(_))) { 4 } else { len };
     let align = match len { 1 => "c", 2 => "s", 8 => "d", _ => "i" };
     let storage = if matches!(ty,650|869|1700) { "m" } else if len < 0 { "x" } else { "p" };
-    rows.push(&[("attrelid",id(oid)),("attname",text(&c.name)),("atttypid",id(ty)),("attnum",num(at)),
+    rows.push(&[("attrelid",id(oid)),("attacl",db.acl_value(oid,"table",&c.name).unwrap_or(N)),("attname",text(&c.name)),("atttypid",id(ty)),("attnum",num(at)),
         ("attlen",I(i32::from(len))),("attcacheoff",I(-1)),("atttypmod",I(c.typmod())),("attndims",I(i32::from(c.dimensions))),
         ("attbyval",B(matches!(len,1|2|4|8))),("attalign",text(align)),("attstorage",text(storage)),
         ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && c.default.is_some())),
@@ -318,7 +324,7 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
         "views" if t.kind() == "view" => {
             if let Some(v) = &t.view {
                 let mut fields = base.to_vec();
-                let up = db.expand(v).map_or(false,|p| p.read_only().is_none());
+                let up = db.expand(t.oid,v).map_or(false,|p| p.read_only().is_none());
                 let triggered = |op: &str| yn(db.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid && tr.instead && tr.events.iter().any(|e| e == op)));
                 fields.extend([("view_definition",text(&db.view_sql(t,false))),("check_option",text(if v.check.is_empty() { "NONE" } else { &v.check })),
                     ("is_updatable",yn(up)),("is_insertable_into",yn(up)),("is_trigger_insertable_into",triggered("INSERT")),
@@ -332,13 +338,23 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
             rows.push(&fields);
         }
         "columns" => columns(rows,t,&base),
-        "role_table_grants"|"column_privileges" => {
-            for privilege in ["SELECT","INSERT","UPDATE","REFERENCES","DELETE","TRIGGER","TRUNCATE"] {
-                let mut fields = base.to_vec();
-                fields.extend([("grantee",text(&t.owner)),("grantor",text(&t.owner)),("privilege_type",text(privilege)),("is_grantable",yn(true))]);
-                if name == "role_table_grants" { rows.push(&fields); }
-                else if matches!(privilege,"SELECT"|"INSERT"|"UPDATE"|"REFERENCES") {
+        "role_table_grants"|"column_privileges"|"table_privileges" => {
+            let a=db.acl(t.oid,"table");
+            let mut seen=BTreeSet::new();
+            for g in &a.items {
+                if name=="role_table_grants" && g.to==0 { continue; }
+                if g.to!=0 && !db.sec().has(db.uid(),g.to,"usage") && !db.sec().has(db.uid(),g.by,"usage") { continue; }
+                if g.right=="maintain" { continue; }
+                let mut fields=base.to_vec();
+                fields.extend([("grantor",text(db.sec().name(g.by))),("grantee",text(db.sec().name(g.to))),
+                    ("privilege_type",text(&g.right.to_ascii_uppercase())),("with_hierarchy",yn(g.right=="select")),
+                    ("is_grantable",yn(g.option || db.sec().has(g.to,a.owner,"usage")))]);
+                if name!="column_privileges" {
+                    if g.column.is_empty() { rows.push(&fields); }
+                } else if grants::rights("column").contains(&g.right.as_str()) {
                     for c in &t.columns {
+                        if !g.column.is_empty() && c.name!=g.column { continue; }
+                        if !seen.insert((g.by,g.to,g.right.clone(),c.name.clone())) { continue; }
                         fields.push(("column_name",text(&c.name)));
                         rows.push(&fields);
                         fields.pop();
@@ -410,27 +426,63 @@ impl Engine {
                 rows.push(&[("oid",id(oid)),("collname",text(coll)),("collnamespace",id(11)),("collowner",id(10)),
                     ("collprovider",text(if oid==100 {"d"} else {"c"})),("collisdeterministic",B(true)),("collencoding",I(-1))]);
             }
-            "pg_roles"|"pg_authid" => {
-                rows.push(&[("oid",id(6171)),("rolname",text("pg_database_owner")),("rolinherit",B(true)),
-                    ("rolcanlogin",B(false)),("rolconnlimit",I(-1))]);
-                let admin = B(self.admin || user == "krait");
-                rows.push(&[("oid",id(10)),("rolname",text(user)),("rolsuper",admin.clone()),("rolinherit",B(true)),
-                    ("rolcreatedb",admin.clone()),("rolcreaterole",admin.clone()),("rolreplication",admin.clone()),
-                    ("rolbypassrls",admin),("rolcanlogin",B(true)),("rolconnlimit",I(-1))]);
+            "pg_roles"|"pg_authid"|"pg_shadow"|"pg_user"|"pg_db_role_setting" => {
+                let secret=matches!(name,"pg_authid"|"pg_shadow");
+                if secret && !self.superuser() { return Err(roles::denied(format!("permission denied for table {}",name))); }
+                for (&oid,r) in &self.sec().roles {
+                    if matches!(name,"pg_shadow"|"pg_user") && !r.login { continue; }
+                    if name=="pg_db_role_setting" && r.config.is_empty() { continue; }
+                    let pass=if !secret { text("********") } else if r.password.is_empty() { N } else { text(&r.password) };
+                    let until=if r.until.is_empty() { N } else { types::parse_in(Type::Timestamptz,&r.until,self.clock()?)? };
+                    let config=if r.config.is_empty() { N } else {
+                        types::arrays::strings(r.config.iter().map(|(k,v)|Some(format!("{}={}",k,v))).collect())?
+                    };
+                    rows.push(&[("oid",id(oid)),("rolname",text(&r.name)),("rolsuper",B(r.admin)),("rolinherit",B(r.inherit)),
+                        ("rolcreatedb",B(r.createdb)),("rolcreaterole",B(r.createrole)),("rolreplication",B(r.replication)),
+                        ("rolbypassrls",B(r.bypass)),("rolcanlogin",B(r.login)),("rolconnlimit",I(r.limit)),
+                        ("rolpassword",pass.clone()),("rolvaliduntil",until.clone()),("rolconfig",config.clone()),
+                        ("usename",text(&r.name)),("usesysid",id(oid)),("usecreatedb",B(r.createdb)),("usesuper",B(r.admin)),
+                        ("userepl",B(r.replication)),("usebypassrls",B(r.bypass)),("passwd",pass),("valuntil",until),
+                        ("useconfig",config.clone()),("setrole",id(oid)),("setdatabase",id(0)),("setconfig",config)]);
+                }
+            }
+            "pg_auth_members"|"applicable_roles" => for (&oid,m) in &self.sec().members {
+                if name=="applicable_roles" && !self.sec().has(self.uid(),m.member,"member") { continue; }
+                rows.push(&[("oid",id(oid)),("roleid",id(m.role)),("member",id(m.member)),("grantor",id(m.grantor)),
+                    ("admin_option",B(m.admin)),("inherit_option",B(m.inherit)),("set_option",B(m.set)),
+                    ("grantee",text(self.sec().name(m.member))),("role_name",text(self.sec().name(m.role))),("is_grantable",yn(m.admin))]);
+            }
+            "pg_default_acl" => for a in self.sec().acls.values().filter(|a|a.defaults) {
+                let k=match a.kind.as_str() { "table"=>"r","schema"=>"n","sequence"=>"S","type"=>"T",_=>"f" };
+                rows.push(&[("oid",id(a.id)),("defaclrole",id(a.owner)),("defaclnamespace",id(a.schema)),
+                    ("defaclobjtype",text(k)),("defaclacl",self.acl_value(a.object,&a.kind,"")?)]);
+            }
+            "pg_policies"|"pg_policy" => for (&oid,p) in &self.sec().policies {
+                let t=self.trigger_table(p.table)?;
+                let cmd=match p.command.as_str() { "select"=>"r","update"=>"w","insert"=>"a","delete"=>"d",_=>"*" };
+                let expr=|s:&str| if s.is_empty() { N } else if matches!(s,"true"|"false") { text(s) }
+                    else { text(&format!("({})",s)) };
+                rows.push(&[("oid",id(oid)),("polrelid",id(t.oid)),("polname",text(&p.name)),("polcmd",text(cmd)),
+                    ("polpermissive",B(p.permissive)),("polroles",types::arrays::vector(Type::Int8,p.roles.iter().map(|&r|id(r)).collect())?),
+                    ("polqual",expr(&p.using)),("polwithcheck",expr(&p.check)),("schemaname",text(self.space_name(t.schema))),
+                    ("tablename",text(&t.name)),("policyname",text(&p.name)),("cmd",text(&p.command.to_ascii_uppercase())),
+                    ("permissive",text(if p.permissive {"PERMISSIVE"} else {"RESTRICTIVE"})),
+                    ("roles",types::arrays::strings(p.roles.iter().map(|&r|Some(if r==0 {"public"} else {self.sec().name(r)}.to_string())).collect())?),
+                    ("qual",expr(&p.using)),("with_check",expr(&p.check))]);
             }
             "pg_database" => {
                 // Template names are catalog-only, with no independent storage.
                 for (oid,n) in [(1,"template1"),(4,"template0"),(5,"postgres")] {
                     if n==db { continue; }
                     let acl = if oid==5 { N } else {
-                        types::arrays::vector(Type::Text,vec![text(&format!("=c/{}",user)),text(&format!("{}=CTc/{}",user,user))])?
+                        types::arrays::vector(Type::Text,vec![text(&format!("=c/{}","krait")),text(&format!("{}=CTc/{}","krait","krait"))])?
                     };
                     rows.push(&[("oid",id(oid)),("datname",text(n)),("datdba",id(10)),("encoding",I(6)),
                         ("datlocprovider",text("c")),("datistemplate",B(oid!=5)),("datallowconn",B(false)),
                         ("datconnlimit",I(-1)),("dattablespace",id(1663)),("datacl",acl),
                         ("datcollate",text("C")),("datctype",text("C"))]);
                 }
-                rows.push(&[("oid",id(16384)),("datname",text(db)),("datdba",id(10)),("encoding",I(6)),
+                rows.push(&[("oid",id(16384)),("datacl",self.acl_value(5,"database","")?),("datname",text(db)),("datdba",id(10)),("encoding",I(6)),
                 ("datlocprovider",text("c")),("datallowconn",B(true)),("datconnlimit",I(-1)),("dattablespace",id(1663)),
                 ("datcollate",text("C")),("datctype",text("C"))]);
             }
@@ -440,7 +492,9 @@ impl Engine {
             "pg_settings" => for (k,v) in self.settings.values.iter() {
                 rows.push(&[("name",text(k)),("setting",text(v)),("context",text("user")),("vartype",text("string"))]);
             }
-            "enabled_roles" => rows.push(&[("role_name",text(user))]),
+            "enabled_roles" => for (&oid,r) in &self.sec().roles {
+                if self.sec().has(self.uid(),oid,"usage") { rows.push(&[("role_name",text(&r.name))]); }
+            }
             "character_sets" => rows.push(&[("character_set_name",text("UTF8")),("character_repertoire",text("UCS")),
                 ("form_of_use",text("UTF8")),("default_collate_catalog",text(db)),("default_collate_schema",text("pg_catalog")),
                 ("default_collate_name",text("C"))]),
@@ -450,8 +504,8 @@ impl Engine {
             }
             "schemata"|"pg_namespace" => for (&oid,s) in &self.spaces {
                 rows.push(&[("oid",id(oid)),("nspname",text(&s.name)),
-                    ("nspacl",if oid==2200 { text(PUBLIC_ACL) } else { N }),("nspowner",id(if s.owner=="pg_database_owner" {6171} else {10})),
-                    ("catalog_name",text(db)),("schema_name",text(&s.name)),("schema_owner",text(&s.owner))]);
+                    ("nspacl",self.acl_value(oid,"schema","")?),("nspowner",id(self.owner_id(oid))),
+                    ("catalog_name",text(db)),("schema_name",text(&s.name)),("schema_owner",text(self.sec().name(self.owner_id(oid))))]);
             }
             _ => {}
         }
@@ -477,7 +531,7 @@ impl Engine {
             self.check_cancel()?;
             match name {
                 "pg_type" => rows.push(&[("oid",id(t.oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),
-                    ("typowner",id(10)),("typlen",I(-1)),("typtype",text("c")),("typcategory",text("C")),
+                    ("typowner",id(self.owner_id(t.oid))),("typlen",I(-1)),("typtype",text("c")),("typcategory",text("C")),
                     ("typisdefined",B(true)),("typdelim",text(",")),("typrelid",id(t.oid)),("typelem",id(0)),
                     ("typarray",id(0)),("typalign",text("d")),("typstorage",text("x")),("typcollation",id(0)),
                     ("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]),
@@ -493,12 +547,12 @@ impl Engine {
                     rows.push(&[("objoid",id(*oid)),("classoid",id(1259)),("objsubid",num(*n)),("description",text(comment))]);
                 }
                 "pg_views" if t.kind()=="view" => rows.push(&[("schemaname",text(self.space_name(t.schema))),
-                    ("viewname",text(&t.name)),("viewowner",text(&t.owner)),("definition",text(&self.view_sql(t,false)))]),
+                    ("viewname",text(&t.name)),("viewowner",text(self.sec().name(self.owner_id(t.oid)))),("definition",text(&self.view_sql(t,false)))]),
                 "pg_matviews" if t.kind()=="materialized view" => rows.push(&[("schemaname",text(self.space_name(t.schema))),
-                    ("matviewname",text(&t.name)),("matviewowner",text(&t.owner)),("definition",text(&self.view_sql(t,false))),
+                    ("matviewname",text(&t.name)),("matviewowner",text(self.sec().name(self.owner_id(t.oid)))),("definition",text(&self.view_sql(t,false))),
                     ("hasindexes",B(!t.indexes.is_empty())),("ispopulated",B(t.view.as_ref().map_or(false,|v| v.populated)))]),
                 "pg_tables" if t.view.is_none() => rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
-                    ("tableowner",text(&t.owner)),("hastriggers",B(self.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid))),("hasindexes",B(!t.indexes.is_empty()))]),
+                    ("tableowner",text(self.sec().name(self.owner_id(t.oid)))),("rowsecurity",B(self.sec().acls.get(&t.oid).map_or(false,|a|a.enabled))),("hastriggers",B(self.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid))),("hasindexes",B(!t.indexes.is_empty()))]),
                 _ if table.schema == 13317 => information(self,&mut rows,t),
                 _ => {}
             }
@@ -558,6 +612,7 @@ impl Engine {
         if f.strict { flags.push("STRICT".to_string()); }
         if f.definer { flags.push("SECURITY DEFINER".to_string()); }
         if !flags.is_empty() { sql.push_str(&format!(" {}\n",flags.join(" "))); }
+        if let Some(path)=&f.path { sql.push_str(&format!(" SET search_path TO {}\n",path)); }
         // Quote independently of the delimiter in the original DDL.
         let mut tag = format!("${}$",label);
         while f.body.contains(&tag) { tag = format!("$_{}",tag.strip_prefix('$').unwrap_or("")); }
@@ -605,7 +660,9 @@ impl Engine {
                 let modes = params.iter().any(|a| a.2!="in");
                 let names = params.iter().any(|a| !a.0.is_empty());
                 let variadic = f.args.iter().find(|a| a.mode=="variadic").and_then(|a| a.ty.element()).map_or(0,Type::oid);
-                rows.push(&[("oid",id(oid)),("proname",text(&f.name)),("pronamespace",id(f.schema)),("proowner",id(10)),
+                rows.push(&[("oid",id(oid)),("proname",text(&f.name)),("pronamespace",id(f.schema)),("proowner",id(self.owner_id(oid))),
+                    ("proacl",self.acl_value(oid,"function","")?),
+                    ("proconfig",if let Some(path)=&f.path { types::arrays::strings(vec![Some(format!("search_path={}",path))])? } else { N }),
                     ("prolang",id(if f.language=="sql" {14} else {13671})),("prokind",text(if f.procedure {"p"} else {"f"})),
                     ("prorettype",id(ret)),("proargtypes",vector(Type::Int8,&inputs.join(" "))),
                     ("proallargtypes",if modes { types::arrays::vector(Type::Int8,params.iter().map(|a| id(a.1.oid())).collect())? } else {N}),
@@ -685,7 +742,7 @@ impl Engine {
             let (kind,category,base,len,required,default) = match &t.kind {
                 Data::Composite(fields) => {
                     if name == "pg_class" {
-                        rows.push(&[("oid",id(oid)),("relname",text(&t.name)),("relnamespace",id(t.schema)),("relowner",id(10)),
+                        rows.push(&[("oid",id(oid)),("relname",text(&t.name)),("relnamespace",id(t.schema)),("relowner",id(self.owner_id(oid))),
                             ("relkind",text("c")),("reltype",id(oid)),("relam",id(0)),("relnatts",num(fields.len())),("relpersistence",text("p"))]);
                     }
                     if name == "pg_attribute" {
@@ -724,14 +781,14 @@ impl Engine {
                 }
             };
             if name != "pg_type" { continue; }
-            rows.push(&[("oid",id(oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),("typowner",id(10)),
-                ("typlen",I(len)),("typbyval",B(len==4)),("typtype",text(kind)),("typcategory",text(category)),("typisdefined",B(true)),
+            rows.push(&[("oid",id(oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),("typowner",id(self.owner_id(oid))),
+                ("typacl",self.acl_value(oid,"type","").unwrap_or(N)),("typlen",I(len)),("typbyval",B(len==4)),("typtype",text(kind)),("typcategory",text(category)),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(if kind=="c" { oid } else { 0 })),("typelem",id(0)),
                 ("typarray",id(oid.saturating_add(1))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
                 ("typcollation",id(0)),("typbasetype",id(base)),("typnotnull",B(required)),("typdefault",default),
                 ("typtypmod",I(-1)),("typndims",I(0))]);
             rows.push(&[("oid",id(oid.saturating_add(1))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
-                ("typowner",id(10)),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),
+                ("typowner",id(self.owner_id(oid))),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(oid)),("typarray",id(0)),("typalign",text("i")),
                 ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
         }

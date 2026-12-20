@@ -142,13 +142,24 @@ def objects(root):
                    create materialized view snapshot as select * from feed;
                    create unique index snap_pk on snapshot(i);
                    insert into source values(2,'a',row(2,'two'));
-                   refresh materialized view concurrently snapshot""")
+                   refresh materialized view concurrently snapshot;
+                   create role object_reader;
+                   create view caller_feed with (security_invoker=true) as select i from source;
+                   create function show_i(i int) returns int language sql as 'select i';
+                   create view invoke_feed as select show_i(i) as n from source;
+                   create schema shadow authorization object_reader;
+                   grant select on feed,caller_feed,snapshot,invoke_feed to object_reader;
+                   revoke usage on type state,positive,point_pair from public;
+                   grant usage on type state to object_reader""")
         files = set(base.iterdir())
-        query(c, "create temp table scratch(i int primary key); insert into scratch values (42)")
+        query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
         assert query(c, "table scratch_v").rows == [["42"]]
+        assert query(c, "select pg_get_userbyid(relowner) from pg_class where relname='scratch'").rows == [["object_reader"]]
         with connect() as other:
+            query(other, "set role object_reader")
             error(other, "table scratch", "42P01")
+            error(other, "table scratch_v", "42P01")
             query(other, "create temp table scratch(i int); insert into scratch values(1)")
             assert query(other, "table scratch").rows == [["1"]]
         assert set(base.iterdir()) == files
@@ -160,7 +171,19 @@ def objects(root):
         assert set(base.iterdir()) == files
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
         error(c, "insert into source(i) values(0)", "23514")
-    print("object crash passed, no temporary files, two refreshed rows")
+        query(c, "set role object_reader")
+        assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
+        assert query(c, "select i from snapshot order by i").rows == [["1"], ["2"]]
+        assert query(c, "select n from invoke_feed order by n").rows == [["1"], ["2"]]
+        query(c, "create function shadow.show_i(i int) returns int language sql as 'select 99'; "
+                 "set search_path=shadow,public")
+        error(c, "table invoke_feed", "42501")
+        query(c, "reset search_path")
+        error(c, "table caller_feed", "42501")
+        error(c, "table source", "42501")
+        assert query(c, """select has_type_privilege('state','usage'),
+            has_type_privilege('positive','usage'),has_type_privilege('point_pair','usage')""").rows == [["t","f","f"]]
+    print("object crash passed, private temp ACLs, two refreshed rows and recovered grants")
 
 
 def restart(root):
@@ -335,6 +358,8 @@ def received_tag(c):
 
 
 def verify(c, committed, pending, audit=False):
+    assert query(c, "select has_table_privilege('ledger_reader','ledger','SELECT')").rows == [['t']]
+    assert query(c, "select has_table_privilege('ledger_reader','ledger','DELETE')").rows == [['f']]
     assert query(c, "select count(*) from pg_namespace where nspname='abandoned'").rows == [["0"]]
     assert query(c, "select * from durable.marker").rows == [["1"]]
     assert query(c, "select * from typed").rows == [
@@ -375,7 +400,7 @@ def crash(root, n, audit=False):
                     create table total(n int); insert into total values(0);
                     create table payload(i int primary key, v text);
                     create unique index payload_vi on payload(v,i);
-                    create index ledger_desc on ledger(i desc)""")
+                    create index ledger_desc on ledger(i desc); create role ledger_reader; grant select on ledger to ledger_reader""")
         if audit:
             query(c, """create table audit_log(id int primary key);
                         create function audit_write() returns trigger language plpgsql as $$

@@ -70,7 +70,7 @@ impl Engine {
                     if let sql::lexer::TokenKind::Word { text,.. } = token.kind {
                         let name = if text == "$user" { &self.settings.user } else { &text };
                         if let Some(id) = self.space_id(name) {
-                            if !path.contains(&id) { path.push(id); }
+                            if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
                         }
                     }
                 }
@@ -88,7 +88,7 @@ impl Engine {
         if !self.spaces.contains_key(&temporary::TEMP) && self.settings.values.get("search_path").map(|s| s.as_str()) == Some("\"$user\", public")
             && self.space_id(&self.settings.user).is_none() && self.space_name(2200) == "public" {
             if self.virtuals.contains_key(&key(11,&n.name)) { return 11; }
-            if self.tables.contains_key(&n.name) { return 2200; }
+            if self.tables.contains_key(&n.name) && self.allowed(self.uid(),2200,"schema","usage","",false) { return 2200; }
         }
         self.path_ids(true).into_iter().find(|id| self.relation_exists(*id,&n.name)).unwrap_or(0)
     }
@@ -100,6 +100,7 @@ impl Engine {
                 "no schema has been selected to create in".to_string(),n.position))?,
         };
         allow(id)?;
+        self.require(id,"schema",self.space_name(id),"create").map_err(|e|e.or_at(n.position))?;
         Ok(id)
     }
 
@@ -112,7 +113,7 @@ impl Engine {
         Ok(table)
     }
 
-    fn put_schema(&mut self,oid: u32,space: Namespace) -> Result<(),SqlError> {
+    pub(super) fn put_schema(&mut self,oid: u32,space: Namespace) -> Result<(),SqlError> {
         space.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,oid)?;
         self.spaces.insert(oid,space);
         Ok(())
@@ -126,20 +127,22 @@ impl Engine {
                 format!("schema \"{}\" already exists, skipping",name)))); }
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",name)));
         }
-        let role = match owner {
-            None | Some("current_user"|"current_role"|"session_user") => &self.settings.user,
-            Some(s) if s == self.settings.user || s == "postgres" => s,
-            Some(s) => return Err(SqlError::new("42704",format!("role \"{}\" does not exist",s))),
-        };
+        self.require(5,"database",&self.settings.database,"create")?;
+        let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
+        let role=self.sec().name(creator);
+        if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
         let space = Namespace { name: name.to_string(), owner: role.to_string(), comment: String::new() };
         let oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.create_relation()?;
         self.put_schema(oid,space)?;
+        self.initial_acl(oid,"schema",0,creator)?;
         Ok(result)
     }
 
     pub(super) fn rename_schema(&mut self,old: &str,new: &str) -> Result<QueryResult,SqlError> {
         let id = self.required_schema(old)?;
         allow(id)?;
+        self.require_owner(id,"schema",old)?;
+        self.require(5,"database",&self.settings.database,"create")?;
         check_name(new)?;
         if self.space_id(new).is_some() {
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",new)));
@@ -163,6 +166,7 @@ impl Engine {
                 None => return Err(missing(name)),
             };
             allow(id)?;
+            self.require_owner(id,"schema",name)?;
             if id == temporary::TEMP { return Err(SqlError::new("0A000","cannot drop temporary schema".to_string())); }
             if self.objects.types.values().any(|t| t.schema == id) {
                 return Err(SqlError::new("2BP01",format!("cannot drop schema {} because other objects depend on it",name)));
@@ -205,6 +209,7 @@ impl Engine {
                 tx.catalog_delete(id)?;
                 tx.drop_relation(id)?;
             }
+            self.remove_acl(id)?;
             self.spaces.remove(&id);
         }
         Ok(result)
@@ -216,6 +221,7 @@ impl Engine {
             let id = self.required_schema(&n.name)?;
             allow(id)?;
             let mut space = self.spaces.get(&id).cloned().ok_or_else(no_transaction)?;
+            self.require_owner(id,"schema",&n.name)?;
             space.comment = value.to_string();
             self.put_schema(id,space)?;
         } else {
@@ -236,6 +242,7 @@ impl Engine {
                 }
                 _ => return Err(SqlError::new("0A000",format!("COMMENT ON {} is not supported yet",kind))),
             };
+            self.require_owner(table.oid,"table",&table.name)?;
             if value.is_empty() { table.comments.remove(&(oid,num)); }
             else { table.comments.insert((oid,num),value.to_string()); }
             table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;

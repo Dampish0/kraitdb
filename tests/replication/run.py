@@ -121,7 +121,62 @@ def baseline():
         a.stop()
 
 
+def login_identities():
+    """Configuration cannot lend ownership or sender rights to a SQL namesake."""
+    with cluster() as (a, _, _):
+        users = a.log.parent / "users"
+        users.write_text("external_user md5" + "0" * 32 + "\n")
+        users_late = a.log.parent / "users_late"
+        users_late.write_text("external_user md5" + "0" * 32 + "\nsquatter md5" + "0" * 32 + "\n")
+        rules = a.log.parent / "hba"
+        rules.write_text("host all krait all trust\nhost all postgres all reject\n"
+                         "host all all all trust\nhost replication all all trust\n")
+        a.start(None, "--users", users, "--hba", rules, "--replication-user", "sender")
+        with connect(0, "krait") as c:
+            query(c, "create role manager createrole; grant create on schema public to external_user")
+            query(c, "set role manager; create role candidate; create role squatter login")
+            for name in ("external_user", "sender"):
+                error(c, f"create role {name}", "42710")
+                error(c, f"alter role candidate rename to {name}", "42710")
+        with connect(0, "external_user") as c:
+            query(c, "create table private_data(i int); insert into private_data values(42)")
+            oid = scalar(c, "relowner from pg_class where relname='private_data'")
+            assert oid == scalar(c, "oid from pg_roles where rolname='external_user'")
+            assert int(oid) >= 16384
+        a.stop()
+        # A SQL role must never inherit a name that configuration reserves
+        # later: startup refuses instead of handing it the login or sender
+        # rights while its creator keeps ADMIN over it.
+        for opts in (["--users", users, "--hba", rules, "--replication-user", "squatter"],
+                     ["--users", users_late, "--hba", rules]):
+            try:
+                a.start(None, *opts)
+            except AssertionError as exc:
+                assert "belongs to a role created with SQL" in str(exc), exc
+                a.proc = None
+            else:
+                raise AssertionError(opts)
+        # The alias would match the broad fallback, while krait is rejected.
+        rules.write_text("host all krait all reject\nhost all all all trust\nhost replication all all trust\n")
+        a.start(None, "--users", users, "--hba", rules)
+        for user, opts, code in [("postgres", {}, "28000"),
+                                 ("squatter", {"replication": "true"}, "42501"),
+                                 ("sender", {"replication": "true"}, "42501")]:
+            try:
+                with connect(0, user, **opts):
+                    raise AssertionError(user)
+            except pgclient.ServerError as exc:
+                assert code in str(exc), exc
+        with connect(0, "external_user") as c:
+            assert scalar(c, "relowner from pg_class where relname='private_data'") == oid
+            assert scalar(c, "i from private_data") == "42"
+            query(c, "drop table private_data")
+        a.stop()
+        print("file owner, reserved names, sender collision and alias HBA passed")
+
+
 def wire():
+    login_identities()
     with cluster() as (a, b, second):
         rules = a.log.parent / "hba"
         rules.write_text('host all all all trust\nhost replication alice,bob,postgres all trust\n')
@@ -260,6 +315,16 @@ def converge():
                          "begin new.i:=new.i+1; return new; end $$; "
                          "create trigger inc before insert on archive.items for each row execute function archive.inc(); "
                          "insert into archive.items values(86); alter schema archive rename to history")
+                caught_up(p, r)
+                query(p, """create role standby_reader login; grant select on after_backup to standby_reader;
+                    alter table after_backup enable row level security;
+                    create policy filtered on after_backup to standby_reader using (i = 42);
+                    insert into after_backup values(43)""")
+                caught_up(p, r)
+                with connect(1, "standby_reader") as reader:
+                    assert query(reader, "select i from after_backup").rows == [["42"]]
+                    error(reader, "select * from accounts", "42501")
+                query(p, "delete from after_backup where i=43")
                 caught_up(p, r)
                 assert scalar(r, "i from history.items") == "87"
                 query(p, """create type temperature as enum ('cold','warm');

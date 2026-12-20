@@ -27,15 +27,18 @@ impl Engine {
         } else {
             slots.extend(0..table.columns.len());
         }
+        self.table_right(table,"insert",&slots)?;
+        if self.protected(table) { return Err(SqlError::new("0A000","COPY FROM not supported with row-level security".to_string())); }
         let mut defaults = Vec::new();
         for (i,c) in table.columns.iter().enumerate() {
             defaults.push(if slots.contains(&i) { None } else { Some(self.column_default(c)?) });
         }
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
         let domains = slots.iter().filter_map(|&i| table.columns.get(i).map(|c| c.domain)).collect();
+        let written:Vec<_>=slots.iter().filter_map(|&i|table.columns.get(i)).map(|c|c.name.clone()).collect();
         let mark = self.tx()?.mark();
         self.dirty = true;
-        let events = self.events(name, "INSERT", &[], &[])?;
+        let events = self.events(name, "INSERT", &written, &[],Vec::new())?;
         Ok(CopyTarget { mark, events, defaults, columns, slots,domains,invalid_field: None })
     }
 

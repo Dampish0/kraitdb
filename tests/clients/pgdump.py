@@ -35,8 +35,19 @@ def checksums(client, empty=False):
 
 
 def main():
+    for client in (SOURCE, DEST, REF):
+        sql(client, b"CREATE ROLE dump_owner; CREATE ROLE dump_reader;")
     sql(SOURCE, (Path(__file__).parent / "psql" / "setup.sql").read_bytes())
     try:
+        sql(SOURCE, b"""ALTER TABLE goods OWNER TO dump_owner;
+            GRANT SELECT ON goods,goods_view,goods_saved TO dump_reader;
+            REVOKE USAGE ON TYPE shipping_state,item_count,location_pair FROM PUBLIC;
+            GRANT USAGE ON TYPE shipping_state,item_count,location_pair TO dump_reader;
+            ALTER TABLE goods ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY visible_goods ON goods FOR SELECT TO dump_reader USING (id = 1);""")
+        roles = subprocess.run(SOURCE + ["pg_dumpall", "--roles-only"], stdout=subprocess.PIPE,
+                               check=True, timeout=90).stdout
+        assert b"CREATE ROLE dump_reader" in roles and b"CREATE ROLE dump_owner" in roles
         original = checksums(SOURCE)
         for args in (["--schema-only"], []):
             result = subprocess.run(SOURCE + ["pg_dump", *args], stdout=subprocess.PIPE,
@@ -44,6 +55,8 @@ def main():
             data = result.stdout
             assert b"CREATE SCHEMA warehouse" in data and b"COMMENT ON COLUMN" in data
             assert b"FUNCTION public.price_plus" in data and b"FUNCTION warehouse.stamp_goods" in data
+            assert b"OWNER TO dump_owner" in data and b"GRANT SELECT" in data
+            assert b"CREATE POLICY visible_goods" in data and b"ENABLE ROW LEVEL SECURITY" in data
             assert b"CREATE TRIGGER stamp_goods" in data
             for ddl in [b"TYPE public.shipping_state", b"DOMAIN public.item_count", b"TYPE public.location_pair",
                         b"VIEW public.goods_view", b"MATERIALIZED VIEW public.goods_saved"]:
@@ -53,9 +66,20 @@ def main():
             for name, client in [("PostgreSQL", REF), ("Krait", DEST)]:
                 sql(client, data)
                 try:
+                    assert sql(client, b"SELECT tableowner FROM pg_tables WHERE tablename='goods';") == b"dump_owner\n"
+                    assert sql(client, b"SET ROLE dump_reader; SELECT id FROM goods;") == (b"" if args else b"1\n")
+                    assert sql(client, b"""SELECT has_table_privilege('dump_reader','goods_view','SELECT'),
+                        has_table_privilege('dump_reader','goods_saved','SELECT'),
+                        has_type_privilege('dump_reader','shipping_state','USAGE'),
+                        has_type_privilege('dump_reader','item_count','USAGE'),
+                        has_type_privilege('dump_reader','location_pair','USAGE'),
+                        has_type_privilege('dump_owner','shipping_state','USAGE');""") == b"t|t|t|t|t|f\n"
                     assert sql(client, b"SELECT public.price_plus(41);") == b"42\n"
                     assert sql(client, b"SELECT obj_description('public.goods'::regclass,'pg_class');") == b"Product directory\n"
                     assert sql(client, b"BEGIN; INSERT INTO public.goods VALUES (99,'Z','trigger',false) RETURNING enabled; ROLLBACK;") == b"t\n"
+                    assert sql(client, b"""SELECT pg_get_userbyid(g.grantor), g.privilege_type
+                        FROM pg_class c CROSS JOIN aclexplode(c.relacl) g
+                        WHERE c.relname='goods' AND pg_get_userbyid(g.grantee)='dump_reader';""") == b"dump_owner|SELECT\n"
                     restored = checksums(client, empty=bool(args))
                     if not args:
                         assert restored == original, (original, restored)
@@ -64,6 +88,8 @@ def main():
                     sql(client, CLEAN)
     finally:
         sql(SOURCE, CLEAN)
+        for client in (SOURCE, DEST, REF):
+            sql(client, b"DROP ROLE dump_reader,dump_owner;")
 
 
 if __name__ == "__main__":
