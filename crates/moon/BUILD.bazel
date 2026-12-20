@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "moon",
+    deps = ["//crates/types", "@rattle//library/std"],
+)
+
+rattle_test(
+    name = "moon_test",
+    size = "small",
+    crate = ":moon",
+)
+
+rattle_binary(
+    name = "moon_bench",
+    deps = [":moon", "//crates/types", "//crates/wal", "@rattle//library/std"],
+)
