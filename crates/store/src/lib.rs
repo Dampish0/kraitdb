@@ -177,6 +177,19 @@ impl Store {
     /// before making the writer or any heap available to clients.
     pub fn open(dir: &str, options: Options) -> Result<Store, SqlError> {
         let start = Instant::now();
+        // DataFiles creates base/ and a lock file. Check the cluster identity
+        // before making any changes to a pre-existing, nonempty directory.
+        if !dir.is_empty() {
+            match fs::read_dir(dir) {
+                Ok(mut entries) => {
+                    if entries.next().transpose().map_err(io)?.is_some() && Control::read(dir)?.is_none() {
+                        return Err(SqlError::new("22023", format!("{} is not a Krait cluster (missing krait.control)", dir)));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(e)),
+            }
+        }
         let files = Arc::new(DataFiles::open(dir)?);
         let control = Control::read(dir)?;
         let mut present = inventory(dir, &files)?;

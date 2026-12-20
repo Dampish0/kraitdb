@@ -1,11 +1,14 @@
-//! kraitd, the Krait server. Each connection owns a session and shares the M1 engine.
+//! kraitd, the Krait server. Each connection owns a session and shares one durable engine.
 
+mod batch;
 mod session;
 mod login;
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::signal::{Signal, Signals};
+use std::sync::Arc;
+use batch::{Session, Shared};
 use std::thread;
 use std::time::UNIX_EPOCH;
 
@@ -17,7 +20,7 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn usage() -> ! {
-    eprintln!("usage: kraitd [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("usage: kraitd --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
     eprintln!("       kraitd --make-verifier USER");
     std::process::exit(2);
 }
@@ -42,6 +45,8 @@ fn make_verifier(user: &str) -> Result<String, String> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
+    let mut data = None;
+    let mut frames = None;
     let mut listen = None;
     let mut hba = None;
     let mut users = None;
@@ -52,6 +57,11 @@ fn main() {
             None => usage(),
         };
         match flag.as_str() {
+            "--data" if data.is_none() && !value.is_empty() => data = Some(value),
+            "--buffers" if frames.is_none() => match value.parse::<usize>() {
+                Ok(n) if n >= 2 && n <= 1048576 => frames = Some(n),
+                _ => usage(),
+            },
             "--listen" if listen.is_none() => listen = Some(value),
             "--hba" if hba.is_none() => hba = Some(value),
             "--users" if users.is_none() => users = Some(value),
@@ -59,7 +69,7 @@ fn main() {
                 Ok(n) if n > 0 && n <= 600 => timeout = Some(n),
                 _ => usage(),
             },
-            "--make-verifier" if listen.is_none() && hba.is_none() && users.is_none()
+            "--make-verifier" if data.is_none() && frames.is_none() && listen.is_none() && hba.is_none() && users.is_none()
                 && timeout.is_none() && args.next().is_none() => {
                 match make_verifier(&value) {
                     Ok(record) => println!("{}", record),
@@ -73,6 +83,9 @@ fn main() {
             _ => usage(),
         }
     }
+    let dir = match data { Some(dir) => dir, None => usage() };
+    let mut options = store::Options::default();
+    if let Some(n) = frames { options.frames = n; }
     let listen = listen.unwrap_or_else(|| String::from(DEFAULT_LISTEN));
     let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
         Ok(policy) => Arc::new(policy),
@@ -81,6 +94,40 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // Rattle blocks subscribed signals before any worker inherits the mask.
+    let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt]) {
+        Ok(signals) => signals,
+        Err(e) => {
+            eprintln!("kraitd: cannot subscribe to signals: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let engine = match Engine::open(&dir, options) {
+        Ok(engine) => Arc::new(Shared::new(engine)),
+        Err(e) => {
+            eprintln!("kraitd: cannot open {}: {} {}", dir, e.code, e.message);
+            std::process::exit(1);
+        }
+    };
+    let shutdown = Arc::clone(&engine);
+    if let Err(e) = thread::Builder::new().spawn(move || {
+        if let Err(e) = signals.wait() {
+            eprintln!("kraitd: signal wait failed: {}", e);
+        }
+        match shutdown.close() {
+            Ok(()) => {
+                eprintln!("kraitd: clean shutdown");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("kraitd: shutdown failed: {}", e.message);
+                std::process::exit(1);
+            }
+        }
+    }) {
+        eprintln!("kraitd: cannot start signal waiter: {}", e);
+        std::process::exit(1);
+    }
     let listener = match TcpListener::bind(listen.as_str()) {
         Ok(listener) => listener,
         Err(error) => {
@@ -90,7 +137,6 @@ fn main() {
     };
     println!("kraitd: listening on {}", listen);
 
-    let engine = Arc::new(Mutex::new(Engine::new()));
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
         match stream {
@@ -116,7 +162,7 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
 }
 
-fn serve(stream: &mut TcpStream, pid: u32, engine: &Mutex<Engine>, policy: &login::Policy) -> io::Result<()> {
+fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Policy) -> io::Result<()> {
     let deadline = login::Deadline::new(policy.timeout)?;
     stream.set_write_timeout(Some(policy.timeout))?;
     let mut negotiated = 0u8;
@@ -190,7 +236,8 @@ fn welcome(stream: &mut TcpStream, pid: u32, user: &str, application: &str) -> i
     stream.write_all(&out)
 }
 
-fn messages(stream: &mut TcpStream, engine: &Mutex<Engine>) -> io::Result<()> {
+fn messages(stream: &mut TcpStream, engine: &Shared) -> io::Result<()> {
+    let mut session = Session::new(engine);
     let mut awaiting_sync = false;
     loop {
         let mut header = [0u8; 5];
@@ -216,10 +263,11 @@ fn messages(stream: &mut TcpStream, engine: &Mutex<Engine>) -> io::Result<()> {
             Ok(Frontend::Sync) => {
                 awaiting_sync = false;
                 let mut out = Vec::new();
-                wire::put_ready_for_query(&mut out, b'I');
+                wire::put_ready_for_query(&mut out, session.status);
                 stream.write_all(&out)?;
             }
             Ok(Frontend::Extended(_)) => {
+                if let Err(e) = session.fail() { return fatal(stream, e.code, &e.message); }
                 let message = "the extended query protocol is not supported yet; use simple queries";
                 stream.write_all(&wire::error_response("ERROR", "0A000", message))?;
                 awaiting_sync = true;
@@ -227,7 +275,7 @@ fn messages(stream: &mut TcpStream, engine: &Mutex<Engine>) -> io::Result<()> {
             Ok(Frontend::Unknown(tag)) => {
                 return fatal(stream, "08P01", &format!("invalid frontend message type {}", tag));
             }
-            Ok(Frontend::Query(text)) => query(stream, engine, &text)?,
+            Ok(Frontend::Query(text)) => query(stream, &mut session, &text)?,
         }
     }
 }
@@ -243,35 +291,45 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
     }
 }
 
-fn query(stream: &mut TcpStream, engine: &Mutex<Engine>, text: &str) -> io::Result<()> {
+fn query(stream: &mut TcpStream, session: &mut Session, text: &str) -> io::Result<()> {
     let mut out = Vec::new();
     match sql::parse(text) {
-        Err(error) => wire::put_error(&mut out, &diagnostic("ERROR", &error, text)),
+        Err(error) => {
+            if let Err(e) = session.fail() { return fatal(stream, e.code, &e.message); }
+            wire::put_error(&mut out, &diagnostic("ERROR", &error, text));
+        }
         Ok(statements) if statements.is_empty() => wire::put_empty_query_response(&mut out),
         Ok(statements) => {
-            // The statements of one Query message run as a batch, PostgreSQL's implicit
-            // transaction: if one fails, the changes of the ones before it are undone too.
-            // M1 holds the engine for the whole message, so batches never interleave.
-            let mut locked = match engine.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            locked.begin_batch();
+            let mut locked = session.acquire();
             let mut ok = true;
             for statement in &statements {
-                // Send the previous result before executing the next statement. The last
-                // result shares its write with ReadyForQuery.
+                // Earlier results in a multi-statement message are provisional.
+                // Keep the last CommandComplete buffered until commit succeeds.
                 if !out.is_empty() {
                     if let Err(e) = stream.write_all(&out) {
-                        locked.end_batch(false);
+                        let _ = session.finish(&mut locked, false);
                         return Err(e);
                     }
                     out.clear();
                 }
-                match locked.execute(statement) {
+                let result = if session.status == b'E' {
+                    match statement {
+                        sql::Statement::Rollback | sql::Statement::Commit => {
+                            session.status = b'I';
+                            Ok(QueryResult { columns: None, rows: Vec::new(), tag: "ROLLBACK".to_string(), notices: Vec::new() })
+                        }
+                        _ => Err(SqlError::new("25P02",
+                            "current transaction is aborted, commands ignored until end of transaction block".to_string())),
+                    }
+                } else {
+                    let result = locked.begin_batch().and_then(|_| locked.execute(statement));
+                    if !locked.in_block() { session.status = b'I'; }
+                    result
+                };
+                match result {
                     Ok(result) => {
                         if let Err(e) = put_result(stream, &mut out, text, result) {
-                            locked.end_batch(false);
+                            let _ = session.finish(&mut locked, false);
                             return Err(e);
                         }
                     }
@@ -282,10 +340,13 @@ fn query(stream: &mut TcpStream, engine: &Mutex<Engine>, text: &str) -> io::Resu
                     }
                 }
             }
-            locked.end_batch(ok);
+            if let Err(error) = session.finish(&mut locked, ok) {
+                out.clear();
+                wire::put_error(&mut out, &diagnostic("ERROR", &error, text));
+            }
         }
     }
-    wire::put_ready_for_query(&mut out, b'I');
+    wire::put_ready_for_query(&mut out, session.status);
     stream.write_all(&out)
 }
 

@@ -1,12 +1,8 @@
-//! Krait's M1 engine: an in-memory catalog and tables, and execution of parsed statements.
-//!
-//! One `Engine` holds all data. M1 shares it between sessions behind a mutex and runs one
-//! Query message at a time; later milestones replace this with MVCC storage.
-//!
-//! Every change a statement makes is recorded in an undo log, so a failed statement leaves no
-//! trace. The statements of one Query message form a batch, PostgreSQL's implicit transaction:
-//! when one fails, the server ends the batch without committing and the earlier ones are undone.
+//! SQL execution over a single durable store transaction. A Query message
+//! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
+mod definition;
+use store::{Options, Store, Txn};
 mod bind;
 mod catalog;
 mod eval;
@@ -36,9 +32,6 @@ pub const SERVER_VERSION: &str = "17.0 (Krait 0.0.0)";
 
 /// PostgreSQL's limit on the columns of a table.
 const MAX_COLUMNS: usize = 1600;
-
-/// The first OID PostgreSQL gives to user objects.
-const FIRST_USER_OID: u32 = 16384;
 
 /// A result column, as a `RowDescription` describes it.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,21 +76,18 @@ impl QueryResult {
     }
 }
 
-/// How to take back one change.
-enum Undo {
-    Created(String),
-    Dropped(Table),
-    /// Rows were appended to the table, which had `len` rows before.
-    Appended { table: String, len: usize },
-    /// The table's rows and keys were replaced; these are the old ones.
-    Replaced { table: String, rows: Vec<Row>, keys: BTreeSet<Vec<u8>> },
-}
-
 pub struct Engine {
     tables: BTreeMap<String, Table>,
-    next_oid: u32,
-    /// The undo log of the batch in progress, if any.
-    batch: Option<Vec<Undo>>,
+    store: Option<Store>,
+    batch: Option<Txn>,
+    explicit: bool,
+    /// Rebuild the derived catalog before another statement after undo.
+    stale: bool,
+    dirty: bool,
+}
+
+fn no_transaction() -> SqlError {
+    SqlError::new(codes::INTERNAL_ERROR, "missing store transaction".to_string())
 }
 
 /// A column of a `SELECT`'s result.
@@ -281,100 +271,122 @@ fn format_row(values: &[Value]) -> Vec<Option<String>> {
 }
 
 impl Engine {
-    pub fn new() -> Engine {
-        Engine { tables: BTreeMap::new(), next_oid: FIRST_USER_OID, batch: None }
+    /// Store::open completes recovery before we inspect any definitions or keys.
+    pub fn open(dir: &str, options: Options) -> Result<Engine, SqlError> {
+        let store = Store::open(dir, options)?;
+        let mut tx = store.begin()?;
+        let tables = definition::load(&tx)?;
+        tx.commit()?;
+        Ok(Engine { tables, store: Some(store), batch: None, explicit: false, stale: false, dirty: false })
     }
 
-    /// Starts a batch: the statements of one Query message, which commit or roll back together.
-    pub fn begin_batch(&mut self) {
-        self.batch = Some(Vec::new());
+    pub fn close(&mut self) -> Result<(), SqlError> {
+        self.end_batch(false)?;
+        if let Some(store) = self.store.take() { store.close()?; }
+        Ok(())
     }
 
-    /// Ends the batch, keeping its changes if `commit`, else undoing them.
-    pub fn end_batch(&mut self, commit: bool) {
-        if let Some(log) = self.batch.take() {
+    fn tx(&self) -> Result<&Txn, SqlError> {
+        self.batch.as_ref().ok_or_else(no_transaction)
+    }
+
+    fn writer(&mut self, name: &str) -> Result<(&mut Table, &mut Txn), SqlError> {
+        let t = self.tables.get_mut(name).ok_or_else(|| {
+            SqlError::new(codes::INTERNAL_ERROR, "table disappeared".to_string())
+        })?;
+        Ok((t, self.batch.as_mut().ok_or_else(no_transaction)?))
+    }
+
+    pub fn in_block(&self) -> bool {
+        self.explicit
+    }
+
+    /// Reuse a transaction across Query messages in an explicit block.
+    pub fn begin_batch(&mut self) -> Result<(), SqlError> {
+        if self.batch.is_none() {
+            let store = self.store.as_ref().ok_or_else(|| SqlError::new("57P01", "server is shutting down".to_string()))?;
+            self.batch = Some(store.begin()?);
+        }
+        if self.stale {
+            self.tables = definition::load(self.tx()?)?;
+            self.stale = false;
+        }
+        Ok(())
+    }
+
+    /// No success tag may escape before the synchronous commit barrier.
+    pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
+        self.explicit = false;
+        if let Some(mut tx) = self.batch.take() {
+            let dirty = std::mem::take(&mut self.dirty);
             if !commit {
-                self.rollback(log);
+                self.stale |= dirty;
+                return tx.abort();
+            }
+            if let Err(e) = tx.commit() {
+                self.stale |= dirty;
+                // After a failed sync only recovery can resolve the decision.
+                if e.code != "08007" { tx.abort()?; }
+                return Err(e);
             }
         }
+        Ok(())
     }
 
-    /// Runs one statement. An error leaves the data as it was before the statement.
+    /// A mark covers heap, registry and catalog edits together. After rollback
+    /// the next statement sees the restored definitions and uniqueness sets.
     pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        let mut undo = Vec::new();
-        match self.run(statement, &mut undo) {
-            Ok(result) => {
-                if let Some(log) = &mut self.batch {
-                    log.append(&mut undo);
-                }
-                Ok(result)
-            }
-            Err(e) => {
-                self.rollback(undo);
-                Err(e)
+        let standalone = self.batch.is_none();
+        self.begin_batch()?;
+        let mark = self.tx()?.mark();
+        if matches!(statement, Statement::Commit | Statement::Rollback) {
+            let commit = matches!(statement, Statement::Commit);
+            let explicit = self.explicit;
+            self.end_batch(commit)?;
+            if !standalone { self.begin_batch()?; }
+            let result = QueryResult::command(String::from(if commit { "COMMIT" } else { "ROLLBACK" }));
+            if explicit { return Ok(result); }
+            return Ok(result.with_notice("WARNING",
+                SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
+        }
+        let writes = !matches!(statement, Statement::Select(_) | Statement::Maintenance { .. } | Statement::Begin);
+        self.dirty |= writes;
+        let result = self.run(statement);
+        if result.is_err() {
+            self.stale |= writes;
+            if let Err(e) = self.batch.as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
+                self.end_batch(false)?;
+                return Err(e);
             }
         }
+        if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
+        result
     }
 
-    fn rollback(&mut self, log: Vec<Undo>) {
-        for undo in log.into_iter().rev() {
-            match undo {
-                Undo::Created(name) => {
-                    self.tables.remove(&name);
-                }
-                Undo::Dropped(table) => {
-                    self.tables.insert(table.name.clone(), table);
-                }
-                Undo::Appended { table, len } => {
-                    if let Some(t) = self.tables.get_mut(&table) {
-                        t.rows.truncate(len);
-                        t.rebuild_keys();
-                    }
-                }
-                Undo::Replaced { table, rows, keys } => {
-                    if let Some(t) = self.tables.get_mut(&table) {
-                        t.rows = rows;
-                        t.keys = keys;
-                    }
-                }
-            }
-        }
-    }
-
-    fn run(&mut self, statement: &Statement, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
         match statement {
             Statement::Select(s) => self.select(s),
-            Statement::Insert(s) => self.insert(s, undo),
-            Statement::Update(s) => self.update(s, undo),
-            Statement::Delete(s) => self.delete(s, undo),
-            Statement::Alter(name, action) => self.alter(name, action, undo),
-            Statement::Truncate(names) => self.truncate(names, undo),
+            Statement::Insert(s) => self.insert(s),
+            Statement::Update(s) => self.update(s),
+            Statement::Delete(s) => self.delete(s),
+            Statement::Alter(name, action) => self.alter(name, action),
+            Statement::Truncate(names) => self.truncate(names),
             Statement::Maintenance { vacuum, table } => {
                 if let Some(name) = table { self.ddl_table(name)?; }
                 Ok(QueryResult::command(String::from(if *vacuum { "VACUUM" } else { "ANALYZE" })))
             }
-            Statement::CreateTable(s) => self.create_table(s, undo),
-            Statement::DropTable(s) => self.drop_table(s, undo),
-            Statement::Begin => Err(SqlError::new(
-                codes::FEATURE_NOT_SUPPORTED,
-                String::from("transaction blocks are not supported yet: each statement commits on its own"),
-            )),
-            Statement::Commit | Statement::Rollback => {
-                let commit = matches!(statement, Statement::Commit);
-                // Inside a batch, COMMIT ends PostgreSQL's implicit transaction and ROLLBACK
-                // aborts it, so the statements before them are kept or undone.
-                if let Some(log) = self.batch.take() {
-                    if !commit {
-                        self.rollback(log);
-                    }
-                    self.batch = Some(Vec::new());
+            Statement::CreateTable(s) => self.create_table(s),
+            Statement::DropTable(s) => self.drop_table(s),
+            Statement::Begin => {
+                let result = QueryResult::command("BEGIN".to_string());
+                if self.explicit {
+                    return Ok(result.with_notice("WARNING",
+                        SqlError::new("25001", "there is already a transaction in progress".to_string())));
                 }
-                let tag = String::from(if commit { "COMMIT" } else { "ROLLBACK" });
-                Ok(QueryResult::command(tag).with_notice(
-                    "WARNING",
-                    SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, String::from("there is no transaction in progress")),
-                ))
+                self.explicit = true;
+                Ok(result)
             }
+            Statement::Commit | Statement::Rollback => Err(no_transaction()),
         }
     }
 
@@ -390,7 +402,7 @@ impl Engine {
         }
     }
 
-    fn insert(&mut self, s: &Insert, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn insert(&mut self, s: &Insert) -> Result<QueryResult, SqlError> {
         let table = self.lookup(&s.table)?;
         // The columns given values, in the order the values come.
         let mut targets: Vec<usize> = Vec::new();
@@ -502,21 +514,16 @@ impl Engine {
             pending.push(row);
         }
         let name = table.name.clone();
-        let table = match self.tables.get_mut(&name) {
-            Some(t) => t,
-            None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
-        };
-        undo.push(Undo::Appended { table: name, len: table.scan().len() });
-        let mut count: u64 = 0;
+        let (table, tx) = self.writer(&name)?;
+        let count = pending.len();
         for row in pending {
             let row = check_row(table, row)?;
-            table.insert(row)?;
-            count += 1;
+            table.insert(tx, row)?;
         }
         Ok(QueryResult::command(format!("INSERT 0 {}", count)))
     }
 
-    fn update(&mut self, s: &Update, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
         let table = self.lookup(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
@@ -566,50 +573,29 @@ impl Engine {
         }
 
         let name = table.name.clone();
-        let mut new_rows: Vec<Row> = Vec::new();
-        let mut keys = table.keys.clone();
-        let mut count: u64 = 0;
-        for old in table.scan() {
+        // Evaluate subqueries against the pre-statement heap, even when
+        // they refer back to the target of this UPDATE.
+        let mut pending = Vec::new();
+        for (tid, old) in table.scan(self.tx()?)? {
             if let Some(f) = &filter {
-                if !is_true(&eval(&Execution::new(self), f, old, &[])?) {
-                    new_rows.push(old.clone());
-                    continue;
-                }
+                if !is_true(&eval(&Execution::new(self), f, &old, &[])?) { continue; }
             }
             let mut row = old.clone();
             for (index, b) in &assignments {
-                let value = eval(&Execution::new(self), b, old, &[])?;
-                if let Some(slot) = row.get_mut(*index) {
-                    *slot = value;
-                }
+                let value = eval(&Execution::new(self), b, &old, &[])?;
+                if let Some(slot) = row.get_mut(*index) { *slot = value; }
             }
-            let row = check_row(table, row)?;
-            let old_key = table.key_of(old);
-            let new_key = table.key_of(&row);
-            if old_key != new_key {
-                if let Some(k) = old_key {
-                    keys.remove(&k);
-                }
-                if let Some(k) = new_key {
-                    if !keys.insert(k) {
-                        return Err(duplicate_key(table, &row));
-                    }
-                }
-            }
-            new_rows.push(row);
-            count += 1;
+            pending.push((tid, old, check_row(table, row)?));
         }
-        let table = match self.tables.get_mut(&name) {
-            Some(t) => t,
-            None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
-        };
-        let old_rows = table.replace(new_rows);
-        let old_keys = std::mem::replace(&mut table.keys, keys);
-        undo.push(Undo::Replaced { table: name, rows: old_rows, keys: old_keys });
+        let count = pending.len();
+        let (table, tx) = self.writer(&name)?;
+        for (tid, old, row) in pending {
+            table.update(tx, tid, &old, &row)?;
+        }
         Ok(QueryResult::command(format!("UPDATE {}", count)))
     }
 
-    fn delete(&mut self, s: &Delete, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
         let table = self.lookup(&s.table.name)?;
         let scope = Scope::table(table, &s.table)?;
         let filter = match &s.filter {
@@ -620,31 +606,21 @@ impl Engine {
             }
             None => None,
         };
-        let mut kept: Vec<Row> = Vec::new();
-        let mut count: u64 = 0;
-        for row in table.scan() {
-            let matches = match &filter {
-                Some(f) => is_true(&eval(&Execution::new(self), f, row, &[])?),
-                None => true,
-            };
-            if matches {
-                count += 1;
-            } else {
-                kept.push(row.clone());
+        let mut pending = Vec::new();
+        for (tid, row) in table.scan(self.tx()?)? {
+            if let Some(f) = &filter {
+                if !is_true(&eval(&Execution::new(self), f, &row, &[])?) { continue; }
             }
+            pending.push((tid, row));
         }
         let name = table.name.clone();
-        let table = match self.tables.get_mut(&name) {
-            Some(t) => t,
-            None => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("table disappeared"))),
-        };
-        let old_keys = table.keys.clone();
-        let old_rows = table.delete(kept);
-        undo.push(Undo::Replaced { table: name, rows: old_rows, keys: old_keys });
+        let count = pending.len();
+        let (table, tx) = self.writer(&name)?;
+        for (tid, row) in pending { table.delete(tx, tid, &row)?; }
         Ok(QueryResult::command(format!("DELETE {}", count)))
     }
 
-    fn create_table(&mut self, s: &CreateTable, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn create_table(&mut self, s: &CreateTable) -> Result<QueryResult, SqlError> {
         if let Some(schema) = &s.name.schema {
             if schema != "public" {
                 return Err(SqlError::at(
@@ -733,15 +709,15 @@ impl Engine {
             alter::validate_default(column)?;
         }
 
-        let oid = self.next_oid;
-        self.next_oid = self.next_oid.checked_add(1).unwrap_or(FIRST_USER_OID);
-        let table = Table { key_name: None, name: name.clone(), oid, columns, primary_key, rows: Vec::new(), keys: BTreeSet::new() };
-        self.tables.insert(name.clone(), table);
-        undo.push(Undo::Created(name));
+        let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+        let oid = tx.create_relation()?;
+        let table = Table { key_name: None, name: name.clone(), oid, columns, primary_key, keys: BTreeSet::new() };
+        table.save(tx)?;
+        self.tables.insert(name, table);
         Ok(QueryResult::command(String::from("CREATE TABLE")))
     }
 
-    fn drop_table(&mut self, s: &DropTable, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    fn drop_table(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
         let mut result = QueryResult::command(String::from("DROP TABLE"));
         for name in &s.names {
             if let Some(schema) = &name.schema {
@@ -760,7 +736,11 @@ impl Engine {
                 }
             }
             match self.tables.remove(&name.name) {
-                Some(table) => undo.push(Undo::Dropped(table)),
+                Some(table) => {
+                    let tx = self.batch.as_mut().ok_or_else(no_transaction)?;
+                    tx.catalog_delete(table.oid)?;
+                    tx.drop_relation(table.oid)?;
+                }
                 None => {
                     if s.if_exists {
                         result = result.with_notice(
@@ -786,6 +766,17 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn database(name: &str) -> Engine {
+        let dir = match std::env::var("TEST_TMPDIR") {
+            Ok(dir) => format!("{}/{}", dir, name),
+            Err(_) => panic!("missing TEST_TMPDIR"),
+        };
+        match Engine::open(&dir, Options { frames: 2, ..Options::default() }) {
+            Ok(e) => e,
+            Err(e) => panic!("open failed: {:?}", e),
+        }
+    }
 
     fn run(engine: &mut Engine, text: &str) -> Result<QueryResult, SqlError> {
         let statements = match sql::parse(text) {
@@ -825,7 +816,7 @@ mod tests {
 
     #[test]
     fn create_insert_select() {
-        let mut e = Engine::new();
+        let mut e = database("create_insert_select");
         assert!(run(&mut e, "CREATE TABLE t (id int PRIMARY KEY, name varchar(5), score float8)").is_ok());
         assert!(run(&mut e, "INSERT INTO t VALUES (2, 'bob', 1.5), (1, 'al', NULL)").map(|r| r.tag) == Ok(String::from("INSERT 0 2")));
         assert!(rows(&mut e, "SELECT id, name FROM t ORDER BY id") == vec![vec![s("1"), s("al")], vec![s("2"), s("bob")]]);
@@ -836,7 +827,7 @@ mod tests {
 
     #[test]
     fn constraint_errors_leave_no_trace() {
-        let mut e = Engine::new();
+        let mut e = database("constraint_errors_leave_no_trace");
         assert!(run(&mut e, "CREATE TABLE t (id int PRIMARY KEY, v varchar(2))").is_ok());
         assert!(code(&mut e, "INSERT INTO t VALUES (1, 'a'), (1, 'b')") == codes::UNIQUE_VIOLATION);
         assert!(code(&mut e, "INSERT INTO t VALUES (NULL, 'a')") == codes::NOT_NULL_VIOLATION);
@@ -849,18 +840,18 @@ mod tests {
 
     #[test]
     fn batch_rolls_back() {
-        let mut e = Engine::new();
+        let mut e = database("batch_rolls_back");
         assert!(run(&mut e, "CREATE TABLE t (id int)").is_ok());
-        e.begin_batch();
+        assert!(e.begin_batch().is_ok());
         assert!(run(&mut e, "INSERT INTO t VALUES (1); DROP TABLE t; CREATE TABLE t (x text)").is_ok());
-        e.end_batch(false);
+        assert!(e.end_batch(false).is_ok());
         assert!(rows(&mut e, "SELECT * FROM t") == Vec::<Vec<Option<String>>>::new());
         assert!(code(&mut e, "SELECT x FROM t") == codes::UNDEFINED_COLUMN);
     }
 
     #[test]
     fn binding_errors() {
-        let mut e = Engine::new();
+        let mut e = database("binding_errors");
         assert!(run(&mut e, "CREATE TABLE t (a int, b text)").is_ok());
         assert!(code(&mut e, "SELECT nope FROM t") == codes::UNDEFINED_COLUMN);
         assert!(code(&mut e, "SELECT a, count(*) FROM t") == codes::GROUPING_ERROR);
@@ -873,7 +864,7 @@ mod tests {
 
     #[test]
     fn groups_and_having() {
-        let mut e = Engine::new();
+        let mut e = database("groups_and_having");
         assert!(run(&mut e, "CREATE TABLE g(a int,b int); INSERT INTO g VALUES (1,1),(1,1),(2,NULL)").is_ok());
         assert!(rows(&mut e, "SELECT a+1 AS k,count(distinct b),avg(b) FROM g GROUP BY k HAVING count(*)>1")
             == vec![vec![s("2"),s("1"),s("1.00000000000000000000")]]);
@@ -885,7 +876,7 @@ mod tests {
 
     #[test]
     fn joins_keep_qualified_slots() {
-        let mut e = Engine::new();
+        let mut e = database("joins_keep_qualified_slots");
         assert!(run(&mut e, "CREATE TABLE a(i int); CREATE TABLE b(i int); INSERT INTO a VALUES(1),(2); INSERT INTO b VALUES(2),(3)").is_ok());
         assert!(rows(&mut e, "SELECT *,a.i,b.i FROM a NATURAL FULL JOIN b ORDER BY 1")
             == vec![vec![s("1"),s("1"),None],vec![s("2"),s("2"),s("2")],vec![s("3"),None,s("3")]]);
@@ -896,7 +887,7 @@ mod tests {
 
     #[test]
     fn distinct_before_limit() {
-        let mut e = Engine::new();
+        let mut e = database("distinct_before_limit");
         assert!(run(&mut e, "CREATE TABLE d(i int,j int); INSERT INTO d VALUES(1,1),(1,2),(2,1)").is_ok());
         assert!(rows(&mut e, "SELECT DISTINCT i FROM d ORDER BY 1 LIMIT 1 OFFSET 1") == vec![vec![s("2")]]);
         assert!(rows(&mut e, "SELECT DISTINCT ON (i) j FROM d ORDER BY i,j DESC") == vec![vec![s("2")],vec![s("1")]]);
@@ -905,7 +896,7 @@ mod tests {
 
     #[test]
     fn subqueries_and_nulls() {
-        let mut e = Engine::new();
+        let mut e = database("subqueries_and_nulls");
         assert!(run(&mut e, "CREATE TABLE z(i int); INSERT INTO z VALUES (1),(NULL)").is_ok());
         assert!(rows(&mut e, "SELECT 2 NOT IN (SELECT i FROM z), 1=ANY(SELECT i FROM z),2>ALL(SELECT i FROM z WHERE false)")
             == vec![vec![None,s("t"),s("t")]]);
@@ -919,7 +910,7 @@ mod tests {
 
     #[test]
     fn set_types_and_multiplicity() {
-        let mut e = Engine::new();
+        let mut e = database("set_types_and_multiplicity");
         assert!(rows(&mut e, "SELECT '1' UNION ALL SELECT 1 EXCEPT ALL SELECT 1") == vec![vec![s("1")]]);
         assert!(rows(&mut e, "SELECT 1 UNION SELECT 2 INTERSECT SELECT 3") == vec![vec![s("1")]]);
         assert!(code(&mut e, "SELECT NULL UNION SELECT NULL UNION SELECT 1") == "42804");
@@ -928,7 +919,7 @@ mod tests {
 
     #[test]
     fn cte_scope() {
-        let mut e = Engine::new();
+        let mut e = database("cte_scope");
         assert!(rows(&mut e, "WITH q(n) AS (SELECT 1 UNION ALL SELECT 2) SELECT count(*) FROM q a,q b")
             == vec![vec![s("4")]]);
         assert!(rows(&mut e, "WITH q AS (SELECT 1/0) SELECT 42") == vec![vec![s("42")]]);
@@ -937,21 +928,21 @@ mod tests {
 
     #[test]
     fn alter_and_truncate_undo() {
-        let mut e = Engine::new();
+        let mut e = database("alter_and_truncate_undo");
         assert!(run(&mut e, "CREATE TABLE a(i int) WITH(fillfactor=75); INSERT INTO a VALUES(1),(1)").is_ok());
         assert!(code(&mut e, "ALTER TABLE a ADD PRIMARY KEY(i)") == "23505");
-        e.begin_batch();
+        assert!(e.begin_batch().is_ok());
         assert!(run(&mut e, "ALTER TABLE a ADD c char(3) DEFAULT 'x'; ALTER TABLE a RENAME c TO d").is_ok());
         assert!(rows(&mut e, "SELECT d,length(d) FROM a LIMIT 1") == vec![vec![s("x  "),s("1")]]);
         assert!(run(&mut e, "ALTER TABLE a DROP COLUMN i; TRUNCATE a").is_ok());
-        e.end_batch(false);
+        assert!(e.end_batch(false).is_ok());
         assert!(rows(&mut e, "SELECT count(i) FROM a") == vec![vec![s("2")]]);
         assert!(run(&mut e, "VACUUM ANALYZE a; ANALYZE a").is_ok());
     }
 
     #[test]
     fn string_functions() {
-        let mut e = Engine::new();
+        let mut e = database("string_functions");
         assert!(rows(&mut e, "SELECT substring('abc' FROM 0 FOR 3),position('b' IN 'abc'),trim(BOTH 'x' FROM 'xax'),replace('abc','b','B')")
             == vec![vec![s("ab"),s("2"),s("a"),s("aBc")]]);
         assert!(rows(&mut e, "SELECT concat(NULL,1,true),concat_ws('-',1,2),left('abc',-1),right('abc',-1),repeat('a',2),reverse('ab')")
@@ -964,7 +955,7 @@ mod tests {
 
     #[test]
     fn math_functions() {
-        let mut e = Engine::new();
+        let mut e = database("math_functions");
         assert!(rows(&mut e, "SELECT round(2.5),round(2.5::float8),trunc(-129.9,-1),ceil(-1.5),floor(-1.1),sign(-1.0)")
             == vec![vec![s("3"),s("2"),s("-120"),s("-1"),s("-2"),s("-1")]]);
         assert!(rows(&mut e, "SELECT sqrt(4),power(2,3),div(-7,2),mod(1.20,0.5)")

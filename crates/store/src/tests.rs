@@ -40,7 +40,7 @@ fn check(db: &Store, rel: u32, tid: Tid) {
 #[test]
 fn codec() {
     let values = vec![Value::Null, Value::Bool(false), Value::Bool(true), Value::Int4(i32::MIN),
-        Value::Int8(i64::MAX), Value::Text("é\0🐍".to_string()),
+        Value::Int8(i64::MAX), Value::Bpchar("x  ".to_string()), Value::Text("é\0🐍".to_string()),
         Value::Numeric(Decimal { mantissa: -123456789012345678901234567890, scale: 22 }),
         Value::Float8(-0.0), Value::Float8(f64::from_bits(0x7ff8000000000035)),
         Value::Float8(f64::INFINITY), Value::Float8(f64::NEG_INFINITY)];

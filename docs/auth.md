@@ -2,7 +2,7 @@
 
 **Without `--hba FILE`, kraitd warns at startup and trusts every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
 
-Krait currently speaks plaintext TCP. Use loopback or a protected transport. SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Authentication controls admission only. Every database name still refers to the same in-memory catalog, and there are no per-role SQL privileges.
+Krait currently speaks plaintext TCP. Use loopback or a protected transport. SCRAM authenticates the password, but queries and results still travel in cleartext. There is no TLS, channel binding or `SCRAM-SHA-256-PLUS`. Authentication controls admission only. Every database name still refers to the same cluster catalog, and there are no per-role SQL privileges.
 
 ## Start with SCRAM
 
@@ -20,7 +20,7 @@ cat > krait_hba.conf <<'EOF'
 host    demo      alice  127.0.0.1/32  scram-sha-256
 host    demo      alice  ::1/128       scram-sha-256
 EOF
-"$bin" --listen 127.0.0.1:5432 --hba krait_hba.conf --users krait_users.conf
+"$bin" --listen 127.0.0.1:5432 --data ./krait-data --hba krait_hba.conf --users krait_users.conf
 ```
 
 Connect from a second terminal with `psql -h 127.0.0.1 -U alice -d demo -W -c 'SELECT 1'`. The example listener accepts IPv4. The second rule also permits a loopback connection if you bind an IPv6 listener.

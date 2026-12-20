@@ -177,7 +177,7 @@ impl Source {
     fn rows(&self, engine: &Execution) -> Result<Vec<Row>, SqlError> {
         match self {
             Source::Cte(id) => engine.cte(*id),
-            Source::Table(name) => Ok(engine.engine.lookup(name)?.scan().to_vec()),
+            Source::Table(name) => Ok(engine.engine.lookup(name)?.scan(engine.engine.tx()?)?.into_iter().map(|(_, row)| row).collect()),
             Source::Derived(plan) => plan.execute(engine, &[]),
         }
     }

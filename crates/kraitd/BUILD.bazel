@@ -6,6 +6,7 @@ rattle_binary(
         "//crates/auth",
         "//crates/engine",
         "//crates/sql",
+        "//crates/store",
         "//crates/types",
         "//crates/wire",
         "@rattle//library/std",

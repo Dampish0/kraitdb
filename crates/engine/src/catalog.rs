@@ -1,8 +1,10 @@
-//! Tables: their definitions and their rows, kept in memory.
+//! Table definitions and primary keys are caches. Only the store owns rows.
 
 use std::collections::BTreeSet;
 
 use sql::Expr;
+use store::{Tid, Txn};
+use types::SqlError;
 use types::{format_text, Type, Value};
 
 /// A column as `CREATE TABLE` defined it.
@@ -45,34 +47,52 @@ pub(crate) struct Table {
     pub columns: Vec<ColumnDef>,
     /// The columns of the primary key, in key order; empty if the table has none.
     pub primary_key: Vec<usize>,
-    pub rows: Vec<Row>,
     /// The encoded primary key of every row, which makes uniqueness checks fast.
     pub keys: BTreeSet<Vec<u8>>,
 }
 
 impl Table {
-    pub fn scan(&self) -> &[Row] {
-        self.rows.as_slice()
+    /// Snapshot the original TIDs before any update can move a tuple.
+    pub fn scan(&self, tx: &Txn) -> Result<Vec<(Tid, Row)>, SqlError> {
+        tx.scan(self.oid)
     }
 
-    pub fn insert(&mut self, row: Row) -> Result<(), types::SqlError> {
-        if let Some(key) = self.key_of(&row) {
+    fn remember(&mut self, row: &[Value]) -> Result<(), SqlError> {
+        if let Some(key) = self.key_of(row) {
             if !self.keys.insert(key) {
-                return Err(crate::duplicate_key(self, &row));
+                return Err(crate::duplicate_key(self, row));
             }
         }
-        self.rows.push(row);
         Ok(())
     }
 
-    pub fn replace(&mut self, rows: Vec<Row>) -> Vec<Row> {
-        std::mem::replace(&mut self.rows, rows)
+    pub fn insert(&mut self, tx: &mut Txn, row: Row) -> Result<(), SqlError> {
+        self.remember(&row)?;
+        tx.insert(self.oid, &row)?;
+        Ok(())
     }
 
-    pub fn delete(&mut self, kept: Vec<Row>) -> Vec<Row> {
-        let old = self.replace(kept);
-        self.rebuild_keys();
-        old
+    /// No row locator survives a statement. A later scan picks up moved TIDs.
+    pub fn update(&mut self, tx: &mut Txn, tid: Tid, old: &[Value], row: &[Value]) -> Result<(), SqlError> {
+        if let Some(key) = self.key_of(old) {
+            self.keys.remove(&key);
+            self.remember(row)?;
+        }
+        self.rewrite(tx, tid, row)
+    }
+
+    /// ALTER may change the tuple layout while leaving every key intact.
+    pub fn rewrite(&self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
+        tx.update(self.oid, tid, row)?;
+        Ok(())
+    }
+
+    pub fn delete(&mut self, tx: &mut Txn, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
+        tx.delete(self.oid, tid)?;
+        if let Some(key) = self.key_of(row) {
+            self.keys.remove(&key);
+        }
+        Ok(())
     }
 
     pub fn column_index(&self, name: &str) -> Option<usize> {
@@ -109,15 +129,22 @@ impl Table {
         format!("Key ({})=({}) already exists.", names.join(", "), values.join(", "))
     }
 
-    /// Rebuilds the key set from the rows, after the rows were replaced wholesale.
-    pub fn rebuild_keys(&mut self) {
-        let mut keys = BTreeSet::new();
-        for row in &self.rows {
-            if let Some(key) = self.key_of(row) {
-                keys.insert(key);
+    /// Recovery and rollback both restore the heap before rebuilding this cache.
+    pub fn rebuild_keys(&mut self, tx: &Txn) -> Result<(), SqlError> {
+        self.keys.clear();
+        for (_, row) in self.scan(tx)? {
+            if row.len() != self.columns.len() || self.columns.iter().zip(&row).any(|(c, v)| {
+                if v.is_null() { return c.not_null; }
+                !matches!((c.ty, v),
+                    (Type::Bool, Value::Bool(_)) | (Type::Int4, Value::Int4(_)) |
+                    (Type::Int8, Value::Int8(_)) | (Type::Float8, Value::Float8(_)) |
+                    (Type::Text | Type::Varchar, Value::Text(_)) | (Type::Bpchar, Value::Bpchar(_)))
+            }) {
+                return Err(SqlError::new("XX001", format!("invalid heap row in {}", self.name)));
             }
+            self.remember(&row)?;
         }
-        self.keys = keys;
+        Ok(())
     }
 }
 

@@ -1,5 +1,5 @@
-//! Schema changes for the in-memory catalog. Validate a replacement before
-//! publishing it, then retain the previous table in the batch undo log.
+//! ALTER rewrites affected tuples and their definition under one store mark.
+//! Preserve the heap OID so column origins stay stable across schema changes.
 
 use super::*;
 use sql::Alter;
@@ -31,22 +31,19 @@ impl Engine {
         self.lookup(name).map_err(|mut e| { e.position = None; e })
     }
 
-    pub(super) fn truncate(&mut self, names: &[QualifiedName], undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    pub(super) fn truncate(&mut self, names: &[QualifiedName]) -> Result<QueryResult, SqlError> {
         for name in names {
             self.ddl_table(name)?;
-            if let Some(t) = self.tables.get_mut(&name.name) {
-                let keys = std::mem::take(&mut t.keys);
-                let rows = t.replace(Vec::new());
-                undo.push(Undo::Replaced { table: t.name.clone(), rows, keys });
-            }
+            let (table, tx) = self.writer(&name.name)?;
+            for (tid, row) in table.scan(tx)? { table.delete(tx, tid, &row)?; }
         }
         Ok(QueryResult::command(String::from("TRUNCATE TABLE")))
     }
 
-    pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter, undo: &mut Vec<Undo>) -> Result<QueryResult, SqlError> {
+    pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
         let mut table = self.ddl_table(name)?.clone();
         match action {
-            Alter::PrimaryKey { name, columns, position } => table.add_key(name.clone(), columns, *position)?,
+            Alter::PrimaryKey { name, columns, position } => table.add_key(self.tx()?, name.clone(), columns, *position)?,
             Alter::Add(c) => {
                 table.check_new_name(&c.name.name)?;
                 if table.columns.len() >= MAX_COLUMNS {
@@ -59,16 +56,14 @@ impl Engine {
                 validate_default(&column)?;
                 let default = bind_default(&column)?;
                 table.columns.push(column);
-                let mut rows = Vec::new();
-                for old in table.scan() {
-                    let mut row = old.clone();
+                for (tid, mut row) in table.scan(self.tx()?)? {
                     let value = eval(&Execution::new(self), &default, &[], &[])?;
                     if value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
                     row.push(value);
-                    rows.push(check_row(&table, row)?);
+                    let row = check_row(&table, row)?;
+                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
                 }
-                table.replace(rows);
-                if c.primary_key { table.add_key(None, &[c.name.clone()], c.name.position)?; }
+                if c.primary_key { table.add_key(self.tx()?, None, &[c.name.clone()], c.name.position)?; }
             }
             Alter::Rename(old, new) => {
                 let i = table.column_index(&old.name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
@@ -87,17 +82,15 @@ impl Engine {
                     }
                 }
                 if index < table.columns.len() { table.columns.remove(index); }
-                let mut rows = table.replace(Vec::new());
-                for row in &mut rows {
+                for (tid, mut row) in table.scan(self.tx()?)? {
                     if index < row.len() { row.remove(index); }
+                    table.rewrite(self.batch.as_mut().ok_or_else(no_transaction)?, tid, &row)?;
                 }
-                table.replace(rows);
-                table.rebuild_keys();
+                if table.primary_key.is_empty() { table.keys.clear(); }
             }
         }
-        if let Some(old) = self.tables.insert(name.name.clone(), table) {
-            undo.push(Undo::Dropped(old));
-        }
+        table.save(self.batch.as_mut().ok_or_else(no_transaction)?)?;
+        self.tables.insert(name.name.clone(), table);
         Ok(QueryResult::command(String::from("ALTER TABLE")))
     }
 }
@@ -120,7 +113,7 @@ impl Table {
         SqlError::new(codes::NOT_NULL_VIOLATION, format!("column \"{}\" of relation \"{}\" contains null values", name, self.name))
     }
 
-    fn add_key(&mut self, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
+    fn add_key(&mut self, tx: &Txn, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
         if !self.primary_key.is_empty() {
             return Err(SqlError::new(codes::INVALID_TABLE_DEFINITION,
                 format!("multiple primary keys for table \"{}\" are not allowed", self.name)));
@@ -136,15 +129,15 @@ impl Table {
             if let Some(col) = self.columns.get_mut(i) { col.not_null = true; }
         }
         let mut keys = BTreeSet::new();
-        for row in self.scan() {
+        for (_, row) in self.scan(tx)? {
             for (&i, col) in self.primary_key.iter().zip(columns.iter()) {
                 if row.get(i).map_or(true, Value::is_null) { return Err(self.contains_null(&col.name)); }
             }
-            if let Some(key) = self.key_of(row) {
+            if let Some(key) = self.key_of(&row) {
                 if !keys.insert(key) {
                     return Err(SqlError::new(codes::UNIQUE_VIOLATION,
                         format!("could not create unique index \"{}\"", self.primary_key_name()))
-                        .with_detail(self.duplicate_detail(row).replace("already exists.", "is duplicated.")));
+                        .with_detail(self.duplicate_detail(&row).replace("already exists.", "is duplicated.")));
                 }
             }
         }

@@ -27,8 +27,8 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.push(5);
                 out.extend_from_slice(&n.to_bits().to_le_bytes());
             }
-            Value::Text(s) => {
-                out.push(6);
+            Value::Text(s) | Value::Bpchar(s) => {
+                out.push(if matches!(v, Value::Bpchar(_)) { 8 } else { 6 });
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(s.as_bytes());
             }
@@ -93,9 +93,10 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
             3 => Value::Int4(input.word()? as i32),
             4 => Value::Int8(input.long()? as i64),
             5 => Value::Float8(f64::from_bits(input.long()?)),
-            6 => {
+            tag @ (6 | 8) => {
                 let n = input.word()? as usize;
-                Value::Text(String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?)
+                let text = String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?;
+                if tag == 8 { Value::Bpchar(text) } else { Value::Text(text) }
             }
             7 => {
                 let mut raw = [0; 16];

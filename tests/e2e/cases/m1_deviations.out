@@ -8,15 +8,14 @@ DROP TABLE IF EXISTS dev_t;
 (setup: output not checked)
 
 === #2 (line 12)
--- expect: ERROR 0A000
 BEGIN;
 --
-ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+tag: BEGIN
+transaction status: T
 
 === #3 (line 13)
 COMMIT;
 --
-notice: WARNING 25P01 there is no transaction in progress
 tag: COMMIT
 
 === #4 (line 14)
@@ -26,22 +25,22 @@ notice: WARNING 25P01 there is no transaction in progress
 tag: ROLLBACK
 
 === #5 (line 16)
--- expect: ERROR 0A000
 BEGIN TRANSACTION;
 --
-ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+tag: BEGIN
+transaction status: T
 
 === #6 (line 17)
-SELECT 'not in a transaction' AS state;
+SELECT 'in a transaction' AS state;
 --
 columns: state (text 25)
-row: not in a transaction
+row: in a transaction
 tag: SELECT 1
+transaction status: T
 
 === #7 (line 18)
 COMMIT;
 --
-notice: WARNING 25P01 there is no transaction in progress
 tag: COMMIT
 
 === #8 (line 22)

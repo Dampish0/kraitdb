@@ -6,15 +6,15 @@
 -- setup
 DROP TABLE IF EXISTS dev_t;
 
--- Transactions: BEGIN is not supported yet. COMMIT and ROLLBACK outside a
--- transaction behave as in PostgreSQL (WARNING 25P01).
--- expect: ERROR 0A000
+-- M2 supports explicit blocks and reports their ReadyForQuery state.
+-- Outside a block ROLLBACK still emits WARNING 25P01.
+-- Check both spellings of BEGIN against the reference.
 BEGIN;
 COMMIT;
 ROLLBACK;
--- expect: ERROR 0A000
+
 BEGIN TRANSACTION;
-SELECT 'not in a transaction' AS state;
+SELECT 'in a transaction' AS state;
 COMMIT;
 
 -- Types that are not supported yet give 0A000 instead of a silent substitute.

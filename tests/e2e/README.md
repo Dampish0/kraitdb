@@ -6,11 +6,17 @@ These tests run SQL against a live server over the PostgreSQL wire protocol and 
 |---|---|
 | `pgclient.py` | A minimal protocol v3 client: startup, trust auth, and the simple query protocol. It's strict about framing and has a timeout on every read. |
 | `run.py` | The runner: `--record` writes `cases/NAME.out`, and `--check` diffs against those files. |
-| `cases/*.sql` | The test cases, grouped by topic and limited to M1's scope (`docs/milestones/M1.md`). |
+| `cases/*.sql` | The test cases, grouped by topic and covering the SQL subset in `docs/milestones/`. |
 | `cases/*.out` | The expected output, recorded from PostgreSQL 17. Don't edit these by hand. |
 | `reference.sh` | Starts and stops the reference PostgreSQL in Docker. |
 
 ## Check Krait
+
+Start the durable server in WSL with a fresh test directory. The cases create and drop tables. Keep the directory separate from application data.
+
+```sh
+bazel-bin/crates/kraitd/kraitd.verdict --listen 127.0.0.1:47361 --data ./e2e-data
+```
 
 Krait runs inside WSL. A Windows-side Python reaches a WSL-side listener on `127.0.0.1` through WSL's localhost forwarding. This was tested on 2026-12-20 under the default NAT networking: it works for listeners bound to `127.0.0.1` and to `0.0.0.0`. Use `127.0.0.1` rather than `localhost`, which may resolve to `::1`.
 
@@ -57,7 +63,7 @@ The runner understands these directives, each written as a whole line:
 |---|---|
 | `-- multi` ... `-- end` | Sends the lines in between verbatim as **one** Query message, which can hold several statements. An empty block sends the empty string. |
 | `-- setup` | Runs the next statement without recording or comparing its output; only an ERROR fails it. Use it for the `DROP TABLE IF EXISTS` that starts a file, whose NOTICE depends on what earlier runs left behind. |
-| `-- expect: ERROR XXXXX` | The next statement must fail with SQLSTATE `XXXXX`, and nothing else about it is compared. Use this **only** where M1.md says Krait deliberately differs from PostgreSQL, such as `BEGIN`, unsupported types, `avg`, or nesting deeper than 200 levels. The runner doesn't send these statements to PostgreSQL: PostgreSQL would accept them, and its state would then drift away from Krait's. All of them live in `cases/m1_deviations.sql`. |
+| `-- expect: ERROR XXXXX` | The next statement must fail with SQLSTATE `XXXXX`, and nothing else about it is compared. Use this **only** where M1.md says Krait deliberately differs from PostgreSQL, such as unsupported types or nesting deeper than 200 levels. The runner doesn't send these statements to PostgreSQL: PostgreSQL would accept them, and its state would then drift away from Krait's. All of them live in `cases/m1_deviations.sql`. |
 
 ## Output format
 
