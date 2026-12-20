@@ -112,11 +112,14 @@ class ManagedKrait:
     wsl = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-s"]
     process = None
 
+    def __init__(self, port):
+        self.port = port
+
     def stop(self):
         if self.process is None:
             return
         if self.process.poll() is None:
-            command = "pkill -f 'kraitd.verdict --listen 0.0.0.0:47351'\n"
+            command = f"pkill -f 'kraitd.verdict --listen 0.0.0.0:{self.port}'\n"
             subprocess.run(self.wsl, input=command.encode(), timeout=10)
             try:
                 self.process.wait(timeout=5)
@@ -133,13 +136,14 @@ class ManagedKrait:
             # KRAIT_BUILD_DIR names the WSL build copy whose binary is measured.
             b"cd %s/bazel-bin/crates/kraitd || exit 1\n"
             % os.environ.get("KRAIT_BUILD_DIR", "~/src/kraitdb-regress").encode() +
-            b"exec -a kraitd.verdict ./kraitd --listen 0.0.0.0:47351 --data /tmp/krait-regress-data\n")
+            f"exec -a kraitd.verdict ./kraitd --listen 0.0.0.0:{self.port} "
+            f"--data /tmp/krait-regress-data-{self.port}\n".encode())
         self.process.stdin.close()
         for _ in range(50):
             if self.process.poll() is not None:
                 raise RuntimeError("kraitd exited during startup")
             try:
-                with socket.create_connection(("127.0.0.1", 47351), timeout=0.25):
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.25):
                     return
             except OSError:
                 time.sleep(0.1)
@@ -258,8 +262,8 @@ def main():
     if not host or not port.isdecimal() or not 0 < args.timeout < 3600:
         parser.error("specify HOST:PORT and a timeout in (0, 3600)")
     args.address = (host, int(port))
-    if args.manage_krait and (args.record or args.address != ("127.0.0.1", 47351)):
-        parser.error("--manage-krait requires --check --server 127.0.0.1:47351")
+    if args.manage_krait and (args.record or host != "127.0.0.1"):
+        parser.error("--manage-krait requires --check --server 127.0.0.1:PORT")
     paths = sorted((HERE / "sql").glob("*/*.sql"))
     if args.cases:
         paths = [p for p in paths if p.stem in args.cases]
@@ -274,7 +278,7 @@ def main():
                 parser.error("recording requires PostgreSQL 17")
     areas = defaultdict(Counter)
     print(f"{'case':38} total  pass  fail error unsup saved")
-    with (ManagedKrait() if args.manage_krait else nullcontext()) as manager, (
+    with (ManagedKrait(args.address[1]) if args.manage_krait else nullcontext()) as manager, (
             args.jsonl.open("w", encoding="utf8") if args.jsonl else nullcontext()) as log:
         for path in paths:
             counts = run_file(path, args, manager, log, version)
