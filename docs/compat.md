@@ -1,5 +1,30 @@
 # PostgreSQL 17 compatibility
 
+## Query work on w8-query
+
+Krait matched **3,252/3,919** statements (82.98%) on port 47425. The unchanged
+parent at `449f834` matched 3,125. Comparing file, statement number and SQL
+found **127 gains and zero lost passes**. Of 421 PostgreSQL error cases, 348
+matched. The remaining 667 differences include 53 wrong outputs, 372 SQLSTATE
+mismatches and 242 unsupported statements.
+
+| Area | Parent | w8-query | Total |
+|---|---:|---:|---:|
+| Clients | 52 | 52 | 136 |
+| DDL and objects | 137 | 137 | 391 |
+| Queries and DML | 759 | 876 | 962 |
+| Session and functions | 672 | 682 | 844 |
+| Types | 1,505 | 1,505 | 1,586 |
+
+All 61 window, 100 aggregate, 59 select_having and 63 CASE statements pass.
+The remaining WITH case uses DELETE RETURNING. Two labels in rank.py
+(hexadecimal literals and START TRANSACTION tag) cover duplicate-key DETAIL
+differences in INSERT statements. The literals and tags themselves pass.
+
+The [query fixtures](query.md#checks) add 709 statements and four protocol
+transcripts. PostgreSQL 17.11 and durable Krait each passed 2,638/2,638
+statements and 85/85 transcripts. Earlier sections below report historical runs.
+
 ## SQL types integration on w7-types
 
 Krait matched **3,125 of 3,919 statements (79.74%)**, up 552 from the 2,573 measured

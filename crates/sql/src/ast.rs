@@ -19,6 +19,7 @@ pub enum Statement {
     Deallocate(Option<String>),
     Copy(CopyStatement),
     Setting { command: String, name: String, value: Option<String> },
+    Start(Option<bool>),
     Begin,
     BeginReadWrite,
     BeginReadOnly,
@@ -117,6 +118,8 @@ pub struct Insert {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRef {
+    pub lateral: bool,
+    pub rows_from: Vec<Expr>,
     pub function: Option<(Expr, bool)>,
     pub derived: Option<Box<Select>>,
     pub name: QualifiedName,
@@ -190,7 +193,26 @@ pub struct Compound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Search {
+    pub breadth: bool,
+    pub keys: Vec<Ident>,
+    pub column: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cycle {
+    pub keys: Vec<Ident>,
+    pub mark: Ident,
+    pub values: Option<(Expr, Expr)>,
+    pub path: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cte {
+    pub recursive: bool,
+    pub materialized: Option<bool>,
+    pub search: Option<Search>,
+    pub cycle: Option<Cycle>,
     pub name: Ident,
     pub columns: Vec<Ident>,
     pub query: Box<Select>,
@@ -206,6 +228,10 @@ pub struct Select {
     pub from: Vec<FromItem>,
     pub filter: Option<Expr>,
     pub group_by: Vec<Expr>,
+    /// Each set indexes group_by, before alias resolution.
+    pub sets: Vec<Vec<usize>>,
+    pub group_distinct: bool,
+    pub windows: Vec<(Ident, Window)>,
     pub having: Option<Expr>,
     pub order_by: Vec<OrderItem>,
     /// `None` for no limit; `LIMIT ALL` is also `None`.
@@ -301,7 +327,41 @@ pub struct WhenClause {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum Edge {
+    Before(Option<Expr>),
+    Current,
+    After(Option<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub position: usize,
+    pub unit: String,
+    pub start: Edge,
+    pub end: Edge,
+    pub exclude: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Window {
+    pub base: Option<Ident>,
+    pub direct: bool,
+    pub partition: Vec<Expr>,
+    pub order: Vec<OrderItem>,
+    pub frame: Option<Frame>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Options {
+    pub order: Vec<OrderItem>,
+    pub within: bool,
+    pub filter: Option<Expr>,
+    pub over: Option<Window>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
+    Modified(Box<Expr>, Box<Options>),
     Param(usize),
     Null,
     Bool(bool),
@@ -355,6 +415,20 @@ impl ExprKind {
             ExprKind::InList { operand, list, .. } => list.iter().map(h).fold(h(operand), usize::max),
             ExprKind::Like { operand, pattern, escape, .. } => h(operand).max(h(pattern)).max(opt(escape)),
             ExprKind::Cast { operand, .. } => h(operand),
+            ExprKind::Modified(call, opts) => {
+                let mut n = call.height.max(opts.filter.as_ref().map_or(0, h));
+                for k in &opts.order { n = n.max(k.expr.height); }
+                if let Some(w) = &opts.over {
+                    for k in &w.order { n = n.max(k.expr.height); }
+                    for e in &w.partition { n = n.max(e.height); }
+                    if let Some(f) = &w.frame {
+                        for edge in [&f.start, &f.end] {
+                            if let Edge::Before(Some(e)) | Edge::After(Some(e)) = edge { n = n.max(e.height); }
+                        }
+                    }
+                }
+                n
+            }
             ExprKind::Function { args, .. } => args.iter().map(h).fold(0, usize::max),
             ExprKind::Case { operand, whens, else_result } => whens
                 .iter()

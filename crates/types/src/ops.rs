@@ -49,7 +49,7 @@ fn mismatch(op: &str, a: &Value, b: &Value) -> SqlError {
 pub fn type_of(value: &Value) -> Type {
     match value {
         Value::Bpchar(_) => Type::Bpchar,
-        Value::Null | Value::Text(_) => Type::Text,
+        Value::Null | Value::Text(_) | Value::Record(_) => Type::Text,
         Value::Bool(_) => Type::Bool,
         Value::Int4(_) => Type::Int4,
         Value::Int8(_) => Type::Int8,
@@ -239,6 +239,18 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
         (Value::Array(_,x),Value::Array(_,y)) => x.compare(y),
+        (Value::Record(x),Value::Record(y)) => {
+            for (a,b) in x.iter().zip(y) {
+                let order = match (a.is_null(),b.is_null()) {
+                    (true,true) => Ordering::Equal,
+                    (true,false) => Ordering::Greater,
+                    (false,true) => Ordering::Less,
+                    (false,false) => compare(a,b)?.unwrap_or(Ordering::Equal),
+                };
+                if order != Ordering::Equal { return Ok(Some(order)); }
+            }
+            x.len().cmp(&y.len())
+        }
         (Value::Range(t,x),Value::Range(_,y)) => x.key(t.multi()).cmp(&y.key(t.multi())),
         (Value::Uuid(x),Value::Uuid(y)) => x.compare(y),
         (Value::Bytea(x),Value::Bytea(y)) => builtins::bytea::compare(x,y),

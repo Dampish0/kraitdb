@@ -16,6 +16,14 @@ fn expression(table: &Table, b: &Bound, depth: usize) -> String {
         Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) =>
             format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
         Kind::Const(Value::Null) => "NULL".to_string(),
+        Kind::Stable(original,_) => child(original),
+        Kind::Call(name,args) if args.is_empty() => format!("{}()",name),
+        Kind::Call(name,args) if matches!(name.as_str(),"+"|"-") => match args.as_slice() {
+            [a,b] => format!("({} {} {})",child(a),name,child(b)),
+            _ => "(expression)".to_string(),
+        },
+        Kind::Const(v) if b.ty == Type::Interval => format!("'{}'::interval",display(v)),
+        Kind::Const(v) if b.ty == Type::Uuid => format!("'{}'::uuid",display(v)),
         Kind::Const(v) => display(v),
         Kind::NumericLiteral(n) => n.clone(),
         Kind::Cast { operand, .. } => format!("({})::{}", child(operand), b.ty.name()),
@@ -90,7 +98,9 @@ impl Engine {
         let filter = match filter {
             Some(e) => {
                 let b = binder.bind(e)?;
-                Some(binder.require_bool(b, "WHERE")?)
+                let mut filter = binder.require_bool(b,"WHERE")?;
+                access::fold(self,&mut filter);
+                Some(filter)
             }
             None => None,
         };

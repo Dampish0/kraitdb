@@ -22,7 +22,7 @@ from protocol import bind, done, execute, parse, sync, transcript
 
 PORT = int(os.environ.get("KRAIT_PORT", "47361"))
 ADDR = f"0.0.0.0:{PORT}"
-CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd.verdict"), "--listen", ADDR,
+CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd"), "--listen", ADDR,
        "--buffers", "2", "--data"]
 
 
@@ -46,7 +46,7 @@ def server(root, stop=signal.SIGTERM):
             yield proc
             if proc.poll() is None:
                 if stop == signal.SIGTERM:
-                    subprocess.run(["pkill", "-f", f"kraitd.verdict --listen {ADDR}"], check=True)
+                    proc.terminate()
                 else:
                     proc.send_signal(stop)
                 assert proc.wait(30) == 0

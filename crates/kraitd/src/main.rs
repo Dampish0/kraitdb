@@ -336,7 +336,11 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
         code: error.code,
         message: &error.message,
         detail: error.detail.as_deref(),
-        hint: None,
+        hint: if error.code == "42883" && error.message.starts_with("function ") {
+            Some("No function matches the given name and argument types. You might need to add explicit type casts.")
+        } else if error.message.starts_with("set-returning functions are not allowed in") || error.message.starts_with("aggregate function calls cannot contain set-returning") {
+            Some("You might be able to move the set-returning function into a LATERAL FROM item.")
+        } else { None },
         position: error.position.map(|offset| session::character_position(text, offset)),
     }
 }

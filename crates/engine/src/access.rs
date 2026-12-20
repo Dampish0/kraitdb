@@ -76,10 +76,47 @@ pub fn compatible(value: Value, ty: Type) -> Option<Value> {
     }
 }
 
+/// The engine replans per execution (including Execute of a portal).
+/// Fold only row-independent operands. Leave failures for ordinary SQL
+/// evaluation so short circuiting and empty relations keep working.
+fn constant(b: &Bound) -> bool {
+    match &b.kind {
+        Kind::Const(_) | Kind::NumericLiteral(_) => true,
+        Kind::Func(bind::Func::Replication(_),_) => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"clock_timestamp"|"#extgen_random_uuid"|"set_config") => false,
+        Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
+        Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
+        _ => false,
+    }
+}
+
+fn stable(b: &Bound) -> bool {
+    if matches!(&b.kind, Kind::Call(name,_) if matches!(name.as_str(),
+        "now"|"current_date"|"current_time"|"localtime"|"localtimestamp"|"statement_timestamp"|
+        "transaction_timestamp"|"current_timestamp")) { return true; }
+    b.children().iter().any(|c| stable(c))
+}
+
+pub fn fold(engine: &Engine,b: &mut Bound) {
+    match &mut b.kind {
+        Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
+        Kind::Cmp(_,x,y) => {
+            for arg in [x,y] {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
+                        arg.kind = if stable(arg) { Kind::Stable(arg.clone(),v) } else { Kind::Const(v) };
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
     let mut base = b;
     while let Kind::Neg(inner) | Kind::Cast { operand: inner, .. } = &base.kind { base = inner; }
-    if !matches!(base.kind, Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
+    if !matches!(base.kind, Kind::Stable(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
     let v = eval(engine, b, &[], &[]).ok()?;
     compatible(v, ty)
 }

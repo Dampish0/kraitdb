@@ -57,6 +57,10 @@ WIRE_VALUES = ['13', 'NaN', '\\x00ff', '12345678-9abc-4def-9123-456789abcdef',
 
 
 def cases():
+    yield 'function hint', parse('select nonexistent_query_fn(1)'), sync
+    yield 'array detail', parse("select '{1,2'::int[]"), sync
+    yield 'window', parse('select x, sum(x) over (order by x) from generate_series(1,$1::int) x order by x'), describe, bind([b'3']), portal, execute(), sync
+    yield 'lockstep SRFs', parse('select unnest(array[3,4]),generate_series(1,$1::int)'), describe, bind([b'3']), portal, execute(), sync
     yield 'table', simple('create table proto_data(a int primary key,b text)')
     yield 'describe explain', parse('explain (costs off) select * from proto_data where a=1'), \
         describe, bind(), portal, execute(), sync
@@ -205,7 +209,10 @@ def transcript(conn, messages):
         kind, r = conn._read_message()
         if kind in ('E', 'N'):
             fields = pgclient._fields(r)
-            yield kind + ' ' + repr({k: fields[k] for k in 'SCMDPW' if k in fields})
+            keys = 'SCMDPW'
+            if fields.get('C') == '42883' and fields.get('M', '').startswith('function '):
+                keys += 'H'
+            yield kind + ' ' + repr({k: fields[k] for k in keys if k in fields})
         elif kind == 'T':
             cols = []
             for _ in range(r.int16()):

@@ -1,0 +1,1747 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE qa(id int PRIMARY KEY,g int,v int,s text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+INSERT INTO qa VALUES (1,1,1,'b'),(2,1,3,'b'),(3,2,3,'a'),(4,2,NULL,NULL),(5,1,5,'d'),(6,NULL,7,'e');
+--
+tag: INSERT 0 6
+
+=== #3 (line 6)
+SELECT count(DISTINCT v) FROM qa;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT count(*) FROM qa;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT every(v>0) FROM qa;
+--
+columns: every (bool 16)
+row: t
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT bool_and(v>2) FROM qa;
+--
+columns: bool_and (bool 16)
+row: f
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT bool_or(v<4) FROM qa;
+--
+columns: bool_or (bool 16)
+row: t
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT sum(DISTINCT v) FROM qa;
+--
+columns: sum (int8 20)
+row: 16
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT avg(DISTINCT v) FROM qa;
+--
+columns: avg (numeric 1700)
+row: 4.0000000000000000
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT min(DISTINCT v) FROM qa;
+--
+columns: min (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT array_agg(DISTINCT v) FROM qa;
+--
+columns: array_agg (? 1007)
+row: {1,3,5,7,NULL}
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT array_agg(DISTINCT s ORDER BY s DESC NULLS LAST) FROM qa;
+--
+columns: array_agg (? 1009)
+row: {e,d,b,a,NULL}
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT array_agg(v ORDER BY id DESC) FROM qa;
+--
+columns: array_agg (? 1007)
+row: {7,5,NULL,3,3,1}
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT string_agg(s,',' ORDER BY id) FROM qa;
+--
+columns: string_agg (text 25)
+row: b,b,a,d,e
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT json_agg(v ORDER BY id) FROM qa;
+--
+columns: json_agg (? 114)
+row: [1, 3, 3, null, 5, 7]
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT jsonb_agg(s ORDER BY id DESC) FROM qa;
+--
+columns: jsonb_agg (? 3802)
+row: "[\"e\", \"d\", null, \"a\", \"b\", \"b\"]"
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT jsonb_object_agg(id,v ORDER BY id) FROM qa;
+--
+columns: jsonb_object_agg (? 3802)
+row: "{\"1\": 1, \"2\": 3, \"3\": 3, \"4\": null, \"5\": 5, \"6\": 7}"
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT json_object_agg(id,s ORDER BY id DESC) FROM qa;
+--
+columns: json_object_agg (? 114)
+row: "{ \"6\" : \"e\", \"5\" : \"d\", \"4\" : null, \"3\" : \"a\", \"2\" : \"b\", \"1\" : \"b\" }"
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT mode() WITHIN GROUP (ORDER BY v) FROM qa;
+--
+columns: mode (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY s) FROM qa;
+--
+columns: percentile_disc (text 25)
+row: b
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY v DESC) FROM qa;
+--
+columns: percentile_cont (float8 701)
+row: 5
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT rank(3) WITHIN GROUP (ORDER BY v) FROM qa;
+--
+columns: rank (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT dense_rank(4) WITHIN GROUP (ORDER BY v) FROM qa;
+--
+columns: dense_rank (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT cume_dist(3) WITHIN GROUP (ORDER BY v) FROM qa;
+--
+columns: cume_dist (float8 701)
+row: 0.5714285714285714
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT percent_rank(3) WITHIN GROUP (ORDER BY v) FROM qa;
+--
+columns: percent_rank (float8 701)
+row: 0.16666666666666666
+tag: SELECT 1
+
+=== #26 (line 31)
+SELECT count(DISTINCT v) FILTER (WHERE g=1) FROM qa;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #27 (line 32)
+SELECT count(*) FILTER (WHERE g=1) FROM qa;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #28 (line 33)
+SELECT every(v>0) FILTER (WHERE g=1) FROM qa;
+--
+columns: every (bool 16)
+row: t
+tag: SELECT 1
+
+=== #29 (line 34)
+SELECT bool_and(v>2) FILTER (WHERE g=1) FROM qa;
+--
+columns: bool_and (bool 16)
+row: f
+tag: SELECT 1
+
+=== #30 (line 35)
+SELECT bool_or(v<4) FILTER (WHERE g=1) FROM qa;
+--
+columns: bool_or (bool 16)
+row: t
+tag: SELECT 1
+
+=== #31 (line 36)
+SELECT sum(DISTINCT v) FILTER (WHERE g=1) FROM qa;
+--
+columns: sum (int8 20)
+row: 9
+tag: SELECT 1
+
+=== #32 (line 37)
+SELECT avg(DISTINCT v) FILTER (WHERE g=1) FROM qa;
+--
+columns: avg (numeric 1700)
+row: 3.0000000000000000
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT min(DISTINCT v) FILTER (WHERE g=1) FROM qa;
+--
+columns: min (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #34 (line 39)
+SELECT array_agg(DISTINCT v) FILTER (WHERE g=1) FROM qa;
+--
+columns: array_agg (? 1007)
+row: {1,3,5}
+tag: SELECT 1
+
+=== #35 (line 40)
+SELECT array_agg(DISTINCT s ORDER BY s DESC NULLS LAST) FILTER (WHERE g=1) FROM qa;
+--
+columns: array_agg (? 1009)
+row: {d,b}
+tag: SELECT 1
+
+=== #36 (line 41)
+SELECT array_agg(v ORDER BY id DESC) FILTER (WHERE g=1) FROM qa;
+--
+columns: array_agg (? 1007)
+row: {5,3,1}
+tag: SELECT 1
+
+=== #37 (line 42)
+SELECT string_agg(s,',' ORDER BY id) FILTER (WHERE g=1) FROM qa;
+--
+columns: string_agg (text 25)
+row: b,b,d
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT json_agg(v ORDER BY id) FILTER (WHERE g=1) FROM qa;
+--
+columns: json_agg (? 114)
+row: [1, 3, 5]
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT jsonb_agg(s ORDER BY id DESC) FILTER (WHERE g=1) FROM qa;
+--
+columns: jsonb_agg (? 3802)
+row: "[\"d\", \"b\", \"b\"]"
+tag: SELECT 1
+
+=== #40 (line 45)
+SELECT jsonb_object_agg(id,v ORDER BY id) FILTER (WHERE g=1) FROM qa;
+--
+columns: jsonb_object_agg (? 3802)
+row: "{\"1\": 1, \"2\": 3, \"5\": 5}"
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT json_object_agg(id,s ORDER BY id DESC) FILTER (WHERE g=1) FROM qa;
+--
+columns: json_object_agg (? 114)
+row: "{ \"5\" : \"d\", \"2\" : \"b\", \"1\" : \"b\" }"
+tag: SELECT 1
+
+=== #42 (line 47)
+SELECT mode() WITHIN GROUP (ORDER BY v) FILTER (WHERE g=1) FROM qa;
+--
+columns: mode (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #43 (line 48)
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY s) FILTER (WHERE g=1) FROM qa;
+--
+columns: percentile_disc (text 25)
+row: b
+tag: SELECT 1
+
+=== #44 (line 49)
+SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY v DESC) FILTER (WHERE g=1) FROM qa;
+--
+columns: percentile_cont (float8 701)
+row: 4
+tag: SELECT 1
+
+=== #45 (line 50)
+SELECT rank(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE g=1) FROM qa;
+--
+columns: rank (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #46 (line 51)
+SELECT dense_rank(4) WITHIN GROUP (ORDER BY v) FILTER (WHERE g=1) FROM qa;
+--
+columns: dense_rank (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #47 (line 52)
+SELECT cume_dist(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE g=1) FROM qa;
+--
+columns: cume_dist (float8 701)
+row: 0.75
+tag: SELECT 1
+
+=== #48 (line 53)
+SELECT percent_rank(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE g=1) FROM qa;
+--
+columns: percent_rank (float8 701)
+row: 0.3333333333333333
+tag: SELECT 1
+
+=== #49 (line 56)
+SELECT count(DISTINCT v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #50 (line 57)
+SELECT count(*) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #51 (line 58)
+SELECT every(v>0) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: every (bool 16)
+row: t
+tag: SELECT 1
+
+=== #52 (line 59)
+SELECT bool_and(v>2) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: bool_and (bool 16)
+row: f
+tag: SELECT 1
+
+=== #53 (line 60)
+SELECT bool_or(v<4) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: bool_or (bool 16)
+row: t
+tag: SELECT 1
+
+=== #54 (line 61)
+SELECT sum(DISTINCT v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: sum (int8 20)
+row: 16
+tag: SELECT 1
+
+=== #55 (line 62)
+SELECT avg(DISTINCT v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: avg (numeric 1700)
+row: 4.0000000000000000
+tag: SELECT 1
+
+=== #56 (line 63)
+SELECT min(DISTINCT v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: min (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #57 (line 64)
+SELECT array_agg(DISTINCT v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: array_agg (? 1007)
+row: {1,3,5,7}
+tag: SELECT 1
+
+=== #58 (line 65)
+SELECT array_agg(DISTINCT s ORDER BY s DESC NULLS LAST) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: array_agg (? 1009)
+row: {e,d,b,a}
+tag: SELECT 1
+
+=== #59 (line 66)
+SELECT array_agg(v ORDER BY id DESC) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: array_agg (? 1007)
+row: {7,5,3,3,1}
+tag: SELECT 1
+
+=== #60 (line 67)
+SELECT string_agg(s,',' ORDER BY id) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: string_agg (text 25)
+row: b,b,a,d,e
+tag: SELECT 1
+
+=== #61 (line 68)
+SELECT json_agg(v ORDER BY id) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: json_agg (? 114)
+row: [1, 3, 3, 5, 7]
+tag: SELECT 1
+
+=== #62 (line 69)
+SELECT jsonb_agg(s ORDER BY id DESC) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: jsonb_agg (? 3802)
+row: "[\"e\", \"d\", \"a\", \"b\", \"b\"]"
+tag: SELECT 1
+
+=== #63 (line 70)
+SELECT jsonb_object_agg(id,v ORDER BY id) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: jsonb_object_agg (? 3802)
+row: "{\"1\": 1, \"2\": 3, \"3\": 3, \"5\": 5, \"6\": 7}"
+tag: SELECT 1
+
+=== #64 (line 71)
+SELECT json_object_agg(id,s ORDER BY id DESC) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: json_object_agg (? 114)
+row: "{ \"6\" : \"e\", \"5\" : \"d\", \"3\" : \"a\", \"2\" : \"b\", \"1\" : \"b\" }"
+tag: SELECT 1
+
+=== #65 (line 72)
+SELECT mode() WITHIN GROUP (ORDER BY v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: mode (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #66 (line 73)
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY s) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: percentile_disc (text 25)
+row: b
+tag: SELECT 1
+
+=== #67 (line 74)
+SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY v DESC) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: percentile_cont (float8 701)
+row: 5
+tag: SELECT 1
+
+=== #68 (line 75)
+SELECT rank(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: rank (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #69 (line 76)
+SELECT dense_rank(4) WITHIN GROUP (ORDER BY v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: dense_rank (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #70 (line 77)
+SELECT cume_dist(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: cume_dist (float8 701)
+row: 0.6666666666666666
+tag: SELECT 1
+
+=== #71 (line 78)
+SELECT percent_rank(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE v IS NOT NULL) FROM qa;
+--
+columns: percent_rank (float8 701)
+row: 0.2
+tag: SELECT 1
+
+=== #72 (line 81)
+SELECT count(DISTINCT v) FILTER (WHERE false) FROM qa;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #73 (line 82)
+SELECT count(*) FILTER (WHERE false) FROM qa;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #74 (line 83)
+SELECT every(v>0) FILTER (WHERE false) FROM qa;
+--
+columns: every (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #75 (line 84)
+SELECT bool_and(v>2) FILTER (WHERE false) FROM qa;
+--
+columns: bool_and (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #76 (line 85)
+SELECT bool_or(v<4) FILTER (WHERE false) FROM qa;
+--
+columns: bool_or (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #77 (line 86)
+SELECT sum(DISTINCT v) FILTER (WHERE false) FROM qa;
+--
+columns: sum (int8 20)
+row: NULL
+tag: SELECT 1
+
+=== #78 (line 87)
+SELECT avg(DISTINCT v) FILTER (WHERE false) FROM qa;
+--
+columns: avg (numeric 1700)
+row: NULL
+tag: SELECT 1
+
+=== #79 (line 88)
+SELECT min(DISTINCT v) FILTER (WHERE false) FROM qa;
+--
+columns: min (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #80 (line 89)
+SELECT array_agg(DISTINCT v) FILTER (WHERE false) FROM qa;
+--
+columns: array_agg (? 1007)
+row: NULL
+tag: SELECT 1
+
+=== #81 (line 90)
+SELECT array_agg(DISTINCT s ORDER BY s DESC NULLS LAST) FILTER (WHERE false) FROM qa;
+--
+columns: array_agg (? 1009)
+row: NULL
+tag: SELECT 1
+
+=== #82 (line 91)
+SELECT array_agg(v ORDER BY id DESC) FILTER (WHERE false) FROM qa;
+--
+columns: array_agg (? 1007)
+row: NULL
+tag: SELECT 1
+
+=== #83 (line 92)
+SELECT string_agg(s,',' ORDER BY id) FILTER (WHERE false) FROM qa;
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #84 (line 93)
+SELECT json_agg(v ORDER BY id) FILTER (WHERE false) FROM qa;
+--
+columns: json_agg (? 114)
+row: NULL
+tag: SELECT 1
+
+=== #85 (line 94)
+SELECT jsonb_agg(s ORDER BY id DESC) FILTER (WHERE false) FROM qa;
+--
+columns: jsonb_agg (? 3802)
+row: NULL
+tag: SELECT 1
+
+=== #86 (line 95)
+SELECT jsonb_object_agg(id,v ORDER BY id) FILTER (WHERE false) FROM qa;
+--
+columns: jsonb_object_agg (? 3802)
+row: NULL
+tag: SELECT 1
+
+=== #87 (line 96)
+SELECT json_object_agg(id,s ORDER BY id DESC) FILTER (WHERE false) FROM qa;
+--
+columns: json_object_agg (? 114)
+row: NULL
+tag: SELECT 1
+
+=== #88 (line 97)
+SELECT mode() WITHIN GROUP (ORDER BY v) FILTER (WHERE false) FROM qa;
+--
+columns: mode (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #89 (line 98)
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY s) FILTER (WHERE false) FROM qa;
+--
+columns: percentile_disc (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #90 (line 99)
+SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY v DESC) FILTER (WHERE false) FROM qa;
+--
+columns: percentile_cont (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #91 (line 100)
+SELECT rank(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE false) FROM qa;
+--
+columns: rank (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #92 (line 101)
+SELECT dense_rank(4) WITHIN GROUP (ORDER BY v) FILTER (WHERE false) FROM qa;
+--
+columns: dense_rank (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #93 (line 102)
+SELECT cume_dist(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE false) FROM qa;
+--
+columns: cume_dist (float8 701)
+row: 1
+tag: SELECT 1
+
+=== #94 (line 103)
+SELECT percent_rank(3) WITHIN GROUP (ORDER BY v) FILTER (WHERE false) FROM qa;
+--
+columns: percent_rank (float8 701)
+row: 0
+tag: SELECT 1
+
+=== #95 (line 106)
+SELECT variance(x::int2),pg_typeof(variance(x::int2)) FROM generate_series(1,3) x;
+--
+columns: variance (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #96 (line 107)
+SELECT var_pop(x::int2),pg_typeof(var_pop(x::int2)) FROM generate_series(1,3) x;
+--
+columns: var_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.66666666666666666667 | numeric
+tag: SELECT 1
+
+=== #97 (line 108)
+SELECT var_samp(x::int2),pg_typeof(var_samp(x::int2)) FROM generate_series(1,3) x;
+--
+columns: var_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #98 (line 109)
+SELECT stddev(x::int2),pg_typeof(stddev(x::int2)) FROM generate_series(1,3) x;
+--
+columns: stddev (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #99 (line 110)
+SELECT stddev_pop(x::int2),pg_typeof(stddev_pop(x::int2)) FROM generate_series(1,3) x;
+--
+columns: stddev_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.81649658092772603273 | numeric
+tag: SELECT 1
+
+=== #100 (line 111)
+SELECT stddev_samp(x::int2),pg_typeof(stddev_samp(x::int2)) FROM generate_series(1,3) x;
+--
+columns: stddev_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #101 (line 114)
+SELECT variance(x::integer),pg_typeof(variance(x::integer)) FROM generate_series(1,3) x;
+--
+columns: variance (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #102 (line 115)
+SELECT var_pop(x::integer),pg_typeof(var_pop(x::integer)) FROM generate_series(1,3) x;
+--
+columns: var_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.66666666666666666667 | numeric
+tag: SELECT 1
+
+=== #103 (line 116)
+SELECT var_samp(x::integer),pg_typeof(var_samp(x::integer)) FROM generate_series(1,3) x;
+--
+columns: var_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #104 (line 117)
+SELECT stddev(x::integer),pg_typeof(stddev(x::integer)) FROM generate_series(1,3) x;
+--
+columns: stddev (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #105 (line 118)
+SELECT stddev_pop(x::integer),pg_typeof(stddev_pop(x::integer)) FROM generate_series(1,3) x;
+--
+columns: stddev_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.81649658092772603273 | numeric
+tag: SELECT 1
+
+=== #106 (line 119)
+SELECT stddev_samp(x::integer),pg_typeof(stddev_samp(x::integer)) FROM generate_series(1,3) x;
+--
+columns: stddev_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #107 (line 122)
+SELECT variance(x::bigint),pg_typeof(variance(x::bigint)) FROM generate_series(1,3) x;
+--
+columns: variance (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #108 (line 123)
+SELECT var_pop(x::bigint),pg_typeof(var_pop(x::bigint)) FROM generate_series(1,3) x;
+--
+columns: var_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.66666666666666666667 | numeric
+tag: SELECT 1
+
+=== #109 (line 124)
+SELECT var_samp(x::bigint),pg_typeof(var_samp(x::bigint)) FROM generate_series(1,3) x;
+--
+columns: var_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #110 (line 125)
+SELECT stddev(x::bigint),pg_typeof(stddev(x::bigint)) FROM generate_series(1,3) x;
+--
+columns: stddev (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #111 (line 126)
+SELECT stddev_pop(x::bigint),pg_typeof(stddev_pop(x::bigint)) FROM generate_series(1,3) x;
+--
+columns: stddev_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.81649658092772603273 | numeric
+tag: SELECT 1
+
+=== #112 (line 127)
+SELECT stddev_samp(x::bigint),pg_typeof(stddev_samp(x::bigint)) FROM generate_series(1,3) x;
+--
+columns: stddev_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #113 (line 130)
+SELECT variance(x::numeric),pg_typeof(variance(x::numeric)) FROM generate_series(1,3) x;
+--
+columns: variance (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #114 (line 131)
+SELECT var_pop(x::numeric),pg_typeof(var_pop(x::numeric)) FROM generate_series(1,3) x;
+--
+columns: var_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.66666666666666666667 | numeric
+tag: SELECT 1
+
+=== #115 (line 132)
+SELECT var_samp(x::numeric),pg_typeof(var_samp(x::numeric)) FROM generate_series(1,3) x;
+--
+columns: var_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #116 (line 133)
+SELECT stddev(x::numeric),pg_typeof(stddev(x::numeric)) FROM generate_series(1,3) x;
+--
+columns: stddev (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #117 (line 134)
+SELECT stddev_pop(x::numeric),pg_typeof(stddev_pop(x::numeric)) FROM generate_series(1,3) x;
+--
+columns: stddev_pop (numeric 1700) | pg_typeof (? 2206)
+row: 0.81649658092772603273 | numeric
+tag: SELECT 1
+
+=== #118 (line 135)
+SELECT stddev_samp(x::numeric),pg_typeof(stddev_samp(x::numeric)) FROM generate_series(1,3) x;
+--
+columns: stddev_samp (numeric 1700) | pg_typeof (? 2206)
+row: 1.00000000000000000000 | numeric
+tag: SELECT 1
+
+=== #119 (line 138)
+SELECT variance(x::real),pg_typeof(variance(x::real)) FROM generate_series(1,3) x;
+--
+columns: variance (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #120 (line 139)
+SELECT var_pop(x::real),pg_typeof(var_pop(x::real)) FROM generate_series(1,3) x;
+--
+columns: var_pop (float8 701) | pg_typeof (? 2206)
+row: 0.6666666666666666 | double precision
+tag: SELECT 1
+
+=== #121 (line 140)
+SELECT var_samp(x::real),pg_typeof(var_samp(x::real)) FROM generate_series(1,3) x;
+--
+columns: var_samp (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #122 (line 141)
+SELECT stddev(x::real),pg_typeof(stddev(x::real)) FROM generate_series(1,3) x;
+--
+columns: stddev (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #123 (line 142)
+SELECT stddev_pop(x::real),pg_typeof(stddev_pop(x::real)) FROM generate_series(1,3) x;
+--
+columns: stddev_pop (float8 701) | pg_typeof (? 2206)
+row: 0.816496580927726 | double precision
+tag: SELECT 1
+
+=== #124 (line 143)
+SELECT stddev_samp(x::real),pg_typeof(stddev_samp(x::real)) FROM generate_series(1,3) x;
+--
+columns: stddev_samp (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #125 (line 146)
+SELECT variance(x::float8),pg_typeof(variance(x::float8)) FROM generate_series(1,3) x;
+--
+columns: variance (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #126 (line 147)
+SELECT var_pop(x::float8),pg_typeof(var_pop(x::float8)) FROM generate_series(1,3) x;
+--
+columns: var_pop (float8 701) | pg_typeof (? 2206)
+row: 0.6666666666666666 | double precision
+tag: SELECT 1
+
+=== #127 (line 148)
+SELECT var_samp(x::float8),pg_typeof(var_samp(x::float8)) FROM generate_series(1,3) x;
+--
+columns: var_samp (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #128 (line 149)
+SELECT stddev(x::float8),pg_typeof(stddev(x::float8)) FROM generate_series(1,3) x;
+--
+columns: stddev (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #129 (line 150)
+SELECT stddev_pop(x::float8),pg_typeof(stddev_pop(x::float8)) FROM generate_series(1,3) x;
+--
+columns: stddev_pop (float8 701) | pg_typeof (? 2206)
+row: 0.816496580927726 | double precision
+tag: SELECT 1
+
+=== #130 (line 151)
+SELECT stddev_samp(x::float8),pg_typeof(stddev_samp(x::float8)) FROM generate_series(1,3) x;
+--
+columns: stddev_samp (float8 701) | pg_typeof (? 2206)
+row: 1 | double precision
+tag: SELECT 1
+
+=== #131 (line 154)
+SELECT corr(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: corr (float8 701)
+row: 1
+tag: SELECT 1
+
+=== #132 (line 155)
+SELECT covar_pop(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: covar_pop (float8 701)
+row: 2.5
+tag: SELECT 1
+
+=== #133 (line 156)
+SELECT covar_samp(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: covar_samp (float8 701)
+row: 3.3333333333333335
+tag: SELECT 1
+
+=== #134 (line 157)
+SELECT regr_count(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #135 (line 158)
+SELECT regr_sxx(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_sxx (float8 701)
+row: 5
+tag: SELECT 1
+
+=== #136 (line 159)
+SELECT regr_sxy(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_sxy (float8 701)
+row: 10
+tag: SELECT 1
+
+=== #137 (line 160)
+SELECT regr_syy(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_syy (float8 701)
+row: 20
+tag: SELECT 1
+
+=== #138 (line 161)
+SELECT regr_avgx(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_avgx (float8 701)
+row: 2.5
+tag: SELECT 1
+
+=== #139 (line 162)
+SELECT regr_avgy(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_avgy (float8 701)
+row: 6
+tag: SELECT 1
+
+=== #140 (line 163)
+SELECT regr_slope(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_slope (float8 701)
+row: 2
+tag: SELECT 1
+
+=== #141 (line 164)
+SELECT regr_intercept(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_intercept (float8 701)
+row: 1
+tag: SELECT 1
+
+=== #142 (line 165)
+SELECT regr_r2(2*x+1,x) FROM generate_series(1,4) x;
+--
+columns: regr_r2 (float8 701)
+row: 1
+tag: SELECT 1
+
+=== #143 (line 168)
+SELECT corr(x,2) FROM generate_series(1,4) x;
+--
+columns: corr (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #144 (line 169)
+SELECT covar_pop(x,2) FROM generate_series(1,4) x;
+--
+columns: covar_pop (float8 701)
+row: 0
+tag: SELECT 1
+
+=== #145 (line 170)
+SELECT covar_samp(x,2) FROM generate_series(1,4) x;
+--
+columns: covar_samp (float8 701)
+row: 0
+tag: SELECT 1
+
+=== #146 (line 171)
+SELECT regr_count(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #147 (line 172)
+SELECT regr_sxx(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_sxx (float8 701)
+row: 0
+tag: SELECT 1
+
+=== #148 (line 173)
+SELECT regr_sxy(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_sxy (float8 701)
+row: 0
+tag: SELECT 1
+
+=== #149 (line 174)
+SELECT regr_syy(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_syy (float8 701)
+row: 5
+tag: SELECT 1
+
+=== #150 (line 175)
+SELECT regr_avgx(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_avgx (float8 701)
+row: 2
+tag: SELECT 1
+
+=== #151 (line 176)
+SELECT regr_avgy(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_avgy (float8 701)
+row: 2.5
+tag: SELECT 1
+
+=== #152 (line 177)
+SELECT regr_slope(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_slope (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #153 (line 178)
+SELECT regr_intercept(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_intercept (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #154 (line 179)
+SELECT regr_r2(x,2) FROM generate_series(1,4) x;
+--
+columns: regr_r2 (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #155 (line 182)
+SELECT corr(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: corr (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #156 (line 183)
+SELECT covar_pop(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: covar_pop (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #157 (line 184)
+SELECT covar_samp(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: covar_samp (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #158 (line 185)
+SELECT regr_count(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #159 (line 186)
+SELECT regr_sxx(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_sxx (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #160 (line 187)
+SELECT regr_sxy(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_sxy (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #161 (line 188)
+SELECT regr_syy(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_syy (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #162 (line 189)
+SELECT regr_avgx(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_avgx (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #163 (line 190)
+SELECT regr_avgy(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_avgy (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #164 (line 191)
+SELECT regr_slope(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_slope (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #165 (line 192)
+SELECT regr_intercept(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_intercept (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #166 (line 193)
+SELECT regr_r2(x,NULL::int) FROM generate_series(1,4) x;
+--
+columns: regr_r2 (float8 701)
+row: NULL
+tag: SELECT 1
+
+=== #167 (line 196)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY ROLLUP(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: 2 | NULL | 1 | 2
+row: NULL | e | 0 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 9
+
+=== #168 (line 197)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY ROLLUP(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: 2 | NULL | 1 | 1
+row: NULL | e | 0 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 3 | 4
+tag: SELECT 9
+
+=== #169 (line 198)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY ROLLUP(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 9
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | 3
+row: NULL | e | 0 | 7
+row: NULL | NULL | 1 | 7
+row: NULL | NULL | 3 | 19
+tag: SELECT 9
+
+=== #170 (line 199)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY ROLLUP(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | NULL
+row: NULL | e | 0 | NULL
+row: NULL | NULL | 1 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 9
+
+=== #171 (line 202)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY CUBE(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: 2 | NULL | 1 | 2
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 0 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 2 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 14
+
+=== #172 (line 203)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY CUBE(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: 2 | NULL | 1 | 1
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 0 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 2 | 0
+row: NULL | NULL | 3 | 4
+tag: SELECT 14
+
+=== #173 (line 204)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY CUBE(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 9
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | 3
+row: NULL | a | 2 | 3
+row: NULL | b | 2 | 4
+row: NULL | d | 2 | 5
+row: NULL | e | 0 | 7
+row: NULL | e | 2 | 7
+row: NULL | NULL | 1 | 7
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 19
+tag: SELECT 14
+
+=== #174 (line 205)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY CUBE(g,s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | NULL
+row: NULL | a | 2 | NULL
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 5
+row: NULL | e | 0 | NULL
+row: NULL | e | 2 | NULL
+row: NULL | NULL | 1 | NULL
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 14
+
+=== #175 (line 208)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY GROUPING SETS ((g,s),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 0 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 2 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 11
+
+=== #176 (line 209)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY GROUPING SETS ((g,s),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 0 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 2 | 0
+row: NULL | NULL | 3 | 4
+tag: SELECT 11
+
+=== #177 (line 210)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY GROUPING SETS ((g,s),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: NULL | a | 2 | 3
+row: NULL | b | 2 | 4
+row: NULL | d | 2 | 5
+row: NULL | e | 0 | 7
+row: NULL | e | 2 | 7
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 19
+tag: SELECT 11
+
+=== #178 (line 211)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY GROUPING SETS ((g,s),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: NULL | a | 2 | NULL
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 5
+row: NULL | e | 0 | NULL
+row: NULL | e | 2 | NULL
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 11
+
+=== #179 (line 214)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY DISTINCT ROLLUP(g),ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: 2 | NULL | 1 | 2
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 0 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 2 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 14
+
+=== #180 (line 215)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY DISTINCT ROLLUP(g),ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: 2 | NULL | 1 | 1
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 0 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 2 | 0
+row: NULL | NULL | 3 | 4
+tag: SELECT 14
+
+=== #181 (line 216)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY DISTINCT ROLLUP(g),ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 9
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | 3
+row: NULL | a | 2 | 3
+row: NULL | b | 2 | 4
+row: NULL | d | 2 | 5
+row: NULL | e | 0 | 7
+row: NULL | e | 2 | 7
+row: NULL | NULL | 1 | 7
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 19
+tag: SELECT 14
+
+=== #182 (line 217)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY DISTINCT ROLLUP(g),ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | NULL
+row: NULL | a | 2 | NULL
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 5
+row: NULL | e | 0 | NULL
+row: NULL | e | 2 | NULL
+row: NULL | NULL | 1 | NULL
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 14
+
+=== #183 (line 220)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY ALL GROUPING SETS ((g),(g),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | NULL | 1 | 3
+row: 1 | NULL | 1 | 3
+row: 2 | NULL | 1 | 2
+row: 2 | NULL | 1 | 2
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 2 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 12
+
+=== #184 (line 221)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY ALL GROUPING SETS ((g),(g),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | NULL | 1 | 3
+row: 1 | NULL | 1 | 3
+row: 2 | NULL | 1 | 1
+row: 2 | NULL | 1 | 1
+row: NULL | a | 2 | 1
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 1
+row: NULL | e | 2 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 1 | 1
+row: NULL | NULL | 2 | 0
+row: NULL | NULL | 3 | 4
+tag: SELECT 12
+
+=== #185 (line 222)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY ALL GROUPING SETS ((g),(g),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | NULL | 1 | 9
+row: 1 | NULL | 1 | 9
+row: 2 | NULL | 1 | 3
+row: 2 | NULL | 1 | 3
+row: NULL | a | 2 | 3
+row: NULL | b | 2 | 4
+row: NULL | d | 2 | 5
+row: NULL | e | 2 | 7
+row: NULL | NULL | 1 | 7
+row: NULL | NULL | 1 | 7
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 19
+tag: SELECT 12
+
+=== #186 (line 223)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY ALL GROUPING SETS ((g),(g),(s),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | NULL | 1 | 5
+row: 1 | NULL | 1 | 5
+row: 2 | NULL | 1 | NULL
+row: 2 | NULL | 1 | NULL
+row: NULL | a | 2 | NULL
+row: NULL | b | 2 | 2
+row: NULL | d | 2 | 5
+row: NULL | e | 2 | NULL
+row: NULL | NULL | 1 | NULL
+row: NULL | NULL | 1 | NULL
+row: NULL | NULL | 2 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 12
+
+=== #187 (line 226)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY GROUPING SETS ((1,2),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: NULL | e | 0 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 6
+
+=== #188 (line 227)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY GROUPING SETS ((1,2),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: NULL | e | 0 | 1
+row: NULL | NULL | 3 | 4
+tag: SELECT 6
+
+=== #189 (line 228)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY GROUPING SETS ((1,2),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: NULL | e | 0 | 7
+row: NULL | NULL | 3 | 19
+tag: SELECT 6
+
+=== #190 (line 229)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY GROUPING SETS ((1,2),()) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: NULL | e | 0 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 6
+
+=== #191 (line 232)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY ROLLUP((g,s)) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: NULL | e | 0 | 1
+row: NULL | NULL | 3 | 6
+tag: SELECT 6
+
+=== #192 (line 233)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY ROLLUP((g,s)) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: NULL | e | 0 | 1
+row: NULL | NULL | 3 | 4
+tag: SELECT 6
+
+=== #193 (line 234)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY ROLLUP((g,s)) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: NULL | e | 0 | 7
+row: NULL | NULL | 3 | 19
+tag: SELECT 6
+
+=== #194 (line 235)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY ROLLUP((g,s)) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: NULL | e | 0 | NULL
+row: NULL | NULL | 3 | 5
+tag: SELECT 6
+
+=== #195 (line 238)
+SELECT g,s,grouping(g,s),count(*) FROM qa GROUP BY g,ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 1
+row: 2 | NULL | 1 | 2
+row: NULL | e | 0 | 1
+row: NULL | NULL | 1 | 1
+tag: SELECT 8
+
+=== #196 (line 239)
+SELECT g,s,grouping(g,s),count(DISTINCT v) FROM qa GROUP BY g,ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | count (int8 20)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 1
+row: 1 | NULL | 1 | 3
+row: 2 | a | 0 | 1
+row: 2 | NULL | 0 | 0
+row: 2 | NULL | 1 | 1
+row: NULL | e | 0 | 1
+row: NULL | NULL | 1 | 1
+tag: SELECT 8
+
+=== #197 (line 240)
+SELECT g,s,grouping(g,s),sum(v) FROM qa GROUP BY g,ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | sum (int8 20)
+row: 1 | b | 0 | 4
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 9
+row: 2 | a | 0 | 3
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | 3
+row: NULL | e | 0 | 7
+row: NULL | NULL | 1 | 7
+tag: SELECT 8
+
+=== #198 (line 241)
+SELECT g,s,grouping(g,s),max(id) FILTER (WHERE g=1) FROM qa GROUP BY g,ROLLUP(s) ORDER BY 1,2,3,4;
+--
+columns: g (int4 23) | s (text 25) | grouping (int4 23) | max (int4 23)
+row: 1 | b | 0 | 2
+row: 1 | d | 0 | 5
+row: 1 | NULL | 1 | 5
+row: 2 | a | 0 | NULL
+row: 2 | NULL | 0 | NULL
+row: 2 | NULL | 1 | NULL
+row: NULL | e | 0 | NULL
+row: NULL | NULL | 1 | NULL
+tag: SELECT 8
+
+=== #199 (line 244)
+SELECT v+1 AS k,count(*) FROM qa GROUP BY k ORDER BY 1;
+--
+columns: k (int4 23) | count (int8 20)
+row: 2 | 1
+row: 4 | 2
+row: 6 | 1
+row: 8 | 1
+row: NULL | 1
+tag: SELECT 5
+
+=== #200 (line 245)
+SELECT g,count(*) FROM qa GROUP BY 1 ORDER BY g;
+--
+columns: g (int4 23) | count (int8 20)
+row: 1 | 3
+row: 2 | 2
+row: NULL | 1
+tag: SELECT 3
+
+=== #201 (line 246)
+SELECT count(*) FROM qa WHERE false GROUP BY ();
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #202 (line 247)
+SELECT g,grouping(g),count(*) FROM qa WHERE false GROUP BY ROLLUP(g);
+--
+columns: g (int4 23) | grouping (int4 23) | count (int8 20)
+row: NULL | 1 | 0
+tag: SELECT 1
+
+=== #203 (line 248)
+SELECT grouping(s) FROM qa GROUP BY g;
+--
+ERROR 42803 arguments to GROUPING must be grouping expressions of the associated query level [position 17]
+
+=== #204 (line 249)
+SELECT array_agg(DISTINCT s ORDER BY id) FROM qa;
+--
+ERROR 42P10 in an aggregate with DISTINCT, ORDER BY expressions must appear in argument list [position 38]
+
+=== #205 (line 250)
+SELECT percentile_cont(1.1) WITHIN GROUP (ORDER BY v) FROM qa;
+--
+ERROR 22003 percentile value 1.1 is not between 0 and 1
+
+=== #206 (line 251)
+SELECT percentile_disc(NULL) WITHIN GROUP (ORDER BY v) FROM qa;
+--
+columns: percentile_disc (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #207 (line 252)
+SELECT count(*) FILTER (WHERE false AND id/0=1) FROM qa;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #208 (line 253)
+SELECT sum(id/0) FILTER (WHERE false) FROM qa;
+--
+columns: sum (int8 20)
+row: NULL
+tag: SELECT 1
+
+=== #209 (line 256)
+DROP TABLE qa;
+--
+tag: DROP TABLE

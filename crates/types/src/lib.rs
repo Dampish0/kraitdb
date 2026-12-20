@@ -328,6 +328,9 @@ pub enum Value {
     Macaddr8(MacAddr8),
     Range(Type, Box<spans::Span>),
     Array(Type, Box<Array<Value>>),
+    /// Executor-only anonymous record for recursive SEARCH and CYCLE.
+    /// Keep the typed fields until output so sorting respects field types.
+    Record(Vec<Value>),
 }
 
 impl Value {

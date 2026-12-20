@@ -5,14 +5,21 @@ use scalar::bad;
 
 #[derive(Clone,Debug,PartialEq)]
 pub(super) struct Function {
+    pub pos: usize,
+    pub args: Vec<Bound>,
     name: String,
-    args: Vec<Bound>,
     ord: bool,
+}
+
+pub fn supported(name: &str) -> bool {
+    matches!(name, "regexp_matches" | "regexp_split_to_table" | "jsonb_path_query" |
+        "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
+        "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
+        "jsonb_array_elements" | "jsonb_array_elements_text")
 }
 
 pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alias: &str)
     -> Result<(Function,Vec<join::Slot>),SqlError> {
-    use Type::*;
     let (name,args) = match &expr.kind {
         ExprKind::Function { name,args,star:false,distinct:false } => (name,args),
         _ => return Err(bad()),
@@ -20,11 +27,17 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
     let mut b = Binder::query(db,Some(scope),"functions in FROM");
     let mut values = Vec::new();
     for a in args { values.push(b.bind(a)?); }
+    resolve(&mut b,name,values,ord,alias,expr.position)
+}
+
+pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,ord: bool,alias: &str,pos: usize)
+    -> Result<(Function,Vec<join::Slot>),SqlError> {
+    use Type::*;
     let n = values.len();
     let first = values.first().map_or(Unknown,|a| a.ty);
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
     let result = if name.ends_with("_text") { Text } else { json };
-    let (params,fields) = match (name.as_str(),n) {
+    let (params,fields) = match (name,n) {
         ("unnest",1..) => {
             let mut fields = Vec::new();
             for v in &values {
@@ -54,24 +67,24 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, ord: bool, alia
                 else if values.iter().any(|a| a.ty == Int8) { Int8 } else { Int4 };
             (vec![t;n],vec![(alias,t)])
         }
-        _ => return Err(bind::not_exist_function(name,&values,expr.position)),
+        _ => return Err(bind::not_exist_function(name,&values,pos)),
     };
     let mut args = Vec::new();
     for (a,t) in values.into_iter().zip(params) { args.push(b.coerce_implicit(a,t)?); }
-    let slot = |name: &str,ty| join::Slot {
+    let slot = |name: &str,ty| join::Slot { wire: None,
         name: name.to_string(), table: alias.to_string(), ty, typmod: -1, origin: None,
     };
     let mut columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
     if ord { columns.push(slot("ordinality",Int8)); }
-    Ok((Function { name: name.clone(),args,ord },columns))
+    Ok((Function { pos,name: name.to_string(),args,ord },columns))
 }
 
 impl Function {
-    pub fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>,SqlError> {
+    pub fn rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
         use Value::*;
         let mut args = Vec::new();
         for b in &self.args {
-            let v = eval(engine,b,outer,&[])?;
+            let v = eval(engine,b,outer,finished)?;
             if v.is_null() && !matches!(self.name.as_str(),"unnest" | "string_to_table") { return Ok(Vec::new()); }
             args.push(v);
         }
@@ -153,4 +166,34 @@ fn series(db: &Engine,args: &[Value]) -> Result<Vec<Row>,SqlError> {
         x = next;
     }
     Ok(out)
+}
+
+/// ROWS FROM zips independent result sets and numbers the padded rows.
+#[derive(Clone,Debug,PartialEq)]
+pub struct Zip {
+    pub parts: Vec<(Function,usize)>,
+    pub ord: bool,
+}
+
+impl Zip {
+    pub fn rows(&self,engine: &Execution,outer: &[Value]) -> Result<Vec<Row>,SqlError> {
+        let mut out: Vec<Row> = Vec::new();
+        let mut width = 0usize;
+        for (f,n) in &self.parts {
+            let rows = f.rows(engine,outer,&[])?;
+            if width == 0 { out = rows; }
+            else {
+                if rows.len() > out.len() { out.resize(rows.len(),vec![Value::Null;width]); }
+                for (i,r) in out.iter_mut().enumerate() {
+                    if let Some(v) = rows.get(i) { r.extend_from_slice(v); }
+                    else { r.resize(width.saturating_add(*n),Value::Null); }
+                }
+            }
+            width = width.saturating_add(*n);
+        }
+        if self.ord {
+            for (i,row) in out.iter_mut().enumerate() { row.push(Value::Int8((i as i64).saturating_add(1))); }
+        }
+        Ok(out)
+    }
 }
