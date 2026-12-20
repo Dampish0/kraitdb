@@ -14,7 +14,7 @@ from server import connect, error, query, server
 
 
 def fuzz(root, n):
-    rng = random.Random(73129)
+    rng = random.Random(int(os.environ.get("KRAIT_SEED", "73129")))
     with server(root), connect() as c:
         for i in range(n):
             # Each typed leading key also exercises ties with different spellings.

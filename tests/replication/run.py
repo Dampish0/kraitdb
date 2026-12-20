@@ -19,7 +19,7 @@ from server import query, error, pgclient, parse, bind, execute, sync, done, tra
 
 BIN = ROOT / "bazel-bin/crates/kraitd/kraitd"
 PORT = int(os.environ.get("KRAIT_PORT", 47361))
-rng = random.Random(505)
+rng = random.Random(int(os.environ.get("KRAIT_SEED", "505")))
 clock = time.monotonic
 
 

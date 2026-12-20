@@ -21,6 +21,8 @@ import pgclient
 from protocol import bind, done, execute, parse, sync, transcript
 
 PORT = int(os.environ.get("KRAIT_PORT", "47361"))
+if os.environ.get("KRAIT_SEED"):
+    random.seed(int(os.environ["KRAIT_SEED"]))
 ADDR = f"0.0.0.0:{PORT}"
 CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd"), "--listen", ADDR,
        "--buffers", "2", "--data"]
