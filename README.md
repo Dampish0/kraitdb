@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/krait-banner.png" alt="Krait: a banded krait coiled around a database" width="100%">
+</p>
+
 # Krait
 
 A relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with formal verification.
