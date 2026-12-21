@@ -465,6 +465,10 @@ pub(super) struct Timing {
     // Parent removals and child writes need different diagnostics. Keep
     // keys instead of TIDs so later updates and repairs are visible.
     foreign:BTreeMap<u32,Vec<(bool,Row)>>,
+    /// This transaction's exclusion constraint token, once it has one.
+    pub exclusion:std::cell::Cell<Option<u64>>,
+    /// On a savepoint's saved copy: exclusion state to restore on rollback.
+    pub entered:(Option<u64>,u64),
 }
 
 impl Timing {

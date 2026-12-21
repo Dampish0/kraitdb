@@ -1,4 +1,9 @@
-"""Run in the WSL build copy with TEST_TMPDIR and KRAIT_PORT set."""
+"""Run in the WSL build copy with TEST_TMPDIR and KRAIT_PORT set.
+
+python3 -B tests/crash/indexes.py fuzz|crash|amfuzz|amcrash [iterations]
+fuzz and crash cover B+trees; amfuzz and amcrash cover hash, GIN and GiST
+indexes and exclusion constraints.
+"""
 import mmap
 import os
 import random
@@ -11,6 +16,85 @@ import time
 from pathlib import Path
 
 from server import connect, error, query, server
+import amcases
+
+
+def run(c, sql):
+    """Rows, or the SQLSTATE when the statement fails."""
+    response = c.query(sql)
+    last = response[-1]
+    return ("error", last.error["C"]) if last.error else last.rows
+
+
+def amfuzz(root, n):
+    """Hash, GIN and GiST tables against unindexed copies, plus exclusions."""
+    rng = random.Random(int(os.environ.get("KRAIT_SEED", "73129")))
+    pairs = exclusions = 0
+    with server(root), connect() as c:
+        for i in range(n):
+            scenario = amcases.SCENARIOS[i % len(amcases.SCENARIOS)]
+            name, using, create, steps = amcases.workload(rng, scenario, rng.randint(20, 120))
+            for t in ("indexed", "plain"):
+                for sql in create:
+                    query(c, sql.replace("{t}", t))
+            query(c, f"create index indexed_am on indexed {using}")
+            for kind, sql in steps:
+                got = [run(c, sql.replace("{t}", t)) for t in ("indexed", "plain")]
+                if kind == "q":
+                    assert got[0] == got[1], (i, name, sql, got)
+                    pairs += 1
+                else:
+                    assert got[0] == got[1] or "error" not in str(got), (i, name, sql, got)
+            query(c, "drop table indexed, plain")
+            # Exclusion: the constraint must reject exactly what the model does.
+            method = rng.choice(["gist (b with =, a with &&)", "gist (a with &&)", "hash (b with =)",
+                                 "gist (b with <>, a with &&)"])
+            query(c, f"create table ex(id int, a int4range, b int, exclude using {method}); "
+                     "create table model(id int, a int4range, b int)")
+            for j in range(rng.randint(20, 60)):
+                a, b = amcases.int_range(rng, 0, 60), rng.randint(0, 4)
+                if "a with" in method and rng.randrange(10) == 0:
+                    a = "null"
+                ops = {"gist (b with =, a with &&)": f"b = {b} and a && {a}",
+                       "gist (a with &&)": f"a && {a}", "hash (b with =)": f"b = {b}",
+                       "gist (b with <>, a with &&)": f"b <> {b} and a && {a}"}[method]
+                clash = query(c, f"select count(*) from model where {ops}").rows[0][0] != "0"
+                values = f"({j},{a},{b})"
+                if clash:
+                    error(c, "insert into ex values " + values, "23P01")
+                else:
+                    query(c, "insert into ex values " + values + "; insert into model values " + values)
+                if rng.randrange(6) == 0:
+                    query(c, f"delete from ex where id = {j - 3}; delete from model where id = {j - 3}")
+                exclusions += 1
+            assert run(c, "select * from ex order by id") == run(c, "select * from model order by id")
+            query(c, "drop table ex, model")
+        lifetimes(c)
+    # Every ended transaction, savepoint and session dropped its keys.
+    assert b"exclusion announcements=0" in (root / "log").read_bytes()
+    print(pairs, "indexed/unindexed query pairs and", exclusions, "exclusion inserts passed, registry empty")
+
+
+def lifetimes(c):
+    """Commit, rollback, savepoint and exception rollback, and a disconnect
+    inside a transaction, each leaving announcements behind if leaked."""
+    query(c, "create table life(k int, r int4range, exclude using gist (k with =, r with &&)); "
+             "create table life_h(k int, exclude using hash (k with =))")
+    rows = ",".join(f"({i},'[{i},{i + 1})')" for i in range(3000))
+    query(c, f"begin; insert into life values {rows}; commit")
+    query(c, "begin; insert into life select -g, int4range(g, g + 1) from generate_series(1, 2000) g", "T")
+    query(c, "rollback")
+    query(c, "begin; savepoint a; insert into life_h select generate_series(1, 500); rollback to a; "
+             "insert into life_h values (1); commit")
+    query(c, "do $$ begin begin insert into life_h values (2); insert into life_h values (1); "
+             "exception when exclusion_violation then null; end; end $$")
+    with connect() as d:
+        query(d, "begin; insert into life values (5000, '[1,2)'); insert into life_h values (9)", "T")
+    # The abandoned transaction ends with the disconnect; until it does,
+    # these inserts wait on its token rather than failing.
+    query(c, "insert into life_h values (9); insert into life values (5000, '[1,2)')")
+    assert run(c, "select count(*) from life") == [["3001"]] and run(c, "select k from life_h order by k") == [["1"], ["9"]]
+    query(c, "drop table life, life_h")
 
 
 def fuzz(root, n):
@@ -149,8 +233,55 @@ def crash(root, n):
     print(n, "index crashes passed,", splits, "pending splits")
 
 
+AM_INDEXES = ("create index th on t using hash (k); create index tg on t using gin (j); "
+              "create index tp on t using gin (j jsonb_path_ops); create index ta on t using gin (arr); "
+              "create index tr on t using gist (r)")
+AM_PROBES = ["k = 'k7'", "j @> '{\"g\": 3}'", "j ? 'h5'", "arr && '{4,9}'", "arr @> '{2}'",
+             "r && '[100,140)'", "r @> 777", "r <@ '[0,50)'"]
+
+
+def am_rows(lo, hi, tag):
+    return ",".join(f"({i},'k{i % 13}','{{\"g\": {i % 7}, \"h{i % 11}\": \"{tag}\"}}',"
+                    f"'{{{i % 10},{i % 3}}}','[{i},{i + i % 9 + 1})','{tag}')" for i in range(lo, hi))
+
+
+def amcrash(root, n):
+    """SIGKILL during hash/GIN/GiST builds and private commits."""
+    splits = 0
+    for i in range(n):
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            work = Path(tmp)
+            with server(work) as proc, connect() as c:
+                for t in ("t", "plain"):
+                    query(c, f"create table {t}(i int, k text, j jsonb, arr int[], r int4range, pad text); "
+                             f"insert into {t} values " + am_rows(0, 400, "x"))
+                query(c, AM_INDEXES)
+                query(c, "alter table t add constraint tx exclude using gist (r with &&) where (i >= 5000)")
+                query(c, "begin; delete from t where i=12; update t set r='[1,2)' where i=8", "T")
+                if i % 3 == 0:
+                    kill_at(work, proc, c, "create index building on t using gin (j, arr)", 33)
+                else:
+                    query(c, "insert into t values " + am_rows(400, 3000, "y"), "T")
+                    splits += kill_at(work, proc, c, "commit", 38 if i % 3 == 1 else 35)
+            with server(work), connect() as c:
+                assert query(c, "select count(*) from t").rows == [["400"]]
+                for probe in AM_PROBES:
+                    rows = [query(c, f"select i from {t} where {probe} order by i").rows for t in ("t", "plain")]
+                    assert rows[0] == rows[1], (i, probe, rows)
+                error(c, "drop index building", "42704")
+                query(c, "insert into t values (5000,'k','{}','{}','[0,10)','z')")
+                error(c, "insert into t values (5001,'k','{}','{}','[5,6)','z')", "23P01")
+                query(c, "insert into t values " + am_rows(400, 600, "z") + "; insert into plain values " + am_rows(400, 600, "z"))
+                for probe in AM_PROBES:
+                    rows = [query(c, f"select i from {t} where {probe} and i <> 5000 order by i").rows for t in ("t", "plain")]
+                    assert rows[0] == rows[1], (i, probe, rows)
+            if (i + 1) % 10 == 0:
+                print(i + 1, "kills,", splits, "pending splits", flush=True)
+    print(n, "access method index crashes passed,", splits, "pending splits")
+
+
 if __name__ == "__main__":
     os.environ["KRAIT_CHECK_INDEX"] = "1"
     with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"]) as tmp:
-        mode = {"fuzz": fuzz, "crash": crash}[sys.argv[1]]
+        mode = {"fuzz": fuzz, "crash": crash, "amfuzz": amfuzz, "amcrash": amcrash}[sys.argv[1]]
         mode(Path(tmp), int(sys.argv[2]) if len(sys.argv) > 2 else 100)

@@ -397,7 +397,7 @@ impl Step {
                 let left = x.min(y);
                 if left >= self.left_width { continue; }
                 if let Some(i) = x.max(y).checked_sub(self.left_width) {
-                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.keys.first() == Some(&i)) {
+                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.extra.access.is_none() && idx.keys.first() == Some(&i)) {
                         return Ok(Some((table, index, left)));
                     }
                 }

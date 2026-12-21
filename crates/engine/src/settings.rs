@@ -43,7 +43,7 @@ pub struct Settings {
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);32] = [
+const DEFAULTS: [(&str,&str);36] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
@@ -55,6 +55,8 @@ const DEFAULTS: [(&str,&str);32] = [
     ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
     ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
     ("ssl","off"), ("ssl_min_protocol_version","TLSv1.3"), ("ssl_ciphers",""),
+    // Planner switches are accepted and ignored; GIN has no pending list.
+    ("enable_seqscan","on"), ("enable_indexscan","on"), ("enable_bitmapscan","on"), ("gin_pending_list_limit","4MB"),
 ];
 
 impl Settings {
@@ -209,7 +211,18 @@ impl Settings {
             "client_encoding" if matches!(lower.as_str(),"utf8"|"utf-8"|"unicode") => "UTF8".to_string(),
             "in_hot_standby" => return Err(SqlError::new("55P02",
                 "parameter \"in_hot_standby\" cannot be changed".to_string())),
-            "transaction_read_only" | "default_transaction_read_only" | "standard_conforming_strings" => match lower.as_str() {
+            "gin_pending_list_limit" => {
+                let n = lower.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let factor: i64 = match lower.get(n.len()..).ok_or_else(bad)? { ""|"kb" => 1, "mb" => 1024, "gb" => 1048576, _ => return Err(bad()) };
+                let kb = n.trim().parse::<i64>().ok().and_then(|v| v.checked_mul(factor)).ok_or_else(bad)?;
+                if !(64..=2147483647).contains(&kb) {
+                    return Err(SqlError::new("22023",format!(
+                        "{} kB is outside the valid range for parameter \"gin_pending_list_limit\" (64 kB .. 2147483647 kB)",kb)));
+                }
+                if kb % 1048576 == 0 { format!("{}GB",kb/1048576) } else if kb % 1024 == 0 { format!("{}MB",kb/1024) } else { format!("{}kB",kb) }
+            }
+            "transaction_read_only" | "default_transaction_read_only" | "standard_conforming_strings"
+                | "enable_seqscan" | "enable_indexscan" | "enable_bitmapscan" => match lower.as_str() {
                 "on"|"true"|"1"|"yes" => "on".to_string(),
                 "off"|"false"|"0"|"no" => "off".to_string(),
                 _ => return Err(bad()),

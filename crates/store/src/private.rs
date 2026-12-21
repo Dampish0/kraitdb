@@ -187,6 +187,20 @@ impl Txn {
         Ok(())
     }
 
+    /// Wait until no transaction holds `key` exclusively, keeping no grant,
+    /// as PostgreSQL's XactLockTableWait takes and drops a ShareLock. Two
+    /// waiters on one owner therefore never queue behind each other.
+    pub fn await_key(&self,index:u32,key:Vec<u8>) -> Result<(),SqlError> {
+        if let Some(l) = &self.locks {
+            if self.private.enabled && !self.temp.contains(index) {
+                let mark = l.manager.mark(l.pid);
+                l.acquire(Resource::Key(index,key),locks::SHARE,locks::WAIT,"exclusion constraint")?;
+                l.manager.rewind(l.pid,mark);
+            }
+        }
+        Ok(())
+    }
+
     /// Check constraint probes against the latest committed owner even
     /// on RR. The caller retains its original statement view.
     pub fn constraint_view(&self,rel:u32) -> Result<Option<Txn>,SqlError> {

@@ -142,6 +142,10 @@ independently. On overflow release all pins and the shared latch, then
 restart exclusively. Unique probes, structural edits, builds and checks
 also take exclusive access. Split work needs just one pin at a time.
 Scans release a leaf before visiting rows or following either link.
+
+Hash, GIN and GiST indexes are ordinary non-unique trees of derived keys
+built through the same interface; this crate knows nothing about them.
+See [indexes](indexes.md).
 Do not reenter this index from visit. Concurrent ordinary leaf edits can
 be seen between pages. The caller supplies isolation. No latch upgrade,
 sibling pin pair, reverse parent acquisition or recursive pin is needed.

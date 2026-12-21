@@ -21,6 +21,11 @@ pub enum Statement {
     DropSchema(Vec<String>, bool, bool),
     RenameSchema(String, String),
     Comment(String, QualifiedName, Option<String>, Option<String>),
+    /// CREATE EXTENSION name, IF NOT EXISTS. Interim: replaced at merge by
+    /// w16-stats' extension statement.
+    Extension(String, bool),
+    /// DROP EXTENSION names, IF EXISTS. Interim, like Extension.
+    DropExtension(Vec<String>, bool),
     Select(Select),
     With(Vec<Cte>,Box<Statement>),
     Insert(Insert),
@@ -214,6 +219,24 @@ pub struct KeyOptions {
     pub mode: Option<bool>,
     pub nulls_equal: bool,
     pub exclude: bool,
+    /// A non-btree method, operator class or general exclusion. The
+    /// engine moves it out before comparing stored options with defaults.
+    pub access: Option<Box<Access>>,
+}
+
+/// Index access method clauses beyond plain btree keys.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Access {
+    /// Lowercase method name as written after USING.
+    pub method: String,
+    /// Operator class per key column, if written.
+    pub opclasses: Vec<Option<String>>,
+    /// Exclusion operator per key column (empty for CREATE INDEX).
+    pub operators: Vec<String>,
+    /// Storage parameters in written order, fillfactor included.
+    pub options: Vec<(String, String)>,
+    /// Exclusion constraint WHERE clause.
+    pub predicate: Option<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -228,6 +251,7 @@ pub struct CreateIndex {
     pub if_not_exists: bool,
     /// Column, descending, NULLS FIRST (defaults resolved by parser).
     pub columns: Vec<(Expr, bool, bool)>,
+    pub access: Option<Box<Access>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

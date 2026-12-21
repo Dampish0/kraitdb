@@ -13,6 +13,8 @@ use sql::Action;
 use crate::namespace::{Namespace, Spaces, key};
 const VERSION: u8 = 6;
 const EXTENDED: u8 = 160;
+/// Access method envelope (hash, GIN, GiST indexes); see docs/catalog.md.
+const ACCESS: u8 = 220;
 
 fn timing(mode:Option<bool>) -> u8 {
     match mode { None=>0,Some(false)=>1,Some(true)=>2 }
@@ -162,6 +164,22 @@ impl Table {
                 w.0.extend_from_slice(&id.to_le_bytes());
             }
         }
+        let general: Vec<_> = self.indexes.iter().enumerate().filter_map(|(n,x)| x.extra.access.as_ref().map(|a| (n,a))).collect();
+        if !general.is_empty() {
+            w.0.push(ACCESS);
+            w.0.push(1);
+            w.short(general.len())?;
+            for (n,a) in general {
+                w.short(n)?;
+                w.0.push(a.method.code());
+                w.short(a.classes.len())?;
+                for &c in &a.classes { w.oid(c); }
+                w.short(a.operators.len())?;
+                for o in &a.operators { w.text(o)?; }
+                w.short(a.options.len())?;
+                for (k,v) in &a.options { w.text(k)?; w.text(v)?; }
+            }
+        }
         let extended = !self.generated.is_empty() || self.indexes.iter().any(|x| {
             let e = &x.extra;
             !e.include.is_empty() || !e.expressions.is_empty() || e.predicate.is_some() ||
@@ -211,10 +229,12 @@ impl Table {
                 w.0.push(255);
             }
             w.short(index.keys.len())?;
-            for (&i, col) in index.keys.iter().zip(&index.spec.columns) {
+            // An access method tree's columns are physical; its keys have no order options.
+            for (n,&i) in index.keys.iter().enumerate() {
+                let col = if index.extra.access.is_some() { None } else { index.spec.columns.get(n) };
                 w.short(i)?;
-                w.flag(col.desc);
-                w.flag(col.nulls_first);
+                w.flag(col.map_or(false,|c| c.desc));
+                w.flag(col.map_or(false,|c| c.nulls_first));
             }
         }
         w.short(self.rules.len())?;
@@ -472,6 +492,24 @@ impl<'a> Reader<'a> {
             for _ in 0..self.short()? { types.push((self.word()?,self.word()?)); }
             version = self.byte()?;
         }
+        let mut methods = BTreeMap::new();
+        if version == ACCESS {
+            if self.byte()? != 1 { return Err(invalid()); }
+            for _ in 0..self.short()? {
+                let n = self.short()?;
+                let method = am::Method::from_code(self.byte()?).ok_or_else(invalid)?;
+                let mut classes = Vec::new();
+                for _ in 0..self.short()? { classes.push(self.word()?); }
+                let mut operators = Vec::new();
+                for _ in 0..self.short()? { operators.push(self.text()?); }
+                let mut options = Vec::new();
+                for _ in 0..self.short()? { options.push((self.text()?,self.text()?)); }
+                let access = crate::methods::Access { method,classes,operators,options };
+                if methods.insert(n,access).is_some() { return Err(invalid()); }
+            }
+            if methods.is_empty() { return Err(invalid()); }
+            version = self.byte()?;
+        }
         if !matches!(version, 1 | 2 | 3 | 4 | 5 | VERSION | EXTENDED) { return Err(invalid()); }
         let extended = version == EXTENDED;
         let dml = dml || version >= VERSION;
@@ -543,7 +581,8 @@ impl<'a> Reader<'a> {
         // Types-v2 ends after the primary ordinals. Index-v2 always
         // writes a count, even for an empty list. V3 requires that count.
         if version >= 3 || (version == 2 && !self.0.is_empty()) {
-            for _ in 0..self.short()? {
+            for position in 0..self.short()? {
+                let access = methods.remove(&position);
                 if self.byte()? != INDEX_VERSION { return Err(invalid()); }
                 let index_name = self.text()?;
                 if index_name.is_empty() || self.word()? != oid { return Err(invalid()); }
@@ -560,7 +599,8 @@ impl<'a> Reader<'a> {
                     extra.options.mode = self.timing()?;
                     extra.options.nulls_equal = self.flag()?;
                     extra.options.exclude = self.flag()?;
-                    if owner!=Owner::None && unique==extra.options.mode.is_some() ||
+                    let general = access.is_some() && extra.options.exclude && !unique;
+                    if owner!=Owner::None && unique==extra.options.mode.is_some() && !general ||
                         owner==Owner::None && extra.options.mode.is_some() ||
                         extra.options.exclude && owner!=Owner::Unique { return Err(invalid()); }
                     extra.fillfactor = match self.byte()? { 0=>None,n @ 10..=100=>Some(i64::from(n)),_=>return Err(invalid()) };
@@ -599,6 +639,18 @@ impl<'a> Reader<'a> {
                     order.push(btree::Column { ty,
                         desc: self.flag()?, nulls_first: self.flag()? });
                 }
+                let order = match access {
+                    None => order,
+                    Some(access) => {
+                        let types: Vec<_> = order.iter().map(|c| c.ty).collect();
+                        if unique || owner == Owner::Primary || order.iter().any(|c| c.desc || c.nulls_first) ||
+                            extra.options.exclude != !access.operators.is_empty() ||
+                            !crate::methods::stored(&access,&types) { return Err(invalid()); }
+                        let physical = access.spec(&types);
+                        extra.access = Some(std::sync::Arc::new(access));
+                        physical
+                    }
+                };
                 if owner == Owner::Primary {
                     primary = true;
                     if keys != base.primary_key || base.key_name.as_ref() != Some(&index_name) { return Err(invalid()); }
@@ -606,8 +658,9 @@ impl<'a> Reader<'a> {
                 let spec = btree::Spec { name: index_name, unique, columns: order };
                 indexes.push(Index { extra,oid: rel, keys, spec, owner });
             }
-            if primary == base.primary_key.is_empty() { return Err(invalid()); }
+            if primary == base.primary_key.is_empty() || !methods.is_empty() { return Err(invalid()); }
         }
+        if !methods.is_empty() { return Err(invalid()); }
         let mut rules = Vec::new();
         if dml {
             for n in 0..self.short()? {

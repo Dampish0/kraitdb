@@ -32,11 +32,16 @@ create role iso_reader;
 grant select on iso_pair to iso_reader;
 alter table iso_pair enable row level security;
 create policy iso_positive on iso_pair using (v > 0);
-create policy iso_even on iso_pair as restrictive using (k < 10)
+create policy iso_even on iso_pair as restrictive using (k < 10);
+create extension if not exists btree_gist;
+create table iso_room(room int, during int4range, exclude using gist (room with =, during with &&));
+create table iso_hash(k int, exclude using hash (k with =));
+create table iso_late(r int4range, exclude using gist (r with &&) deferrable initially deferred)
 """
 CLEAN = ("drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
-         "drop table iso_pair; drop sequence iso_counter; drop role iso_reader")
-RESET = "delete from iso_defer; delete from iso_child; delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
+         "drop table iso_pair; drop sequence iso_counter; drop role iso_reader; "
+         "drop table iso_room; drop table iso_hash; drop table iso_late")
+RESET = "delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); delete from iso_defer; delete from iso_child; delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
 VISIBLE = "select k,v from iso_pair where k<10 order by k"
 BALANCE = "select sum(v) from iso_pair where k<10"
 
@@ -169,6 +174,44 @@ def schedules():
     yield "timeout", [("r","begin"),("r",change),("s","set lock_timeout='60ms'"),("s",change),("r","rollback")]
     yield "downgrade", [("r","begin"),("r",row+"share"),("r","savepoint x"),("r",row+"update"),
         ("r","rollback to x"),("s",row+"share nowait"),("s",row+"update nowait"),("r","rollback")]
+    rooms = "select room, during from iso_room order by room, during"
+    for decision in ("commit", "rollback"):
+        for label, first, second, probe in [
+            ("exclude-gist", "insert into iso_room values (1,'[1,5)')", "insert into iso_room values (1,'[3,8)')", rooms),
+            ("exclude-hash", "insert into iso_hash values (1)", "insert into iso_hash values (1)", "select k from iso_hash"),
+            ("exclude-move", "update iso_room set during='[20,30)' where room=9", "insert into iso_room values (9,'[25,26)')", rooms),
+            ("exclude-delete", "delete from iso_room where room=9", "insert into iso_room values (9,'[2,4)')", rooms),
+            ("exclude-vacate", "update iso_room set during='[20,30)' where room=9", "insert into iso_room values (9,'[1,2)')", rooms),
+        ]:
+            yield label + "/" + decision, [("w", "begin"), ("w", first),
+                ("r", "@wait " + second), ("w", decision), ("r", "@drain"), ("s", probe)]
+        yield "exclude-deferred/" + decision, [("w", "begin"), ("w", "insert into iso_late values ('[1,5)')"),
+            ("r", "begin"), ("r", "insert into iso_late values ('[3,8)')"), ("r", "@wait commit"),
+            ("w", decision), ("r", "@drain"), ("s", "select r from iso_late order by r")]
+    yield "exclude-disjoint", [("w", "begin"), ("w", "insert into iso_room values (1,'[1,5)')"),
+        ("r", "insert into iso_room values (1,'[5,8)')"), ("r", "insert into iso_room values (2,'[1,5)')"),
+        ("r", "insert into iso_room values (9,'[3,4)')"), ("w", "commit"), ("s", rooms)]
+    yield "exclude-own", [("r", "begin"), ("r", "insert into iso_room values (1,'[1,5)')"),
+        ("r", "savepoint x"), ("r", "insert into iso_room values (1,'[2,3)')"), ("r", "rollback to x"),
+        ("r", "insert into iso_room values (1,'[5,6)')"), ("s", "insert into iso_room values (2,'[1,9)')"),
+        ("r", "commit"), ("s", rooms)]
+    room = lambda r, span: f"insert into iso_room values ({r},'{span}')"
+    # Two waiters on one owner proceed independently once it rolls back.
+    yield "exclude-waiters", [("w", "begin"), ("w", room(1, "[1,10)")), ("r", "begin"),
+        ("r", "@wait " + room(1, "[2,3)")), ("s", "begin"), ("s", "@wait " + room(1, "[5,6)")),
+        ("w", "rollback"), ("r", "@drain"), ("s", "@drain"), ("r", "@wait " + room(1, "[5,7)")),
+        ("s", "commit"), ("r", "@drain"), ("r", "rollback"), ("w", rooms)]
+    yield "exclude-timeout", [("w", "begin"), ("w", room(1, "[1,5)")),
+        ("s", "set lock_timeout='60ms'"), ("s", room(1, "[3,8)")), ("s", "reset lock_timeout"),
+        ("s", "set statement_timeout='60ms'"), ("s", room(1, "[2,3)")), ("s", "reset statement_timeout"),
+        ("w", "commit"), ("s", rooms)]
+    yield "exclude-deadlock", [("r", "set deadlock_timeout='200ms'"), ("r", "begin"), ("s", "begin"),
+        ("r", room(1, "[1,5)")), ("s", room(2, "[1,5)")), ("r", "@wait " + room(2, "[3,8)")),
+        ("s", "@wait " + room(1, "[3,8)")), ("r", "@drain"), ("s", "@drain"), ("s", "commit"),
+        ("r", "rollback"), ("w", rooms)]
+    yield "exclude-savepoint", [("r", "begin"), ("r", room(1, "[0,1)")), ("r", "savepoint x"),
+        ("r", room(1, "[1,5)")), ("s", "@wait " + room(1, "[3,8)")), ("r", "rollback to x"),
+        ("s", "@drain"), ("r", room(1, "[20,21)")), ("r", "commit"), ("w", rooms)]
     yield "deadlock", [("r","set deadlock_timeout='200ms'"),("r","begin"),("s","begin"),
         ("r",change),("s",other),("r","@wait "+other),("s","@wait "+change),
         ("r","@drain"),("s","@drain"),("s","commit"),("r","rollback"),("w",PAIR)]
@@ -187,7 +230,7 @@ def run(conn, sql):
     rows = []
     for r in result:
         if r.error:
-            assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01"), (sql, r.error)
+            assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01", "23P01", "57014"), (sql, r.error)
             rows.append(r.error["C"])
         else:
             rows.append(r.rows if r.columns else r.tag)

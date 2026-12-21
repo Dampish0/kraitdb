@@ -23,6 +23,9 @@ mod system;
 mod builtin;
 mod metadata;
 mod index;
+mod methods;
+mod opclasses;
+mod exclusion;
 mod stored;
 mod access;
 mod explain;
@@ -33,6 +36,10 @@ mod snapshot;
 mod copy;
 pub use params::{parameter_type, parameter_oid, Description, Schema};
 pub use snapshot::Effects;
+
+/// Exclusion constraint keys announced by transactions in progress; zero
+/// once every session has ended. Reported at shutdown for leak checks.
+pub fn exclusion_announcements() -> usize { am::registry::len() }
 pub use copy::CopyTarget;
 mod catalog;
 mod eval;
@@ -499,8 +506,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Final success waits for the synchronous commit barrier.
+    /// Final success waits for the synchronous commit barrier. Exclusion
+    /// announcements are dropped only after the outcome is published.
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
+        let result = self.end_transaction(commit);
+        exclusion::finish(self);
+        result
+    }
+
+    fn end_transaction(&mut self, commit: bool) -> Result<(), SqlError> {
         if commit {
             if let Err(e) = self.recheck(true) {
                 self.end_batch(false)?;
@@ -545,6 +559,7 @@ impl Engine {
             return result;
         }
         let mark = self.tx()?.mark();
+        let announced = exclusion::mark(self);
         if matches!(statement, Statement::Commit | Statement::Rollback) {
             let commit = matches!(statement, Statement::Commit);
             let explicit = self.explicit;
@@ -580,6 +595,7 @@ impl Engine {
                 self.end_batch(false)?;
                 return Err(e);
             }
+            exclusion::rewind(self,announced);
         }
         if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
         result
@@ -609,7 +625,9 @@ impl Engine {
         }
         if command == "SAVEPOINT" {
             let mark = self.tx()?.mark();
-            self.savepoints.push((name.to_string(), mark, self.settings.clone(),self.timing.clone()));
+            let mut timing = self.timing.clone();
+            timing.entered = exclusion::enter(self);
+            self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
         }
         let i = self.savepoints.iter().rposition(|(n,_,_,_)| n == name)
@@ -621,7 +639,10 @@ impl Engine {
         let (_, mark, settings,timing) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
         self.savepoints.truncate(i.saturating_add(1));
+        let entered = timing.entered;
         self.timing = timing;
+        // Work after ROLLBACK TO is still inside the savepoint.
+        exclusion::leave(self,entered,None);
         self.settings = settings;
         self.settings.start()?;
         self.stale = true;
@@ -647,6 +668,8 @@ impl Engine {
             Statement::DropSchema(..) => "DROP SCHEMA",
             Statement::RenameSchema(..) => "ALTER SCHEMA",
             Statement::Comment(..) => "COMMENT",
+            Statement::Extension(..) => "CREATE EXTENSION",
+            Statement::DropExtension(..) => "DROP EXTENSION",
             Statement::TypeDdl(..) => "CREATE TYPE",
             Statement::DropType(..) => "DROP TYPE",
             Statement::View(v) => if v.materialized { "CREATE MATERIALIZED VIEW" } else { "CREATE VIEW" },
@@ -671,6 +694,8 @@ impl Engine {
         match statement {
             Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
             Statement::Routine(src) => self.utility(src),
+            Statement::Extension(name,skip) => methods::extension(name,*skip),
+            Statement::DropExtension(names,skip) => methods::drop_extension(names,*skip),
             Statement::Call(expr) => self.call(expr),
             Statement::LockTable(names,mode,nowait) => {
                 if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }

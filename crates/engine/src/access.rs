@@ -13,6 +13,8 @@ pub(super) struct Path<'a> {
     pub backward: bool,
     pub used: Vec<usize>,
     spans: Vec<(Endpoint, Endpoint)>,
+    /// A bitmap probe of a hash, GIN or GiST index.
+    pub probe: Option<methods::Probe>,
 }
 
 struct Endpoint {
@@ -100,6 +102,15 @@ fn stable(b: &Bound) -> bool {
 pub fn fold(engine: &Engine,b: &mut Bound) {
     match &mut b.kind {
         Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
+        Kind::Call(name,args) if methods::folds(name) => {
+            for arg in args.iter_mut() {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
+                        arg.kind = if stable(arg) { Kind::Stable(Box::new(arg.clone()),v) } else { Kind::Const(v) };
+                    }
+                }
+            }
+        }
         Kind::Cmp(_,x,y) => {
             for arg in [x,y] {
                 if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
@@ -113,7 +124,7 @@ pub fn fold(engine: &Engine,b: &mut Bound) {
     }
 }
 
-fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
+pub(super) fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
     let mut base = b;
     while let Kind::Neg(inner) | Kind::Cast { operand: inner, .. } = &base.kind { base = inner; }
     if !matches!(base.kind, Kind::Stable(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
@@ -148,9 +159,11 @@ fn direction(index: &Index, sort: &[SortKey], skip: usize) -> Option<bool> {
 impl<'a> Path<'a> {
     pub fn choose(engine: &Execution, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey]) -> Path<'a> {
         let mut best = Path::default();
+        // Whether the best btree path has an equality or IN prefix.
+        let mut best_eq = false;
         let tests = terms(filter);
         for index in &table.indexes {
-            if !index.implied(&tests) { continue; }
+            if index.extra.access.is_some() || !index.implied(&tests) { continue; }
             let mut path = Path { index: Some(index), ..Path::default() };
             let mut prefix = Vec::new();
             for (i,c) in index.spec.columns.iter().enumerate() {
@@ -214,6 +227,7 @@ impl<'a> Path<'a> {
             if path.spans.is_empty() {
                 path.spans.push((Endpoint::new(&prefix, None), Endpoint::new(&prefix, None)));
             }
+            let eq = !prefix.is_empty() || path.spans.len() > 1;
             if let Some(back) = direction(index, sort, 0).or_else(|| direction(index, sort, prefix.len())) {
                 path.ordered = true;
                 path.backward = back;
@@ -221,6 +235,14 @@ impl<'a> Path<'a> {
             }
             if (path.ordered, path.used.len()) > (best.ordered, best.used.len()) {
                 best = path;
+                best_eq = eq;
+            }
+        }
+        // Like PostgreSQL, an access method index serving a term beats a
+        // btree path that only bounds a range and provides no order.
+        if !best_eq && !best.ordered {
+            if let Some((index,probe,used)) = methods::probe(engine,table,&tests) {
+                return Path { index: Some(index), used, probe: Some(probe), ..Path::default() };
             }
         }
         best
@@ -250,6 +272,12 @@ impl<'a> Path<'a> {
             None => return tx.visit(table.oid, visit),
             Some(index) => index,
         };
+        if let Some(probe) = &self.probe {
+            for tid in probe.tids(engine,&tx,index.oid)? {
+                if !visit(tid, fetch(&tx, table, tid)?)? { break; }
+            }
+            return Ok(());
+        }
         let direction = if self.backward { Direction::Backward } else { Direction::Forward };
         for (lo, hi) in &self.spans {
             engine.check_cancel()?;

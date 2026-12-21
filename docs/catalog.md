@@ -46,6 +46,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
+| 220 | Access method envelope: hash, GIN and GiST index definitions, followed by the table version |
 | 241 | Routine, versions 1 through 3 |
 | 242 | Enabled trigger, versions 1 through 3 |
 | 243 | Disabled trigger, versions 1 through 3 |
@@ -62,6 +63,15 @@ Key ordinal 65535 selects the expression at that position. The tree's
 unique bit records physical enforcement. A deferrable key uses a non-unique
 tree and its constraint owner records logical uniqueness. A foreign key
 adds the timing byte before the parent name.
+
+Tag 220 follows the optional view prefix and the optional 123 column
+extension, immediately before the table version byte. It holds version 1, a u16 count and, per non-btree index, the
+u16 index position, a method byte (1 hash, 2 gin, 3 gist), counted u32
+opclass OIDs, counted exclusion operator texts and counted storage
+parameter (name, value) texts. Those indexes store logical key ordinals
+with zero order flags. The loader derives the physical B+tree spec from the
+opclasses; see [indexes.md](indexes.md). Tables without such an index never
+write tag 220, and servers without it refuse the directory (XX001).
 
 The loader accepts the older formats unchanged and rebinds expressions
 against the recovered column list before opening each tree. No eager rewrite

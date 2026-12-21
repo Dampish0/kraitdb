@@ -26,7 +26,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
         for col in fields.next().unwrap_or("").split_whitespace() {
             if let Some((name,wire)) = col.split_once(':') {
                 let ty = match int(wire) {
-                    24 if name != "typinput" && name != "typoutput" => Type::Int8,
+                    24 if !matches!(name,"typinput"|"typoutput"|"amhandler"|"amproc") => Type::Int8,
                     22 => Type::Array(21),
                     30 | 1028 => Type::Array(20),
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
@@ -91,12 +91,15 @@ pub(super) fn quote(s: &str) -> String {
 
 pub(super) fn index_columns(t: &Table,x: &Index,order: bool) -> Vec<String> {
     let mut keys = Vec::new();
-    for (n,(&k,col)) in x.keys.iter().zip(&x.spec.columns).enumerate() {
+    let plain = btree::Column::new(Type::Int4,false);
+    for (n,&k) in x.keys.iter().enumerate() {
+        let col = if x.extra.access.is_some() { &plain } else { x.spec.columns.get(n).unwrap_or(&plain) };
         let mut name = if let Some((e,_)) = x.extra.expressions.get(&n) {
             let sql = expression(e).unwrap_or_default();
             if matches!(e.kind,ExprKind::Function {..}) { sql } else { format!("({})",sql) }
         } else { t.columns.get(k).map(|c|quote(&c.name)).unwrap_or_default() };
         if order {
+            if let Some(c) = methods::shown_class(t,x,n) { name.push(' '); name.push_str(&c); }
             if col.desc { name.push_str(" DESC"); }
             if col.nulls_first != col.desc { name.push_str(if col.nulls_first { " NULLS FIRST" } else { " NULLS LAST" }); }
         }
@@ -109,28 +112,51 @@ fn timing(mode:Option<bool>) -> &'static str {
     match mode { None=>"",Some(false)=>" DEFERRABLE",Some(true)=>" DEFERRABLE INITIALLY DEFERRED" }
 }
 
-pub(super) fn constraint(t: &Table,x: &Index) -> String {
+pub(super) fn constraint(t: &Table,x: &Index,pretty: bool) -> String {
     let opts = &x.extra.options;
-    let mut keys = index_columns(t,x,false);
-    let kind = if opts.exclude {
-        for k in &mut keys { k.push_str(" WITH ="); }
-        "EXCLUDE USING btree"
-    } else if x.owner == Owner::Primary { "PRIMARY KEY" }
-    else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
-    format!("{} ({}){}",kind,keys.join(", "),timing(opts.mode))
+    if !opts.exclude {
+        let kind = if x.owner == Owner::Primary { "PRIMARY KEY" }
+            else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
+        return format!("{} ({}){}",kind,index_columns(t,x,false).join(", "),timing(opts.mode));
+    }
+    let access = x.extra.access.as_deref();
+    let mut keys = index_columns(t,x,true);
+    for (n,k) in keys.iter_mut().enumerate() {
+        let op = access.and_then(|a| a.operators.get(n)).map_or("=",|o| o.as_str());
+        k.push_str(" WITH ");
+        k.push_str(op);
+    }
+    let mut out = format!("EXCLUDE USING {} ({})",access.map_or("btree",|a| a.method.name()),keys.join(", "));
+    out.push_str(&storage(x));
+    if let Some(p) = x.extra.predicate.as_ref().and_then(|(e,_)| expression(e)) {
+        if pretty && p.starts_with('(') { out.push_str(&format!(" WHERE {}",p)); }
+        else { out.push_str(&format!(" WHERE ({})",p)); }
+    }
+    out.push_str(timing(opts.mode));
+    out
+}
+
+/// Storage parameters as pg_get_indexdef prints them.
+fn storage(x: &Index) -> String {
+    match &x.extra.access {
+        Some(a) if !a.options.is_empty() => methods::reloptions(&a.options),
+        Some(_) => String::new(),
+        None => x.extra.fillfactor.map_or_else(String::new,|n| format!(" WITH (fillfactor='{}')",n)),
+    }
 }
 
 pub(super) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     let table = if pretty && db.visible(t.oid) { quote(&t.name) }
         else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
-    let mut out = format!("CREATE {}INDEX {} ON {} USING btree ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
-        quote(&x.spec.name),table,index_columns(t,x,true).join(", "));
+    let method = x.extra.access.as_ref().map_or("btree",|a| a.method.name());
+    let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
+        quote(&x.spec.name),table,method,index_columns(t,x,true).join(", "));
     if !x.extra.include.is_empty() {
         let cols:Vec<_> = x.extra.include.iter().filter_map(|&i|t.columns.get(i).map(|c|quote(&c.name))).collect();
         out.push_str(&format!(" INCLUDE ({})",cols.join(", ")));
     }
     if x.extra.options.nulls_equal { out.push_str(" NULLS NOT DISTINCT"); }
-    if let Some(n) = x.extra.fillfactor { out.push_str(&format!(" WITH (fillfactor='{}')",n)); }
+    out.push_str(&storage(x));
     if let Some((e,_)) = &x.extra.predicate {
         if let Some(p) = expression(e) {
             let clause = if pretty && matches!(e.kind,ExprKind::Binary {..} | ExprKind::IsNull {..} | ExprKind::IsBool {..}) {
@@ -243,7 +269,8 @@ fn has_triggers(db:&Engine,t:&Table) -> bool {
 
 fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
     let (oid,name,kind,n,am) = match index {
-        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len().saturating_add(x.extra.include.len()),403),
+        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len().saturating_add(x.extra.include.len()),
+            x.extra.access.as_ref().map_or(403,|a| a.method.oid())),
         None => {
             let kind = match &t.view {
                 Some(v) if v.materialized => "m",
@@ -315,7 +342,13 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("indexname",name),("indexdef",text(&indexdef(db,t,x,false)))]),
         "pg_index" => {
             let exprs:Vec<_> = x.extra.expressions.values().filter_map(|(e,_)|expression(e)).collect();
-            let opts: Vec<_> = x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect();
+            let (opts,classes,collations): (Vec<_>,Vec<_>,Vec<_>) = match &x.extra.access {
+                Some(a) => (x.keys.iter().map(|_| "0".to_string()).collect(),a.classes.iter().map(u32::to_string).collect(),
+                    methods::types(t,x).iter().map(|ty| if ty.is_text() {"100"} else {"0"}).collect()),
+                None => (x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect(),
+                    x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect(),
+                    x.spec.columns.iter().map(|c| if c.ty.is_text() {"100"} else {"0"}).collect()),
+            };
             rows.push(&[("indexrelid",id(x.oid)),("indrelid",id(t.oid)),("indnatts",num(keys.len())),
                 ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
@@ -323,8 +356,8 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
                 ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
                 ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
-                ("indclass",vector(Type::Int8,&x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect::<Vec<_>>().join(" "))),
-                ("indcollation",vector(Type::Int8,&x.spec.columns.iter().map(|c| if c.ty.is_text() {"100"} else {"0"}).collect::<Vec<_>>().join(" ")))]);
+                ("indclass",vector(Type::Int8,&classes.join(" "))),
+                ("indcollation",vector(Type::Int8,&collations.join(" ")))]);
         }
         "pg_constraint" if x.owner != Owner::None => rows.push(&[("oid",id(x.oid)),("conname",name),
             ("connamespace",id(t.schema)),("contype",text(if opts.exclude {"x"} else if x.owner==Owner::Primary { "p" } else { "u" })),
@@ -332,7 +365,8 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("convalidated",B(true)),("conrelid",id(t.oid)),("contypid",id(0)),("conindid",id(x.oid)),
             ("conparentid",id(0)),("confrelid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),
             ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
-            ("connoinherit",B(true)),("conkey",text(&format!("{{{}}}",keys.join(","))))]),
+            ("connoinherit",B(true)),("conkey",text(&format!("{{{}}}",keys.join(",")))),
+            ("conexclop",if opts.exclude { text(&methods::exclusion_operators(t,x)) } else { N })]),
         _ => {}
     }
 }
@@ -619,8 +653,8 @@ impl Engine {
                     ("rngcollation",id(0)),("rngsubopc",id(opc)),
                     ("rngcanonical",id(canonical)),("rngsubdiff",id(diff))]);
             }
-            "pg_am" => for (oid,am,kind) in [(2,"heap","t"),(403,"btree","i")] {
-                rows.push(&[("oid",id(oid)),("amname",text(am)),("amtype",text(kind))]);
+            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name).unwrap_or_default() {
+                rows.push(&row);
             }
             "pg_collation" => for (oid,coll) in [(100,"default"),(950,"C")] {
                 rows.push(&[("oid",id(oid)),("collname",text(coll)),("collnamespace",id(11)),("collowner",id(10)),

@@ -172,7 +172,8 @@ impl Shared {
             if waited < std::time::Duration::from_secs(10) { Ok(()) }
             else { Err(SqlError::new("25001", "transaction still active".to_string())) }
         })?;
-        eprintln!("snapshot peak charged bytes={} peak RR pin bytes={}", self.budget.peak(), self.lock().peak_rr);
+        eprintln!("snapshot peak charged bytes={} peak RR pin bytes={} exclusion announcements={}",
+            self.budget.peak(), self.lock().peak_rr, engine::exclusion_announcements());
         self.store.clone().close()
     }
 }
