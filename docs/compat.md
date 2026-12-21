@@ -19,16 +19,25 @@ lock_timeout.
 [Private writers](mvcc.md) use the committed statement cut in READ
 COMMITTED and READ UNCOMMITTED. REPEATABLE READ keeps its first query
 cut. [Row locks](locks.md) support all four modes, OF, NOWAIT and
-SKIP LOCKED. Only plain INSERT, UPDATE and DELETE, locking SELECT and
-LOCK TABLE run privately; upserts, triggers, sequences, referential
-actions, COPY, effectful routines and DDL serialize writers (the
-[full list](locks.md#what-runs-privately)). A stale RR upgrade to
-serialized execution can still raise `40001` on unrelated changes.
-SERIALIZABLE retains exclusive writer admission. SSI remains open.
+SKIP LOCKED. Plain INSERT, UPDATE and DELETE, ON CONFLICT upserts,
+sequence calls and serial or identity defaults, locking SELECT and
+LOCK TABLE run privately; triggers, referential actions, COPY,
+effectful routines and DDL serialize writers (the
+[full list](locks.md#what-runs-privately)). Upserts wait for
+in-progress conflicting writers and raise `21000` and RR `40001` as
+PostgreSQL does. nextval is cluster-wide and never reissues a value
+after rollback or crash. Transactions get their ID at the first write
+(txid_current, backend_xid); pg_current_xact_id returns bigint, not
+xid8. pg_locks and Lock wait events follow PostgreSQL's
+transactionid/tuple shape. A stale RR upgrade to serialized execution
+can still raise `40001` on unrelated changes. SERIALIZABLE retains
+exclusive writer admission. SSI remains open.
 
-The [isolation runner](../tests/isolation/run.py) matched all 1,364
-steps in 126 schedules recorded on PostgreSQL 17.11. The admission
-test also drained 1,000 jobs exactly once across eight workers.
+The [isolation runner](../tests/isolation/run.py) matched all 1,733
+steps in 164 schedules recorded on PostgreSQL 17.11, including
+sequences, upserts in both orders under RC and RR, transaction IDs and
+wait events. The admission test also drained 1,000 jobs exactly once
+across eight workers.
 
 ## Transport
 

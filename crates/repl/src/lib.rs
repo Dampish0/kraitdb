@@ -190,6 +190,9 @@ impl Node {
         }).collect())
     }
 
+    /// Whether commits wait for synchronous standbys.
+    pub fn synchronous(&self) -> bool { self.required > 0 }
+
     pub fn standby(&self) -> bool {
         self.state.lock().map_or(true, |s| s.meta.received.is_some())
     }

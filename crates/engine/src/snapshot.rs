@@ -10,18 +10,22 @@ impl Engine {
             tx.repin(root)?;
         } else {
             self.tx_start = micros()?;
-            *self.batch.get_mut() = Some(Txn::reader(root));
+            let mut tx = Txn::reader(root);
+            tx.attach_sequencer(self.store().ok().map(|s| s.sequencer()));
+            *self.batch.get_mut() = Some(tx);
         }
         Ok(())
     }
 
     /// A snapshot transaction has never mutated either temporary or
     /// persistent storage. Its marks all denote the same empty undo stack.
-    pub fn install(&mut self, root: Option<SnapshotGuard>) -> Result<(),SqlError> {
+    /// The image argument is kept for callers; counters no longer follow it.
+    pub fn install(&mut self, _root: Option<SnapshotGuard>) -> Result<(),SqlError> {
         if self.batch.get_mut().is_none() {
             self.begin_batch()?;
         } else {
-            let mut writer = self.store()?.begin()?;
+            let early = self.tx()?.early_xid();
+            let mut writer = self.store()?.begin_as(early)?;
             let old = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if !old.read_view() { return Err(no_transaction()); }
             let mut marks: Vec<_> = self.savepoints.iter().map(|(_,m,_,_)|*m).collect();
@@ -33,11 +37,24 @@ impl Engine {
             for ((_,mark,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
             *old = writer;
         }
-        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.follow_sequences(root);
         Ok(())
     }
 
     pub fn pending(&self) -> bool { self.tx().map_or(false, |t|t.pending()) }
+
+    /// The open transaction's ID if it has one (pg_stat_activity.backend_xid).
+    pub fn xid_if_assigned(&self) -> Option<u64> { self.tx().ok()?.xid_if_assigned() }
+
+    /// txid_current() and pg_current_xact_id() assign an ID on first use;
+    /// the _if_assigned forms never do.
+    pub(super) fn current_xid(&self, name: &str) -> Result<Value,SqlError> {
+        let tx = self.tx()?;
+        let xid = if name.ends_with("_if_assigned") { tx.xid_if_assigned() } else { Some(tx.assign_xid()?) };
+        match xid {
+            Some(x) => Ok(Value::Int8(i64::try_from(x).map_err(|_| no_transaction())?)),
+            None => Ok(Value::Null),
+        }
+    }
 
     pub fn participate(&mut self,client:store::locks::Client,write:bool) -> Result<(),SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.participate(client,write);
@@ -185,9 +202,12 @@ impl Schema {
 impl Effects {
     /// DML and locking SELECT have their own snapshot execution paths.
     /// Keep potentially effectful calls and views on the legacy route.
+    /// Counters are cluster-wide and non-transactional, so nextval and
+    /// setval are safe on the private path too, and so is ON CONFLICT ...
+    /// DO (a DO statement is not a data statement and never gets here).
     pub fn private_safe(&self,source:&str) -> bool {
         !self.global && words(source).map_or(false, |w| !w.is_empty() && !w.iter().any(|x|
-            self.names.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"))))
+            self.names.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"|"nextval"|"setval"|"do"))))
     }
 
     /// Decide before evaluating anything whether a statement can run on a

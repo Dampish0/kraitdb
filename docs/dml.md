@@ -41,25 +41,41 @@ start, cache, cycle and owner in its value. The counter is a dedicated
 heap with one fixed-size (bigint, boolean) tuple at TID (0,0). The flag
 distinguishes a pending start value from the last number issued.
 
-The writer reservation covers the read, checked increment and update.
-Txn::sequence_set writes ordinary xid-zero PageRedo records including
-the storage layer's full images, tracks the dirty page and flushes through
-the last record before returning a value. There is no new WAL kind and
-no logical before-image for this edit. A savepoint rollback, transaction
-abort or recovery undo leaves the counter advanced. With CACHE 1 each call
-syncs. For larger caches the flushed value is the last in the reserved
-range. Heap changes invalidate a session's outstanding reservation.
-Session-local currval and lastval are shared with nested routines and
-survive rollback. setval with false leaves currval alone.
+A cluster-wide allocator in the store owns every live counter. Each
+nextval runs PostgreSQL's nextval_internal under the store's state mutex:
+it serves from values already logged ahead, and when fewer than CACHE
+remain it writes the counter heap CACHE + 32 values ahead (SEQ_LOG_VALS),
+stopping at a bound like PostgreSQL. The write is an
+ordinary xid-zero PageRedo record with full images. The caller flushes
+the WAL through it before the value leaves the store, so a crash resumes
+past every value handed out; the gap is at most 32 plus the cache. A
+clean shutdown writes each counter's exact in-memory value, so a restart
+after `SIGTERM` continues without a gap, as in PostgreSQL. Private and
+serialized writers, READ COMMITTED and REPEATABLE READ, all share the one
+allocator; nothing is staged in a write set, so a savepoint rollback,
+abort, crash or recovery undo never returns a value. pg_sequences and
+`SELECT * FROM seq` show the live value and log_cnt.
+
+A lease-less (private) commit whose session took counter values waits,
+on a cluster with a synchronous standby, until the standby has the WAL
+through the covering record; a standby promoted after acknowledging the
+commit never reissues those values. A standby reads the counter heap
+directly, so it shows the logged-ahead value with log_cnt 0 as
+PostgreSQL does, and refuses nextval and setval with `25006`; read-only
+transactions also raise `25006`. setval logs the requested state with
+log_cnt 0 and drops the session's cached range. Session-local currval
+and lastval are shared with nested routines and survive rollback.
+setval with false leaves currval alone. There is no new WAL kind and no
+format change.
 
 Creation and RESTART instead initialize a fresh heap transactionally.
-Aborting a restart restores the old relation. CYCLE, setval and explicit
+Aborting a restart (or a DROP) restores the old relation, and its
+counter continues from the last value handed out. CYCLE, setval and explicit
 restarts can intentionally reuse values. The physical replication stream
-carries both catalog and counter page edits. A sequence-only writer can
-produce WAL without a Commit record, so the synchronous wait compares the
-published end with the position at batch acquisition. Promote a standby
-that acknowledged the commit or has replayed through it. An asynchronous
-standby behind the primary can lose both rows and counter advances.
+carries both catalog and counter page edits. Promote a standby that
+acknowledged the commit or has replayed through it. An asynchronous
+standby behind the primary can lose both rows and counter advances and
+then reissue values, as in PostgreSQL.
 
 ## Stored columns and indexes
 

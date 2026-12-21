@@ -231,6 +231,31 @@ def wire():
             resp = p.query("insert into blocked values(7)")
             assert resp[-1].tag == "INSERT 0 1" and "already committed locally" in resp.notices[0]["D"]
             assert scalar(observer, "i from blocked") == "7"
+            # Cached counter values logged by a rolled-back transaction
+            # still wait for the standby, also when committing nothing else.
+            query(p, "create sequence cached cache 20")
+            query(p, "begin; select nextval('cached'); rollback")
+            resp = p.query("begin isolation level serializable; select nextval('cached'); commit")
+            assert resp[-1].tag == "COMMIT" and resp[1].rows == [["2"]], resp
+            assert any("already committed locally" in n["D"] for n in resp.notices), resp.notices
+            # Publishing a counter record queues for the installer behind an
+            # idle serialized transaction; a cancel ends that queue.
+            with connect(0) as holder, connect(0) as taker, ThreadPoolExecutor(2) as both:
+                assert query(taker, "begin; select nextval('cached')", "T").rows == [["21"]]
+                # The serialized transaction is admitted once the taker's
+                # locks are gone, before the taker publishes its counter.
+                held = both.submit(query, holder, "begin isolation level serializable; select 1", "T")
+                time.sleep(.3)
+                future = both.submit(taker.query, "commit")
+                held.result(5)
+                time.sleep(.5)
+                assert not future.done()
+                with socket.create_connection(("127.0.0.1", PORT)) as cancel:
+                    cancel.sendall(struct.pack("!IIII", 16, 80877102, taker.backend_pid, taker.backend_key))
+                resp = future.result(5)
+                assert resp[-1].tag == "COMMIT" and "already committed locally" in resp.notices[0]["D"], resp
+                query(holder, "set statement_timeout='250ms'", "T")
+                query(holder, "commit")
             query(p, "reset statement_timeout")
             future = pool.submit(query, p, "insert into blocked values(42)")
             wait(lambda: scalar(observer, "count(*) from blocked") == "2")
@@ -334,7 +359,9 @@ def converge():
                          "create trigger inc before insert on archive.items for each row execute function archive.inc(); "
                          "insert into archive.items values(86,3); alter schema archive rename to history")
                 caught_up(p, r)
-                assert scalar(r, "last_value from history.tickets") == "10"
+                # A standby sees the row the primary logged ahead (10 + 32),
+                # as PostgreSQL's SEQ_LOG_VALS does.
+                assert scalar(r, "last_value from history.tickets") == "42"
                 assert scalar(r, "count(*) from pg_constraint where conrelid='history.items'::regclass") == "3"
                 query(p, """create role standby_reader login; grant select on after_backup to standby_reader;
                     alter table after_backup enable row level security;

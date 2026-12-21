@@ -19,9 +19,11 @@ fn early() -> SqlError { error("requested recovery stop point is before consiste
 
 /// Refuse every target that the copy's consistent point (its received
 /// position) has already passed: replay starts there and cannot go back.
-/// `time` is the last commit timestamp through that point and `next` the
-/// next transaction ID, so every lower ID was decided before it.
-fn reachable(target: &Target, base: u64, inclusive: bool, time: Option<u64>, next: u64) -> Result<(), SqlError> {
+/// `time` is the last commit timestamp through that point. Transaction
+/// IDs are checked by `unreached`: a private write set gets its ID at its
+/// first write, so an ID below the copy's next ID may still be decided
+/// after the consistent point.
+fn reachable(target: &Target, base: u64, inclusive: bool, time: Option<u64>) -> Result<(), SqlError> {
     match target {
         Target::Position(n) if *n < base || *n == base && !inclusive => Err(early()),
         Target::Time(t) => match time {
@@ -30,8 +32,17 @@ fn reachable(target: &Target, base: u64, inclusive: bool, time: Option<u64>, nex
             Some(last) if *t < last || *t == last && !inclusive => Err(early()),
             Some(_) => Ok(()),
         },
-        Target::Xid(xid) if *xid < next => Err(early()),
         _ => Ok(()),
+    }
+}
+
+/// The archive ended without the target. An ID allocated before the
+/// copy's consistent point (`next` is the copy's next ID) whose decision
+/// was not replayed after it was decided before it, or never.
+fn unreached(target: &Target, next: u64) -> SqlError {
+    match target {
+        Target::Xid(xid) if *xid < next => early(),
+        _ => error("recovery ended before configured recovery target was reached"),
     }
 }
 
@@ -126,7 +137,7 @@ impl Scan {
 impl Recovery {
     fn select(&self, h: &History, base: u64, file: &mut File, consistent: (Option<u64>, u64)) -> Result<u64, SqlError> {
         let target = parse(&self.target)?;
-        reachable(&target, base, self.inclusive, consistent.0, consistent.1)?;
+        reachable(&target, base, self.inclusive, consistent.0)?;
         if let Target::Position(n) = &target {
             if *n == base { return Ok(base); }
         }
@@ -152,7 +163,7 @@ impl Recovery {
             if let Some(end) = scan.through(file, base, at, &target, self.inclusive)? { return Ok(end); }
         }
         if matches!(target, Target::Latest) && at > base { return Ok(scan.safe); }
-        Err(error("recovery ended before configured recovery target was reached"))
+        Err(unreached(&target, consistent.1))
     }
 
     fn receipt(&self, h: &History, end: u64) -> String {
@@ -203,7 +214,7 @@ mod tests {
 
     #[test]
     fn targets_before_the_consistent_point() {
-        let ok = |t: &Target, inclusive, time| reachable(t, 1000, inclusive, time, 40).is_ok();
+        let ok = |t: &Target, inclusive, time| reachable(t, 1000, inclusive, time).is_ok();
         assert!(!ok(&Target::Position(999), true, Some(5)));
         assert!(ok(&Target::Position(1000), true, Some(5)));
         assert!(!ok(&Target::Position(1000), false, Some(5)));
@@ -213,8 +224,12 @@ mod tests {
         assert!(!ok(&Target::Time(5), false, Some(5)));
         assert!(ok(&Target::Time(6), false, Some(5)));
         assert!(!ok(&Target::Time(u64::MAX), true, None));
-        assert!(!ok(&Target::Xid(39), true, None));
+        // An ID below the copy's next ID can still be decided after it.
+        assert!(ok(&Target::Xid(39), true, None));
         assert!(ok(&Target::Xid(40), false, None));
+        assert!(unreached(&Target::Xid(39), 40).message == early().message);
+        assert!(unreached(&Target::Xid(40), 40).message != early().message);
+        assert!(unreached(&Target::Name("x".to_string()), 40).message != early().message);
         assert!(ok(&Target::Name("x".to_string()), true, None));
         assert!(ok(&Target::Latest, true, None));
     }

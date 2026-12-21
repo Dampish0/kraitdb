@@ -132,6 +132,15 @@ fails with "requested recovery stop point is before consistent recovery
 point" (55000; PostgreSQL reports this as FATAL without a code): an
 LSN before the end (or equal, with inclusive off), a time before the last
 commit at the end (or equal, inclusive off), an xid decided before the end.
+Private writers get their xid at their first write, so xids are not
+decided in ID order: an xid below the copy's next xid may still be
+decided after the end. Restore therefore replays the archive and reports
+the "before consistent point" error only when such an xid is never seen
+deciding; an xid that was never decided at all gets the same message.
+Deviation: PostgreSQL logs a commit for every transaction that has an
+xid; Krait logs no decision for one that only took an xid
+(txid_current(), row locks) without changing rows, so such an xid is
+never reached as a target and restore fails as above.
 A restore point before the end is not seen and fails as missing.
 Backups by earlier builds, and backups ending in legacy commits, have no
 recorded end commit time; time targets on them are refused, so use lsn,
@@ -143,7 +152,7 @@ name, xid or latest, or take a new backup.
 | lsn=0/4000000 | Exclusive Krait byte position, rounded down to a safe record |
 | time=2026-12-20T12:05:00Z | Commit clock, UTC by default |
 | name=before_cleanup | First matching restore point |
-| xid=123 | Transaction decision with this physical xid |
+| xid=123 | Decision of the transaction with this xid (txid_current, backend_xid) |
 
 Use --recovery-inclusive off to exclude an exact match. Default is on.
 Inside a transaction the last safe position precedes the transaction.
@@ -182,9 +191,9 @@ PIDs are server-local protocol identifiers. The server tracks SQL
 backends and WAL senders after authentication. It also reports the
 archiver and a connected receiver. Idle clients wait on ClientRead.
 Query text is limited to 1023 characters. Unavailable fields such as
-query IDs, lag estimates and backend_xmin are NULL. A serialized writer
-reports its physical xid after a WAL change; a private write set has
-none until commit ([locks](locks.md)). Row and table lock waits show as
+query IDs, lag estimates and backend_xmin are NULL. A transaction
+reports its xid from its first write, row lock or txid_current() on
+([MVCC](mvcc.md#transaction-ids)); readers have none. Row and table lock waits show as
 wait_event_type Lock. Members with inherited
 privileges on the target role, superusers and pg_read_all_stats see
 query text. Other roles see <insufficient privilege>.

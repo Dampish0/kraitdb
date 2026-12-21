@@ -591,7 +591,7 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE") && self.tx()?.private_writer();
+        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE"|"nextval()"|"setval()") && self.tx()?.private_writer();
         if !name.is_empty() && !private { self.tx()?.deny(); }
         if !name.is_empty() && ((!private && self.tx()?.read_view()) || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));

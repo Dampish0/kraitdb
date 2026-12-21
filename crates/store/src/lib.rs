@@ -7,6 +7,8 @@ mod replication;
 mod txn;
 pub mod locks;
 mod private;
+mod sequence;
+pub use sequence::{Change as SequenceChange, Counter, Sequencer};
 mod snapshot;
 pub use snapshot::{Budget, ChangeBatch, CommandId, Csn, Edit, RowId, SnapshotGuard, TransactionId};
 mod temp;
@@ -81,6 +83,11 @@ struct State {
     // references. Since then retain first dirties even across eviction.
     base: u64,
     dirty: BTreeMap<(u32, u32), u64>,
+    /// Live sequence counters (crate::sequence); never durable themselves.
+    counters: BTreeMap<u32, sequence::Cell>,
+    /// Set when the clean-shutdown checkpoint settles the counters: no
+    /// counter may move after its exact value was written.
+    settled: bool,
 }
 
 struct Shared {
@@ -143,6 +150,7 @@ impl Shared {
                 return Err(SqlError::new("25001", "transaction still active".to_string()));
             }
             if s.replica { return Ok(()); }
+            if close { sequence::settle(self, &mut s)?; }
             let (at, snapshot) = match self.snapshot(&mut s) {
                 Ok(pair) => pair,
                 Err(e) => {
@@ -255,7 +263,7 @@ impl Store {
         pool.set_redo_lsn(report.end_lsn);
         let heaps = registry(&pool, &mut present, next_rel)?;
         let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, next_rel, next_xid: report.next_xid, active: None,
-            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new() };
+            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new(), counters: BTreeMap::new(), settled: false };
         let store = Store { inner: Arc::new(Shared {
             dir: dir.to_string(), options, managed, pool, wal, state: Mutex::new(state),
             available: Condvar::new(), checkpointer: Mutex::new(()),
@@ -281,7 +289,13 @@ impl Store {
     }
 
     /// Wait for exclusive access. Automatic checkpointing runs between batches.
-    pub fn begin(&self) -> Result<Txn, SqlError> {
+    pub fn begin(&self) -> Result<Txn, SqlError> { self.begin_as(0) }
+
+    /// Begin the physical writer under a transaction ID that a private
+    /// write set was already given at its first write (0: allocate one).
+    /// Installs stay serial, so WAL chains never interleave, but decision
+    /// order then differs from ID order.
+    pub fn begin_as(&self, early: u64) -> Result<Txn, SqlError> {
         let mut s = self.inner.lock()?;
         loop {
             if s.failed {
@@ -298,10 +312,13 @@ impl Store {
                 s = self.inner.lock()?;
                 continue;
             }
-            let xid = s.next_xid;
-            s.next_xid = xid.checked_add(1).ok_or_else(|| SqlError::new("54000", "xid exhausted".to_string()))?;
+            let reuse = early != 0 && early < s.next_xid;
+            let xid = if reuse { early } else { assign(&mut s)? };
             s.active = Some((xid, 0));
-            return Ok(Txn::new(self.inner.clone(), xid));
+            let tx = Txn::new(self.inner.clone(), xid);
+            // The ID stays visibly assigned (backend_xid) before any write.
+            if reuse { tx.early.set(xid); }
+            return Ok(tx);
         }
     }
 
@@ -314,6 +331,14 @@ impl Store {
     pub fn close(self) -> Result<(), SqlError> {
         self.inner.checkpoint(true)
     }
+}
+
+/// The next transaction ID. A standby's physical writer (replay, local
+/// bookkeeping) still draws them; only sessions are refused early IDs.
+fn assign(s: &mut State) -> Result<u64, SqlError> {
+    let xid = s.next_xid;
+    s.next_xid = xid.checked_add(1).ok_or_else(|| SqlError::new("54000", "xid exhausted".to_string()))?;
+    Ok(xid)
 }
 
 /// Reconstruct both relation membership and fresh heap handles from the

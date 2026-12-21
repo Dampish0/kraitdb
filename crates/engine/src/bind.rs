@@ -1477,6 +1477,8 @@ impl<'a> Binder<'a> {
                 let ty = if name == "pg_get_serial_sequence" { Type::Text } else { Type::Int8 };
                 Ok(Bound::new(Kind::Call(name.to_string(), args), ty, pos))
             }
+            ("txid_current" | "pg_current_xact_id" | "txid_current_if_assigned" | "pg_current_xact_id_if_assigned", 0) =>
+                Ok(Bound::new(Kind::Call(name.to_string(), Vec::new()), Type::Int8, pos)),
             ("pg_cancel_backend", 1) | ("pg_terminate_backend", 1 | 2) => {
                 let func = if name == "pg_cancel_backend" { "pg_cancel_backend" } else { "pg_terminate_backend" };
                 let mut args = Vec::new();

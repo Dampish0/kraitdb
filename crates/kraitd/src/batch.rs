@@ -248,8 +248,11 @@ impl<'a> Batch<'a> {
         !self.invalid && self.saved.is_some() && self.db.as_ref().map_or(false, Engine::has_savepoints)
     }
 
+    /// A private write set has its ID from its first write on, before
+    /// it installs; the physical writer once it has logged.
     pub fn writer_xid(&self) -> Option<u64> {
         self.lease.as_ref().and_then(|_| self.shared.store.writer_xid())
+            .or_else(|| self.db.as_ref().and_then(|db| db.xid_if_assigned()))
     }
 
     pub fn standby(&self) -> bool { self.shared.node.standby() }
@@ -460,7 +463,8 @@ impl<'a> Batch<'a> {
     /// Construct all fallible row and membership changes before the
     /// decision. After force, a failed publication fences further work.
     /// A commit that changed nothing keeps the CSN, so RR cuts stay valid.
-    fn decide(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(u64,bool),SqlError> {
+    /// Also returns the WAL position covering the batch's counter values.
+    fn decide(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(u64,u64),SqlError> {
         let client = stream.map(|s| self.client(s));
         let db = self.db.as_mut().ok_or_else(missing)?;
         if commit && self.lease.is_none() && db.pending() {
@@ -489,10 +493,10 @@ impl<'a> Batch<'a> {
             })();
             if let Err(e) = installed { db.end_batch(false)?; return Err(e); }
         }
-        let cached = db.took_cached_value();
+        let covered = db.take_sequence_lsn();
         if self.lease.is_none() {
             db.end_batch(commit)?;
-            return Ok((0,false));
+            return Ok((0,covered));
         }
         let shared = self.shared;
         let limit = shared.budget.limit();
@@ -545,7 +549,7 @@ impl<'a> Batch<'a> {
                 root.effects = effects;
             }
         }
-        Ok((end,cached))
+        Ok((end,covered))
     }
 
     pub fn finish(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(), SqlError> {
@@ -556,10 +560,12 @@ impl<'a> Batch<'a> {
         self.portal_pin = None;
         self.force = false;
         self.command = 0;
-        let result = if !self.attached { Ok((0,false)) }
+        let result = if !self.attached { Ok((0,0)) }
         else if self.invalid {
-            self.db.as_mut().ok_or_else(missing).and_then(|db| db.end_batch(false)).map(|_| (0,false))
+            self.db.as_mut().ok_or_else(missing).and_then(|db| db.end_batch(false)).map(|_| (0,0))
         } else { self.decide(commit,stream) };
+        // Counter coverage belongs to this transaction only.
+        if let Some(db) = &self.db { db.take_sequence_lsn(); }
         self.invalid = false;
         if let Some(db) = &mut self.db {
             if std::mem::take(&mut self.attached) { self.local = db.detach(); }
@@ -577,13 +583,38 @@ impl<'a> Batch<'a> {
         }
         self.ddl = false;
         self.vacuum = false;
-        self.shared.locks.rewind(self.settings.pid,0);
+        self.shared.locks.end(self.settings.pid);
         self.lease = None;
         self.refresh = true;
-        let (end,cached_read) = result?;
-        if commit && (cached_read || end > self.begin_lsn) && !self.shared.node.wait(end, || {
-            Ok(self.cancel.load(Ordering::Relaxed) || self.settings.expired()?)
-        })? {
+        let (end,covered) = result?;
+        let mut target = if commit && end > self.begin_lsn { end } else { 0 };
+        let canceled = || -> Result<bool,SqlError> { Ok(self.cancel.load(Ordering::Relaxed) || self.settings.expired()?) };
+        if commit && covered != 0 && self.shared.node.synchronous() {
+            // Counter values handed out in this transaction, cached ones
+            // included, are covered by a record a standby may not have
+            // yet: a promoted standby must never hand them out again.
+            if covered > end {
+                // The record lies beyond the last decision boundary.
+                // Publish one; the queue for the installer ends on a cancel
+                // or timeout like the standby wait, with the same warning.
+                let entered = self.shared.gate.enter(|| if canceled()? { Err(wait_canceled()) } else { Ok(()) });
+                let lease = match entered {
+                    Ok(lease) => lease,
+                    Err(e) if e.code == WAIT_CANCELED => {
+                        self.cancel.store(false, Ordering::Relaxed);
+                        self.canceled_wait = true;
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e),
+                };
+                let published = self.shared.node.publish(&self.shared.store);
+                drop(lease);
+                if published.is_err() { self.shared.lock().offline = true; }
+                target = target.max(published?);
+            }
+            target = target.max(covered);
+        }
+        if target != 0 && !self.shared.node.wait(target, canceled)? {
             self.cancel.store(false, Ordering::Relaxed);
             self.canceled_wait = true;
         }
@@ -599,6 +630,12 @@ impl Drop for Batch<'_> {
 
 
 fn missing() -> SqlError { SqlError::new("XX000", "missing session engine".to_string()) }
+
+/// Internal marker: a canceled queue for the installer before a standby
+/// wait. Never reaches the client; it becomes the canceled-wait warning.
+const WAIT_CANCELED: &str = "57014";
+
+fn wait_canceled() -> SqlError { SqlError::new(WAIT_CANCELED, "canceling wait for synchronous replication".to_string()) }
 
 
 fn offline() -> SqlError { SqlError::new("55000","store requires recovery".to_string()) }

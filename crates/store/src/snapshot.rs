@@ -225,7 +225,6 @@ impl ChangeBatch {
 
 #[derive(Clone)]
 struct Image {
-    sequences: Arc<Mutex<BTreeMap<u32,(u64,Vec<u8>)>>>,
     generation: u64,
     next: u64,
     rows: BTreeMap<u32,Pages<Tid,Tuple>>,
@@ -364,17 +363,6 @@ impl Drop for Root {
 pub struct SnapshotGuard(Arc<Root>);
 
 impl SnapshotGuard {
-    /// Sequence reservations are redo-only and deliberately independent
-    /// of transaction outcome. Never publish an uncommitted CREATE.
-    pub(crate) fn sequence(&self, rel: u32, end: u64, row: Vec<u8>) -> Result<(),SqlError> {
-        if self.0.image.rows.contains_key(&rel) {
-            let mut cells = self.0.image.sequences.lock().map_err(|_| offline())?;
-            if cells.get(&rel).map_or(false, |(prior,_)| *prior >= end) { return Err(corrupt()); }
-            cells.insert(rel,(end,row));
-        }
-        Ok(())
-    }
-
     pub fn changes(&self) -> &ChangeBatch { &self.0.changes }
     /// Logical size, counting leaves shared with other roots.
     pub fn bytes(&self) -> usize { self.0.logical }
@@ -422,6 +410,16 @@ impl SnapshotGuard {
         Ok(rows.entries().find(|(_,pair)| pair.0 == *id).map(|(t,_)|(*t,true)))
     }
 
+    /// Whether `other` holds exactly this root's version of the row at `tid`.
+    pub(crate) fn same_version(&self, other:&Self, rel:u32, tid:Tid) -> bool {
+        let mine = self.0.image.rows.get(&rel).and_then(|p|p.get(&tid));
+        let theirs = other.0.image.rows.get(&rel).and_then(|p|p.get(&tid));
+        match (mine,theirs) {
+            (Some((a,x)),Some((b,y))) => a == b && Arc::ptr_eq(x,y),
+            _ => false,
+        }
+    }
+
     /// The candidate is never shared before force. Filling the exclusive
     /// end needs no allocation and cannot partially install a relation.
     pub fn seal(&mut self, end: u64) -> Result<(),SqlError> {
@@ -434,25 +432,15 @@ impl SnapshotGuard {
     }
 
     pub(crate) fn get(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>,SqlError> {
-        if tid == (0,0) {
-            if let Some((_,row)) = self.0.image.sequences.lock().map_err(|_| offline())?.get(&rel) {
-                return Ok(Some(decode_row(row)?));
-            }
-        }
         self.0.image.rows.get(&rel).ok_or_else(corrupt)?.get(&tid)
             .map(|(_,v)| decode_row(v)).transpose()
     }
 
-    /// A sequence's committed counter cell replaces its image row, as in get.
+    /// Sequence heaps are read through crate::sequence, never the image.
     pub(crate) fn visit<F>(&self, rel: u32, mut visit: F) -> Result<(),SqlError>
     where F: FnMut(Tid,Vec<Value>) -> Result<bool,SqlError> {
-        let cell = self.0.image.sequences.lock().map_err(|_| offline())?.get(&rel).map(|(_,row)| row.clone());
         for (tid,(_,bytes)) in self.0.image.rows.get(&rel).ok_or_else(corrupt)?.entries() {
-            let row = match &cell {
-                Some(row) if *tid == (0,0) => decode_row(row)?,
-                _ => decode_row(bytes)?,
-            };
-            if !visit(*tid,row)? { return Ok(()); }
+            if !visit(*tid,decode_row(bytes)?)? { return Ok(()); }
         }
         Ok(())
     }
@@ -514,26 +502,10 @@ impl Txn {
         let mut image = match prior {
             Some(root) => root.0.image.clone(),
             None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(),
-                generation: csn, next: 0, bytes: 0, sequences: Arc::new(Mutex::new(BTreeMap::new())),
+                generation: csn, next: 0, bytes: 0,
                 meter: budget.meter.clone(), private: budget.private.clone() },
         };
         let reset = prior.map_or(true, |r| r.changes().schema != schema);
-        if reset && prior.is_some() {
-            // A schema barrier also retires sequence cells of dropped heaps.
-            let cells = image.sequences.lock().map_err(|_| offline())?.clone();
-            image.sequences = Arc::new(Mutex::new(cells));
-            image.sequences.lock().map_err(|_| offline())?.retain(|rel,_| s.heaps.contains_key(rel));
-        }
-        // Redo-only sequence effects bypass the transaction journal.
-        // Fold the latest committed cells into the next directory too.
-        if prior.is_some() {
-            let cells = image.sequences.lock().map_err(|_| offline())?.clone();
-            for (rel,(_,bytes)) in cells {
-                if s.heaps.contains_key(&rel) && image.rows.contains_key(&rel) {
-                    image.apply(&Edit::Row(rel,Some((0,0)),Some(((0,0),bytes))),limit)?;
-                }
-            }
-        }
         for (rel,_) in image.sizes.clone() {
             if !s.heaps.contains_key(&rel) {
                 image.sizes.remove(&rel);

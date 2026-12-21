@@ -346,3 +346,78 @@ fn shared_leaves_are_charged_once() {
     drop(next);
     assert!(budget.live() == 0 && shared > 0);
 }
+
+fn counter_step(c: Counter) -> Result<SequenceChange, SqlError> {
+    let value = if c.called { c.value.checked_add(1).ok_or_else(corrupt)? } else { c.value };
+    if c.called && c.log > 0 {
+        return Ok((Counter { value, called: true, log: c.log - 1 }, None));
+    }
+    Ok((Counter { value, called: true, log: 32 }, Some((value + 32, true))))
+}
+
+fn counter_take(seq: &Sequencer, rel: u32) -> i64 {
+    let mut got = 0;
+    ok(seq.change(rel, &mut |c| {
+        let change = counter_step(c)?;
+        got = change.0.value;
+        Ok(change)
+    }));
+    got
+}
+
+/// Concurrent allocations never repeat, an aborted creator's heap is
+/// never consulted, a crash resumes past every logged value and a clean
+/// shutdown resumes exactly.
+#[test]
+fn sequence_counters_are_shared_and_never_reused() {
+    let dir = scratch("counters");
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.insert(rel, &[Value::Int8(1), Value::Bool(false)]));
+    ok(tx.commit());
+    let mut workers = Vec::new();
+    for _ in 0..8 {
+        let seq = db.sequencer();
+        workers.push(std::thread::spawn(move || (0..100).map(|_| counter_take(&seq, rel)).collect::<Vec<i64>>()));
+    }
+    let mut all = BTreeSet::new();
+    for w in workers {
+        for v in ok(w.join().map_err(|_| corrupt())) { assert!(all.insert(v)); }
+    }
+    assert!(all.len() == 800 && all.iter().next() == Some(&1) && all.iter().last() == Some(&800));
+    let (live, _) = ok(db.sequencer().read(rel));
+    assert!(live.value == 800 && live.called);
+    // An allocation inside an aborted writer still counts.
+    let mut tx = ok(db.begin());
+    assert!(ok(tx.sequencer()).change(rel, &mut counter_step).is_ok());
+    ok(tx.abort());
+    drop(db);
+    let db = open(&dir);
+    let after = counter_take(&db.sequencer(), rel);
+    assert!(after > 801 && after <= 801 + 33);
+    // A handle that outlives the clean shutdown can no longer allocate:
+    // the checkpoint wrote each counter's exact value.
+    let late = db.sequencer();
+    ok(db.close());
+    assert!(late.change(rel, &mut counter_step).is_err());
+    drop(late);
+    let db = open(&dir);
+    assert!(counter_take(&db.sequencer(), rel) == after + 1);
+    // A dropped counter that comes back on rollback carries on without a gap.
+    let mut tx = ok(db.begin());
+    ok(tx.drop_relation(rel));
+    ok(tx.abort());
+    assert!(counter_take(&db.sequencer(), rel) == after + 2);
+    let after = after + 1;
+    // A reader without a handle cannot allocate.
+    let mut tx = ok(db.begin());
+    let image = ok(tx.prepare_image(None, &Budget::new(1 << 20), 1, 1));
+    ok(tx.abort());
+    let Some(image) = image else { panic!("no image") };
+    let mut reader = Txn::reader(image);
+    assert!(reader.sequencer().is_err() && reader.denied());
+    assert!(reader.sequence_read(rel).is_err());
+    reader.attach_sequencer(Some(db.sequencer()));
+    assert!(ok(reader.sequence_read(rel)).0.value == after + 1);
+}
