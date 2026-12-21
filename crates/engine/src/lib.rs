@@ -63,7 +63,7 @@ mod extras;
 mod arrays;
 mod settings;
 mod srf;
-pub use settings::{Settings, micros};
+pub use settings::{Settings, TRANSACTION_TIMEOUT, micros};
 mod join;
 use query::Execution;
 use dml::InsertPlan;
