@@ -36,16 +36,18 @@ pub struct Settings {
     application: String,
     pub zone: types::Zone,
     timeout: i64,
+    pub lock_timeout: u64,
+    pub deadlock_timeout: u64,
     deadline: Option<i64>,
     standby: bool,
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);31] = [
+const DEFAULTS: [(&str,&str);32] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
-    ("lock_timeout","0"), ("idle_in_transaction_session_timeout","0"), ("transaction_timeout","0"),
+    ("lock_timeout","0"), ("deadlock_timeout","1s"), ("idle_in_transaction_session_timeout","0"), ("transaction_timeout","0"),
     ("row_security","on"), ("synchronize_seqscans","on"), ("check_function_bodies","on"),
     ("xmloption","content"), ("client_min_messages","notice"), ("default_tablespace",""),
     ("default_table_access_method","heap"), ("password_encryption","scram-sha-256"),
@@ -60,7 +62,7 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, deadline: None, standby: false, queried: false }
+        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, standby: false, queried: false }
     }
 
     pub fn connection(&mut self, enabled: bool, suites: &str, encrypted: bool, cipher: &str, addr: String, port: u16) {
@@ -208,19 +210,36 @@ impl Settings {
                 "off"|"false"|"0"|"no" => "off".to_string(),
                 _ => return Err(bad()),
             },
-            "statement_timeout" => {
+            "statement_timeout"|"lock_timeout"|"deadlock_timeout" => {
                 let n = lower.trim_end_matches(|c: char| c.is_ascii_alphabetic());
                 let unit = lower.get(n.len()..).ok_or_else(bad)?;
                 let factor = match unit { ""|"ms" => 1, "s" => 1000, "min" => 60000, "h" => 3600000, _ => return Err(bad()) };
-                let ms = n.trim().parse::<i32>().ok().and_then(|x| x.checked_mul(factor)).filter(|x| *x >= 0).ok_or_else(bad)?;
-                self.timeout = ms as i64 * 1000;
+                // PostgreSQL: integer overflow is an invalid value with a
+                // hint; an in-range value below the minimum is out of range.
+                let wide = n.trim().parse::<i64>().map_err(|_| bad())?;
+                let ms = wide.checked_mul(factor).and_then(|x| i32::try_from(x).ok()).ok_or_else(|| {
+                    let mut e = bad();
+                    e.hint = Some("Value exceeds integer range.".to_string());
+                    e
+                })?;
+                let least = if key == "deadlock_timeout" { 1 } else { 0 };
+                if ms < least {
+                    return Err(SqlError::new("22023",format!(
+                        "{} ms is outside the valid range for parameter \"{}\" ({} ms .. 2147483647 ms)",ms,key,least)));
+                }
+                let wait = u64::try_from(ms).map_err(|_| bad())?;
+                match key {
+                    "lock_timeout" => self.lock_timeout = wait,
+                    "deadlock_timeout" => self.deadlock_timeout = wait,
+                    _ => self.timeout = i64::from(ms).saturating_mul(1000),
+                }
                 if ms == 0 { "0".to_string() }
                 else if ms % 60000 == 0 { format!("{}min",ms/60000) }
                 else if ms % 1000 == 0 { format!("{}s",ms/1000) }
                 else { format!("{}ms",ms) }
             }
             "extra_float_digits" if matches!(raw.parse::<i32>(),Ok(-15..=3)) => raw.to_string(),
-            "lock_timeout"|"idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
+            "idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
             "synchronize_seqscans"|"row_security"|"check_function_bodies" if matches!(lower.as_str(),"off"|"false"|"on"|"true") => lower,
             "xmloption" if lower=="content" => lower,
             "password_encryption" if lower=="scram-sha-256" => lower,

@@ -28,16 +28,28 @@ type Pair = (Vec<u8>,Tid);
 /// roots share it: when it is built or copied, and released on its last
 /// drop. Pinned old roots therefore cost only the leaves they no longer
 /// share with newer ones.
+///
+/// A private write set has its own meter, so it never consumes the reader
+/// budget. Its parent is the pool shared by all private sets; `cap`
+/// bounds that pool.
 #[derive(Default)]
-struct Meter {
+pub(crate) struct Meter {
     live: AtomicUsize,
     peak: Mutex<usize>,
+    parent: Option<Arc<Meter>>,
+    cap: usize,
 }
 
 impl Meter {
-    fn add(&self, n: usize) { self.live.fetch_add(n, Ordering::Relaxed); }
-    fn sub(&self, n: usize) { self.live.fetch_sub(n, Ordering::Relaxed); }
-    fn live(&self) -> usize { self.live.load(Ordering::Relaxed) }
+    pub(crate) fn add(&self, n: usize) {
+        self.live.fetch_add(n, Ordering::Relaxed);
+        if let Some(p) = &self.parent { p.add(n); }
+    }
+    pub(crate) fn sub(&self, n: usize) {
+        self.live.fetch_sub(n, Ordering::Relaxed);
+        if let Some(p) = &self.parent { p.sub(n); }
+    }
+    pub(crate) fn live(&self) -> usize { self.live.load(Ordering::Relaxed) }
     fn note_peak(&self) {
         if let Ok(mut peak) = self.peak.lock() { *peak = (*peak).max(self.live()); }
     }
@@ -106,7 +118,14 @@ impl<K: Ord + Clone,V: Clone> Pages<K,V> where (K,V): Weigh + Clone {
     fn change(&mut self, key: K, value: Option<V>, meter: &Arc<Meter>) -> Result<Option<V>,SqlError> {
         if self.0.is_empty() { self.0.push(Arc::new(Leaf { items: Vec::new(), bytes: 0, meter: meter.clone() })); }
         let i = self.page(&key).min(self.0.len().saturating_sub(1));
-        let page = Arc::make_mut(self.0.get_mut(i).ok_or_else(corrupt)?);
+        let slot = self.0.get_mut(i).ok_or_else(corrupt)?;
+        // A private directory copies a published leaf onto its own meter
+        // before editing, even when it happens to hold the last reference.
+        if !Arc::ptr_eq(&slot.meter,meter) {
+            meter.add(slot.bytes);
+            *slot = Arc::new(Leaf { items: slot.items.clone(), bytes: slot.bytes, meter: meter.clone() });
+        }
+        let page = Arc::make_mut(slot);
         let pos = page.items.binary_search_by(|(k,_)| k.cmp(&key));
         let old = match (pos,value) {
             (Ok(n),Some(v)) => {
@@ -215,6 +234,8 @@ struct Image {
     /// Logical size of the complete image, shared leaves included.
     bytes: usize,
     meter: Arc<Meter>,
+    /// Pool of all private write sets forked from this lineage.
+    private: Arc<Meter>,
 }
 
 impl Image {
@@ -243,11 +264,19 @@ impl Image {
         Ok(())
     }
 
-    /// Grow the logical size. The limit applies to the shared meter,
-    /// which already holds the published root and every pinned one.
+    /// Grow the logical size. The limit applies to the image's meter:
+    /// for a published image the shared meter, which already holds the
+    /// published root and every pinned one; for a private image only that
+    /// transaction's own copies, and then the private pool is capped too.
+    /// `usize::MAX` means unlimited (a REPEATABLE READ private set).
     fn charge(&mut self, n: usize, limit: usize) -> Result<(),SqlError> {
         self.bytes = self.bytes.checked_add(n).ok_or_else(full)?;
         if self.meter.live() > limit { return Err(full()); }
+        if limit != usize::MAX {
+            if let Some(pool) = &self.meter.parent {
+                if pool.live() > pool.cap { return Err(full()); }
+            }
+        }
         Ok(())
     }
 
@@ -300,12 +329,19 @@ impl Image {
 pub struct Budget {
     limit: usize,
     meter: Arc<Meter>,
+    private: Arc<Meter>,
     shadow: bool,
 }
 
 impl Budget {
+    /// Private write sets draw on a separate pool of the same size, so a
+    /// large writer can neither disable the published image nor exhaust
+    /// the reader budget.
     pub fn new(limit: usize) -> Self { Self { limit, meter: Arc::new(Meter::default()),
+        private: Arc::new(Meter { cap: limit, ..Meter::default() }),
         shadow: std::env::var("KRAIT_SNAPSHOT_CHECK").is_ok() } }
+    /// Bytes currently held by private write sets.
+    pub fn private_live(&self) -> usize { self.private.live() }
     pub fn peak(&self) -> usize { self.meter.peak.lock().map_or(0, |p| *p) }
     pub fn limit(&self) -> usize { self.limit }
     /// Bytes currently held by published and pinned roots.
@@ -344,6 +380,46 @@ impl SnapshotGuard {
     pub fn bytes(&self) -> usize { self.0.logical }
     pub fn row_id(&self, rel: u32, tid: Tid) -> Option<RowId> {
         self.0.image.rows.get(&rel)?.get(&tid).map(|r| r.0)
+    }
+
+    /// A new meter for one transaction's private write set.
+    pub(crate) fn private_meter(&self) -> Arc<Meter> {
+        Arc::new(Meter { parent: Some(self.0.image.private.clone()), ..Meter::default() })
+    }
+
+    /// A private directory shares leaves with its base until first edit.
+    /// Its directory and every leaf it copies are charged to `meter`.
+    pub(crate) fn fork(&self,meter:&Arc<Meter>) -> Result<Self,SqlError> {
+        let mut image = self.0.image.clone();
+        image.meter = meter.clone();
+        let charge = image.directory();
+        let prior = self.changes();
+        let changes = ChangeBatch { xid:0, csn:prior.csn, end:prior.end, schema:prior.schema,
+            reset:false, edits:Vec::new() };
+        image.meter.add(charge);
+        Ok(Self(Arc::new(Root { image,charge,logical:self.bytes(),changes })))
+    }
+
+    /// No other guard or reader shares this root, so it can be staged.
+    pub(crate) fn unique(&mut self) -> bool { Arc::get_mut(&mut self.0).is_some() }
+
+    pub(crate) fn stage(&mut self,edit:&Edit,limit:usize) -> Result<(),SqlError> {
+        Arc::get_mut(&mut self.0).ok_or_else(corrupt)?.image.apply(edit,limit)
+    }
+
+    pub(crate) fn encoded_key(&self,rel:u32,key:&[Value]) -> Result<Vec<u8>,SqlError> {
+        self.0.image.indexes.get(&rel).ok_or_else(corrupt)?.spec.key(key)
+    }
+
+    /// The same byte allocation survives exactly while that version does.
+    /// Even a no-op UPDATE allocates a fresh version. A move keeps the ID.
+    pub(crate) fn follow(&self, prior:&Self,rel:u32,tid:Tid) -> Result<Option<(Tid,bool)>,SqlError> {
+        let (id,old) = prior.0.image.rows.get(&rel).and_then(|p|p.get(&tid)).ok_or_else(corrupt)?;
+        let rows = self.0.image.rows.get(&rel).ok_or_else(locks::stale)?;
+        if let Some((now,bytes)) = rows.get(&tid) {
+            if now == id { return Ok(Some((tid,!Arc::ptr_eq(old,bytes)))); }
+        }
+        Ok(rows.entries().find(|(_,pair)| pair.0 == *id).map(|(t,_)|(*t,true)))
     }
 
     /// The candidate is never shared before force. Filling the exclusive
@@ -439,7 +515,7 @@ impl Txn {
             Some(root) => root.0.image.clone(),
             None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(),
                 generation: csn, next: 0, bytes: 0, sequences: Arc::new(Mutex::new(BTreeMap::new())),
-                meter: budget.meter.clone() },
+                meter: budget.meter.clone(), private: budget.private.clone() },
         };
         let reset = prior.map_or(true, |r| r.changes().schema != schema);
         if reset && prior.is_some() {

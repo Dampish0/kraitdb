@@ -4,6 +4,8 @@ Use a disposable cluster. A step that would wait for a future client
 packet fails by socket timeout. Portal steps retain exact DataRow frames.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import time
 from contextlib import ExitStack
 import json
 from pathlib import Path
@@ -22,6 +24,7 @@ create table iso_pair(k int primary key, v int, payload text);
 create index iso_value on iso_pair(v);
 create sequence iso_counter;
 create table iso_child(k int references iso_pair(k));
+create table iso_defer(k int references iso_pair(k) deferrable initially deferred);
 create function iso_move() returns integer language plpgsql as $$
 begin update iso_pair set v=v-10 where k=1; return 30; end $$;
 create function iso_total() returns bigint language sql stable as 'select sum(v) from iso_pair';
@@ -31,9 +34,9 @@ alter table iso_pair enable row level security;
 create policy iso_positive on iso_pair using (v > 0);
 create policy iso_even on iso_pair as restrictive using (k < 10)
 """
-CLEAN = ("drop function iso_total(); drop function iso_move(); drop table iso_child; "
+CLEAN = ("drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
          "drop table iso_pair; drop sequence iso_counter; drop role iso_reader")
-RESET = "delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
+RESET = "delete from iso_defer; delete from iso_child; delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
 VISIBLE = "select k,v from iso_pair where k<10 order by k"
 BALANCE = "select sum(v) from iso_pair where k<10"
 
@@ -118,6 +121,59 @@ def schedules():
                          ("r", "rollback to x"), ("w", "delete from iso_pair"), ("r", PAIR), ("r", "commit")]
 
 
+    row = "select k from iso_pair where k=1 for "
+    modes = ["key share", "share", "no key update", "update"]
+    for first in modes:
+        for second in modes:
+            yield f"matrix/{first}/{second}", [
+                ("r", "begin"), ("r", row + first), ("s", row + second + " nowait"),
+                ("s", row + second + " skip locked"), ("r", "rollback")]
+    change = "update iso_pair set v=v+1 where k=1"
+    other = "update iso_pair set v=v+1 where k=2"
+    for level in ("begin", RR):
+        yield "disjoint/" + level, [("r", level), ("s", level), ("s", PAIR), ("r", change),
+            ("s", other), ("w", PAIR), ("s", "commit"), ("r", PAIR), ("r", "commit"), ("w", PAIR)]
+        for label, probe in [
+            ("assign", change + " returning v"),
+            ("filter", "delete from iso_pair where v=40 returning k"),
+            ("lock", "select v from iso_pair where k=1 for update"),
+            ("join", "select a.v,b.v from iso_pair a join iso_pair b on b.k=a.k+1 where a.k=1 for update of a"),
+        ]:
+            yield label + "/" + level, [("r", level), ("r", PAIR), ("w", "begin"), ("w", change),
+                ("r", "@wait " + probe), ("w", "commit"), ("r", "@drain"), ("r", "rollback")]
+    ins = "insert into iso_pair values(3,10,'x')"
+    child = "insert into iso_child values(1)"
+    delete = "delete from iso_pair where k=1"
+    for decision in ("commit", "rollback"):
+        yield "deferred/" + decision, [
+            ("w", "begin"), ("w", delete), ("r", "begin"), ("r", "insert into iso_defer values(1)"),
+            ("r", "@wait commit"), ("w", decision), ("r", "@drain"), ("s", "select k from iso_defer")]
+        for label, first, second in [
+            ("upsert", ins, ins + " on conflict(k) do update set v=iso_pair.v+1 returning v"),
+            ("unique", ins, ins), ("fk-parent", delete, child), ("fk-child", child, delete),
+            ("table", "lock table iso_pair in share mode", change),
+            ("upgrade", row + "share", row + "update"),
+            ("moving", "update iso_pair set payload=repeat('x',5200),v=99 where k=1", change+" returning v"),
+            ("vanished", delete, change+" returning v"),
+            ("fk-upgrade", "update iso_pair set payload='z' where k=1; " + delete, child),
+            ("fk-rekey", "update iso_pair set payload='z' where k=1; update iso_pair set k=5 where k=1", child),
+            ("fk-relock", "update iso_pair set payload='z' where k=1; " + row + "update", child),
+        ]:
+            yield label + "/" + decision, [("w", "begin"), ("w", first),
+                ("r", "@wait " + second), ("w", decision), ("r", "@drain"), ("s", PAIR)]
+    yield "fk-convert", [("w","begin"),("w","update iso_pair set payload='z' where k=1"),
+        ("r","begin"),("r",child),("w","@wait "+delete),("r","commit"),("w","@drain"),
+        ("w","rollback"),("s",PAIR),("s","select k from iso_child")]
+    yield "skip/limit", [("r","begin"),("r",row+"update"),
+        ("s","select k from iso_pair order by k limit 1 for update skip locked"),("r","rollback")]
+    yield "timeout", [("r","begin"),("r",change),("s","set lock_timeout='60ms'"),("s",change),("r","rollback")]
+    yield "downgrade", [("r","begin"),("r",row+"share"),("r","savepoint x"),("r",row+"update"),
+        ("r","rollback to x"),("s",row+"share nowait"),("s",row+"update nowait"),("r","rollback")]
+    yield "deadlock", [("r","set deadlock_timeout='200ms'"),("r","begin"),("s","begin"),
+        ("r",change),("s",other),("r","@wait "+other),("s","@wait "+change),
+        ("r","@drain"),("s","@drain"),("s","commit"),("r","rollback"),("w",PAIR)]
+
+
 def run(conn, sql):
     if sql == "@disconnect":
         conn.sock.close()
@@ -131,7 +187,7 @@ def run(conn, sql):
     rows = []
     for r in result:
         if r.error:
-            assert r.error["C"] in ("40001", "22012"), (sql, r.error)
+            assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01"), (sql, r.error)
             rows.append(r.error["C"])
         else:
             rows.append(r.rows if r.columns else r.tag)
@@ -159,10 +215,20 @@ def main():
                 run(admin, RESET)
                 with ExitStack() as stack:
                     sessions = {n: stack.enter_context(connect()) for n in "rsw"}
+                    pool = stack.enter_context(ThreadPoolExecutor(2))
+                    waits = {}
                     results = []
                     for i, (n, sql) in enumerate(steps):
                         try:
-                            result = run(sessions[n], sql)
+                            if sql.startswith("@wait "):
+                                waits[n] = pool.submit(run, sessions[n], sql[6:])
+                                time.sleep(.045)
+                                assert not waits[n].done(), waits[n].result()
+                                result = "blocked"
+                            elif sql == "@drain":
+                                result = waits.pop(n).result(timeout=2)
+                            else:
+                                result = run(sessions[n], sql)
                             if not args.record:
                                 assert result == expected[name][i], (expected[name][i], result)
                         except Exception as exc:

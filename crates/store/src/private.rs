@@ -1,0 +1,295 @@
+//! A writer edits a private COW directory. Installation replays values
+//! and index keys, never SQL. A private TID remains stable until replay,
+//! where earlier moves and inserts determine the actual physical TID.
+//!
+//! A private set is charged to its own meter (copied leaves, directory,
+//! and the `edits`/`log` copies), never to the reader budget. When a READ
+//! COMMITTED set would exceed its allowance, or when no published image
+//! is available to check against, the writer is denied: the session
+//! discards the statement and reruns it on the serialized path, which
+//! replays the earlier private changes first.
+use super::*;
+use crate::snapshot::Meter;
+use locks::{Client,Resource};
+use types::Value;
+
+enum Change {
+    Row(u32,Tid,bool,Option<Vec<Value>>),
+    Pair(u32,u32,Tid,Vec<Value>,bool),
+}
+
+#[derive(Default)]
+pub(crate) struct Writes {
+    pub enabled: bool,
+    base: Option<SnapshotGuard>,
+    pub edits: Vec<(CommandId,Edit)>,
+    log: Vec<Change>,
+    /// Estimated bytes of each `edits`/`log` pair, charged to `meter`.
+    sizes: Vec<usize>,
+    bytes: usize,
+    meter: Option<Arc<Meter>>,
+    touched: BTreeSet<(u32,Tid)>,
+    next: u32,
+    /// The last constraint overlay: published CSN, edits staged, image.
+    /// Boxed so that `Writes`, and every frame holding a `Txn`, stays small.
+    checked: std::cell::Cell<Option<Box<(Csn,usize,SnapshotGuard)>>>,
+}
+
+impl Drop for Writes {
+    fn drop(&mut self) {
+        if let Some(m) = &self.meter { m.sub(self.bytes); }
+    }
+}
+
+/// One edit plus its logical copy: encoded payload twice and overhead.
+fn weight(e:&Edit) -> usize {
+    let payload = match e {
+        Edit::Row(_,_,Some((_,v))) | Edit::Pair(_,v,..) => v.len(),
+        Edit::Row(..) => 0,
+    };
+    payload.saturating_mul(2).saturating_add(160)
+}
+
+/// Private inserts carry a synthetic slot that no physical page has.
+/// Nobody else can see such a row, so it never needs a tuple lock.
+fn synthetic(tid:Tid) -> bool { tid.1 == u16::MAX }
+
+impl Txn {
+    pub fn participate(&mut self,client:Client,write:bool) {
+        self.locks = Some(client);
+        self.private.enabled |= write;
+    }
+
+    fn view(&self) -> Result<&SnapshotGuard,SqlError> {
+        self.snapshot.as_ref().ok_or_else(corrupt)
+    }
+
+    /// Deny private execution. The session reruns the statement under
+    /// the installer lease after rolling back to the statement start.
+    fn fallback(&self) -> SqlError {
+        self.deny();
+        SqlError::new("53200","private write set moved to the serialized path".to_string())
+    }
+
+    fn spill(&self,e:SqlError) -> SqlError {
+        if e.code == "53200" { self.fallback() } else { e }
+    }
+
+    /// READ COMMITTED sets may use a quarter of the reader budget. A
+    /// REPEATABLE READ set is not capped: its cut cannot move to the
+    /// physical transaction without a serialization failure.
+    fn allowance(&self) -> usize {
+        if self.locks.as_ref().map_or(false,|l|l.repeatable) { usize::MAX } else { self.journal.limit / 4 }
+    }
+
+    fn latest(&self,l:&Client) -> Result<SnapshotGuard,SqlError> {
+        l.manager.latest()?.ok_or_else(||self.fallback())
+    }
+
+    /// Restaging an admitted set is never refused. The next new edit
+    /// checks the allowance again.
+    fn overlay(&self,base:SnapshotGuard) -> Result<SnapshotGuard,SqlError> {
+        if !self.pending() { return Ok(base); }
+        let meter = self.private.meter.as_ref().ok_or_else(corrupt)?;
+        let mut image = base.fork(meter)?;
+        for (_,e) in &self.private.edits { image.stage(e,usize::MAX)?; }
+        Ok(image)
+    }
+
+    pub(crate) fn rebase(&mut self,root:SnapshotGuard) -> Result<(),SqlError> {
+        if self.view()?.changes().csn == root.changes().csn { return Ok(()); }
+        // The constraint overlay of an older root would only pin it.
+        *self.private.checked.get_mut() = None;
+        self.snapshot = Some(self.overlay(root.clone())?);
+        self.private.base = if self.pending() { Some(root) } else { None };
+        Ok(())
+    }
+
+    pub(crate) fn rewind_private(&mut self,n:usize) -> Result<(),SqlError> {
+        if self.private.edits.len() == n { return Ok(()); }
+        let removed = self.private.sizes.get(n..).map_or(0,|t|t.iter().fold(0usize,|a,b|a.saturating_add(*b)));
+        if let Some(m) = &self.private.meter { m.sub(removed); }
+        self.private.bytes = self.private.bytes.saturating_sub(removed);
+        self.private.sizes.truncate(n);
+        *self.private.checked.get_mut() = None;
+        self.private.edits.truncate(n);
+        self.private.log.truncate(n);
+        self.private.touched.clear();
+        for change in &self.private.log {
+            if let Change::Row(rel,tid,..) = change { self.private.touched.insert((*rel,*tid)); }
+        }
+        let root = self.private.base.clone().ok_or_else(corrupt)?;
+        self.snapshot = Some(self.overlay(root)?);
+        if n == 0 { self.private.base = None; }
+        Ok(())
+    }
+
+    fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
+        if !self.pending() {
+            let root = self.view()?.clone();
+            let meter = match &self.private.meter {
+                Some(m) => m.clone(),
+                None => root.private_meter(),
+            };
+            self.private.meter = Some(meter.clone());
+            self.snapshot = Some(root.fork(&meter)?);
+            self.private.base = Some(root);
+        }
+        let size = weight(&e);
+        self.private.meter.as_ref().ok_or_else(corrupt)?.add(size);
+        self.private.bytes = self.private.bytes.saturating_add(size);
+        self.private.sizes.push(size);
+        self.private.log.push(change);
+        self.private.edits.push((self.journal.command,e.clone()));
+        let limit = self.allowance();
+        let staged = self.snapshot.as_mut().ok_or_else(corrupt)?.stage(&e,limit);
+        staged.map_err(|x|self.spill(x))
+    }
+
+    pub(crate) fn stage(&mut self,rel:u32,old:Option<Tid>,row:Option<&[Value]>) -> Result<Tid,SqlError> {
+        let tid = match old {
+            Some(t) => t,
+            None => {
+                self.private.next = self.private.next.checked_add(1)
+                    .ok_or_else(||SqlError::new("54000","private tuple limit exceeded".to_string()))?;
+                // Physical slot numbers are bounded by the 8 KiB page.
+                (self.private.next,u16::MAX)
+            }
+        };
+        let new = row.map(encode_row).transpose()?.map(|bytes|(tid,bytes));
+        self.append_private(Edit::Row(rel,old,new),Change::Row(rel,tid,old.is_none(),row.map(|v|v.to_vec())))?;
+        self.private.touched.insert((rel,tid));
+        Ok(tid)
+    }
+
+    pub fn membership(&mut self,heap:u32,index:u32,key:&[Value],tid:Tid,add:bool) -> Result<bool,SqlError> {
+        if !self.private.enabled || self.temp.contains(index) { return self.index_edit(index,key,tid,add); }
+        let bytes = self.view()?.encoded_key(index,key)?;
+        self.append_private(Edit::Pair(index,bytes,tid,add),Change::Pair(heap,index,tid,key.to_vec(),add))?;
+        Ok(true)
+    }
+
+    pub fn relation(&self,oid:u32,mode:u8,how:u8,name:&str) -> Result<(),SqlError> {
+        if let Some(l) = &self.locks {
+            if !self.temp.contains(oid) {
+                l.acquire(Resource::Table(oid),mode,how,name)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn reserve(&self,index:u32,key:Vec<u8>) -> Result<(),SqlError> {
+        if let Some(l) = &self.locks {
+            if self.private.enabled && !self.temp.contains(index) {
+                l.acquire(Resource::Key(index,key),locks::UPDATE,locks::WAIT,"unique index")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Check constraint probes against the latest committed owner even
+    /// on RR. The caller retains its original statement view.
+    pub fn constraint_view(&self,rel:u32) -> Result<Option<Txn>,SqlError> {
+        if !self.private.enabled || self.temp.contains(rel) { return Ok(None); }
+        let l = self.locks.as_ref().ok_or_else(corrupt)?;
+        let latest = self.latest(l)?;
+        if latest.changes().csn == self.view()?.changes().csn { return Ok(None); }
+        let mut tx = Txn::reader(self.checked(latest)?);
+        tx.locks = self.locks.clone();
+        tx.private.touched = self.private.touched.clone();
+        Ok(Some(tx))
+    }
+
+    /// Checks against a newer root reuse the previous overlay of that
+    /// root and stage only the edits added since, so a stale writer's N
+    /// checks restage O(N) edits rather than O(N²).
+    fn checked(&self,latest:SnapshotGuard) -> Result<SnapshotGuard,SqlError> {
+        let csn = latest.changes().csn;
+        let total = self.private.edits.len();
+        let mut reuse = match self.private.checked.take() {
+            Some(cached) if cached.0 == csn && cached.1 <= total => Some(cached),
+            _ => None,
+        };
+        if let Some(cached) = &mut reuse { if !cached.2.unique() { reuse = None; } }
+        let image = match reuse {
+            Some(cached) => {
+                let (_,n,mut image) = *cached;
+                for (_,e) in self.private.edits.get(n..).ok_or_else(corrupt)? { image.stage(e,usize::MAX)?; }
+                image
+            }
+            None => self.overlay(latest)?,
+        };
+        self.private.checked.set(Some(Box::new((csn,total,image.clone()))));
+        Ok(image)
+    }
+
+    pub fn refresh_write(&mut self) -> Result<(),SqlError> {
+        if self.private.enabled {
+            let l = self.locks.clone().ok_or_else(corrupt)?;
+            if !l.repeatable {
+                let root = self.latest(&l)?;
+                self.rebase(root)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// None means skipped or deleted. An unchanged candidate needs no
+    /// re-evaluation of potentially volatile predicates. A row this
+    /// transaction already changed is still locked in the requested mode:
+    /// a non-key update followed by a delete or key change must convert
+    /// NO KEY UPDATE to UPDATE, which waits for foreign key probes.
+    pub fn lock_row(&self,rel:u32,tid:Tid,mode:u8,how:u8,name:&str)
+        -> Result<Option<(Tid,Option<Vec<Value>>)>,SqlError> {
+        let same = Some((tid,None));
+        let Some(l) = &self.locks else { return Ok(same); };
+        if self.temp.contains(rel) || synthetic(tid) { return Ok(same); }
+        let Some(view) = &self.snapshot else { return Ok(same); };
+        let id = view.row_id(rel,tid).ok_or_else(corrupt)?;
+        if !l.acquire(Resource::Row(rel,id.generation,id.slot),mode,how,name)? { return Ok(None); }
+        // Our own version is authoritative; nobody else could change it.
+        if self.private.touched.contains(&(rel,tid)) { return Ok(same); }
+        let latest = self.latest(l)?;
+        match latest.follow(view,rel,tid)? {
+            Some((_,false)) => Ok(same),
+            _ if l.repeatable => Err(locks::stale()),
+            None => Ok(None),
+            Some((t,true)) => Ok(Some((t,Some(latest.get(rel,t)?.ok_or_else(corrupt)?)))),
+        }
+    }
+
+    /// Translate private savepoints before replaying their next change.
+    /// No lock acquisition or user expression is allowed under installation.
+    pub fn replay(&self,writer:&mut Txn,marks:&mut [Mark]) -> Result<(),SqlError> {
+        writer.journal.limit = self.journal.limit;
+        let mut moved = BTreeMap::new();
+        let mut marks = marks.iter_mut().peekable();
+        for n in 0..=self.private.log.len() {
+            while marks.peek().map_or(false,|m|m.intents==n) {
+                let m = marks.next().ok_or_else(corrupt)?;
+                let mut physical = writer.mark();
+                physical.locks = m.locks;
+                physical.temporary = m.temporary;
+                *m = physical;
+            }
+            let Some(change) = self.private.log.get(n) else { break; };
+            writer.journal.command = self.private.edits.get(n).ok_or_else(corrupt)?.0;
+            match change {
+                Change::Row(rel,t,insert,row) => {
+                    let tid = moved.get(&(*rel,*t)).copied().unwrap_or(*t);
+                    if let Some(values) = row {
+                        let physical = if *insert { writer.insert(*rel,values)? }
+                            else { writer.update(*rel,tid,values)? };
+                        moved.insert((*rel,*t),physical);
+                    } else { writer.delete(*rel,tid)?; }
+                }
+                Change::Pair(heap,index,t,key,add) => {
+                    let tid = moved.get(&(*heap,*t)).copied().unwrap_or(*t);
+                    if !writer.index_edit(*index,key,tid,*add)? { return Err(corrupt()); }
+                }
+            }
+        }
+        if marks.next().is_some() { return Err(corrupt()); }
+        Ok(())
+    }
+}

@@ -5,6 +5,8 @@ mod index;
 mod recovery;
 mod replication;
 mod txn;
+pub mod locks;
+mod private;
 mod snapshot;
 pub use snapshot::{Budget, ChangeBatch, CommandId, Csn, Edit, RowId, SnapshotGuard, TransactionId};
 mod temp;

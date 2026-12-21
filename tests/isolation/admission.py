@@ -128,6 +128,72 @@ def batch_texts(connect):
     ok(w, "drop function atom_f(); drop table atom_t")
 
 
+def join_locks(connect):
+    """Locking joins use index paths and probes instead of a cross
+    product, and lock only the rows they return. Bounds are loose:
+    a cross product of 3,000 x 3,000 rows takes many seconds."""
+    w, a = connect(), connect()
+    ok(w, "create table lj1(id int primary key, v int); create table lj2(id int primary key, w int); "
+          "insert into lj1 select g, g from generate_series(1,3000) g; "
+          "insert into lj2 select g, g from generate_series(1,3000) g")
+    cases = [
+        ("select lj1.id from lj1 join lj2 on lj1.id=lj2.id where lj1.id=7 for update of lj1", [["7"]], .5),
+        ("select lj1.id from lj1, lj2 where lj1.id=lj2.id and lj1.id between 10 and 12 for update",
+         [["10"], ["11"], ["12"]], .5),
+        ("select lj1.id from lj1 join lj2 on lj2.id=lj1.v for update of lj1", 3000, 3),
+    ]
+    for sql, rows, bound in cases:
+        ok(w, "begin")
+        start = time.monotonic()
+        result = rows_or_code(w, sql)
+        elapsed = time.monotonic() - start
+        ok(w, "rollback")
+        if isinstance(rows, int):
+            assert isinstance(result, list) and len(result) == rows, (sql, result)
+        else:
+            assert result == rows, (sql, result)
+        assert elapsed < bound, (sql, elapsed)
+    # Only returned rows are locked: other rows stay free.
+    ok(w, "begin")
+    assert ok(w, "select lj1.id from lj1 join lj2 on lj1.id=lj2.id where lj1.id=7 for update") == [["7"]]
+    assert ok(a, "select id from lj1 where id=8 for update nowait") == [["8"]]
+    assert ok(a, "select id from lj2 where id=8 for update nowait") == [["8"]]
+    assert rows_or_code(a, "select id from lj2 where id=7 for update nowait") == "55P03"
+    ok(w, "rollback")
+    ok(w, "drop table lj1, lj2")
+
+
+def jobs(addr):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    start = Barrier(8, timeout=10)
+
+    def worker(_):
+        with pgclient.connect(*addr, timeout=10) as c:
+            start.wait()
+            taken = []
+            while True:
+                result = ok(c, "begin; select k from iso_jobs order by k limit 1 for update skip locked")
+                if not result:
+                    ok(c, "rollback")
+                    return taken
+                key = int(result[0][0])
+                assert ok(c, f"delete from iso_jobs where k={key} returning k") == result
+                ok(c, "commit")
+                taken.append(key)
+
+    with pgclient.connect(*addr, timeout=10) as admin:
+        ok(admin, "create table iso_jobs(k int primary key); "
+                  "insert into iso_jobs select g from generate_series(1,1000) g")
+        with ThreadPoolExecutor(8) as pool:
+            batches = list(pool.map(worker, range(8)))
+        assert all(batches) and sorted(k for group in batches for k in group) == list(range(1,1001))
+        assert not ok(admin, "select k from iso_jobs")
+        ok(admin, "drop table iso_jobs")
+        print("8 workers drained 1000 distinct jobs", list(map(len,batches)))
+
+
 def main(port):
     addr = ("127.0.0.1", port)
     with ExitStack() as stack:
@@ -141,6 +207,8 @@ def main(port):
         for c in (a, b, x, y):
             send(c, "begin; update fifo set i=i+1")
             blocked(c)
+        assert ok(d, "select count(*) from pg_locks where not granted") == [["4"]]
+        assert ok(d, "select count(*) from pg_stat_activity where wait_event_type='Lock'") == [["4"]]
         send(d, "delete from fifo")
         assert drain(d) == ["57014"]
         with socket.create_connection(addr, timeout=3) as sock:
@@ -169,8 +237,10 @@ def main(port):
         schema_pin(connect)
         barrier_retry(connect)
         batch_texts(connect)
+        join_locks(connect)
+        jobs(addr)
         print("FIFO, cancel, timeout, disconnect, ParseComplete, DDL barrier, serializable, "
-              "routine/trigger DDL pins, barrier retry, batch texts passed")
+              "routine/trigger DDL pins, barrier retry, batch texts, join locks passed")
 
 
 if __name__ == "__main__":

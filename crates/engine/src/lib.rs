@@ -26,7 +26,7 @@ mod index;
 mod stored;
 mod access;
 mod explain;
-use store::{Options, Store, Txn};
+use store::{Options, Store, Txn, locks};
 mod bind;
 mod params;
 mod snapshot;
@@ -555,7 +555,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::LockShare(_) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
         self.dirty |= writes;
         let mut result = self.run(statement).and_then(|result| {
             self.check_cancel()?;
@@ -591,8 +591,9 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        if !name.is_empty() { self.tx()?.deny(); }
-        if !name.is_empty() && (self.tx()?.read_view() || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
+        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE") && self.tx()?.private_writer();
+        if !name.is_empty() && !private { self.tx()?.deny(); }
+        if !name.is_empty() && ((!private && self.tx()?.read_view()) || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
         }
         Ok(())
@@ -671,10 +672,13 @@ impl Engine {
             Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
             Statement::Routine(src) => self.utility(src),
             Statement::Call(expr) => self.call(expr),
-            Statement::LockShare(names) => {
-                // A transaction already reserves the single writer for its lifetime.
+            Statement::LockTable(names,mode,nowait) => {
                 if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }
-                for n in names { self.table_right(self.lookup(n)?,"select",&[])?; }
+                for n in names {
+                    let t = self.lookup(n)?;
+                    self.table_right(t,if *mode == 0 { "select" } else { "update" },&[])?;
+                    self.tx()?.relation(t.oid,*mode,u8::from(*nowait),&t.name)?;
+                }
                 Ok(QueryResult::command("LOCK TABLE".to_string()))
             }
             Statement::ViewOwner(n,materialized,role) => {
@@ -1089,6 +1093,9 @@ impl Engine {
             assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
         let policy = self.row_filter(table,op,false)?;
         let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
+        let key_change = assignments.map_or(true,|values|table.indexes.iter().any(|ix|
+            ix.unique() && ix.eligible() && values.iter().any(|(i,_)|ix.keys.contains(i))));
+        let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
         let mut collect = |tid,old:Row| -> Result<bool,SqlError> {
             for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
             self.check_cancel()?;
@@ -1098,6 +1105,24 @@ impl Engine {
                 input.extend(source.iter().cloned());
                 if let Some(f) = filter {
                     if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
+                }
+                // Keep joined sources and subqueries at the statement cut.
+                // Only the target follows the row ID across a blocking wait.
+                let mut old = old.clone();
+                let mut tid = tid;
+                if let Some(t) = tid {
+                    let Some((id,replacement)) = self.tx()?.lock_row(table.oid,t,mode,locks::WAIT,&table.name)?
+                        else { return Ok(true); };
+                    tid = Some(id);
+                    if let Some(row) = replacement {
+                        old = row;
+                        for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
+                        input = old.clone();
+                        input.extend(source.iter().cloned());
+                        if let Some(f) = filter {
+                            if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
+                        }
+                    }
                 }
                 let new = if let Some(values) = assignments {
                     let mut row = old.clone();
@@ -1127,6 +1152,7 @@ impl Engine {
         } else {
             plan.scan(self,table,calls,|tid,row| collect(Some(tid),row))?;
         }
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
         for (tid,old,new,source) in pending {
             events.joined(self,tid,Some(old),new,&source)?;
         }

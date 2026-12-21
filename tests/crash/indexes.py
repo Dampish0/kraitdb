@@ -134,7 +134,9 @@ def crash(root, n):
                 if i % 3 == 0:
                     kill_at(work, proc, c, "create index building on t(v desc,i)", 33)
                 else:
-                    splits += kill_at(work, proc, c, "insert into t values " + more, 38 if i % 3 == 1 else 35)
+                    # Private edits reach the WAL only during installation.
+                    query(c, "insert into t values " + more, "T")
+                    splits += kill_at(work, proc, c, "commit", 38 if i % 3 == 1 else 35)
             with server(work), connect() as c:
                 assert query(c, "select * from t order by i").rows == [[str(j), "x" * 650] for j in range(96)]
                 error(c, "drop index building", "42704")

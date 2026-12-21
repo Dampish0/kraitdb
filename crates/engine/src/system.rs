@@ -608,11 +608,40 @@ impl Engine {
                     ("cipher",if suite.is_empty() {N} else {text(suite)}),
                     ("bits",if suite.is_empty() {N} else {I(bits)})]);
             }
-            "pg_stat_activity" => rows.push(&[
+            "pg_locks" => {
+                if let Some(client) = &self.tx()?.locks {
+                    for (resource,pid,mode,granted) in client.manager.report() {
+                        use locks::Resource::*;
+                        let (kind,rel,slot) = match resource {
+                            Table(oid) => ("relation",id(oid),N),
+                            Row(oid,_,n) => ("tuple",id(oid),i32::try_from(n).map(I).unwrap_or(N)),
+                            Key(oid,_) => ("transactionid",id(oid),N),
+                            Schema | Writers => continue,
+                        };
+                        rows.push(&[("locktype",text(kind)),("database",id(16384)),("relation",rel),
+                            ("page",slot),("pid",I(pid as i32)),("mode",text(locks::name(mode))),("granted",B(granted))]);
+                    }
+                }
+            }
+            "pg_stat_activity" => {
+                if let Some(client) = &self.tx()?.locks {
+                    for (resource,pid,_,granted) in client.manager.report() {
+                        if granted || pid == self.settings.pid { continue; }
+                        let event = match resource {
+                            locks::Resource::Row(..) => "tuple",
+                            locks::Resource::Key(..) => "transactionid",
+                            _ => "relation",
+                        };
+                        rows.push(&[("pid",I(pid as i32)),("wait_event_type",text("Lock")),
+                            ("wait_event",text(event)),("state",text("active"))]);
+                    }
+                }
+                rows.push(&[
                 ("client_addr",types::Inet::parse(types::NetKind::Inet,&self.settings.client_addr).map(Value::Inet).unwrap_or(N)),
                 ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(16384)),("datname",text(db)),
                 ("usesysid",id(10)),("usename",text(user)),("state",text("active")),("backend_type",text("client backend")),
-                ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]),
+                ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]);
+            }
             "pg_settings" => for (k,v) in self.settings.values.iter() {
                 rows.push(&[("name",text(k)),("setting",text(v)),("context",text("user")),("vartype",text("string"))]);
             }

@@ -24,12 +24,12 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M0: skeleton | Bazel module, pinned toolchain, `kraitd` accepts connections | ✅ |
 | M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
 | M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Wave 1](docs/mvcc.md) snapshot readers |
+| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md) and [row locks](docs/locks.md) |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Writers and SERIALIZABLE transactions use FIFO admission.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Disjoint writers can execute concurrently. SERIALIZABLE retains exclusive writer admission.
 
 See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
 

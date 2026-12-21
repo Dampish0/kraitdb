@@ -251,7 +251,7 @@ fn main() {
         match stream {
             Ok(raw) => {
                 let security = Arc::clone(&security);
-                let mut stream = TcpStream::new(raw);
+                let mut stream = Arc::new(TcpStream::new(raw));
                 let pid = next_pid;
                 next_pid = next_pid.wrapping_add(1).max(1);
                 let shared = Arc::clone(&engine);
@@ -260,7 +260,7 @@ fn main() {
                 let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
                     // A disconnect or a failed write ends just this session.
                     let _ = serve(&mut stream, pid, &shared, &policy, &sessions, &security);
-                    stream.close_notify();
+                    if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
                 });
                 if let Err(error) = started {
                     eprintln!("kraitd: can't start session: {}", error);
@@ -275,7 +275,8 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
 }
 
-fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
+fn serve(socket: &mut Arc<TcpStream>, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
+    let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
     // Send each protocol reply as soon as it is written. Without this,
     // Nagle holds the tail of the login reply for the client's delayed
     // ACK, adding about 40 ms to every connection.
@@ -409,7 +410,7 @@ fn serve(stream: &mut TcpStream, pid: u32, engine: &Shared, policy: &login::Poli
                     live.insert(pid,(secret,Arc::clone(&flag),role.oid));
                 }
                 let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
-                    .and_then(|_| protocol::messages(stream, engine, flag, admin, settings, database, pid));
+                    .and_then(|_| protocol::messages(socket, engine, flag, admin, settings, database, pid));
                 sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
                 return result;
             }
