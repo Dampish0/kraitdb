@@ -146,8 +146,9 @@ violation before COMMIT or SET CONSTRAINTS IMMEDIATE. Savepoints preserve
 the modes and pending checks. Deferrable unique and exclusion checks
 scan the affected table under the writer reservation. Deferred foreign
 keys recheck only keys touched by writes or parent removals. RESTRICT and cascading actions run immediately.
-UNIQUE NULLS NOT DISTINCT compares NULLs as equal. EXCLUDE supports only
-USING btree with equality operators. GiST is unavailable.
+UNIQUE NULLS NOT DISTINCT compares NULLs as equal. EXCLUDE supports
+btree, hash and GiST (ranges, multiranges and btree_gist scalars); see
+[indexes](indexes.md) for concurrency and deferrable checks.
 Key probes and direct referential actions see all rows even under FORCE
 ROW LEVEL SECURITY. Actions run as the child owner, including queued
 triggers. SQL inside a trigger gets ordinary policy checks. A trigger

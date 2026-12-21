@@ -278,7 +278,16 @@ def apply(c, sql):
 
 
 TYPED = """create table typed(n numeric(12,2) primary key, z timestamptz, d interval, j jsonb, a int[], r int4range);
-           create index typed_z on typed(z); create index typed_j on typed(j)"""
+           create index typed_z on typed(z); create index typed_j on typed(j);
+           create index typed_jg on typed using gin (j jsonb_path_ops); create index typed_ag on typed using gin (a);
+           create index typed_rg on typed using gist (r); create index typed_dh on typed using hash (d);
+           alter table typed add constraint typed_rx exclude using gist (r with &&) where (n < 0)"""
+AM_PROBES = ["j @> '{{\"key\": {k}}}'", "a && array[{k}]", "r @> {k}", "d = '{k} days'"]
+
+
+def am_probes(c, k):
+    """Hash, GIN and GiST index scans over typed rows."""
+    return [query(c, "select n from typed where " + p.format(k=k) + " order by n").rows for p in AM_PROBES]
 
 
 def typed(n):
@@ -385,6 +394,10 @@ def converge():
                 assert scalar(r, "folded from directory where lower(email)='bee' and gone is null") == "bee"
                 assert scalar(r, "count(*) from directory where lower(email)='sea' and gone is null") == "0"
                 assert scalar(r, "pg_get_indexdef('active_email'::regclass)") == scalar(p, "pg_get_indexdef('active_email'::regclass)")
+                for k in range(0, 10):
+                    assert am_probes(r, k) == am_probes(p, k), k
+                assert scalar(r, "pg_get_indexdef('typed_jg'::regclass)").endswith("USING gin (j jsonb_path_ops)")
+                error(p, "insert into typed values(-1,null,null,null,null,'[1,5)'),(-2,null,null,null,null,'[4,9)')", "23P01")
                 query(p, """create type temperature as enum ('cold','warm');
                     create domain positive as integer check (value > 0);
                     create table readings(seq positive, state temperature);
@@ -615,6 +628,11 @@ def failover():
                     [f"{i}.13", "2020-01-02 00:00:00+00", f"{i} day" + ("s" if i != 1 else ""), f'{{"key": {i}}}']
                     for i in actual[1:]]
                 assert r.parameters["in_hot_standby"] == "off"
+                for k in (1, actual[-1] if len(actual) > 1 else 1):
+                    rows = set(actual[1:])
+                    want = [[[f"{k}.13"]] if k in rows else []] * 2 + [
+                        [[f"{i}.13"] for i in (k - 1, k) if i in rows], [[f"{k}.13"]] if k in rows else []]
+                    assert am_probes(r, k) == want, (k, am_probes(r, k), want)
                 total += len(ack)
                 races += len(actual) - 1 - len(ack)
             b.stop(True)

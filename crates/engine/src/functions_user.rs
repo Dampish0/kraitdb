@@ -991,7 +991,7 @@ impl Engine {
 }
 
 impl Spi for Engine {
-    type Mark = (store::Mark, Settings);
+    type Mark = (store::Mark, Settings, (Option<u64>,u64));
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1040,9 +1040,11 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone())) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self))) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
+        // The handler continues outside the exception block.
+        exclusion::leave(self,mark.2,mark.2.0);
         self.settings = mark.1;
         self.reload_transaction()
     }

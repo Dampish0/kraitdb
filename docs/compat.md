@@ -1,18 +1,39 @@
 # PostgreSQL 17 compatibility
 
-Durable Krait matches **3,851 of 3,919** PostgreSQL 17.11 statements in the
+Durable Krait matches **3,854 of 3,919** PostgreSQL 17.11 statements in the
 sequential corpus. Comparison by file and statement retained all 3,851
-previous matches, with no gains (multiple databases changed no corpus
-statement).
+previous matches. The three gains are a hash index's CREATE, REINDEX and
+DROP (multiple databases changed no corpus statement).
 
 | Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
 |---|---:|---:|---:|---:|---:|
 | Clients | 132 | 136 | 4 | 0 | 0 |
-| DDL | 371 | 391 | 16 | 1 | 3 |
+| DDL | 374 | 391 | 15 | 0 | 2 |
 | Queries | 960 | 962 | 2 | 0 | 0 |
 | Session | 819 | 844 | 7 | 17 | 1 |
 | Types | 1,569 | 1,586 | 3 | 14 | 0 |
-| Total | 3,851 | 3,919 | 32 | 32 | 4 |
+| Total | 3,854 | 3,919 | 31 | 31 | 3 |
+
+## Index access methods
+
+Hash, GIN and GiST indexes and exclusion constraints are described in
+[indexes](indexes.md). `tests/e2e/cases/am_indexes.sql` records 166
+statements from PostgreSQL 17.11: catalog rows, `indexdef`, EXPLAIN shapes,
+results, option errors and exclusion conflicts. `tests/e2e/am_diff.py`
+replays 600 random rounds (5,875 queries over 12 scenarios) against both
+servers with 0 mismatches. Fourteen isolation schedules recorded from
+PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
+`tests/crash/indexes.py amfuzz` compares indexed and unindexed copies, and
+`amcrash` kills the server during builds and private commits.
+
+Known differences: the physical layouts, hash codes, btree_gist OIDs
+(always installed, not listed in `pg_extension`), the absent GIN pending
+list, `0A000` for `brin`, `spgist` and non-default btree opclasses such as
+`text_pattern_ops`, and `42601` for `CREATE INDEX CONCURRENTLY`. `ON
+CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
+the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
+skips the row. pg_dump of a database with a btree_gist
+exclusion does not emit `CREATE EXTENSION btree_gist`.
 
 ## Concurrent transactions
 
@@ -79,7 +100,7 @@ queries and three from Unicode escape strings.
 
 The largest remaining groups include session settings (20) and
 `timestamptz` (10). DDL gaps include
-hash indexes, unlogged and partitioned tables and prepared statement
+unlogged and partitioned tables and prepared statement
 diagnostics. Thirteen differences involve SQLSTATE 23505. Krait retains
 key DETAIL even where the older transcript omitted it.
 

@@ -69,7 +69,9 @@ def main():
                         b"VIEW public.goods_view", b"MATERIALIZED VIEW public.goods_saved"]:
                 assert ddl in data, ddl
             for ddl in [b"GENERATED ALWAYS AS (lower(email)) STORED", b"CREATE UNIQUE INDEX directory_live",
-                        b"INCLUDE (id) WHERE (removed IS NULL)", b"DEFERRABLE INITIALLY DEFERRED", b"EXCLUDE USING btree"]:
+                        b"INCLUDE (id) WHERE (removed IS NULL)", b"DEFERRABLE INITIALLY DEFERRED", b"EXCLUDE USING btree",
+                        b"USING gin (tags) WITH (fastupdate=off)", b"USING gist (span)", b"USING hash (code)",
+                        b"EXCLUDE USING gist (span WITH &&) WHERE ((quantity > 0))"]:
                 assert ddl in data, (ddl, [line for line in data.splitlines() if b"directory" in line or b"folded" in line])
             assert b"ADD CONSTRAINT" in data and b"CREATE INDEX" in data
             assert b"CREATE SEQUENCE warehouse.batch_no" in data
@@ -98,6 +100,11 @@ def main():
                         WHERE c.relname='goods' AND pg_get_userbyid(g.grantee)='dump_reader';""") == b"dump_owner|SELECT\n"
                     assert sql(client, b"""BEGIN; INSERT INTO public.directory(id,email) VALUES(3,'CHECK') RETURNING folded;
                         SELECT count(*) FROM public.directory WHERE lower(email)='check' AND removed IS NULL; ROLLBACK;""") == b"check\n1\n"
+                    assert sql(client, b"""SELECT c.relname, a.amname FROM pg_class c JOIN pg_am a ON a.oid=c.relam
+                        WHERE c.relname IN ('stock_tags','stock_span','goods_code_hash','stock_span_excl') ORDER BY 1;""") == \
+                        b"goods_code_hash|hash\nstock_span|gist\nstock_span_excl|gist\nstock_tags|gin\n"
+                    assert sql(client, b"SET enable_seqscan=off; SELECT sku FROM warehouse.stock WHERE tags && '{3}' AND span && '[2,3)';") == \
+                        (b"" if args else b"1\n")
                     restored = checksums(client, empty=bool(args))
                     if not args:
                         assert restored == original, (original, restored)

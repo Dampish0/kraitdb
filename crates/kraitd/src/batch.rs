@@ -370,7 +370,8 @@ impl Shared {
             else { Err(SqlError::new("25001", "transaction still active".to_string())) }
         })?;
         let peak_rr = self.all().iter().map(|s| s.lock().peak_rr).max().unwrap_or(0);
-        eprintln!("snapshot peak charged bytes={} peak RR pin bytes={}", self.budget.peak(), peak_rr);
+        eprintln!("snapshot peak charged bytes={} peak RR pin bytes={} exclusion announcements={}",
+            self.budget.peak(), peak_rr, engine::exclusion_announcements());
         self.store.clone().close()
     }
 }

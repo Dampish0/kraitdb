@@ -1293,6 +1293,16 @@ impl<'a> Parser<'a> {
                 };
                 Ok(Statement::Maintenance { vacuum, table })
             }
+            "drop" if self.is_kw_n(1, "extension") => {
+                self.bump();
+                self.bump();
+                let skip = self.eat_kw("if");
+                if skip { self.expect_kw("exists")?; }
+                let mut names = vec![self.col_id()?.name];
+                while self.eat(&TokenKind::Comma) { names.push(self.col_id()?.name); }
+                if !self.eat_kw("cascade") { self.eat_kw("restrict"); }
+                Ok(Statement::DropExtension(names, skip))
+            }
             "drop" => self.drop(),
             "explain" => {
                 self.bump();
@@ -2502,25 +2512,100 @@ impl<'a> Parser<'a> {
         let exclude = self.eat_kw("exclude");
         let mut columns = Vec::new();
         let mut nulls_equal = false;
+        let mut access = None;
         if exclude {
-            if !self.eat_kw("using") || !self.eat_kw("btree") {
-                return Err(unsupported("non-btree exclusion constraints",self.start()));
-            }
+            let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
+            let mut spec = Access { method, ..Access::default() };
             self.expect(&TokenKind::LParen)?;
             loop {
                 columns.push(self.col_id()?);
+                spec.opclasses.push(self.opclass()?);
                 self.expect_kw("with")?;
-                if !self.is_op("=") { return Err(unsupported("non-equality exclusion constraints",self.start())); }
-                self.bump();
+                spec.operators.push(self.exclusion_operator()?);
                 if !self.eat(&TokenKind::Comma) { break; }
             }
             self.expect(&TokenKind::RParen)?;
+            if self.is_kw("include") { return Err(unsupported("INCLUDE in exclusion constraints",self.start())); }
+            spec.options = self.index_with()?.1;
+            if self.eat_kw("where") {
+                self.expect(&TokenKind::LParen)?;
+                spec.predicate = Some(self.expr()?);
+                self.expect(&TokenKind::RParen)?;
+            }
+            let plain = spec.method == "btree" && spec.operators.iter().all(|o| o == "=") && spec.options.is_empty()
+                && spec.predicate.is_none() && spec.opclasses.iter().all(Option::is_none);
+            if !plain { access = Some(Box::new(spec)); }
         } else {
             self.expect_kw("unique")?;
             nulls_equal = self.nulls_equal()?;
             columns = self.name_list()?;
         }
-        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal }))
+        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal,access }))
+    }
+
+    /// `op` or `OPERATOR(schema.op)` after WITH in an exclusion element.
+    fn exclusion_operator(&mut self) -> Result<String,SqlError> {
+        if self.eat_kw("operator") {
+            self.expect(&TokenKind::LParen)?;
+            if matches!(self.peek().kind,TokenKind::Word {..}) {
+                self.label()?;
+                self.expect(&TokenKind::Dot)?;
+            }
+            let op = self.op().map(str::to_string).ok_or_else(|| self.unexpected())?;
+            self.bump();
+            self.expect(&TokenKind::RParen)?;
+            return Ok(op);
+        }
+        let op = self.op().map(str::to_string).ok_or_else(|| self.unexpected())?;
+        self.bump();
+        Ok(op)
+    }
+
+    /// An optional operator class name after an index element.
+    fn opclass(&mut self) -> Result<Option<String>,SqlError> {
+        match self.keyword() {
+            None if !matches!(self.peek().kind,TokenKind::Word {..}) => return Ok(None),
+            Some("asc" | "desc" | "nulls" | "with" | "collate") => return Ok(None),
+            _ => {}
+        }
+        let mut name = self.label()?;
+        if self.eat(&TokenKind::Dot) { name = self.label()?; }
+        if self.is(&TokenKind::LParen) { return Err(unsupported("operator class parameters",self.start())); }
+        Ok(Some(name))
+    }
+
+    /// `WITH (name [= value], ...)` storage parameters of an index, in
+    /// written order; fillfactor also appears separately.
+    fn index_with(&mut self) -> Result<(Option<i64>,Vec<(String,String)>),SqlError> {
+        let mut fillfactor = None;
+        let mut options = Vec::new();
+        if !self.eat_kw("with") { return Ok((None,options)); }
+        self.expect(&TokenKind::LParen)?;
+        loop {
+            let name = self.label()?.to_ascii_lowercase();
+            let mut value = "true".to_string();
+            if self.is_op("=") {
+                self.bump();
+                let negative = self.is_op("-");
+                if negative || self.is_op("+") { self.bump(); }
+                value = match &self.peek().kind {
+                    TokenKind::Number(n) | TokenKind::String(n) => n.clone(),
+                    TokenKind::Word { text, .. } => text.clone(),
+                    _ => return Err(self.unexpected()),
+                };
+                self.bump();
+                if negative { value = format!("-{}",value); }
+            }
+            if name == "fillfactor" {
+                let n = value.parse::<i64>().map_err(|_| SqlError::new("22023",
+                    format!("invalid value for integer option \"fillfactor\": {}",value)))?;
+                fillfactor = Some(n);
+            }
+            options.push((name,value));
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok((fillfactor,options))
     }
 
     fn index_key(&mut self) -> Result<Expr,SqlError> {
@@ -2557,6 +2642,19 @@ impl<'a> Parser<'a> {
                 Ok(Statement::CreateSchema(name, skip, owner))
             }
             Some("sequence") => self.sequence(false),
+            Some("extension") => {
+                self.bump();
+                let skip = self.eat_kw("if");
+                if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
+                let name = self.col_id()?.name;
+                self.eat_kw("with");
+                loop {
+                    if self.eat_kw("schema") || self.eat_kw("version") {
+                        if !matches!(self.peek().kind,TokenKind::String(_)) { self.col_id()?; } else { self.bump(); }
+                    } else if !self.eat_kw("cascade") { break; }
+                }
+                Ok(Statement::Extension(name, skip))
+            }
             Some("unique" | "index") => {
                 let unique = self.eat_kw("unique");
                 self.expect_kw("index")?;
@@ -2565,11 +2663,13 @@ impl<'a> Parser<'a> {
                 let name = if self.is_kw("on") && !if_not_exists { None } else { Some(self.col_id()?.name) };
                 self.expect_kw("on")?;
                 let table = self.qualified_name()?;
-                if self.eat_kw("using") { self.expect_kw("btree")?; }
+                let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
                 self.expect(&TokenKind::LParen)?;
                 let mut columns = Vec::new();
+                let mut opclasses = Vec::new();
                 loop {
                     let col = self.index_key()?;
+                    opclasses.push(self.opclass()?);
                     let desc = self.eat_kw("desc");
                     if !desc { self.eat_kw("asc"); }
                     let first = if self.eat_kw("nulls") {
@@ -2581,9 +2681,14 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::RParen)?;
                 let include = if self.eat_kw("include") { self.name_list()? } else { Vec::new() };
                 let nulls_equal = self.nulls_equal()?;
-                let fillfactor = self.fillfactor()?;
+                let (fillfactor,options) = self.index_with()?;
+                if method == "btree" && options.iter().any(|(k,_)| k != "fillfactor") {
+                    return Err(unsupported("CREATE TABLE options", self.start()));
+                }
                 let predicate = self.where_clause()?;
-                Ok(Statement::CreateIndex(CreateIndex { name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor }))
+                let access = if method == "btree" && opclasses.iter().all(Option::is_none) { None }
+                    else { Some(Box::new(Access { method, opclasses, options, ..Access::default() })) };
+                Ok(Statement::CreateIndex(CreateIndex { name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
             }
             Some("table") => self.table_statement(false),
             Some("temp") | Some("temporary") | Some("unlogged") | Some("global") | Some("local") => {

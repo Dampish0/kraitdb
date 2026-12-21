@@ -169,6 +169,7 @@ impl Engine {
                 let ids = self.candidates(&raw).ok()?;
                 if !ids.is_empty() { return if ids.len()==1 { ids.first().copied() } else { None }; }
                 if n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return None; }
+                if let Some(id) = methods::handler_oid(&n.name) { return Some(id); }
                 let mut matches = metadata::PROCS.lines().filter(|l| l.split('|').nth(1) == Some(n.name.as_str()));
                 let id = matches.next()?.split('|').next()?.parse().ok();
                 if matches.next().is_some() { None } else { id }
@@ -213,7 +214,7 @@ impl Engine {
             2206 => self.type_label(oid).or_else(|| format_type(oid,None)),
             4096 => self.sec().roles.get(&oid).map(|r|quote(&r.name)),
             4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
-            24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).map(quote)
+            24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).map(quote)
                 .or_else(|| self.objects.functions.get(&oid).map(|f|
                     if self.function_visible(oid) { quote(&f.name) }
                     else { format!("{}.{}",quote(self.space_name(f.schema)),quote(&f.name)) })),
@@ -340,7 +341,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
                 }
                 if let Some(x) = t.indexes.iter().find(|x| x.oid==oid) {
                     if name == "pg_get_constraintdef" {
-                        return Ok(if x.owner == index::Owner::None { N } else { S(system::constraint(t,x)) });
+                        return Ok(if x.owner == index::Owner::None { N } else { S(system::constraint(t,x,a.get(1)==Some(&B(true)))) });
                     }
                     let n = a.get(1).and_then(number).unwrap_or(0);
                     if n > 0 {

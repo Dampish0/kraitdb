@@ -22,6 +22,17 @@ fn expression(table: &Table, b: &Bound, depth: usize) -> String {
         Kind::Const(Value::Null) => "NULL".to_string(),
         Kind::Stable(original,_) => child(original),
         Kind::Call(name,args) if args.is_empty() => format!("{}()",name),
+        Kind::Call(name,args) if crate::methods::folds(name) => match args.as_slice() {
+            [a,c] => {
+                let operand = |x: &Bound| match &x.kind {
+                    Kind::Const(v) if !v.is_null() && (matches!(x.ty,Type::Jsonb|Type::Array(_)) || x.ty.family().is_some()) =>
+                        format!("'{}'::{}",display(v).replace('\'',"''"),x.ty.name()),
+                    _ => child(x),
+                };
+                format!("({} {} {})",operand(a),name.trim_start_matches("#ext"),operand(c))
+            }
+            _ => "(expression)".to_string(),
+        },
         Kind::Call(name,args) if matches!(name.as_str(),"+"|"-") => match args.as_slice() {
             [a,b] => format!("({} {} {})",child(a),name,child(b)),
             _ => "(expression)".to_string(),
@@ -55,6 +66,7 @@ fn expression(table: &Table, b: &Bound, depth: usize) -> String {
 
 pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
     filter: Option<&Bound>) {
+    if let (Some(index),Some(_)) = (path.index,&path.probe) { return bitmap(lines,depth,table,index,path,filter); }
     let label = match path.index {
         Some(i) => format!("Index Scan{} using {} on {}", if path.backward { " Backward" } else { "" },
             i.spec.name, table.name),
@@ -75,6 +87,36 @@ pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access:
             lines.push(format!("{}  {}: {}", " ".repeat(depth), name, clause));
         }
     }
+}
+
+/// GIN paths print as PostgreSQL's bitmap scans; hash and GiST paths
+/// as the plain index scans PostgreSQL prefers for selective queries.
+fn bitmap(lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>) {
+    let gin = index.extra.access.as_ref().map_or(false, |a| a.method == am::Method::Gin);
+    let partial: Vec<&Bound> = index.extra.predicate.as_ref().map(|(_,p)| access::terms(Some(p))).unwrap_or_default();
+    let mut used = Vec::new();
+    let mut conds = Vec::new();
+    let mut rest = Vec::new();
+    for (i, b) in access::terms(filter).into_iter().enumerate() {
+        if path.used.contains(&i) {
+            used.push(expression(table, b, sql::MAX_HEIGHT));
+            conds.push(expression(table, &crate::methods::index_cond(index, b), sql::MAX_HEIGHT));
+        } else if !partial.contains(&b) { rest.push(expression(table, b, sql::MAX_HEIGHT)); }
+    }
+    let join = |parts: &[String]| if parts.len() > 1 { format!("({})", parts.join(" AND ")) } else { parts.join(" AND ") };
+    let pad = " ".repeat(depth);
+    if !gin {
+        node(lines, depth, &format!("Index Scan using {} on {}", index.spec.name, table.name));
+        if !conds.is_empty() { lines.push(format!("{}  Index Cond: {}", pad, join(&conds))); }
+        if !rest.is_empty() { lines.push(format!("{}  Filter: {}", pad, join(&rest))); }
+        return;
+    }
+    node(lines, depth, &format!("Bitmap Heap Scan on {}", table.name));
+    if !used.is_empty() { lines.push(format!("{}  Recheck Cond: {}", pad, join(&used))); }
+    if !rest.is_empty() { lines.push(format!("{}  Filter: {}", pad, join(&rest))); }
+    let child = depth.saturating_add(6);
+    node(lines, child, &format!("Bitmap Index Scan on {}", index.spec.name));
+    if !conds.is_empty() { lines.push(format!("{}  Index Cond: {}", " ".repeat(child), join(&conds))); }
 }
 
 pub fn sort(lines: &mut Vec<String>, depth: usize, table: &Table, keys: &[SortKey]) {

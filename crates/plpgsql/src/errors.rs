@@ -44,6 +44,7 @@ fn code(name: &str) -> &str {
         "invalid_row_count_in_result_offset_clause" => "2201X",
         "not_null_violation" => "23502",
         "unique_violation" => "23505",
+        "exclusion_violation" => "23P01",
         "syntax_error" => "42601",
         "undefined_column" => "42703",
         "undefined_table" => "42P01",

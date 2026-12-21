@@ -58,7 +58,9 @@ Live sequence counters are keyed by physical relation. A template copy
 starts each copied sequence at the template's live value, as PostgreSQL
 copies the sequence page, and then counts on its own; a committed drop,
 DROP DATABASE included, forgets the counter. Each database has its own
-lock table; `pg_locks` lists all of them.
+lock table; `pg_locks` lists all of them. Exclusion constraint
+announcements ([indexes](indexes.md)) are keyed by (database, index), so
+copies of one template never wait on or retire each other's keys.
 
 System heap rows (first byte):
 

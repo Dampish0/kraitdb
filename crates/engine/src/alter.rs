@@ -439,6 +439,21 @@ impl Table {
         let mut indexes = std::mem::take(&mut self.indexes);
         for x in &mut indexes {
             if let Some((e,b)) = &mut x.extra.predicate { *b = self.stored(e,"index predicate",None)?; }
+            if let Some(access) = x.extra.access.clone() {
+                let mut types = Vec::new();
+                for (n,&k) in x.keys.iter().enumerate() {
+                    if let Some((e,b)) = x.extra.expressions.get_mut(&n) {
+                        *b = self.stored(e,"index expression",None)?;
+                        types.push(b.ty);
+                    } else { types.push(self.columns.get(k).ok_or_else(no_transaction)?.ty); }
+                }
+                if !crate::methods::stored(&access,&types) {
+                    return Err(SqlError::new("0A000",format!("cannot change the type of a column used by {} index \"{}\"",
+                        access.method.name(),x.spec.name)));
+                }
+                x.spec.columns = access.spec(&types);
+                continue;
+            }
             for (n,(&k,col)) in x.keys.iter().zip(&mut x.spec.columns).enumerate() {
                 if let Some((e,b)) = x.extra.expressions.get_mut(&n) {
                     *b = self.stored(e,"index expression",None)?;

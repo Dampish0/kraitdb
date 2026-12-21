@@ -38,6 +38,7 @@
  enabled | boolean               |           |          | true
 Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
+    "goods_code_hash" hash (code)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
 Policies (row security disabled):
@@ -56,6 +57,7 @@ Triggers:
  enabled | boolean               |           |          | true           | plain    |             |              | 
 Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
+    "goods_code_hash" hash (code)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
 Policies (row security disabled):
@@ -67,17 +69,18 @@ Triggers:
 Access method: heap
 
                   List of relations
- Schema |      Name      | Type  | Owner |   Table   
---------+----------------+-------+-------+-----------
- public | directory_ex   | index | krait | directory
- public | directory_id   | index | krait | directory
- public | directory_live | index | krait | directory
- public | goods_code_key | index | krait | goods
- public | goods_label    | index | krait | goods
- public | goods_pkey     | index | krait | goods
- public | orders_pkey    | index | krait | orders
- public | orders_ref_key | index | krait | orders
-(8 rows)
+ Schema |      Name       | Type  | Owner |   Table   
+--------+-----------------+-------+-------+-----------
+ public | directory_ex    | index | krait | directory
+ public | directory_id    | index | krait | directory
+ public | directory_live  | index | krait | directory
+ public | goods_code_hash | index | krait | goods
+ public | goods_code_key  | index | krait | goods
+ public | goods_label     | index | krait | goods
+ public | goods_pkey      | index | krait | goods
+ public | orders_pkey     | index | krait | orders
+ public | orders_ref_key  | index | krait | orders
+(9 rows)
 
         List of schemas
    Name    |       Owner       
@@ -165,6 +168,9 @@ Access method: heap
  token    | uuid      |           |          | 
 Indexes:
     "stock_pkey" PRIMARY KEY, btree (sku)
+    "stock_span" gist (span)
+    "stock_span_excl" EXCLUDE USING gist (span WITH &&) WHERE (quantity > 0)
+    "stock_tags" gin (tags) WITH (fastupdate=off)
 Referenced by:
     TABLE "orders" CONSTRAINT "orders_sku_fk" FOREIGN KEY (sku) REFERENCES warehouse.stock(sku) ON UPDATE CASCADE ON DELETE CASCADE
 

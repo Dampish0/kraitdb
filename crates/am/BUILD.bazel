@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "am",
+    # The exclusion registry is a static Mutex built by a const fn.
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/btree",
+        "//crates/types",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "am_test",
+    size = "small",
+    crate = ":am",
+)
