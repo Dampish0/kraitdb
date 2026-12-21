@@ -860,7 +860,7 @@ def databases():
         b.stop()
         b.start()
         assert rows(1, "r4", "select * from after") == [["1"]]
-        names = [x[0] for x in rows(1, "rattledb", "select datname from pg_database where datname like 'r%' order by 1")]
+        names = [x[0] for x in rows(1, "rattledb", "select datname from pg_database where datname ~ '^r[0-9]+$' order by 1")]
         assert names == ["r3", "r4", "r5"], names
         b.stop()
     print("standby followed CREATE/DROP DATABASE across a base backup, writes in 3 databases, promotion")

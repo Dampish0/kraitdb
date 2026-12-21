@@ -1,18 +1,20 @@
 # PostgreSQL 17 compatibility
 
-Durable rattleDB matches **3,870 of 3,919** PostgreSQL 17.11 statements in the
-sequential corpus: the 3,854 of the statistics merge plus the 16 named
-time-zone gains of the ORM branch (SET/SHOW TimeZone, AT TIME ZONE with IANA
-zones, and zone names, abbreviations and DST edges in timestamptz input).
+Durable rattleDB matches **3,882 of 3,919** PostgreSQL 17.11 statements in the
+sequential corpus, measured on the rattleDB rename of the w16 wave. The ORM
+branch added 16 named time-zone gains (SET/SHOW TimeZone, AT TIME ZONE with
+IANA zones, and zone names, abbreviations and DST edges in timestamptz input).
+Twelve more come from re-recording transcripts that predated the DETAIL of
+23505 errors.
 
 | Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
 |---|---:|---:|---:|---:|---:|
 | Clients | 132 | 136 | 4 | 0 | 0 |
-| DDL | 374 | 391 | 15 | 0 | 2 |
-| Queries | 960 | 962 | 2 | 0 | 0 |
-| Session | 821 | 844 | 6 | 16 | 1 |
-| Types | 1,583 | 1,586 | 3 | 0 | 0 |
-| Total | 3,870 | 3,919 | 30 | 16 | 3 |
+| DDL | 379 | 391 | 10 | 0 | 2 |
+| Queries | 962 | 962 | 0 | 0 | 0 |
+| Session | 825 | 844 | 2 | 16 | 1 |
+| Types | 1,584 | 1,586 | 2 | 0 | 0 |
+| Total | 3,882 | 3,919 | 18 | 16 | 3 |
 
 ## Index access methods
 
