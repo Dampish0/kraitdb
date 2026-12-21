@@ -120,7 +120,8 @@ request except when a conversion already blocks that predecessor.
 Each queued request has a condition variable. Releasing a lock
 wakes eligible waiters on that resource. Timed waits release the mutex. Cancellation and
 socket checks run outside it. NOWAIT and lock_timeout raise `55P03`.
-Cancellation and statement_timeout raise `57014`. Zero disables
+Cancellation and statement_timeout raise `57014`. transaction_timeout ends the
+session with `25P04`. Zero disables
 lock_timeout. Negative timeouts and a zero deadlock_timeout raise
 `22023` as in PostgreSQL. The commit-time wait for the installer also
 honours cancellation and disconnect. After deadlock_timeout (default one second), a waiter

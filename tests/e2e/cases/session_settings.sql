@@ -333,3 +333,15 @@ SELECT name, setting, unit, context, vartype, source, min_val, max_val, enumvals
 SELECT name, short_desc, extra_desc, category FROM pg_settings WHERE name IN ('geqo_threshold', 'lock_timeout', 'cursor_tuple_fraction') ORDER BY name;
 RESET work_mem;
 SELECT setting, reset_val, source FROM pg_settings WHERE name = 'work_mem';
+
+-- search_path is a list of identifiers.
+SET search_path = public;
+SELECT set_config('search_path', 'a,,b', false);
+SELECT set_config('search_path', 'a, b,', false);
+SELECT set_config('search_path', '"a', false);
+SELECT set_config('search_path', 'a b', false);
+SELECT set_config('search_path', ' "$user" , Public, a-b', false);
+SELECT current_schemas(false);
+SELECT set_config('search_path', '', false);
+SELECT current_schemas(false);
+RESET search_path;

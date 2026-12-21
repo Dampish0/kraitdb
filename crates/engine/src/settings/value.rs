@@ -180,6 +180,37 @@ pub fn plain(s: &Setting, shown: &str) -> String {
 /// Milliseconds, for the timeouts.
 pub fn millis(s: &Setting, shown: &str) -> u64 { scaled(s, shown).map_or(0, |v| v.max(0.0) as u64) }
 
+/// The names in a comma-separated list of identifiers, folded to lower case
+/// unless quoted, or `None` if PostgreSQL calls its syntax invalid.
+pub fn names(raw: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut rest = raw.trim_start();
+    if rest.is_empty() { return Some(out); }
+    loop {
+        if let Some(mut quoted) = rest.strip_prefix('"') {
+            let mut name = String::new();
+            loop {
+                let (part,after) = quoted.split_once('"')?;
+                name.push_str(part);
+                match after.strip_prefix('"') {
+                    Some(more) => { name.push('"'); quoted = more; }
+                    None => { rest = after; break; }
+                }
+            }
+            out.push(name);
+        } else {
+            let end = rest.find(|c: char| c == ',' || c.is_ascii_whitespace()).unwrap_or(rest.len());
+            let (word,after) = rest.split_at_checked(end)?;
+            if word.is_empty() { return None; }
+            out.push(word.to_ascii_lowercase());
+            rest = after;
+        }
+        rest = rest.trim_start();
+        if rest.is_empty() { return Some(out); }
+        rest = rest.strip_prefix(',')?.trim_start();
+    }
+}
+
 /// Two or more plain identifiers separated by dots.
 pub fn custom(name: &str) -> bool {
     name.contains('.') && name.split('.').all(|part| {

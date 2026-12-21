@@ -107,6 +107,6 @@ named parameters, both over the settings of the role and database, and
 `RESET` returns to them. The other server switches (`-S`, `-d`) are refused
 with `42601`.
 
-A setting that `SET` would reject ends the login with a FATAL error. This
-includes PostgreSQL settings rattleDB doesn't have yet, such as `work_mem`
-(`42704`), so a client never runs without a setting it asked for.
+A setting that `SET` would reject ends the login with a FATAL error, so a
+client never runs without a setting it asked for. See
+[Settings](settings.md) for the values rattleDB accepts.

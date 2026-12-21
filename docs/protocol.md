@@ -106,4 +106,8 @@ at sort completion. Queued requests check cancellation, disconnect and
 statement_timeout between timed waits. lock_timeout limits each logical
 lock acquisition. Blocking socket I/O can delay cancellation.
 
+After ReadyForQuery the session waits for the next message no longer than
+its [idle and transaction timeouts](settings.md#timeouts) allow, then sends a
+FATAL error and closes.
+
 See [client checks](../tests/clients/README.md) for reproduction commands.

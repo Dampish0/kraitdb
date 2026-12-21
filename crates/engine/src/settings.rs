@@ -275,6 +275,7 @@ impl Settings {
     fn set_or<'a>(&'a self, name: &str, default: &'a str) -> &'a str { self.values.get(name).map_or(default,|v| v.as_str()) }
 
     pub(crate) fn search_path(&self) -> &str { self.set_or("search_path",SEARCH_PATH) }
+    pub(crate) fn path_names(&self) -> Vec<String> { value::names(self.search_path()).unwrap_or_default() }
 
     pub fn isolation(&self) -> &str { self.set_or("transaction_isolation","read committed") }
 
@@ -511,6 +512,7 @@ impl Settings {
                 }
                 self.zone = self.zone.styled(style);
             }
+            "search_path" if value::names(raw).is_none() => return Err(bad().with_detail("List syntax is invalid.".to_string())),
             "client_encoding" => {
                 if !matches!(raw.to_ascii_lowercase().as_str(),"utf8"|"utf-8"|"unicode") { return Err(bad()); }
                 value = "UTF8".to_string();

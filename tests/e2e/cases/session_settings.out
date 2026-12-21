@@ -1816,3 +1816,61 @@ SELECT setting, reset_val, source FROM pg_settings WHERE name = 'work_mem';
 columns: setting (text 25) | reset_val (text 25) | source (text 25)
 row: 4096 | 4096 | default
 tag: SELECT 1
+
+=== #298 (line 338)
+SET search_path = public;
+--
+tag: SET
+
+=== #299 (line 339)
+SELECT set_config('search_path', 'a,,b', false);
+--
+ERROR 22023 invalid value for parameter "search_path": "a,,b"
+
+=== #300 (line 340)
+SELECT set_config('search_path', 'a, b,', false);
+--
+ERROR 22023 invalid value for parameter "search_path": "a, b,"
+
+=== #301 (line 341)
+SELECT set_config('search_path', '"a', false);
+--
+ERROR 22023 invalid value for parameter "search_path": ""a"
+
+=== #302 (line 342)
+SELECT set_config('search_path', 'a b', false);
+--
+ERROR 22023 invalid value for parameter "search_path": "a b"
+
+=== #303 (line 343)
+SELECT set_config('search_path', ' "$user" , Public, a-b', false);
+--
+columns: set_config (text 25)
+row: " \"$user\" , Public, a-b"
+tag: SELECT 1
+
+=== #304 (line 344)
+SELECT current_schemas(false);
+--
+columns: current_schemas (? 1003)
+row: {public}
+tag: SELECT 1
+
+=== #305 (line 345)
+SELECT set_config('search_path', '', false);
+--
+columns: set_config (text 25)
+row: ""
+tag: SELECT 1
+
+=== #306 (line 346)
+SELECT current_schemas(false);
+--
+columns: current_schemas (? 1003)
+row: {}
+tag: SELECT 1
+
+=== #307 (line 347)
+RESET search_path;
+--
+tag: RESET

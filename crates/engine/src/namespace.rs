@@ -64,14 +64,10 @@ impl Engine {
     /// Missing entries (including pg_temp before its creation) are invisible.
     pub(super) fn path_ids(&self,implicit: bool) -> Vec<u32> {
         let mut path = Vec::new();
-        if let Ok(tokens) = sql::lexer::tokenize(self.settings.search_path()) {
-            for token in tokens {
-                if let sql::lexer::TokenKind::Word { text,.. } = token.kind {
-                    let name = if text == "$user" { &self.settings.user } else { &text };
-                    if let Some(id) = self.space_id(name) {
-                        if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
-                    }
-                }
+        for text in self.settings.path_names() {
+            let name = if text == "$user" { &self.settings.user } else { &text };
+            if let Some(id) = self.space_id(name) {
+                if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
             }
         }
         if implicit && !path.contains(&11) { path.insert(0,11); }
