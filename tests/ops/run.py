@@ -127,16 +127,16 @@ def activity():
             info = query(admin, "select state,query,backend_start is not null,xact_start is not null,"
                                 "query_start is not null,state_change is not null,wait_event,backend_xid" + sql).rows[0]
             assert info[:7] == ["idle in transaction", "begin; insert into leases values (1)", "t", "t", "t", "t", "ClientRead"], info
-            # A private write set gets its transaction ID when it is installed
-            # at commit, so backend_xid is NULL until then (docs/locks.md).
-            assert info[7] is None, info
+            # A private write set gets its transaction ID at its first write,
+            # as in PostgreSQL, long before it installs (docs/mvcc.md).
+            assert info[7] is not None and int(info[7]) > 0, info
             with connect(0, "observer") as watcher:
                 assert scalar(watcher, "query" + sql) == "<insufficient privilege>"
                 error(watcher, f"select pg_terminate_backend({pid})", "42501")
             assert scalar(admin, f"pg_terminate_backend({pid},5000)") == "t"
             assert scalar(admin, "count(*) from leases") == "0"
             with connect(0) as serialized:
-                # Upserts take the serialized path, which assigns the ID at once.
+                # Upserts also run privately and get their ID at the first write.
                 query(serialized, "begin; insert into leases values (2) on conflict do nothing", "T")
                 assert scalar(admin, f"backend_xid from pg_stat_activity where pid={serialized.backend_pid}"), "serialized xid"
                 query(serialized, "rollback")
@@ -183,7 +183,7 @@ def recovery():
             wait(lambda: int(scalar(c, "archived_count from pg_stat_archiver")) >= 1)
             query(c, "insert into ops values(2)")
             scalar(c, "pg_switch_wal()")
-            # Serialized (upsert) so backend_xid is known before commit.
+            # backend_xid is known from the first write on.
             query(c, "begin; insert into ops values(3),(4) on conflict do nothing", "T")
             with connect(0) as monitor:
                 xid = scalar(monitor, f"backend_xid from pg_stat_activity where pid={c.backend_pid}")
@@ -432,7 +432,7 @@ def before_end():
             query(c, "create table gone(i int); insert into gone values(1),(2)")
             early = scalar(c, "pg_current_wal_lsn()")
             scalar(c, "pg_create_restore_point('early')")
-            # Serialized (upsert) so backend_xid is known before commit.
+            # backend_xid is known from the first write on.
             query(c, "begin; insert into gone values(3) on conflict do nothing", "T")
             with connect(0) as monitor:
                 xid = scalar(monitor, f"backend_xid from pg_stat_activity where pid={c.backend_pid}")
@@ -498,6 +498,45 @@ def before_end():
         print("time, xid, name and LSN targets before the backup end refused for a seed and a stopped standby")
 
 
+def out_of_order():
+    """Private writers get their IDs at the first write, so decisions can
+    come in the other order. PITR to such an ID stops exactly at its
+    decision, also when the backup ended between assignment and decision."""
+    with cluster() as (a, b, r):
+        root = a.db.parent
+        dest = root / "archive"
+        a.start(None, "--wal-archive", dest)
+        with connect(0) as c, connect(0) as first, connect(0) as second:
+            query(c, "create table ids(who text)")
+            query(first, "begin; insert into ids values ('first')", "T")
+            query(second, "begin; insert into ids values ('second')", "T")
+            early = int(query(first, "select txid_current()", "T").rows[0][0])
+            late = int(query(second, "select pg_current_xact_id()", "T").rows[0][0])
+            assert early < late, (early, late)
+            assert scalar(c, f"backend_xid from pg_stat_activity where pid={first.backend_pid}") == str(early)
+            b.backup()
+            query(second, "commit")
+            query(first, "commit")
+            query(c, "insert into ids values ('after')")
+            scalar(c, "pg_switch_wal()")
+            wait(lambda: int(scalar(c, "archived_count from pg_stat_archiver")) >= 1)
+        a.stop()
+        cases = [(early, True, ["first", "second"]), (early, False, ["second"]),
+                 (late, True, ["second"]), (late, False, [])]
+        for n, (xid, inclusive, rows) in enumerate(cases):
+            target = f"xid={xid}"
+            result, copy = restore(b.db, root, dest, target, 100 + n, inclusive)
+            assert result.returncode == 0, (target, inclusive, result.stderr[-600:])
+            r.db = copy
+            r.start(None, "--restore-from", dest, "--recovery-target", target, "--recovery-inclusive",
+                    "on" if inclusive else "off", "--recovery-action", "pause")
+            with connect(2) as restored:
+                got = sorted(row[0] for row in query(restored, "select who from ids").rows)
+            assert got == rows, (target, inclusive, got)
+            r.stop()
+    print("xid targets decided out of ID order, across the backup end, recover exactly")
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
     if mode in ("local", "activity", "all"):
@@ -508,6 +547,8 @@ if __name__ == "__main__":
         before_end()
     if mode in ("local", "recovery", "all"):
         recovery()
+    if mode in ("local", "order", "all"):
+        out_of_order()
     if mode in ("clients", "relay", "all"):
         if os.name == "nt":
             remote()

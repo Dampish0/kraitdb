@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|serial|upserts|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -761,6 +761,158 @@ def concurrent(root):
               "exact counters,", total, "FK races,", len(inserted), "insert wins,", len(deleted), "delete wins")
 
 
+def serials(root, rounds=5):
+    """Kill the server under 8 sessions taking serial values (some in
+    transactions that roll back) and upserting shared keys. No value is
+    ever handed out twice, and every acknowledged commit survives."""
+    import threading
+    clients, keys = 8, 4
+    seen, committed = [], []
+    upserts = [0, 0]  # acknowledged, attempted
+    failures = []
+    guard = threading.Lock()
+
+    def worker(i, stop):
+        rng = random.Random(i)
+        try:
+            with connect() as c:
+                while not stop.is_set():
+                    if rng.random() < .3:
+                        with guard:
+                            upserts[1] += 1
+                        query(c, f"insert into tally values({rng.randrange(keys)},1) "
+                                 "on conflict(k) do update set n=tally.n+excluded.n")
+                        with guard:
+                            upserts[0] += 1
+                        continue
+                    query(c, "begin", "T")
+                    value = int(query(c, f"insert into ids(w) values({i}) returning id", "T").rows[0][0])
+                    with guard:
+                        seen.append(value)
+                    keep = rng.random() < .6
+                    query(c, "commit" if keep else "rollback")
+                    if keep:
+                        with guard:
+                            committed.append(value)
+        except (OSError, pgclient.ProtocolError):
+            pass
+        except BaseException as exc:
+            with guard:
+                failures.append(repr(exc))
+
+    with server(root), connect() as c:
+        query(c, "create table ids(id serial primary key, w int); create table tally(k int primary key, n int)")
+    for r in range(rounds):
+        with server(root) as proc:
+            stop = threading.Event()
+            threads = [threading.Thread(target=worker, args=(r * clients + i, stop)) for i in range(clients)]
+            for th in threads:
+                th.start()
+            time.sleep(random.uniform(.3, 1.2))
+            proc.kill()
+            proc.wait()
+            stop.set()
+            for th in threads:
+                th.join(30)
+            assert not failures, failures[:3]
+        with server(root), connect() as c:
+            stored = [int(row[0]) for row in query(c, "select id from ids order by id").rows]
+            assert len(stored) == len(set(stored))
+            assert set(committed) <= set(stored), sorted(set(committed) - set(stored))[:5]
+            # Values seen by rolled-back or unacknowledged inserts are never stored again.
+            assert not (set(stored) - set(seen)), sorted(set(stored) - set(seen))[:5]
+            fresh = int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0])
+            assert fresh > max(seen), (fresh, max(seen))
+            seen.append(fresh)
+            committed.append(fresh)
+            total = int(query(c, "select coalesce(sum(n),0) from tally").rows[0][0])
+            assert upserts[0] <= total <= upserts[1], (upserts, total)
+            assert len(query(c, "select k from tally").rows) <= keys
+    assert len(seen) == len(set(seen))
+    print(rounds, "kills,", len(seen), "values handed out once,", len(committed), "committed,",
+          upserts[0], "acknowledged upserts")
+
+
+def hot_upserts(root, seconds=10):
+    """8 sessions upsert and update two hot keys whose rows grow and
+    shrink, so updates move the row while upserts probe it. READ COMMITTED upserts
+    never fail and none is lost; REPEATABLE READ may only raise 40001."""
+    import threading
+    clients, keys = 8, 2
+    counts = {"rc": 0, "rr": 0, "rr40001": 0}
+    failures = []
+    guard = threading.Lock()
+    stop = threading.Event()
+    grow = ("insert into hot values({k},1,'x') on conflict(k) do update set n=hot.n+1, "
+            "pad=case when length(hot.pad) > 3000 then 'x' else hot.pad || repeat('y', 97) end")
+
+    def worker(i):
+        rng = random.Random(i)
+        try:
+            with connect() as c:
+                while not stop.is_set():
+                    sql = grow.format(k=rng.randrange(keys))
+                    roll = rng.random()
+                    if roll < .3:
+                        query(c, sql)
+                        kind = "rc"
+                    elif roll < .6:
+                        # A plain update moves the row without the key
+                        # reservation upserts queue on.
+                        # Serialized writers (here SERIALIZABLE) take no key
+                        # reservation, so they can move the row mid-probe.
+                        serial = rng.random() < .7
+                        if serial:
+                            query(c, "begin isolation level serializable", "T")
+                        tag = query(c, f"update hot set n=n+1, pad=case when length(pad) > 3000 then 'x' "
+                                       f"else pad || repeat('z', 89) end where k={rng.randrange(keys)}",
+                                    "T" if serial else "I").tag
+                        if serial:
+                            query(c, "commit")
+                        if tag != "UPDATE 1":
+                            continue
+                        kind = "rc"
+                    elif roll < .8:
+                        query(c, "begin", "T")
+                        query(c, sql, "T")
+                        query(c, sql, "T")
+                        query(c, "commit")
+                        kind = "rc"
+                        with guard:
+                            counts[kind] += 1
+                    else:
+                        query(c, "begin isolation level repeatable read", "T")
+                        response = c.query(sql)
+                        code = next((r.error["C"] for r in response if r.error), None)
+                        if code == "40001":
+                            query(c, "rollback")
+                            with guard:
+                                counts["rr40001"] += 1
+                            continue
+                        assert code is None, (sql, code, [r.error for r in response if r.error])
+                        query(c, "commit")
+                        kind = "rr"
+                    with guard:
+                        counts[kind] += 1
+        except BaseException as exc:
+            with guard:
+                failures.append(repr(exc))
+
+    with server(root), connect() as c:
+        query(c, "create table hot(k int primary key, n int, pad text)")
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(clients)]
+        for th in threads:
+            th.start()
+        time.sleep(seconds)
+        stop.set()
+        for th in threads:
+            th.join(60)
+        assert not failures, failures[:3]
+        total = int(query(c, "select coalesce(sum(n),0) from hot").rows[0][0])
+        assert total == counts["rc"] + counts["rr"], (counts, total)
+    print(clients, "sessions,", total, "upserts on", keys, "moving rows,", counts["rr40001"], "RR 40001")
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
     with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
@@ -779,6 +931,10 @@ if __name__ == "__main__":
             concurrent(root)
         elif mode == "bulk":
             bulk(root)
+        elif mode == "serial":
+            serials(root, int(sys.argv[2]) if len(sys.argv) > 2 else 5)
+        elif mode == "upserts":
+            hot_upserts(root, float(sys.argv[2]) if len(sys.argv) > 2 else 10)
         elif mode in ("crash", "audit"):
             crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
         elif mode == "e2e":
@@ -786,4 +942,4 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk or e2e")
+            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk, serial or e2e")

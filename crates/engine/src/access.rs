@@ -83,7 +83,7 @@ fn constant(b: &Bound) -> bool {
     match &b.kind {
         Kind::Const(_) | Kind::NumericLiteral(_) => true,
         Kind::Func(bind::Func::Replication(_),_) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned") => false,
         Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
         Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
         _ => false,

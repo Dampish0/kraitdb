@@ -1,5 +1,6 @@
-//! DDL replaces a counter heap transactionally. nextval and setval change
-//! only its fixed-size row, outside the user's undo chain.
+//! DDL replaces a counter heap transactionally. nextval and setval move
+//! the cluster-wide live counter (store::Sequencer) outside the user's
+//! undo chain, from any write path, logging ahead as PostgreSQL does.
 use super::*;
 use sql::{IdentityChange, SequenceOptions};
 
@@ -7,11 +8,17 @@ use sql::{IdentityChange, SequenceOptions};
 pub(super) struct Session {
     current: BTreeMap<u32,i64>,
     /// A heap change (even back to an old heap on rollback) invalidates
-    /// the unissued part of this session's reservation.
-    cached: BTreeMap<u32,(u32,i64,i64)>,
+    /// the unissued part of this session's reservation. The last field is
+    /// the WAL position that covers the reservation.
+    cached: BTreeMap<u32,(u32,i64,i64,u64)>,
     last: Option<u32>,
-    cached_read: bool,
+    /// The highest WAL position covering a value this batch handed out.
+    /// A commit waits for synchronous standbys through it.
+    covered: u64,
 }
+
+/// PostgreSQL logs this many values ahead of the live counter.
+const SEQ_LOG_VALS: i64 = 32;
 
 pub(super) type Counter = std::sync::Arc<std::sync::Mutex<(i64,bool)>>;
 
@@ -65,12 +72,17 @@ impl Sequence {
     }
 
     pub fn state(&self, tx: &Txn) -> Result<(i64,bool),SqlError> {
-        if let Some(counter) = &self.local { return Ok(*counter.lock().map_err(|_|invalid())?); }
-        let row = tx.get(self.heap,(0,0))?.ok_or_else(invalid)?;
-        match row.as_slice() {
-            [Value::Int8(n), Value::Bool(called)] => Ok((*n,*called)),
-            _ => Err(invalid()),
+        let c = self.live(tx)?;
+        Ok((c.value,c.called))
+    }
+
+    /// The live counter, including PostgreSQL's log_cnt.
+    pub fn live(&self, tx: &Txn) -> Result<store::Counter,SqlError> {
+        if let Some(counter) = &self.local {
+            let (value,called) = *counter.lock().map_err(|_|invalid())?;
+            return Ok(store::Counter { value, called, log: 0 });
         }
+        Ok(tx.sequence_read(self.heap)?.0)
     }
 
     pub(super) fn save(&self, db: &mut Engine) -> Result<(),SqlError> {
@@ -128,53 +140,106 @@ impl Sequence {
         Ok(())
     }
 
-    /// Reserve up to CACHE values without stepping past a cycle boundary.
-    /// i128 holds the distance between either pair of i64 endpoints.
-    fn set(&self,tx:&Txn,n:i64,called:bool) -> Result<(),SqlError> {
+    /// Apply one change to the counter. Temporary counters are session
+    /// memory and never logged. Returns the covering WAL position.
+    fn change(&self, tx: &Txn, f: &mut dyn FnMut(store::Counter) -> Result<store::SequenceChange,SqlError>) -> Result<u64,SqlError> {
         if let Some(counter) = &self.local {
-            *counter.lock().map_err(|_|invalid())? = (n,called);
-            Ok(())
-        } else { tx.sequence_set(self.heap,n,called) }
+            let mut cell = counter.lock().map_err(|_|invalid())?;
+            let (next,_) = f(store::Counter { value: cell.0, called: cell.1, log: i64::MAX })?;
+            *cell = (next.value,next.called);
+            return Ok(0);
+        }
+        tx.sequencer()?.change(self.heap,f)
+    }
+
+    /// PostgreSQL's nextval_internal: hand out up to CACHE values, never
+    /// across a cycle boundary, and log SEQ_LOG_VALS more when the logged
+    /// room runs out. Returns the first and last values handed out.
+    /// Computed in O(1): it runs under the cluster-wide counter lock, and
+    /// CACHE may be huge.
+    fn allocate(&self, c: store::Counter) -> Result<((i64,i64),store::SequenceChange),SqlError> {
+        let cache = self.cache as i128;
+        let step = self.step as i128;
+        let (min, max) = (self.min as i128, self.max as i128);
+        let (mut fetch, mut log, mut count) = (cache, c.log as i128, 0i128);
+        let (mut result, mut last, mut next) = (c.value as i128, c.value as i128, c.value as i128);
+        if !c.called {
+            count = 1;
+            fetch -= 1;
+        }
+        let logit = log < fetch || !c.called;
+        if logit {
+            fetch = fetch.checked_add(SEQ_LOG_VALS as i128).filter(|f| *f <= i64::MAX as i128).ok_or_else(invalid)?;
+            log = fetch;
+        }
+        // The first value after a called counter may wrap (or fail); later
+        // steps stop at the bound instead.
+        if fetch > 0 && count == 0 {
+            let n = next + step;
+            if n >= min && n <= max { next = n; } else {
+                let (what,limit,wrap) = if step > 0 { ("maximum",max,min) } else { ("minimum",min,max) };
+                if !self.cycle {
+                    return Err(SqlError::new("2200H",format!("nextval: reached {} value of sequence \"{}\" ({})",what,self.name,limit)));
+                }
+                next = wrap;
+            }
+            fetch -= 1;
+            log -= 1;
+            count = 1;
+            last = next;
+            result = next;
+        }
+        if fetch > 0 {
+            let room = if step > 0 { (max - next) / step } else { (next - min) / -step };
+            let steps = fetch.min(room.max(0));
+            let handed = steps.min((cache - count).max(0));
+            if handed > 0 { last = next + handed * step; }
+            log -= handed;
+            next += steps * step;
+            fetch -= steps;
+        }
+        log -= fetch;
+        let narrow = |v: i128| i64::try_from(v).map_err(|_| invalid());
+        let live = store::Counter { value: narrow(last)?, called: true, log: narrow(log.max(i64::MIN as i128))? };
+        let logged = if logit { Some((narrow(next)?,true)) } else { None };
+        Ok(((narrow(result)?,narrow(last)?),(live, logged)))
     }
 
     fn reserve(&self, tx: &Txn, session: &mut Session) -> Result<i64,SqlError> {
-        if let Some((heap,prev,left)) = session.cached.get_mut(&self.id) {
+        if let Some((heap,prev,left,lsn)) = session.cached.get_mut(&self.id) {
             if *heap == self.heap && *left > 0 {
                 *prev = prev.checked_add(self.step).ok_or_else(invalid)?;
                 *left = left.checked_sub(1).ok_or_else(invalid)?;
-                session.cached_read = true;
+                session.covered = session.covered.max(*lsn);
                 return Ok(*prev);
             }
         }
         session.cached.remove(&self.id);
-        let (n,used) = self.state(tx)?;
-        let first = self.advance(n,used)?;
-        let step = self.step as i128;
-        let bound = if step > 0 { self.max } else { self.min };
-        let distance = (bound as i128).checked_sub(first as i128).ok_or_else(invalid)?;
-        let space = distance.checked_div(step).ok_or_else(invalid)?;
-        let count = space.min(self.cache.saturating_sub(1) as i128);
-        let last = count.checked_mul(step).and_then(|d| d.checked_add(first as i128))
-            .and_then(|v| i64::try_from(v).ok()).ok_or_else(invalid)?;
-        self.set(tx,last,true)?;
-        if count > 0 { session.cached.insert(self.id,(self.heap,first,i64::try_from(count).map_err(|_| invalid())?)); }
+        let mut range = None;
+        let lsn = self.change(tx,&mut |c| {
+            let (values,change) = self.allocate(c)?;
+            range = Some(values);
+            Ok(change)
+        })?;
+        let (first,last) = range.ok_or_else(invalid)?;
+        session.covered = session.covered.max(lsn);
+        let distance = (last as i128).checked_sub(first as i128).ok_or_else(invalid)?;
+        let left = distance.checked_div(self.step as i128).ok_or_else(invalid)?;
+        if left > 0 {
+            session.cached.insert(self.id,(self.heap,first,i64::try_from(left).map_err(|_| invalid())?,lsn));
+        }
         Ok(first)
     }
 
-    fn advance(&self, value: i64, called: bool) -> Result<i64,SqlError> {
-        if !called { return Ok(value); }
-        if let Some(n) = value.checked_add(self.step).filter(|n| *n >= self.min && *n <= self.max) { return Ok(n); }
-        let (what,limit,wrap) = if self.step > 0 { ("maximum",self.max,self.min) } else { ("minimum",self.min,self.max) };
-        if self.cycle { return Ok(wrap); }
-        Err(SqlError::new("2200H",format!("nextval: reached {} value of sequence \"{}\" ({})",what,self.name,limit)))
-    }
 }
 
 impl Engine {
-    /// A cached number can come from an aborted batch whose WAL has
-    /// been published but has not yet been acknowledged by a standby.
-    pub fn took_cached_value(&self) -> bool {
-        self.settings.counters.lock().map_or(true,|mut session| std::mem::take(&mut session.cached_read))
+    /// The WAL position covering every counter value this batch handed
+    /// out, cached ones included (their record may come from an earlier
+    /// batch that no standby has acknowledged yet). Zero when none, or
+    /// when the session state is poisoned (its counter calls fail too).
+    pub fn take_sequence_lsn(&self) -> u64 {
+        self.settings.counters.lock().map_or(0,|mut session| std::mem::take(&mut session.covered))
     }
 
     /// nextval accepts USAGE or UPDATE. Reading a session value accepts
@@ -231,7 +296,8 @@ impl Engine {
                     n,name,seq.min,seq.max)));
             }
             let called = !matches!(values.get(2),Some(Bool(false)));
-            seq.set(&tx,*n,called)?;
+            let lsn = seq.change(&tx,&mut |_| Ok((store::Counter { value: *n, called, log: 0 },Some((*n,called)))))?;
+            session.covered = session.covered.max(lsn);
             session.cached.remove(&seq.id);
             (*n,called)
         } else {
@@ -494,4 +560,89 @@ pub(super) fn identity_error(c: &ColumnDef, insert: bool) -> SqlError {
     let mut error = SqlError::new("428C9",message).with_detail(format!("Column \"{}\" is an identity column defined as GENERATED ALWAYS.",c.name));
     if insert { error.hint = Some("Use OVERRIDING SYSTEM VALUE to override.".to_string()); }
     error
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The direct port of PostgreSQL's loop, as the reference.
+    fn looped(s: &Sequence, c: store::Counter) -> Result<((i64,i64),store::SequenceChange),SqlError> {
+        let cache = s.cache;
+        let (mut fetch, mut log, mut count) = (cache, c.log, 0i64);
+        let (mut result, mut last, mut next) = (c.value, c.value, c.value);
+        if !c.called {
+            count = 1;
+            fetch = fetch.checked_sub(1).ok_or_else(invalid)?;
+        }
+        let logit = log < fetch || !c.called;
+        if logit {
+            fetch = fetch.checked_add(SEQ_LOG_VALS).ok_or_else(invalid)?;
+            log = fetch;
+        }
+        while fetch > 0 {
+            match next.checked_add(s.step).filter(|n| *n >= s.min && *n <= s.max) {
+                Some(n) => next = n,
+                None => {
+                    if count > 0 { break; }
+                    if !s.cycle { return Err(SqlError::new("2200H", String::new())); }
+                    next = if s.step > 0 { s.min } else { s.max };
+                }
+            }
+            fetch -= 1;
+            if count < cache {
+                log -= 1;
+                count += 1;
+                last = next;
+                if count == 1 { result = next; }
+            }
+        }
+        log -= fetch;
+        let live = store::Counter { value: last, called: true, log };
+        Ok(((result,last),(live, if logit { Some((next,true)) } else { None })))
+    }
+
+    fn seq(min: i64, max: i64, step: i64, cycle: bool, cache: i64) -> Sequence {
+        Sequence { local: None, name: "s".to_string(), schema: 2200, id: 1, heap: 2, width: 8, start: min,
+            min, max, step, cycle, cache, owner: None }
+    }
+
+    #[test]
+    fn allocation_matches_the_loop() {
+        let mut cases = 0;
+        for &(min,max) in &[(1i64,10i64),(-5,5),(1,100),(i64::MIN,i64::MAX),(-100,-1)] {
+            for &step in &[1i64,2,3,7,-1,-2,-3,i64::MAX,i64::MIN] {
+                for &cycle in &[false,true] {
+                    for &cache in &[1i64,2,5,20,33,40] {
+                        let s = seq(min,max,step,cycle,cache);
+                        let mut values: Vec<i64> = vec![min,max,0,1,-1];
+                        for v in [min.saturating_add(1),max.saturating_sub(1),min.saturating_add(3),max.saturating_sub(3)] { values.push(v); }
+                        for &value in &values {
+                            if value < min || value > max { continue; }
+                            for &called in &[false,true] {
+                                for &log in &[0i64,1,5,31,32,40] {
+                                    let c = store::Counter { value, called, log };
+                                    let (a, b) = (s.allocate(c), looped(&s,c));
+                                    match (a, b) {
+                                        (Ok(x), Ok(y)) => assert!(x == y),
+                                        (Err(x), Err(y)) => assert!(x.code == y.code),
+                                        _ => panic!("allocation differs"),
+                                    }
+                                    cases += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(cases > 1000);
+        // A huge CACHE is answered at once, stopping at the bound.
+        let s = seq(1,i64::MAX,1,false,10_000_000_000);
+        let got = s.allocate(store::Counter { value: 1, called: false, log: 0 });
+        let Ok(((first,last),(live,logged))) = got else { panic!("huge cache") };
+        assert!(first == 1 && last == 10_000_000_000 && live.value == last && live.log == 32);
+        assert!(logged == Some((10_000_000_032,true)));
+    }
 }

@@ -42,11 +42,14 @@ pub struct Txn {
     pub(crate) private: crate::private::Writes,
     pub temp: crate::Temporary,
     pub(crate) snapshot: Option<crate::SnapshotGuard>,
-    sequence_root: Option<crate::SnapshotGuard>,
+    pub(crate) sequencer: Option<crate::Sequencer>,
+    /// A snapshot transaction's ID, assigned at its first write; for the
+    /// physical writer, whether txid_current() exposed its ID.
+    pub(crate) early: std::cell::Cell<u64>,
     pub(crate) journal: crate::snapshot::Journal,
     pub(crate) owner: Option<Arc<Shared>>,
     pub(crate) xid: u64,
-    last: u64,
+    pub(crate) last: u64,
     steps: Vec<Step>,
     failed: bool,
     /// Sticky: a snapshot reader reached a write path. Its statement
@@ -99,24 +102,20 @@ fn find(s: &State, tag: u8, key: u32) -> Result<Option<Tid>, SqlError> {
 impl Txn {
     pub(super) fn new(owner: Arc<Shared>, xid: u64) -> Txn {
         Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
-            sequence_root: None, journal: crate::snapshot::Journal::default(), xid, last: 0, steps: Vec::new(), failed: false,
+            sequencer: None, early: std::cell::Cell::new(0), journal: crate::snapshot::Journal::default(), xid, last: 0, steps: Vec::new(), failed: false,
             denied: std::cell::Cell::new(false) }
     }
 
     /// Readers deliberately have no capability to access the live store.
     pub fn reader(root: crate::SnapshotGuard) -> Txn {
         Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
-            sequence_root: None, journal: crate::snapshot::Journal::default(), xid: 0, last: 0, steps: Vec::new(), failed: false,
+            sequencer: None, early: std::cell::Cell::new(0), journal: crate::snapshot::Journal::default(), xid: 0, last: 0, steps: Vec::new(), failed: false,
             denied: std::cell::Cell::new(false) }
     }
 
     pub fn statement(&mut self, command: crate::CommandId, limit: usize) {
         self.journal.command = command;
         self.journal.limit = limit;
-    }
-
-    pub fn follow_sequences(&mut self, root: Option<crate::SnapshotGuard>) {
-        self.sequence_root = root;
     }
 
     pub fn read_view(&self) -> bool { self.snapshot.is_some() }
@@ -129,7 +128,7 @@ impl Txn {
     pub fn denied(&self) -> bool { self.denied.get() }
 
     /// Whether this writer logged or journaled anything. Redo-only sequence
-    /// reservations are published through shared cells instead.
+    /// allocations are live store state instead (crate::sequence).
     pub fn wrote(&self) -> bool {
         self.last != 0 || !self.steps.is_empty() || !self.journal.edits.is_empty() || self.journal.overflowed()
     }
@@ -181,25 +180,6 @@ impl Txn {
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, None, Some(&encode_row(row)?))
-    }
-
-    /// Sequence heaps contain one fixed-width row. Hold the state lock
-    /// through allocation and publication. As with OID reservations, log
-    /// only redo, so neither a CLR nor a later abort can rewind a counter.
-    pub fn sequence_set(&self, rel: u32, value: i64, called: bool) -> Result<(), SqlError> {
-        let db = self.shared()?;
-        let mut s = db.lock()?;
-        let row = encode_row(&[Value::Int8(value), Value::Bool(called)])?;
-        let mut last = 0;
-        heap(&s, user(rel)?)?.edit(Some((0,0)), Some(&row), &mut |tid, _, op| {
-            if tid != (0,0) { return Err(corrupt()); }
-            last = db.wal.append(&Record::new(0, 0, recovery::page_record(rel, 0, op)))?;
-            s.dirty.entry((rel, 0)).or_insert(last);
-            Ok(last)
-        })?;
-        db.wal.flush_to(last)?;
-        if let Some(root) = &self.sequence_root { root.sequence(rel,last,row)?; }
-        Ok(())
     }
 
     /// Always keep the returned TID. A growing tuple may move.

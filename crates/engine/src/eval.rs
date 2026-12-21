@@ -60,6 +60,9 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             if matches!(name.as_str(), "#identity" | "nextval" | "setval" | "currval" | "lastval" | "pg_get_serial_sequence") {
                 return engine.engine.counter(name,&values,args.first().map_or(b.pos, |a| a.pos));
             }
+            if matches!(name.as_str(), "txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned") {
+                return engine.engine.current_xid(name);
+            }
             if name == "#row" {
                 let fields = args.iter().zip(values).map(|(a,v)| (if a.ty == Type::Unknown { Type::Text } else { a.ty },v)).collect();
                 return Ok(Value::Record(2249,fields));

@@ -508,23 +508,63 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
     }
 }
 
+/// One pg_locks row.
+struct LockRow { kind: &'static str, rel: Option<u32>, slot: Option<i32>, xid: Option<u64>, pid: u32, mode: u8, granted: bool }
+
 impl Engine {
     /// Sessions waiting in the row/table lock manager, with PostgreSQL's
     /// wait_event names, so pg_stat_activity can report lock waits.
     fn lock_waits(&self) -> Result<Vec<(u32,&'static str)>, SqlError> {
         let mut waits = Vec::new();
-        if let Some(client) = &self.tx()?.locks {
-            for (resource,pid,_,granted) in client.manager.report() {
-                if granted { continue; }
-                let event = match resource {
-                    locks::Resource::Row(..) => "tuple",
-                    locks::Resource::Key(..) => "transactionid",
-                    _ => "relation",
-                };
-                if !waits.iter().any(|(p,_)| *p == pid) { waits.push((pid,event)); }
-            }
+        for lock in self.pg_locks()? {
+            if lock.granted { continue; }
+            if !waits.iter().any(|(p,_)| *p == lock.pid) { waits.push((lock.pid,lock.kind)); }
         }
         Ok(waits)
+    }
+
+    /// The lock table as PostgreSQL shows it. A row lock lives in the
+    /// tuple, not the lock table: a holder shows only its transaction ID.
+    /// The first waiter for a row holds the heavyweight tuple lock and
+    /// waits on a holder's ID (transactionid); later waiters queue on the
+    /// tuple lock (tuple). A unique-key waiter waits on the inserter's ID.
+    fn pg_locks(&self) -> Result<Vec<LockRow>, SqlError> {
+        use locks::Resource::*;
+        let mut out = Vec::new();
+        let Some(client) = &self.tx()?.locks else { return Ok(out) };
+        let xids = client.manager.xids();
+        let xid_of = |pid: u32| xids.iter().find(|(p,_)| *p == pid).map(|(_,x)| *x);
+        for &(pid,xid) in &xids {
+            out.push(LockRow { kind: "transactionid", rel: None, slot: None, xid: Some(xid), pid, mode: 6 /* ExclusiveLock */, granted: true });
+        }
+        let report = client.manager.report();
+        let mut first: Vec<locks::Resource> = Vec::new();
+        for (resource,pid,mode,granted) in &report {
+            let (pid,mode,granted) = (*pid,*mode,*granted);
+            match resource {
+                Schema | Writers => {}
+                Table(oid) => out.push(LockRow { kind: "relation", rel: Some(*oid), slot: None, xid: None, pid, mode, granted }),
+                Row(oid,_,n) if !granted => {
+                    let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);
+                    // Tuple lock strength: key share, share, no key update, update.
+                    let tuple = match mode { locks::KEY_SHARE => 0, locks::SHARE => 1, locks::NO_KEY => 6, _ => 7 };
+                    let slot = i32::try_from(*n).ok();
+                    if holder.is_some() && !first.contains(resource) {
+                        first.push(resource.clone());
+                        out.push(LockRow { kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: true });
+                        out.push(LockRow { kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false });
+                    } else {
+                        out.push(LockRow { kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: false });
+                    }
+                }
+                Key(..) if !granted => {
+                    let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);
+                    out.push(LockRow { kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false });
+                }
+                Row(..) | Key(..) => {}
+            }
+        }
+        Ok(out)
     }
 
     fn statistics(&self, node: &repl::Node, rows: &mut Rows, name: &str, waits: &[(u32,&'static str)]) -> Result<(), SqlError> {
@@ -695,18 +735,13 @@ impl Engine {
                     ("bits",if suite.is_empty() {N} else {I(bits)})]);
             }
             "pg_locks" => {
-                if let Some(client) = &self.tx()?.locks {
-                    for (resource,pid,mode,granted) in client.manager.report() {
-                        use locks::Resource::*;
-                        let (kind,rel,slot) = match resource {
-                            Table(oid) => ("relation",id(oid),N),
-                            Row(oid,_,n) => ("tuple",id(oid),i32::try_from(n).map(I).unwrap_or(N)),
-                            Key(oid,_) => ("transactionid",id(oid),N),
-                            Schema | Writers => continue,
-                        };
-                        rows.push(&[("locktype",text(kind)),("database",id(16384)),("relation",rel),
-                            ("page",slot),("pid",I(pid as i32)),("mode",text(locks::name(mode))),("granted",B(granted))]);
-                    }
+                for l in self.pg_locks()? {
+                    let xid = l.xid.and_then(|x| i64::try_from(x).ok()).map(Value::Int8).unwrap_or(N);
+                    rows.push(&[("locktype",text(l.kind)),
+                        ("database",if l.rel.is_some() {id(16384)} else {N}),
+                        ("relation",l.rel.map(id).unwrap_or(N)),("page",l.slot.map(I).unwrap_or(N)),
+                        ("transactionid",xid),("pid",I(l.pid as i32)),("mode",text(locks::name(l.mode))),
+                        ("granted",B(l.granted)),("fastpath",B(false))]);
                 }
             }
             "pg_stat_activity" | "pg_stat_archiver" | "pg_stat_replication" | "pg_stat_wal_receiver" => {

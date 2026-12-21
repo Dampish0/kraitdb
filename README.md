@@ -24,7 +24,7 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M0: skeleton | Bazel module, pinned toolchain, `kraitd` accepts connections | ✅ |
 | M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
 | M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md) and [row locks](docs/locks.md) |
+| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md), upserts, [sequences](docs/dml.md#sequences), early transaction IDs and [row locks](docs/locks.md); SERIALIZABLE still runs in series (no SSI) |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | Operations | [WAL archiving, point-in-time recovery, pg_basebackup and activity](docs/backup.md) | Experimental |
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |

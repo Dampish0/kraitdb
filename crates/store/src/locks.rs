@@ -86,6 +86,8 @@ struct State {
     queues: BTreeMap<Resource,Queue>,
     history: BTreeMap<u32,Vec<(Resource,u8)>>,
     waiting: BTreeMap<u32,(Resource,u8,Arc<Condvar>)>,
+    /// Transaction IDs of sessions that have one, for pg_locks.
+    xids: BTreeMap<u32,u64>,
 }
 
 impl State {
@@ -148,6 +150,20 @@ impl Manager {
         self.lock().history.get(&pid).map_or(0,Vec::len)
     }
 
+    /// Record `pid`'s transaction ID until `end`.
+    pub fn own(&self,pid:u32,xid:u64) { self.lock().xids.insert(pid,xid); }
+
+    /// Release everything `pid` holds at the end of its transaction.
+    pub fn end(&self,pid:u32) {
+        self.rewind(pid,0);
+        self.lock().xids.remove(&pid);
+    }
+
+    /// Sessions with a transaction ID, as pg_locks reports them.
+    pub fn xids(&self) -> Vec<(u32,u64)> {
+        self.lock().xids.iter().map(|(&p,&x)| (p,x)).collect()
+    }
+
     pub fn rewind(&self,pid:u32,mark:usize) {
         let mut state = self.lock();
         if let Some(mut log) = state.history.remove(&pid) {
@@ -170,6 +186,10 @@ impl Manager {
 
 pub fn stale() -> SqlError {
     SqlError::new("40001","could not serialize access due to concurrent update".to_string())
+}
+
+pub fn deleted() -> SqlError {
+    SqlError::new("40001","could not serialize access due to concurrent delete".to_string())
 }
 
 #[derive(Clone)]

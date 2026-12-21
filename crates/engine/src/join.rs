@@ -261,8 +261,8 @@ impl Source {
             Source::Sequence(oid) => {
                 let db = engine.engine;
                 let seq = db.objects.sequences.values().find(|s| s.id==*oid).ok_or_else(no_transaction)?;
-                let (last,called) = seq.state(&db.tx()?)?;
-                Ok(vec![vec![Value::Int8(last),Value::Int8(0),Value::Bool(called)]])
+                let c = seq.live(&db.tx()?)?;
+                Ok(vec![vec![Value::Int8(c.value),Value::Int8(c.log),Value::Bool(c.called)]])
             }
             Source::Function(f) => f.rows(engine,outer),
             Source::Lateral(plan) => plan.execute(engine,outer),
