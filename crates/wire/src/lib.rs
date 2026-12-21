@@ -72,6 +72,8 @@ const PROTOCOL_VIOLATION: &str = "08P01";
 const CHARACTER_NOT_IN_REPERTOIRE: &str = "22021";
 /// SQLSTATE `28000`, invalid_authorization_specification.
 const INVALID_AUTHORIZATION_SPECIFICATION: &str = "28000";
+/// `syntax_error`, for a malformed `options` startup parameter.
+const SYNTAX_ERROR: &str = "42601";
 
 /// PostgreSQL's message for bytes that aren't valid UTF-8.
 const INVALID_UTF8: &str = "invalid byte sequence for encoding \"UTF8\"";
@@ -170,6 +172,44 @@ pub fn startup_params(body: &[u8]) -> Result<Vec<(String, String)>, WireError> {
         return Err(WireError::new(INVALID_AUTHORIZATION_SPECIFICATION, "no user name specified in startup packet"));
     }
     Ok(params)
+}
+
+/// Reads the `options` startup parameter, which libpq fills from PGOPTIONS, as setting names and
+/// values in order. Words end at white space unless a backslash precedes it. PostgreSQL's
+/// `-c name=value` and `--name=value` are accepted; its other server switches are refused.
+pub fn startup_options(text: &str) -> Result<Vec<(String, String)>, WireError> {
+    let mut words: Vec<String> = Vec::new();
+    let mut word: Option<String> = None;
+    let mut escaped = false;
+    for c in text.chars() {
+        if !escaped && c == '\\' {
+            escaped = true;
+        } else if !escaped && matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}') {
+            words.extend(word.take());
+        } else {
+            word.get_or_insert_with(String::new).push(c);
+            escaped = false;
+        }
+    }
+    words.extend(word);
+    let mut settings = Vec::new();
+    let mut words = words.into_iter();
+    while let Some(word) = words.next() {
+        let refused = || WireError::new(SYNTAX_ERROR, &format!("invalid command-line argument for server process: {}", word));
+        let (switch, setting) = if let Some(long) = word.strip_prefix("--") {
+            ("--", long.to_string())
+        } else if let Some(short) = word.strip_prefix("-c") {
+            ("-c ", if short.is_empty() { words.next().ok_or_else(refused)? } else { short.to_string() })
+        } else {
+            return Err(refused());
+        };
+        match setting.split_once('=') {
+            Some((name, value)) => settings.push((name.replace('-', "_"), value.to_string())),
+            None if setting.is_empty() => return Err(refused()),
+            None => return Err(WireError::new(SYNTAX_ERROR, &format!("{}{} requires a value", switch, setting))),
+        }
+    }
+    Ok(settings)
 }
 
 /// A frontend message after startup.
@@ -583,6 +623,32 @@ mod tests {
     fn startup_params_allow_empty_values() {
         let body = startup(b"user\0bob\0options\0\0\0");
         assert!(startup_params(&body) == Ok(vec![pair("user", "bob"), pair("options", "")]));
+    }
+
+    #[test]
+    fn startup_options_follow_postgresql_switches() {
+        let text = "-c work_mem=8MB  -csearch_path=a,b\t--time-zone=UTC -c x=a\\ b\\\\c=d -c y=";
+        let expected = vec![pair("work_mem", "8MB"), pair("search_path", "a,b"), pair("time_zone", "UTC"),
+            pair("x", "a b\\c=d"), pair("y", "")];
+        assert!(startup_options(text) == Ok(expected));
+        assert!(startup_options("") == Ok(vec![]));
+        assert!(startup_options(" \n") == Ok(vec![]));
+        for (text, message) in [
+            ("-c work_mem", "-c work_mem requires a value"),
+            ("--foo", "--foo requires a value"),
+            ("-x", "invalid command-line argument for server process: -x"),
+            ("foo", "invalid command-line argument for server process: foo"),
+            ("-c a=b -c", "invalid command-line argument for server process: -c"),
+            ("--", "invalid command-line argument for server process: --"),
+        ] {
+            match startup_options(text) {
+                Err(e) => {
+                    assert!(e.code == "42601");
+                    assert!(e.message == message);
+                }
+                Ok(_) => assert!(false),
+            }
+        }
     }
 
     #[test]

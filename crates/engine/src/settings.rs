@@ -110,9 +110,9 @@ impl Settings {
         self.values.get("transaction_isolation").map_or("read committed", |v| v.as_str())
     }
 
-    /// TimeZone from the startup packet; PostgreSQL refuses the login if it is invalid.
-    pub fn set_time_zone(&mut self, value: &str) -> Result<(),SqlError> {
-        self.set_default("TimeZone",value)
+    /// The current value, by the parameter's canonical spelling.
+    pub fn value(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(|v| v.as_str())
     }
 
     /// Set a parameter and make the value what RESET returns to.

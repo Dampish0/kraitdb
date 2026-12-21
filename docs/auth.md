@@ -96,3 +96,17 @@ The optional UTF-8 users file bootstraps credentials before SQL configuration. E
 - Printable ASCII is unchanged by SASLprep. rattleDB also uses raw bytes for ASCII controls and non-ASCII passwords. It performs no Unicode mapping, normalization or prohibition checks. A client or imported verifier that applies SASLprep may therefore disagree for non-ASCII input.
 - The legacy MD5 field is `md5` followed by lowercase hexadecimal MD5 of the password bytes followed by the username bytes. A renamed user needs a new MD5 verifier.
 - `--authentication-timeout SECONDS` sets one budget for startup and login, from 1 to 600 seconds, default 60. A stalled connection is closed. Each frontend password or SASL response body is capped at 1000 bytes. Invalid authentication framing and malformed SCRAM messages give `08P01`.
+
+## Settings at login
+
+A client can send settings in the startup packet, either by name
+(`application_name`, `TimeZone`) or in `options`, which libpq fills from
+`PGOPTIONS`: `-c name=value` or `--name=value`, with a backslash before a
+space inside a value. As in PostgreSQL, `options` is applied first, then the
+named parameters, both over the settings of the role and database, and
+`RESET` returns to them. The other server switches (`-S`, `-d`) are refused
+with `42601`.
+
+A setting that `SET` would reject ends the login with a FATAL error. This
+includes PostgreSQL settings rattleDB doesn't have yet, such as `work_mem`
+(`42704`), so a client never runs without a setting it asked for.

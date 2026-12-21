@@ -267,6 +267,8 @@ def cases():
     yield 'scope cleanup', simple('drop table proto_ja, proto_jb')
     # The startup TimeZone is the session's reset value (PGC_S_CLIENT).
     yield 'startup timezone reset', 'startup timezone'
+    # Settings in the startup packet, directly or in options (PGOPTIONS).
+    yield 'startup settings', 'startup settings'
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 
@@ -319,6 +321,31 @@ def startup_zone(port):
     return lines
 
 
+def startup_settings(port):
+    lines = []
+    show = simple("show transaction_isolation; show search_path; show application_name; show statement_timeout")
+    for params in (
+            dict(options=r'-c default_transaction_isolation=serializable'),
+            dict(options=r'-c default_transaction_isolation=repeatable\ read --search-path=a,b -cstatement_timeout=5s'),
+            dict(options='-c search_path=a -c search_path=b -c application_name=x', application_name='y'),
+            dict(options='-c application_name=x -c default_transaction_read_only=on -c intervalstyle=iso_8601'),
+            dict(default_transaction_isolation='serializable', Search_Path='c'),
+            dict(options=''), dict(options='-c nosuch=1'), dict(nosuch='1'),
+            dict(options='-c search_path'), dict(options='--foo'), dict(options='-c statement_timeout=abc'),
+            dict(TimeZone='Nowhere/Land')):
+        lines.append(repr(params))
+        try:
+            with pgclient.connect('127.0.0.1', port, **params) as c:
+                lines.append(repr([c.parameters.get(k) for k in (
+                    'application_name', 'IntervalStyle', 'default_transaction_read_only')]))
+                lines.extend(transcript(c, [show]))
+                lines.extend(transcript(c, [simple('set search_path = z; reset search_path; show search_path; '
+                                                   'reset all; show search_path')]))
+        except pgclient.ServerError as e:
+            lines.append(str(e))
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=os.environ.get('RATTLEDB_PORT', '47351'),
@@ -337,6 +364,8 @@ def main():
                 lines.append(disconnect(args.port))
             elif messages == ['startup timezone']:
                 lines.extend(startup_zone(args.port))
+            elif messages == ['startup settings']:
+                lines.extend(startup_settings(args.port))
             else:
                 lines.extend(transcript(c, messages))
     actual = '\n'.join(lines) + '\n'
