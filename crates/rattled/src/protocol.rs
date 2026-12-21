@@ -663,7 +663,7 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<batch::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
+pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<spaces::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
     let mut session = Session { registry, stopped,
         batch: batch::Batch::new(shared, space, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,

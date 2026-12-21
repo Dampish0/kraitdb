@@ -1,0 +1,325 @@
+//! INSERT, UPDATE, DELETE and COPY.
+
+use super::*;
+
+impl<'a> Parser<'a> {
+    pub(super) fn copy_value(&mut self) -> Result<String, SqlError> {
+        self.eat_kw("as");
+        let value = match self.peek().kind.clone() {
+            TokenKind::String(s) | TokenKind::Word { text: s, .. } | TokenKind::Number(s) => s,
+            _ => return Err(self.unexpected()),
+        };
+        self.bump();
+        Ok(value)
+    }
+
+    pub(super) fn copy_byte(&mut self, option: &str) -> Result<u8, SqlError> {
+        match self.copy_value()?.as_bytes() {
+            [byte] => Ok(*byte),
+            _ => Err(SqlError::new("0A000", format!("COPY {} must be a single one-byte character", option))),
+        }
+    }
+
+    pub(super) fn copy_statement(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let source = if self.eat(&TokenKind::LParen) {
+            CopySource::Query(self.subquery()?)
+        } else {
+            let table = self.qualified_name()?;
+            let columns = if self.is(&TokenKind::LParen) { Some(self.name_list()?) } else { None };
+            CopySource::Table(table, columns)
+        };
+        let input = self.eat_kw("from");
+        if !input { self.expect_kw("to")?; }
+        if input && matches!(source, CopySource::Query(_)) { return Err(self.unexpected()); }
+        if matches!(self.peek().kind, TokenKind::String(_)) || self.is_kw("program") {
+            return Err(unsupported("server-side COPY", self.start()));
+        }
+        self.expect_kw(if input { "stdin" } else { "stdout" })?;
+        self.eat_kw("with");
+        let modern = self.eat(&TokenKind::LParen);
+        let mut csv = false;
+        let mut header = false;
+        let mut delimiter = None;
+        let mut quote = None;
+        let mut escape = None;
+        let mut null = None;
+        let mut force = None;
+        let mut seen = std::collections::BTreeSet::new();
+        while modern || !(self.at_eof() || self.is(&TokenKind::Semicolon)) {
+            let at = self.start();
+            let option = self.keyword().ok_or_else(|| self.unexpected())?.to_string();
+            self.bump();
+            if !seen.insert(option.clone()) {
+                return Err(SqlError::at("42601", String::from("conflicting or redundant options"), at));
+            }
+            match option.as_str() {
+                "csv" if !modern => csv = true,
+                "format" => match self.copy_value()?.to_ascii_lowercase().as_str() {
+                    "csv" => csv = true,
+                    "text" => csv = false,
+                    _ => return Err(unsupported("COPY format", at)),
+                },
+                "delimiter" => delimiter = Some(self.copy_byte("delimiter")?),
+                "null" => null = Some(self.copy_value()?),
+                "quote" => quote = Some(self.copy_byte("quote")?),
+                "escape" => escape = Some(self.copy_byte("escape")?),
+                "header" | "freeze" => {
+                    let enabled = if modern && !self.is(&TokenKind::Comma) && !self.is(&TokenKind::RParen) {
+                        match self.copy_value()?.to_ascii_lowercase().as_str() {
+                            "true" | "on" | "yes" | "1" => true,
+                            "false" | "off" | "no" | "0" => false,
+                            _ => return Err(SqlError::at("22P02", format!("invalid value for {}", option.to_ascii_uppercase()), at)),
+                        }
+                    } else { true };
+                    if option == "header" {
+                        header = enabled;
+                    } else if enabled && !input {
+                        return Err(SqlError::new("0A000", String::from("COPY FREEZE is only available using COPY FROM")));
+                    }
+                    // M1 stores no MVCC tuple headers, so all loaded rows
+                    // already have the same lifetime as frozen rows.
+                }
+                "force_quote" | "force" => {
+                    if option == "force" { self.expect_kw("quote")?; }
+                    force = Some(if self.is_op("*") { self.bump(); Vec::new() }
+                        else if modern { self.name_list()? }
+                        else {
+                            let mut names = vec![self.col_id()?];
+                            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?); }
+                            names
+                        });
+                }
+                _ => return Err(SqlError::at("42601", format!("option \"{}\" not recognized", option), at)),
+            }
+            if modern && !self.eat(&TokenKind::Comma) { self.expect(&TokenKind::RParen)?; break; }
+        }
+        if !csv && (quote.is_some() || escape.is_some() || force.is_some()) {
+            return Err(SqlError::new("0A000", String::from("COPY option available only in CSV mode")));
+        }
+        if input && force.is_some() {
+            return Err(SqlError::new("0A000", String::from("COPY force quote only available using COPY TO")));
+        }
+        let delimiter = delimiter.unwrap_or(if csv { b',' } else { b'\t' });
+        let quote = quote.unwrap_or(b'"');
+        let escape = escape.unwrap_or(quote);
+        let null = null.unwrap_or_else(|| String::from(if csv { "" } else { "\\N" }));
+        if matches!(delimiter, b'\n' | b'\r') || (!csv && b"\\.abcdefghijklmnopqrstuvwxyz0123456789".contains(&delimiter)) {
+            return Err(SqlError::new("0A000", String::from("COPY delimiter cannot be used")));
+        }
+        if csv && delimiter == quote {
+            return Err(SqlError::new("0A000", String::from("COPY delimiter and quote must be different")));
+        }
+        if null.bytes().any(|b| b == delimiter || b == b'\n' || b == b'\r' || (csv && b == quote)) {
+            return Err(SqlError::new("0A000", String::from("invalid COPY null representation")));
+        }
+        Ok(Statement::Copy(CopyStatement { source, input, csv, header, delimiter, quote, escape, null, force }))
+    }
+
+    pub(super) fn name_list(&mut self) -> Result<Vec<Ident>, SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut names = vec![self.col_id()?];
+        while self.eat(&TokenKind::Comma) { names.push(self.col_id()?); }
+        self.expect(&TokenKind::RParen)?;
+        Ok(names)
+    }
+
+    pub(super) fn value_or_default(&mut self) -> Result<Expr, SqlError> {
+        if self.is_kw("default") {
+            let position = self.bump().start;
+            return self.node(ExprKind::Default, position);
+        }
+        self.expr()
+    }
+
+    pub(super) fn insert(&mut self) -> Result<Insert, SqlError> {
+        self.bump();
+        self.expect_kw("into")?;
+        let table = self.qualified_name()?;
+        let alias = if self.eat_kw("as") { Some(self.col_id()?.name) } else { None };
+        let mut columns = None;
+        if self.is(&TokenKind::LParen) && !matches!(self.keyword_n(1), Some("select" | "with" | "values")) {
+            self.bump();
+            let mut list = Vec::new();
+            loop {
+                list.push(self.col_id()?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RParen)?;
+            columns = Some(list);
+        }
+        let overriding = if self.eat_kw("overriding") {
+            let system = self.eat_kw("system");
+            if !system { self.expect_kw("user")?; }
+            self.expect_kw("value")?;
+            Some(system)
+        } else { None };
+        let source = if self.eat_kw("default") {
+            self.expect_kw("values")?;
+            InsertSource::DefaultValues
+        } else if self.eat_kw("values") {
+            let mut rows: Vec<Vec<Expr>> = Vec::new();
+            loop {
+                self.expect(&TokenKind::LParen)?;
+                let mut row = Vec::new();
+                loop {
+                    row.push(self.value_or_default()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                if let Some(first) = rows.first() {
+                    if first.len() != row.len() {
+                        let position = row.first().map_or(self.start(), |e| e.position);
+                        return Err(SqlError::at(
+                            codes::SYNTAX_ERROR,
+                            String::from("VALUES lists must all be the same length"),
+                            position,
+                        ));
+                    }
+                }
+                rows.push(row);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            InsertSource::Values(rows)
+        } else if self.is_kw("select") || self.is_kw("with") || self.is(&TokenKind::LParen) {
+            InsertSource::Select(Box::new(self.select()?))
+        } else if self.is_kw("table") {
+            return Err(unsupported("INSERT ... TABLE", self.start()));
+        } else {
+            return Err(self.unexpected());
+        };
+        let at = self.start();
+        let conflict = if self.eat_kw("on") {
+            self.expect_kw("conflict")?;
+            let mut keys = Vec::new();
+            let mut constraint = None;
+            let mut predicate = None;
+            if self.eat(&TokenKind::LParen) {
+                loop {
+                    keys.push(self.index_key()?);
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+                predicate = self.where_clause()?;
+            }
+            else if self.eat_kw("on") {
+                self.expect_kw("constraint")?;
+                constraint = Some(self.col_id()?);
+            }
+            self.expect_kw("do")?;
+            let mut assignments = Vec::new();
+            let mut filter = None;
+            if !self.eat_kw("nothing") {
+                self.expect_kw("update")?;
+                if keys.is_empty() && constraint.is_none() {
+                    return Err(SqlError::at("42601",
+                        "ON CONFLICT DO UPDATE requires inference specification or constraint name".to_string(), at));
+                }
+                assignments = self.assignments(alias.as_ref().unwrap_or(&table.name))?;
+                filter = self.where_clause()?;
+            }
+            Some(Conflict { predicate, columns: keys, constraint, assignments, filter })
+        } else { None };
+        Ok(Insert { alias, conflict, overriding, returning: self.returning()?, table, columns, source })
+    }
+
+    pub(super) fn returning(&mut self) -> Result<Vec<SelectItem>, SqlError> {
+        let mut items = Vec::new();
+        if self.eat_kw("returning") {
+            loop {
+                items.push(self.target()?);
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        Ok(items)
+    }
+
+    pub(super) fn update(&mut self) -> Result<Update, SqlError> {
+        self.bump();
+        let table = self.table_ref(true)?;
+        let assignments = self.assignments(table.alias.as_ref().unwrap_or(&table.name.name))?;
+        let from = self.dml_source("from")?;
+        let filter = self.where_clause()?;
+        Ok(Update { from, returning: self.returning()?, table, assignments, filter })
+    }
+
+    pub(super) fn dml_source(&mut self, keyword: &str) -> Result<Vec<FromItem>, SqlError> {
+        let mut items = Vec::new();
+        if self.eat_kw(keyword) {
+            loop {
+                items.push(self.from_item()?);
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        Ok(items)
+    }
+
+    pub(super) fn assignments(&mut self, target_name: &str) -> Result<Vec<Assignment>, SqlError> {
+        self.expect_kw("set")?;
+        let mut assignments = Vec::new();
+        loop {
+            if self.is(&TokenKind::LParen) {
+                let columns = self.name_list()?;
+                if !self.is_op("=") { return Err(self.unexpected()); }
+                self.bump();
+                self.eat_kw("row");
+                self.expect(&TokenKind::LParen)?;
+                for (i,column) in columns.into_iter().enumerate() {
+                    if i != 0 { self.expect(&TokenKind::Comma)?; }
+                    assignments.push(Assignment { column,value:self.value_or_default()? });
+                }
+                self.expect(&TokenKind::RParen)?;
+                if self.eat(&TokenKind::Comma) { continue; }
+                break;
+            }
+            let column = self.col_id()?;
+            let target = if self.is(&TokenKind::LBracket) {
+                // Only the synthesized array base belongs to the target. An
+                // unqualified base would be ambiguous in self joins and upserts.
+                let base = self.node(ExprKind::Column { table:Some(target_name.to_string()),name:column.name.clone() },column.position)?;
+                Some(self.subscripts(base,"#set")?)
+            } else { None };
+            if self.is(&TokenKind::Dot) { return Err(unsupported("assigning to fields",self.start())); }
+            if !self.is_op("=") {
+                return Err(self.unexpected());
+            }
+            self.bump();
+            let value = self.value_or_default()?;
+            let value = if let Some((name,mut args)) = target {
+                args.push(value);
+                self.node(ExprKind::Function { name,args,star:false,distinct:false },column.position)?
+            } else { value };
+            assignments.push(Assignment { column, value });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        Ok(assignments)
+    }
+
+    pub(super) fn where_clause(&mut self) -> Result<Option<Expr>, SqlError> {
+        if !self.is_kw("where") {
+            return Ok(None);
+        }
+        if self.is_kw_n(1, "current") && self.is_kw_n(2, "of") {
+            return Err(unsupported("WHERE CURRENT OF", self.start()));
+        }
+        self.bump();
+        Ok(Some(self.expr()?))
+    }
+
+    pub(super) fn delete(&mut self) -> Result<Delete, SqlError> {
+        self.bump();
+        self.expect_kw("from")?;
+        let table = self.table_ref(true)?;
+        let from = self.dml_source("using")?;
+        let filter = self.where_clause()?;
+        Ok(Delete { from, returning: self.returning()?, table, filter })
+    }
+}

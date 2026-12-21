@@ -1,0 +1,172 @@
+//! CREATE TABLE and DROP of relations.
+
+use super::*;
+
+impl Engine {
+    pub(crate) fn create_table(&mut self, s: &CreateTable) -> Result<QueryResult, SqlError> {
+        let schema = self.creation_schema(&s.name)?;
+        let name = s.name.name.clone();
+        let exists = self.relation_exists(schema,&name);
+        if exists && s.if_not_exists {
+            return Ok(QueryResult::command(String::from("CREATE TABLE")).with_notice(
+                "NOTICE",
+                SqlError::new(codes::DUPLICATE_OBJECT_NOTICE, format!("relation \"{}\" already exists, skipping", name)),
+            ));
+        }
+
+        if let Some(n) = s.fillfactor {
+            if n < 10 || n > 100 {
+                return Err(SqlError::new(codes::INVALID_PARAMETER_VALUE,
+                    format!("value {} out of bounds for option \"fillfactor\"", n))
+                    .with_detail(String::from("Valid values are between \"10\" and \"100\".")));
+            }
+        }
+
+        // The primary key, from a column constraint or a table constraint.
+        let mut primary_key: Vec<usize> = Vec::new();
+        for (i, c) in s.columns.iter().enumerate() {
+            if c.primary_key {
+                primary_key.push(i);
+            }
+        }
+        if let Some(key) = &s.primary_key {
+            for ident in key {
+                let index = match s.columns.iter().position(|c| c.name.name == ident.name) {
+                    Some(i) => i,
+                    None => {
+                        return Err(SqlError::at(
+                            codes::UNDEFINED_COLUMN,
+                            format!("column \"{}\" named in key does not exist", ident.name),
+                            ident.position,
+                        ))
+                    }
+                };
+                if primary_key.contains(&index) {
+                    return Err(SqlError::at(
+                        codes::DUPLICATE_COLUMN,
+                        format!("column \"{}\" appears twice in primary key constraint", ident.name),
+                        ident.position,
+                    ));
+                }
+                primary_key.push(index);
+            }
+        }
+
+        if s.columns.len() > MAX_COLUMNS {
+            return Err(SqlError::new(
+                codes::TOO_MANY_COLUMNS,
+                format!("tables can have at most {} columns", MAX_COLUMNS),
+            ));
+        }
+        for (i, c) in s.columns.iter().enumerate() {
+            if s.columns.iter().take(i).any(|other| other.name.name == c.name.name) {
+                return Err(SqlError::new(
+                    codes::DUPLICATE_COLUMN,
+                    format!("column \"{}\" specified more than once", c.name.name),
+                ));
+            }
+        }
+        let mut columns: Vec<ColumnDef> = Vec::new();
+        for (i, c) in s.columns.iter().enumerate() {
+            let mut column = self.make_column(schema,&name, c)?;
+            column.not_null |= primary_key.contains(&i);
+            columns.push(column);
+        }
+        if exists {
+            return Err(SqlError::new(codes::DUPLICATE_TABLE, format!("relation \"{}\" already exists", name)));
+        }
+        for column in &columns {
+            alter::validate_default(column)?;
+        }
+
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
+        let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
+        let mut table = Table { generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        table.bind_generated()?;
+        for (_,b) in &table.generated {
+            if constraints::references(b).is_empty() { eval(&Execution::new(self),b,&[],&[])?; }
+        }
+        if !table.primary_key.is_empty() {
+            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
+        }
+        for c in &s.columns {
+            if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()],&c.options)?; }
+        }
+        for (constraint, ids, opts) in &s.unique { self.unique(&mut table, constraint.clone(), ids,opts)?; }
+        for rule in s.columns.iter().flat_map(|c| c.constraints.iter()).chain(s.constraints.iter()) {
+            self.add_rule(&mut table, rule, false)?;
+        }
+        table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+        self.tables.insert(table.key(), table);
+        self.initial_acl(oid,"table",schema,self.uid())?;
+        Ok(QueryResult::command(String::from("CREATE TABLE")))
+    }
+
+    pub(crate) fn drop_table(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
+        self.drop_relations(s,"table")
+    }
+
+    pub(crate) fn drop_relations(&mut self, s: &DropTable, kind: &str) -> Result<QueryResult, SqlError> {
+        let mut result = QueryResult::command(format!("DROP {}",kind.to_ascii_uppercase()));
+        self.drop_dependencies(s, &mut result)?;
+        for name in &s.names {
+            if let Some(schema) = &name.schema {
+                if self.space_id(schema).is_none() {
+                    if s.if_exists {
+                        result = result.with_notice(
+                            "NOTICE",
+                            SqlError::new(
+                                codes::SUCCESSFUL_COMPLETION,
+                                format!("schema \"{}\" does not exist, skipping", schema),
+                            ),
+                        );
+                        continue;
+                    }
+                    return Err(SqlError::new(codes::INVALID_SCHEMA_NAME, format!("schema \"{}\" does not exist", schema)));
+                }
+            }
+            let schema = self.resolve_schema(name);
+            namespace::allow(schema)?;
+            match self.tables.remove(&namespace::key(schema,&name.name)) {
+                Some(table) => {
+                    if !self.sec().has(self.uid(),self.owner_id(schema),"usage") &&
+                        !self.sec().has(self.uid(),self.owner_id(table.oid),"usage") {
+                        return Err(roles::denied(format!("must be owner of {} {}",table.kind(),table.name)));
+                    }
+                    if table.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",table.name,kind))); }
+                    self.dependents(&table,None,s.cascade,&mut result)?;
+                    self.remove_acl(table.oid)?;
+                    self.drop_owned_sequences(&table.key(),None)?;
+                    self.remove_triggers(table.oid, None)?;
+                    let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+                    let index_ids: Vec<u32> = table.indexes.iter().map(|i| i.oid).collect();
+                    for index in table.indexes { tx.drop_relation(index.oid)?; }
+                    tx.catalog_delete(table.oid)?;
+                    tx.drop_relation(table.oid)?;
+                    self.forget_statistics(table.oid,&index_ids)?;
+                }
+                None if self.relation_exists(schema,&name.name) => {
+                    return Err(SqlError::new("42809", format!("\"{}\" is not a table", name.name)));
+                }
+                None => {
+                    if s.if_exists {
+                        result = result.with_notice(
+                            "NOTICE",
+                            SqlError::new(
+                                codes::SUCCESSFUL_COMPLETION,
+                                format!("{} \"{}\" does not exist, skipping",kind,name.name),
+                            ),
+                        );
+                    } else {
+                        return Err(SqlError::new(
+                            codes::UNDEFINED_TABLE,
+                            format!("{} \"{}\" does not exist",kind,name.name),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+}

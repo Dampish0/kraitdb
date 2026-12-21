@@ -1,0 +1,220 @@
+//! One statement at a time: atomic execution, and which module runs which statement.
+
+use super::*;
+
+impl Engine {
+    /// A mark covers heap, registry and catalog edits together. After rollback
+    /// the next statement sees the restored table and index definitions.
+    pub fn execute(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        self.runtime.take_notices();
+        self.stmt_start = micros()?;
+        self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
+        self.zone_memo = std::sync::Mutex::new(None);
+        let standalone = self.batch.get_mut().is_none();
+        self.begin_batch()?;
+        // A successful rollback invalidates the statement-start mark.
+        if let Statement::RollbackTo(name) = statement {
+            let result = self.savepoint(name, "ROLLBACK TO SAVEPOINT");
+            if standalone && !self.explicit { self.end_batch(false)?; }
+            return result;
+        }
+        let mark = self.tx()?.mark();
+        let announced = exclusion::mark(self);
+        if matches!(statement, Statement::Commit | Statement::Rollback) {
+            let commit = matches!(statement, Statement::Commit);
+            let explicit = self.explicit;
+            self.end_batch(commit)?;
+            if !standalone { self.begin_batch()?; }
+            let result = QueryResult::command(String::from(if commit { "COMMIT" } else { "ROLLBACK" }));
+            if explicit { return Ok(result); }
+            return Ok(result.with_notice("WARNING",
+                SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
+        }
+        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
+        self.dirty |= writes;
+        let mut result = self.run(statement).and_then(|result| {
+            self.check_cancel()?;
+            Ok(result)
+        });
+        // A procedural handler may have caught a denied reader write. The
+        // statement's outcome is void either way; the session reruns it.
+        if self.snapshot_denied() {
+            result = Err(SqlError::new("25006", "cannot execute a write in a snapshot reader".to_string()));
+        }
+        if self.runtime.changed() {
+            self.dirty = true;
+            if result.is_ok() {
+                if let Err(e) = self.reload_transaction() { result = Err(e); }
+            }
+            if result.is_err() { self.stale = true; }
+        }
+        if let Ok(q) = &mut result { q.notices.extend(self.runtime.take_notices()); }
+        if result.is_err() {
+            self.stale |= writes && !self.tx()?.read_view();
+            if let Err(e) = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
+                self.end_batch(false)?;
+                return Err(e);
+            }
+            exclusion::rewind(self,announced);
+        }
+        if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
+        result
+    }
+
+    /// A failed statement has no QueryResult. Drain diagnostics before
+    /// releasing the writer so they cannot reach the next client.
+    pub fn error_notices(&self) -> Vec<Notice> { self.runtime.take_notices() }
+
+    pub(crate) fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        if matches!(statement, Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
+            | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(_)) {
+            self.invalidate();
+        }
+        let standby = self.replication.as_ref().map_or(false, |node| node.standby());
+        self.check_write(match statement {
+            Statement::Start(Some(false)) | Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
+                "cannot set transaction read-write mode during recovery".to_string())),
+            Statement::Insert(_) => "INSERT",
+            Statement::Update(_) => "UPDATE",
+            Statement::Delete(_) => "DELETE",
+            Statement::ViewOwner(..) | Statement::ViewSecurity(..) => "ALTER VIEW",
+            Statement::Owner(_,schema,_) => if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" },
+            Statement::CreateSchema(..) => "CREATE SCHEMA",
+            Statement::DropSchema(..) => "DROP SCHEMA",
+            Statement::RenameSchema(..) => "ALTER SCHEMA",
+            Statement::Comment(..) => "COMMENT",
+            Statement::TypeDdl(..) => "CREATE TYPE",
+            Statement::DropType(..) => "DROP TYPE",
+            Statement::View(v) => if v.materialized { "CREATE MATERIALIZED VIEW" } else { "CREATE VIEW" },
+            Statement::Refresh(..) => "REFRESH MATERIALIZED VIEW",
+            Statement::AlterView(..) => "ALTER VIEW",
+            Statement::DropView(..) => "DROP VIEW",
+            Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) => "CREATE TABLE",
+            Statement::DropTable(_) => "DROP TABLE",
+            Statement::CreateIndex(_) => "CREATE INDEX",
+            Statement::DropIndex(_) => "DROP INDEX",
+            Statement::Alter(..) => "ALTER TABLE",
+            Statement::Sequence { alter, .. } => if *alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" },
+            Statement::DropSequence(_) => "DROP SEQUENCE",
+            Statement::Truncate(..) => "TRUNCATE TABLE",
+            Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
+            Statement::Extension { create, .. } => if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
+            _ => "",
+        })?;
+        if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
+            | Statement::Update(_) | Statement::Delete(_) | Statement::Call(_) | Statement::Routine(_)) {
+            self.settings.note_query();
+        }
+        match statement {
+            Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
+            Statement::Routine(src) => self.utility(src),
+            Statement::Call(expr) => self.call(expr),
+            Statement::LockTable(names,mode,nowait) => {
+                if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }
+                for n in names {
+                    let t = self.lookup(n)?;
+                    self.table_right(t,if *mode == 0 { "select" } else { "update" },&[])?;
+                    self.tx()?.relation(t.oid,*mode,u8::from(*nowait),&t.name)?;
+                }
+                Ok(QueryResult::command("LOCK TABLE".to_string()))
+            }
+            Statement::ViewOwner(n,materialized,role) => {
+                let t=self.ddl_table(n)?;
+                let kind=if *materialized { "materialized view" } else { "view" };
+                if t.kind()!=kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",n.name,kind))); }
+                self.require_owner(t.oid,kind,&n.name)?;
+                self.change_owner(t.oid,"table",&n.name,role,t.schema)?;
+                Ok(QueryResult::command(format!("ALTER {}",kind.to_ascii_uppercase())))
+            }
+            Statement::ViewSecurity(n,invoker) => {
+                let mut t=self.ddl_table(n)?.clone();
+                self.require_owner(t.oid,"view",&t.name)?;
+                let v=t.view.as_mut().filter(|v|!v.materialized)
+                    .ok_or_else(||SqlError::new("42809",format!("\"{}\" is not a view",n.name)))?;
+                v.invoker=*invoker;
+                t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+                self.tables.insert(t.key(),t);
+                Ok(QueryResult::command("ALTER VIEW".to_string()))
+            }
+            Statement::Owner(n,schema,role) => {
+                if *schema {
+                    let oid = self.required_schema(&n.name)?;
+                    namespace::allow(oid)?;
+                    self.change_owner(oid,"schema",&n.name,role,0)?;
+                } else if let Some(seq) = self.objects.sequences.get(&namespace::key(self.resolve_schema(n),&n.name)) {
+                    self.change_owner(seq.id,"sequence",&n.name,role,seq.schema)?;
+                } else {
+                    let t = self.ddl_table(n)?;
+                    self.change_owner(t.oid,"table",&n.name,role,t.schema)?;
+                }
+                Ok(QueryResult::command(if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" }.to_string()))
+            }
+            Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
+            Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
+            Statement::RenameSchema(old,new) => self.rename_schema(old,new),
+            Statement::Comment(kind,name,col,value) => self.comment(kind,name,col.as_deref(),value.as_deref()),
+            Statement::Select(s) => {
+                let result = self.select(s)?;
+                // set_config is supported as a single session command.
+                if s.from.is_empty() && s.items.len() == 1 && !result.rows.is_empty() {
+                    if let Some(SelectItem::Expr { expr,.. }) = s.items.first() {
+                        if let ExprKind::Function {name,args,..} = &expr.kind {
+                            if name == "set_config" {
+                                if let [key,value,local] = args.as_slice() {
+                                    if let (ExprKind::String(k),ExprKind::String(v),ExprKind::Bool(false)) =
+                                        (&key.kind,&value.kind,&local.kind) {
+                                        self.settings.run("set",k,Some(v))?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(result)
+            }
+            Statement::Insert(s) => self.insert(s),
+            Statement::Update(s) => self.update(s),
+            Statement::Delete(s) => self.delete(s),
+            Statement::Alter(name, action) => self.alter(name, action),
+            Statement::With(ctes,body) => self.with_changes(ctes,body),
+            Statement::SetConstraints(ids,mode) => self.set_constraints(ids,*mode),
+            Statement::Savepoint(name) => self.savepoint(name,"SAVEPOINT"),
+            Statement::Release(name) => self.savepoint(name,"RELEASE SAVEPOINT"),
+            Statement::RollbackTo(name) => self.savepoint(name,"ROLLBACK TO SAVEPOINT"),
+            Statement::Sequence { name, alter, missing_ok, options } => self.sequence(name,*alter,*missing_ok,options),
+            Statement::DropSequence(s) => self.drop_sequence(s),
+            Statement::Truncate(names, restart, cascade) => self.truncate(names,*restart,*cascade),
+            Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
+            Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
+            Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
+                Err(SqlError::new("0A000", String::from("statement needs a session"))),
+            Statement::Explain(inner) => self.explain(inner),
+            Statement::CreateIndex(s) => self.create_index(s),
+            Statement::DropIndex(s) => self.drop_index(s),
+            Statement::TypeDdl(n,a,src) => self.type_ddl(n,a,src),
+            Statement::DropType(d,domain) => self.drop_type(d,*domain),
+            Statement::View(v) => self.create_view(v),
+            Statement::Refresh(n,c,data) => self.refresh_view(n,*c,*data),
+            Statement::DropView(d,m) => self.drop_relations(d,if *m { "materialized view" } else { "view" }),
+            Statement::AlterView(n,a) => self.alter_view(n,a),
+            Statement::Temporary(t,a) => self.create_from(t,Some(*a),&[],None,false),
+            Statement::TableAs(t,a,cols,q,data) => self.create_from(t,*a,cols,Some(q),*data),
+            Statement::CreateTable(s) => self.create_table(s),
+            Statement::DropTable(s) => self.drop_table(s),
+            Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => {
+                let result = QueryResult::command(if matches!(statement, Statement::Start(_)) { "START TRANSACTION" } else { "BEGIN" }.to_string());
+                if self.explicit {
+                    return Ok(result.with_notice("WARNING",
+                        SqlError::new("25001", "there is already a transaction in progress".to_string())));
+                }
+                if !matches!(statement, Statement::Begin | Statement::Start(None)) {
+                    let mode = if matches!(statement, Statement::BeginReadOnly | Statement::Start(Some(true))) { "on" } else { "off" };
+                    self.settings.run("set", "transaction_read_only", Some(mode))?;
+                }
+                self.explicit = true;
+                Ok(result)
+            }
+            Statement::Commit | Statement::Rollback => Err(no_transaction()),
+        }
+    }
+}

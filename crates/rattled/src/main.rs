@@ -3,6 +3,7 @@
 mod activity;
 mod admission;
 mod batch;
+mod spaces;
 mod session;
 mod protocol;
 mod copy;
@@ -31,7 +32,7 @@ impl Security {
 }
 use std::signal::{Signal, Signals};
 use std::sync::{Arc, Mutex};
-use batch::Shared;
+use spaces::Shared;
 use std::thread;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
