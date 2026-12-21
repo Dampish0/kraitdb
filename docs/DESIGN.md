@@ -182,7 +182,7 @@ Protocol v3, as specified in PostgreSQL's documentation:
 - `CancelRequest` on a separate connection, matched by process ID and secret key.
 - `COPY FROM STDIN` / `COPY TO STDOUT` (text and CSV) for bulk loading. `pgbench -i` needs it.
 - Errors and notices carry SQLSTATE, severity, message, detail, hint and position, with PostgreSQL's codes.
-- Every message decoder is total: a malformed message closes that connection with an error and never panics. This is proved, not just tested (§11).
+- Every message decoder is total: a malformed message closes that connection with an error and never panics. Tests check this today; proving it is a tier 2 goal (§11).
 
 ### 7.2 Authentication
 
@@ -217,7 +217,7 @@ There is no TLS library to call without voiding proofs. The plan, in order:
 
 Since a panic or stack overflow kills every session (§2):
 
-1. **Proved absence of panics** in the protocol decoder, the executor's inner loops, the buffer pool and the WAL. Rattle's `#[total]` and contracts make this a compile-time property, not a hope.
+1. **Proved absence of panics** (planned) in the protocol decoder, the executor's inner loops, the buffer pool and the WAL. Rattle's `#[total]` and contracts can make this a compile-time property. Tests cover it until then.
 2. **Bounded recursion**: depth limits in the parser, binder, planner and expression compiler, checked against a conservative estimate of the thread's stack.
 3. **Fallible allocation** (`try_` methods) everywhere a query can allocate in proportion to its input.
 4. **Fast restart**: a supervisor (systemd, or the container runtime) restarts `rattled`. Recovery time is a tracked metric. Replicas take over if the primary keeps failing (§10).
@@ -233,7 +233,7 @@ Since a panic or stack overflow kills every session (§2):
 
 ## 11. Verification strategy
 
-Rattle lets each crate choose how much to prove. rattleDB uses tiers:
+Rattle lets each crate choose how much to prove. rattleDB plans in tiers. **As built today, every crate is at tier 1**; tiers 2 and 3 are goals:
 
 | Tier | Meaning | Where |
 |---|---|---|
