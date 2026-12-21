@@ -749,6 +749,55 @@ Z 49
 -- scope cleanup
 C 44524f50205441424c4500
 Z 49
+-- discard drops statements
+1
+2
+1
+t 0000
+n
+2
+n
+C 4449534341524420414c4c00
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "dp" does not exist'}
+Z 49
+-- discarded statement
+E {'S': 'ERROR', 'C': '26000', 'M': 'prepared statement "ds" does not exist'}
+Z 49
+-- discard itself
+1
+2
+C 4449534341524420414c4c00
+E {'S': 'ERROR', 'C': '26000', 'M': 'prepared statement "da" does not exist'}
+Z 49
+-- discard in pipeline
+1
+2
+D 00010000000131
+C 53454c454354203100
+1
+2
+E {'S': 'ERROR', 'C': '25001', 'M': 'DISCARD ALL cannot be executed within a pipeline'}
+Z 49
+-- discard then select
+1
+2
+C 4449534341524420414c4c00
+1
+2
+D 00010000000131
+C 53454c454354203100
+Z 49
+-- discard temp in pipeline
+1
+2
+D 00010000000131
+C 53454c454354203100
+1
+t 0000
+n
+2
+C 444953434152442054454d5000
+Z 49
 -- startup timezone reset
 TimeZone Europe/Stockholm
 T [('TimeZone', False, 0, 25, -1, -1, 0)]
@@ -785,6 +834,169 @@ T [('TimeZone', False, 0, 25, -1, -1, 0)]
 D 0001000000104575726f70652f53746f636b686f6c6d
 C 53484f5700
 Z 49
+-- startup settings
+{'options': '-c default_transaction_isolation=serializable'}
+['', 'postgres', 'off']
+T [('transaction_isolation', False, 0, 25, -1, -1, 0)]
+D 00010000000c73657269616c697a61626c65
+C 53484f5700
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+T [('application_name', False, 0, 25, -1, -1, 0)]
+D 000100000000
+C 53484f5700
+T [('statement_timeout', False, 0, 25, -1, -1, 0)]
+D 00010000000130
+C 53484f5700
+Z 49
+C 53455400
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+Z 49
+{'options': '-c default_transaction_isolation=repeatable\\ read --search-path=a,b -cstatement_timeout=5s'}
+['', 'postgres', 'off']
+T [('transaction_isolation', False, 0, 25, -1, -1, 0)]
+D 00010000000f72657065617461626c652072656164
+C 53484f5700
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 000100000003612c62
+C 53484f5700
+T [('application_name', False, 0, 25, -1, -1, 0)]
+D 000100000000
+C 53484f5700
+T [('statement_timeout', False, 0, 25, -1, -1, 0)]
+D 0001000000023573
+C 53484f5700
+Z 49
+C 53455400
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 000100000003612c62
+C 53484f5700
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 000100000003612c62
+C 53484f5700
+Z 49
+{'options': '-c search_path=a -c search_path=b -c application_name=x', 'application_name': 'y'}
+['y', 'postgres', 'off']
+T [('transaction_isolation', False, 0, 25, -1, -1, 0)]
+D 00010000000e7265616420636f6d6d6974746564
+C 53484f5700
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000162
+C 53484f5700
+T [('application_name', False, 0, 25, -1, -1, 0)]
+D 00010000000179
+C 53484f5700
+T [('statement_timeout', False, 0, 25, -1, -1, 0)]
+D 00010000000130
+C 53484f5700
+Z 49
+C 53455400
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000162
+C 53484f5700
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000162
+C 53484f5700
+Z 49
+{'options': '-c application_name=x -c default_transaction_read_only=on -c intervalstyle=iso_8601'}
+['x', 'iso_8601', 'on']
+T [('transaction_isolation', False, 0, 25, -1, -1, 0)]
+D 00010000000e7265616420636f6d6d6974746564
+C 53484f5700
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+T [('application_name', False, 0, 25, -1, -1, 0)]
+D 00010000000178
+C 53484f5700
+T [('statement_timeout', False, 0, 25, -1, -1, 0)]
+D 00010000000130
+C 53484f5700
+Z 49
+C 53455400
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+Z 49
+{'default_transaction_isolation': 'serializable', 'Search_Path': 'c'}
+['', 'postgres', 'off']
+T [('transaction_isolation', False, 0, 25, -1, -1, 0)]
+D 00010000000c73657269616c697a61626c65
+C 53484f5700
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000163
+C 53484f5700
+T [('application_name', False, 0, 25, -1, -1, 0)]
+D 000100000000
+C 53484f5700
+T [('statement_timeout', False, 0, 25, -1, -1, 0)]
+D 00010000000130
+C 53484f5700
+Z 49
+C 53455400
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000163
+C 53484f5700
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000163
+C 53484f5700
+Z 49
+{'options': ''}
+['', 'postgres', 'off']
+T [('transaction_isolation', False, 0, 25, -1, -1, 0)]
+D 00010000000e7265616420636f6d6d6974746564
+C 53484f5700
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+T [('application_name', False, 0, 25, -1, -1, 0)]
+D 000100000000
+C 53484f5700
+T [('statement_timeout', False, 0, 25, -1, -1, 0)]
+D 00010000000130
+C 53484f5700
+Z 49
+C 53455400
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+C 524553455400
+T [('search_path', False, 0, 25, -1, -1, 0)]
+D 00010000000f222475736572222c207075626c6963
+C 53484f5700
+Z 49
+{'options': '-c nosuch=1'}
+FATAL 42704: unrecognized configuration parameter "nosuch"
+{'nosuch': '1'}
+FATAL 42704: unrecognized configuration parameter "nosuch"
+{'options': '-c search_path'}
+FATAL 42601: -c search_path requires a value
+{'options': '--foo'}
+FATAL 42601: --foo requires a value
+{'options': '-c statement_timeout=abc'}
+FATAL 22023: invalid value for parameter "statement_timeout": "abc"
+{'TimeZone': 'Nowhere/Land'}
+FATAL 22023: invalid value for parameter "TimeZone": "Nowhere/Land"
 -- atomic
 T [('count', False, 0, 20, 8, -1, 0)]
 D 0001000000023130

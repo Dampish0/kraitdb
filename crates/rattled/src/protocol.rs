@@ -385,6 +385,17 @@ impl<'a> Session<'a> {
                     "DEALLOCATE ALL"
                 }
             }
+            Statement::Discard(sql::Discard::All) => {
+                if self.batch.status == b'I' && !self.batch.implicit_block && self.batch.pending() {
+                    return Err(SqlError::new("25001", String::from("DISCARD ALL cannot be executed within a pipeline")).into());
+                }
+                let (result,_) = self.execute(stream, out, stmt, source, None, None, params)?;
+                // Committed at once, so that a later error cannot bring back
+                // part of the session that is already gone. Ends the portals.
+                self.finish(stream,true,out)?;
+                self.statements.retain(|name, _| name.is_empty());
+                return Ok(result);
+            }
             Statement::Execute(id, args) => {
                 let p = Arc::clone(self.statements.get(id).ok_or_else(|| absent(id))?);
                 let oids = &p.desc.parameters;
@@ -663,7 +674,7 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<batch::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
+pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<spaces::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
     let mut session = Session { registry, stopped,
         batch: batch::Batch::new(shared, space, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,

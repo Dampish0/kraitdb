@@ -1,0 +1,411 @@
+//! INSERT, UPDATE and DELETE: binding targets and assignments, then changing rows, indexes and constraints.
+
+use super::*;
+
+/// SELECT produces typed rows before assignments, defaults and index edits.
+pub(crate) enum InsertPlan {
+    Values(Vec<Vec<Bound>>),
+    Select(query::Plan, Vec<Bound>),
+}
+
+impl Engine {
+    pub(crate) fn input_table(&self,id:u32) -> Result<&Table,SqlError> {
+        self.tables.values().chain(self.virtuals.values()).find(|t|t.oid==id).ok_or_else(no_transaction)
+    }
+
+    pub(crate) fn lookup(&self, name: &QualifiedName) -> Result<&Table, SqlError> {
+        if let Some(s)=&name.schema {
+            // Stored view inputs were resolved to OIDs at definition time.
+            if let Some(id)=self.space_id(s).filter(|_|self.view_role.get().is_none()) { self.require(id,"schema",s,"usage").map_err(|e|e.or_at(name.position))?; }
+        }
+        let key = namespace::key(self.resolve_schema(name),&name.name);
+        match self.tables.get(&key).or_else(|| self.virtuals.get(&key).filter(|t| !self.extension_hidden(&t.name))) {
+            Some(t) => Ok(t),
+            None => Err(SqlError::at(
+                codes::UNDEFINED_TABLE,
+                format!("relation \"{}\" does not exist", namespace::display_name(name)),
+                name.position,
+            )),
+        }
+    }
+
+    pub(crate) fn bind_insert(&self, s: &Insert) -> Result<InsertPlan, SqlError> {
+        let table = self.writable(&s.table)?;
+        // The columns given values, in the order the values come.
+        let mut targets: Vec<usize> = Vec::new();
+        match &s.columns {
+            Some(columns) => {
+                for ident in columns {
+                    let index = match table.column_index(&ident.name) {
+                        Some(i) => i,
+                        None => {
+                            return Err(SqlError::at(
+                                codes::UNDEFINED_COLUMN,
+                                format!("column \"{}\" of relation \"{}\" does not exist", ident.name, table.name),
+                                ident.position,
+                            ))
+                        }
+                    };
+                    if targets.contains(&index) {
+                        return Err(SqlError::at(
+                            codes::DUPLICATE_COLUMN,
+                            format!("column \"{}\" specified more than once", ident.name),
+                            ident.position,
+                        ));
+                    }
+                    targets.push(index);
+                }
+            }
+            None => targets.extend(0..table.columns.len()),
+        }
+
+        let n=match &s.source {
+            InsertSource::Values(rows)=>rows.first().map_or(0,|r|r.len()),
+            InsertSource::DefaultValues=>0,
+            _=>targets.len(),
+        };
+        if !matches!(s.source,InsertSource::Select(_)) {
+            self.table_right(table,"insert",targets.get(..n).unwrap_or(&targets))?;
+        }
+        // Bind every row before inserting any, as PostgreSQL analyzes the whole statement first.
+        let mut bound_rows: Vec<Vec<Bound>> = Vec::new();
+        match &s.source {
+            InsertSource::Select(select) => {
+                let mut plan = self.plan_branch(select, None, None, false)?;
+                self.table_right(table,"insert",targets.get(..plan.targets.len()).unwrap_or(&targets))?;
+                if let Some(extra) = plan.targets.get(targets.len()) {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR,
+                        String::from("INSERT has more expressions than target columns"), extra.bound.pos));
+                }
+                if let Some(id) = s.columns.as_ref().and_then(|cols| cols.get(plan.targets.len())) {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR,
+                        String::from("INSERT has more target columns than expressions"), id.position));
+                }
+                let mut binder = Binder::query(self, None, "INSERT");
+                let mut projection = Vec::new();
+                for (i, column) in table.columns.iter().enumerate() {
+                    let source = targets.iter().position(|&slot| slot == i)
+                        .and_then(|n| plan.targets.get_mut(n).map(|t| (n, t)));
+                    if source.is_some() && self.override_identity(column, s.overriding)? {
+                        projection.push(bind_default(column)?);
+                    } else if let Some((n, target)) = source {
+                        // Only unknown literals and parameters borrow the destination
+                        // type. Other coercions must happen after DISTINCT and LIMIT.
+                        let b = &mut target.bound;
+                        if b.ty == Type::Unknown { *b = binder.assign(b.clone(), column)?; }
+                        projection.push(binder.assign(Bound::new(Kind::Column(n), b.ty, b.pos), column)?);
+                    } else {
+                        projection.push(self.column_default(column)?);
+                    }
+                }
+                return Ok(InsertPlan::Select(plan, projection));
+            }
+            InsertSource::DefaultValues => {
+                let mut row = Vec::new();
+                for column in &table.columns {
+                    row.push(self.column_default(column)?);
+                }
+                bound_rows.push(row);
+            }
+            InsertSource::Values(rows) => {
+                let first_len = rows.first().map_or(0, |r| r.len());
+                for values in rows {
+                    if values.len() != first_len {
+                        let position = values.first().map_or(0, leftmost);
+                        return Err(SqlError::at(
+                            codes::SYNTAX_ERROR,
+                            String::from("VALUES lists must all be the same length"),
+                            position,
+                        ));
+                    }
+                    let mut binder = Binder::query(self, None, "VALUES");
+                    let mut exprs: Vec<Option<Bound>> = Vec::new();
+                    for e in values {
+                        if matches!(e.kind, ExprKind::Default) {
+                            exprs.push(None);
+                        } else {
+                            exprs.push(Some(binder.bind(e)?));
+                        }
+                    }
+                    if let Some(extra) = values.get(targets.len()) {
+                        return Err(SqlError::at(
+                            codes::SYNTAX_ERROR,
+                            String::from("INSERT has more expressions than target columns"),
+                            leftmost(extra),
+                        ));
+                    }
+                    if let Some(columns) = &s.columns {
+                        if let Some(ident) = columns.get(values.len()) {
+                            return Err(SqlError::at(
+                                codes::SYNTAX_ERROR,
+                                String::from("INSERT has more target columns than expressions"),
+                                ident.position,
+                            ));
+                        }
+                    }
+                    let mut given: Vec<Option<Bound>> = vec![None; table.columns.len()];
+                    for (expr, &index) in exprs.into_iter().zip(targets.iter()) {
+                        let column = match table.columns.get(index) {
+                            Some(c) => c,
+                            None => continue,
+                        };
+                        let b = match expr {
+                            Some(_) if self.override_identity(column, s.overriding)? => bind_default(column)?,
+                            Some(b) => binder.assign(b, column)?,
+                            None => self.column_default(column)?,
+                        };
+                        if let Some(slot) = given.get_mut(index) {
+                            *slot = Some(b);
+                        }
+                    }
+                    let mut row = Vec::new();
+                    for (index, slot) in given.into_iter().enumerate() {
+                        match slot {
+                            Some(b) => row.push(b),
+                            None => match table.columns.get(index) {
+                                Some(column) => row.push(self.column_default(column)?),
+                                None => {}
+                            },
+                        }
+                    }
+                    bound_rows.push(row);
+                }
+            }
+        }
+
+        Ok(InsertPlan::Values(bound_rows))
+    }
+
+    /// Materialize the source first, including when reading the target itself.
+    pub(crate) fn insert(&mut self, s: &Insert) -> Result<QueryResult, SqlError> {
+        self.insert_bound(s, &self.bind_insert(s)?)
+    }
+
+    pub(crate) fn insert_bound(&mut self, s: &Insert, plan: &InsertPlan) -> Result<QueryResult, SqlError> {
+        let written:Vec<_>=match &s.columns {
+            Some(cols)=>cols.iter().map(|c|c.name.clone()).collect(),
+            None=>{
+                let n=match (&s.source,plan) {
+                    (InsertSource::Values(rows),_)=>rows.first().map_or(0,|r|r.len()),
+                    (_,InsertPlan::Select(p,_))=>p.targets.len(),
+                    _=>0,
+                };
+                self.writable(&s.table)?.columns.iter().take(n).map(|c|c.name.clone()).collect()
+            }
+        };
+        let conflict = self.bind_conflict(s)?;
+        let projection = self.returning(&conflict::target(s),&[],&s.returning)?;
+        let mut events = self.projected_events(&s.table,"INSERT",&written,projection,Vec::new(),conflict.as_ref())?;
+        let mut update = if let Some(c) = s.conflict.as_ref().filter(|c| !c.assignments.is_empty()) {
+            let cols: Vec<_> = c.assignments.iter().map(|a| a.column.name.clone()).collect();
+            Some(self.projected_events(&s.table,"UPDATE",&cols,None,Vec::new(),conflict.as_ref())?)
+        } else { None };
+        let mut affected = BTreeSet::new();
+        // SELECT freezes its input before the first write. Evaluate defaults
+        // per candidate, so a failed insert consumes only values it reached.
+        let mut insert = |db: &mut Engine, bound: &[Bound], input: &[Value]| -> Result<(),SqlError> {
+            db.check_cancel()?;
+            let execution = Execution::new(db);
+            let row = bound.iter().map(|b| eval(&execution,b,input,&[])).collect::<Result<Row,_>>()?;
+            events.insert(db,row,conflict.as_ref(),update.as_mut(),&mut affected)
+        };
+        match plan {
+            InsertPlan::Values(rows) => for row in rows { insert(self,row,&[])?; },
+            InsertPlan::Select(plan,bound) => {
+                for input in plan.execute(&Execution::new(self),&[])? { insert(self,bound,&input)?; }
+            }
+        }
+        events.finish_insert(self,update)
+    }
+
+    pub(crate) fn bind_update(&self, s: &Update) -> Result<(Option<Bound>, Vec<(usize, Bound)>), SqlError> {
+        let table = self.lookup(&s.table.name)?;
+        let scope = self.dml_scope(&s.table,&s.from)?;
+        self.assignments(table,&scope,&s.assignments,&s.filter)
+    }
+
+    pub(crate) fn dml_scope(&self, target: &sql::TableRef, from: &[sql::FromItem]) -> Result<Scope,SqlError> {
+        let mut scope = Scope::table(self.writable(&target.name)?,target)?;
+        let (source,_) = join::bind_from(self,&Scope::default(),from,None)?;
+        scope.append(source)?;
+        Ok(scope)
+    }
+
+    pub(crate) fn assignments(&self, table: &Table, scope: &Scope, list: &[sql::Assignment], condition: &Option<sql::Expr>)
+        -> Result<(Option<Bound>, Vec<(usize,Bound)>),SqlError> {
+        let filter = match condition {
+            Some(e) => {
+                let mut binder = Binder::query(self, Some(&scope), "WHERE");
+                let b = binder.bind(e)?;
+                let mut filter = binder.require_bool(b, "WHERE")?;
+                access::fold(self,&mut filter);
+                Some(filter)
+            }
+            None => None,
+        };
+        let mut binder = Binder::query(self, Some(&scope), "UPDATE");
+        let mut values: Vec<Option<Bound>> = Vec::new();
+        for assignment in list {
+            if matches!(assignment.value.kind, ExprKind::Default) {
+                values.push(None);
+            } else {
+                values.push(Some(binder.bind(&assignment.value)?));
+            }
+        }
+        let mut assignments: Vec<(usize, Bound)> = Vec::new();
+        for (assignment, value) in list.iter().zip(values) {
+            let column = &assignment.column;
+            let (index, def) = match table.column_index(&column.name).and_then(|i| table.columns.get(i).map(|c| (i, c))) {
+                Some(found) => found,
+                None => {
+                    return Err(SqlError::at(
+                        codes::UNDEFINED_COLUMN,
+                        format!("column \"{}\" of relation \"{}\" does not exist", column.name, table.name),
+                        column.position,
+                    ))
+                }
+            };
+            let b = match value {
+                Some(_) if def.generated.is_some() => return Err(stored::write_error(def,false)),
+                Some(_) if def.identity == Some(true) => return Err(sequence::identity_error(def,false)),
+                Some(b) => binder.assign(b, def)?,
+                None => self.column_default(def)?,
+            };
+            assignments.push((index, b));
+        }
+        let mut assigned = BTreeMap::new();
+        for (index, b) in &assignments {
+            let partial = matches!(&b.kind,Kind::Call(name,_) if name.starts_with("#ext#set"));
+            if assigned.insert(*index,partial).map_or(false, |prev| !prev || !partial) {
+                let name = table.columns.get(*index).map_or("", |c| c.name.as_str());
+                return Err(SqlError::new(
+                    codes::SYNTAX_ERROR,
+                    format!("multiple assignments to same column \"{}\"", name),
+                ));
+            }
+        }
+
+        if !assignments.is_empty() {
+            self.table_right(table,"update",&assignments.iter().map(|(i,_)|*i).collect::<Vec<_>>())?;
+        }
+        Ok((filter, assignments))
+    }
+
+    pub(crate) fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
+        let (filter, assignments) = self.bind_update(s)?;
+        self.update_bound(s, &filter, &assignments)
+    }
+
+    pub(crate) fn update_bound(&mut self, s: &Update, filter: &Option<Bound>, assignments: &[(usize, Bound)]) -> Result<QueryResult, SqlError> {
+        let columns: Vec<_> = s.assignments.iter().map(|a| a.column.name.clone()).collect();
+        self.modify(&s.table,&s.from,filter,Some(assignments),&columns,&s.returning)
+    }
+
+    /// Materialize both inputs before edits. The first matching source row
+    /// supplies SET and RETURNING, and each target TID is visited once.
+    pub(crate) fn modify(&mut self, target: &sql::TableRef, from: &[sql::FromItem], filter: &Option<Bound>,
+        assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem]) -> Result<QueryResult,SqlError> {
+        let op = if assignments.is_some() { "UPDATE" } else { "DELETE" };
+        let projection = self.returning(target,from,returning)?;
+        let reads = filter.iter().chain(assignments.into_iter().flatten().map(|(_,b)| b)).collect();
+        let mut events = self.projected_events(&target.name,op,columns,projection,reads,None)?;
+        let table = self.lookup(&target.name)?;
+        let execution = Execution::new(self);
+        let (_,inputs) = join::bind_from(self,&Scope::default(),from,None)?;
+        let sources = join::scan(&execution,&inputs,&[])?;
+        let mut pending = Vec::new();
+        let plan = access::Path::choose(&execution,table,filter.as_ref(),&[]);
+        let calls = filter.as_ref().map_or(false, Bound::can_call) ||
+            assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
+        let policy = self.row_filter(table,op,false)?;
+        let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
+        let key_change = assignments.map_or(true,|values|table.indexes.iter().any(|ix|
+            ix.unique() && ix.eligible() && values.iter().any(|(i,_)|ix.keys.contains(i))));
+        let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
+        let mut collect = |tid,old:Row| -> Result<bool,SqlError> {
+            for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
+            self.check_cancel()?;
+            for source in &sources {
+                self.check_cancel()?;
+                let mut input = old.clone();
+                input.extend(source.iter().cloned());
+                if let Some(f) = filter {
+                    if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
+                }
+                // Keep joined sources and subqueries at the statement cut.
+                // Only the target follows the row ID across a blocking wait.
+                let mut old = old.clone();
+                let mut tid = tid;
+                if let Some(t) = tid {
+                    let Some((id,replacement)) = self.tx()?.lock_row(table.oid,t,mode,locks::WAIT,&table.name)?
+                        else { return Ok(true); };
+                    tid = Some(id);
+                    if let Some(row) = replacement {
+                        old = row;
+                        for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
+                        input = old.clone();
+                        input.extend(source.iter().cloned());
+                        if let Some(f) = filter {
+                            if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
+                        }
+                    }
+                }
+                let new = if let Some(values) = assignments {
+                    let mut row = old.clone();
+                    for (i,b) in values {
+                        // Only the array base sees earlier assignments. Subscripts
+                        // and values still read the old tuple and joined source.
+                        let slot = row.get_mut(*i).ok_or_else(no_transaction)?;
+                        if let Kind::Call(name,args) = &b.kind {
+                            if name.starts_with("#ext#set") {
+                                let mut parts = vec![slot.clone()];
+                                for a in args.iter().skip(1) { parts.push(eval(&execution,a,&input,&[])?); }
+                                *slot = scalar::apply(self,name,&parts,b.ty)?;
+                                continue;
+                            }
+                        }
+                        *slot = eval(&execution,b,&input,&[])?;
+                    }
+                    Some(row)
+                } else { None };
+                pending.push((tid,old,new,source.clone()));
+                break;
+            }
+            Ok(true)
+        };
+        if table.view.is_some() {
+            for (tid,row) in events.view_rows(self)? { collect(tid,row)?; }
+        } else {
+            plan.scan(self,table,calls,|tid,row| collect(Some(tid),row))?;
+        }
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
+        for (tid,old,new,source) in pending {
+            events.joined(self,tid,Some(old),new,&source)?;
+        }
+        events.finish(self)
+    }
+
+    pub(crate) fn bind_delete(&self, s: &Delete) -> Result<Option<Bound>, SqlError> {
+        let scope = self.dml_scope(&s.table,&s.from)?;
+        let filter = match &s.filter {
+            Some(e) => {
+                let mut binder = Binder::query(self, Some(&scope), "WHERE");
+                let b = binder.bind(e)?;
+                let mut filter = binder.require_bool(b, "WHERE")?;
+                access::fold(self,&mut filter);
+                Some(filter)
+            }
+            None => None,
+        };
+        self.table_right(self.writable(&s.table.name)?,"delete",&[])?;
+        Ok(filter)
+    }
+
+    pub(crate) fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
+        self.delete_bound(s, &self.bind_delete(s)?)
+    }
+
+    pub(crate) fn delete_bound(&mut self, s: &Delete, filter: &Option<Bound>) -> Result<QueryResult, SqlError> {
+        self.modify(&s.table,&s.from,filter,None,&[],&s.returning)
+    }
+}

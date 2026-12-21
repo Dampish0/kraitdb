@@ -1,6 +1,7 @@
 //! A connection owns the engine, including any active transaction. The
 //! installer lease spans frames, but no mutex spans execution or socket I/O.
 use crate::admission::{Gate, Lease};
+use crate::spaces::{advance, image_or_none, Published, Shared, Space};
 use crate::TcpStream;
 use engine::{Description, Effects, Engine, Schema};
 use sql::Statement;
@@ -24,378 +25,7 @@ impl locks::Check for Probe {
     }
 }
 
-/// The image, definitions and effect summary always change together, so
-/// a reader taking them under one lock sees a matching set.
-struct Published {
-    image: Option<SnapshotGuard>,
-    csn: Csn,
-    readers: usize,
-    rr_bytes: usize,
-    peak_rr: usize,
-    /// Fenced until recovery. A replay rebuild does not set it: Parse
-    /// and Describe keep using the previous definitions meanwhile.
-    offline: bool,
-    schema: Schema,
-    effects: Arc<Effects>,
-    /// Generation of this database's own definitions. A private writer
-    /// that started on an older one gets 40001 at commit.
-    version: u64,
-    /// Generation of the cluster-wide rows (roles, memberships, databases)
-    /// in `schema`. Sessions rebind when it changes, but no writer fails.
-    cluster: u64,
-    /// A disabled image is rebuilt in full no earlier than `retry`, and
-    /// only once `want` more bytes fit beside the roots still pinned.
-    retry: Csn,
-    backoff: u64,
-    want: usize,
-}
 
-impl Published {
-    /// Record the outcome of an attempt to build an image at `csn`.
-    fn attempted(&mut self, image: &Option<SnapshotGuard>, csn: Csn, fresh: bool, limit: usize) {
-        match image {
-            Some(view) => { self.backoff = 1; self.want = view.bytes(); }
-            None => {
-                self.retry = csn.saturating_add(self.backoff);
-                self.backoff = self.backoff.saturating_mul(2).min(1024);
-                if fresh { self.want = limit; }
-            }
-        }
-    }
-}
-
-/// One database: its published definitions and image, its lock table
-/// and its share of the image budget. The installer lease, the WAL and
-/// the commit order stay cluster-wide.
-pub struct Space {
-    pub oid: u32,
-    store: store::Store,
-    locks: Arc<locks::Manager>,
-    budget: Budget,
-    drained: std::sync::Condvar,
-    published: Mutex<Published>,
-    /// Set once DROP DATABASE committed; the space is never reused.
-    dropped: AtomicBool,
-}
-
-impl Space {
-    fn lock(&self) -> MutexGuard<'_, Published> {
-        self.published.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn new(db: &Engine, store: store::Store, budget: Budget, image: Option<SnapshotGuard>, csn: Csn, version: u64,
-        attempt: bool) -> Arc<Space> {
-        let schema = db.schema();
-        let effects = Arc::new(schema.effects());
-        let limit = budget.limit();
-        let mut root = Published { schema, effects, version, cluster: 1, image: None, csn, readers: 0,
-            rr_bytes: 0, peak_rr: 0, offline: false, retry: 0, backoff: 1, want: 0 };
-        if attempt { root.attempted(&image,csn,true,limit); }
-        root.image = image;
-        let locks = Arc::new(locks::Manager::default());
-        locks.publish(root.image.clone());
-        Arc::new(Space { oid: store.space(), store, locks, budget, drained: std::sync::Condvar::new(),
-            published: Mutex::new(root), dropped: AtomicBool::new(false) })
-    }
-}
-
-pub struct Shared {
-    pub node: Arc<repl::Node>,
-    pub replication_user: Option<String>,
-    /// The cluster's store handle, for WAL and backup operations.
-    store: store::Store,
-    gate: Gate,
-    budget: Budget,
-    /// `postgres`, which answers login admission (cluster-wide rows are
-    /// the same in every database). Kept even if that database is dropped.
-    root: Arc<Space>,
-    spaces: Mutex<BTreeMap<u32, Arc<Space>>>,
-    /// Lists every database's lock table in pg_locks.
-    registry: Arc<crate::activity::Registry>,
-}
-
-fn advance(n: u64) -> Result<u64, SqlError> {
-    n.checked_add(1).ok_or_else(|| SqlError::new("54000", "generation exhausted".to_string()))
-}
-
-/// The physical store is unaffected by a failure to build an image. Fall
-/// back to serialized reads instead of fencing the server.
-fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Option<SnapshotGuard> {
-    built.unwrap_or_else(|e| {
-        eprintln!("rattled: snapshot image disabled: {} {}", e.code, e.message);
-        None
-    })
-}
-
-impl Shared {
-    pub fn new(mut engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>,
-        registry: Arc<crate::activity::Registry>) -> Result<Shared,SqlError> {
-        let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(256 * 1024 * 1024);
-        let budget = Budget::new(limit);
-        let store = engine.store()?.clone();
-        let root = Space::new(&engine, store.clone(), budget.space(), None, 1, 1, false);
-        registry.track_locks(root.oid, &root.locks);
-        let shared = Shared { node, replication_user, store, gate: Gate::default(), budget, root: root.clone(),
-            spaces: Mutex::new(BTreeMap::new()), registry };
-        engine.end_batch(true)?;
-        let list = root.lock().schema.databases();
-        // Every database is loaded at start, so a login never waits for
-        // the installer to read a catalog.
-        shared.sync(&list, true)?;
-        Ok(shared)
-    }
-
-    fn spaces(&self) -> MutexGuard<'_, BTreeMap<u32, Arc<Space>>> {
-        self.spaces.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Every space whose definitions must follow cluster-wide changes.
-    fn all(&self) -> Vec<Arc<Space>> {
-        let mut v: Vec<Arc<Space>> = self.spaces().values().cloned().collect();
-        if !v.iter().any(|s| s.oid == self.root.oid) { v.push(self.root.clone()); }
-        v
-    }
-
-    pub fn admission(&self, user: &str, database: &str) -> Result<engine::Admission,SqlError> {
-        self.root.lock().schema.admission(user, database)
-    }
-
-    /// The live space of a database, if loaded.
-    pub fn space(&self, oid: u32) -> Option<Arc<Space>> {
-        self.spaces().get(&oid).filter(|s| !s.dropped.load(Ordering::Acquire)).cloned()
-    }
-
-    /// Cap a space's next image at what the other databases' images
-    /// leave of the cluster budget, which is a hard limit (the cluster
-    /// meter refuses any charge beyond it). A database may use what the
-    /// others leave; when that is less than an equal share, the images
-    /// of databases holding more than an equal share are retired,
-    /// largest first, and this one is capped at the equal share, so
-    /// shares converge and a database that never commits cannot keep
-    /// more than its share. Runs under the installer lease.
-    fn divide(&self, space: &Space) {
-        let others: Vec<Arc<Space>> = self.all().into_iter().filter(|s| s.oid != space.oid).collect();
-        let holding = others.iter().filter(|s| s.lock().image.is_some()).count();
-        let mut used = others.iter().fold(0usize, |n, s| n.saturating_add(s.budget.live()));
-        let total = space.budget.total();
-        let fair = total / holding.saturating_add(1);
-        if total.saturating_sub(used) >= fair {
-            space.budget.set_share(total.saturating_sub(used));
-            return;
-        }
-        let mut large: Vec<(usize, Arc<Space>)> = others.into_iter().map(|s| (s.budget.live(), s)).filter(|(n, _)| *n > fair).collect();
-        large.sort_by(|a, b| b.0.cmp(&a.0));
-        for (bytes, other) in large {
-            if total.saturating_sub(used) >= fair { break; }
-            let mut root = other.lock();
-            if root.image.take().is_none() { continue; }
-            other.locks.publish(None);
-            // Rebuild no sooner than the backoff, and only within a share.
-            let csn = root.csn;
-            root.attempted(&None, csn, true, fair);
-            drop(root);
-            // Readers still pinning the old root release it later; until
-            // then the cluster meter refuses charges beyond the limit.
-            used = used.saturating_sub(bytes);
-        }
-        space.budget.set_share(fair);
-    }
-
-    /// Load a database's definitions and first image. Runs under the
-    /// installer lease (or before the server accepts connections).
-    fn load(&self, oid: u32) -> Result<Arc<Space>,SqlError> {
-        let store = self.store.in_space(oid);
-        let mut db = self.root.lock().schema.session(store.clone(), self.node.clone());
-        db.reload()?;
-        let budget = self.budget.space();
-        let attempt = !self.node.standby() && budget.total() != 0;
-        let space = Space::new(&db, store, budget, None, 1, 1, false);
-        self.registry.track_locks(space.oid, &space.locks);
-        if attempt {
-            self.divide(&space);
-            db.begin_batch()?;
-            let mut image = image_or_none(db.candidate(None,&space.budget,1,1));
-            db.end_batch(true)?;
-            if let Some(view) = &mut image { view.seal(self.store.durable()?)?; }
-            let mut root = space.lock();
-            root.attempted(&image,1,true,space.budget.limit());
-            root.image = image;
-            space.locks.publish(root.image.clone());
-        }
-        Ok(space)
-    }
-
-    /// Match the loaded spaces to the database list: load new databases,
-    /// retire dropped ones. `fresh` also reloads `postgres` itself. A
-    /// database that fails to load is listed offline; the first error is
-    /// returned after every other database was handled.
-    fn sync(&self, list: &[(u32, String)], fresh: bool) -> Result<(),SqlError> {
-        let current: Vec<u32> = self.spaces().keys().copied().collect();
-        let mut failed = None;
-        for (oid,_) in list {
-            if current.contains(oid) { continue; }
-            let loaded = if *oid == self.root.oid && !fresh { Ok(self.root.clone()) }
-                else if *oid == self.root.oid { self.reload_root() } else { self.load(*oid) };
-            let space = match loaded {
-                Ok(space) => space,
-                Err(e) => {
-                    eprintln!("rattled: database {} offline: {} {}", oid, e.code, e.message);
-                    let db = self.root.lock().schema.session(self.store.in_space(*oid), self.node.clone());
-                    let space = Space::new(&db, self.store.in_space(*oid), self.budget.space(), None, 1, 1, false);
-                    space.lock().offline = true;
-                    failed.get_or_insert(e);
-                    space
-                }
-            };
-            self.spaces().insert(*oid, space);
-        }
-        for oid in current {
-            if list.iter().any(|(o,_)| *o == oid) { continue; }
-            if let Some(space) = self.spaces().remove(&oid) {
-                space.dropped.store(true, Ordering::Release);
-                let mut root = space.lock();
-                root.image = None;
-                space.locks.publish(None);
-            }
-        }
-        failed.map_or(Ok(()), Err)
-    }
-
-    /// The image of `postgres`, built once at start in place.
-    fn reload_root(&self) -> Result<Arc<Space>,SqlError> {
-        let space = self.root.clone();
-        if self.node.standby() || self.budget.total() == 0 { return Ok(space); }
-        let mut db = space.lock().schema.session(space.store.clone(), self.node.clone());
-        self.divide(&space);
-        db.begin_batch()?;
-        let mut image = image_or_none(db.candidate(None,&space.budget,1,1));
-        db.end_batch(true)?;
-        if let Some(view) = &mut image { view.seal(self.store.durable()?)?; }
-        let mut root = space.lock();
-        root.attempted(&image,1,true,space.budget.limit());
-        root.image = image;
-        space.locks.publish(root.image.clone());
-        drop(root);
-        Ok(space)
-    }
-
-    /// A durable commit changed cluster-wide rows: every other database
-    /// takes them from the committing one's definitions (no catalog is
-    /// read, and their own definitions and writers stay valid), then the
-    /// space list follows CREATE and DROP DATABASE. Runs under the
-    /// caller's lease. Never fails: the commit is already durable, so a
-    /// database that cannot follow is fenced offline and logged.
-    fn refresh(&self, from: u32, committed: &Schema, list: &[(u32, String)]) {
-        for space in self.all() {
-            if space.oid == from || space.dropped.load(Ordering::Acquire) && space.oid != self.root.oid { continue; }
-            let mut root = space.lock();
-            match advance(root.cluster) {
-                Ok(cluster) => {
-                    root.schema = root.schema.with_cluster(committed);
-                    root.cluster = cluster;
-                }
-                Err(e) => {
-                    eprintln!("rattled: database {} offline: {} {}", space.oid, e.code, e.message);
-                    root.offline = true;
-                }
-            }
-        }
-        if let Err(e) = self.sync(list, false) {
-            eprintln!("rattled: cluster change not applied everywhere: {} {}", e.code, e.message);
-        }
-    }
-
-    pub fn promote(&self) -> Result<(), SqlError> {
-        let _lease = self.gate.enter(|| Ok(()))?;
-        self.node.promote(&self.store)?;
-        self.rebuild()
-    }
-
-    /// Replay and promotion run under the lease, so every execution
-    /// waits for them; Parse and Describe keep the previous definitions
-    /// meanwhile. Never let a failed reload expose old handles on a new
-    /// timeline: that fences the server.
-    fn rebuild(&self) -> Result<(),SqlError> {
-        for space in self.all() {
-            self.rebuild_space(&space)?;
-        }
-        let list = self.root.lock().schema.databases();
-        self.sync(&list, false)
-    }
-
-    fn rebuild_space(&self, space: &Space) -> Result<(),SqlError> {
-        let (version,csn,mut db) = {
-            let root = space.lock();
-            (advance(root.version)?,advance(root.csn)?,root.schema.session(space.store.clone(),self.node.clone()))
-        };
-        let attempt = !self.node.standby() && space.budget.total() != 0;
-        let built = (|| -> Result<Option<SnapshotGuard>,SqlError> {
-            db.reload()?;
-            if !attempt { return Ok(None); }
-            self.divide(space);
-            db.begin_batch()?;
-            let mut image = image_or_none(db.candidate(None,&space.budget,csn,version));
-            db.end_batch(true)?;
-            if let Some(view) = &mut image { view.seal(self.store.durable()?)?; }
-            Ok(image)
-        })();
-        let image = match built {
-            Ok(image) => image,
-            Err(e) => { space.lock().offline = true; return Err(e); }
-        };
-        let schema = db.schema();
-        let effects = Arc::new(schema.effects());
-        let mut root = space.lock();
-        root.version = version;
-        root.csn = csn;
-        root.schema = schema;
-        root.effects = effects;
-        if attempt { root.attempted(&image,csn,true,space.budget.limit()); }
-        root.image = image;
-        space.locks.publish(root.image.clone());
-        root.offline = false;
-        Ok(())
-    }
-
-    /// Close under the installer lease, as the single writer did before:
-    /// a standby's store is offline between receiving WAL and finishing
-    /// replay, and a checkpoint there would fail. A writer left open by a
-    /// client keeps the lease; give up after ten seconds, as before.
-    pub fn close(&self) -> Result<(), SqlError> {
-        let clock = |_| SqlError::new("58000", "clock unavailable".to_string());
-        let start = std::time::Instant::try_now().map_err(clock)?;
-        let _lease = self.gate.enter(|| {
-            let waited = std::time::Instant::try_now().map_err(clock)?.duration_since(start);
-            if waited < std::time::Duration::from_secs(10) { Ok(()) }
-            else { Err(SqlError::new("25001", "transaction still active".to_string())) }
-        })?;
-        let peak_rr = self.all().iter().map(|s| s.lock().peak_rr).max().unwrap_or(0);
-        eprintln!("snapshot peak charged bytes={} peak RR pin bytes={} exclusion announcements={}",
-            self.budget.peak(), peak_rr, engine::exclusion_announcements());
-        self.store.clone().close()
-    }
-}
-
-impl repl::Host for Shared {
-    fn snapshot(&self, pid: u32) -> Result<repl::Snapshot, SqlError> {
-        let _lease = self.gate.enter(|| Ok(()))?;
-        self.node.snapshot(&self.store, pid)
-    }
-
-    fn stop_backup(&self) -> Result<(u64, Option<u64>), SqlError> {
-        let _lease = self.gate.enter(|| Ok(()))?;
-        let stop = self.node.publish(&self.store)?;
-        Ok((stop, self.store.consistent()?.0))
-    }
-
-    fn install(&self, history: &repl::History, input: &mut std::fs::File, start: u64, end: u64)
-        -> Result<(), SqlError> {
-        let _lease = self.gate.enter(|| Ok(()))?;
-        self.node.install(&self.store, history, input, start, end)?;
-        if start != end { self.rebuild()?; }
-        Ok(())
-    }
-}
 
 /// I includes an implicit transaction until Query completion or Sync.
 /// E is local to the session. A failed subtransaction retains its writer until rollback.
@@ -420,6 +50,9 @@ pub struct Batch<'a> {
     pinned: Option<SnapshotGuard>,
     /// The effect summary matching the definitions of an RR cut.
     pinned_effects: Option<Arc<Effects>>,
+    /// Active SSI transaction ID (when isolation level is SERIALIZABLE).
+    sxid: Option<u64>,
+    ssi_poisoned: Arc<AtomicBool>,
     force: bool,
     vacuum: bool,
     pub capture_portal: bool,
@@ -440,7 +73,7 @@ impl<'a> Batch<'a> {
             local: engine::Temporary::default(), settings: engine::Settings::new(""),
             saved: None, refresh: true, shared, space, admin, canceled_wait: false,
             status: b'I', begin_lsn: 0, lease: None, db: None, version: 0, cluster: 0,
-            ddl: false, registered: false, pinned: None, pinned_effects: None, force: false,
+            ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false,
             vacuum: false, capture_portal: false, implicit_block: false,
             portal_pin: None, charge: 0, attached: false, command: 0,
             was_standby: false, invalid: false, cancel,
@@ -513,10 +146,17 @@ impl<'a> Batch<'a> {
         }
     }
 
+    fn abort_ssi(&mut self) {
+        if let Some(id) = self.sxid.take() {
+            self.space.locks.ssi.abort(id);
+        }
+        self.ssi_poisoned = Arc::new(AtomicBool::new(false));
+    }
+
     fn client(&self,stream:&Arc<TcpStream>) -> Client {
         Client { manager:self.space.locks.clone(), pid:self.settings.pid,
             timeout:self.settings.lock_timeout, deadlock:self.settings.deadlock_timeout,
-            repeatable:self.settings.isolation()=="repeatable read",
+            repeatable:matches!(self.settings.isolation(),"repeatable read"|"serializable"),
             check:Some(Arc::new(Probe(stream.clone(),self.settings.clone(),self.cancel.clone()))) }
     }
 
@@ -543,13 +183,27 @@ impl<'a> Batch<'a> {
         if ddl {
             client.acquire(Resource::Schema,locks::EXCLUSIVE,locks::WAIT,"schema")?;
         }
-        if self.lease.is_some() { return Ok(()); }
         let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) |
             Statement::LockTable(..) | Statement::With(..));
         let data = dml || matches!(stmt,Statement::Select(_) | Statement::Explain(_));
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
-            Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..));
+            Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..))
+            // A pooler's DISCARD ALL must not queue behind another writer.
+            || matches!(stmt,Statement::Discard(_)) && !ddl;
+        if self.lease.is_some() {
+            if !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
+                let csn = self.space.lock().csn;
+                let id = self.space.locks.ssi.begin(self.settings.pid, csn, self.settings.read_only());
+                self.sxid = Some(id);
+                self.db.as_mut().ok_or_else(missing)?.attach_ssi(Some(store::ssi::Session {
+                    manager: self.space.locks.ssi.clone(),
+                    id,
+                    poisoned: self.ssi_poisoned.clone(),
+                }))?;
+            }
+            return Ok(());
+        }
         // Single-source monitoring queries (pg_stat_activity, cancel and
         // terminate) read only live session state, so they skip the schema
         // lock: an operator must be able to see and stop a session that a
@@ -558,7 +212,7 @@ impl<'a> Batch<'a> {
             client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
         }
         let force = std::mem::take(&mut self.force);
-        let eligible = !force && self.settings.isolation() != "serializable" && (control || data);
+        let eligible = !force && (control || data);
         let mut root = self.space.lock();
         let mut read = eligible && (root.image.is_some() || self.pinned.is_some());
         let mut private = false;
@@ -606,12 +260,19 @@ impl<'a> Batch<'a> {
             self.cluster = root.cluster;
         }
         let view = if keep { None } else { root.image.clone() };
-        if read && data && self.settings.isolation() == "repeatable read" && self.pinned.is_none() {
+        let repeatable = matches!(self.settings.isolation(), "repeatable read" | "serializable");
+        if read && data && repeatable && self.pinned.is_none() {
             self.charge = view.as_ref().ok_or_else(missing)?.bytes();
             root.rr_bytes = root.rr_bytes.checked_add(self.charge).ok_or_else(missing)?;
             root.peak_rr = root.peak_rr.max(root.rr_bytes);
             self.pinned = view.clone();
             self.pinned_effects = Some(root.effects.clone());
+            if self.settings.isolation() == "serializable" && self.sxid.is_none() {
+                let csn = view.as_ref().ok_or_else(missing)?.changes().csn;
+                self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, csn, self.settings.read_only()));
+            }
+        } else if !read && !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
+            self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, root.csn, self.settings.read_only()));
         }
         drop(root);
         let db = self.db.as_mut().ok_or_else(missing)?;
@@ -626,6 +287,15 @@ impl<'a> Batch<'a> {
             if let Some(image) = view { db.pin(image)?; }
             db.participate(Client { check:None,..client },private)
         } else { db.install(view) };
+        if began.is_ok() {
+            if let Some(id) = self.sxid {
+                db.attach_ssi(Some(store::ssi::Session {
+                    manager: self.space.locks.ssi.clone(),
+                    id,
+                    poisoned: self.ssi_poisoned.clone(),
+                }))?;
+            }
+        }
         if first { db.attach(&mut self.local); self.attached = true; }
         began
     }
@@ -635,6 +305,13 @@ impl<'a> Batch<'a> {
     pub fn force_lease(&mut self) {
         self.force = true;
         self.portal_pin = None;
+    }
+
+    /// Whether an earlier statement's transaction is still open.
+    pub fn pending(&self) -> bool { self.saved.is_some() }
+
+    fn has_temporary(&self) -> bool {
+        !self.local.is_empty() || self.attached && self.db.as_ref().map_or(false, Engine::has_temporary)
     }
 
     pub fn acquire(&mut self) -> Result<&mut Engine, SqlError> {
@@ -683,7 +360,8 @@ impl<'a> Batch<'a> {
         let ddl = matches!(stmt, Statement::Truncate(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
             | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..) | Statement::Extension { .. }
-            | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
+            | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_))
+            || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary();
         self.begin(stream,stmt,text,mode,ddl)?;
         self.ddl |= ddl;
         // COPY holds the stream during transfer and runs serialized.
@@ -704,8 +382,14 @@ impl<'a> Batch<'a> {
     /// Also returns the WAL position covering the batch's counter values.
     fn decide(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(u64,u64),SqlError> {
         let client = stream.map(|s| self.client(s));
+        let serializable = self.settings.isolation() == "serializable";
+        let mut ssi_staged = None;
         let db = self.db.as_mut().ok_or_else(missing)?;
         if commit && self.lease.is_none() && db.pending() {
+            if self.ssi_poisoned.load(Ordering::Relaxed) {
+                db.end_batch(false)?;
+                return Err(store::ssi::rw_conflict());
+            }
             let installed = (|| {
                 let client = client.ok_or_else(missing)?;
                 // Deferred FK checks may need to wait for an uncommitted
@@ -716,6 +400,7 @@ impl<'a> Batch<'a> {
                     if !db.snapshot_denied() { return Err(e); }
                     client.acquire(Resource::Writers,locks::EXCLUSIVE,locks::WAIT,"writers")?;
                 }
+                let writes = if serializable { Some(db.ssi_write_set(None)) } else { None };
                 // Nothing is installed yet, so a cancel or disconnect
                 // while queued for the installer simply rolls back.
                 self.lease = Some(self.shared.gate.enter(|| client.check.as_ref().map_or(Ok(()),|c|c.check()))?);
@@ -726,6 +411,11 @@ impl<'a> Batch<'a> {
                 if self.version != root.version { return Err(locks::stale()); }
                 let view = root.image.clone();
                 drop(root);
+                if let Some(writes) = writes {
+                    let id = self.sxid.ok_or_else(missing)?;
+                    self.space.locks.ssi.stage_commit(id, writes).map_err(|e| { self.sxid = None; e })?;
+                    ssi_staged = Some(id);
+                }
                 self.begin_lsn = self.space.store.position()?;
                 db.install(view)
             })();
@@ -733,6 +423,19 @@ impl<'a> Batch<'a> {
         }
         let covered = db.take_sequence_lsn();
         if self.lease.is_none() {
+            if commit {
+                if self.ssi_poisoned.load(Ordering::Relaxed) {
+                    db.end_batch(false)?;
+                    return Err(store::ssi::rw_conflict());
+                }
+                if let Some(id) = self.sxid.take() {
+                    let csn = self.space.lock().csn;
+                    if let Err(e) = self.space.locks.ssi.commit_read_only(id, csn) {
+                        db.end_batch(false)?;
+                        return Err(e);
+                    }
+                }
+            }
             db.end_batch(commit)?;
             return Ok((0,covered));
         }
@@ -755,7 +458,29 @@ impl<'a> Batch<'a> {
             // the backoff and for pinned roots to leave room.
             let full = prior.is_none() && (changed || self.was_standby || self.vacuum ||
                 (csn >= root.retry && space.budget.live().saturating_add(root.want) <= limit));
+            let base_csn = root.csn;
             drop(root);
+            if commit && serializable && ssi_staged.is_none() {
+                if self.ssi_poisoned.load(Ordering::Relaxed) {
+                    return Err(store::ssi::rw_conflict());
+                }
+                if !self.ddl {
+                    let id = match self.sxid {
+                        Some(id) => id,
+                        None if decided => {
+                            let id = space.locks.ssi.begin(self.settings.pid, base_csn, self.settings.read_only());
+                            self.sxid = Some(id);
+                            id
+                        }
+                        None => 0,
+                    };
+                    if id != 0 {
+                        let writes = if decided { db.ssi_write_set(prior.as_ref()) } else { store::ssi::WriteSet::default() };
+                        space.locks.ssi.stage_commit(id, writes).map_err(|e| { self.sxid = None; e })?;
+                        ssi_staged = Some(id);
+                    }
+                }
+            }
             let attempt = decided && limit != 0 && !shared.node.standby() && (prior.is_some() || full);
             let image = if attempt {
                 image_or_none(db.candidate(prior.as_ref(),&space.budget,csn,version))
@@ -773,6 +498,9 @@ impl<'a> Batch<'a> {
             Ok(end) => end,
             Err(e) => { for s in shared.all() { s.lock().offline = true; } return Err(e); }
         };
+        let staged = ssi_staged.take();
+        if staged.is_some() { self.sxid = None; }
+        if let Some(id) = staged.filter(|_| !decided) { space.locks.ssi.finalize_commit(id, csn); }
         if decided {
             // Durable now: a failure here disables the image, never the commit.
             if let Some(Err(e)) = image.as_mut().map(|view| view.seal(end)) {
@@ -789,6 +517,9 @@ impl<'a> Batch<'a> {
             if attempt { root.attempted(&image,csn,fresh,limit); }
             root.image = image;
             space.locks.publish(root.image.clone());
+            // Under the same lock as the new CSN: a transaction that begins
+            // now either sees this commit or finds it still tracked.
+            if let Some(id) = staged { space.locks.ssi.finalize_commit(id, csn); }
             let committed = schema.as_ref().filter(|_| wrote_shared).map(|(schema,_)| (schema.databases(), db.schema()));
             if let Some((schema,effects)) = schema {
                 db.catalog_published();
@@ -840,6 +571,7 @@ impl<'a> Batch<'a> {
                 if matches!(e.code,"08007"|"58030"|"55000"|"XX001") { root.offline = true; }
             }
         }
+        self.abort_ssi();
         self.ddl = false;
         self.vacuum = false;
         self.space.locks.end(self.settings.pid);
@@ -887,7 +619,6 @@ impl Drop for Batch<'_> {
     }
 }
 
-
 fn missing() -> SqlError { SqlError::new("XX000", "missing session engine".to_string()) }
 
 /// Internal marker: a canceled queue for the installer before a standby
@@ -895,6 +626,5 @@ fn missing() -> SqlError { SqlError::new("XX000", "missing session engine".to_st
 const WAIT_CANCELED: &str = "57014";
 
 fn wait_canceled() -> SqlError { SqlError::new(WAIT_CANCELED, "canceling wait for synchronous replication".to_string()) }
-
 
 fn offline() -> SqlError { SqlError::new("55000","store requires recovery".to_string()) }

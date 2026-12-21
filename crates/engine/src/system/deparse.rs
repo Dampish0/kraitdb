@@ -1,0 +1,244 @@
+//! SQL text of stored definitions, as pg_get_indexdef, pg_get_constraintdef and their like print it.
+
+use super::*;
+
+pub(crate) fn quote(s: &str) -> String {
+    if s.as_bytes().first().map_or(false, |c| c.is_ascii_lowercase() || *c == b'_') &&
+        s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') &&
+        !matches!(s,"user"|"table"|"select"|"from"|"where"|"order"|"group"|"index"|"constraint"|"primary"|"default"|"column"|"limit"|"null"|"check"|"unique"|"references"|"as"|"and"|"or"|"not"|"case"|"end") {
+        return s.to_string();
+    }
+    format!("\"{}\"",s.replace('"',"\"\""))
+}
+
+pub(crate) fn index_columns(t: &Table,x: &Index,order: bool) -> Vec<String> {
+    let mut keys = Vec::new();
+    let plain = btree::Column::new(Type::Int4,false);
+    for (n,&k) in x.keys.iter().enumerate() {
+        let col = if x.extra.access.is_some() { &plain } else { x.spec.columns.get(n).unwrap_or(&plain) };
+        let mut name = if let Some((e,_)) = x.extra.expressions.get(&n) {
+            let sql = expression(e).unwrap_or_default();
+            if matches!(e.kind,ExprKind::Function {..}) { sql } else { format!("({})",sql) }
+        } else { t.columns.get(k).map(|c|quote(&c.name)).unwrap_or_default() };
+        if order {
+            if let Some(c) = methods::shown_class(t,x,n) { name.push(' '); name.push_str(&c); }
+            if col.desc { name.push_str(" DESC"); }
+            if col.nulls_first != col.desc { name.push_str(if col.nulls_first { " NULLS FIRST" } else { " NULLS LAST" }); }
+        }
+        keys.push(name);
+    }
+    keys
+}
+
+pub(crate) fn timing(mode:Option<bool>) -> &'static str {
+    match mode { None=>"",Some(false)=>" DEFERRABLE",Some(true)=>" DEFERRABLE INITIALLY DEFERRED" }
+}
+
+pub(crate) fn constraint(t: &Table,x: &Index,pretty: bool) -> String {
+    let opts = &x.extra.options;
+    if !opts.exclude {
+        let kind = if x.owner == Owner::Primary { "PRIMARY KEY" }
+            else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
+        return format!("{} ({}){}",kind,index_columns(t,x,false).join(", "),timing(opts.mode));
+    }
+    let access = x.extra.access.as_deref();
+    let mut keys = index_columns(t,x,true);
+    for (n,k) in keys.iter_mut().enumerate() {
+        let op = access.and_then(|a| a.operators.get(n)).map_or("=",|o| o.as_str());
+        k.push_str(" WITH ");
+        k.push_str(op);
+    }
+    let mut out = format!("EXCLUDE USING {} ({})",access.map_or("btree",|a| a.method.name()),keys.join(", "));
+    out.push_str(&storage(x));
+    if let Some(p) = x.extra.predicate.as_ref().and_then(|(e,_)| expression(e)) {
+        if pretty && p.starts_with('(') { out.push_str(&format!(" WHERE {}",p)); }
+        else { out.push_str(&format!(" WHERE ({})",p)); }
+    }
+    out.push_str(timing(opts.mode));
+    out
+}
+
+/// Storage parameters as pg_get_indexdef prints them.
+pub(crate) fn storage(x: &Index) -> String {
+    match &x.extra.access {
+        Some(a) if !a.options.is_empty() => methods::reloptions(&a.options),
+        Some(_) => String::new(),
+        None => x.extra.fillfactor.map_or_else(String::new,|n| format!(" WITH (fillfactor='{}')",n)),
+    }
+}
+
+pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
+    let table = if pretty && db.visible(t.oid) { quote(&t.name) }
+        else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
+    let method = x.extra.access.as_ref().map_or("btree",|a| a.method.name());
+    let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
+        quote(&x.spec.name),table,method,index_columns(t,x,true).join(", "));
+    if !x.extra.include.is_empty() {
+        let cols:Vec<_> = x.extra.include.iter().filter_map(|&i|t.columns.get(i).map(|c|quote(&c.name))).collect();
+        out.push_str(&format!(" INCLUDE ({})",cols.join(", ")));
+    }
+    if x.extra.options.nulls_equal { out.push_str(" NULLS NOT DISTINCT"); }
+    out.push_str(&storage(x));
+    if let Some((e,_)) = &x.extra.predicate {
+        if let Some(p) = expression(e) {
+            let clause = if pretty && matches!(e.kind,ExprKind::Binary {..} | ExprKind::IsNull {..} | ExprKind::IsBool {..}) {
+                p.strip_prefix('(').and_then(|s|s.strip_suffix(')')).unwrap_or(&p)
+            } else { p.as_str() };
+            out.push_str(" WHERE ");
+            out.push_str(clause);
+        }
+    }
+    out
+}
+
+/// Stored expressions have already passed the parser and catalog depth checks.
+pub(crate) fn expression(e: &sql::Expr) -> Option<String> {
+    use ExprKind::*;
+    Some(match &e.kind {
+        Null => "NULL".to_string(), Bool(b) => b.to_string(), Number(n) => n.clone(),
+        String(s) => format!("'{}'",s.replace('\'',"''")),
+        Column {name,..} => quote(name),
+        IsNull {operand,negated} => format!("({} IS {}NULL)",expression(operand)?,if *negated {"NOT "} else {""}),
+        Unary {op,operand} => format!("{}{}",match op {
+            sql::UnaryOp::Not=>"NOT ",sql::UnaryOp::Minus=>"-",sql::UnaryOp::Plus=>"+",sql::UnaryOp::Other(op)=>op.as_str()
+        },expression(operand)?),
+        Binary {op,left,right} => format!("({} {} {})",expression(left)?,op.symbol(),expression(right)?),
+        Cast {operand,type_name} => format!("{}::{}",expression(operand)?,type_name.name),
+        IsBool {operand,value,negated} => format!("({} IS {}{})",expression(operand)?,
+            if *negated {"NOT "} else {""},match value { Some(true)=>"TRUE",Some(false)=>"FALSE",None=>"UNKNOWN" }),
+        IsDistinctFrom {left,right,negated} => format!("({} IS {}DISTINCT FROM {})",
+            expression(left)?,if *negated {"NOT "} else {""},expression(right)?),
+        Between {operand,low,high,negated,symmetric} => format!("({} {}BETWEEN {}{} AND {})",
+            expression(operand)?,if *negated {"NOT "} else {""},if *symmetric {"SYMMETRIC "} else {""},expression(low)?,expression(high)?),
+        InList {operand,list,negated} => {
+            let items:Option<Vec<_>> = list.iter().map(expression).collect();
+            format!("({} {}IN ({}))",expression(operand)?,if *negated {"NOT "} else {""},items?.join(", "))
+        }
+        Like {operand,pattern,negated,case_insensitive,escape} => {
+            let mut s = format!("({} {}{}LIKE {}",expression(operand)?,if *negated {"NOT "} else {""},
+                if *case_insensitive {"I"} else {""},expression(pattern)?);
+            if let Some(e) = escape { s.push_str(&format!(" ESCAPE {}",expression(e)?)); }
+            s.push(')');
+            s
+        }
+        Case {operand,whens,else_result} => {
+            let mut s = "CASE".to_string();
+            if let Some(e) = operand { s.push_str(&format!(" {}",expression(e)?)); }
+            for w in whens { s.push_str(&format!(" WHEN {} THEN {}",expression(&w.condition)?,expression(&w.result)?)); }
+            if let Some(e) = else_result { s.push_str(&format!(" ELSE {}",expression(e)?)); }
+            s.push_str(" END");
+            s
+        }
+        Function {name,star:true,..} => format!("{}(*)",name),
+        Function {name,args,..} => {
+            if name == "array" {
+                let items:Option<Vec<_>> = args.iter().map(expression).collect();
+                format!("ARRAY[{}]",items?.join(", "))
+            } else if let Some(axes) = name.strip_prefix("#get") {
+                let mut it = args.iter();
+                let mut out = expression(it.next()?)?;
+                for axis in axes.chars() {
+                    out.push('[');
+                    if matches!(axis,'i'|'b'|'l') { out.push_str(&expression(it.next()?)?); }
+                    if axis!='i' { out.push(':'); }
+                    if matches!(axis,'r'|'b') { out.push_str(&expression(it.next()?)?); }
+                    out.push(']');
+                }
+                out
+            } else if name.starts_with("current_") { name.to_ascii_uppercase() }
+            else {
+                let args: Option<Vec<_>> = args.iter().map(expression).collect();
+                format!("{}({})",name,args?.join(", "))
+            }
+        }
+        _ => return None,
+    })
+}
+
+pub(crate) fn default_sql(db:&Engine,c: &ColumnDef) -> Option<String> {
+    if c.identity.is_some() { return None; }
+    let e = c.default.as_ref()?;
+    if let ExprKind::Function {name,args,..} = &e.kind {
+        if name=="nextval" {
+            if let ExprKind::String(raw) = &args.first()?.kind {
+                let oid = db.reg_oid("regclass",raw)?;
+                return Some(format!("nextval('{}'::regclass)",db.reg_name(2205,oid).replace('\'',"''")));
+            }
+        }
+    }
+    let mut s = expression(e)?;
+    if matches!(e.kind,ExprKind::String(_)) { s.push_str("::"); s.push_str(c.ty.name()); }
+    Some(s)
+}
+
+/// Domain CHECK constraints have no stored OID. Give each one in a range
+/// that allocated OIDs do not reach (they count up from 16384): the top
+/// bit set, the domain OID and the check's position. The mapping is
+/// one-to-one; a domain OID of 2^23 or more, or a 256th check, gets none.
+pub(crate) fn domain_check_oid(domain: u32, index: usize) -> Option<u32> {
+    let index = u32::try_from(index).ok().filter(|i| *i < 256)?;
+    if domain >= 1 << 23 { return None; }
+    Some(0x8000_0000 | domain << 8 | index)
+}
+
+/// The domain OID and check position behind `domain_check_oid`.
+pub(crate) fn domain_check_of(oid: u32) -> Option<(u32, usize)> {
+    if oid & 0x8000_0000 == 0 { return None; }
+    Some((oid >> 8 & 0x7f_ffff, (oid & 0xff) as usize))
+}
+
+/// A domain CHECK as pg_get_constraintdef shows it: the domain value is the
+/// keyword VALUE, and parentheses follow the table CHECK rule below.
+pub(crate) fn domain_check(check: &sql::Expr, pretty: bool) -> Option<String> {
+    const MARK: &str = "\u{1}";
+    let mut e = check.clone();
+    let mut pending = vec![&mut e];
+    let mut steps = 0usize;
+    while let Some(x) = pending.pop() {
+        steps = steps.checked_add(1)?;
+        if steps > 100_000 { return None; }
+        if matches!(&x.kind, ExprKind::Column { .. }) {
+            if let ExprKind::Column { table: None, name } = &mut x.kind {
+                if name.as_str() == "value" { *name = MARK.to_string(); }
+            }
+            continue;
+        }
+        let mut subqueries = Vec::new();
+        views::children(x, &mut pending, &mut subqueries);
+    }
+    let clause = expression(&e)?.replace(&quote(MARK), "VALUE");
+    Some(if pretty && matches!(e.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
+        format!("CHECK {}",clause)
+    } else { format!("CHECK ({})",clause) })
+}
+
+pub(crate) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<String> {
+    let mut out = match &r.test {
+        constraints::Test::Check(expr) => {
+            let clause = expression(expr)?;
+            if pretty && matches!(expr.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
+                format!("CHECK {}",clause)
+            } else { format!("CHECK ({})",clause) }
+        }
+        constraints::Test::Foreign(f) => {
+            let names = |cols:&[String]| cols.iter().map(|n| quote(n)).collect::<Vec<_>>().join(", ");
+            let parent = db.tables.get(&f.parent)?;
+            let mut def = format!("FOREIGN KEY ({}) REFERENCES {}({})",names(&f.columns),
+                db.reg_name(2205,parent.oid),names(&f.keys));
+            if f.full { def.push_str(" MATCH FULL"); }
+            for (event,a) in [("UPDATE",&f.update),("DELETE",&f.delete)] {
+                if matches!(a,sql::Action::NoAction) { continue; }
+                def.push_str(&format!(" ON {} {}",event,action(a).1));
+                if let sql::Action::SetNull(cols) | sql::Action::SetDefault(cols) = a {
+                    if !cols.is_empty() {
+                        def.push_str(&format!(" ({})",cols.iter().map(|c| quote(&c.name)).collect::<Vec<_>>().join(", ")));
+                    }
+                }
+            }
+            def.push_str(timing(f.mode));
+            def
+        }
+    };
+    if !r.valid { out.push_str(" NOT VALID"); }
+    Some(out)
+}

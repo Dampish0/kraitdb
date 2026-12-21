@@ -139,7 +139,7 @@ The isolation targets are as follows.
 | `READ UNCOMMITTED` | Treated as `READ COMMITTED`, as PostgreSQL does |
 | `READ COMMITTED` (default) | New snapshot per statement |
 | `REPEATABLE READ` | One snapshot per transaction (snapshot isolation) |
-| `SERIALIZABLE` | Serialized today. Future SSI tracks read/write dependencies and aborts with SQLSTATE `40001` on dangerous structures. |
+| `SERIALIZABLE` | Predicate-locking SSI (`crates/store/src/ssi.rs`) tracks read/write dependencies and aborts with SQLSTATE `40001` on dangerous structures. |
 
 Wave 1 supports `SAVEPOINT` and `ROLLBACK TO`. Wave 2 will add row-level
 locks (`SELECT ... FOR UPDATE/SHARE`) and a wait-for graph to detect

@@ -293,6 +293,7 @@ impl<'a> Path<'a> {
             Some(index) => index,
         };
         if let Some(probe) = &self.probe {
+            tx.read_relation(table.oid)?;
             for tid in probe.tids(engine,&tx,index.oid)? {
                 if !visit(tid, fetch(&tx, table, tid)?)? { break; }
             }

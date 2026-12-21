@@ -4,7 +4,7 @@
 //!
 //! The arithmetic follows PostgreSQL 17's analyze.c and array_typanalyze.c step
 //! by step so that a table smaller than the sample gives identical rows.
-use crate::statistics::{ColumnStat, Slot};
+use crate::{ColumnStat, Slot};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use types::{compare, format_text, SqlError, Type, Value};

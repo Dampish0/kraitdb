@@ -2,8 +2,8 @@
 
 rattleDB keeps planner statistics (`pg_statistic`, `pg_stats`), access counters
 (`pg_stat_*_tables`, `pg_stat_*_indexes`) and a statement table
-(`pg_stat_statements`). The code is in `crates/engine/src/{analyze,maintain,
-statistics,counters,statements}.rs`. Expected outputs are recorded from
+(`pg_stat_statements`). The code is in `crates/statistics` and
+`crates/engine/src/{maintain,statements}.rs`. Expected outputs are recorded from
 PostgreSQL 17.11 in `tests/e2e/cases/{statistics,stat_counters,
 pg_stat_statements,vacuum_perms}.sql`.
 

@@ -125,6 +125,24 @@ impl Txn {
     }
 
     fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
+        if let Some(s) = &self.ssi {
+            let mut one = crate::ssi::WriteSet::default();
+            match &e {
+                Edit::Row(rel, None, Some(_)) => one.record_insert(*rel),
+                Edit::Row(rel, Some(tid), _) => {
+                    if synthetic(*tid) {
+                        one.record_insert(*rel);
+                    } else if let Some(id) = self.private.base.as_ref().or(self.snapshot.as_ref()).and_then(|v| v.row_id(*rel, *tid)) {
+                        one.record_tuple(*rel, id);
+                    } else {
+                        one.record_rel_all(*rel);
+                    }
+                }
+                Edit::Row(rel, None, None) => one.record_rel_all(*rel),
+                Edit::Pair(index, key, ..) => one.record_key(*index, key.clone()),
+            }
+            s.check_write(&one)?;
+        }
         if !self.pending() {
             self.assign_xid()?;
             let root = self.view()?.clone();
@@ -213,6 +231,7 @@ impl Txn {
         if latest.changes().csn == self.view()?.changes().csn { return Ok(None); }
         let mut tx = Txn::reader(self.checked(latest)?);
         tx.locks = self.locks.clone();
+        tx.ssi = self.ssi.clone();
         tx.private.touched = self.private.touched.clone();
         Ok(Some(tx))
     }
@@ -263,6 +282,7 @@ impl Txn {
         if self.temp.contains(rel) || synthetic(tid) { return Ok(same); }
         let Some(view) = &self.snapshot else { return Ok(same); };
         let id = view.row_id(rel,tid).ok_or_else(corrupt)?;
+        if let Some(s) = &self.ssi { s.read_tuple(rel, id)?; }
         if self.private.enabled || self.owner.is_some() { self.assign_xid()?; }
         if !l.acquire(Resource::Row(rel,id.generation,id.slot),mode,how,name)? { return Ok(None); }
         // Our own version is authoritative; nobody else could change it.
@@ -308,6 +328,53 @@ impl Txn {
 
     pub fn lock_mark(&self) -> usize {
         self.locks.as_ref().map_or(0,|l|l.manager.mark(l.pid))
+    }
+
+    /// Summarize this transaction's staged or journaled edits for SSI
+    /// conflict checking against concurrent SERIALIZABLE readers.
+    pub fn write_set(&self, prior: Option<&SnapshotGuard>) -> crate::ssi::WriteSet {
+        let mut out = crate::ssi::WriteSet::default();
+        if self.pending() {
+            // Use the unmodified base snapshot so DELETEs still resolve
+            // their committed RowId instead of promoting to rel_all.
+            let view = self.private.base.as_ref().or(self.snapshot.as_ref());
+            for (_, edit) in &self.private.edits {
+                match edit {
+                    Edit::Row(rel, None, Some(_)) => out.record_insert(*rel),
+                    Edit::Row(rel, Some(tid), _) => {
+                        if synthetic(*tid) {
+                            out.record_insert(*rel);
+                        } else if let Some(id) = view.and_then(|v| v.row_id(*rel, *tid)) {
+                            out.record_tuple(*rel, id);
+                        } else {
+                            out.record_rel_all(*rel);
+                        }
+                    }
+                    Edit::Row(rel, None, None) => out.record_rel_all(*rel),
+                    Edit::Pair(index, key, ..) => out.record_key(*index, key.clone()),
+                }
+            }
+            return out;
+        }
+        // With snapshots off the journal keeps nothing.
+        if self.journal.limit == 0 || self.journal.overflowed() {
+            return crate::ssi::WriteSet::everything();
+        }
+        for (_, edit) in &self.journal.edits {
+            match edit {
+                Edit::Row(rel, None, Some(_)) => out.record_insert(*rel),
+                Edit::Row(rel, Some(tid), _) => {
+                    if let Some(id) = prior.and_then(|v| v.row_id(*rel, *tid)) {
+                        out.record_tuple(*rel, id);
+                    } else {
+                        out.record_rel_all(*rel);
+                    }
+                }
+                Edit::Row(rel, None, None) => out.record_rel_all(*rel),
+                Edit::Pair(index, key, ..) => out.record_key(*index, key.clone()),
+            }
+        }
+        out
     }
 
     /// Translate private savepoints before replaying their next change.

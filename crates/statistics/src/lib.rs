@@ -9,6 +9,9 @@
 //! A record whose relation or column no longer exists is ignored.
 use std::collections::BTreeMap;
 use std::sync::Arc;
+pub mod analyze;
+pub mod counters;
+pub mod statements;
 use store::{decode_row, encode_row};
 use types::{SqlError, Type, Value};
 

@@ -1,0 +1,486 @@
+//! SELECT: targets, FROM, grouping, set operations, WITH and ORDER BY.
+
+use super::*;
+
+impl<'a> Parser<'a> {
+    pub(super) fn at_targets_end(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::Semicolon | TokenKind::Eof | TokenKind::RParen => true,
+            TokenKind::Word { text, quoted: false } => matches!(
+                text.as_str(),
+                "from" | "where" | "group" | "having" | "order" | "limit" | "offset" | "fetch" | "into" | "union"
+                    | "intersect" | "except" | "window" | "for"
+            ),
+            _ => false,
+        }
+    }
+
+    pub(super) fn target(&mut self) -> Result<SelectItem, SqlError> {
+        let position = self.start();
+        if self.is_op("*") {
+            self.bump();
+            return Ok(SelectItem::Wildcard { position });
+        }
+        if let TokenKind::Word { text, quoted } = self.peek().kind.clone() {
+            // `t.*`, `schema.t.*`, ...: qualifier parts joined by NUL.
+            let mut n = 1;
+            while self.peek_n(n).kind == TokenKind::Dot && matches!(self.peek_n(n.saturating_add(1)).kind, TokenKind::Word { .. }) {
+                n = n.saturating_add(2);
+            }
+            let wildcard = self.peek_n(n).kind == TokenKind::Dot
+                && self.peek_n(n.saturating_add(1)).kind == TokenKind::Op(String::from("*"));
+            if wildcard && (quoted || !is_reserved(&text)) {
+                let mut parts = Vec::new();
+                for _ in 0..n.saturating_add(2) {
+                    if let TokenKind::Word { text, .. } = self.bump().kind { parts.push(text); }
+                }
+                return Ok(SelectItem::TableWildcard { table: parts.join("\0"), position });
+            }
+        }
+        let expr = self.expr()?;
+        let alias = if self.eat_kw("as") {
+            Some(self.label()?)
+        } else {
+            match self.peek().kind.clone() {
+                TokenKind::Word { text, quoted } if quoted || !is_bare_label_excluded(&text) => {
+                    self.bump();
+                    Some(text)
+                }
+                _ => None,
+            }
+        };
+        Ok(SelectItem::Expr { expr, alias })
+    }
+
+    /// A table in `FROM`, `UPDATE` or `DELETE`, with an optional alias. In `UPDATE` and
+    /// `DELETE` a bare alias can't be `set`, which would start the next clause.
+    pub(super) fn table_ref(&mut self, dml: bool) -> Result<TableRef, SqlError> {
+        let lateral = !dml && self.eat_kw("lateral");
+        let rows = !dml && self.is_kw("rows") && self.is_kw_n(1,"from");
+        let mut rows_from = Vec::new();
+        if rows { self.bump(); self.bump(); self.expect(&TokenKind::LParen)?; }
+        let position = self.start();
+        let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
+        if self.is_kw("only") {
+            return Err(unsupported("ONLY", self.start()));
+        }
+        let name = if derived.is_some() {
+            QualifiedName { schema: None, name: String::new(), position }
+        } else {
+            self.qualified_name()?
+        };
+        let function = if !dml && derived.is_none() && self.is(&TokenKind::LParen) {
+            let call = self.function_call(match &name.schema {
+                Some(s) if s != "pg_catalog" => format!("{}\0{}",s,name.name),
+                _ => name.name.clone(),
+            }, position)?;
+            if rows {
+                while self.eat(&TokenKind::Comma) {
+                    let f = self.qualified_name()?;
+                    rows_from.push(self.function_call(match &f.schema {
+                        Some(s) if s != "pg_catalog" => format!("{}\0{}",s,f.name),
+                        _ => f.name,
+                    },f.position)?);
+                }
+                self.expect(&TokenKind::RParen)?;
+            }
+            let ord = self.eat_kw("with");
+            if ord { self.expect_kw("ordinality")?; }
+            Some((call, ord))
+        } else { None };
+        let alias = if self.eat_kw("as") {
+            Some(self.col_id()?.name)
+        } else {
+            match self.peek().kind.clone() {
+                TokenKind::Word { text, quoted }
+                    if quoted || !(is_reserved(&text) || is_type_func_keyword(&text) || (dml && text == "set")) =>
+                {
+                    self.bump();
+                    Some(text)
+                }
+                _ => None,
+            }
+        };
+        let columns = if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
+            self.name_list()?
+        } else {
+            Vec::new()
+        };
+        if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
+        Ok(TableRef { lateral, rows_from, name, alias, columns, derived, function })
+    }
+
+    pub(super) fn from_item(&mut self) -> Result<FromItem, SqlError> {
+        let first = self.table_ref(false)?;
+        let mut joins = Vec::new();
+        while matches!(self.keyword(), Some("join" | "natural" | "cross" | "inner" | "left" | "right" | "full")) {
+            let natural = self.eat_kw("natural");
+            let cross = !natural && self.eat_kw("cross");
+            let kind = if cross {
+                JoinKind::Inner
+            } else if self.eat_kw("left") {
+                JoinKind::Left
+            } else if self.eat_kw("right") {
+                JoinKind::Right
+            } else if self.eat_kw("full") {
+                JoinKind::Full
+            } else {
+                self.eat_kw("inner");
+                JoinKind::Inner
+            };
+            if kind != JoinKind::Inner { self.eat_kw("outer"); }
+            self.expect_kw("join")?;
+            let table = self.table_ref(false)?;
+            let condition = if natural {
+                JoinCondition::Natural
+            } else if cross {
+                JoinCondition::Cross
+            } else if self.eat_kw("using") {
+                JoinCondition::Using(self.name_list()?)
+            } else {
+                self.expect_kw("on")?;
+                JoinCondition::On(self.expr()?)
+            };
+            joins.push(Join { kind, table, condition });
+        }
+        Ok(FromItem { first, joins })
+    }
+
+    pub(super) fn query_start(&self) -> bool {
+        matches!(self.keyword(), Some("select" | "with" | "values"))
+    }
+
+    /// The caller consumed '('. Keep query recursion bounded independently
+    /// of expression recursion, including subqueries in FROM.
+    pub(super) fn subquery(&mut self) -> Result<Box<Select>, SqlError> {
+        if self.query_depth >= 16 { return Err(too_deep(self.start())); }
+        if !self.query_start() && !self.is(&TokenKind::LParen) { return Err(unsupported("non-SELECT subqueries", self.start())); }
+        self.enter()?;
+        self.query_depth += 1;
+        let q = self.select()?;
+        self.query_depth -= 1;
+        self.leave();
+        self.expect(&TokenKind::RParen)?;
+        Ok(Box::new(q))
+    }
+
+    pub(super) fn branch(&mut self) -> Result<Select, SqlError> {
+        if self.eat(&TokenKind::LParen) { return Ok(*self.subquery()?); }
+        if self.eat_kw("values") {
+            // Small inline tables share UNION ALL's column coercions.
+            let mut rows: Option<Select> = None;
+            let mut height = 0usize;
+            loop {
+                self.expect(&TokenKind::LParen)?;
+                let mut row = Select::default();
+                loop {
+                    let alias = Some(format!("column{}", row.items.len().saturating_add(1)));
+                    row.items.push(SelectItem::Expr { expr: self.expr()?, alias });
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+                rows = Some(match rows {
+                    None => row,
+                    Some(left) => {
+                        height += 1;
+                        if height > 64 { return Err(too_deep(self.start())); }
+                        let set = Some(Box::new(Compound { op: SetOp::Union, all: true, left, right: row, height }));
+                        Select { set, ..Select::default() }
+                    }
+                });
+                if !self.eat(&TokenKind::Comma) { return rows.ok_or_else(|| self.unexpected()); }
+            }
+        }
+        self.expect_kw("select")?;
+        let distinct = if self.eat_kw("distinct") {
+            let mut keys = Vec::new();
+            if self.eat_kw("on") {
+                self.expect(&TokenKind::LParen)?;
+                keys.push(self.expr()?);
+                while self.eat(&TokenKind::Comma) { keys.push(self.expr()?); }
+                self.expect(&TokenKind::RParen)?;
+            }
+            if self.at_targets_end() { return Err(self.unexpected()); }
+            Some(keys)
+        } else {
+            self.eat_kw("all");
+            None
+        };
+        let mut items = Vec::new();
+        if !self.at_targets_end() {
+            loop {
+                items.push(self.target()?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        if self.is_kw("into") {
+            return Err(unsupported("SELECT INTO", self.start()));
+        }
+        let mut from = Vec::new();
+        if self.eat_kw("from") {
+            from.push(self.from_item()?);
+            while self.eat(&TokenKind::Comma) { from.push(self.from_item()?); }
+        }
+        let filter = if self.eat_kw("where") { Some(self.expr()?) } else { None };
+        let mut group_by = Vec::new();
+        let mut group_distinct = false;
+        let mut sets = Vec::new();
+        if self.eat_kw("group") {
+            self.expect_kw("by")?;
+            group_distinct = self.eat_kw("distinct");
+            if !group_distinct { self.eat_kw("all"); }
+            sets = self.group_list(&mut group_by, "product", 0)?;
+        }
+        let having = if self.eat_kw("having") { Some(self.expr()?) } else { None };
+        let mut windows = Vec::new();
+        if self.eat_kw("window") {
+            loop {
+                let name = self.col_id()?;
+                self.expect_kw("as")?;
+                windows.push((name,self.window()?));
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, having, windows, ..Select::default() })
+    }
+
+    /// Expand alternatives as lists of key indexes. Cap both the number
+    /// and width before taking a Cartesian product.
+    pub(super) fn group_list(&mut self, keys: &mut Vec<Expr>, mode: &str, depth: usize) -> Result<Vec<Vec<usize>>,SqlError> {
+        if depth > 16 { return Err(too_deep(self.start())); }
+        let mut out = if mode == "sets" { Vec::new() } else { vec![Vec::new()] };
+        let mut prefix = Vec::new();
+        loop {
+            let nested = if self.is_kw("grouping") && self.is_kw_n(1,"sets") {
+                self.bump(); self.bump(); Some("sets")
+            } else if matches!(self.keyword(),Some("rollup"|"cube")) && self.peek_n(1).kind == TokenKind::LParen {
+                if self.eat_kw("cube") { Some("cube") } else { self.bump(); Some("rollup") }
+            } else if self.is(&TokenKind::LParen) { Some("product") } else { None };
+            let mut next = if let Some(kind) = nested {
+                self.expect(&TokenKind::LParen)?;
+                let v = if self.is(&TokenKind::RParen) { vec![Vec::new()] }
+                    else { self.group_list(keys,kind,depth + 1)? };
+                self.expect(&TokenKind::RParen)?;
+                v
+            } else {
+                if keys.len() >= 512 { return Err(too_deep(self.start())); }
+                keys.push(self.expr()?);
+                vec![vec![keys.len().saturating_sub(1)]]
+            };
+            match mode {
+                "sets" => out.extend(next),
+                "rollup" => {
+                    if next.len() != 1 { return Err(self.unexpected()); }
+                    prefix.extend(next.pop().unwrap_or_default());
+                    out.push(prefix.clone());
+                }
+                _ => {
+                    if mode == "cube" { next.push(Vec::new()); }
+                    if out.len().saturating_mul(next.len()) > 4096 { return Err(too_deep(self.start())); }
+                    let mut product = Vec::new();
+                    for a in out {
+                        for b in &next {
+                            let mut v = a.clone();
+                            v.extend_from_slice(b);
+                            product.push(v);
+                        }
+                    }
+                    out = product;
+                }
+            }
+            if out.len() > 4096 { return Err(too_deep(self.start())); }
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        if mode == "rollup" { out.reverse(); }
+        Ok(out)
+    }
+
+    /// The upper tier consumes only INTERSECT. Each tier folds to the left.
+    pub(super) fn set_expr(&mut self, upper: bool) -> Result<Select, SqlError> {
+        let mut left = if upper { self.branch()? } else { self.set_expr(true)? };
+        loop {
+            let op = match self.keyword() {
+                Some("union") if !upper => SetOp::Union,
+                Some("except") if !upper => SetOp::Except,
+                Some("intersect") if upper => SetOp::Intersect,
+                _ => break,
+            };
+            let at = self.bump().start;
+            let all = self.eat_kw("all");
+            if !all { self.eat_kw("distinct"); }
+            let right = if upper { self.branch()? } else { self.set_expr(true)? };
+            let height = left.set.as_ref().map_or(0, |s| s.height)
+                .max(right.set.as_ref().map_or(0, |s| s.height)).saturating_add(1);
+            if height > 64 { return Err(too_deep(at)); }
+            let set = Some(Box::new(Compound { op, all, left, right, height }));
+            left = Select { set, ..Select::default() };
+        }
+        Ok(left)
+    }
+
+    pub(super) fn order_list(&mut self) -> Result<Vec<OrderItem>,SqlError> {
+        let mut order_by = Vec::new();
+        if self.eat_kw("order") {
+            self.expect_kw("by")?;
+            loop {
+                let expr = self.expr()?;
+                let descending = if self.eat_kw("desc") {
+                    true
+                } else {
+                    self.eat_kw("asc");
+                    false
+                };
+                if self.is_kw("using") {
+                    return Err(unsupported("ORDER BY ... USING", self.start()));
+                }
+                let nulls_first = if self.eat_kw("nulls") {
+                    if self.eat_kw("first") {
+                        Some(true)
+                    } else {
+                        self.expect_kw("last")?;
+                        Some(false)
+                    }
+                } else {
+                    None
+                };
+                order_by.push(OrderItem { expr, descending, nulls_first });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        Ok(order_by)
+    }
+
+    pub(super) fn cte_keys(&mut self) -> Result<Vec<Ident>, SqlError> {
+        let mut keys = vec![self.col_id()?];
+        while self.eat(&TokenKind::Comma) { keys.push(self.col_id()?); }
+        self.expect_kw("set")?;
+        Ok(keys)
+    }
+
+    pub(super) fn select(&mut self) -> Result<Select, SqlError> {
+        let ctes = self.with_list(false)?;
+        self.select_tail(ctes)
+    }
+
+    pub(super) fn with_list(&mut self,top:bool) -> Result<Vec<Cte>,SqlError> {
+        let mut ctes = Vec::new();
+        if self.eat_kw("with") {
+            let recursive = self.eat_kw("recursive");
+            loop {
+                // A long dependency chain can recurse even without nested parentheses.
+                if self.cte_count >= 32 { return Err(too_deep(self.start())); }
+                self.cte_count += 1;
+                let name = self.col_id()?;
+                let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+                self.expect_kw("as")?;
+                let materialized = if self.eat_kw("not") { self.expect_kw("materialized")?; Some(false) }
+                    else if self.eat_kw("materialized") { Some(true) } else { None };
+                self.expect(&TokenKind::LParen)?;
+                let mut change = None;
+                let query = if matches!(self.keyword(),Some("insert"|"update"|"delete")) {
+                    if !top { return Err(SqlError::at("0A000","WITH clause containing a data-modifying statement must be at the top level".to_string(),name.position)); }
+                    change = Some(Box::new(self.statement()?));
+                    self.expect(&TokenKind::RParen)?;
+                    Box::new(Select::default())
+                } else { self.subquery()? };
+                let search = if self.eat_kw("search") {
+                    let breadth = self.eat_kw("breadth");
+                    if !breadth { self.expect_kw("depth")?; }
+                    self.expect_kw("first")?;
+                    self.expect_kw("by")?;
+                    let keys = self.cte_keys()?;
+                    Some(Search { breadth, keys, column: self.col_id()? })
+                } else { None };
+                let cycle = if self.eat_kw("cycle") {
+                    let keys = self.cte_keys()?;
+                    let mark = self.col_id()?;
+                    let values = if self.eat_kw("to") {
+                        let yes = self.expr()?;
+                        self.expect_kw("default")?;
+                        Some((yes,self.expr()?))
+                    } else { None };
+                    self.expect_kw("using")?;
+                    Some(Cycle { keys, mark, values, path: self.col_id()? })
+                } else { None };
+                ctes.push(Cte { change, name, columns, query, recursive, materialized, search, cycle });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+        }
+        Ok(ctes)
+    }
+
+    pub(super) fn select_tail(&mut self,ctes:Vec<Cte>) -> Result<Select,SqlError> {
+        let mut query = self.set_expr(false)?;
+        if !ctes.is_empty() { query.ctes = ctes; }
+        let order_by = self.order_list()?;
+        let mut limit: Option<Option<Expr>> = None;
+        let mut offset: Option<Expr> = None;
+        loop {
+            let position = self.start();
+            if self.eat_kw("limit") {
+                if limit.is_some() {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("multiple LIMIT clauses not allowed"), position));
+                }
+                limit = Some(if self.eat_kw("all") { None } else { Some(self.expr()?) });
+                if self.is(&TokenKind::Comma) {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("LIMIT #,# syntax is not supported"), position));
+                }
+            } else if self.eat_kw("offset") {
+                if offset.is_some() {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("multiple OFFSET clauses not allowed"), position));
+                }
+                offset = Some(self.expr()?);
+                if !self.eat_kw("rows") {
+                    self.eat_kw("row");
+                }
+            } else if self.eat_kw("fetch") {
+                if limit.is_some() {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, String::from("multiple LIMIT clauses not allowed"), position));
+                }
+                if !self.eat_kw("first") {
+                    self.expect_kw("next")?;
+                }
+                let count = if self.is_kw("row") || self.is_kw("rows") {
+                    self.node(ExprKind::Number(String::from("1")), self.start())?
+                } else {
+                    self.unary()?
+                };
+                if !self.eat_kw("rows") {
+                    self.expect_kw("row")?;
+                }
+                if self.eat_kw("with") {
+                    self.expect_kw("ties")?;
+                    if order_by.is_empty() {
+                        return Err(SqlError::new("42601","WITH TIES cannot be specified without ORDER BY clause".to_string()));
+                    }
+                    query.with_ties = true;
+                } else { self.expect_kw("only")?; }
+                limit = Some(Some(count));
+            } else if self.eat_kw("for") {
+                let strength = if self.eat_kw("key") { self.expect_kw("share")?; 0 }
+                    else if self.eat_kw("share") { 1 }
+                    else if self.eat_kw("no") { self.expect_kw("key")?; self.expect_kw("update")?; 2 }
+                    else { self.expect_kw("update")?; 3 };
+                let mut targets = Vec::new();
+                if self.eat_kw("of") {
+                    targets.push(self.col_id()?);
+                    while self.eat(&TokenKind::Comma) { targets.push(self.col_id()?); }
+                }
+                let nowait = self.eat_kw("nowait");
+                let skip = !nowait && self.eat_kw("skip");
+                if skip { self.expect_kw("locked")?; }
+                query.locks.push(RowLock { strength,targets,nowait,skip });
+            } else {
+                break;
+            }
+        }
+        if !order_by.is_empty() { query.order_by = order_by; }
+        if let Some(l) = limit { query.limit = l; }
+        if offset.is_some() { query.offset = offset; }
+        Ok(query)
+    }
+}

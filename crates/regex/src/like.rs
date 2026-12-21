@@ -237,3 +237,32 @@ pub fn substring_similar<F: FnMut() -> bool>(text: &str, pattern: &str, escape: 
     -> Result<Option<String>> {
     Regex::compile(&similar_to_escape(pattern, escape)?, "")?.on(text, cancel)?.substring()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_patterns() {
+        let cases: [(&str, &str, bool); 12] = [
+            ("abc", "abc", true),
+            ("abc", "a%", true),
+            ("abc", "%c", true),
+            ("abc", "%b%", true),
+            ("abc", "a_c", true),
+            ("abc", "a_", false),
+            ("abc", "", false),
+            ("", "%", true),
+            ("aaab", "%ab", true),
+            ("mississippi", "%iss%ppi", true),
+            ("a%c", "a\\%c", true),
+            ("abc", "a\\%c", false),
+        ];
+        for (text, pattern, expected) in cases {
+            assert!(like(text, pattern, None, false, || false) == Ok(expected));
+        }
+        // PostgreSQL raises the escape error only if input remains.
+        assert!(like("a", "a\\", None, false, || false) == Ok(false));
+        assert!(like("ab", "a\\", None, false, || false).is_err());
+    }
+}

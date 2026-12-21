@@ -159,7 +159,8 @@ does), `SET`/`RESET` (validated like `SET`; applied at login),
 pg_default` and `REFRESH COLLATION VERSION` (always "version has not
 changed"). `ALTER ROLE r IN DATABASE d SET ...` stores a role-in-database
 setting. Login applies database, then role, then role-in-database
-settings, then a startup-packet TimeZone, so the most specific wins
+settings, then the settings in the startup packet ([auth.md](auth.md#settings-at-login)),
+so the most specific wins
 (PostgreSQL's startup > role in database > role > database > default).
 Each becomes the session's reset value: `RESET x`, `RESET ALL` and `SET x
 TO DEFAULT` return to it (`tests/e2e/cases/settings_precedence.sql`).

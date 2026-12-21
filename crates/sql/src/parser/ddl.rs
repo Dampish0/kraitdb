@@ -1,0 +1,337 @@
+//! CREATE, ALTER and DROP, by the kind of object, and VACUUM and ANALYZE.
+
+use super::*;
+
+impl<'a> Parser<'a> {
+    pub(super) fn create(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let position = self.start();
+        let replace = self.eat_kw("or");
+        if replace { self.expect_kw("replace")?; }
+        let temporary = self.eat_kw("temp") || self.eat_kw("temporary");
+        if self.is_kw("view") || self.is_kw("materialized") { return self.view(replace,temporary); }
+        if replace { return Err(unsupported("CREATE OR REPLACE",position)); }
+        if temporary && self.is_kw("sequence") {
+            let mut stmt = self.sequence(false)?;
+            if let Statement::Sequence { options,.. } = &mut stmt { options.temporary = true; }
+            return Ok(stmt);
+        }
+        if temporary { return self.table_statement(true); }
+        if self.is_kw("extension") { return self.extension(true); }
+        match self.keyword() {
+            Some("schema") => {
+                self.bump();
+                let skip = self.eat_kw("if");
+                if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
+                let name = self.col_id()?.name;
+                let owner = if self.eat_kw("authorization") { Some(self.label()?) } else { None };
+                Ok(Statement::CreateSchema(name, skip, owner))
+            }
+            Some("sequence") => self.sequence(false),
+            Some("unique" | "index") => {
+                let unique = self.eat_kw("unique");
+                self.expect_kw("index")?;
+                let if_not_exists = self.eat_kw("if");
+                if if_not_exists { self.expect_kw("not")?; self.expect_kw("exists")?; }
+                let name = if self.is_kw("on") && !if_not_exists { None } else { Some(self.col_id()?.name) };
+                self.expect_kw("on")?;
+                let table = self.qualified_name()?;
+                let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
+                self.expect(&TokenKind::LParen)?;
+                let mut columns = Vec::new();
+                let mut opclasses = Vec::new();
+                loop {
+                    let col = self.index_key()?;
+                    opclasses.push(self.opclass()?);
+                    let desc = self.eat_kw("desc");
+                    if !desc { self.eat_kw("asc"); }
+                    let first = if self.eat_kw("nulls") {
+                        if self.eat_kw("first") { true } else { self.expect_kw("last")?; false }
+                    } else { desc };
+                    columns.push((col, desc, first));
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+                let include = if self.eat_kw("include") { self.name_list()? } else { Vec::new() };
+                let nulls_equal = self.nulls_equal()?;
+                let (fillfactor,options) = self.index_with()?;
+                if method == "btree" && options.iter().any(|(k,_)| k != "fillfactor") {
+                    return Err(unsupported("CREATE TABLE options", self.start()));
+                }
+                let predicate = self.where_clause()?;
+                let access = if method == "btree" && opclasses.iter().all(Option::is_none) { None }
+                    else { Some(Box::new(Access { method, opclasses, options, ..Access::default() })) };
+                Ok(Statement::CreateIndex(CreateIndex { name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
+            }
+            Some("table") => self.table_statement(false),
+            Some("temp") | Some("temporary") | Some("unlogged") | Some("global") | Some("local") => {
+                Err(unsupported("temporary and unlogged tables", position))
+            }
+            Some(w) => Err(unsupported(&format!("CREATE {}", w.to_ascii_uppercase()), position)),
+            None => Err(self.unexpected()),
+        }
+    }
+
+    pub(super) fn alter(&mut self) -> Result<Statement, SqlError> {
+        let at = self.bump().start;
+        if self.eat_kw("schema") {
+            let name = self.col_id()?.name;
+            if self.eat_kw("owner") {
+                self.expect_kw("to")?;
+                return Ok(Statement::Owner(QualifiedName { name,schema: None,position: at },true,self.label()?));
+            }
+            self.expect_kw("rename")?;
+            self.expect_kw("to")?;
+            return Ok(Statement::RenameSchema(name,self.col_id()?.name));
+        }
+        if self.is_kw("sequence") { return self.sequence(true); }
+        if self.eat_kw("index") {
+            let name = self.qualified_name()?;
+            self.expect_kw("rename")?;
+            self.expect_kw("to")?;
+            return Ok(Statement::Alter(name,Alter::RenameIndex(self.col_id()?)));
+        }
+        let materialized = self.eat_kw("materialized");
+        let view = self.eat_kw("view");
+        if materialized && !view { return Err(self.unexpected()); }
+        if !view && !self.eat_kw("table") { return Err(unsupported("ALTER", at)); }
+        self.eat_kw("only");
+        let table = self.qualified_name()?;
+        if self.eat_kw("owner") {
+            self.expect_kw("to")?;
+            if view { return Ok(Statement::ViewOwner(table,materialized,self.label()?)); }
+            return Ok(Statement::Owner(table,false,self.label()?));
+        }
+        if view && !materialized && self.eat_kw("reset") {
+            return Ok(Statement::ViewSecurity(table,self.view_security(true)?));
+        }
+        let mut actions = Vec::new();
+        loop {
+        let action = if self.eat_kw("set") {
+            if view && !materialized && self.is(&TokenKind::LParen) {
+                return Ok(Statement::ViewSecurity(table,self.view_security(false)?));
+            }
+            self.expect_kw("schema")?;
+            Alter::SetSchema(self.col_id()?.name)
+        } else if self.eat_kw("add") {
+            let position = self.start();
+            let name = if self.eat_kw("constraint") { Some(self.col_id()?.name) } else { None };
+            if self.eat_kw("primary") {
+                self.expect_kw("key")?;
+                Alter::PrimaryKey { name, columns: self.name_list()?, mode:self.timing()?, position }
+            } else if self.is_kw("unique") || self.is_kw("exclude") {
+                let (columns,options) = self.unique_key()?;
+                Alter::Unique { name, columns, options }
+            } else if self.is_kw("check") || self.is_kw("foreign") {
+                let rule = self.constraint(name, None)?;
+                let invalid = self.eat_kw("not");
+                if invalid { self.expect_kw("valid")?; }
+                Alter::Constraint(rule, invalid)
+            } else if name.is_some() {
+                return Err(unsupported("ALTER TABLE ADD CONSTRAINT", position));
+            } else {
+                self.eat_kw("column");
+                if self.eat_kw("if") {
+                    self.expect_kw("not")?;
+                    self.expect_kw("exists")?;
+                    Alter::AddMissing(self.column_def(&table,false)?)
+                } else { Alter::Add(self.column_def(&table, false)?) }
+            }
+        } else if self.eat_kw("drop") {
+            if self.eat_kw("constraint") { Alter::DropConstraint(self.col_id()?) }
+            else {
+                self.eat_kw("column");
+                let skip = self.eat_kw("if");
+                if skip { self.expect_kw("exists")?; }
+                let col = self.col_id()?;
+                let cascade = self.eat_kw("cascade");
+                if !cascade { self.eat_kw("restrict"); }
+                if skip { Alter::DropExisting(col,cascade) } else { Alter::Drop(col,cascade) }
+            }
+        } else if self.eat_kw("validate") {
+            self.expect_kw("constraint")?;
+            Alter::Validate(self.col_id()?)
+        } else if self.eat_kw("alter") {
+            self.eat_kw("column");
+            let id = self.col_id()?;
+            if self.is_kw("type") || self.is_kw("set") && self.is_kw_n(1,"data") {
+                if self.eat_kw("set") { self.expect_kw("data")?; }
+                self.expect_kw("type")?;
+                let ty = self.type_name()?;
+                let using = if self.eat_kw("using") { Some(self.expr()?) } else { None };
+                Alter::ColumnType(id,ty,using)
+            } else if self.eat_kw("add") {
+                let (always, opts) = self.identity()?;
+                Alter::Identity(id, IdentityChange::Add(always, opts))
+            } else if self.eat_kw("restart") {
+                Alter::Identity(id, IdentityChange::Restart(self.restart_value()?))
+            } else {
+                let set = self.eat_kw("set");
+                if !set { self.expect_kw("drop")?; }
+                if set && self.eat_kw("statistics") {
+                    Alter::Statistics(id, self.signed()?)
+                } else if self.eat_kw("not") {
+                    self.expect_kw("null")?;
+                    Alter::NotNull(id, set)
+                } else if self.eat_kw("default") {
+                    Alter::Default(id,if set { Some(self.expr()?) } else { None })
+                } else if set {
+                    Alter::Identity(id, IdentityChange::Set(self.generated()?))
+                } else {
+                    self.expect_kw("identity")?;
+                    let missing = self.eat_kw("if");
+                    if missing { self.expect_kw("exists")?; }
+                    Alter::Identity(id, IdentityChange::Drop(missing))
+                }
+            }
+        } else if self.eat_kw("rename") {
+            if self.eat_kw("to") {
+                let rename = Alter::RenameRelation(self.col_id()?);
+                return Ok(if view { Statement::AlterView(table,rename) } else { Statement::Alter(table,rename) });
+            }
+            let constraint = self.eat_kw("constraint");
+            if !constraint { self.eat_kw("column"); }
+            let old = self.col_id()?;
+            self.expect_kw("to")?;
+            if constraint { Alter::RenameConstraint(old,self.col_id()?) } else { Alter::Rename(old, self.col_id()?) }
+        } else {
+            return Err(unsupported("ALTER TABLE", self.start()));
+        };
+        actions.push(action);
+        if view || !self.eat(&TokenKind::Comma) { break; }
+        }
+        let action = if actions.len()==1 { actions.pop().ok_or_else(||self.unexpected())? } else { Alter::Multiple(actions) };
+        Ok(if view { Statement::AlterView(table, action) } else { Statement::Alter(table, action) })
+    }
+
+    /// `VACUUM [FULL] [FREEZE] [VERBOSE] [ANALYZE]` or `VACUUM (options)`,
+    /// and `ANALYZE [VERBOSE]` or `ANALYZE (options)`, then optional
+    /// `table [(column, ...)]` targets.
+    pub(super) fn maintenance(&mut self, vacuum: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let mut spec = Maintain::default();
+        if self.eat(&TokenKind::LParen) {
+            loop {
+                let position = self.start();
+                let name = self.label()?;
+                let mut value = None;
+                if !self.is(&TokenKind::Comma) && !self.is(&TokenKind::RParen) {
+                    let negative = self.is_op("-");
+                    if negative { self.bump(); }
+                    let token = self.bump();
+                    value = Some(match token.kind {
+                        TokenKind::Word { text, .. } => text,
+                        TokenKind::Number(text) if negative => format!("-{}", text),
+                        TokenKind::Number(text) => text,
+                        TokenKind::String(text) => text,
+                        _ => return Err(self.unexpected()),
+                    });
+                }
+                spec.options.push(MaintOption { name, value, position });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+        } else if vacuum {
+            spec.full = self.eat_kw("full");
+            spec.freeze = self.eat_kw("freeze");
+            spec.verbose = self.eat_kw("verbose");
+            spec.analyze = self.eat_kw("analyze") || self.eat_kw("analyse");
+        } else {
+            spec.verbose = self.eat_kw("verbose");
+        }
+        while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
+            let name = self.qualified_name()?;
+            let mut columns = Vec::new();
+            if self.eat(&TokenKind::LParen) {
+                loop {
+                    columns.push(self.col_id()?);
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+            }
+            spec.targets.push((name, columns));
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        let table = spec.targets.first().map(|t| t.0.clone());
+        Ok(Statement::Maintenance { vacuum, table, spec: Box::new(spec) })
+    }
+
+    /// `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA s] [VERSION v] [CASCADE]`
+    /// and `DROP EXTENSION [IF EXISTS] name [CASCADE | RESTRICT]`.
+    pub(super) fn extension(&mut self, create: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let skip = self.eat_kw("if");
+        if skip {
+            if create { self.expect_kw("not")?; }
+            self.expect_kw("exists")?;
+        }
+        let mut names = vec![self.col_id()?.name];
+        let mut schema = None;
+        let mut cascade = false;
+        if create {
+            self.eat_kw("with");
+            loop {
+                if self.eat_kw("schema") { schema = Some(self.col_id()?.name); }
+                else if self.eat_kw("version") {
+                    if matches!(self.peek().kind, TokenKind::String(_)) { self.bump(); } else { self.col_id()?; }
+                }
+                else if self.eat_kw("cascade") { cascade = true; }
+                else { break; }
+            }
+        } else {
+            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?.name); }
+            cascade = self.eat_kw("cascade");
+            if !cascade { self.eat_kw("restrict"); }
+        }
+        Ok(Statement::Extension { create, names, skip, schema, cascade })
+    }
+
+    pub(super) fn drop(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let position = self.start();
+        if self.is_kw("extension") { return self.extension(false); }
+        if self.eat_kw("schema") {
+            let skip = self.eat_kw("if");
+            if skip { self.expect_kw("exists")?; }
+            let mut names = vec![self.col_id()?.name];
+            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?.name); }
+            let cascade = self.eat_kw("cascade");
+            if !cascade { self.eat_kw("restrict"); }
+            return Ok(Statement::DropSchema(names,skip,cascade));
+        }
+        let domain = self.eat_kw("domain");
+        let named = domain || self.eat_kw("type");
+        let mat = !named && self.eat_kw("materialized");
+        let view = !named && self.eat_kw("view");
+        if mat && !view { return Err(self.unexpected()); }
+        let index = !named && !view && self.eat_kw("index");
+        let sequence = !named && !view && !index && self.eat_kw("sequence");
+        if !named && !view && !index && !sequence && !self.eat_kw("table") {
+            return match self.keyword() {
+                Some(w) => Err(unsupported(&format!("DROP {}", w.to_ascii_uppercase()), position)),
+                None => Err(self.unexpected()),
+            };
+        }
+        let if_exists = if self.eat_kw("if") {
+            self.expect_kw("exists")?;
+            true
+        } else {
+            false
+        };
+        let mut names = Vec::new();
+        loop {
+            names.push(self.qualified_name()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let cascade = if self.eat_kw("cascade") {
+            true
+        } else {
+            self.eat_kw("restrict");
+            false
+        };
+        let drop = DropTable { names, if_exists, cascade };
+        Ok(if named { Statement::DropType(drop,domain) } else if view { Statement::DropView(drop,mat) } else if sequence { Statement::DropSequence(drop) } else if index { Statement::DropIndex(drop) } else { Statement::DropTable(drop) })
+    }
+}

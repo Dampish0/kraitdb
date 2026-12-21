@@ -34,6 +34,7 @@ pub struct Mark {
 /// charge of its undo chain and prevents any further work on this handle.
 pub struct Txn {
     pub locks: Option<crate::locks::Client>,
+    pub(crate) ssi: Option<crate::ssi::Session>,
     pub(crate) private: crate::private::Writes,
     pub temp: crate::Temporary,
     pub(crate) snapshot: Option<crate::SnapshotGuard>,
@@ -74,17 +75,34 @@ pub(crate) fn heap(s: &State, rel: u32) -> Result<Arc<Heap>, SqlError> {
 
 impl Txn {
     pub(super) fn new(owner: Arc<Shared>, xid: u64, space: u32) -> Txn {
-        Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
+        Txn { locks: None, ssi: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
             sequencer: None, early: std::cell::Cell::new(0), journal: crate::snapshot::Journal::default(), xid, space, shared_write: false,
             local_write: false, force_sync: false, last: 0, steps: Vec::new(), failed: false, denied: std::cell::Cell::new(false) }
     }
 
     /// Readers deliberately have no capability to access the live store.
     pub fn reader(root: crate::SnapshotGuard) -> Txn {
-        Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
+        Txn { locks: None, ssi: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
             sequencer: None, early: std::cell::Cell::new(0), journal: crate::snapshot::Journal::default(), xid: 0, space: SHARED_SPACE,
             shared_write: false, local_write: false, force_sync: false, last: 0, steps: Vec::new(), failed: false,
             denied: std::cell::Cell::new(false) }
+    }
+
+    pub fn attach_ssi(&mut self, session: Option<crate::ssi::Session>) {
+        self.ssi = session;
+    }
+
+    pub fn ssi_session(&self) -> Option<crate::ssi::Session> {
+        self.ssi.clone()
+    }
+
+    /// Explicitly record a relation-level SIREAD predicate lock (used by
+    /// non-btree index probes whose key space does not preserve SQL order).
+    pub fn read_relation(&self, rel: u32) -> Result<(), SqlError> {
+        if !self.temp.contains(rel) {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
+        }
+        Ok(())
     }
 
     pub fn statement(&mut self, command: crate::CommandId, limit: usize) {
@@ -181,7 +199,17 @@ impl Txn {
     /// Read the transaction's current version of a tuple.
     pub fn get(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>, SqlError> {
         if let Some(rows) = self.temp.rows(rel) { return Ok(rows.get(&tid).cloned()); }
-        if let Some(view) = &self.snapshot { return view.get(rel,tid); }
+        if let Some(view) = &self.snapshot {
+            if tid.1 != u16::MAX {
+                if let (Some(s), Some(id)) = (&self.ssi, view.row_id(rel, tid)) {
+                    s.read_tuple(rel, id)?;
+                }
+            }
+            return view.get(rel,tid);
+        }
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
+        }
         let db = self.shared()?;
         let s = db.lock()?;
         match heap(&s, self.resolve(&s, rel)?)?.get(tid)? {
@@ -198,7 +226,13 @@ impl Txn {
             for (&tid,row) in rows { if !visit(tid,row.clone())? { break; } }
             return Ok(());
         }
-        if let Some(view) = &self.snapshot { return view.visit(rel,visit); }
+        if let Some(view) = &self.snapshot {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
+            return view.visit(rel,visit);
+        }
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
+        }
         let db = self.shared()?;
         let s = db.lock()?;
         let h = heap(&s, self.resolve(&s, rel)?)?;
@@ -263,8 +297,34 @@ impl Txn {
         direction: btree::Direction, visit: F) -> Result<(), SqlError>
     where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
         if self.temp.contains(rel) { return self.temp.range(rel,lo,hi,direction,visit); }
-        if let Some(view) = &self.snapshot { return view.range(rel,lo,hi,direction,visit); }
-        self.tree(rel)?.1.range_isolated(lo, hi, direction, visit)
+        if let Some(view) = &self.snapshot {
+            if let Some(s) = &self.ssi {
+                s.read_range(rel, view.range_pred(rel, lo, hi)?)?;
+            }
+            return view.range(rel,lo,hi,direction,visit);
+        }
+        let (_, tree) = self.tree(rel)?;
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi {
+                let spec = tree.specification();
+                let edge = |b: btree::Bound<'_>| -> Result<Option<Vec<u8>>, SqlError> {
+                    match b {
+                        btree::Bound::Unbounded => Ok(None),
+                        btree::Bound::Included(v) | btree::Bound::Excluded(v) => {
+                            Ok(Some(btree::encode(&spec.columns, v)?))
+                        }
+                    }
+                };
+                let pred = crate::ssi::RangePred {
+                    low: edge(lo)?,
+                    lo_inc: !matches!(lo, btree::Bound::Excluded(_)),
+                    high: edge(hi)?,
+                    hi_inc: !matches!(hi, btree::Bound::Excluded(_)),
+                };
+                s.read_range(rel, pred)?;
+            }
+        }
+        tree.range_isolated(lo, hi, direction, visit)
     }
 
     /// Log the inverse before any structural or leaf change. The caller
@@ -303,6 +363,7 @@ impl Txn {
     where F: FnMut() -> Result<(), SqlError> {
         if let Some(view) = &self.snapshot {
             if !self.temp.contains(rel) {
+                if let Some(s) = &self.ssi { s.read_relation(rel)?; }
                 let mut out = Vec::new();
                 view.visit(rel, |tid,row| { check()?; out.push((tid,row)); Ok(true) })?;
                 return Ok(out);
@@ -312,6 +373,9 @@ impl Txn {
             let mut out = Vec::new();
             for (&tid,row) in rows { check()?; out.push((tid,row.clone())); }
             return Ok(out);
+        }
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
         }
         let db = self.shared()?;
         let s = db.lock()?;

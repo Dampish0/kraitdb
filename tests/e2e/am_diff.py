@@ -5,8 +5,10 @@ python -B tests/e2e/am_diff.py --rattledb 127.0.0.1:PORT --ref 127.0.0.1:PORT [-
 Each round builds the same table on both servers, indexes it with one
 scenario from tests/crash/amcases.py, applies the same mutations and
 compares every query's rows (or SQLSTATE). PostgreSQL runs with
-enable_seqscan = off so both servers answer through the index. Tables are
-named amd_t and dropped at the end; run against a scratch database.
+enable_seqscan = off so both servers answer through the index. A query that
+differs is asked again without the reference's index: when rattleDB agrees
+with that sequential scan, PostgreSQL's index lost or invented the row, and
+the query is reported and counted apart. Tables are named amd_t and dropped at the end; run against a scratch database.
 """
 import argparse
 import os
@@ -26,6 +28,20 @@ def run(c, sql):
     return ("error", last.error["C"]) if last.error else last.rows
 
 
+SCANS = ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan")
+
+
+def without_index(c, sql):
+    for name in SCANS:
+        run(c, f"set {name} = off")
+    run(c, "set enable_seqscan = on")
+    rows = run(c, sql)
+    for name in SCANS:
+        run(c, f"set {name} = on")
+    run(c, "set enable_seqscan = off")
+    return rows
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--rattledb", required=True)
@@ -39,7 +55,7 @@ def main():
         run(c, "set enable_seqscan = off")
         run(c, "create extension if not exists btree_gist")
         run(c, "drop table if exists amd_t")
-    queries = failures = 0
+    queries = failures = reference = 0
     for i in range(args.rounds):
         scenario = amcases.SCENARIOS[i % len(amcases.SCENARIOS)]
         name, using, create, steps = amcases.workload(rng, scenario, rng.randint(20, 150))
@@ -51,11 +67,16 @@ def main():
             if kind == "q":
                 queries += 1
             if got[0] != got[1]:
+                if kind == "q" and got[0] == without_index(conns[1], sql.replace("{t}", "amd_t")):
+                    reference += 1
+                    print("REFERENCE INDEX DIFFERS FROM ITS TABLE", name, sql, sep="\n  ")
+                    continue
                 failures += 1
                 print("MISMATCH", name, sql, got[0], got[1], sep="\n  ")
         for c in conns:
             run(c, "drop table amd_t")
-    print(f"{queries} queries in {args.rounds} rounds, {failures} mismatches")
+    print(f"{queries} queries in {args.rounds} rounds, {failures} mismatches, "
+          f"{reference} wrong in the reference's index only")
     sys.exit(1 if failures else 0)
 
 

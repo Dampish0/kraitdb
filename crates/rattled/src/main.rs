@@ -3,6 +3,7 @@
 mod activity;
 mod admission;
 mod batch;
+mod spaces;
 mod session;
 mod protocol;
 mod copy;
@@ -31,7 +32,7 @@ impl Security {
 }
 use std::signal::{Signal, Signals};
 use std::sync::{Arc, Mutex};
-use batch::Shared;
+use spaces::Shared;
 use std::thread;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -457,10 +458,11 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
                     peer.ip().to_string(),peer.port());
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
-                // A TimeZone startup option overrides the role's setting, as in PostgreSQL.
-                if let Some((_, zone)) = params.iter().find(|(name, _)| name.eq_ignore_ascii_case("timezone")) {
-                    if let Err(e) = settings.set_time_zone(zone) { return fatal(stream,e.code,&e.message); }
+                if let Err((code, message)) = session::startup_settings(&mut settings, &params) {
+                    return fatal(stream,code,&message);
                 }
+                let application = settings.application_name().to_string();
+                let application = application.as_str();
                 let stopped = Arc::new(AtomicBool::new(false));
                 let row = repl::Activity { pid, datid, database: if routed { database.to_string() } else { String::new() },
                     application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
@@ -470,7 +472,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                     Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
                     Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
                 }
-                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin,&settings.time_zone())
+                let result = welcome(stream, pid, secret, user, engine.node.standby(),admin,&settings)
                     .and_then(|_| {
                         if replicate {
                             let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
@@ -495,15 +497,15 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
     }
 }
 
-fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool, zone: &str) -> io::Result<()> {
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, standby: bool, admin: bool, settings: &engine::Settings) -> io::Result<()> {
     let mut out = Vec::new();
     wire::put_authentication_ok(&mut out);
-    for (name, value) in session::parameter_status(user, application) {
+    for (name, value) in session::parameter_status(user) {
         let setting = match name {
             "in_hot_standby" if standby => "on",
             "is_superuser" if !admin => "off",
-            "TimeZone" => zone,
-            _ => value,
+            "in_hot_standby" | "is_superuser" => value,
+            _ => settings.value(name).unwrap_or(value),
         };
         wire::put_parameter_status(&mut out, name, setting);
     }

@@ -1001,16 +1001,32 @@ def hot_upserts(root, seconds=10):
                     elif roll < .6:
                         # A plain update moves the row without the key
                         # reservation upserts queue on.
-                        # Serialized writers (here SERIALIZABLE) take no key
-                        # reservation, so they can move the row mid-probe.
+                        # SERIALIZABLE now runs concurrently under SSI, so it
+                        # may raise 40001 on a hot row just like REPEATABLE READ.
                         serial = rng.random() < .7
                         if serial:
                             query(c, "begin isolation level serializable", "T")
-                        tag = query(c, f"update hot set n=n+1, pad=case when length(pad) > 3000 then 'x' "
-                                       f"else pad || repeat('z', 89) end where k={rng.randrange(keys)}",
-                                    "T" if serial else "I").tag
-                        if serial:
-                            query(c, "commit")
+                            response = c.query(
+                                f"update hot set n=n+1, pad=case when length(pad) > 3000 then 'x' "
+                                f"else pad || repeat('z', 89) end where k={rng.randrange(keys)}")
+                            code = next((r.error["C"] for r in response if r.error), None)
+                            if code == "40001":
+                                query(c, "rollback")
+                                with guard:
+                                    counts["rr40001"] += 1
+                                continue
+                            assert code is None, (code, [r.error for r in response if r.error])
+                            tag = response[-1].tag
+                            commit_res = c.query("commit")
+                            commit_code = next((r.error["C"] for r in commit_res if r.error), None)
+                            if commit_code == "40001":
+                                with guard:
+                                    counts["rr40001"] += 1
+                                continue
+                            assert commit_code is None, (commit_code, [r.error for r in commit_res if r.error])
+                        else:
+                            tag = query(c, f"update hot set n=n+1, pad=case when length(pad) > 3000 then 'x' "
+                                           f"else pad || repeat('z', 89) end where k={rng.randrange(keys)}", "I").tag
                         if tag != "UPDATE 1":
                             continue
                         kind = "rc"

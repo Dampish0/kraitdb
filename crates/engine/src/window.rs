@@ -436,14 +436,3 @@ fn spans(a: usize,b: usize,lo: usize,hi: usize,i: usize,exclude: &str) -> Vec<(u
     if y < b { out.push((a.max(y),b)); }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn ties_keep_current_only_inside_frame() {
-        assert!(spans(0,7,2,5,3,"ties") == vec![(0,2),(3,4),(5,7)]);
-        assert!(spans(0,3,2,5,3,"ties") == vec![(0,2)]);
-        assert!(spans(2,2,2,5,3,"group").is_empty());
-    }
-}

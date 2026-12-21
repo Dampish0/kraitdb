@@ -14,9 +14,27 @@ pub fn supports_encoding(value: &str) -> bool {
         || value.eq_ignore_ascii_case("UNICODE")
 }
 
-pub fn parameter_status<'a>(user: &'a str, application: &'a str) -> [(&'static str, &'a str); 13] {
+/// Apply the settings a client sends at login. They override those of the role and database and
+/// become what RESET returns to. PostgreSQL applies `options` first, then the other parameters,
+/// and refuses the login on any it cannot set. Protocol extensions start with `_pq_.`.
+pub fn startup_settings(settings: &mut engine::Settings, params: &[(String, String)]) -> Result<(), (&'static str, String)> {
+    let options = match params.iter().rev().find(|(name, _)| name == "options") {
+        Some((_, text)) => wire::startup_options(text).map_err(|e| (e.code, e.message))?,
+        None => Vec::new(),
+    };
+    let named = params.iter().filter(|(name, _)| {
+        !matches!(name.as_str(), "user" | "database" | "replication" | "options") && !name.starts_with("_pq_.")
+    });
+    for (name, value) in options.iter().chain(named) {
+        settings.set_default(name, value).map_err(|e| (e.code, e.message))?;
+    }
+    Ok(())
+}
+
+/// The settings reported at login, with the values used when the session has none of its own.
+pub fn parameter_status<'a>(user: &'a str) -> [(&'static str, &'a str); 13] {
     [
-        ("application_name", application),
+        ("application_name", ""),
         ("client_encoding", "UTF8"),
         ("DateStyle", "ISO, MDY"),
         ("default_transaction_read_only", "off"),
@@ -59,9 +77,23 @@ mod tests {
     }
 
     #[test]
+    fn startup_settings_override_options() {
+        let param = |name: &str, value: &str| (name.to_string(), value.to_string());
+        let mut settings = engine::Settings::new("");
+        let params = [param("user", "alice"), param("application_name", "psql"), param("_pq_.x", "1"),
+            param("options", "-c application_name=lost --search-path=a -c default_transaction_isolation=serializable")];
+        assert!(startup_settings(&mut settings, &params) == Ok(()));
+        assert!(settings.application_name() == "psql");
+        assert!(settings.value("search_path") == Some("a"));
+        assert!(settings.value("default_transaction_isolation") == Some("serializable"));
+        for (name, value, code) in [("nosuch", "1", "42704"), ("options", "-x", "42601"), ("lock_timeout", "x", "22023")] {
+            assert!(startup_settings(&mut settings, &[param(name, value)]).map_err(|(code, _)| code) == Err(code));
+        }
+    }
+
+    #[test]
     fn reports_session_settings() {
-        let settings = parameter_status("alice", "psql");
-        assert!(settings.contains(&("application_name", "psql")));
+        let settings = parameter_status("alice");
         assert!(settings.contains(&("session_authorization", "alice")));
         assert!(settings.contains(&("server_version", engine::SERVER_VERSION)));
         assert!(settings.contains(&("client_encoding", "UTF8")));
