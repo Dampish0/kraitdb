@@ -1,6 +1,6 @@
 # M3 SQL types
 
-Krait uses the [numeric](../numeric.md), [datetime](../datetime.md),
+rattleDB uses the [numeric](../numeric.md), [datetime](../datetime.md),
 [JSON](../json.md) and [pattern](../regex.md) libraries for SQL. The
 library notes describe their algorithms, limits and PostgreSQL fixtures.
 This milestone supersedes their original dependency and registration notes.
@@ -106,14 +106,14 @@ Stock pgbench 17.11 initialized scale one with `-i -s 1`. Each
 `-M MODE -c 4 -t 200` run completed 800 transactions without failures.
 TPS excludes initial connection time.
 
-| Mode | Durable Krait | PostgreSQL 17.11 |
+| Mode | Durable rattleDB | PostgreSQL 17.11 |
 |---|---:|---:|
 | simple | 1.753469 | 269.256103 |
 | extended | 6.086547 | 337.190512 |
 | prepared | 7.360334 | 319.645705 |
 
 Both runs used the reference container's stock client on the same host.
-It reached Krait over Docker Desktop forwarding and PostgreSQL over
+It reached rattleDB over Docker Desktop forwarding and PostgreSQL over
 loopback. Proof jobs competed for memory and CPU. Docker stalled under
 swap pressure and lost the simple-mode summary, so that mode was
 repeated with output retained in the container. Treat these numbers

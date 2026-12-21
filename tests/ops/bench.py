@@ -6,7 +6,7 @@ import statistics
 import subprocess
 import time
 
-PORT = int(os.environ["KRAIT_PORT"])
+PORT = int(os.environ["RATTLEDB_PORT"])
 
 
 @contextmanager
@@ -14,10 +14,10 @@ def server(port, archive=False, extra=""):
     """Run only the child for this pipe's lifetime, even on test failure."""
     script = f"""
 set -eu
-cd ~/src/kraitdb-ops
+cd ~/src/rattledb-ops
 d=$(mktemp -d)
 export TEST_TMPDIR=$d
-bazel-bin/crates/kraitd/kraitd --listen 0.0.0.0:{port} --data "$d/db" {extra} {'--wal-archive "$d/archive"' if archive else ''} >"$d/log" 2>&1 &
+bazel-bin/crates/rattled/rattled --listen 0.0.0.0:{port} --data "$d/db" {extra} {'--wal-archive "$d/archive"' if archive else ''} >"$d/log" 2>&1 &
 p=$!
 trap 'kill -TERM "$p" 2>/dev/null || true; wait "$p" || cat "$d/log" >&2' EXIT
 until grep -q 'listening on' "$d/log"; do kill -0 "$p" || exit 1; sleep .05; done
@@ -40,7 +40,7 @@ read -r finish || true
 
 def bench():
     docker = ["docker", "run", "--rm", "--pull=never",
-              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=krait",
+              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=rattledb",
               "-e", "PGHOST=host.docker.internal", "-e", f"PGPORT={PORT}", "postgres:17-alpine"]
     scores = {False: [], True: []}
     for archive in (False, True, False, True):

@@ -3,7 +3,7 @@
 -- as literals. Queries that return oids or have no ORDER BY are wrapped in
 -- an outer SELECT ... ORDER BY so the inner text stays the ORM's own
 -- (Django's index query gains two column aliases for the wrapper).
--- Krait deviations kept out of the comparison (docs/compat.md): name[]
+-- rattleDB deviations kept out of the comparison (docs/compat.md): name[]
 -- results are text[], pg_attribute has no system columns, a CASE of NULL
 -- and name is text, and deparsed expressions omit implicit casts.
 -- setup

@@ -70,7 +70,7 @@ raises `40001` ("could not serialize access due to concurrent update")
 when the conflicting row is not the version its snapshot sees, for DO
 NOTHING too. A row proposed twice raises `21000`.
 
-A READ COMMITTED write set may use a quarter of `KRAIT_SNAPSHOT_BYTES`.
+A READ COMMITTED write set may use a quarter of `RATTLEDB_SNAPSHOT_BYTES`.
 All private sets share one pool of that budget, separate from the
 published image's meter, so a large writer cannot disable the reader
 image. The size counts COW leaves plus an estimate for the edit
@@ -158,6 +158,6 @@ on unrelated changes. The classifier remains conservative around
 effectful definitions. The lock table is process-local and unsharded.
 
 Run `tests/isolation/run.py` against a disposable cluster, followed by
-`tests/isolation/admission.py` on Krait. The latter also drains 1,000
+`tests/isolation/admission.py` on rattleDB. The latter also drains 1,000
 jobs with eight clients. The crash harness's `writers` mode kills a
 server with queued updates and checks the recovered state twice.

@@ -347,7 +347,7 @@ impl Budget {
         // database's own share (see docs/databases.md).
         meter: Arc::new(Meter { cap: limit, ..Meter::default() }),
         private: Arc::new(Meter { cap: limit, ..Meter::default() }),
-        shadow: std::env::var("KRAIT_SNAPSHOT_CHECK").is_ok() } }
+        shadow: std::env::var("RATTLEDB_SNAPSHOT_CHECK").is_ok() } }
     /// A database's budget: its own meter, whose parent is this one's,
     /// so the cluster meter still sees every root. Private write sets
     /// share the cluster pool.

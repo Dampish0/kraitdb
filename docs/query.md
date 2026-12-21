@@ -102,7 +102,7 @@ WITH ORDINALITY numbers the zipped result from one.
 ## Qualified names
 
 A column reference may name its relation as `t.c`, `schema.t.c` or
-`krait.schema.t.c`, and `schema.t.*` or `krait.schema.t.*` expand a
+`rattledb.schema.t.c`, and `schema.t.*` or `rattledb.schema.t.*` expand a
 relation, as in PostgreSQL. The parser joins the qualifier parts with NUL
 into the column's `table` string; the binder (`bind.rs` `qualifier`)
 checks the catalog part and matches the rest against FROM entries in
@@ -179,7 +179,7 @@ WITH RECURSIVE q(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM q WHERE x<100000)
 ### Stored expression and partial index lookups
 
 Run [stored.py](../tests/crash/stored.py) from a WSL build copy with
-TEST_TMPDIR and KRAIT_PORT set. It loads a million rows into a fresh
+TEST_TMPDIR and RATTLEDB_PORT set. It loads a million rows into a fresh
 durable database, builds both unique indexes, checks both plans and
 compares results with and without the partial predicate. The client
 times 100 simple queries per index after one warm-up. On this shared
@@ -195,7 +195,7 @@ WSL host the median round trips were 0.360 ms and 0.340 ms respectively.
 
 ### Local measurements
 
-One run against a fresh durable Krait in WSL, from a Windows simple-query
+One run against a fresh durable rattleDB in WSL, from a Windows simple-query
 client. Times include result transfer. The two window queries reduce the
 output with max as shown above.
 

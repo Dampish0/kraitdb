@@ -34,7 +34,7 @@ pub(super) struct Class {
 }
 
 /// btree_gist scalar classes. PostgreSQL assigns these OIDs when the
-/// extension is created; Krait has fixed ones (family 15000+2k, class +1).
+/// extension is created; rattleDB has fixed ones (family 15000+2k, class +1).
 const GIST_SCALARS: [(u32,&str);18] = [(16,"gist_bool_ops"),(17,"gist_bytea_ops"),(20,"gist_int8_ops"),
     (21,"gist_int2_ops"),(23,"gist_int4_ops"),(25,"gist_text_ops"),(26,"gist_oid_ops"),(700,"gist_float4_ops"),
     (701,"gist_float8_ops"),(1042,"gist_bpchar_ops"),(1082,"gist_date_ops"),(1083,"gist_time_ops"),
@@ -49,7 +49,7 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
     Some((family,family.checked_add(1)?,name,ty))
 }
 
-/// Every class Krait knows, btree_gist's included: stored definitions and
+/// Every class rattleDB knows, btree_gist's included: stored definitions and
 /// names resolve against this (an index on a btree_gist class keeps
 /// btree_gist installed, since DROP EXTENSION refuses with 2BP01).
 pub(super) fn classes() -> Vec<Class> { available(true) }

@@ -321,14 +321,14 @@ def startup_zone(port):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--port', type=int, default=os.environ.get('KRAIT_PORT', '47351'),
-                        help='port of a running disposable kraitd --data cluster or PostgreSQL reference')
+    parser.add_argument('--port', type=int, default=os.environ.get('RATTLEDB_PORT', '47351'),
+                        help='port of a running disposable rattled --data cluster or PostgreSQL reference')
     parser.add_argument('--record', action='store_true')
     args = parser.parse_args()
     path = Path(__file__).with_suffix('.out')
     lines = []
     with pgclient.connect('127.0.0.1', args.port) as c:
-        if args.record and 'Krait' in c.parameters['server_version']:
+        if args.record and 'rattleDB' in c.parameters['server_version']:
             parser.error('record only against PostgreSQL')
         c.query('drop table if exists proto_data')
         for label, *messages in cases():

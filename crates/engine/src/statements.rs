@@ -2,7 +2,7 @@
 //! in-memory statement table, and the extension catalog record (tag 247).
 //!
 //! The table is process-wide and not durable: PostgreSQL saves it at shutdown
-//! (`pg_stat_statements.save`), Krait starts empty. Statements are normalized
+//! (`pg_stat_statements.save`), rattleDB starts empty. Statements are normalized
 //! from their token stream: constants become `$n`, numbered after the highest
 //! `$n` already in the text. The query id is a hash of a canonical token
 //! stream (comments and spacing ignored), so it is stable across restarts but
@@ -374,7 +374,7 @@ impl Engine {
                     "Must have CREATE privilege on current database to create this extension."));
             }
             if let Some(s) = schema {
-                if s != "public" { return Err(SqlError::new("0A000", format!("Krait installs {} only in schema public", name))); }
+                if s != "public" { return Err(SqlError::new("0A000", format!("rattleDB installs {} only in schema public", name))); }
             }
             let id = self.tx_mut()?.catalog_oid()?;
             let bytes = statistics::encode_extension(name, version)?;

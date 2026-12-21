@@ -1,4 +1,4 @@
-//! The PostgreSQL frontend/backend protocol, version 3: the messages that Krait handles so far.
+//! The PostgreSQL frontend/backend protocol, version 3: the messages that rattleDB handles so far.
 //!
 //! Every decoder here takes untrusted bytes from the network, so none of them may panic.
 

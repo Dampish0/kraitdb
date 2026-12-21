@@ -32,6 +32,7 @@ impl History {
         if timeline == 0 || timeline > self.timeline() { return Err(invalid()); }
         let mut out = String::new();
         for (i, (at, nonce)) in self.forks.iter().take(timeline.saturating_sub(1) as usize).enumerate() {
+            // "Krait" is the historical on-disk/wire marker; it never changes.
             out.push_str(&format!("{}\t{}\tKrait {}\n", i.saturating_add(1), lsn(*at), nonce));
         }
         Ok(out)

@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 -- setup
@@ -65,49 +65,49 @@ row: 2
 tag: SELECT 1
 
 === #11 (line 14)
-SELECT krait.public.qd_t.a FROM qd_t;
+SELECT rattledb.public.qd_t.a FROM qd_t;
 --
-ERROR 0A000 cross-database references are not implemented: krait.public.qd_t.a [position 8]
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.a [position 8]
 
 === #12 (line 15)
-SELECT krait.public.qd_t.* FROM qd_t;
+SELECT rattledb.public.qd_t.* FROM qd_t;
 --
-ERROR 0A000 cross-database references are not implemented: krait.public.qd_t.* [position 8]
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.* [position 8]
 
 === #13 (line 16)
-SELECT * FROM krait.public.qd_t;
+SELECT * FROM rattledb.public.qd_t;
 --
-ERROR 0A000 cross-database references are not implemented: "krait.public.qd_t" [position 15]
+ERROR 0A000 cross-database references are not implemented: "rattledb.public.qd_t" [position 15]
 
 === #14 (line 17)
-SELECT   krait.public.qd_t.b FROM e2e_qdb.public.qd_t;
+SELECT   rattledb.public.qd_t.b FROM e2e_qdb.public.qd_t;
 --
-ERROR 0A000 cross-database references are not implemented: krait.public.qd_t.b [position 10]
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.b [position 10]
 
 === #15 (line 18)
-INSERT INTO krait.public.qd_t VALUES (3,'z');
+INSERT INTO rattledb.public.qd_t VALUES (3,'z');
 --
-ERROR 0A000 cross-database references are not implemented: "krait.public.qd_t" [position 13]
+ERROR 0A000 cross-database references are not implemented: "rattledb.public.qd_t" [position 13]
 
 === #16 (line 21)
 -- multi
-SELECT 1 AS a; SELECT * FROM krait.public.qd_t; SELECT 2;
+SELECT 1 AS a; SELECT * FROM rattledb.public.qd_t; SELECT 2;
 -- end
 --
 columns: a (int4 23)
 row: 1
 tag: SELECT 1
-ERROR 0A000 cross-database references are not implemented: "krait.public.qd_t" [position 30]
+ERROR 0A000 cross-database references are not implemented: "rattledb.public.qd_t" [position 30]
 
 === #17 (line 24)
 -- multi
-SELECT 1 AS a; SELECT krait.public.qd_t.a FROM qd_t; SELECT 2;
+SELECT 1 AS a; SELECT rattledb.public.qd_t.a FROM qd_t; SELECT 2;
 -- end
 --
 columns: a (int4 23)
 row: 1
 tag: SELECT 1
-ERROR 0A000 cross-database references are not implemented: krait.public.qd_t.a [position 23]
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.a [position 23]
 
 === #18 (line 26)
 SELECT count(*) FROM qd_t;
@@ -117,7 +117,7 @@ row: 2
 tag: SELECT 1
 
 === #19 (line 27)
--- connect krait
+-- connect rattledb
 --
 connected
 
@@ -137,7 +137,7 @@ SELECT * FROM e2e_qdb.public.qd_t;
 ERROR 0A000 cross-database references are not implemented: "e2e_qdb.public.qd_t" [position 15]
 
 === #23 (line 31)
-SELECT krait.public.qd_t.a FROM qd_t;
+SELECT rattledb.public.qd_t.a FROM qd_t;
 --
 columns: a (int4 23)
 tag: SELECT 0

@@ -145,7 +145,7 @@ fn with<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
     f(r)
 }
 
-/// Directory of TZif files, `/usr/share/zoneinfo` unless kraitd's
+/// Directory of TZif files, `/usr/share/zoneinfo` unless rattled's
 /// `--timezone-dir` names another one at startup.
 pub fn set_zone_directory(dir: &str) {
     with(|r| {
@@ -455,7 +455,7 @@ mod tests {
     fn full_caches_never_fail_a_lookup() {
         assert!(std::mem::size_of::<Zone>() <= 40, "size_of::<Zone>() = {}", std::mem::size_of::<Zone>());
         let base = std::env::var("TEST_TMPDIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
-        let dir = base.join(format!("krait-zones-{}", std::process::id()));
+        let dir = base.join(format!("rattledb-zones-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Test")).unwrap();
         std::fs::write(dir.join("Test/Fixed"), image(b'2', &[], &[(-18000, false, "-05")], "<-05>5")).unwrap();
         std::fs::write(dir.join("Test/Fresh"), image(b'2', &[], &[(3600, false, "CET")], "CET-1CEST,M3.5.0,M10.5.0/3")).unwrap();

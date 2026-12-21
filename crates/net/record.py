@@ -34,8 +34,8 @@ END $$;
 """
     sql += "".join(f"SELECT pg_temp.capture({q(e)});\n" for e, _ in cases)
     rows = subprocess.run(
-        ["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-range"),
-         "psql", "-U", "krait", "-AtqX", "-v", "ON_ERROR_STOP=1"],
+        ["docker", "exec", "-i", os.getenv("RATTLEDB_REF_NAME", "rattledb-ref-range"),
+         "psql", "-U", "rattledb", "-AtqX", "-v", "ON_ERROR_STOP=1"],
         input=sql, text=True, encoding="utf-8", capture_output=True, check=True,
         env=dict(os.environ, MSYS_NO_PATHCONV="1"),
     ).stdout.splitlines()

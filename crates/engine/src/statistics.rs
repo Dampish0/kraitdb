@@ -22,7 +22,7 @@ const VERSION: u8 = 1;
 pub const LIMIT: usize = 7600;
 
 fn invalid() -> SqlError {
-    SqlError::new("XX001", "invalid statistics record in Krait catalog".to_string())
+    SqlError::new("XX001", "invalid statistics record in rattleDB catalog".to_string())
 }
 
 /// One of the five `stakind`/`stanumbers`/`stavalues` groups of a `pg_statistic` row.

@@ -59,7 +59,7 @@ make_timestamptz.
 ### Named zones
 
 Zones are read at run time from compiled TZif files (RFC 8536, versions 1-3)
-under `/usr/share/zoneinfo`, or the directory given by `kraitd
+under `/usr/share/zoneinfo`, or the directory given by `rattled
 --timezone-dir DIR`, as PostgreSQL built `--with-system-tzdata` does.
 Version 2+ files use the 64-bit section; instants after the last transition
 follow the POSIX TZ footer, so DST rules continue past 2037. Parsing is

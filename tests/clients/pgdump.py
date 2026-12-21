@@ -1,7 +1,7 @@
-"""Dump Krait with pg_dump 17 and restore into empty PostgreSQL and Krait.
+"""Dump rattleDB with pg_dump 17 and restore into empty PostgreSQL and rattleDB.
 
-Provide disposable, empty servers on KRAIT_PORT (source), KRAIT_RESTORE_PORT,
-and KRAIT_REF_NAME (the PostgreSQL reference container). No files are staged.
+Provide disposable, empty servers on RATTLEDB_PORT (source), RATTLEDB_RESTORE_PORT,
+and RATTLEDB_REF_NAME (the PostgreSQL reference container). No files are staged.
 """
 import hashlib
 import os
@@ -9,15 +9,15 @@ from pathlib import Path
 import subprocess
 from psql.run import docker
 
-SOURCE = docker(os.getenv("KRAIT_PORT", "47391"))
-DEST = docker(os.getenv("KRAIT_RESTORE_PORT", "47392"))
-REF = ["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
+SOURCE = docker(os.getenv("RATTLEDB_PORT", "47391"))
+DEST = docker(os.getenv("RATTLEDB_RESTORE_PORT", "47392"))
+REF = ["docker", "exec", "-i", os.getenv("RATTLEDB_REF_NAME", "rattledb-ref-catalog")]
 TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved"]
 CLEAN = b"DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
-    return subprocess.run(client + ["psql", "-XAtq", "-U", "krait", "-v", "ON_ERROR_STOP=1",
+    return subprocess.run(client + ["psql", "-XAtq", "-U", "rattledb", "-v", "ON_ERROR_STOP=1",
                                     "-f", "-"], input=script, stdout=subprocess.PIPE,
                           check=True, timeout=90).stdout
 
@@ -81,7 +81,7 @@ def main():
             if not args:
                 assert b"setval" in data and data.index(b"COPY public.orders") < data.index(b"ADD CONSTRAINT orders_sku_fk")
             assert (b"COPY public.goods" in data) == (not args)
-            for name, client in [("PostgreSQL", REF), ("Krait", DEST)]:
+            for name, client in [("PostgreSQL", REF), ("rattleDB", DEST)]:
                 sql(client, data)
                 try:
                     assert sql(client, b"SELECT tableowner FROM pg_tables WHERE tablename='goods';") == b"dump_owner\n"

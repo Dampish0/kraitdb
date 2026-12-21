@@ -50,7 +50,7 @@ class Welch:
 def samples(target, n):
     cmd = [PROBE, "leaks", target, str(n)]
     if shutil.which("taskset"):
-        cmd = ["taskset", "-c", os.environ.get("KRAIT_LEAK_CPU", "3")] + cmd
+        cmd = ["taskset", "-c", os.environ.get("RATTLEDB_LEAK_CPU", "3")] + cmd
     raw = subprocess.run(cmd, check=True, capture_output=True).stdout
     if len(raw) != 5 * n:
         raise SystemExit(f"{target}: expected {5 * n} bytes, got {len(raw)}")

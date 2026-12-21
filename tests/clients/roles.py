@@ -1,25 +1,25 @@
 """Compare libpq SCRAM logins against two disposable clusters.
 
-The reference container must use SCRAM for TCP users other than krait.
-Krait needs the equivalent HBA. Use the commands in docs/roles.md.
+The reference container must use SCRAM for TCP users other than rattledb.
+rattleDB needs the equivalent HBA. Use the commands in docs/roles.md.
 """
 import os
 import subprocess
 from psql.run import docker
 
 REF = ["docker", "exec", "-i", "-e", "PGHOST=127.0.0.1",
-       "-e", "PGPASSWORD=sample", os.environ["KRAIT_REF_NAME"]]
-KRAIT = docker(os.environ["KRAIT_PORT"])
-KRAIT[-1:-1] = ["-e", "PGPASSWORD=sample"]
+       "-e", "PGPASSWORD=sample", os.environ["RATTLEDB_REF_NAME"]]
+RATTLED = docker(os.environ["RATTLEDB_PORT"])
+RATTLED[-1:-1] = ["-e", "PGPASSWORD=sample"]
 
 
 def check(client):
     def psql(user, password="sample"):
         flags = list(client)
         flags[flags.index("PGPASSWORD=sample")] = "PGPASSWORD=" + password
-        return flags + ["psql", "-XAtqw", "-U", user, "-d", "krait", "-v", "ON_ERROR_STOP=1"]
+        return flags + ["psql", "-XAtqw", "-U", user, "-d", "rattledb", "-v", "ON_ERROR_STOP=1"]
 
-    def sql(statement, user="krait", password="sample", failure=None):
+    def sql(statement, user="rattledb", password="sample", failure=None):
         result = subprocess.run(psql(user, password), input=statement + "\n", text=True,
                                 capture_output=True, timeout=30)
         if failure is None:
@@ -60,4 +60,4 @@ def check(client):
 
 if __name__ == "__main__":
     check(REF)
-    check(KRAIT)
+    check(RATTLED)

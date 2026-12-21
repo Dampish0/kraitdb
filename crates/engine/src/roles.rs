@@ -34,7 +34,7 @@ pub(super) struct Member {
 /// A cluster-wide database entry, keyed by OID in `Security::databases`.
 #[derive(Clone,Default)]
 pub(super) struct Database {
-    /// Shared catalog key. Equal to the OID except for the upgraded `krait`
+    /// Shared catalog key. Equal to the OID except for the upgraded `rattledb`
     /// (OID 16384, which the w15 allocator may have given to a role); 0 = OID.
     pub key: u32,
     pub name: String,
@@ -66,7 +66,7 @@ pub(super) struct Security {
     pub members: BTreeMap<u32,Member>,
     pub acls: BTreeMap<u32,grants::Acl>,
     /// Database ACLs by database OID. Database and relation OIDs may
-    /// coincide (the upgraded `krait` is 16384), so they are kept apart.
+    /// coincide (the upgraded `rattledb` is 16384), so they are kept apart.
     pub db_acls: BTreeMap<u32,grants::Acl>,
     pub policies: BTreeMap<u32,policies::Policy>,
     pub databases: BTreeMap<u32,Database>,
@@ -80,7 +80,7 @@ pub(super) struct Security {
 impl Default for Security {
     fn default() -> Self {
         let mut roles = BTreeMap::new();
-        roles.insert(10,Role { name:"krait".to_string(),admin:true,login:true,createdb:true,
+        roles.insert(10,Role { name:"rattledb".to_string(),admin:true,login:true,createdb:true,
             createrole:true,inherit:true,replication:true,bypass:true,limit:-1,..Role::default() });
         for (oid, name) in [(3375, "pg_read_all_stats"), (4200, "pg_signal_backend")] {
             roles.insert(oid, Role { name: name.to_string(), inherit: true, limit: -1, ..Role::default() });

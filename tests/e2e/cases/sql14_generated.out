@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 2)
 CREATE TABLE g14 (id int PRIMARY KEY, n int DEFAULT 3, twice int GENERATED ALWAYS AS (n*2) STORED NOT NULL, email text, folded text GENERATED ALWAYS AS (lower(email)) STORED);

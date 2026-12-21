@@ -404,7 +404,7 @@ class Connection:
 
 def transport(addr, timeout):
     sock = socket.create_connection(addr, timeout=timeout)
-    root = os.environ.get("KRAIT_TEST_TLS_CA")
+    root = os.environ.get("RATTLEDB_TEST_TLS_CA")
     if not root:
         return sock
     try:
@@ -419,7 +419,7 @@ def transport(addr, timeout):
         raise
 
 
-def connect(host, port, user="krait", database="krait", timeout=10.0, **params):
+def connect(host, port, user="rattledb", database="rattledb", timeout=10.0, **params):
     """Open a connection, run the startup handshake and trust auth.
 
     Extra keyword arguments become startup parameters (e.g.

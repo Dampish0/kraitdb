@@ -1493,7 +1493,7 @@ impl<'a> Binder<'a> {
             }
             ("pg_create_restore_point", 1) |
             ("pg_switch_wal" | "pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
-                | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "krait_replication_status", 0)
+                | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "rattledb_replication_status", 0)
             | ("pg_create_physical_replication_slot" | "pg_drop_replication_slot", 1) => {
                 let (func, ty) = match name {
                     "pg_is_in_recovery" => ("pg_is_in_recovery", Type::Bool),
@@ -1506,7 +1506,7 @@ impl<'a> Binder<'a> {
                     "pg_current_wal_lsn" => ("pg_current_wal_lsn", Type::Text),
                     "pg_create_physical_replication_slot" => ("pg_create_physical_replication_slot", Type::Text),
                     "pg_drop_replication_slot" => ("pg_drop_replication_slot", Type::Text),
-                    _ => ("krait_replication_status", Type::Text),
+                    _ => ("rattledb_replication_status", Type::Text),
                 };
                 if bound.len() == 1 {
                     let arg = bound.pop().ok_or_else(|| not_exist_function(name, &[], at))?;

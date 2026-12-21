@@ -141,7 +141,7 @@ and private rows. The conservative classifier considers overloads, nested
 routine bodies, defaults, views, domain checks and defaults, and
 policies. It can serialize unrelated queries when an effectful
 definition is present. Existing row-local RLS restrictions remain in
-force. Krait has no user-defined operators, casts or aggregates. Each
+force. rattleDB has no user-defined operators, casts or aggregates. Each
 schema generation publishes a plain-data effect summary beside the
 definitions. Sessions classify outside the publication mutex and cache
 results per generation and text. They check that the generation did not
@@ -165,7 +165,7 @@ bootstraps a new primary image. No old reader crosses replay or promotion.
 
 ## Budget and reclamation
 
-`KRAIT_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
+`RATTLEDB_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
 operation. The cap charges encoded payloads, per-entry estimates and the
 installation journal. Private SQL values, replay logs and lock tables
 are outside this estimate. Private write sets have their own pool and
@@ -191,7 +191,7 @@ the whole budget after a failed complete build, fits beside the roots
 still pinned. A schema change, VACUUM, promotion or restart retries
 immediately.
 
-Set `KRAIT_SNAPSHOT_CHECK=1` to compare each candidate against the entire
+Set `RATTLEDB_SNAPSHOT_CHECK=1` to compare each candidate against the entire
 physical heap and ordered index streams before committing. It is intended
 for tests and does not evaluate SQL twice.
 
@@ -205,10 +205,10 @@ Two RR sessions holding the same cut are charged separately in the latter.
 
 On fresh disposable clusters: `python -B tests/isolation/run.py --record
 --port 54591` (PostgreSQL 17 reference only), then `run.py --port 21554`
-and `admission.py 21554` against Krait. The runner compares rows, tags,
+and `admission.py 21554` against rattleDB. The runner compares rows, tags,
 SQLSTATEs, ReadyForQuery status and suspended portal frames, with a
 three-second step timeout. In the WSL build copy with TEST_TMPDIR and
-KRAIT_PORT set, `tests/crash/server.py readers`, `writers`, `bulk` and
+RATTLEDB_PORT set, `tests/crash/server.py readers`, `writers`, `bulk` and
 `serial` cover crashes; replication convergence checks 2,400 standby
 balance reads alongside two writers.
 
@@ -244,7 +244,7 @@ at three seams: reads through a snapshot `Txn` (`get`/`visit`/index
 fetches) would record SIREAD targets per relation, page and tuple with
 promotion under a fixed memory bound; private edits and key
 reservations would check those targets for rw-conflicts in; and the
-commit path in `kraitd/src/batch.rs`, already ordered by the installer
+commit path in `rattled/src/batch.rs`, already ordered by the installer
 lease, would run the Cahill/Ports dangerous-structure test and keep
 committed transactions' conflict summaries until no overlapping
 transaction remains. Wave 3

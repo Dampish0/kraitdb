@@ -1,4 +1,4 @@
-//! PostgreSQL 17.11 operator classes Krait ships, read from the C locale
+//! PostgreSQL 17.11 operator classes rattleDB ships, read from the C locale
 //! reference: the default btree classes, the hash classes of the same
 //! types, GIN array_ops, jsonb_ops and jsonb_path_ops, and GiST range_ops
 //! and multirange_ops, with their families, operators and support procs.

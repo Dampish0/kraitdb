@@ -20,11 +20,11 @@ sys.path.insert(0, str(E2E))
 import pgclient
 from protocol import bind, done, execute, parse, sync, transcript
 
-PORT = int(os.environ.get("KRAIT_PORT", "47361"))
-if os.environ.get("KRAIT_SEED"):
-    random.seed(int(os.environ["KRAIT_SEED"]))
+PORT = int(os.environ.get("RATTLEDB_PORT", "47361"))
+if os.environ.get("RATTLEDB_SEED"):
+    random.seed(int(os.environ["RATTLEDB_SEED"]))
 ADDR = f"0.0.0.0:{PORT}"
-CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd"), "--listen", ADDR,
+CMD = [str(ROOT / "bazel-bin/crates/rattled/rattled"), "--listen", ADDR,
        "--buffers", "2", "--data"]
 
 
@@ -37,7 +37,7 @@ def server(root, stop=signal.SIGTERM, env=None, buffers="2"):
     log = root / "log"
     with log.open("wb") as out:
         cmd = [*CMD[:-3], "--buffers", buffers, "--data"]
-        archive = ["--wal-archive", root / "archive"] if os.getenv("KRAIT_TEST_ARCHIVE") else []
+        archive = ["--wal-archive", root / "archive"] if os.getenv("RATTLEDB_TEST_ARCHIVE") else []
         proc = subprocess.Popen([*cmd, root / "db", *archive], stdout=out, stderr=out,
                                 env=None if env is None else {**os.environ, **env})
         try:
@@ -202,7 +202,7 @@ def objects(root):
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.
         query(c, "delete from parent")
-        assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","krait"]]
+        assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","rattledb"]]
         error(c, "insert into source(i) values(0)", "23514")
         query(c, "set role object_reader")
         assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
@@ -228,7 +228,7 @@ def restart(root):
     other.mkdir()
     (other / "sentinel").touch()
     refused = subprocess.run([*CMD, other], capture_output=True, timeout=10)
-    assert refused.returncode != 0 and b"not a Krait cluster" in refused.stderr
+    assert refused.returncode != 0 and b"not a rattleDB cluster" in refused.stderr
     assert list(other.iterdir()) == [other / "sentinel"]
     with server(root), connect() as c:
         query(c, """create table items(id int, v varchar(3) not null, obsolete bool);
@@ -565,7 +565,7 @@ def dml(root, n):
 def analyze(root, n):
     """Kill during ANALYZE and VACUUM ANALYZE. Statistics are all-or-nothing and acked ones survive.
 
-    A second database `st_db2`, copied from krait, has the same relation OIDs
+    A second database `st_db2`, copied from rattledb, has the same relation OIDs
     but its own statistics and toggles btree_gist while the server is killed:
     the opclasses follow the durable extension record of each database."""
     import threading
@@ -576,7 +576,7 @@ def analyze(root, n):
     exclusions = [0]
 
     def verify_ext(c, d):
-        # krait keeps btree_gist and its exclusion constraint across every kill.
+        # rattledb keeps btree_gist and its exclusion constraint across every kill.
         assert query(c, "select count(*) from pg_extension where extname='btree_gist'").rows == [["1"]]
         assert query(c, "select count(*) from pg_opclass where opcname='gist_int4_ops'").rows == [["1"]]
         k = exclusions[0] = exclusions[0] + 1
@@ -592,7 +592,7 @@ def analyze(root, n):
             query(d, "create index st_gist on st using gist (k); drop index st_gist")
         else:
             error(d, "create index st_gist on st using gist (k)", "42704")
-        # st_db2 analyzed its own, different contents: krait's pg_stats never shows them.
+        # st_db2 analyzed its own, different contents: rattledb's pg_stats never shows them.
         assert query(d, "select n_distinct from pg_stats where tablename='st' and attname='k'").rows == [["-1"]]
         return installed
 
@@ -619,7 +619,7 @@ def analyze(root, n):
             query(c, "create table st(id int primary key, k int); insert into st select g, g % 20 from generate_series(1, 100) g")
             query(c, "create extension btree_gist; create table sx(k int, r int4range, exclude using gist (k with =, r with &&))")
         with connect_to("postgres") as p:
-            query(p, "create database st_db2 template krait")
+            query(p, "create database st_db2 template rattledb")
         with connect_to("st_db2") as d:
             assert query(d, "select count(*) from pg_extension where extname='btree_gist'").rows == [["1"]]
             query(d, "drop table sx; update st set k = id; analyze st")
@@ -758,7 +758,7 @@ def bulk(root):
     big_rows = [["20000", str(20000 * 20001 // 2), "2"]]
     base_rows = [["8000", str(8000 * 8001 // 2), "1"]]
     restore = "delete from big where id > 8000; update big set pad=repeat('a',200); vacuum big"
-    with server(root, env={"KRAIT_SNAPSHOT_BYTES": "32000000", "KRAIT_SNAPSHOT_CHECK": "1"},
+    with server(root, env={"RATTLEDB_SNAPSHOT_BYTES": "32000000", "RATTLEDB_SNAPSHOT_CHECK": "1"},
                 buffers="1000"), \
             connect() as c, connect() as o:
         query(c, "create table big(id int primary key, pad text); create table small(k int primary key, v int)")
@@ -887,7 +887,7 @@ def serials(root, rounds=5):
     acknowledged commit survives."""
     import threading
     clients, keys = 8, 4
-    names = ["krait", "seqdb"]
+    names = ["rattledb", "seqdb"]
     seen = {d: [] for d in names}
     committed = {d: [] for d in names}
     upserts = [0, 0]  # acknowledged, attempted
@@ -927,10 +927,10 @@ def serials(root, rounds=5):
         with connect() as c:
             query(c, "create table ids(id serial primary key, w int); create table tally(k int primary key, n int)")
             for _ in range(3):
-                committed["krait"].append(int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0]))
-            seen["krait"] += committed["krait"]
+                committed["rattledb"].append(int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0]))
+            seen["rattledb"] += committed["rattledb"]
         with connect_to("postgres") as p:
-            query(p, "create database seqdb template krait")
+            query(p, "create database seqdb template rattledb")
         with connect_to("seqdb") as c:
             first = int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0])
             assert first == 4, first
@@ -939,7 +939,7 @@ def serials(root, rounds=5):
             committed["seqdb"] += [1, 2, 3, first]
         with connect() as c:
             assert int(query(c, "select nextval('ids_id_seq')").rows[0][0]) == 4
-            seen["krait"].append(4)
+            seen["rattledb"].append(4)
     for r in range(rounds):
         with server(root) as proc:
             stop = threading.Event()
@@ -1122,7 +1122,7 @@ def databases(root, n):
     def check(c):
         listed = {r[0] for r in query(c, "select datname from pg_database").rows}
         assert present <= listed, (present - listed)
-        assert listed - present - maybe <= {"krait", "postgres", "template0", "template1", "tpl", *names}, listed
+        assert listed - present - maybe <= {"rattledb", "postgres", "template0", "template1", "tpl", *names}, listed
         for name in sorted(listed & (present | maybe)):
             with connect_to(name) as t:
                 assert query(t, "select * from seed").rows == [["1", "seed"]], name
@@ -1238,17 +1238,20 @@ def busy(root):
 
 
 def upgrade(root):
-    """A directory written by a pre-databases build (KRAIT_OLD_KRAITD)
-    becomes database `krait` with OID 16384, as w15 reported it, gains
-    empty postgres, template1 and template0, and the old build then
-    refuses it. The first w15 object takes OID 16384 too, so its ACL and
-    the database ACL must stay apart."""
-    old = os.environ["KRAIT_OLD_KRAITD"]
+    """A directory written by a pre-databases build (RATTLEDB_OLD_RATTLED)
+    becomes database `rattledb` with OID 16384, the OID w15 reported for its
+    database, gains empty postgres, template1 and template0, and the old
+    build then refuses it. The first w15 object takes OID 16384 too, so its
+    ACL and the database ACL must stay apart. The old build predates the
+    rename: its bootstrap role and database are both called krait, and its
+    table definitions name that owner, which now resolves to rattledb."""
+    old = os.environ["RATTLEDB_OLD_RATTLED"]
     global CMD
     current = CMD
     CMD = [old, *current[1:]]
     try:
-        with server(root), connect() as c:
+        old_name = "krait"  # the pre-rename bootstrap role and database
+        with server(root), pgclient.connect("127.0.0.1", PORT, user=old_name, database=old_name, timeout=30) as c:
             query(c, """create table first(i int); create role legacy login; alter role legacy set extra_float_digits = 2;
                         grant select on first to legacy; create schema kept; create table kept.t(i int primary key, v text);
                         insert into kept.t select g, md5(g::text) from generate_series(1,300) g;
@@ -1261,17 +1264,21 @@ def upgrade(root):
     finally:
         CMD = current
     databases = [["1", "template1", "t", "t"], ["4", "template0", "t", "f"], ["5", "postgres", "f", "t"],
-                 ["16384", "krait", "f", "t"]]
+                 ["16384", "rattledb", "f", "t"]]
     with server(root):
         with connect() as c:
-            assert query(c, "select current_database(), (select oid from pg_database where datname=current_database())").rows == [["krait", "16384"]]
+            assert query(c, "select current_database(), (select oid from pg_database where datname=current_database())").rows == [["rattledb", "16384"]]
             assert query(c, "select * from kept.t order by i").rows == before
             assert query(c, "select nextval('kept.s')").rows == [["41"]]
             assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows == databases
-            assert query(c, "select has_database_privilege('legacy','krait','create'), has_database_privilege('legacy','postgres','create'), "
+            assert query(c, "select has_database_privilege('legacy','rattledb','create'), has_database_privilege('legacy','postgres','create'), "
                             "has_table_privilege('legacy','kept.t','select'), has_table_privilege('legacy','first','select')").rows == [["t", "f", "t", "t"]]
             assert query(c, "select rolconfig from pg_roles where rolname='legacy'").rows == [["{extra_float_digits=2}"]]
-            assert query(c, "select datacl from pg_database where datname='krait'").rows[0][0].count("legacy=C/") == 1
+            # The old bootstrap role is the renamed one, not a new identity.
+            assert query(c, "select current_user, (select count(*) from pg_roles where rolname='krait')").rows == [["rattledb", "0"]]
+            assert query(c, "select tablename, tableowner from pg_tables where tablename in ('first','t') order by 1").rows == \
+                [["first", "rattledb"], ["t", "rattledb"]]
+            assert query(c, "select datacl from pg_database where datname='rattledb'").rows[0][0].count("legacy=C/") == 1
         with connect_to("postgres") as c:
             error(c, "select * from kept.t", "42P01")
             assert query(c, "select count(*) from pg_class where oid >= 16384").rows == [["0"]]
@@ -1288,14 +1295,14 @@ def upgrade(root):
     refused = subprocess.run([old, "--listen", ADDR, "--data", root / "db"], capture_output=True, timeout=60)
     assert refused.returncode != 0, refused
     assert b"invalid control file magic or version" in refused.stderr + refused.stdout, refused.stderr
-    print("pre-databases directory opened as krait (OID 16384) with 300 rows, roles, grants and settings, "
+    print("pre-databases directory opened as rattledb (OID 16384) with 300 rows, roles, grants and settings, "
           "beside empty postgres, template1 and template0; "
           "old build refused the upgraded directory:", refused.stderr.decode().strip().splitlines()[-1])
 
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
-    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
+    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="rattledb-port-") as tmp:
         root = Path(tmp)
         if mode == "objects":
             objects(root)

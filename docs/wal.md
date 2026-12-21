@@ -109,7 +109,7 @@ membership travels in ordinary system heap page records.
 Upgrade: this build reads all three versions, treats a version 1 commit
 time as unknown and rewrites control as version 3 at every start, before
 accepting writes. The first start of a version 1 or 2 directory moves its
-single database to database `krait` (OID 16384, as the old build
+single database to database `rattledb` (OID 16384, as the old build
 reported) by rewriting its system heap rows in one WAL-logged
 transaction, and creates template1, template0 and postgres beside it
 ([databases](databases.md#format-version-upgrade-and-downgrade)). Downgrade is not supported and fails closed: version 2

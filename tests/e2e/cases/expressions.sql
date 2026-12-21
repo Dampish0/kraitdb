@@ -54,7 +54,7 @@ SELECT -'abc'::text;
 SELECT 5.5::float8 % 2;
 SELECT i FROM expr_t WHERE s = 1;
 
--- Parentheses nesting: 50 levels is fine for both PostgreSQL and Krait.
+-- Parentheses nesting: 50 levels is fine for both PostgreSQL and rattleDB.
 SELECT ((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))));
 SELECT 1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1+(1)))))))))))))))))))))))))))))))))))))))))))))))));
 

@@ -14,7 +14,7 @@ INSERT INTO sdb_t SELECT g, g % 4, CASE WHEN g % 10 = 0 THEN NULL ELSE 'x' END F
 ANALYZE sdb_t;
 CREATE INDEX sdb_g ON sdb_t USING gist (v);
 SELECT attname, null_frac, n_distinct FROM pg_stats WHERE tablename = 'sdb_t' ORDER BY attname;
--- connect krait
+-- connect rattledb
 CREATE DATABASE e2e_sdb_a TEMPLATE e2e_sdb_tpl;
 CREATE DATABASE e2e_sdb_b TEMPLATE e2e_sdb_tpl;
 SELECT count(*) FROM pg_stats WHERE tablename = 'sdb_t';
@@ -46,7 +46,7 @@ SELECT count(*) FROM pg_opclass WHERE opcname = 'gist_int4_ops';
 SELECT count(*) FROM sdb_t WHERE v = 3;
 SELECT pg_stat_force_next_flush();
 SELECT n_tup_upd, analyze_count FROM pg_stat_user_tables WHERE relname = 'sdb_t';
--- connect krait
+-- connect rattledb
 DROP DATABASE e2e_sdb_a;
 DROP DATABASE e2e_sdb_b;
 DROP DATABASE e2e_sdb_tpl;

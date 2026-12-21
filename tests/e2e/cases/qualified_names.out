@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 2)
 -- setup
@@ -84,7 +84,7 @@ row: 2 | 20
 tag: SELECT 2
 
 === #16 (line 20)
-SELECT krait.public.qn_t.a FROM qn_t ORDER BY 1;
+SELECT rattledb.public.qn_t.a FROM qn_t ORDER BY 1;
 --
 columns: a (int4 23)
 row: 1
@@ -100,7 +100,7 @@ row: 2 | 20
 tag: SELECT 2
 
 === #18 (line 22)
-SELECT krait.public.qn_t.* FROM qn_t ORDER BY a;
+SELECT rattledb.public.qn_t.* FROM qn_t ORDER BY a;
 --
 columns: a (int4 23) | c (int4 23)
 row: 1 | 10
@@ -387,7 +387,7 @@ SELECT public.qn_t.a FROM (SELECT * FROM qn_t) qn_t;
 ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
 
 === #62 (line 66)
-SELECT krait.public.qn_t.a FROM qn_t AS qn_t ORDER BY 1;
+SELECT rattledb.public.qn_t.a FROM qn_t AS qn_t ORDER BY 1;
 --
 ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
 

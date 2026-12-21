@@ -1,6 +1,6 @@
--- Places where docs/milestones/M1.md says Krait deliberately differs from
+-- Places where docs/milestones/M1.md says rattleDB deliberately differs from
 -- PostgreSQL. Statements marked '-- expect: ERROR XXXXX' are not sent to
--- PostgreSQL; against Krait only their SQLSTATE is checked. Everything else
+-- PostgreSQL; against rattleDB only their SQLSTATE is checked. Everything else
 -- here is recorded from PostgreSQL as usual.
 
 -- setup

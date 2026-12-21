@@ -1,4 +1,4 @@
-//! Physical streaming for Krait's single writer. Only publish positions
+//! Physical streaming for rattleDB's single writer. Only publish positions
 //! between transactions. The sender does not need the engine reservation.
 mod control;
 mod transport;
@@ -27,7 +27,7 @@ use store::Store;
 use sqlbase::SqlError;
 use types::Value;
 
-/// kraitd holds its normal reservation only for these operations, never
+/// rattled holds its normal reservation only for these operations, never
 /// across a network read or write.
 pub trait Host {
     /// The stop position and the last commit timestamp through it.
@@ -334,7 +334,7 @@ impl Node {
                 Ok(s.meta.received.map_or(Value::Null, |v| Value::Text(lsn(v)))),
             "pg_last_xact_replay_timestamp" if s.meta.timestamp != 0 => Ok(Value::Text(s.meta.timestamp.to_string())),
             "pg_last_xact_replay_timestamp" => Ok(Value::Null),
-            "krait_replication_status" => {
+            "rattledb_replication_status" => {
                 let mut out = String::new();
                 for p in s.peers.values() {
                     out.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",

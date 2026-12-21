@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn credentials_and_order() {
         for endpoint in [None,Some(b"binding".as_slice())] {
-            let mut client = Client::new("KRAIT_REPL_PASSWORD",false,endpoint);
+            let mut client = Client::new("RATTLEDB_REPL_PASSWORD",false,endpoint);
             assert!(client.request(&[0,0,0,3]).err().as_deref() == Some(UNVERIFIED));
             assert!(client.request(&[0,0,0,0]).is_err());
         }

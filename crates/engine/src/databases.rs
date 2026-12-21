@@ -31,7 +31,7 @@ fn invalid_value(option: &str, value: &str) -> SqlError {
     SqlError::new("22023", format!("invalid value for option \"{}\": \"{}\"", option, value))
 }
 
-/// Server encodings PostgreSQL knows. Krait stores UTF-8 only.
+/// Server encodings PostgreSQL knows. rattleDB stores UTF-8 only.
 const ENCODINGS: &[&str] = &["sql_ascii","euc_jp","euc_cn","euc_kr","euc_tw","euc_jis_2004","utf8","mule_internal",
     "latin1","latin2","latin3","latin4","latin5","latin6","latin7","latin8","latin9","latin10","win1256","win1258",
     "win866","win874","koi8r","win1251","win1252","iso_8859_5","iso_8859_6","iso_8859_7","iso_8859_8","win1250",
@@ -346,7 +346,7 @@ impl Engine {
         }
         // Valid in PostgreSQL, so reported only where it would succeed.
         if enc != "UTF8" {
-            return Err(SqlError::new("0A000", format!("encoding \"{}\" is not supported: Krait databases are UTF8", enc)));
+            return Err(SqlError::new("0A000", format!("encoding \"{}\" is not supported: rattleDB databases are UTF8", enc)));
         }
         let d = Database { key: 0, name, owner, encoding: enc, collate, ctype, provider, locale: builtin,
             template: get("is_template").map(|v| boolean("is_template", &v)).transpose()?.unwrap_or(false),
@@ -540,8 +540,8 @@ impl Engine {
 
     /// Give a new cluster, or a directory written before multiple
     /// databases, its cluster entries: template1, template0 and postgres
-    /// start empty and `krait` is OID 16384. An upgraded directory's
-    /// objects become `krait`'s; the caller moves them with `move_space`
+    /// start empty and `rattledb` is OID 16384. An upgraded directory's
+    /// objects become `rattledb`'s; the caller moves them with `move_space`
     /// after the other upgrades (the returned OID).
     pub(super) fn bootstrap_databases(&mut self) -> Result<Option<u32>, SqlError> {
         if !self.sec().databases.is_empty() || self.replication.as_ref().map_or(false, |n| n.standby()) { return Ok(None); }
@@ -560,10 +560,10 @@ impl Engine {
         let mut all = vec![(TEMPLATE1, entry("template1", true, true)), (TEMPLATE0, entry("template0", true, false)),
             (POSTGRES, entry("postgres", false, true))];
         // A fresh cluster allocates 16384 itself; w15 may have given that
-        // OID to a role, so the upgrade stores krait under a new key.
+        // OID to a role, so the upgrade stores rattledb under a new key.
         let key = tx.catalog_oid()?;
         let id = if created { tx.copy_space(TEMPLATE1, key)?; key } else { UPGRADED };
-        all.push((id, Database { key, ..entry("krait", false, true) }));
+        all.push((id, Database { key, ..entry("rattledb", false, true) }));
         for (id, d) in all {
             self.objects.security.databases.insert(id, d);
             self.save_database(id)?;
@@ -686,7 +686,7 @@ mod tests {
         let path = dir("databases_lifecycle");
         let mut db = open(&path);
         assert!(rows(&mut db, "select oid, datname, datistemplate, datallowconn from pg_database order by oid")
-            == vec!["1|template1|t|t", "4|template0|t|f", "5|postgres|f|t", "16384|krait|f|t"]);
+            == vec!["1|template1|t|t", "4|template0|t|f", "5|postgres|f|t", "16384|rattledb|f|t"]);
         assert!(rows(&mut db, "select current_database()") == vec!["postgres"]);
         // Fill a template, then copy it.
         assert!(code(&mut db, "create database tpl is_template true") == "");
@@ -742,7 +742,7 @@ mod tests {
         let names = rows(&mut db, "select oid, datname from pg_database order by oid");
         if names.len() != 5 { panic!("after reopen: {}", names.join(",")); }
         assert!(names.iter().map(|r| r.split('|').nth(1).unwrap_or("").to_string()).collect::<Vec<_>>()
-            == vec!["template1", "template0", "postgres", "krait", "tpl"]);
+            == vec!["template1", "template0", "postgres", "rattledb", "tpl"]);
         {
             let mut t = space(&db, tpl);
             assert!(rows(&mut t, "select count(*) from seed") == vec!["2"]);

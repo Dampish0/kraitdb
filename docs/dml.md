@@ -1,6 +1,6 @@
 # Generated keys and data changes
 
-Krait stages ordinary DML privately and installs a transaction at a time.
+rattleDB stages ordinary DML privately and installs a transaction at a time.
 Conflicting writers wait on [transaction locks](locks.md). Clients can
 prepare statements against committed definitions while they wait.
 
@@ -180,7 +180,7 @@ heap, index, registry and catalog undo before the final commit.
 ## Exercising recovery and concurrency
 
 In a disposable build tree set TEST_TMPDIR to a scratch directory,
-KRAIT_PORT to a free port and KRAIT_CHECK_INDEX to 1. Run
+RATTLEDB_PORT to a free port and RATTLEDB_CHECK_INDEX to 1. Run
 `python3 -B tests/crash/server.py dml 30` for repeated SIGKILL and
 recovery with CACHE 7. After each kill the test checks sequence values,
 commits, rolled-back DDL, cascades and row constraints.

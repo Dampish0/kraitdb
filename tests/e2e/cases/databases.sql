@@ -43,17 +43,17 @@ CREATE TABLE e2e_tpl_marker(k int);
 INSERT INTO e2e_tpl_marker VALUES (42);
 CREATE SEQUENCE e2e_tpl_seq;
 SELECT nextval('e2e_tpl_seq');
--- connect krait
+-- connect rattledb
 CREATE DATABASE e2e_db1 TEMPLATE e2e_tpl ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' STRATEGY wal_log;
 CREATE DATABASE e2e_db1;
 -- Django --keepdb continues only on 42P04, from any database
-CREATE DATABASE "krait";
-CREATE DATABASE krait TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C';
+CREATE DATABASE "rattledb";
+CREATE DATABASE rattledb TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C';
 -- connect postgres
 SELECT current_database();
-CREATE DATABASE "krait";
+CREATE DATABASE "rattledb";
 CREATE DATABASE "postgres";
--- connect krait
+-- connect rattledb
 CREATE DATABASE e2e_db2 TEMPLATE template0 ENCODING 'utf-8' LOCALE 'C' STRATEGY file_copy;
 CREATE ROLE e2e_dbuser LOGIN;
 CREATE DATABASE e2e_db3 OWNER e2e_dbuser CONNECTION LIMIT 5 ALLOW_CONNECTIONS true;
@@ -69,9 +69,9 @@ SELECT pg_database_size(-1);
 ALTER DATABASE e2e_db2 RENAME TO e2e_db2b;
 ALTER DATABASE e2e_db2b RENAME TO e2e_db2;
 ALTER DATABASE e2e_db2 RENAME TO e2e_db1;
-ALTER DATABASE krait RENAME TO e2e_other;
-ALTER DATABASE krait ALLOW_CONNECTIONS false;
-ALTER DATABASE nope OWNER TO krait;
+ALTER DATABASE rattledb RENAME TO e2e_other;
+ALTER DATABASE rattledb ALLOW_CONNECTIONS false;
+ALTER DATABASE nope OWNER TO rattledb;
 ALTER DATABASE e2e_db2 CONNECTION LIMIT -5;
 ALTER DATABASE e2e_db2 SET nosuch = 1;
 ALTER DATABASE e2e_db2 SET search_path = a, b;
@@ -88,7 +88,7 @@ SELECT datname, pg_get_userbyid(datdba), datconnlimit FROM pg_database WHERE dat
 GRANT CONNECT, CREATE, TEMPORARY ON DATABASE e2e_db2 TO e2e_dbuser;
 REVOKE CONNECT ON DATABASE e2e_db1 FROM PUBLIC;
 SELECT datname, datacl FROM pg_database WHERE datname IN ('e2e_db1','e2e_db2') ORDER BY datname;
-SELECT * FROM krait.public.nosuch_table;
+SELECT * FROM rattledb.public.nosuch_table;
 SELECT * FROM e2e_db1.public.t;
 -- login routing
 -- connect nosuchdb
@@ -122,11 +122,11 @@ SELECT d.datname = current_database() FROM pg_stat_activity a JOIN pg_database d
 SELECT datname FROM pg_stat_database WHERE datname IS NOT NULL AND datname LIKE 'e2e%' ORDER BY datname;
 DROP DATABASE e2e_db1;
 DROP DATABASE e2e_tpl;
--- connect krait
+-- connect rattledb
 DROP DATABASE nope;
 DROP DATABASE IF EXISTS nope;
 DROP DATABASE template1;
-DROP DATABASE krait;
+DROP DATABASE rattledb;
 ALTER DATABASE e2e_tpl IS_TEMPLATE false;
 DROP DATABASE e2e_tpl;
 DROP DATABASE e2e_db1;

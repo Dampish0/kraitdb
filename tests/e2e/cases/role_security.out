@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 2)
 CREATE USER sec_writer;
@@ -27,7 +27,7 @@ INSERT INTO sec_hidden.keys VALUES(1,'one');
 tag: INSERT 0 1
 
 === #6 (line 7)
-GRANT SELECT ON sec_hidden.keys TO sec_writer GRANTED BY krait;
+GRANT SELECT ON sec_hidden.keys TO sec_writer GRANTED BY rattledb;
 --
 tag: GRANT
 
@@ -880,7 +880,7 @@ tag: RESET
 === #168 (line 172)
 REVOKE sec_group FROM sec_actor;
 --
-notice: WARNING 01000 role "sec_actor" has not been granted membership in role "sec_group" by role "krait"
+notice: WARNING 01000 role "sec_actor" has not been granted membership in role "sec_group" by role "rattledb"
 tag: REVOKE ROLE
 
 === #169 (line 173)
@@ -899,7 +899,7 @@ tag: GRANT ROLE
 SELECT pg_get_userbyid(grantor) FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname='sec_actor') ORDER BY 1;
 --
 columns: pg_get_userbyid (name 19)
-row: krait
+row: rattledb
 row: sec_admin
 tag: SELECT 2
 
@@ -1257,7 +1257,7 @@ tag: SET
 SELECT sec_legacy();
 --
 columns: sec_legacy (text 25)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #241 (line 248)

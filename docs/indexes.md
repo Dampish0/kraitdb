@@ -1,11 +1,11 @@
 # Index access methods: hash, GIN, GiST and exclusion constraints
 
-Krait ships PostgreSQL 17's `btree`, `hash`, `gin` and `gist` access
+rattleDB ships PostgreSQL 17's `btree`, `hash`, `gin` and `gist` access
 methods. Only B+trees exist on disk. A hash, GIN or GiST index is one
 ordinary, WAL-logged, non-unique B+tree of `(physical key, TID)` pairs.
 Crate `am` maps each logical key to its physical keys and each qualifying
 operator to the physical key ranges that can match it. So these indexes get
-crash recovery, private writes, snapshots, replication and `KRAIT_CHECK_INDEX`
+crash recovery, private writes, snapshots, replication and `RATTLEDB_CHECK_INDEX`
 audits from the B+tree with no new WAL record kinds. Their behaviour
 matches PostgreSQL; their page layout does not.
 
@@ -58,7 +58,7 @@ constraint uses one of its classes (CASCADE over them gives `0A000`).
 - The physical key is `[int4 code]`. The code is a 64-bit FNV-1a of the
   value's canonical B+tree encoding, folded to 32 bits, so values that are
   equal under `=` share a code. NULL is not indexed.
-- Codes differ from PostgreSQL's `hashint4`/`hashtext`, which Krait does
+- Codes differ from PostgreSQL's `hashint4`/`hashtext`, which rattleDB does
   not expose.
 - Equality terms (`col = const` or `const = col`) use the index.
 
@@ -173,7 +173,7 @@ GIN paths print `Bitmap Heap Scan` with `Recheck Cond` and `Filter`, then
 `Bitmap Index Scan` with `Index Cond`. Hash and GiST paths print `Index
 Scan using ... Index Cond`. Commuted terms print column first, for example
 `'[1,5)'::int4range && r` becomes `Index Cond: (r && '[1,5)'::int4range)`
-and `3 <@ r` becomes `r @> 3`. Krait has no costs. It prefers a btree
+and `3 <@ r` becomes `r @> 3`. rattleDB has no costs. It prefers a btree
 path with an equality (or IN) prefix or one that provides the requested
 order; otherwise a hash, GIN or GiST index serving a term beats a btree
 path that only bounds a range, and that beats a sequential scan. The e2e
@@ -199,12 +199,12 @@ types before opening the tree. A general exclusion index is owned
 (`Owner::Unique`, exclude flag) but has a non-unique tree.
 
 Older servers read tag 220 as an unknown table version and refuse the data
-directory with `XX001 invalid table definition in Krait catalog`, rather
+directory with `XX001 invalid table definition in rattleDB catalog`, rather
 than misreading it.
 
 ## Deviations
 
-| Behaviour | Krait | PostgreSQL |
+| Behaviour | rattleDB | PostgreSQL |
 |---|---|---|
 | Physical layout | B+tree of derived keys | hash buckets, GIN posting trees, GiST R-tree-like pages |
 | Hash codes | FNV-1a over the canonical encoding | `hashint4`, `hashtext`, ... |

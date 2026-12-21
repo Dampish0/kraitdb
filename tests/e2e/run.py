@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end SQL test runner for Krait (standard library only).
+"""End-to-end SQL test runner for rattleDB (standard library only).
 
     python run.py --record --server 127.0.0.1:54317 [CASE ...]   # write cases/NAME.out
     python run.py --check  --server 127.0.0.1:5432  [CASE ...]   # diff against them
@@ -19,17 +19,17 @@ comments. Directives (a whole line, exactly as written):
                            whose NOTICE depends on what earlier runs left.
   -- expect: ERROR XXXXX   the next statement must fail with SQLSTATE XXXXX and
                            nothing else is compared. Only for places where
-                           docs/milestones/M1.md says Krait deliberately differs
+                           docs/milestones/M1.md says rattleDB deliberately differs
                            from PostgreSQL. Against PostgreSQL the statement is
                            NOT sent (PostgreSQL would accept it and its state
-                           would then diverge from Krait's).
+                           would then diverge from rattleDB's).
   -- connect DB [USER]     close the connection and open a new one to database
                            DB (as USER, default the --user). Recorded as one
                            block: "connected" or the FATAL's SQLSTATE and
                            message. A failed connect leaves the old one open.
 
 Each case file runs on a fresh connection. Expected output (cases/NAME.out) is
-recorded from real PostgreSQL 17 and is the reference Krait must match.
+recorded from real PostgreSQL 17 and is the reference rattleDB must match.
 """
 
 import argparse
@@ -202,7 +202,7 @@ def render_result(r, loose=False, constraints=False):
     # A statement that fails shows only its error, as clients (libpq, psql)
     # do: PostgreSQL may send RowDescription, and even some DataRows, before
     # an ErrorResponse (e.g. for LIMIT -1), and that is not part of the
-    # contract Krait has to match.
+    # contract rattleDB has to match.
     if r.columns is not None and r.error is None:
         if r.columns:
             out.append("columns: " + " | ".join("%s (%s)" % (quote(name, True), render_type(oid))
@@ -306,7 +306,7 @@ def run_case(args, path, target):
 
 def format_out(blocks, server_version):
     lines = ["# Expected output recorded from PostgreSQL %s by run.py --record." % server_version,
-             "# The reference Krait must match. Re-record instead of editing by hand.",
+             "# The reference rattleDB must match. Re-record instead of editing by hand.",
              ""]
     for st, sql, res in blocks:
         lines.append("=== #%d (line %d)" % (st.index, st.line))
@@ -353,7 +353,7 @@ def startup_check(args):
     problems = []
     try:
         conn = pgclient.connect(args.host, args.port, args.user, args.database,
-                                timeout=args.timeout, application_name="krait-e2e")
+                                timeout=args.timeout, application_name="rattledb-e2e")
     except Exception as e:  # noqa: BLE001
         return False, None, None, ["cannot connect: %s: %s" % (type(e).__name__, e)]
     with conn:
@@ -377,7 +377,7 @@ def startup_check(args):
                 v = r[0].rows[0][0] if r and r[0].rows else ""
             except pgclient.ProtocolError:
                 v = ""
-            target = "postgres" if v.startswith("PostgreSQL") and "Krait" not in v else "krait"
+            target = "postgres" if v.startswith("PostgreSQL") and "rattleDB" not in v else "rattledb"
             if args.verbose:
                 print("  version() = %s" % v)
     return not problems, p.get("server_version"), target, problems
@@ -412,14 +412,14 @@ def main():
     mode.add_argument("--record", action="store_true", help="write cases/NAME.out")
     mode.add_argument("--check", action="store_true", help="diff against cases/NAME.out")
     ap.add_argument("--server", required=True, metavar="HOST:PORT")
-    ap.add_argument("--user", default="krait")
-    ap.add_argument("--database", default="krait")
+    ap.add_argument("--user", default="rattledb")
+    ap.add_argument("--database", default="rattledb")
     ap.add_argument("--timeout", type=float, default=10.0, help="seconds per socket read")
-    ap.add_argument("--target", choices=["auto", "postgres", "krait"], default="auto",
+    ap.add_argument("--target", choices=["auto", "postgres", "rattledb"], default="auto",
                     help="what the server is (auto: from version())")
     ap.add_argument("--loose", action="store_true",
                     help="compare errors by SQLSTATE only (ignore message and position)")
-    ap.add_argument("--force", action="store_true", help="allow --record against Krait")
+    ap.add_argument("--force", action="store_true", help="allow --record against rattleDB")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("cases", nargs="*", help="case names (default: all)")
     args = ap.parse_args()

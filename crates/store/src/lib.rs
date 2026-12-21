@@ -1,4 +1,4 @@
-//! Durable, single-writer transactions over Krait heaps. One Store per
+//! Durable, single-writer transactions over rattleDB heaps. One Store per
 //! cluster. A Txn owns its writer reservation and can live in an engine batch.
 mod codec;
 mod index;
@@ -238,7 +238,7 @@ impl Store {
             match fs::read_dir(dir) {
                 Ok(mut entries) => {
                     if entries.next().transpose().map_err(io)?.is_some() && Control::read(dir)?.is_none() {
-                        return Err(SqlError::new("22023", format!("{} is not a Krait cluster (missing krait.control)", dir)));
+                        return Err(SqlError::new("22023", format!("{} is not a rattleDB cluster (missing krait.control)", dir)));
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

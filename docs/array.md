@@ -129,7 +129,7 @@ Option size plus element heap bytes. Large arrays may therefore be rejected earl
 The decoder checks the expected scalar OID and full consumption. Some malformed wire errors use a generic
 22P03. Recorded diagnostics cover SQLSTATE and primary message, without positions or DETAIL.
 
-Run `python crates/array/record.py` against the dedicated krait-ref-lib PostgreSQL 17 container.
+Run `python crates/array/record.py` against the dedicated rattledb-ref-lib PostgreSQL 17 container.
 The generated Rust strings include area, SQL expression, expected outcome, operation and inputs. N means NULL,
 V carries the exact text, E carries SQLSTATE and message. Tabs, CR, LF and percent are escaped.
 The fixture test also round-trips valid literals through the text and binary codecs. Additional tests cover

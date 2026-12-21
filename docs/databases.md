@@ -1,6 +1,6 @@
 # Databases
 
-A Krait cluster holds several databases, as PostgreSQL does. One data
+A rattleDB cluster holds several databases, as PostgreSQL does. One data
 directory, one WAL, one commit order and one installer serve all of them.
 Each database has its own catalog, relations, snapshot image and lock
 table. A connection belongs to exactly one database for its lifetime.
@@ -30,11 +30,11 @@ ACLs of local objects.
 | 1 | template1 | default template, accepts connections |
 | 4 | template0 | pristine template, `datallowconn = false` |
 | 5 | postgres | maintenance database, empty at creation |
-| 16384 | krait | the bootstrap role's database; holds the data of an upgraded directory |
+| 16384 | rattledb | the bootstrap role's database; holds the data of an upgraded directory |
 
 All four are owned by the bootstrap role and use encoding UTF8, provider
 libc and collate/ctype `C`, as PostgreSQL 17 initialized with `--locale=C`.
-The templates' ACL `{=c/krait,krait=CTc/krait}` is implicit (no record):
+The templates' ACL `{=c/rattledb,rattledb=CTc/rattledb}` is implicit (no record):
 PUBLIC may connect but not create temporary tables there.
 
 ## Physical layout and WAL addressing
@@ -80,7 +80,7 @@ System heap rows (first byte):
 Tags 0 and 1 are the pre-databases format; `postgres` (5) keeps using
 them for its own objects. Catalog layouts of tags 200 and 201 are in
 [catalog](catalog.md). A database's catalog key in the shared partition
-is normally its OID; an upgraded `krait` keeps OID 16384 but its entry
+is normally its OID; an upgraded `rattledb` keeps OID 16384 but its entry
 and ACL use a fresh key (tag 200 version 2 stores the OID), because 16384
 may already name an object of the old database.
 
@@ -96,16 +96,16 @@ On the first start of a pre-databases directory, in one transaction:
 
 1. Roles, memberships and the database ACL move from the old partition
    to the shared one, keeping their keys.
-2. Entries for template1 (1), template0 (4), postgres (5) and `krait`
+2. Entries for template1 (1), template0 (4), postgres (5) and `rattledb`
    (16384, the OID the old build reported in `pg_database`) are written.
-3. Every relation and catalog row of the old database moves to `krait`:
+3. Every relation and catalog row of the old database moves to `rattledb`:
    its system heap rows are rewritten as tags 2 and 3 with the same
    logical and physical numbers, so no relation file is touched.
 
-An upgraded cluster thus looks like a fresh one, where `krait` is a copy
-of template1, and `dbname=krait` clients keep working. template0,
+An upgraded cluster thus looks like a fresh one, where `rattledb` is a copy
+of template1, and `dbname=rattledb` clients keep working. template0,
 template1 and postgres start empty apart from the built-in objects,
-which Krait keeps virtual. The old single database accepted any name;
+which rattleDB keeps virtual. The old single database accepted any name;
 now only these exist. A standby never bootstraps: it receives the rows
 through WAL. Downgrade: restore a backup taken by the older build.
 
@@ -198,16 +198,16 @@ database (`2BP01`, DETAIL "N objects in database d").
 
 ## Server structure
 
-kraitd keeps one *space* per database: published image, definitions,
+rattled keeps one *space* per database: published image, definitions,
 effect summary, reader counts and lock manager. Spaces load at start and
 on CREATE DATABASE, under the installer lease; DROP marks a space dropped
 so its remaining sessions get `3D000` at their next statement. The
 installer lease and the WAL are shared. Each space's image draws from its
 own meter, whose parent is the cluster meter. The cluster meter caps the
-total at `KRAIT_SNAPSHOT_BYTES` and refuses any charge beyond it. Before
+total at `RATTLEDB_SNAPSHOT_BYTES` and refuses any charge beyond it. Before
 each build, under the lease, the image is capped at what the other
 databases' images leave. If that is less than an equal share
-(`KRAIT_SNAPSHOT_BYTES / (1 + other databases holding an image)`), the
+(`RATTLEDB_SNAPSHOT_BYTES / (1 + other databases holding an image)`), the
 images of databases holding more than an equal share are retired at
 once, largest first, and the build gets the equal share; a retired
 database rebuilds after its backoff, within its share. A database over

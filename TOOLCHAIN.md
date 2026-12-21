@@ -1,6 +1,6 @@
 # Toolchain
 
-Krait builds with [Rattle](https://github.com/anthropics/rattle) at one pinned commit:
+rattleDB builds with [Rattle](https://github.com/anthropics/rattle) at one pinned commit:
 
 | | |
 |---|---|
@@ -11,12 +11,12 @@ Krait builds with [Rattle](https://github.com/anthropics/rattle) at one pinned c
 
 ## Layout
 
-Rattle isn't in a Bazel registry, and its checkout links to sibling folders, so Krait expects it beside this repository:
+Rattle isn't in a Bazel registry, and its checkout links to sibling folders, so rattleDB expects it beside this repository:
 
 ```
 src/
   rattle/      anthropics/rattle at the commit above, with the compiler in rattle/build/rattle
-  kraitdb/     this repository
+  rattledb/     this repository
 ```
 
 `MODULE.bazel` points at `../rattle/rattle`.
@@ -40,7 +40,7 @@ It clones upstream beside this checkout if needed, checks out the pinned commit,
 
 ## Proofs are checked locally
 
-Krait never uses recorded proof results (Bazel's `--define checked=take`, or the `checked.tar.gz` that some community archives ship). Upstream warns not to trust such caches from others. The first build in a fresh checkout checks the logic's and the standard library's proofs, which takes about 6–8 minutes on 14 cores. After that, Bazel's cache makes rebuilds incremental.
+rattleDB never uses recorded proof results (Bazel's `--define checked=take`, or the `checked.tar.gz` that some community archives ship). Upstream warns not to trust such caches from others. The first build in a fresh checkout checks the logic's and the standard library's proofs, which takes about 6–8 minutes on 14 cores. After that, Bazel's cache makes rebuilds incremental.
 
 ## Memory
 

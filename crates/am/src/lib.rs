@@ -64,7 +64,7 @@ pub fn canonical(ty: Type, v: &Value) -> Res<Vec<u8>> {
     btree::encode(&[btree::Column::new(ty, false)], std::slice::from_ref(v))
 }
 
-/// Hash index code. Krait exposes no hash support functions, so the code
+/// Hash index code. rattleDB exposes no hash support functions, so the code
 /// only has to be stable, not equal to PostgreSQL's hashint4/hashtext.
 pub fn hash_code(ty: Type, v: &Value) -> Res<i32> {
     let h = fnv64(&[&canonical(ty, v)?]);

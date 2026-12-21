@@ -122,6 +122,8 @@ impl Engine {
     fn legacy_identity(&mut self,name:&str) -> Result<u32,SqlError> {
         if name=="postgres" { return Ok(10); }
         if let Some(id)=self.sec().id(name) { return Ok(id); }
+        // Definitions written before the rename name the bootstrap role "krait".
+        if name=="krait" { return Ok(10); }
         if name.is_empty() || self.replication.as_ref().map_or(false,|n|n.standby()) {
             return Err(SqlError::new("XX001","unresolved legacy owner; upgrade the primary first".to_string()));
         }

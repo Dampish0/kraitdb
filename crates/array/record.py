@@ -1,4 +1,4 @@
-"""Run with the dedicated krait-ref-lib PostgreSQL 17 reference already started."""
+"""Run with the dedicated rattledb-ref-lib PostgreSQL 17 reference already started."""
 from collections import Counter
 import json
 import os
@@ -42,8 +42,8 @@ def record():
     query = setup + "".join(
         "SELECT encode(convert_to(pg_temp.capture(" + q(sql) + "," + str(extra) +
         "),'UTF8'),'hex');\n" for _, sql, _, extra in cases)
-    run = subprocess.run(["docker", "exec", "-i", "krait-ref-lib", "psql", "-XqAt",
-                          "-v", "ON_ERROR_STOP=1", "-U", "krait"],
+    run = subprocess.run(["docker", "exec", "-i", "rattledb-ref-lib", "psql", "-XqAt",
+                          "-v", "ON_ERROR_STOP=1", "-U", "rattledb"],
                          env=dict(os.environ, MSYS_NO_PATHCONV="1"),
                          input=query.encode(), stdout=subprocess.PIPE, check=True)
     results = [bytes.fromhex(line).decode() for line in run.stdout.decode().splitlines()]

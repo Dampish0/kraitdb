@@ -122,7 +122,7 @@ fn advance(n: u64) -> Result<u64, SqlError> {
 /// back to serialized reads instead of fencing the server.
 fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Option<SnapshotGuard> {
     built.unwrap_or_else(|e| {
-        eprintln!("kraitd: snapshot image disabled: {} {}", e.code, e.message);
+        eprintln!("rattled: snapshot image disabled: {} {}", e.code, e.message);
         None
     })
 }
@@ -130,7 +130,7 @@ fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Option<Snapsh
 impl Shared {
     pub fn new(mut engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>,
         registry: Arc<crate::activity::Registry>) -> Result<Shared,SqlError> {
-        let limit = std::env::var("KRAIT_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(256 * 1024 * 1024);
+        let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(256 * 1024 * 1024);
         let budget = Budget::new(limit);
         let store = engine.store()?.clone();
         let root = Space::new(&engine, store.clone(), budget.space(), None, 1, 1, false);
@@ -239,7 +239,7 @@ impl Shared {
             let space = match loaded {
                 Ok(space) => space,
                 Err(e) => {
-                    eprintln!("kraitd: database {} offline: {} {}", oid, e.code, e.message);
+                    eprintln!("rattled: database {} offline: {} {}", oid, e.code, e.message);
                     let db = self.root.lock().schema.session(self.store.in_space(*oid), self.node.clone());
                     let space = Space::new(&db, self.store.in_space(*oid), self.budget.space(), None, 1, 1, false);
                     space.lock().offline = true;
@@ -295,13 +295,13 @@ impl Shared {
                     root.cluster = cluster;
                 }
                 Err(e) => {
-                    eprintln!("kraitd: database {} offline: {} {}", space.oid, e.code, e.message);
+                    eprintln!("rattled: database {} offline: {} {}", space.oid, e.code, e.message);
                     root.offline = true;
                 }
             }
         }
         if let Err(e) = self.sync(list, false) {
-            eprintln!("kraitd: cluster change not applied everywhere: {} {}", e.code, e.message);
+            eprintln!("rattled: cluster change not applied everywhere: {} {}", e.code, e.message);
         }
     }
 
@@ -776,7 +776,7 @@ impl<'a> Batch<'a> {
         if decided {
             // Durable now: a failure here disables the image, never the commit.
             if let Some(Err(e)) = image.as_mut().map(|view| view.seal(end)) {
-                eprintln!("kraitd: snapshot image disabled: {} {}", e.code, e.message);
+                eprintln!("rattled: snapshot image disabled: {} {}", e.code, e.message);
                 image = None;
             }
             let schema = if changed {
@@ -799,7 +799,7 @@ impl<'a> Batch<'a> {
                 if wrote_shared {
                     match advance(root.cluster) {
                         Ok(cluster) => { root.cluster = cluster; self.cluster = cluster; }
-                        Err(e) => { eprintln!("kraitd: database {} offline: {}", space.oid, e.message); root.offline = true; }
+                        Err(e) => { eprintln!("rattled: database {} offline: {}", space.oid, e.message); root.offline = true; }
                     }
                 }
             }
@@ -883,7 +883,7 @@ impl<'a> Batch<'a> {
 
 impl Drop for Batch<'_> {
     fn drop(&mut self) {
-        if let Err(e) = self.finish(false,None) { eprintln!("kraitd: disconnect rollback: {}", e.message); }
+        if let Err(e) = self.finish(false,None) { eprintln!("rattled: disconnect rollback: {}", e.message); }
     }
 }
 

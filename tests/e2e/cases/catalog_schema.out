@@ -1,8 +1,8 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 2)
-CREATE SCHEMA cat_a AUTHORIZATION krait;
+CREATE SCHEMA cat_a AUTHORIZATION rattledb;
 --
 tag: CREATE SCHEMA
 
@@ -352,7 +352,7 @@ tag: SELECT 1
 SELECT tablename,tableowner,hasindexes FROM pg_tables WHERE schemaname='cat_a';
 --
 columns: tablename (name 19) | tableowner (name 19) | hasindexes (bool 16)
-row: item | krait | t
+row: item | rattledb | t
 tag: SELECT 1
 
 === #59 (line 60)
@@ -408,7 +408,7 @@ tag: SELECT 1
 SELECT schema_name,schema_owner FROM information_schema.schemata WHERE schema_name='cat_a';
 --
 columns: schema_name (name 19) | schema_owner (name 19)
-row: cat_a | krait
+row: cat_a | rattledb
 tag: SELECT 1
 
 === #67 (line 68)
@@ -492,10 +492,10 @@ row: UTF8 | UCS | UTF8
 tag: SELECT 1
 
 === #78 (line 79)
-SELECT role_name FROM information_schema.enabled_roles WHERE role_name='krait';
+SELECT role_name FROM information_schema.enabled_roles WHERE role_name='rattledb';
 --
 columns: role_name (name 19)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #79 (line 80)
@@ -510,7 +510,7 @@ RESET search_path;
 tag: RESET
 
 === #81 (line 82)
-CREATE SCHEMA krait;
+CREATE SCHEMA rattledb;
 --
 tag: CREATE SCHEMA
 
@@ -518,7 +518,7 @@ tag: CREATE SCHEMA
 SELECT current_schema(),current_schemas(true);
 --
 columns: current_schema (name 19) | current_schemas (? 1003)
-row: krait | {pg_catalog,krait,public}
+row: rattledb | {pg_catalog,rattledb,public}
 tag: SELECT 1
 
 === #83 (line 84)
@@ -527,7 +527,7 @@ CREATE TABLE cat_path(x int);
 tag: CREATE TABLE
 
 === #84 (line 85)
-SELECT to_regclass('krait.cat_path')::text;
+SELECT to_regclass('rattledb.cat_path')::text;
 --
 columns: to_regclass (text 25)
 row: cat_path
@@ -539,7 +539,7 @@ DROP TABLE cat_path;
 tag: DROP TABLE
 
 === #86 (line 87)
-DROP SCHEMA krait;
+DROP SCHEMA rattledb;
 --
 tag: DROP SCHEMA
 

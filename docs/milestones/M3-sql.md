@@ -25,7 +25,7 @@ The public engine and wire result interfaces stay unchanged.
 
 - 2026-12-20. Added GROUP BY, HAVING, DISTINCT aggregates, avg, bool_and,
   bool_or and string_agg. Removed both avg exceptions from m1_deviations
-  and recorded that case again. Krait matched PostgreSQL 17.11 on all
+  and recorded that case again. rattleDB matched PostgreSQL 17.11 on all
   55 statements in group_by and m1_deviations.
 - 2026-12-20. Added comma joins, CROSS, INNER and outer joins with ON,
   USING or NATURAL, plus column alias lists. All 29 statements in joins
@@ -55,8 +55,8 @@ The public engine and wire result interfaces stay unchanged.
   across query levels, correlated JOIN conditions, scalar output names
   and LIMIT subqueries. PostgreSQL 17.11 passed all 939 statements in
   24 files. Only new cases and m1_deviations were recorded.
-- 2026-12-20. The proved kraitd build succeeded. All six Bazel test
-  targets passed (102 unit tests). Krait passed the same 939 statements
+- 2026-12-20. The proved rattled build succeeded. All six Bazel test
+  targets passed (102 unit tests). rattleDB passed the same 939 statements
   on the simple query protocol. This checks the recorded subset. Running
   pgbench itself awaits the other M3 workstreams.
 

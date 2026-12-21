@@ -1,4 +1,4 @@
-"""Run in the WSL build copy with TEST_TMPDIR and KRAIT_PORT set.
+"""Run in the WSL build copy with TEST_TMPDIR and RATTLEDB_PORT set.
 
 python3 -B tests/crash/indexes.py fuzz|crash|amfuzz|amcrash [iterations]
 fuzz and crash cover B+trees; amfuzz and amcrash cover hash, GIN and GiST
@@ -28,7 +28,7 @@ def run(c, sql):
 
 def amfuzz(root, n):
     """Hash, GIN and GiST tables against unindexed copies, plus exclusions."""
-    rng = random.Random(int(os.environ.get("KRAIT_SEED", "73129")))
+    rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "73129")))
     pairs = exclusions = 0
     with server(root), connect() as c:
         # Scalar GiST keys (b with =, the btree_gist scenario) need the extension, as in PostgreSQL.
@@ -148,7 +148,7 @@ def lifetimes(c):
 
 
 def fuzz(root, n):
-    rng = random.Random(int(os.environ.get("KRAIT_SEED", "73129")))
+    rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "73129")))
     with server(root), connect() as c:
         for i in range(n):
             # Each typed leading key also exercises ties with different spellings.
@@ -331,7 +331,7 @@ def amcrash(root, n):
 
 
 if __name__ == "__main__":
-    os.environ["KRAIT_CHECK_INDEX"] = "1"
+    os.environ["RATTLEDB_CHECK_INDEX"] = "1"
     with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"]) as tmp:
         mode = {"fuzz": fuzz, "crash": crash, "amfuzz": amfuzz, "amcrash": amcrash}[sys.argv[1]]
         mode(Path(tmp), int(sys.argv[2]) if len(sys.argv) > 2 else 100)

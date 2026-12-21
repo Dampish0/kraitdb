@@ -45,7 +45,7 @@ character keys omit trailing spaces. Dropping a PK leaves NOT NULL in place.
   to surviving relations, logging every structural edit. Replaying a prefix
   or the full sequence is safe because each inverse sets pair membership.
   A mandatory checkpoint retires those records before another writer enters.
-* Set KRAIT_CHECK_INDEX=1 for a startup audit. This explicitly runs check()
+* Set RATTLEDB_CHECK_INDEX=1 for a startup audit. This explicitly runs check()
   and compares the complete ordered sequence of keys and TIDs to a sorted
   heap projection, including duplicates and NULLs.
 
@@ -80,7 +80,7 @@ queues can consume memory proportional to the data. There is no spilling.
 ## Checks
 
 Run from the Linux build tree with TEST_TMPDIR set to a private scratch
-directory and KRAIT_PORT=47321. The server harness uses two buffer frames.
+directory and RATTLEDB_PORT=47321. The server harness uses two buffer frames.
 
 ```sh
 python3 -B tests/crash/server.py e2e

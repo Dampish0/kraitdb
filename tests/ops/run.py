@@ -1,4 +1,4 @@
-"""Run in the build tree with TEST_TMPDIR and KRAIT_PORT set.
+"""Run in the build tree with TEST_TMPDIR and RATTLEDB_PORT set.
 
 On Docker Desktop run 'python -B tests/ops/run.py clients' from Windows
 and 'python3 -B tests/ops/run.py local' in WSL. The clients mode relays
@@ -30,7 +30,7 @@ FORMATS = [("p", "stream", False, 0), ("t", "fetch", False, 0),
 
 def client(fmt, mode, slot, source):
     docker = ["docker", "run", "--rm", "--pull=never",
-              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=krait",
+              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=rattledb",
               "-e", "PGHOST=host.docker.internal", "-e", f"PGPORT={PORT + source}", "postgres:17-alpine"]
     script = """set -eu
 d=$(mktemp -d)
@@ -55,7 +55,7 @@ def remote():
     # Keep the WSL side responsible for all process cleanup, even if a
     # Docker command fails while the primary is waiting for its archive.
     cmd = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-c",
-           f"cd {os.environ.get('KRAIT_BUILD_DIR', '~/src/kraitdb-ops')} && TEST_TMPDIR=$(mktemp -d) KRAIT_PORT={PORT} python3 -Bu tests/ops/run.py relay"]
+           f"cd {os.environ.get('RATTLEDB_BUILD_DIR', '~/src/rattledb-ops')} && TEST_TMPDIR=$(mktemp -d) RATTLEDB_PORT={PORT} python3 -Bu tests/ops/run.py relay"]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             for fmt, mode, slot, source in FORMATS:
@@ -370,7 +370,7 @@ def streaming():
                     assert kind == "E" and b"C" + code.encode() + b"\0" in msg.body, (options, kind, msg.body)
             plain_start(0, here, here)
         # Kill the first start of a converted copy at random points.
-        rng = random.Random(int(os.environ.get("KRAIT_SEED", "7")))
+        rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "7")))
         b.db = dest
         kills = 0
         while True:

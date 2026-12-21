@@ -16,7 +16,7 @@ hostnossl all all   all          reject
 ```
 
 ```sh
-kraitd --data data --hba hba --users users --tls-cert chain.pem --tls-key server.key
+rattled --data data --hba hba --users users --tls-cert chain.pem --tls-key server.key
 psql "host=localhost hostaddr=127.0.0.1 user=alice sslmode=verify-full sslrootcert=ca.pem channel_binding=require"
 ```
 
@@ -27,7 +27,7 @@ psql "host=localhost hostaddr=127.0.0.1 user=alice sslmode=verify-full sslrootce
   file and wipe the fixed-size key buffer after use. The key limit is
   4096 bytes. A missing file, malformed chain or mismatched key fails startup.
   The operator must check chain order, issuer trust and validity before deployment.
-* Replace both files, then send SIGHUP. Krait loads the pair before swapping
+* Replace both files, then send SIGHUP. rattleDB loads the pair before swapping
   the shared identity. Failed reloads retain the old identity. Established
   sessions keep their original binding. HBA and users files still need restart.
 * `--ssl on` requires both files. `--ssl off` requires neither.
@@ -46,14 +46,14 @@ psql "host=localhost hostaddr=127.0.0.1 user=alice sslmode=verify-full sslrootce
 
 Use a P-256 leaf signed with ECDSA/SHA-256 for libpq channel binding.
 The tested libpq 17.11 reported `could not find digest for NID UNDEF`
-with an Ed25519-signed leaf. Ed25519 worked with Krait's client and
+with an Ed25519-signed leaf. Ed25519 worked with rattleDB's client and
 with libpq using `channel_binding=disable`.
 
-## Krait clients
+## rattleDB clients
 
 ```sh
-krait 127.0.0.1:5432 --host db.example.org --sslmode verify-full --sslrootcert ca.pem -U reader -d demo -c 'select ssl_is_used()'
-kraitd basebackup --from '127.0.0.1:5432 host=db.example.org sslmode=verify-full sslrootcert=ca.pem' --data standby
+rdb 127.0.0.1:5432 --host db.example.org --sslmode verify-full --sslrootcert ca.pem -U reader -d demo -c 'select ssl_is_used()'
+rattled basebackup --from '127.0.0.1:5432 host=db.example.org sslmode=verify-full sslrootcert=ca.pem' --data standby
 ```
 
 The simple-query CLI prints tab-separated values and reads `PGPASSWORD`
@@ -101,10 +101,10 @@ client receiving Certificate allows up to 1,100,000 bytes. A compatibility
 ChangeCipherSpec cannot interrupt a fragmented handshake message.
 
 In the WSL build copy with TEST_TMPDIR set to a private scratch directory
-and KRAIT_PORT set to a free assigned listener, run `bash tests/tls/keys.sh`
+and RATTLEDB_PORT set to a free assigned listener, run `bash tests/tls/keys.sh`
 then `python3 tests/tls/run.py`. The test keys stay under TEST_TMPDIR.
-For e2e, protocol and cancel set KRAIT_TEST_TLS_CA to the generated P256/ca.pem.
-For replication converge use KRAIT_REPL_TEST_CA instead. The TLS crate tests
+For e2e, protocol and cancel set RATTLEDB_TEST_TLS_CA to the generated P256/ca.pem.
+For replication converge use RATTLEDB_REPL_TEST_CA instead. The TLS crate tests
 include the [RFC 8448 section 3](https://www.rfc-editor.org/rfc/rfc8448#section-3)
 transcript, treating RSA as opaque, and 100,000 random or mutated inputs.
 
@@ -123,7 +123,7 @@ The optimized crypto probe on WSL gave the following seal rates over
 
 Measured 2026-12-20 with the PostgreSQL 17.11 Alpine tools inside the
 reference container, going through host.docker.internal for all runs.
-Both servers used the same P-256 chain. Krait negotiated ChaCha20 and
+Both servers used the same P-256 chain. rattleDB negotiated ChaCha20 and
 PostgreSQL negotiated AES-256-GCM. The database was initialized by
 `pgbench -i -s 1`. COPY is the median of three psql timings on one
 connection for `COPY pgbench_accounts TO STDOUT` (9,488,895 bytes,
@@ -132,11 +132,11 @@ output redirected to /dev/null). The select-only run used
 
 | Target | COPY ms | MiB/s | Transactions | TPS | Mean ms | Setup ms |
 |---|---:|---:|---:|---:|---:|---:|
-| Krait plaintext | 711.894 | 12.71 | 55,124 | 5,515 | 0.725 | 6.044 |
-| Krait TLS | 742.010 | 12.20 | 58,983 | 6,007 | 0.666 | 181.675 |
+| rattleDB plaintext | 711.894 | 12.71 | 55,124 | 5,515 | 0.725 | 6.044 |
+| rattleDB TLS | 742.010 | 12.20 | 58,983 | 6,007 | 0.666 | 181.675 |
 | PostgreSQL TLS | 514.753 | 17.58 | 34,098 | 3,415 | 1.171 | 17.446 |
 
-Zero failed transactions. Krait TLS COPY throughput was 4.1% below
+Zero failed transactions. rattleDB TLS COPY throughput was 4.1% below
 plaintext and 30.6% below PostgreSQL TLS. Select throughput was 8.9%
 above plaintext and 75.9% above PostgreSQL TLS. These are short, noisy
 runs on a shared host. An earlier run before in-place SQL batching

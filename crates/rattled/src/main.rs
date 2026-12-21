@@ -1,4 +1,4 @@
-//! kraitd, the Krait server. Each connection owns a session and shares one durable store.
+//! rattled, the rattleDB server. Each connection owns a session and shares one durable store.
 
 mod activity;
 mod admission;
@@ -47,14 +47,14 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn usage() -> ! {
-    eprintln!("usage: kraitd --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("usage: rattled --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
     eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
     eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
     eprintln!("       [--wal-archive DIR] [--restore-from DIR --recovery-target latest|lsn=X/Y|time=STAMP|name=LABEL|xid=N]");
     eprintln!("       [--recovery-inclusive on|off] [--recovery-action pause|promote|shutdown] [--timezone-dir DIR]");
-    eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
-    eprintln!("       kraitd --make-verifier USER");
+    eprintln!("       rattled basebackup --from HOST:PORT --data DIR");
+    eprintln!("       rattled --make-verifier USER");
     std::process::exit(2);
 }
 
@@ -152,7 +152,7 @@ fn main() {
                 match make_verifier(&value) {
                     Ok(record) => println!("{}", record),
                     Err(error) => {
-                        eprintln!("kraitd: {}", error);
+                        eprintln!("rattled: {}", error);
                         std::process::exit(1);
                     }
                 }
@@ -172,7 +172,7 @@ fn main() {
     if backup {
         let address = match source { Some(s) => s, None => usage() };
         if let Err(e) = repl::basebackup(&address, &dir) {
-            eprintln!("kraitd: base backup failed: {} {}", e.code, e.message);
+            eprintln!("rattled: base backup failed: {} {}", e.code, e.message);
             std::process::exit(1);
         }
         return;
@@ -184,7 +184,7 @@ fn main() {
     };
     let security = Arc::new(Security { files,ciphers,proxy,current:Mutex::new(None) });
     if let Err(e) = security.reload() {
-        eprintln!("kraitd: {}",e);
+        eprintln!("rattled: {}",e);
         std::process::exit(1);
     }
     if slot.is_some() && standby.is_none() { usage(); }
@@ -194,7 +194,7 @@ fn main() {
     let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
         Ok(policy) => Arc::new(policy),
         Err(error) => {
-            eprintln!("kraitd: {}", error);
+            eprintln!("rattled: {}", error);
             std::process::exit(1);
         }
     };
@@ -202,7 +202,7 @@ fn main() {
     let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::Hangup, Signal::User1]) {
         Ok(signals) => signals,
         Err(e) => {
-            eprintln!("kraitd: cannot subscribe to signals: {}", e);
+            eprintln!("rattled: cannot subscribe to signals: {}", e);
             std::process::exit(1);
         }
     };
@@ -224,7 +224,7 @@ fn main() {
     let engine = match opened {
         Ok(shared) => Arc::new(shared),
         Err(e) => {
-            eprintln!("kraitd: cannot open {}: {} {}", dir, e.code, e.message);
+            eprintln!("rattled: cannot open {}: {} {}", dir, e.code, e.message);
             std::process::exit(1);
         }
     };
@@ -234,40 +234,40 @@ fn main() {
         loop {
             match signals.wait() {
                 Ok(Signal::Hangup) => {
-                    if let Err(e) = reload.reload() { eprintln!("kraitd: retaining previous TLS identity: {}",e); }
+                    if let Err(e) = reload.reload() { eprintln!("rattled: retaining previous TLS identity: {}",e); }
                 }
                 Ok(Signal::User1) => {
-                    if let Err(e) = shutdown.promote() { eprintln!("kraitd: promotion failed: {}", e.message); }
+                    if let Err(e) = shutdown.promote() { eprintln!("rattled: promotion failed: {}", e.message); }
                 }
                 Ok(_) => break,
-                Err(e) => { eprintln!("kraitd: signal wait failed: {}", e); break; }
+                Err(e) => { eprintln!("rattled: signal wait failed: {}", e); break; }
             }
         }
         match shutdown.close() {
             Ok(()) => {
-                eprintln!("kraitd: clean shutdown");
+                eprintln!("rattled: clean shutdown");
                 std::process::exit(0);
             }
             Err(e) => {
-                eprintln!("kraitd: shutdown failed: {}", e.message);
+                eprintln!("rattled: shutdown failed: {}", e.message);
                 std::process::exit(1);
             }
         }
     }) {
-        eprintln!("kraitd: cannot start signal waiter: {}", e);
+        eprintln!("rattled: cannot start signal waiter: {}", e);
         std::process::exit(1);
     }
     let listener = match TcpListener::bind(listen.as_str()) {
         Ok(listener) => listener,
         Err(error) => {
-            eprintln!("kraitd: can't listen on {}: {}", listen, error);
+            eprintln!("rattled: can't listen on {}: {}", listen, error);
             std::process::exit(1);
         }
     };
     if let Some(dest) = archive {
         let node = engine.node.clone();
         if let Err(e) = thread::Builder::new().spawn(move || node.archive(&dest)) {
-            eprintln!("kraitd: cannot start archiver: {}", e);
+            eprintln!("rattled: cannot start archiver: {}", e);
             std::process::exit(1);
         }
     }
@@ -276,11 +276,11 @@ fn main() {
         if let Err(e) = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
             repl::follow(&host.node, host.as_ref(), &address, slot.as_deref());
         }) {
-            eprintln!("kraitd: cannot start receiver: {}", e);
+            eprintln!("rattled: cannot start receiver: {}", e);
             std::process::exit(1);
         }
     }
-    println!("kraitd: listening on {}", listen);
+    println!("rattled: listening on {}", listen);
 
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
@@ -300,10 +300,10 @@ fn main() {
                     if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
                 });
                 if let Err(error) = started {
-                    eprintln!("kraitd: can't start session: {}", error);
+                    eprintln!("rattled: can't start session: {}", error);
                 }
             }
-            Err(error) => eprintln!("kraitd: accept failed: {}", error),
+            Err(error) => eprintln!("rattled: accept failed: {}", error),
         }
     }
 }
@@ -372,7 +372,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
             }
             None => return Ok(()),
             Some(Startup::Unsupported(_)) => {
-                return fatal(stream, "0A000", "unsupported frontend protocol: Krait speaks protocol 3.0");
+                return fatal(stream, "0A000", "unsupported frontend protocol: rattleDB speaks protocol 3.0");
             }
             Some(Startup::Protocol3) => {
                 let params = match wire::startup_params(&body) {

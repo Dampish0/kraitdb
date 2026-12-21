@@ -35,7 +35,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                 columns.push(ColumnDef { generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
-        let table = Table { generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
+        let table = Table { generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "rattledb".to_string(),key_name: None,
             primary_key: Vec::new(), indexes: Vec::new(), comments: BTreeMap::new() };
         out.insert(table.key(),table);
     }

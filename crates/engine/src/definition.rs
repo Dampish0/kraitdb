@@ -62,7 +62,7 @@ impl Namespace {
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
-    SqlError::new("XX001", "invalid table definition in Krait catalog".to_string())
+    SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
 }
 
 fn large() -> SqlError {
@@ -694,6 +694,8 @@ impl<'a> Reader<'a> {
             }
         }
         let mut schema = 2200;
+        // Pre-v5 definitions carry no owner: the historical bootstrap name,
+        // which grants::legacy_identity maps to OID 10.
         let mut owner = "krait".to_string();
         let mut comments = BTreeMap::new();
         // The other v4 writers ended the same index list. Only w7-catalog
@@ -810,7 +812,7 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// A pre-databases directory's objects move to database `krait`.
+    /// A pre-databases directory's objects move to database `rattledb`.
     fn open_upgraded(dir: &str) -> crate::Engine {
         let db = crate::Engine::open(dir, store::Options::default()).unwrap();
         crate::Engine::from_store(db.store().unwrap().in_space(crate::databases::UPGRADED), None).unwrap()
@@ -858,7 +860,7 @@ mod tests {
         }
         if version==5 {
             w.0.extend_from_slice(&2200u32.to_le_bytes());
-            w.text("krait")?;
+            w.text("krait")?; // as the pre-rename build wrote it
             w.short(0)?;
         }
         if version==4 && !numeric && !routines {

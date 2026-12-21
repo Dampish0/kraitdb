@@ -78,8 +78,8 @@ use join::Scope;
 use catalog::{display, ColumnDef, Row, Table};
 use eval::{eval, AggState};
 
-/// The `server_version` reported to clients: the PostgreSQL version Krait speaks, then Krait's own.
-pub const SERVER_VERSION: &str = "17.11 (Krait 0.0.0)";
+/// The `server_version` reported to clients: the PostgreSQL version rattleDB speaks, then rattleDB's own.
+pub const SERVER_VERSION: &str = "17.11 (rattleDB 0.0.0)";
 
 /// PostgreSQL's limit on the columns of a table.
 const MAX_COLUMNS: usize = 1600;
@@ -437,12 +437,12 @@ impl Engine {
             table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.key(), table);
         }
-        if std::env::var("KRAIT_CHECK_INDEX").is_ok() {
+        if std::env::var("RATTLEDB_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
                 for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }
             }
         }
-        // The upgraded objects belong to `krait`; `postgres` starts empty.
+        // The upgraded objects belong to `rattledb`; `postgres` starts empty.
         if let Some(id) = moved {
             engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?.move_space(store::DEFAULT_SPACE, id)?;
         }

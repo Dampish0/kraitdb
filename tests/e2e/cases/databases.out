@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 3)
 -- setup
@@ -35,7 +35,7 @@ DROP ROLE IF EXISTS e2e_dbuser;
 SELECT current_database();
 --
 columns: current_database (name 19)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #7 (line 13)
@@ -44,15 +44,15 @@ SELECT datname, encoding, datlocprovider, datcollate, datctype, datistemplate, d
 --
 columns: datname (name 19) | encoding (int4 23) | datlocprovider (char 18) | datcollate (text 25) | datctype (text 25) | datistemplate (bool 16) | datallowconn (bool 16) | datconnlimit (int4 23) | datacl (? 1034)
 row: postgres | 6 | c | C | C | f | t | -1 | NULL
-row: template0 | 6 | c | C | C | t | f | -1 | {=c/krait,krait=CTc/krait}
-row: template1 | 6 | c | C | C | t | t | -1 | {=c/krait,krait=CTc/krait}
+row: template0 | 6 | c | C | C | t | f | -1 | {=c/rattledb,rattledb=CTc/rattledb}
+row: template1 | 6 | c | C | C | t | t | -1 | {=c/rattledb,rattledb=CTc/rattledb}
 tag: SELECT 3
 
 === #8 (line 15)
 SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='template1';
 --
 columns: pg_get_userbyid (name 19)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #9 (line 16)
@@ -201,7 +201,7 @@ row: 1
 tag: SELECT 1
 
 === #35 (line 46)
--- connect krait
+-- connect rattledb
 --
 connected
 
@@ -216,14 +216,14 @@ CREATE DATABASE e2e_db1;
 ERROR 42P04 database "e2e_db1" already exists
 
 === #38 (line 50)
-CREATE DATABASE "krait";
+CREATE DATABASE "rattledb";
 --
-ERROR 42P04 database "krait" already exists
+ERROR 42P04 database "rattledb" already exists
 
 === #39 (line 51)
-CREATE DATABASE krait TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C';
+CREATE DATABASE rattledb TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C';
 --
-ERROR 42P04 database "krait" already exists
+ERROR 42P04 database "rattledb" already exists
 
 === #40 (line 52)
 -- connect postgres
@@ -238,9 +238,9 @@ row: postgres
 tag: SELECT 1
 
 === #42 (line 54)
-CREATE DATABASE "krait";
+CREATE DATABASE "rattledb";
 --
-ERROR 42P04 database "krait" already exists
+ERROR 42P04 database "rattledb" already exists
 
 === #43 (line 55)
 CREATE DATABASE "postgres";
@@ -248,7 +248,7 @@ CREATE DATABASE "postgres";
 ERROR 42P04 database "postgres" already exists
 
 === #44 (line 56)
--- connect krait
+-- connect rattledb
 --
 connected
 
@@ -272,10 +272,10 @@ SELECT datname, pg_get_userbyid(datdba), encoding, datcollate, datctype, datiste
   FROM pg_database WHERE datname LIKE 'e2e%' ORDER BY datname;
 --
 columns: datname (name 19) | pg_get_userbyid (name 19) | encoding (int4 23) | datcollate (text 25) | datctype (text 25) | datistemplate (bool 16) | datallowconn (bool 16) | datconnlimit (int4 23) | datacl (? 1034)
-row: e2e_db1 | krait | 6 | C | C | f | t | -1 | NULL
-row: e2e_db2 | krait | 6 | C | C | f | t | -1 | NULL
+row: e2e_db1 | rattledb | 6 | C | C | f | t | -1 | NULL
+row: e2e_db2 | rattledb | 6 | C | C | f | t | -1 | NULL
 row: e2e_db3 | e2e_dbuser | 6 | C | C | f | t | 5 | NULL
-row: e2e_tpl | krait | 6 | C | C | t | t | -1 | NULL
+row: e2e_tpl | rattledb | 6 | C | C | t | t | -1 | NULL
 tag: SELECT 4
 
 === #49 (line 62)
@@ -328,17 +328,17 @@ ALTER DATABASE e2e_db2 RENAME TO e2e_db1;
 ERROR 42P04 database "e2e_db1" already exists
 
 === #58 (line 72)
-ALTER DATABASE krait RENAME TO e2e_other;
+ALTER DATABASE rattledb RENAME TO e2e_other;
 --
 ERROR 0A000 current database cannot be renamed
 
 === #59 (line 73)
-ALTER DATABASE krait ALLOW_CONNECTIONS false;
+ALTER DATABASE rattledb ALLOW_CONNECTIONS false;
 --
 ERROR 22023 cannot disallow connections for current database
 
 === #60 (line 74)
-ALTER DATABASE nope OWNER TO krait;
+ALTER DATABASE nope OWNER TO rattledb;
 --
 ERROR 3D000 database "nope" does not exist
 
@@ -423,12 +423,12 @@ tag: REVOKE
 SELECT datname, datacl FROM pg_database WHERE datname IN ('e2e_db1','e2e_db2') ORDER BY datname;
 --
 columns: datname (name 19) | datacl (? 1034)
-row: e2e_db1 | {=T/krait,krait=CTc/krait}
+row: e2e_db1 | {=T/rattledb,rattledb=CTc/rattledb}
 row: e2e_db2 | {=Tc/e2e_dbuser,e2e_dbuser=CTc/e2e_dbuser}
 tag: SELECT 2
 
 === #76 (line 91)
-SELECT * FROM krait.public.nosuch_table;
+SELECT * FROM rattledb.public.nosuch_table;
 --
 ERROR 42P01 relation "public.nosuch_table" does not exist [position 15]
 
@@ -610,7 +610,7 @@ DROP DATABASE e2e_tpl;
 ERROR 42809 cannot drop a template database
 
 === #105 (line 125)
--- connect krait
+-- connect rattledb
 --
 connected
 
@@ -631,7 +631,7 @@ DROP DATABASE template1;
 ERROR 42809 cannot drop a template database
 
 === #109 (line 129)
-DROP DATABASE krait;
+DROP DATABASE rattledb;
 --
 ERROR 55006 cannot drop the currently open database
 

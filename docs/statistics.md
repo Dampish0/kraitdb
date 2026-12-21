@@ -1,6 +1,6 @@
 # Statistics, VACUUM and pg_stat_statements
 
-Krait keeps planner statistics (`pg_statistic`, `pg_stats`), access counters
+rattleDB keeps planner statistics (`pg_statistic`, `pg_stats`), access counters
 (`pg_stat_*_tables`, `pg_stat_*_indexes`) and a statement table
 (`pg_stat_statements`). The code is in `crates/engine/src/{analyze,maintain,
 statistics,counters,statements}.rs`. Expected outputs are recorded from
@@ -26,7 +26,7 @@ Statistics per column match PostgreSQL's algorithms (`analyze.rs`):
   values, and physical-order correlation;
 - array columns: most common elements (`MCELEM`, lossy counting) and the
   distinct-element-count histogram (`DECHIST`);
-- the sample is `300 x statistics_target` rows. Krait reads the whole table,
+- the sample is `300 x statistics_target` rows. rattleDB reads the whole table,
   so tables up to that size reproduce PostgreSQL exactly. Larger tables use a
   seeded reservoir sample, so values are close but not identical to any
   PostgreSQL run (PostgreSQL's sample is random too).
@@ -63,7 +63,7 @@ done; (3) `ANALYZE` does not skip tables with a lock conflict.
 
 VACUUM sets `last_vacuum`, `vacuum_count`, `n_dead_tup` (to 0) and
 `n_ins_since_vacuum`, and with `ANALYZE` also the analyze fields. `VERBOSE`
-prints PostgreSQL's `INFO: vacuuming "krait.public.t"` and `INFO: analyzing
+prints PostgreSQL's `INFO: vacuuming "rattledb.public.t"` and `INFO: analyzing
 "public.t"` lines; the detailed statistics lines are not produced. Physical
 reclaim (`FULL`, freezing, index cleanup) is accepted and does nothing: the
 store reclaims space by its own means.
@@ -89,7 +89,7 @@ visible as shorter arrays). A record whose relation no longer exists is
 ignored on load.
 
 Old binaries: a data directory holding tags 240 to 247 is refused at startup
-by the previous trunk (`XX001 invalid table definition in Krait catalog`). It
+by the previous trunk (`XX001 invalid table definition in rattleDB catalog`). It
 is not misread. Verified by starting the w15-trunk binary on a directory
 written after `ANALYZE` and `CREATE EXTENSION`. Directories without these
 records are written exactly as before (unverified on the old binary).
@@ -131,7 +131,7 @@ Deviations:
 - Savepoint rollbacks do not adjust live/dead counts.
 - `autovacuum_count`, `autoanalyze_count` and their timestamps stay 0/NULL.
 - `pg_stat_reset()` also clears analyze/vacuum counts and times; PostgreSQL
-  clears them too but keeps `pg_class` figures, as Krait does.
+  clears them too but keeps `pg_class` figures, as rattleDB does.
 - `pg_stat_database` belongs to the multi-database work and is not here.
 
 ## pg_stat_statements

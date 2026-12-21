@@ -50,7 +50,7 @@ impl SqlError {
     }
 }
 
-/// The SQLSTATE codes that Krait reports, with PostgreSQL's names.
+/// The SQLSTATE codes that rattleDB reports, with PostgreSQL's names.
 pub mod codes {
     pub const WARNING: &str = "01000";
     pub const NO_ACTIVE_SQL_TRANSACTION: &str = "25P01";

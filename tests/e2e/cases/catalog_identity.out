@@ -1,11 +1,11 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 2)
 SELECT current_database(),current_user,session_user,current_role,user;
 --
 columns: current_database (name 19) | current_user (name 19) | session_user (name 19) | current_role (name 19) | user (name 19)
-row: krait | krait | krait | krait | krait
+row: rattledb | rattledb | rattledb | rattledb | rattledb
 tag: SELECT 1
 
 === #2 (line 3)
@@ -33,7 +33,7 @@ tag: SELECT 1
 SELECT pg_get_userbyid(10),pg_get_userbyid(6171);
 --
 columns: pg_get_userbyid (name 19) | pg_get_userbyid (name 19)
-row: krait | pg_database_owner
+row: rattledb | pg_database_owner
 tag: SELECT 1
 
 === #6 (line 7)
@@ -104,21 +104,21 @@ tag: SELECT 2
 SELECT datname,pg_encoding_to_char(encoding),datcollate,datctype FROM pg_database WHERE datname=current_database();
 --
 columns: datname (name 19) | pg_encoding_to_char (name 19) | datcollate (text 25) | datctype (text 25)
-row: krait | UTF8 | C | C
+row: rattledb | UTF8 | C | C
 tag: SELECT 1
 
 === #16 (line 17)
 SELECT rolname,rolcanlogin FROM pg_roles WHERE rolname=current_user;
 --
 columns: rolname (name 19) | rolcanlogin (bool 16)
-row: krait | t
+row: rattledb | t
 tag: SELECT 1
 
 === #17 (line 18)
 SELECT rolname,rolinherit FROM pg_authid WHERE rolname=current_user;
 --
 columns: rolname (name 19) | rolinherit (bool 16)
-row: krait | t
+row: rattledb | t
 tag: SELECT 1
 
 === #18 (line 19)

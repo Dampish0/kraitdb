@@ -2,8 +2,8 @@
 
 Each scenario names a column type, the index to build and generators for
 values and WHERE clauses. tests/crash/indexes.py compares an indexed table
-with an identical unindexed one on Krait; tests/e2e/am_diff.py also compares
-Krait with PostgreSQL 17.
+with an identical unindexed one on rattleDB; tests/e2e/am_diff.py also compares
+rattleDB with PostgreSQL 17.
 """
 import json
 

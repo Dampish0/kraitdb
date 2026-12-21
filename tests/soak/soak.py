@@ -7,16 +7,16 @@ runs are deleted; a failing run keeps its scratch directory (server logs and
 data files) plus the harness output, packed as a tarball under --out, and a line
 in results.jsonl records the mode, seed and binary hash needed to replay it:
 
-    KRAIT_SEED=<seed> KRAIT_PORT=<port> TEST_TMPDIR=/tmp python3 -B tests/<script> <args>
+    RATTLEDB_SEED=<seed> RATTLEDB_PORT=<port> TEST_TMPDIR=/tmp python3 -B tests/<script> <args>
 
-Usage, from a tree whose bazel-bin/crates/kraitd/kraitd is the binary under test:
+Usage, from a tree whose bazel-bin/crates/rattled/rattled is the binary under test:
     python3 -B tests/soak/soak.py --hours 6 --workers 4 --out /path/to/results
 """
 import argparse, hashlib, json, os, random, shutil, subprocess, sys, tarfile, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BIN = ROOT / "bazel-bin/crates/kraitd/kraitd"
+BIN = ROOT / "bazel-bin/crates/rattled/rattled"
 
 # (weight, label, script, args, timeout seconds)
 MODES = [
@@ -74,7 +74,7 @@ def main():
     def failures():
         with lock:
             return sum(n for (_, ok), n in counts.items() if not ok)
-    print(f"kraitd {binary[:16]}  workers {a.workers}  hours {a.hours}  out {a.out}", flush=True)
+    print(f"rattled {binary[:16]}  workers {a.workers}  hours {a.hours}  out {a.out}", flush=True)
 
     def record(entry):
         with lock:
@@ -89,7 +89,7 @@ def main():
             _, label, script, args, limit = rng.choices(modes, weights=[m[0] for m in modes])[0]
             seed = rng.randrange(1 << 31)
             run = Path(tempfile.mkdtemp(dir=a.scratch, prefix=f"soak-{label}-{seed}-"))
-            env = dict(os.environ, KRAIT_SEED=str(seed), KRAIT_PORT=str(port), TEST_TMPDIR=str(run))
+            env = dict(os.environ, RATTLEDB_SEED=str(seed), RATTLEDB_PORT=str(port), TEST_TMPDIR=str(run))
             cmd = [sys.executable, "-B", "-c", SHIM, str(ROOT / "tests" / script), *args]
             start = time.time()
             try:
@@ -97,10 +97,10 @@ def main():
                 rc, out = p.returncode, p.stdout + p.stderr
             except subprocess.TimeoutExpired as e:
                 rc, out = "timeout", (e.stdout or b"") + (e.stderr or b"")
-                subprocess.run(["pkill", "-f", f"kraitd --listen 0.0.0.0:{port}"])
+                subprocess.run(["pkill", "-f", f"rattled --listen 0.0.0.0:{port}"])
             entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "mode": label, "seed": seed,
                      "port": port, "script": script, "args": args, "ok": rc == 0, "rc": rc,
-                     "seconds": round(time.time() - start, 1), "kraitd": binary,
+                     "seconds": round(time.time() - start, 1), "rattled": binary,
                      "tail": out.decode(errors="replace").strip().splitlines()[-1:] }
             if rc != 0:
                 (run / "harness.out").write_bytes(out)

@@ -1,6 +1,6 @@
 """Randomized differential test of hash, GIN and GiST indexes against PostgreSQL 17.
 
-python -B tests/e2e/am_diff.py --krait 127.0.0.1:PORT --ref 127.0.0.1:PORT [--rounds N] [--seed S]
+python -B tests/e2e/am_diff.py --rattledb 127.0.0.1:PORT --ref 127.0.0.1:PORT [--rounds N] [--seed S]
 
 Each round builds the same table on both servers, indexes it with one
 scenario from tests/crash/amcases.py, applies the same mutations and
@@ -28,13 +28,13 @@ def run(c, sql):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--krait", required=True)
+    p.add_argument("--rattledb", required=True)
     p.add_argument("--ref", required=True)
     p.add_argument("--rounds", type=int, default=120)
     p.add_argument("--seed", type=int, default=91731)
     args = p.parse_args()
     rng = random.Random(args.seed)
-    conns = [pgclient.connect(*a.split(":"), timeout=60) for a in (args.krait, args.ref)]
+    conns = [pgclient.connect(*a.split(":"), timeout=60) for a in (args.rattledb, args.ref)]
     for c in conns:
         run(c, "set enable_seqscan = off")
         run(c, "create extension if not exists btree_gist")

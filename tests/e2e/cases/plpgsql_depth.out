@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 1)
 CREATE FUNCTION pd_pl(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN IF n=0 THEN RETURN 0; END IF; RETURN pd_pl(n-1)+1; END $$;

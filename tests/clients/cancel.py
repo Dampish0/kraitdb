@@ -17,7 +17,7 @@ def cancel(conn, key):
         assert sock.recv(1) == b''
 
 
-addr = ('127.0.0.1', int(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("KRAIT_PORT", "47351")))
+addr = ('127.0.0.1', int(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RATTLEDB_PORT", "47351")))
 with pgclient.connect(*addr, timeout=30) as c:
     c.query('drop table if exists proto_cancel')
     assert c.query('create table proto_cancel(i int)')[0].tag == 'CREATE TABLE'

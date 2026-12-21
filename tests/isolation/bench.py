@@ -22,7 +22,7 @@ WSL = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-s"]
 
 @contextmanager
 def server(base, port, old, dataset):
-    binary = "./w14-trunk" if old else "./bazel-bin/crates/kraitd/kraitd"
+    binary = "./w14-trunk" if old else "./bazel-bin/crates/rattled/rattled"
     directory = "test-tmp/bench-w15-" + ("old" if old else "new") + dataset
     cmd = (f"cd {base} || exit 1\nexport TEST_TMPDIR=$PWD/test-tmp\nmkdir -p $TEST_TMPDIR\n"
            f"echo $$\nexec {binary} --listen 0.0.0.0:{port} --data {directory}\n")
@@ -48,15 +48,15 @@ def server(base, port, old, dataset):
 
 
 def bench(port, args, logs=False, stall=None):
-    program = 'pgbench "$@" krait'
+    program = 'pgbench "$@" rattledb'
     if logs:
-        program = 'cd "$TEST_TMPDIR"; pgbench -l "$@" krait; cat pgbench_log.*'
+        program = 'cd "$TEST_TMPDIR"; pgbench -l "$@" rattledb; cat pgbench_log.*'
     if stall is not None:
-        program = ('cd "$TEST_TMPDIR"; pgbench -l "$@" krait & job=$!; '
+        program = ('cd "$TEST_TMPDIR"; pgbench -l "$@" rattledb & job=$!; '
                    'while ! ls pgbench_log.* >/dev/null 2>&1; do kill -0 "$job" || exit 1; done; '
                    'echo running >&2; wait "$job"; cat pgbench_log.*')
     client = ["docker", "run", "--rm", "--pull=never",
-              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=krait",
+              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=rattledb",
               "-e", "PGHOST=host.docker.internal", "-e", f"PGPORT={port}",
               "--tmpfs", "/bench", "-e", "TEST_TMPDIR=/bench",
               "postgres:17-alpine", "sh", "-ec", program, "bench"]

@@ -1,11 +1,11 @@
 # SQL regression corpus
 
-Run with Python 3.10+ and the standard library from this directory. Use a disposable database named `krait` with trust authentication for user `krait`. The cases own their `rg_` objects and drop them. Each file opens a new connection with TimeZone UTC. Start clean after an interrupted run.
+Run with Python 3.10+ and the standard library from this directory. Use a disposable database named `rattledb` with trust authentication for user `rattledb`. The cases own their `rg_` objects and drop them. Each file opens a new connection with TimeZone UTC. Start clean after an interrupted run.
 
 ```sh
 python -B run.py --check --server 127.0.0.1:54351
-python -B run.py --check --server 127.0.0.1:47351 --manage-krait --jsonl krait.jsonl
-python -B rank.py krait.jsonl
+python -B run.py --check --server 127.0.0.1:47351 --manage-rattled --jsonl rattledb.jsonl
+python -B rank.py rattledb.jsonl
 ```
 
 Append case stems such as `join copy` for a subset. See [the measured report](../../docs/compat.md) for the build, reference container and cleanup commands. Use `--record` only with the reference PostgreSQL 17 image. Exact version banners and defaults are part of the recording. A stale SQL transcript requires re-recording.
@@ -21,7 +21,7 @@ The [e2e parser and renderer](../e2e/run.py) and [wire client](../e2e/pgclient.p
 
 Each check compares columns, type names, text rows, notices, command tags, errors with positions, and transaction status. An exact transcript passes. An unmatched 0A000 or a 42601 on SQL PostgreSQL accepted is unsupported. Other SQLSTATE differences, including success on one side, count as error. Remaining differences and lost connections count as fail. Check exits 1 on any miss. JSON lines include the first lines, both SQLSTATEs, SQL and the full actual response on misses. The ranker encodes the baseline attribution. Review labels and dependent failures when the engine or fixtures change.
 
-`--manage-krait` runs the binary in the WSL build copy named by `KRAIT_BUILD_DIR` (default `~/src/kraitdb-regress`). The default five-second statement deadline includes the full socket exchange. Use `--timeout` to change it. After a lost connection the runner continues on a fresh session without replaying writes. Session state and open transactions may be lost. In external-server mode the caller supervises the process. The optional `--manage-krait` mode starts the proved binary on the requested port, restarts it after connection failures and stops it on exit. Each run uses a fresh directory under `$KRAIT_BUILD_DIR/test-tmp/regress-PORT-TIMESTAMP` in WSL. Use it only in an isolated environment with that port free. The server trusts incoming connections. The data directory remains for recovery or explicit cleanup.
+`--manage-rattled` runs the binary in the WSL build copy named by `RATTLEDB_BUILD_DIR` (default `~/src/rattledb-regress`). The default five-second statement deadline includes the full socket exchange. Use `--timeout` to change it. After a lost connection the runner continues on a fresh session without replaying writes. Session state and open transactions may be lost. In external-server mode the caller supervises the process. The optional `--manage-rattled` mode starts the proved binary on the requested port, restarts it after connection failures and stops it on exit. Each run uses a fresh directory under `$RATTLEDB_BUILD_DIR/test-tmp/regress-PORT-TIMESTAMP` in WSL. Use it only in an isolated environment with that port free. The server trusts incoming connections. The data directory remains for recovery or explicit cleanup.
 
 ## Files
 

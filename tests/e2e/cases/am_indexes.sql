@@ -1,7 +1,7 @@
 -- Hash, GIN and GiST indexes, exclusion constraints, operator classes,
 -- catalog display and EXPLAIN shapes. Index scans must return exactly
 -- what a sequential scan returns; enable_seqscan = off makes PostgreSQL
--- pick the index on these small tables, as Krait always does.
+-- pick the index on these small tables, as rattleDB always does.
 
 -- setup
 DROP TABLE IF EXISTS ami_h;

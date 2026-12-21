@@ -13,7 +13,7 @@ pub(super) type Spaces = BTreeMap<u32,Namespace>;
 pub(super) fn builtins() -> Spaces {
     let mut spaces = BTreeMap::new();
     for (id,name) in [(11,"pg_catalog"),(99,"pg_toast"),(2200,"public"),(13317,"information_schema")] {
-        let owner = if id == 2200 { "pg_database_owner" } else { "krait" };
+        let owner = if id == 2200 { "pg_database_owner" } else { "rattledb" };
         let comment = if id == 2200 { "standard public schema" } else { "" };
         spaces.insert(id,Namespace { name: name.to_string(),owner: owner.to_string(),comment: comment.to_string() });
     }

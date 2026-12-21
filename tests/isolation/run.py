@@ -352,7 +352,7 @@ def main():
     connect = lambda: pgclient.connect("127.0.0.1", args.port, timeout=3)
     with connect() as admin:
         version = admin.parameters["server_version"]
-        if args.record and ("Krait" in version or not version.startswith("17.")):
+        if args.record and ("rattleDB" in version or not version.startswith("17.")):
             parser.error("record only on PostgreSQL 17")
         run(admin, SETUP)
         try:

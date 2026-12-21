@@ -1,4 +1,4 @@
-//! CRC32C (Castagnoli), the checksum on Krait's pages and WAL records.
+//! CRC32C (Castagnoli), the checksum on rattleDB's pages and WAL records.
 //!
 //! Table-driven, one byte at a time. `crc32c(b"123456789") == 0xe3069283`.
 

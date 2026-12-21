@@ -48,7 +48,7 @@ fn is_bare_label_excluded(w: &str) -> bool {
         || matches!(w, "over" | "filter" | "within" | "varying" | "without" | "day" | "hour" | "minute" | "month" | "second" | "year")
 }
 
-/// Statements that PostgreSQL has and Krait doesn't yet.
+/// Statements that PostgreSQL has and rattleDB doesn't yet.
 fn is_unsupported_statement(w: &str) -> bool {
     matches!(
         w,

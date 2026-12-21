@@ -4,7 +4,7 @@ CREATE ROLE sec_read;
 CREATE SCHEMA sec_hidden;
 CREATE TABLE sec_hidden.keys(k int PRIMARY KEY,v text);
 INSERT INTO sec_hidden.keys VALUES(1,'one');
-GRANT SELECT ON sec_hidden.keys TO sec_writer GRANTED BY krait;
+GRANT SELECT ON sec_hidden.keys TO sec_writer GRANTED BY rattledb;
 SET ROLE sec_writer;
 SET search_path=sec_hidden,public;
 SELECT * FROM keys;

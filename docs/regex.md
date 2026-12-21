@@ -1,4 +1,4 @@
-# Pattern matching in Krait
+# Pattern matching in rattleDB
 
 The regex crate uses std and types. It has no SQL or server dependency.
 The executor handles SQL NULL propagation, overload selection and set-returning rows.
@@ -69,7 +69,7 @@ Anchored pieces, pure literals and exterior underscores have no such cap.
 ## Reference data
 
 Run `python crates/regex/record.py` from the repository root with the assigned
-krait-ref-regex PostgreSQL 17 container running to regenerate `src/fixtures.rs`.
+rattledb-ref-regex PostgreSQL 17 container running to regenerate `src/fixtures.rs`.
 The SQL generator records values and primary errors. The test decoder uses ~ for
 a missing result, @ for a NULL element, | between cells and semicolons between rows.
 The seeded property checks use an independent exhaustive matcher on small expressions

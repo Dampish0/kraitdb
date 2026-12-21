@@ -68,7 +68,7 @@ if __name__ == "__main__":
     result = subprocess.check_output(["bazel-bin/tests/crypto/probe.verdict", "bench"], text=True)
     print(result, flush=True)
     refs = references()
-    print("operation bytes Krait/s reference/s reference/Krait")
+    print("operation bytes rattleDB/s reference/s reference/rattleDB")
     for line in result.splitlines():
         name, size, count, us = line.split()
         rate = 1000000 * int(count) / int(us)

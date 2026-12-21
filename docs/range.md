@@ -96,7 +96,7 @@ From the repository root in Git Bash, with postgres:17-alpine cached locally,
 run the following commands. The recorders require Python 3.10 or later.
 
 ```sh
-export KRAIT_REF_NAME=krait-ref-range KRAIT_REF_PORT=54391
+export RATTLEDB_REF_NAME=rattledb-ref-range RATTLEDB_REF_PORT=54391
 (cd tests/e2e && ./reference.sh start)
 python crates/range/record.py
 (cd tests/e2e && ./reference.sh stop)

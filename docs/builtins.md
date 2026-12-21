@@ -141,5 +141,5 @@ Keep engine concat, concat_ws, left, right, repeat, reverse, initcap, lpad, rpad
 substring, position, trim, replace, length, lower, upper, abs, power, mod, sign, round, trunc, ceil, floor,
 sqrt and div. Keep existing int4/int8 arithmetic. The shared input parser covers all integer widths.
 Optional erf and erfc are omitted because std lacks them. The diagnostic comparison covers primary messages
-and SQLSTATE. Run `python crates/builtins/record.py` against krait-ref-lib to rebuild the embedded fixtures.
+and SQLSTATE. Run `python crates/builtins/record.py` against rattledb-ref-lib to rebuild the embedded fixtures.
 The recorded set has 5,245 cases (913 errors). Digest vectors and random round-trips run separately.

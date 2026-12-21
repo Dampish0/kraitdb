@@ -54,12 +54,12 @@ pub fn connect(address: &str) -> Result<TcpStream, SqlError> {
     let mut sock = tls::connect(address).map_err(|e| SqlError::new("08006",e))?;
     sock.set_read_timeout(Some(Duration::from_secs(5))).map_err(io)?;
     sock.set_write_timeout(Some(Duration::from_secs(5))).map_err(io)?;
-    let user = std::env::var("KRAIT_REPL_USER").unwrap_or_else(|_| "postgres".to_string());
-    let app = std::env::var("KRAIT_REPL_APPLICATION").unwrap_or_else(|_| "krait".to_string());
+    let user = std::env::var("RATTLEDB_REPL_USER").unwrap_or_else(|_| "postgres".to_string());
+    let app = std::env::var("RATTLEDB_REPL_APPLICATION").unwrap_or_else(|_| "rattledb".to_string());
     let mut startup = wire::PROTOCOL_3_0.to_be_bytes().to_vec();
     startup.extend_from_slice(format!("user\0{}\0replication\0true\0application_name\0{}\0\0", user, app).as_bytes());
     send(&mut sock, 0, &startup)?;
-    let mut login = auth::Client::new("KRAIT_REPL_PASSWORD",sock.verified(),sock.endpoint.as_deref());
+    let mut login = auth::Client::new("RATTLEDB_REPL_PASSWORD",sock.verified(),sock.endpoint.as_deref());
     for _ in 0..64 {
         let (tag, body) = frame(&mut sock, CHUNK)?;
         match tag {

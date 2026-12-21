@@ -482,7 +482,7 @@ pub enum UnaryOp {
     Not,
     Minus,
     Plus,
-    /// An operator that Krait doesn't know, kept so the error can name it.
+    /// An operator that rattleDB doesn't know, kept so the error can name it.
     Other(String),
 }
 

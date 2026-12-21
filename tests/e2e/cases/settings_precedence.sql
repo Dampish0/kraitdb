@@ -48,17 +48,17 @@ SHOW TimeZone;
 SET extra_float_digits = 0;
 RESET extra_float_digits;
 SHOW extra_float_digits;
--- connect krait e2e_setr
+-- connect rattledb e2e_setr
 SHOW extra_float_digits;
 SHOW search_path;
 SHOW statement_timeout;
 SHOW lock_timeout;
--- connect krait
+-- connect rattledb
 ALTER ROLE e2e_setr IN DATABASE e2e_setdb RESET ALL;
 -- connect e2e_setdb e2e_setr
 SHOW extra_float_digits;
 SHOW TimeZone;
--- connect krait
+-- connect rattledb
 DROP DATABASE e2e_setdb;
 ALTER ROLE e2e_setr RESET ALL;
 DROP ROLE e2e_setr;
