@@ -137,8 +137,16 @@ pub fn bits(op: &str,x: &Value,y: &Value) -> Res<Value> {
     })
 }
 
-pub fn apply(name: &str,a: &[Value],ty: Type) -> Res<Value> {
+pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
     use Value::*;
+    let shown = |v: &Value| types::format_in(v,zone);
+    if let ("array_to_string",Some(Array(_,items))) = (name,a.first()) {
+        let mut args = a.to_vec();
+        if let Some(first) = args.first_mut() {
+            *first = types::arrays::map(items,Type::Text,|v| Ok(shown(v).map_or(Null,Text)))?;
+        }
+        return arrays::apply(name,&args,ty);
+    }
     if name.starts_with("array_") || name.starts_with('#') && name != "#" ||
         matches!(name,"cardinality" | "trim_array" | "string_to_array") ||
         matches!(a.first(),Some(Array(..))) && matches!(name,"&&" | "@>" | "<@") {
@@ -147,12 +155,12 @@ pub fn apply(name: &str,a: &[Value],ty: Type) -> Res<Value> {
     if ty.family().is_some() { return types::spans::call(ty,name,a); }
     if name == "format" {
         let fmt = match a.first() { Some(Text(s)) => s, _ => return Ok(Null) };
-        let strings: Vec<_> = a.iter().skip(1).map(types::format_text).collect();
+        let strings: Vec<_> = a.iter().skip(1).map(shown).collect();
         let refs: Vec<_> = strings.iter().map(|s| s.as_deref()).collect();
         return Ok(Text(text::format(fmt,&refs)?));
     }
     if name == "quote_nullable" {
-        return Ok(Text(text::quote_nullable(a.first().and_then(types::format_text).as_deref())));
+        return Ok(Text(text::quote_nullable(a.first().and_then(shown).as_deref())));
     }
     if a.iter().any(Value::is_null) { return Ok(Null); }
     if let Some(Range(t,_)) = a.iter().find(|x| matches!(x,Range(..))) {
@@ -202,7 +210,7 @@ pub fn apply(name: &str,a: &[Value],ty: Type) -> Res<Value> {
             Text(text::radix(n,matches!(x,Int4(_)),match name { "to_hex" => 16,"to_bin" => 2,_ => 8 })?)
         }
         ("quote_ident",[Text(s)]) => Text(text::quote_ident(s)),
-        ("quote_literal",[v]) => Text(text::quote_literal(&types::format_text(v).unwrap_or_default())),
+        ("quote_literal",[v]) => Text(text::quote_literal(&shown(v).unwrap_or_default())),
         ("unistr",[Text(s)]) => Text(builtins::escape::unistr(s)?),
         ("starts_with",[Text(s),Text(p)]) => Bool(text::starts_with(s,p)),
         ("translate",[Text(s),Text(x),Text(y)]) => Text(text::translate(s,x,y)?),

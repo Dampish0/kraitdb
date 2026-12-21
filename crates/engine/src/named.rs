@@ -27,6 +27,15 @@ pub(super) struct Domain {
     pub checks: BTreeMap<String,sql::Expr>,
 }
 
+impl Domain {
+    fn bind_default(&self,e:&sql::Expr) -> Result<Bound,SqlError> {
+        let mut binder=default_binder();
+        let b=binder.bind(e)?;
+        let pos=b.pos;
+        binder.try_coerce(b,self.ty,self.modifier,Coercion::Assignment,pos)?.ok_or_else(invalid)
+    }
+}
+
 fn invalid() -> SqlError { SqlError::new("XX001","invalid type definition".to_string()) }
 
 fn label(s: &str) -> Result<(),SqlError> {
@@ -306,10 +315,28 @@ impl Engine {
                 _=>Vec::new(),
             };
             for op in ops {
-                if let DomainAction::Check(_,e)|DomainAction::Default(Some(e))=op { edits.extend(self.pin_literals(e)?); }
+                match op {
+                    DomainAction::Check(_,e) => {
+                        edits.extend(self.pin_literals(e)?);
+                        edits.extend(self.settle_expr(e,|e|self.bind_check(d,e))?);
+                    }
+                    DomainAction::Default(Some(e)) => {
+                        edits.extend(self.pin_literals(e)?);
+                        edits.extend(self.settle_expr(e,|e|d.bind_default(e))?);
+                    }
+                    _ => {}
+                }
             }
             ty.history.push(Self::pinned_sql(src,edits)?);
-            for e in d.default.iter_mut().chain(d.checks.values_mut()) { self.pin_literals(e)?; }
+            let base=d.clone();
+            if let Some(e)=&mut d.default {
+                self.pin_literals(e)?;
+                self.settle_expr(e,|e|base.bind_default(e))?;
+            }
+            for e in d.checks.values_mut() {
+                self.pin_literals(e)?;
+                self.settle_expr(e,|e|self.bind_check(&base,e))?;
+            }
         } else { ty.history.push(src.to_string()); }
         self.objects.types.insert(id,ty.clone());
         if let Data::Domain(d) = &ty.kind {

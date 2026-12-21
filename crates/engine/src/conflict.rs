@@ -23,10 +23,10 @@ impl Engine {
             if let ExprKind::Column {name,..} = &e.kind {
                 keys.insert(table.column_index(name).ok_or_else(||
                     SqlError::at("42703",format!("column \"{}\" does not exist",name),e.position))?);
-            } else { expressions.push(table.stored(e,"index expression",None)?); }
+            } else { expressions.push(self.settled(table,e,"index expression")?.1); }
         }
         let predicate = match &c.predicate {
-            Some(e) => Some(table.stored(e,"index predicate",None)?),
+            Some(e) => Some(self.settled(table,e,"index predicate")?.1),
             None => None,
         };
         let mut indexes = Vec::new();

@@ -379,12 +379,91 @@ impl<'a> Parser<'a> {
     // ---- Statements ----
 
     fn setting_value(&mut self, name: &str) -> Result<String,SqlError> {
-        let quoted = matches!(self.peek().kind, TokenKind::Word { quoted: true, .. });
+        let sign = if self.is_op("-") { self.bump(); "-" } else if self.is_op("+") { self.bump(); "+" } else { "" };
         let value = self.copy_value()?;
-        if name == "search_path" && (quoted || value == "$user") {
-            return Ok(format!("\"{}\"", value.replace('"', "\"\"")));
+        // Each item of a list of names is one name, whatever it contains.
+        let listed = matches!(name,"search_path"|"temp_tablespaces"|"local_preload_libraries"|"session_preload_libraries");
+        let plain = value.bytes().enumerate().all(|(i,b)| b.is_ascii_lowercase() || b == b'_' || i > 0 && b.is_ascii_digit());
+        if listed && (value.is_empty() || !plain) { return Ok(format!("\"{}\"", value.replace('"', "\"\""))); }
+        Ok(format!("{}{}",sign,value))
+    }
+
+    /// The modes of SET TRANSACTION, as assignments separated by `;`.
+    fn transaction_modes(&mut self, prefix: &str) -> Result<String,SqlError> {
+        let mut out = Vec::new();
+        loop {
+            let (name,value) = if self.eat_kw("isolation") {
+                self.expect_kw("level")?;
+                ("isolation",if self.eat_kw("serializable") { "serializable" }
+                    else if self.eat_kw("repeatable") { self.expect_kw("read")?; "repeatable read" }
+                    else {
+                        self.expect_kw("read")?;
+                        if self.eat_kw("uncommitted") { "read uncommitted" } else { self.expect_kw("committed")?; "read committed" }
+                    })
+            } else if self.eat_kw("read") {
+                ("read_only",if self.eat_kw("write") { "off" } else { self.expect_kw("only")?; "on" })
+            } else if self.eat_kw("not") { self.expect_kw("deferrable")?; ("deferrable","off") }
+            else { self.expect_kw("deferrable")?; ("deferrable","on") };
+            out.push(format!("{}transaction_{}={}",prefix,name,value));
+            // The commas are optional.
+            if !self.eat(&TokenKind::Comma) && (self.at_eof() || self.is(&TokenKind::Semicolon)) { return Ok(out.join(";")); }
         }
-        Ok(value)
+    }
+
+    fn setting(&mut self) -> Result<Statement,SqlError> {
+        let mut command = self.label()?;
+        let dotted = matches!(self.peek_n(1).kind,TokenKind::Dot);
+        if command == "set" {
+            if self.is_kw("session") && self.is_kw_n(1,"characteristics") {
+                self.bump(); self.bump();
+                self.expect_kw("as")?;
+                self.expect_kw("transaction")?;
+                let modes = self.transaction_modes("default_")?;
+                return Ok(Statement::Setting { command, name: "characteristics".to_string(), value: Some(modes) });
+            }
+            if !dotted && self.eat_kw("local") { command = "set local".to_string(); }
+            else if !dotted && !self.is_kw_n(1,"authorization") { self.eat_kw("session"); }
+            if self.is_kw("transaction") && !dotted {
+                self.bump();
+                if self.is_kw("snapshot") { return Err(unsupported("SET TRANSACTION SNAPSHOT",self.start())); }
+                let modes = self.transaction_modes("")?;
+                return Ok(Statement::Setting { command, name: "transaction".to_string(), value: Some(modes) });
+            }
+        }
+        let set = command != "show" && command != "reset";
+        let mut spaced = true;
+        let name = if self.is_kw("time") && self.is_kw_n(1,"zone") { self.bump(); self.bump(); "timezone".to_string() }
+            else if self.is_kw("session") && self.is_kw_n(1,"authorization") { self.bump(); self.bump(); "session_authorization".to_string() }
+            else if self.is_kw("role") && !self.is_kw_n(1,"to") && !matches!(&self.peek_n(1).kind,TokenKind::Op(o) if o == "=") { self.bump(); "role".to_string() }
+            else if !set && self.is_kw("transaction") {
+                self.bump();
+                self.expect_kw("isolation")?;
+                self.expect_kw("level")?;
+                "transaction_isolation".to_string()
+            } else {
+                spaced = false;
+                let mut n = self.label()?.to_ascii_lowercase();
+                // Custom settings such as app.user_id.
+                while self.eat(&TokenKind::Dot) { n.push('.'); n.push_str(&self.label()?.to_ascii_lowercase()); }
+                n
+            };
+        if !set { return Ok(Statement::Setting { command, name, value: None }); }
+        if !spaced {
+            if self.is_op("=") { self.bump(); } else { self.expect_kw("to")?; }
+        }
+        if self.eat_kw("default") || spaced && name == "timezone" && self.eat_kw("local") {
+            return Ok(Statement::Setting { command, name, value: None });
+        }
+        let mut value = self.setting_value(&name)?;
+        while self.eat(&TokenKind::Comma) {
+            if !matches!(name.as_str(),"search_path"|"datestyle"|"temp_tablespaces"|"createrole_self_grant"|"log_destination"
+                |"local_preload_libraries"|"session_preload_libraries"|"wal_consistency_checking") {
+                return Err(SqlError::new("22023",format!("SET {} takes only one argument",name)));
+            }
+            value.push_str(", ");
+            value.push_str(&self.setting_value(&name)?);
+        }
+        Ok(Statement::Setting { command, name, value: Some(value) })
     }
 
     fn statement(&mut self) -> Result<Statement, SqlError> {
@@ -418,52 +497,9 @@ impl<'a> Parser<'a> {
                 Ok(Statement::SetConstraints(ids,deferred))
             }
             "grant" | "revoke" | "reassign" => self.utility(),
-            "set" | "reset" | "show" if self.is_kw_n(1,"role") ||
-                self.is_kw_n(1,"session") && matches!(self.keyword_n(2),Some("authorization"|"role")) => self.utility(),
             "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default"|"database")) => self.utility(),
             "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
-            "set" | "show" | "reset" => {
-                self.bump();
-                if word == "set" && self.is_kw("transaction") && self.is_kw_n(1,"isolation") {
-                    self.bump();
-                    self.bump();
-                    self.expect_kw("level")?;
-                    self.expect_kw("repeatable")?;
-                    self.expect_kw("read")?;
-                    self.expect(&TokenKind::Comma)?;
-                    self.expect_kw("read")?;
-                    self.expect_kw("only")?;
-                    return Ok(Statement::Setting { command: word, name: "transaction_read_only".to_string(), value: Some("on".to_string()) });
-                }
-                if word == "set" { self.eat_kw("session"); }
-                let zone = self.is_kw("time") && self.is_kw_n(1, "zone");
-                let name = if word == "show" && self.eat_kw("transaction") {
-                    self.expect_kw("isolation")?;
-                    self.expect_kw("level")?;
-                    "transaction_isolation".to_string()
-                } else if zone { self.bump(); self.bump(); String::from("timezone") }
-                    else {
-                        let mut n = self.label()?.to_ascii_lowercase();
-                        // Extension settings such as pg_stat_statements.max.
-                        while self.eat(&TokenKind::Dot) { n.push('.'); n.push_str(&self.label()?.to_ascii_lowercase()); }
-                        n
-                    };
-                let value = if word != "set" { None } else {
-                    if self.is_op("=") { self.bump(); }
-                    else if !zone { self.expect_kw("to")?; }
-                    if self.eat_kw("default") { None } else {
-                        let sign = if self.is_op("-") { self.bump(); "-" }
-                            else if self.is_op("+") { self.bump(); "+" } else { "" };
-                        let mut v = format!("{}{}", sign, self.setting_value(&name)?);
-                        while self.eat(&TokenKind::Comma) {
-                            v.push_str(", ");
-                            v.push_str(&self.setting_value(&name)?);
-                        }
-                        Some(v)
-                    }
-                };
-                Ok(Statement::Setting { command: word, name, value })
-            }
+            "set" | "show" | "reset" => self.setting(),
             "call" => { self.bump(); self.expr().map(Statement::Call) }
             "refresh" => {
                 self.bump();

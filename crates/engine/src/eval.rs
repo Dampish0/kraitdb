@@ -85,7 +85,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
                 // Database lookups fail at run time, which PostgreSQL reports
                 // without a position.
-                let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege");
+                let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege" | "set_config" | "current_setting");
                 return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) });
             }
             crate::scalar::apply(engine.engine,name,&values,b.ty)
@@ -99,7 +99,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Cast { operand, truncate } => {
             let v = eval(engine, operand, row, aggregates)?;
-            let v = if (operand.ty == Type::Interval || operand.wire().is_some()) && b.ty.is_text() {
+            let v = if operand.wire().is_some() && b.ty.is_text() {
                 engine.engine.settings.format(&v).map(Value::Text).unwrap_or(Value::Null)
             } else { types::cast_in(&v, operand.ty, b.ty, engine.engine.clock()?)? };
             Ok(match (v, truncate) {
@@ -449,10 +449,10 @@ impl AggState {
                 }
                 return a.push(types::arrays::item(value));
             }
-            Accumulator::Array(a,_) => return a.add(crate::scalar::input(&value,&types::format_in(&value,zone).unwrap_or_default())),
+            Accumulator::Array(a,_) => return a.add(crate::scalar::input(&value,&types::format_json(&value,zone).unwrap_or_default())),
             Accumulator::Object(a,b) => {
-                let k = types::format_in(&value,zone).unwrap_or_default();
-                let v = types::format_in(&sep,zone).unwrap_or_default();
+                let k = types::format_json(&value,zone).unwrap_or_default();
+                let v = types::format_json(&sep,zone).unwrap_or_default();
                 let key = crate::scalar::input(&value,&k);
                 let item = crate::scalar::input(&sep,&v);
                 return if *b { a.add_jsonb(key,item) } else { a.add(key,item) };

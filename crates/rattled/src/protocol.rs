@@ -46,7 +46,7 @@ pub(super) fn frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>), Failure> {
 
 fn error_notices(out:&mut Vec<u8>,db:&engine::Engine,text:&str) {
     for n in db.error_notices() {
-        wire::put_notice(out,&diagnostic(n.severity,&n.error,text));
+        if db.settings.hears(n.severity) { wire::put_notice(out,&diagnostic(n.severity,&n.error,text)); }
     }
 }
 
@@ -81,7 +81,7 @@ fn words(text: &str) -> Result<Vec<String>,SqlError> {
 
 fn isolation(stmt: &Statement, text: &str) -> Result<Option<&'static str>,SqlError> {
     if !matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
-        Statement::BeginReadWrite | Statement::Setting { .. }) { return Ok(None); }
+        Statement::BeginReadWrite) { return Ok(None); }
     let terms = words(text)?;
     for (i,t) in terms.iter().enumerate() {
         let at = |n:usize| terms.get(i.saturating_add(n)).map_or("",String::as_str);
@@ -96,31 +96,6 @@ fn isolation(stmt: &Statement, text: &str) -> Result<Option<&'static str>,SqlErr
         }
     }
     Ok(None)
-}
-
-/// Standalone SET TRANSACTION is outside the parser's pg_dump subset.
-/// Accept only the four exact isolation clauses as a normal setting.
-fn statements(text: &str, database: &str) -> Result<Vec<Statement>,SqlError> {
-    match sql::parse_in(text, Some(database)) {
-        Ok(v) => Ok(v),
-        Err(error) => {
-            let mut out = Vec::new();
-            for src in sources(text,2)? {
-                let w = words(&src)?.join(" ");
-                if let Some(level) = w.strip_prefix("set transaction isolation level ") {
-                    if matches!(level,"read committed"|"read uncommitted"|"repeatable read"|"serializable") {
-                        out.push(Statement::Setting { command: "set".to_string(),
-                            name: "transaction_isolation".to_string(), value: Some(level.to_string()) });
-                        continue;
-                    }
-                }
-                let Ok(mut parsed) = sql::parse_in(&src, Some(database)) else { return Err(error); };
-                out.append(&mut parsed);
-            }
-            if out.is_empty() { return Err(error); }
-            Ok(out)
-        }
-    }
 }
 
 /// Like PostgreSQL, which rejects a cross-database name only when it
@@ -484,7 +459,7 @@ impl<'a> Session<'a> {
     fn emit(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, result: &QueryResult, formats: &[i16],
             next: &mut usize, limit: i32, simple: bool, last: bool) -> Response {
         if *next == 0 {
-            for notice in &result.notices {
+            for notice in result.notices.iter().filter(|n| self.batch.settings.hears(n.severity)) {
                 wire::put_notice(out, &diagnostic(notice.severity, &notice.error, &self.text));
             }
             if simple && result.columns.is_some() { describe(out, &result.columns, formats); }
@@ -518,7 +493,7 @@ impl<'a> Session<'a> {
                 self.portals.remove("");
                 self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
-                let (statements, texts, deferred) = match statements(&self.text, &self.batch.settings.database) {
+                let (statements, texts, deferred) = match sql::parse_in(&self.text, Some(&self.batch.settings.database)) {
                     Ok(statements) => {
                         // Classify each statement by its own text. If the lexical
                         // split disagrees with the parser (BEGIN ATOMIC bodies),
@@ -555,7 +530,7 @@ impl<'a> Session<'a> {
                 self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
                 if name.is_empty() { self.statements.remove(""); }
-                let mut stmts = statements(&self.text, &self.batch.settings.database)?;
+                let mut stmts = sql::parse_in(&self.text, Some(&self.batch.settings.database))?;
                 if stmts.len() > 1 {
                     return Err(SqlError::new("42601", String::from("cannot insert multiple commands into a prepared statement")).into());
                 }

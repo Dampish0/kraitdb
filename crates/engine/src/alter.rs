@@ -239,6 +239,7 @@ impl Engine {
                 validate_default(&column)?;
                 let default = self.column_default(&column)?;
                 table.columns.push(column);
+                self.settle_generated(&mut table)?;
                 table.bind_generated().map_err(|mut e| { e.position = None; e })?;
                 let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
                 for (tid, mut row) in rows {

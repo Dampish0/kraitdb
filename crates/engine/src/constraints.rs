@@ -86,6 +86,7 @@ impl Engine {
                 } else { String::new() };
                 let mut stored=expr.clone();
                 self.pin_literals(&mut stored)?;
+                self.settle_expr(&mut stored,|e|check(t,e))?;
                 (name,label,"check",Test::Check(stored))
             }
             Constraint::Foreign { mode,name,columns,parent,keys,full,delete,update } => {

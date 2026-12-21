@@ -3,9 +3,9 @@
 
 use super::*;
 
-const MONTHS: [&str;12] = ["January","February","March","April","May","June",
+pub(super) const MONTHS: [&str;12] = ["January","February","March","April","May","June",
     "July","August","September","October","November","December"];
-const DAYS: [&str;7] = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+pub(super) const DAYS: [&str;7] = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 
 struct Pattern<'a> {
     rest: &'a str,

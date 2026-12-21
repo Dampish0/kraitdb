@@ -94,7 +94,7 @@ impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
         Schema(Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
-            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),
+            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),literals:RefCell::new(None),
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)), zone_memo: Mutex::new(None),
             spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,

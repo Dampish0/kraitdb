@@ -12,13 +12,13 @@ mod ops;
 mod text;
 
 pub use numeric::Numeric;
-pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone, set_zone_directory, zone_abbrevs, zone_names};
+pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, Order, Intervals, Zone, set_zone_directory, zone_abbrevs, zone_names};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
-pub use text::{format_in, format_text, parse_in, parse_text};
+pub use text::{format_in, format_json, format_text, parse_in, parse_text, settled};
 
 /// A SQL type that a value or an expression can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

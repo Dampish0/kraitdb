@@ -289,10 +289,12 @@ impl Engine {
     fn view_plan(&self,s:&Select,role:Option<u32>,expected:Option<&[u32]>,target:Option<&Table>)
         -> Result<(query::Plan,Vec<u32>),SqlError> {
         let previous=self.view_role.replace(role);
-        let result=self.stored(expected,||match target {
+        let bind=||self.stored(expected,||match target {
             Some(t) => self.target_plan(s,t,true),
             None => self.plan(s,None,None),
         });
+        // A view inside the one being defined has its own source.
+        let result=if expected.is_some() { self.noting(false,bind).map(|(v,_)|v) } else { bind() };
         self.view_role.set(previous);
         result
     }
@@ -326,9 +328,9 @@ impl Engine {
         // takes the normal query path even at creation.
         let populate=v.materialized && v.populated;
         self.defining_view.set(!populate);
-        let bound=self.view_plan(&v.query,None,None,None);
+        let bound=self.noting(true,||self.view_plan(&v.query,None,None,None));
         self.defining_view.set(false);
-        let (plan,calls)=bound?;
+        let ((plan,calls),literals)=bound?;
         let cols = columns(&plan,&v.columns)?;
         for c in &cols { self.type_usage(c.ty,c.domain)?; }
         if !v.check.is_empty() {
@@ -373,7 +375,10 @@ impl Engine {
                 key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new() }
         };
         table.columns = cols;
-        table.view = Some(Definition { source: v.source.clone(),dependencies,calls,check: v.check.clone(),
+        self.defining_view.set(true);
+        let source=self.settle_view(&v.source,literals,|s|self.view_plan(s,None,None,None).map(|_|()));
+        self.defining_view.set(false);
+        table.view = Some(Definition { source: source?,dependencies,calls,check: v.check.clone(),
             materialized: v.materialized,invoker: v.invoker,populated: v.populated });
         let tag = if populate {
             format!("SELECT {}",self.populate(&table,&plan)?)

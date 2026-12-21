@@ -246,13 +246,13 @@ fn posix_zone(name: &str) -> Option<(Zone, String)> {
     let rule = posix::Posix::parse(&upper)?;
     let (standard, daylight) = rule.names();
     let names = if daylight.is_empty() { label(standard) } else { label(&format!("{}\0{}", standard, daylight)) };
-    Some((Zone(0, names, Some(Rule::Posix(rule.packed()?))), upper))
+    Some((Zone::of(0, names, Some(Rule::Posix(rule.packed()?))), upper))
 }
 
 /// PostgreSQL's pg_tzset: a zone file, else a POSIX TZ string.
 fn named(name: &str) -> Option<(Zone, String)> {
     match file_zone(name) {
-        Some((canonical, r)) => Some((Zone(0, "", Some(Rule::File(r))), canonical)),
+        Some((canonical, r)) => Some((Zone::of(0, "", Some(Rule::File(r))), canonical)),
         None => posix_zone(name),
     }
 }
@@ -266,8 +266,8 @@ pub(crate) fn abbrev_prefix(s: &str) -> Option<(Zone, usize)> {
         if fits && best.map_or(true, |b| e.0.len() > b.0.len()) { best = Some(e); }
     }
     let (a, o, _, z) = best?;
-    if z.is_empty() { return Some((Zone(o, a, None), a.len())); }
-    file_zone(z).map(|(_, r)| (Zone(0, a, Some(Rule::File(r))), a.len()))
+    if z.is_empty() { return Some((Zone::of(o, a, None), a.len())); }
+    file_zone(z).map(|(_, r)| (Zone::of(0, a, Some(Rule::File(r))), a.len()))
 }
 
 fn abbreviation(name: &str) -> Option<(&'static str, i32, bool, &'static str)> {
@@ -284,19 +284,19 @@ impl Zone {
     pub(crate) fn at(self, us: i64) -> Zone {
         let t = unix(us);
         match self.2 {
-            None => self,
+            None => self.styled(Style::DEFAULT),
             Some(Rule::File(r)) => {
                 if !self.1.is_empty() {
-                    if let Some((o, _)) = r.abbrev(self.1, t) { return Zone(o, self.1, None); }
+                    if let Some((o, _)) = r.abbrev(self.1, t) { return Zone::of(o, self.1, None); }
                 }
                 let (o, _, a) = r.at(t);
-                Zone(o, a, None)
+                Zone::of(o, a, None)
             }
             Some(Rule::Posix(p)) => {
                 let (o, dst) = p.spec().at(t);
                 let mut names = self.1.splitn(2, '\0');
                 let standard = names.next().unwrap_or("");
-                Zone(o, if dst { names.next().unwrap_or("") } else { standard }, None)
+                Zone::of(o, if dst { names.next().unwrap_or("") } else { standard }, None)
             }
         }
     }
@@ -346,8 +346,8 @@ impl Zone {
     pub fn parse(name: &str) -> Res<Self> {
         let trimmed = name.trim();
         if let Some((a, o, _, z)) = abbreviation(trimmed) {
-            if z.is_empty() { return Ok(Zone(o, a, None)); }
-            if let Some((_, r)) = file_zone(z) { return Ok(Zone(0, a, Some(Rule::File(r)))); }
+            if z.is_empty() { return Ok(Zone::of(o, a, None)); }
+            if let Some((_, r)) = file_zone(z) { return Ok(Zone::of(0, a, Some(Rule::File(r)))); }
         }
         if let Some(z) = parse::fixed(trimmed) { return Ok(z); }
         named(trimmed).map(|(z, _)| z)
@@ -369,9 +369,9 @@ impl Zone {
             return Some((z, shown));
         }
         let lower = s.to_ascii_lowercase();
-        if let Some((canonical, r)) = file_zone(s) { return Some((Zone(0, "", Some(Rule::File(r))), canonical)); }
+        if let Some((canonical, r)) = file_zone(s) { return Some((Zone::of(0, "", Some(Rule::File(r))), canonical)); }
         if lower == "utc" || lower == "gmt" {
-            return Some((if lower == "utc" { Zone::UTC } else { Zone(0, "GMT", None) }, s.to_ascii_uppercase()));
+            return Some((if lower == "utc" { Zone::UTC } else { Zone::of(0, "GMT", None) }, s.to_ascii_uppercase()));
         }
         if let Some(z) = parse::fixed(s) {
             if lower.starts_with("utc") || lower.starts_with("gmt") { return Some((z, s.to_ascii_uppercase())); }

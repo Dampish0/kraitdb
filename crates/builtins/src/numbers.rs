@@ -143,25 +143,21 @@ fn render(scientific: String, cutoff: i32) -> String {
     out
 }
 
+/// extra_float_digits above 0 asks for the shortest text that reads back
+/// exactly; otherwise it is added to the type's usual precision.
 pub fn real_out(x: f32, extra: i32) -> String {
-    if !x.is_finite() { return double_out(x as f64); }
+    if !x.is_finite() { return double_out(x as f64,1); }
     if extra > 0 { return render(format!("{:e}", x), 6); }
     let n = (6 + extra).max(1);
-    let s = match n {
-        1 => format!("{:.0e}", x),
-        2 => format!("{:.1e}", x),
-        3 => format!("{:.2e}", x),
-        4 => format!("{:.3e}", x),
-        5 => format!("{:.4e}", x),
-        _ => format!("{:.5e}", x),
-    };
-    render(s, n)
+    render(format!("{:.*e}", n as usize - 1, x), n)
 }
 
-pub fn double_out(x: f64) -> String {
+pub fn double_out(x: f64, extra: i32) -> String {
     if x.is_nan() { return String::from("NaN"); }
     if x.is_infinite() { return String::from(if x < 0.0 { "-Infinity" } else { "Infinity" }); }
-    render(format!("{:e}", x), 15)
+    if extra > 0 { return render(format!("{:e}", x), 15); }
+    let n = (15 + extra).max(1);
+    render(format!("{:.*e}", n as usize - 1, x), n)
 }
 
 /// An int2 operand is promoted before arithmetic with wider operands.

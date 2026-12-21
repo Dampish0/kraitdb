@@ -26,7 +26,7 @@ pub fn startup_settings(settings: &mut engine::Settings, params: &[(String, Stri
         !matches!(name.as_str(), "user" | "database" | "replication" | "options") && !name.starts_with("_pq_.")
     });
     for (name, value) in options.iter().chain(named) {
-        settings.set_default(name, value).map_err(|e| (e.code, e.message))?;
+        settings.set_default(name, value, false).map_err(|e| (e.code, e.message))?;
     }
     Ok(())
 }
