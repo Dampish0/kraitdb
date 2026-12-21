@@ -29,8 +29,17 @@ flags u8, xid u64 (zero for system changes), prev_lsn u64. Bodies follow.
 | 4 Checkpoint | redo_lsn u64, next_xid u64, next_rel u32, two u32 counts, dirty entries (u32,u32,u64), active entries (u64,u64) |
 | 5 Logical | opaque bytes |
 | 6 Compensation | original record start u64, undo_next_lsn u64 |
+| 7 CommitAt | v2 commit, u64 microseconds since 2000-01-01 UTC |
+| 8 RestorePoint | v1 marker, 1 to 63 UTF-8 bytes, xid zero |
+| 9 Padding | v1 switch filler, zero bytes to frame end, xid zero |
 
-Unknown tags with valid CRCs fail startup. Reserve 7 through 255. A bad CRC,
+Tag 2 remains readable and has no timestamp. Store writers now emit tag
+7. Upgrade all nodes together before writing these records. Old readers
+reject the new tags with 0A000. No catalog version changes; control
+moved to version 2 (below).
+The [archive and backup formats](backup.md) wrap this same byte stream.
+
+Unknown tags with valid CRCs fail startup. Reserve 10 through 255. A bad CRC,
 impossible length, short read or zero header ends the valid prefix. I/O errors
 propagate. A published checkpoint must be present and intact. Startup trusts
 the prefix made durable by that checkpoint. The writer truncates the partial
@@ -47,7 +56,8 @@ obsolete segments once retention tracking exists. No recycling.
 ## Durability
 
 The flush leader takes the pending bytes under a mutex and releases it
-before I/O. A lone header gets a 75 microsecond batching window. Other
+before I/O. A batch holding only one commit or abort decision (either commit tag,
+recognised by kind) gets a 75 microsecond batching window. Other
 threads can append while the leader writes. Each batch syncs each touched
 segment once, syncs the directory for new names, advances flushed_lsn and
 broadcasts on a condition variable. Waiters recheck their own end. Pending
@@ -76,9 +86,27 @@ shutdown. Drop does no I/O. Before writing any page, flush to its page LSN.
    succeeds does the checkpoint replace krait.control via a synced temporary
    file, rename and directory fsync. Unpublished checkpoints are ignored.
 4. Control stores magic, version, both start pointers, a clean flag and CRC32C.
-   Missing means scan from zero. The flag is advisory. Only set it via
+   Missing means scan from zero. Version 2 (37 bytes) adds the commit
+   time of the last commit through the checkpoint, so archive recovery can
+   refuse time targets before a backup's end. The WAL writer tracks it from
+   that value and the records after it. The flag is advisory. Only set it via
    `Control::write` after quiescing and syncing everything. Clear before
    accepting writes. Recovery always checks WAL regardless of the flag.
+
+### Control file versions
+
+All integers are little-endian. Bytes 0-3 magic 0x4b524149, 4-7 version,
+8-15 checkpoint LSN, 16-23 redo LSN, 24 clean flag. Version 1 ends with
+CRC32C over bytes 0-24 (29 bytes). Version 2 adds bytes 25-32, the last
+commit time in microseconds since 2000-01-01 UTC (all ones: unknown, for
+example after legacy tag 2 commits), then CRC32C over bytes 0-32 (37 bytes).
+
+Upgrade: this build reads both versions, treats a version 1 commit time
+as unknown and rewrites control as version 2 at every start, before
+accepting writes. Downgrade is not supported and fails closed: earlier
+builds reject a 37-byte control file ("wrong control file length") instead
+of opening a directory whose archive, backup or WAL state they cannot
+honour. Restore an earlier build only from a backup taken by that build.
 
 ## Recovery
 

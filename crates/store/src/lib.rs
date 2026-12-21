@@ -164,7 +164,8 @@ impl Shared {
                 Ok(end) => self.lock()?.checkpoint = end,
             }
             if close {
-                Control { checkpoint_lsn: at, redo_lsn: at, clean_shutdown: true }.write(&self.dir)?;
+                let commit_time = self.wal.last_commit()?;
+                Control { checkpoint_lsn: at, redo_lsn: at, clean_shutdown: true, commit_time }.write(&self.dir)?;
             }
             return Ok(());
         }
@@ -267,10 +268,11 @@ impl Store {
         if deferred || report.redone != 0 || report.replayed_clrs != 0 || report.in_flight != 0 || control.is_none() {
             store.checkpoint()?;
         } else if let Some(mut c) = control {
-            if c.clean_shutdown {
-                c.clean_shutdown = false;
-                c.write(dir)?;
-            }
+            // Always republish in the current format (version 2). Earlier
+            // builds then refuse this directory instead of misreading it.
+            c.clean_shutdown = false;
+            c.commit_time = store.inner.wal.last_commit()?;
+            c.write(dir)?;
         }
         eprintln!("store recovery analyzed={} redo={} undo={} clrs={} end={} us={}",
             report.analyzed, report.redone, report.undone, report.replayed_clrs,

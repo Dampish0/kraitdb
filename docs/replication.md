@@ -3,7 +3,9 @@
 M5 uses a single writable primary, physical WAL, manual promotion and
 optional synchronous commit. Use matching builds. Each server needs its
 own data directory. Restrict network access before starting any node.
-There is no automatic election, consensus, rewind or archive recovery.
+See [backups and recovery](backup.md) for directory archiving, PITR,
+pg_basebackup and monitoring. Automatic election, consensus and rewind
+remain unavailable.
 
 [Experimental TLS 1.3](tls.md) uses the same connection options for backup
 and streaming. Supply each address as one quoted argument. For example,
@@ -94,7 +96,8 @@ Recovery and promotion return boolean. LSNs are uppercase hexadecimal
 2000-01-01 UTC, sampled locally on replay of a range containing a commit
 or abort. It is NULL before such a range. Receive and replay positions
 are NULL outside recovery. Current WAL position raises 55000 in recovery.
-The engine lacks virtual relations. The status function returns one
+Use `pg_stat_replication` and `pg_stat_wal_receiver` for live rows.
+The legacy status function returns one
 tab-separated line per sender in this order.
 
 ```text
@@ -109,7 +112,7 @@ A standby can still answer queries when disconnected. Check freshness.
 ## Slots and space
 
 Connected senders pin WAL through the last reported flush. An online
-backup pins from its checkpoint. Both pins disappear on disconnect.
+backup pins from its checkpoint. Both pins disappear on disconnect. An active archiver adds its own durable retention requirement.
 A slot reserves the current published position at creation, then persists
 its advancing flush position in the primary's `krait.replication`. Use a
 dedicated slot per standby. Names are 1–63 lowercase ASCII letters, digits
@@ -206,9 +209,11 @@ Header integers are big-endian. File and WAL bytes are unchanged.
 * B, checkpoint/start u64, system ID u64, UTF-8 timeline history.
 * For every relation, f, OID u32, length u64, followed by that many
   bytes in raw frames of at most 64 KiB.
-* e, stop u64, then w frames covering [start, stop), then CopyDone,
+* e, stop u64, last commit time at stop u64 (microseconds since 2000,
+  all ones if unknown; clients also accept the older 8-byte trailer), then w frames covering [start, stop), then CopyDone,
   CommandComplete and ReadyForQuery.
 
 The client derives filenames locally, checks WAL framing, syncs data and
 directories and publishes `krait.control` last. This is a Krait backup
-format. PostgreSQL tar tools cannot restore it.
+format. PostgreSQL tar tools cannot restore this custom stream. A BASE_BACKUP
+request with PostgreSQL 17 options uses the separate tar protocol instead.

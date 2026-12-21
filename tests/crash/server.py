@@ -37,7 +37,8 @@ def server(root, stop=signal.SIGTERM, env=None, buffers="2"):
     log = root / "log"
     with log.open("wb") as out:
         cmd = [*CMD[:-3], "--buffers", buffers, "--data"]
-        proc = subprocess.Popen([*cmd, root / "db"], stdout=out, stderr=out,
+        archive = ["--wal-archive", root / "archive"] if os.getenv("KRAIT_TEST_ARCHIVE") else []
+        proc = subprocess.Popen([*cmd, root / "db", *archive], stdout=out, stderr=out,
                                 env=None if env is None else {**os.environ, **env})
         try:
             deadline = time.monotonic() + 60

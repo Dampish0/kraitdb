@@ -1,5 +1,6 @@
 //! kraitd, the Krait server. Each connection owns a session and shares one durable store.
 
+mod activity;
 mod admission;
 mod batch;
 mod session;
@@ -35,7 +36,8 @@ use std::thread;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-type Registry = Mutex<BTreeMap<u32, (u32, Arc<AtomicBool>,u32)>>;
+use activity::Registry;
+use repl::Sessions;
 
 use engine::Engine;
 use types::SqlError;
@@ -49,6 +51,8 @@ fn usage() -> ! {
     eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
     eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
+    eprintln!("       [--wal-archive DIR] [--restore-from DIR --recovery-target latest|lsn=X/Y|time=STAMP|name=LABEL|xid=N]");
+    eprintln!("       [--recovery-inclusive on|off] [--recovery-action pause|promote|shutdown]");
     eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
     eprintln!("       kraitd --make-verifier USER");
     std::process::exit(2);
@@ -77,6 +81,11 @@ fn main() {
     let backup = args.peek().map_or(false, |s| s == "basebackup");
     if backup { args.next(); }
     let mut source = None;
+    let mut archive = None;
+    let mut restore = None;
+    let mut target = None;
+    let mut inclusive = None;
+    let mut action = None;
     let mut standby = None;
     let mut slot = None;
     let mut replication_user = None;
@@ -111,6 +120,13 @@ fn main() {
                 _ => usage(),
             },
             "--from" if backup && source.is_none() => source = Some(value),
+            "--wal-archive" if archive.is_none() && !value.is_empty() => archive = Some(value),
+            "--restore-from" if restore.is_none() && !value.is_empty() => restore = Some(value),
+            "--recovery-target" if target.is_none() => target = Some(value),
+            "--recovery-inclusive" if inclusive.is_none() => inclusive = Some(match value.as_str() {
+                "true" | "on" => true, "false" | "off" => false, _ => usage(),
+            }),
+            "--recovery-action" if action.is_none() && matches!(value.as_str(), "pause" | "shutdown" | "promote") => action = Some(value),
             "--standby-of" if standby.is_none() => standby = Some(value),
             "--slot" if slot.is_none() => slot = Some(value),
             "--replication-user" if replication_user.is_none() && !value.is_empty() => replication_user = Some(value),
@@ -144,6 +160,12 @@ fn main() {
         }
     }
     let dir = match data { Some(dir) => dir, None => usage() };
+    if restore.is_none() && (target.is_some() || inclusive.is_some() || action.is_some())
+        || restore.is_some() && (standby.is_some() || archive.is_some())
+        || archive.is_some() && standby.is_some() || backup && (restore.is_some() || archive.is_some()) { usage(); }
+    let recovery = restore.map(|dir| repl::Recovery { dir,
+        target: target.unwrap_or_else(|| "latest".to_string()), inclusive: inclusive.unwrap_or(true),
+        action: action.unwrap_or_else(|| "pause".to_string()) });
     if backup {
         let address = match source { Some(s) => s, None => usage() };
         if let Err(e) = repl::basebackup(&address, &dir) {
@@ -181,8 +203,13 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let opened = repl::Node::open(&dir, options, standby.is_some(), required.unwrap_or(0), cap)
+    let sessions = Arc::new(Registry::default());
+    let opened = repl::Node::open(&dir, options, standby.is_some() || recovery.is_some(), required.unwrap_or(0), cap, archive.as_deref(), sessions.clone())
         .and_then(|(node, store)| {
+            if let Some(request) = &recovery {
+                node.recover(&store, request)?;
+                if request.action == "shutdown" { store.close()?; std::process::exit(0); }
+            }
             let node = Arc::new(node);
             let mut names=policy.names();
             if let Some(name)=&replication_user { names.insert(name.clone()); }
@@ -234,6 +261,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(dest) = archive {
+        let node = engine.node.clone();
+        if let Err(e) = thread::Builder::new().spawn(move || node.archive(&dest)) {
+            eprintln!("kraitd: cannot start archiver: {}", e);
+            std::process::exit(1);
+        }
+    }
     if let Some(address) = standby {
         let host = engine.clone();
         if let Err(e) = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
@@ -245,21 +279,21 @@ fn main() {
     }
     println!("kraitd: listening on {}", listen);
 
-    let sessions = Arc::new(Registry::new(BTreeMap::new()));
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
         match stream {
             Ok(raw) => {
                 let security = Arc::clone(&security);
+                let control = match raw.try_clone() { Ok(s) => s, Err(_) => continue };
                 let mut stream = Arc::new(TcpStream::new(raw));
                 let pid = next_pid;
-                next_pid = next_pid.wrapping_add(1).max(1);
+                next_pid = if next_pid >= 2_000_000_000 { 1 } else { next_pid.saturating_add(1) };
                 let shared = Arc::clone(&engine);
                 let policy = Arc::clone(&policy);
                 let sessions = Arc::clone(&sessions);
                 let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
                     // A disconnect or a failed write ends just this session.
-                    let _ = serve(&mut stream, pid, &shared, &policy, &sessions, &security);
+                    let _ = serve(&mut stream, control, pid, &shared, &policy, &sessions, &security);
                     if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
                 });
                 if let Err(error) = started {
@@ -275,7 +309,7 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
 }
 
-fn serve(socket: &mut Arc<TcpStream>, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
+fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
     let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
     // Send each protocol reply as soon as it is written. Without this,
     // Nagle holds the tail of the login reply for the client's delayed
@@ -323,10 +357,7 @@ fn serve(socket: &mut Arc<TcpStream>, pid: u32, engine: &Shared, policy: &login:
             }
             Some(Startup::Cancel) => {
                 if let Some((id, key)) = wire::cancel_key(&body) {
-                    let live = sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some((secret, flag,_)) = live.get(&id) {
-                        if *secret == key { flag.store(true, Ordering::Relaxed); }
-                    }
+                    sessions.cancel(id, key);
                 }
                 return Ok(());
             }
@@ -384,14 +415,6 @@ fn serve(socket: &mut Arc<TcpStream>, pid: u32, engine: &Shared, policy: &login:
                 if !replicate && !role.connect {
                     return fatal(stream,"42501",&format!("permission denied for database \"{}\"",database));
                 }
-                if replicate {
-                    welcome(stream, pid, 0, user, application, engine.node.standby(),admin)?;
-                    let db = if replication == "database" { Some(database) } else { None };
-                    if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
-                        return fatal(stream, e.code, &e.message);
-                    }
-                    return Ok(());
-                }
                 let mut bytes = [0u8; 4];
                 std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
                 let secret = u32::from_be_bytes(bytes);
@@ -401,17 +424,31 @@ fn serve(socket: &mut Arc<TcpStream>, pid: u32, engine: &Shared, policy: &login:
                 settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
                     peer.ip().to_string(),peer.port());
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
-                {
-                    let mut live=sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    if !admin && role.limit>=0 && live.values().filter(|(_,_,id)|*id==role.oid).count()>=role.limit as usize {
-                        drop(live);
-                        return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user));
-                    }
-                    live.insert(pid,(secret,Arc::clone(&flag),role.oid));
+                let stopped = Arc::new(AtomicBool::new(false));
+                let row = repl::Activity { pid, database: if replicate { String::new() } else { database.to_string() },
+                    application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
+                    backend: if replicate { "walsender" } else { "client backend" }.to_string(), ..repl::Activity::default() };
+                if !sessions.register(row, &role, secret, flag.clone(), stopped.clone(), control) {
+                    return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user));
                 }
                 let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
-                    .and_then(|_| protocol::messages(socket, engine, flag, admin, settings, database, pid));
-                sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
+                    .and_then(|_| {
+                        if replicate {
+                            let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
+                            let db = if replication == "database" { Some(database) } else { None };
+                            if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
+                                return fatal(stream, e.code, &e.message);
+                            }
+                            return Ok(());
+                        }
+                        protocol::messages(socket, engine, flag, admin, settings, database, pid, sessions, stopped.clone())
+                    });
+                sessions.remove(pid);
+                if stopped.load(Ordering::Acquire) {
+                    if let Some(stream) = Arc::get_mut(socket) {
+                        return fatal(stream, "57P01", "terminating connection due to administrator command");
+                    }
+                }
                 return result;
             }
         }

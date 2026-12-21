@@ -532,7 +532,7 @@ impl Txn {
         let mut s = db.lock()?;
         let sync = db.options.synchronous_commit || self.steps.iter().any(|st| matches!(st.ddl, Some(Ddl::Dropped(_))));
         if self.last != 0 {
-            let end = db.wal.commit(self.xid, self.last, false)?;
+            let end = db.wal.append(&Record::new(self.xid, self.last, Kind::CommitAt(crate::replication::timestamp()?)))?;
             if sync {
                 if let Err(e) = db.wal.flush_to(end) {
                     // A device can fail fsync after persisting Commit. Never

@@ -44,6 +44,9 @@ impl Default for Security {
         let mut roles = BTreeMap::new();
         roles.insert(10,Role { name:"krait".to_string(),admin:true,login:true,createdb:true,
             createrole:true,inherit:true,replication:true,bypass:true,limit:-1,..Role::default() });
+        for (oid, name) in [(3375, "pg_read_all_stats"), (4200, "pg_signal_backend")] {
+            roles.insert(oid, Role { name: name.to_string(), inherit: true, limit: -1, ..Role::default() });
+        }
         roles.insert(6171,Role { name:"pg_database_owner".to_string(),inherit:true,limit:-1,..Role::default() });
         Self { roles,members:BTreeMap::new(),acls:BTreeMap::new(),policies:BTreeMap::new() }
     }

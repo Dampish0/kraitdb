@@ -162,6 +162,14 @@ Writes to system relations are rejected. The committed snapshot used by
 extended Parse includes namespaces. Inside a transaction the writer sees
 its uncommitted changes.
 
+The [operations views](backup.md) pg_stat_activity, pg_stat_replication,
+pg_stat_wal_receiver and pg_stat_archiver take live samples. Their rows
+are independent of transaction snapshots. No new catalog record tags
+are required. The [WAL upgrade](wal.md) retains the legacy commit reader.
+krait.control is version 2 since the operations work; the first start
+upgrades it and earlier builds then refuse the directory (no downgrade,
+see [control file versions](wal.md#control-file-versions)).
+
 `pg_constraint` exposes PRIMARY KEY, UNIQUE, btree exclusion, CHECK and foreign keys.
 Stored columns have attgenerated = 's' and a pg_attrdef entry. For indexes,
 indkey contains zero for expression positions and ends with the included

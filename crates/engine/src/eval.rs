@@ -298,17 +298,36 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 values.push(eval(engine, arg, row, aggregates)?);
             }
             if let Func::Replication(name) = func {
-                let node = engine.engine.replication.as_ref().ok_or_else(crate::no_transaction)?;
-                if matches!(*name, "pg_promote" | "pg_create_physical_replication_slot" | "pg_drop_replication_slot")
-                    && engine.engine.tx()?.read_view() {
-                    engine.engine.tx()?.deny();
-                    return Err(crate::no_transaction());
-                }
-                return node.function(engine.engine.store()?, engine.engine.superuser(), name, &values);
+                return operation(engine.engine, name, &values);
             }
             function(*func, values, &engine.engine.settings)
         }
     }
+}
+
+/// Keep signal checks and replication administration off the recursive
+/// expression evaluation stack.
+fn operation(db: &crate::Engine, name: &str, values: &[Value]) -> Result<Value, SqlError> {
+    let node = db.replication.as_ref().ok_or_else(crate::no_transaction)?;
+    if matches!(name, "pg_cancel_backend" | "pg_terminate_backend") {
+        let Some(Value::Int4(pid)) = values.first() else { return Ok(Value::Null); };
+        let timeout = match values.get(1) {
+            None => 0,
+            Some(Value::Int8(t)) if *t >= 0 => *t as u64,
+            Some(Value::Null) => return Ok(Value::Null),
+            _ => return Err(SqlError::new("22003", "\"timeout\" must not be negative".to_string())),
+        };
+        let allowed = |oid, admin| db.superuser() || (!admin && !db.sec().admin(oid)
+            && (db.sec().has(db.uid(), oid, "usage") || db.sec().has(db.uid(), 4200, "usage")));
+        let wait = if *pid as u32 == db.settings.pid { 0 } else { timeout };
+        return Ok(Value::Bool(node.sessions.signal(*pid as u32, name == "pg_terminate_backend", wait, &allowed)?));
+    }
+    if matches!(name, "pg_switch_wal" | "pg_create_restore_point" | "pg_promote" | "pg_create_physical_replication_slot" | "pg_drop_replication_slot")
+        && db.tx()?.read_view() {
+        db.tx()?.deny();
+        return Err(crate::no_transaction());
+    }
+    node.function(db.store()?, db.superuser(), name, values)
 }
 
 pub(crate) fn power(x: f64, y: f64) -> Result<Value, SqlError> {

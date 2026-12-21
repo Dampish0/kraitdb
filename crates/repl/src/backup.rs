@@ -5,17 +5,21 @@ use super::*;
 use transport::*;
 
 pub struct Snapshot {
-    files: Vec<(u32, File, u64)>,
-    start: u64,
-    history: History,
+    pub(super) files: Vec<(u32, File, u64)>,
+    pub(super) start: u64,
+    pub(super) history: History,
 }
 
 impl Node {
     pub fn snapshot(&self, store: &Store, pid: u32) -> Result<Snapshot, SqlError> {
-        if self.standby() { return Err(error("cannot back up a standby")); }
-        let start = store.position()?;
-        store.checkpoint()?;
-        self.publish(store)?;
+        let start = if self.standby() {
+            wal::Control::read(&self.dir)?.ok_or_else(invalid)?.checkpoint_lsn
+        } else {
+            let at = store.position()?;
+            store.checkpoint()?;
+            self.publish(store)?;
+            at
+        };
         let mut files = Vec::new();
         for entry in fs::read_dir(format!("{}/base", self.dir)).map_err(io)? {
             let item = entry.map_err(io)?;
@@ -54,9 +58,10 @@ pub(super) fn send_backup(host: &dyn Host, node: &Node, pid: u32, sock: &mut Tcp
             left = left.saturating_sub(n as u64);
         }
     }
-    let stop = host.stop_backup()?;
+    let (stop, commit) = host.stop_backup()?;
     let mut trailer = vec![b'e'];
     trailer.extend_from_slice(&stop.to_be_bytes());
+    trailer.extend_from_slice(&commit.unwrap_or(u64::MAX).to_be_bytes());
     send(sock, b'd', &trailer)?;
     let mut pos = snapshot.start;
     while pos < stop { pos = data(sock, &node.dir, pos, stop)?; }
@@ -87,11 +92,16 @@ pub fn basebackup(address: &str, dir: &str) -> Result<(), SqlError> {
     let start = long(&mut body)?;
     let id = long(&mut body)?;
     let history = History::parse(id, utf8(body)?)?;
-    let stop = loop {
-        let bytes = packet(&mut sock, 13)?;
+    let (stop, commit_time) = loop {
+        let bytes = packet(&mut sock, 17)?;
         let mut body = bytes.as_slice();
         let kind = take(&mut body, 1)?;
-        if kind == b"e" && body.len() == 8 { break long(&mut body)?; }
+        if kind == b"e" && body.len() == 16 {
+            let stop = long(&mut body)?;
+            let commit = long(&mut body)?;
+            break (stop, if commit == u64::MAX { None } else { Some(commit) });
+        }
+        if kind == b"e" && body.len() == 8 { break (long(&mut body)?, None); }
         if kind != b"f" || body.len() != 12 { return Err(bad()); }
         let rel = word(&mut body)?;
         let mut left = long(&mut body)?;
@@ -132,7 +142,7 @@ pub fn basebackup(address: &str, dir: &str) -> Result<(), SqlError> {
         File::open(format!("{}/{}", dir, sub)).and_then(|d| d.sync_all()).map_err(io)?;
     }
     Meta { history, received: Some(stop), slots: BTreeMap::new(), timestamp: 0 }.write(dir)?;
-    wal::Control { checkpoint_lsn: start, redo_lsn: start, clean_shutdown: false }.write(dir)?;
+    wal::Control { checkpoint_lsn: start, redo_lsn: start, clean_shutdown: false, commit_time }.write(dir)?;
     println!("base backup checkpoint/start={} stop={}", lsn(start), lsn(stop));
     Ok(())
 }

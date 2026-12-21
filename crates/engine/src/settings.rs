@@ -58,6 +58,10 @@ const DEFAULTS: [(&str,&str);32] = [
 ];
 
 impl Settings {
+    pub fn application_name(&self) -> &str {
+        self.values.get("application_name").map_or("", |v| v.as_str())
+    }
+
     pub fn new(application: &str) -> Self {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }

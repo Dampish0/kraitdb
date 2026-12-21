@@ -71,6 +71,9 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 12073|11|pg_locks|v|locktype:25 database:26 relation:26 page:23 tuple:21 virtualxid:25 transactionid:28 classid:26 objid:26 objsubid:21 virtualtransaction:25 pid:23 mode:25 granted:16 fastpath:16 waitstart:1184
 12099|11|pg_seclabels|v|objoid:26 classoid:26 objsubid:23 objtype:25 objnamespace:26 objname:25 provider:25 label:25
 12104|11|pg_settings|v|name:25 setting:25 unit:25 category:25 short_desc:25 extra_desc:25 context:25 vartype:25 source:25 min_val:25 max_val:25 enumvals:1009 boot_val:25 reset_val:25 sourcefile:25 sourceline:23 pending_restart:16
+12227|11|pg_stat_replication|v|pid:23 usesysid:26 usename:19 application_name:25 client_addr:869 client_hostname:25 client_port:23 backend_start:1184 backend_xmin:28 state:25 sent_lsn:3220 write_lsn:3220 flush_lsn:3220 replay_lsn:3220 write_lag:1186 flush_lag:1186 replay_lag:1186 sync_priority:23 sync_state:25 reply_time:1184
+12236|11|pg_stat_wal_receiver|v|pid:23 status:25 receive_start_lsn:3220 receive_start_tli:23 written_lsn:3220 flushed_lsn:3220 received_tli:23 last_msg_send_time:1184 last_msg_receipt_time:1184 latest_end_lsn:3220 latest_end_time:1184 slot_name:25 sender_host:25 sender_port:23 conninfo:25
+12285|11|pg_stat_archiver|v|archived_count:20 last_archived_wal:25 last_archived_time:1184 failed_count:20 last_failed_wal:25 last_failed_time:1184 stats_reset:1184
 12249|11|pg_stat_ssl|v|pid:23 ssl:16 version:25 cipher:25 bits:23 client_dn:25 client_serial:1700 issuer_dn:25
 12222|11|pg_stat_activity|v|datid:26 datname:19 pid:23 leader_pid:23 usesysid:26 usename:19 application_name:25 client_addr:869 client_hostname:25 client_port:23 backend_start:1184 xact_start:1184 query_start:1184 state_change:1184 wait_event_type:25 wait_event:25 state:25 backend_xid:28 backend_xmin:28 query_id:20 query:25 backend_type:25
 13360|13317|character_sets|v|character_set_catalog:19 character_set_schema:19 character_set_name:19 character_repertoire:19 form_of_use:19 default_collate_catalog:19 default_collate_schema:19 default_collate_name:19
@@ -575,6 +578,10 @@ pub(super) const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2015|btrim|17 17|17|f|i|t|f|byteatrim
 2020|date_trunc|25 1114|1114|f|i|t|f|timestamp_trunc
 2021|date_part|25 1114|701|f|i|t|f|timestamp_part
+2171|pg_cancel_backend|23|16|f|v|t|f|pg_cancel_backend
+2096|pg_terminate_backend|23 20|16|f|v|t|f|pg_terminate_backend
+2848|pg_switch_wal||3220|f|v|t|f|pg_switch_wal
+3098|pg_create_restore_point|25|3220|f|v|t|f|pg_create_restore_point
 2026|pg_backend_pid||23|f|s|t|f|pg_backend_pid
 2037|timezone|25 1266|1266|f|s|t|f|timetz_zone
 2038|timezone|1186 1266|1266|f|i|t|f|timetz_izone
@@ -925,5 +932,8 @@ pub(super) const COMPOSITES: &str = "71|pg_type|1247|210
 12075|pg_locks|12073|12074
 12101|pg_seclabels|12099|12100
 12106|pg_settings|12104|12105
+12229|pg_stat_replication|12227|12228
+12238|pg_stat_wal_receiver|12236|12237
+12287|pg_stat_archiver|12285|12286
 12251|pg_stat_ssl|12249|12250
 12224|pg_stat_activity|12222|12223";

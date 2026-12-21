@@ -36,6 +36,8 @@ fn snapshot(redo_lsn: Lsn, rec_lsn: Lsn) -> Kind {
 fn codec() {
     for mut rec in vec![
         logical(77, 42, 133), page(5, 0), Record::new(0, 0, snapshot(10, 55)),
+        Record::new(3, 5, Kind::CommitAt(42)), Record::new(0, 0, Kind::Padding(11)),
+        Record::new(0, 0, Kind::RestorePoint("before".to_string())),
         Record::new(3, 5, Kind::Commit), Record::new(8, 999, Kind::Abort),
         Record::new(2, 555, Kind::Compensation { original_start: 105, undo_next_lsn: 92 }),
     ] {
@@ -161,6 +163,38 @@ fn shared_commits() {
 }
 
 #[test]
+fn lone_decisions_and_commit_time() {
+    let dir = scratch("lone");
+    let wal = ok(Wal::open(&dir));
+    assert!(ok(wal.last_commit()) == Some(0));
+    // A version 2 commit (34 bytes) is still a lone decision.
+    let end = ok(wal.append(&Record::new(1, 0, Kind::CommitAt(500))));
+    assert!(end == 34 && ok(wal.lone_decision()));
+    assert!(ok(wal.last_commit()) == Some(500));
+    ok(wal.append(&page(2, 0)));
+    assert!(!ok(wal.lone_decision()));
+    ok(wal.flush_to(ok(wal.end_lsn())));
+    assert!(!ok(wal.lone_decision()));
+    ok(wal.append(&page(2, 0)));
+    ok(wal.flush_to(ok(wal.end_lsn())));
+    ok(wal.append(&Record::new(2, 34, Kind::Abort)));
+    assert!(ok(wal.lone_decision()) && ok(wal.last_commit()) == Some(500));
+    ok(wal.flush_to(ok(wal.end_lsn())));
+    ok(wal.commit(3, 0, true));
+    assert!(ok(wal.last_commit()).is_none());
+    ok(wal.append(&Record::new(4, 0, Kind::CommitAt(900))));
+    ok(wal.flush_to(ok(wal.end_lsn())));
+    let at = ok(wal.end_lsn());
+    ok(checkpoint(&wal, at, Kind::Checkpoint { redo_lsn: at, dirty_pages: vec![], active_xids: vec![], next_xid: 5, next_rel: 8 }));
+    assert!(ok(Control::read(&dir)).map(|c| c.commit_time) == Some(Some(900)));
+    ok(wal.append(&Record::new(5, 0, Kind::CommitAt(950))));
+    ok(wal.flush_to(ok(wal.end_lsn())));
+    drop(wal);
+    // Reopening resumes from control and scans later commits.
+    assert!(ok(ok(Wal::open(&dir)).last_commit()) == Some(950));
+}
+
+#[test]
 fn sticky_failure() {
     let dir = scratch("sticky");
     let wal = ok(Wal::open(&dir));
@@ -180,12 +214,30 @@ fn sticky_failure() {
 fn control_file() {
     let dir = scratch("control");
     assert!(ok(Control::read(&dir)).is_none());
-    let mut c = Control { checkpoint_lsn: 90, redo_lsn: 42, clean_shutdown: false };
+    let mut c = Control { checkpoint_lsn: 90, redo_lsn: 42, clean_shutdown: false, commit_time: None };
     ok(c.write(&dir));
     assert!(ok(Control::read(&dir)) == Some(c));
     c.clean_shutdown = true;
+    c.commit_time = Some(77);
     ok(c.write(&dir));
     assert!(ok(Control::read(&dir)) == Some(c));
+    assert!(ok(fs::metadata(format!("{}/krait.control", dir))).len() == 37);
+    // Version 1 (29 bytes) still opens, with an unknown commit time.
+    let mut v1 = Vec::new();
+    v1.extend_from_slice(&0x4b524149u32.to_le_bytes());
+    v1.extend_from_slice(&1u32.to_le_bytes());
+    v1.extend_from_slice(&90u64.to_le_bytes());
+    v1.extend_from_slice(&42u64.to_le_bytes());
+    v1.push(0);
+    let crc = crc32c::crc32c(&v1);
+    v1.extend_from_slice(&crc.to_le_bytes());
+    ok(fs::write(format!("{}/krait.control", dir), &v1));
+    assert!(ok(Control::read(&dir)) == Some(Control { checkpoint_lsn: 90, redo_lsn: 42, clean_shutdown: false, commit_time: None }));
+    // A version 2 header on a 29-byte file is rejected, and vice versa.
+    if let Some(v) = v1.get_mut(4) { *v = 2; }
+    ok(fs::write(format!("{}/krait.control", dir), &v1));
+    assert!(Control::read(&dir).is_err());
+    ok(c.write(&dir));
     let mut file = ok(OpenOptions::new().write(true).open(format!("{}/krait.control", dir)));
     ok(file.seek(SeekFrom::Start(24)));
     ok(file.write_all(&[0]));

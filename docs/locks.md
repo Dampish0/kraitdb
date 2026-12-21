@@ -118,7 +118,14 @@ with pid, mode and granted. This is a diagnostic subset. Tuple page
 uses the logical slot when representable. Unique-key rows identify
 the index. Internal schema and writer admission are omitted. These
 rows do not reproduce PostgreSQL's physical tuple or XID fields.
-Lock waiters have wait_event_type = 'Lock' in pg_stat_activity.
+Lock waiters have wait_event_type = 'Lock' in pg_stat_activity, with
+wait_event `tuple` for rows, `transactionid` for unique keys and
+`relation` for tables; PostgreSQL usually reports a lone row waiter as
+`transactionid`. A private write set gets its transaction ID when it is
+installed at commit, so its backend_xid is NULL until then; serialized
+writers report theirs at once. Monitoring queries on pg_stat_activity
+and pg_cancel_backend/pg_terminate_backend skip the schema lock, so an
+operator can stop a session that queued DDL is waiting behind.
 
 ## Limits
 

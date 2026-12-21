@@ -183,9 +183,10 @@ impl repl::Host for Shared {
         self.node.snapshot(&self.store, pid)
     }
 
-    fn stop_backup(&self) -> Result<u64, SqlError> {
+    fn stop_backup(&self) -> Result<(u64, Option<u64>), SqlError> {
         let _lease = self.gate.enter(|| Ok(()))?;
-        self.node.publish(&self.store)
+        let stop = self.node.publish(&self.store)?;
+        Ok((stop, self.store.consistent()?.0))
     }
 
     fn install(&self, history: &repl::History, input: &mut std::fs::File, start: u64, end: u64)
@@ -245,6 +246,10 @@ impl<'a> Batch<'a> {
 
     pub fn recoverable(&self) -> bool {
         !self.invalid && self.saved.is_some() && self.db.as_ref().map_or(false, Engine::has_savepoints)
+    }
+
+    pub fn writer_xid(&self) -> Option<u64> {
+        self.lease.as_ref().and_then(|_| self.shared.store.writer_xid())
     }
 
     pub fn standby(&self) -> bool { self.shared.node.standby() }
@@ -335,7 +340,13 @@ impl<'a> Batch<'a> {
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
             Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..));
-        if data { client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?; }
+        // Single-source monitoring queries (pg_stat_activity, cancel and
+        // terminate) read only live session state, so they skip the schema
+        // lock: an operator must be able to see and stop a session that a
+        // queued DDL statement is waiting behind.
+        if data && !crate::activity::monitor(text) {
+            client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
+        }
         let force = std::mem::take(&mut self.force);
         let eligible = !force && self.settings.isolation() != "serializable" && (control || data);
         let mut root = self.shared.lock();
