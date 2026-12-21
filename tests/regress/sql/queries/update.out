@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 CREATE TABLE rg_update (id int PRIMARY KEY, g int, n int, s text);
@@ -140,7 +140,7 @@ transaction status: T
 === #20 (line 25)
 UPDATE rg_update SET id=1 WHERE id IN (2,4);
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_update_pkey"
+ERROR 23505 duplicate key value violates unique constraint "rg_update_pkey" [DETAIL: Key (id)=(1) already exists.]
 transaction status: E
 
 === #21 (line 26)
