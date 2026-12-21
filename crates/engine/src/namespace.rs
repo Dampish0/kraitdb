@@ -127,7 +127,7 @@ impl Engine {
                 format!("schema \"{}\" already exists, skipping",name)))); }
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",name)));
         }
-        self.require(5,"database",&self.settings.database,"create")?;
+        self.require(self.sec().database,"database",&self.settings.database,"create")?;
         let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
         let role=self.sec().name(creator);
         if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
@@ -142,7 +142,7 @@ impl Engine {
         let id = self.required_schema(old)?;
         allow(id)?;
         self.require_owner(id,"schema",old)?;
-        self.require(5,"database",&self.settings.database,"create")?;
+        self.require(self.sec().database,"database",&self.settings.database,"create")?;
         check_name(new)?;
         if self.space_id(new).is_some() {
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",new)));

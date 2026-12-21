@@ -26,6 +26,9 @@ impl Default for CallStack {
 }
 
 impl CallStack {
+    /// Inside a routine or DO block.
+    pub(super) fn nested(&self) -> bool { self.base.is_some() }
+
     /// Compare addresses only. The caller owns a local for the duration
     /// of the invocation. No pointer is stored or dereferenced.
     pub(super) fn enter(self, marker: &u8) -> Result<Self,SqlError> {

@@ -558,7 +558,7 @@ impl Engine {
             let mut fields = vec![("pid",I(r.pid as i32)),("usesysid",id(r.role)),
                 ("usename",text(self.sec().name(r.role))),("application_name",text(&r.application))];
             if !r.database.is_empty() {
-                fields.push(("datid",id(16384)));
+                fields.push(("datid",id(r.datid)));
                 fields.push(("datname",text(&r.database)));
             }
             if visible {
@@ -645,6 +645,12 @@ impl Engine {
                         ("userepl",B(r.replication)),("usebypassrls",B(r.bypass)),("passwd",pass),("valuntil",until),
                         ("useconfig",config.clone()),("setrole",id(oid)),("setdatabase",id(0)),("setconfig",config)]);
                 }
+                if name=="pg_db_role_setting" {
+                    for x in self.sec().db_settings.values() {
+                        let config=types::arrays::strings(x.config.iter().map(|(k,v)|Some(format!("{}={}",k,v))).collect())?;
+                        rows.push(&[("setdatabase",id(x.database)),("setrole",id(x.role)),("setconfig",config)]);
+                    }
+                }
             }
             "pg_auth_members"|"applicable_roles" => for (&oid,m) in &self.sec().members {
                 if name=="applicable_roles" && !self.sec().has(self.uid(),m.member,"member") { continue; }
@@ -670,21 +676,38 @@ impl Engine {
                     ("roles",types::arrays::strings(p.roles.iter().map(|&r|Some(if r==0 {"public"} else {self.sec().name(r)}.to_string())).collect())?),
                     ("qual",expr(&p.using)),("with_check",expr(&p.check))]);
             }
-            "pg_database" => {
-                // Template names are catalog-only, with no independent storage.
-                for (oid,n) in [(1,"template1"),(4,"template0"),(5,"postgres")] {
-                    if n==db { continue; }
-                    let acl = if oid==5 { N } else {
-                        types::arrays::vector(Type::Text,vec![text(&format!("=c/{}","krait")),text(&format!("{}=CTc/{}","krait","krait"))])?
-                    };
-                    rows.push(&[("oid",id(oid)),("datname",text(n)),("datdba",id(10)),("encoding",I(6)),
-                        ("datlocprovider",text("c")),("datistemplate",B(oid!=5)),("datallowconn",B(false)),
-                        ("datconnlimit",I(-1)),("dattablespace",id(1663)),("datacl",acl),
-                        ("datcollate",text("C")),("datctype",text("C"))]);
+            "pg_database" => for (&oid,d) in &self.sec().databases {
+                // initdb gives the templates an explicit ACL without TEMP for PUBLIC.
+                let acl = if !self.sec().db_acls.contains_key(&oid) && matches!(oid,1|4) {
+                    types::arrays::strings(self.acl(oid,"database").strings(self.sec(),"").into_iter().map(Some).collect())?
+                } else { self.acl_value(oid,"database","")? };
+                rows.push(&[("oid",id(oid)),("datname",text(&d.name)),("datdba",id(d.owner)),
+                    ("encoding",I(if d.encoding=="UTF8" {6} else {0})),("datlocprovider",text(&d.provider)),
+                    ("datistemplate",B(d.template)),("datallowconn",B(d.allow)),("dathasloginevt",B(false)),
+                    ("datconnlimit",I(d.limit)),("dattablespace",id(1663)),("datacl",acl),
+                    ("datcollate",text(&d.collate)),("datctype",text(&d.ctype)),
+                    ("datlocale",if d.locale.is_empty() {N} else {text(&d.locale)})]);
+            }
+            // initdb's two tablespaces; only pg_default holds databases.
+            "pg_tablespace" => for (oid,name) in [(1663u32,"pg_default"),(1664,"pg_global")] {
+                rows.push(&[("oid",id(oid)),("spcname",text(name)),("spcowner",id(10)),("spcacl",N),("spcoptions",N)]);
+            }
+            "pg_stat_database" => {
+                let sessions = self.replication.as_ref().map_or_else(Vec::new,|n| n.sessions.list());
+                let mut all = vec![(0u32,N)];
+                all.extend(self.sec().databases.iter().filter(|(_,d)| d.allow).map(|(&oid,d)| (oid,text(&d.name))));
+                for (oid,name) in all {
+                    let backends = sessions.iter().filter(|a| a.datid==oid && oid!=0).count();
+                    let mut fields = vec![("datid",id(oid)),("datname",name),("numbackends",I(i32::try_from(backends).unwrap_or(i32::MAX)))];
+                    for c in ["xact_commit","xact_rollback","blks_read","blks_hit","tup_returned","tup_fetched","tup_inserted",
+                        "tup_updated","tup_deleted","conflicts","temp_files","temp_bytes","deadlocks","sessions",
+                        "sessions_abandoned","sessions_fatal","sessions_killed"] { fields.push((c,Value::Int8(0))); }
+                    for c in ["blk_read_time","blk_write_time","session_time","active_time","idle_in_transaction_time"] {
+                        fields.push((c,Value::Float8(0.0)));
+                    }
+                    if oid==0 { fields.retain(|(c,_)| !c.starts_with("session") && *c!="idle_in_transaction_time" && *c!="active_time"); }
+                    rows.push(&fields);
                 }
-                rows.push(&[("oid",id(16384)),("datacl",self.acl_value(5,"database","")?),("datname",text(db)),("datdba",id(10)),("encoding",I(6)),
-                ("datlocprovider",text("c")),("datallowconn",B(true)),("datconnlimit",I(-1)),("dattablespace",id(1663)),
-                ("datcollate",text("C")),("datctype",text("C"))]);
             }
             "pg_stat_ssl" => {
                 let suite = &self.settings.cipher;
@@ -695,18 +718,22 @@ impl Engine {
                     ("bits",if suite.is_empty() {N} else {I(bits)})]);
             }
             "pg_locks" => {
-                if let Some(client) = &self.tx()?.locks {
-                    for (resource,pid,mode,granted) in client.manager.report() {
-                        use locks::Resource::*;
-                        let (kind,rel,slot) = match resource {
-                            Table(oid) => ("relation",id(oid),N),
-                            Row(oid,_,n) => ("tuple",id(oid),i32::try_from(n).map(I).unwrap_or(N)),
-                            Key(oid,_) => ("transactionid",id(oid),N),
-                            Schema | Writers => continue,
-                        };
-                        rows.push(&[("locktype",text(kind)),("database",id(16384)),("relation",rel),
-                            ("page",slot),("pid",I(pid as i32)),("mode",text(locks::name(mode))),("granted",B(granted))]);
-                    }
+                // Every database's locks, as PostgreSQL lists them.
+                let all: Vec<(u32,locks::Resource,u32,u8,bool)> = match &self.replication {
+                    Some(node) => node.sessions.locks().into_iter().map(|l| (l.database,l.resource,l.pid,l.mode,l.granted)).collect(),
+                    None => self.tx()?.locks.as_ref().map_or_else(Vec::new,|c| c.manager.report().into_iter()
+                        .map(|(r,p,m,g)| (self.sec().database,r,p,m,g)).collect()),
+                };
+                for (database,resource,pid,mode,granted) in all {
+                    use locks::Resource::*;
+                    let (kind,rel,slot) = match resource {
+                        Table(oid) => ("relation",id(oid),N),
+                        Row(oid,_,n) => ("tuple",id(oid),i32::try_from(n).map(I).unwrap_or(N)),
+                        Key(oid,_) => ("transactionid",id(oid),N),
+                        Schema | Writers => continue,
+                    };
+                    rows.push(&[("locktype",text(kind)),("database",id(database)),("relation",rel),
+                        ("page",slot),("pid",I(pid as i32)),("mode",text(locks::name(mode))),("granted",B(granted))]);
                 }
             }
             "pg_stat_activity" | "pg_stat_archiver" | "pg_stat_replication" | "pg_stat_wal_receiver" => {
@@ -720,7 +747,7 @@ impl Engine {
                     }
                     rows.push(&[
                     ("client_addr",types::Inet::parse(types::NetKind::Inet,&self.settings.client_addr).map(Value::Inet).unwrap_or(N)),
-                    ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(16384)),("datname",text(db)),
+                    ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(self.sec().database)),("datname",text(db)),
                     ("usesysid",id(10)),("usename",text(&self.settings.user)),("state",text("active")),("backend_type",text("client backend")),
                     ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]);
                 }

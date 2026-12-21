@@ -101,7 +101,7 @@ impl Engine {
                 return Err(SqlError::new("42P16","cannot create temporary relation in non-temporary schema".to_string()));
             }
         }
-        self.require(5,"database",&self.settings.database,"temp")?;
+        self.require(self.sec().database,"database",&self.settings.database,"temp")?;
         if !self.spaces.contains_key(&TEMP) {
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let id = tx.temp.create()?;

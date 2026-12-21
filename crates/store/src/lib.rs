@@ -5,6 +5,7 @@ mod index;
 mod recovery;
 mod replication;
 mod txn;
+mod spaces;
 pub mod locks;
 mod private;
 mod snapshot;
@@ -18,6 +19,7 @@ mod tests;
 pub use codec::{decode_row, encode_row};
 pub use storage::Tid;
 pub use txn::{Mark, Txn};
+use spaces::Names;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -29,6 +31,10 @@ use wal::{Control, Kind, Wal};
 
 const SYSTEM: u32 = 1;
 const FIRST_REL: u32 = 16384;
+/// Catalog partition of cluster-wide objects (roles, databases).
+pub const SHARED_SPACE: u32 = 0;
+/// The `postgres` database. Pre-databases directories hold only it.
+pub const DEFAULT_SPACE: u32 = 5;
 
 fn corrupt() -> SqlError {
     SqlError::new("XX001", "invalid store data".to_string())
@@ -71,6 +77,7 @@ struct State {
     trees: BTreeMap<u32, Arc<btree::Btree>>,
     horizon: u64,
     heaps: BTreeMap<u32, Arc<Heap>>,
+    names: Names,
     next_rel: u32,
     next_xid: u64,
     active: Option<(u64, u64)>,
@@ -92,6 +99,8 @@ struct Shared {
     state: Mutex<State>,
     available: Condvar,
     checkpointer: Mutex<()>,
+    /// The directory was initialized by this open.
+    created: bool,
 }
 
 impl Shared {
@@ -177,6 +186,8 @@ impl Shared {
 #[derive(Clone)]
 pub struct Store {
     inner: Arc<Shared>,
+    /// Database of transactions begun through this handle.
+    space: u32,
 }
 
 fn inventory(dir: &str, files: &DataFiles) -> Result<BTreeSet<u32>, SqlError> {
@@ -253,13 +264,13 @@ impl Store {
         let wal = Arc::new(Wal::with_segment_size(dir, options.segment_size)?);
         let pool = Arc::new(BufferPool::new(files.clone(), options.frames, Arc::new(Barrier(wal.clone())))?);
         pool.set_redo_lsn(report.end_lsn);
-        let heaps = registry(&pool, &mut present, next_rel)?;
-        let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, next_rel, next_xid: report.next_xid, active: None,
+        let (heaps, names) = registry(&pool, &mut present, next_rel)?;
+        let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, names, next_rel, next_xid: report.next_xid, active: None,
             replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new() };
         let store = Store { inner: Arc::new(Shared {
             dir: dir.to_string(), options, managed, pool, wal, state: Mutex::new(state),
-            available: Condvar::new(), checkpointer: Mutex::new(()),
-        }) };
+            available: Condvar::new(), checkpointer: Mutex::new(()), created: control.is_none(),
+        }), space: DEFAULT_SPACE };
         store.inner.sync_base()?;
         // Never admit a new writer until every deferred pair has been installed
         // and a checkpoint has retired its replay record.
@@ -268,7 +279,7 @@ impl Store {
         if deferred || report.redone != 0 || report.replayed_clrs != 0 || report.in_flight != 0 || control.is_none() {
             store.checkpoint()?;
         } else if let Some(mut c) = control {
-            // Always republish in the current format (version 2). Earlier
+            // Always republish in the current format (version 3). Earlier
             // builds then refuse this directory instead of misreading it.
             c.clean_shutdown = false;
             c.commit_time = store.inner.wal.last_commit()?;
@@ -301,9 +312,30 @@ impl Store {
             let xid = s.next_xid;
             s.next_xid = xid.checked_add(1).ok_or_else(|| SqlError::new("54000", "xid exhausted".to_string()))?;
             s.active = Some((xid, 0));
-            return Ok(Txn::new(self.inner.clone(), xid));
+            return Ok(Txn::new(self.inner.clone(), xid, self.space));
         }
     }
+
+    /// A handle whose transactions run in another database.
+    pub fn in_space(&self, space: u32) -> Store {
+        Store { inner: self.inner.clone(), space }
+    }
+
+    pub fn space(&self) -> u32 { self.space }
+
+    /// Bytes of all relation files of a database, including pages
+    /// awaiting a checkpoint. Readers may call it; it takes no writer.
+    pub fn space_bytes(&self, space: u32) -> Result<i64, SqlError> {
+        let s = self.inner.lock()?;
+        let mut pages = 0i64;
+        for (_, phys) in s.names.space(space) {
+            pages = pages.saturating_add(i64::from(self.inner.pool.files().num_pages(phys)?));
+        }
+        Ok(pages.saturating_mul(8192))
+    }
+
+    /// Whether this open created the cluster directory.
+    pub fn created(&self) -> bool { self.inner.created }
 
     /// Publish a fuzzy checkpoint, including any active undo chain.
     pub fn checkpoint(&self) -> Result<(), SqlError> {
@@ -319,17 +351,18 @@ impl Store {
 /// Reconstruct both relation membership and fresh heap handles from the
 /// replayed system heap. Retire orphan files only at a decision boundary.
 fn registry(pool: &Arc<BufferPool>, present: &mut BTreeSet<u32>, next_rel: u32)
-    -> Result<BTreeMap<u32, Arc<Heap>>, SqlError> {
+    -> Result<(BTreeMap<u32, Arc<Heap>>, Names), SqlError> {
     let mut heaps = BTreeMap::new();
+    let mut names = Names::default();
     let system = Arc::new(Heap::new(pool.clone(), SYSTEM));
     present.remove(&SYSTEM);
     system.scan(|_, row| {
-        let (tag, id, _) = txn::entry(row)?;
-        if tag == 0 {
-            if id < FIRST_REL || id >= next_rel || !present.remove(&id) {
+        if let spaces::Entry::Relation { phys, space, logical } = spaces::entry(row)? {
+            if phys < FIRST_REL || phys >= next_rel || logical < FIRST_REL || !present.remove(&phys) {
                 return Err(corrupt());
             }
-            heaps.insert(id, Arc::new(Heap::new(pool.clone(), id)));
+            names.insert(phys, space, logical)?;
+            heaps.insert(phys, Arc::new(Heap::new(pool.clone(), phys)));
         }
         Ok(())
     })?;
@@ -337,5 +370,5 @@ fn registry(pool: &Arc<BufferPool>, present: &mut BTreeSet<u32>, next_rel: u32)
     for &rel in present.iter() {
         pool.files().drop_relation(rel)?;
     }
-    Ok(heaps)
+    Ok((heaps, names))
 }

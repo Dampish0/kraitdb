@@ -23,6 +23,10 @@ comments. Directives (a whole line, exactly as written):
                            from PostgreSQL. Against PostgreSQL the statement is
                            NOT sent (PostgreSQL would accept it and its state
                            would then diverge from Krait's).
+  -- connect DB [USER]     close the connection and open a new one to database
+                           DB (as USER, default the --user). Recorded as one
+                           block: "connected" or the FATAL's SQLSTATE and
+                           message. A failed connect leaves the old one open.
 
 Each case file runs on a fresh connection. Expected output (cases/NAME.out) is
 recorded from real PostgreSQL 17 and is the reference Krait must match.
@@ -66,7 +70,8 @@ HEADER_RE = re.compile(r"^=== #(\d+) \(line (\d+)\)$")
 
 
 class Statement:
-    def __init__(self, index, line, sql, multi=False, setup=False, expect=None):
+    def __init__(self, index, line, sql, multi=False, setup=False, expect=None, connect=None):
+        self.connect = connect  # (database, user or None) for '-- connect'
         self.index = index    # 1-based position in the file
         self.line = line      # 1-based line where it starts
         self.sql = sql        # exact text sent
@@ -118,7 +123,14 @@ def parse_case(path):
         if stripped == "":
             continue
         if stripped.startswith("--"):
-            if stripped == "-- multi":
+            if stripped.startswith("-- connect "):
+                if pending:
+                    raise CaseError("%s:%d: a directive cannot apply to '-- connect'" % (path, n))
+                words = stripped.split()[2:]
+                if len(words) not in (1, 2):
+                    raise CaseError("%s:%d: bad directive (want '-- connect DB [USER]')" % (path, n))
+                stmts.append(Statement(len(stmts) + 1, n, stripped, connect=(words[0], words[1] if len(words) == 2 else None)))
+            elif stripped == "-- multi":
                 in_multi, start = True, n + 1
             elif stripped == "-- end":
                 raise CaseError("%s:%d: '-- end' without '-- multi'" % (path, n))
@@ -264,6 +276,20 @@ def run_case(args, path, target):
         return [(st, render_sql(st), [msg]) for st in stmts]
     try:
         for i, st in enumerate(stmts):
+            if st.connect:
+                try:
+                    new = pgclient.connect(args.host, args.port, st.connect[1] or args.user, st.connect[0],
+                                           timeout=args.timeout)
+                except pgclient.ServerError as e:
+                    blocks.append((st, render_sql(st), ["FATAL %s: %s" % (e.fields.get("C", "?"), e.fields.get("M", "?"))]))
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    blocks.append((st, render_sql(st), ["CONNECT FAILED: %s: %s" % (type(e).__name__, e)]))
+                    continue
+                conn.close()
+                conn = new
+                blocks.append((st, render_sql(st), ["connected"]))
+                continue
             try:
                 res = run_statement(conn, st, target, args.loose, path.endswith(("role_security.sql", "objects_roles.sql")))
             except pgclient.ProtocolError as e:
@@ -459,7 +485,8 @@ def main():
         for i, (st, sql, res) in enumerate(blocks):
             total += 1
             exp = expected[i] if i < len(expected) else []
-            act = sql + res
+            # A multi-line DETAIL is recorded as several lines.
+            act = [part for line in sql + res for part in line.split("\n")]
             if args.loose:
                 exp, act = loosen(exp), loosen(act)
             if exp == act:

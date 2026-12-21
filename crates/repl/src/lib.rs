@@ -62,6 +62,8 @@ fn parse_lsn(text: &str) -> Result<u64, SqlError> {
 pub struct Activity {
     pub pid: u32,
     pub role: u32,
+    /// Database OID; 0 for a physical walsender.
+    pub datid: u32,
     pub database: String,
     pub application: String,
     pub addr: String,
@@ -77,8 +79,19 @@ pub struct Activity {
     pub wait: Option<(String, String)>,
 }
 
+/// A lock held or awaited in one database, as pg_locks lists it.
+pub struct Lock {
+    pub database: u32,
+    pub resource: store::locks::Resource,
+    pub pid: u32,
+    pub mode: u8,
+    pub granted: bool,
+}
+
 pub trait Sessions: Send + Sync {
     fn list(&self) -> Vec<Activity>;
+    /// The lock tables of every database.
+    fn locks(&self) -> Vec<Lock>;
     fn signal(&self, pid: u32, terminate: bool, timeout: u64, allow: &dyn Fn(u32, bool) -> bool)
         -> Result<bool, SqlError>;
     fn running(&self, pid: u32, text: &str);

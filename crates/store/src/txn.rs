@@ -1,26 +1,21 @@
 //! The only transactional WAL chain consists of logical slot changes and
 //! CLRs. All physiological records are redo-only (xid zero).
-use crate::{codec::Input, corrupt, decode_row, encode_row, recovery, Shared, State, Tid, SYSTEM};
+use crate::{corrupt, decode_row, encode_row, recovery, spaces::Ddl, Shared, State, Tid, SYSTEM, SHARED_SPACE};
 use std::sync::Arc;
 use storage::{apply, Heap};
 use types::{SqlError, Value};
 use wal::{Kind, Record};
 
-struct Step {
+pub(crate) struct Step {
     start: u64,
     prev: u64,
     before: Undo,
-    ddl: Option<Ddl>,
+    pub(crate) ddl: Option<Ddl>,
 }
 
 enum Undo {
     Heap(recovery::Before),
     Pair(Vec<u8>),
-}
-
-enum Ddl {
-    Created(u32),
-    Dropped(u32),
 }
 
 /// Statement boundary. The anchor rejects a stale mark from a discarded branch.
@@ -46,15 +41,23 @@ pub struct Txn {
     pub(crate) journal: crate::snapshot::Journal,
     pub(crate) owner: Option<Arc<Shared>>,
     pub(crate) xid: u64,
+    /// Database whose relations and catalog partition this handle uses.
+    pub(crate) space: u32,
+    /// A shared catalog row changed; other databases must reload.
+    pub(crate) shared_write: bool,
+    /// A catalog row or relation of this database changed.
+    pub(crate) local_write: bool,
+    /// Commit synchronously even for an asynchronous writer.
+    pub(crate) force_sync: bool,
     last: u64,
-    steps: Vec<Step>,
+    pub(crate) steps: Vec<Step>,
     failed: bool,
     /// Sticky: a snapshot reader reached a write path. Its statement
     /// result is void even if a procedural handler caught the error.
     denied: std::cell::Cell<bool>,
 }
 
-fn missing() -> SqlError {
+pub(crate) fn missing() -> SqlError {
     SqlError::new("42P01", "relation does not exist".to_string())
 }
 
@@ -62,52 +65,22 @@ fn invalid() -> SqlError {
     SqlError::new("25P02", "transaction is not usable".to_string())
 }
 
-fn heap(s: &State, rel: u32) -> Result<Arc<Heap>, SqlError> {
+pub(crate) fn heap(s: &State, rel: u32) -> Result<Arc<Heap>, SqlError> {
     s.heaps.get(&rel).cloned().ok_or_else(missing)
 }
 
-fn user(rel: u32) -> Result<u32, SqlError> {
-    if rel == SYSTEM { Err(missing()) } else { Ok(rel) }
-}
-
-/// The registry and engine catalog have disjoint key spaces.
-pub(super) fn entry(row: &[u8]) -> Result<(u8, u32, &[u8]), SqlError> {
-    let mut input = Input(row);
-    let tag = input.byte()?;
-    let key = input.word()?;
-    if tag > 1 || (tag == 0 && !input.0.is_empty()) {
-        return Err(corrupt());
-    }
-    Ok((tag, key, input.0))
-}
-
-fn find(s: &State, tag: u8, key: u32) -> Result<Option<Tid>, SqlError> {
-    let mut found = None;
-    heap(s, SYSTEM)?.scan(|tid, row| {
-        let (kind, id, _) = entry(row)?;
-        if kind == tag && key == id {
-            if found.is_some() {
-                return Err(corrupt());
-            }
-            found = Some(tid);
-        }
-        Ok(())
-    })?;
-    Ok(found)
-}
-
 impl Txn {
-    pub(super) fn new(owner: Arc<Shared>, xid: u64) -> Txn {
+    pub(super) fn new(owner: Arc<Shared>, xid: u64, space: u32) -> Txn {
         Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
-            sequence_root: None, journal: crate::snapshot::Journal::default(), xid, last: 0, steps: Vec::new(), failed: false,
-            denied: std::cell::Cell::new(false) }
+            sequence_root: None, journal: crate::snapshot::Journal::default(), xid, space, shared_write: false, local_write: false, force_sync: false,
+            last: 0, steps: Vec::new(), failed: false, denied: std::cell::Cell::new(false) }
     }
 
     /// Readers deliberately have no capability to access the live store.
     pub fn reader(root: crate::SnapshotGuard) -> Txn {
         Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
-            sequence_root: None, journal: crate::snapshot::Journal::default(), xid: 0, last: 0, steps: Vec::new(), failed: false,
-            denied: std::cell::Cell::new(false) }
+            sequence_root: None, journal: crate::snapshot::Journal::default(), xid: 0, space: SHARED_SPACE, shared_write: false,
+            local_write: false, force_sync: false, last: 0, steps: Vec::new(), failed: false, denied: std::cell::Cell::new(false) }
     }
 
     pub fn statement(&mut self, command: crate::CommandId, limit: usize) {
@@ -139,13 +112,13 @@ impl Txn {
         self.rebase(root)
     }
 
-    fn shared(&self) -> Result<Arc<Shared>, SqlError> {
+    pub(crate) fn shared(&self) -> Result<Arc<Shared>, SqlError> {
         if self.failed { return Err(invalid()); }
         self.deny();
         self.owner.clone().ok_or_else(invalid)
     }
 
-    fn edit(&mut self, db: &Shared, s: &mut State, rel: u32, target: Option<Tid>, row: Option<&[u8]>)
+    pub(crate) fn edit(&mut self, db: &Shared, s: &mut State, rel: u32, logical: u32, target: Option<Tid>, row: Option<&[u8]>)
         -> Result<Tid, SqlError> {
         let mut previous = None;
         let result = heap(s, rel)?.edit(target, row, &mut |tid, page, op| {
@@ -169,7 +142,7 @@ impl Txn {
         }
         let tid = result?.0;
         if rel != SYSTEM && self.journal.limit != 0 {
-            self.journal.push(crate::Edit::Row(rel,target,row.map(|v| (tid,v.to_vec()))));
+            self.journal.push(crate::Edit::Row(logical,target,row.map(|v| (tid,v.to_vec()))));
         }
         Ok(tid)
     }
@@ -180,7 +153,8 @@ impl Txn {
         if self.private.enabled { return self.stage(rel,None,Some(row)); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        self.edit(&db, &mut s, user(rel)?, None, Some(&encode_row(row)?))
+        let phys = self.resolve(&s, rel)?;
+        self.edit(&db, &mut s, phys, rel, None, Some(&encode_row(row)?))
     }
 
     /// Sequence heaps contain one fixed-width row. Hold the state lock
@@ -191,10 +165,11 @@ impl Txn {
         let mut s = db.lock()?;
         let row = encode_row(&[Value::Int8(value), Value::Bool(called)])?;
         let mut last = 0;
-        heap(&s, user(rel)?)?.edit(Some((0,0)), Some(&row), &mut |tid, _, op| {
+        let phys = self.resolve(&s, rel)?;
+        heap(&s, phys)?.edit(Some((0,0)), Some(&row), &mut |tid, _, op| {
             if tid != (0,0) { return Err(corrupt()); }
-            last = db.wal.append(&Record::new(0, 0, recovery::page_record(rel, 0, op)))?;
-            s.dirty.entry((rel, 0)).or_insert(last);
+            last = db.wal.append(&Record::new(0, 0, recovery::page_record(phys, 0, op)))?;
+            s.dirty.entry((phys, 0)).or_insert(last);
             Ok(last)
         })?;
         db.wal.flush_to(last)?;
@@ -208,7 +183,8 @@ impl Txn {
         if self.private.enabled { return self.stage(rel,Some(tid),Some(row)); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        self.edit(&db, &mut s, user(rel)?, Some(tid), Some(&encode_row(row)?))
+        let phys = self.resolve(&s, rel)?;
+        self.edit(&db, &mut s, phys, rel, Some(tid), Some(&encode_row(row)?))
     }
 
     /// A missing tuple gives 02000.
@@ -217,7 +193,8 @@ impl Txn {
         if self.private.enabled { return self.stage(rel,Some(tid),None).map(|_|()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        self.edit(&db, &mut s, user(rel)?, Some(tid), None)?;
+        let phys = self.resolve(&s, rel)?;
+        self.edit(&db, &mut s, phys, rel, Some(tid), None)?;
         Ok(())
     }
 
@@ -227,7 +204,7 @@ impl Txn {
         if let Some(view) = &self.snapshot { return view.get(rel,tid); }
         let db = self.shared()?;
         let s = db.lock()?;
-        match heap(&s, user(rel)?)?.get(tid)? {
+        match heap(&s, self.resolve(&s, rel)?)?.get(tid)? {
             Some(bytes) => Ok(Some(decode_row(&bytes)?)),
             None => Ok(None),
         }
@@ -244,7 +221,7 @@ impl Txn {
         if let Some(view) = &self.snapshot { return view.visit(rel,visit); }
         let db = self.shared()?;
         let s = db.lock()?;
-        let h = heap(&s, user(rel)?)?;
+        let h = heap(&s, self.resolve(&s, rel)?)?;
         drop(s);
         let mut stopped = false;
         let result = h.scan(|tid, bytes| {
@@ -259,8 +236,9 @@ impl Txn {
         if self.temp.contains(rel) { return Ok(()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        heap(&s, user(rel)?)?;
-        crate::index::open(&db, &mut s, rel, spec)?;
+        let phys = self.resolve(&s, rel)?;
+        heap(&s, phys)?;
+        crate::index::open(&db, &mut s, phys, spec)?;
         Ok(())
     }
 
@@ -277,25 +255,28 @@ impl Txn {
         let rel = self.create_relation()?;
         let db = self.shared()?;
         let mut s = db.lock()?;
-        let tree = Arc::new(btree::Btree::create(db.pool.clone(), rel, spec)?);
+        let phys = self.resolve(&s, rel)?;
+        let tree = Arc::new(btree::Btree::create(db.pool.clone(), phys, spec)?);
         tree.set_redo_lsn(s.horizon)?;
         tree.bulk_build(rows, None, &mut |r, n, op| {
             check()?;
             crate::index::append(&db, &mut s, r, n, op)
         })?;
-        s.trees.insert(rel, tree);
+        s.trees.insert(phys, tree);
         Ok(rel)
     }
 
-    fn tree(&self, rel: u32) -> Result<Arc<btree::Btree>, SqlError> {
+    /// The physical relation and its open tree.
+    fn tree(&self, rel: u32) -> Result<(u32, Arc<btree::Btree>), SqlError> {
         let db = self.shared()?;
         let s = db.lock()?;
-        heap(&s, user(rel)?)?;
-        s.trees.get(&rel).cloned().ok_or_else(missing)
+        let phys = self.resolve(&s, rel)?;
+        heap(&s, phys)?;
+        Ok((phys, s.trees.get(&phys).cloned().ok_or_else(missing)?))
     }
 
     pub fn check_index(&self, rel: u32) -> Result<(), SqlError> {
-        self.tree(rel)?.check()
+        self.tree(rel)?.1.check()
     }
 
     pub fn range<F>(&self, rel: u32, lo: btree::Bound<'_>, hi: btree::Bound<'_>,
@@ -303,17 +284,17 @@ impl Txn {
     where F: FnMut(&[u8], Tid) -> Result<bool, SqlError> {
         if self.temp.contains(rel) { return self.temp.range(rel,lo,hi,direction,visit); }
         if let Some(view) = &self.snapshot { return view.range(rel,lo,hi,direction,visit); }
-        self.tree(rel)?.range_isolated(lo, hi, direction, visit)
+        self.tree(rel)?.1.range_isolated(lo, hi, direction, visit)
     }
 
     /// Log the inverse before any structural or leaf change. The caller
     /// supplies a new pair for insertion and a live one for removal.
     pub fn index_edit(&mut self, rel: u32, key: &[Value], tid: Tid, insert: bool) -> Result<bool, SqlError> {
         if self.temp.contains(rel) { return self.temp.pair(rel,key,tid,insert); }
-        let tree = self.tree(rel)?;
+        let (phys, tree) = self.tree(rel)?;
         let db = self.shared()?;
         let mut s = db.lock()?;
-        let payload = crate::index::pair(rel, tree.specification(), key, tid, !insert)?;
+        let payload = crate::index::pair(phys, tree.specification(), key, tid, !insert)?;
         let start = db.wal.end_lsn()?;
         let prev = self.last;
         self.last = db.wal.append(&Record::new(self.xid, prev, Kind::Logical { payload: payload.clone() }))?;
@@ -355,7 +336,7 @@ impl Txn {
         let db = self.shared()?;
         let s = db.lock()?;
         let mut rows = Vec::new();
-        heap(&s, user(rel)?)?.scan(|tid, bytes| {
+        heap(&s, self.resolve(&s, rel)?)?.scan(|tid, bytes| {
             check()?;
             rows.push((tid, decode_row(bytes)?));
             Ok(())
@@ -379,77 +360,9 @@ impl Txn {
     pub fn relation_bytes(&self, oid: u32) -> Result<i64,SqlError> {
         if self.temp.contains(oid) { return Ok(0); }
         if let Some(view) = &self.snapshot { return view.size(oid); }
-        Ok(i64::from(self.shared()?.pool.files().num_pages(user(oid)?)?) * 8192)
-    }
-
-    /// Reserve a permanent OID before publishing the new file name.
-    pub fn create_relation(&mut self) -> Result<u32, SqlError> {
-        let db = self.shared()?;
-        let mut s = db.lock()?;
-        let rel = s.next_rel;
-        s.next_rel = rel.checked_add(1).ok_or_else(|| SqlError::new("54000", "OID exhausted".to_string()))?;
-        let end = db.wal.append(&Record::new(0, 0, recovery::allocation(rel)))?;
-        db.wal.flush_to(end)?;
-        db.pool.files().create(rel)?;
-        let mut row = vec![0];
-        row.extend_from_slice(&rel.to_le_bytes());
-        if let Err(e) = db.sync_base().and_then(|_| self.edit(&db, &mut s, SYSTEM, None, Some(&row))) {
-            db.unlink(rel)?;
-            return Err(e);
-        }
-        self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Created(rel));
-        s.heaps.insert(rel, Arc::new(Heap::new(db.pool.clone(), rel)));
-        Ok(rel)
-    }
-
-    /// Hide the relation now. Unlink only after a durable commit.
-    pub fn drop_relation(&mut self, rel: u32) -> Result<(), SqlError> {
-        if self.temp.contains(rel) { return self.temp.remove(rel); }
-        let db = self.shared()?;
-        let mut s = db.lock()?;
-        let tid = find(&s, 0, user(rel)?)?.ok_or_else(missing)?;
-        self.edit(&db, &mut s, SYSTEM, Some(tid), None)?;
-        self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Dropped(rel));
-        s.heaps.remove(&rel);
-        Ok(())
-    }
-
-    /// Insert or replace opaque engine metadata.
-    pub fn catalog_put(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
-        if self.temp.contains(key) { return self.temp.define(key,value); }
-        let db = self.shared()?;
-        let mut s = db.lock()?;
-        let old = find(&s, 1, key)?;
-        let mut row = vec![1];
-        row.extend_from_slice(&key.to_le_bytes());
-        row.extend_from_slice(value);
-        self.edit(&db, &mut s, SYSTEM, old, Some(&row))?;
-        Ok(())
-    }
-
-    /// Removing a missing catalog key succeeds.
-    pub fn catalog_delete(&mut self, key: u32) -> Result<(), SqlError> {
-        if self.temp.contains(key) { return self.temp.define(key,&[]); }
-        let db = self.shared()?;
-        let mut s = db.lock()?;
-        if let Some(tid) = find(&s, 1, key)? {
-            self.edit(&db, &mut s, SYSTEM, Some(tid), None)?;
-        }
-        Ok(())
-    }
-
-    /// Scan engine entries only, in heap order.
-    pub fn catalog_scan(&self) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
         let db = self.shared()?;
         let s = db.lock()?;
-        let mut rows = Vec::new();
-        heap(&s, SYSTEM)?.scan(|_, row| {
-            let (tag, id, bytes) = entry(row)?;
-            if tag == 1 { rows.push((id, bytes.to_vec())); }
-            Ok(())
-        })?;
-        self.temp.catalog(&mut rows);
-        Ok(rows)
+        Ok(i64::from(db.pool.files().num_pages(self.resolve(&s, oid)?)?) * 8192)
     }
 
     /// Capture a statement start without touching disk.
@@ -478,18 +391,7 @@ impl Txn {
             if let Some((mut pin, op)) = heap {
                 apply(pin.page_mut()?, &op, self.last)?;
             }
-            match step.ddl {
-                Some(Ddl::Created(rel)) => {
-                    db.wal.flush_to(self.last)?;
-                    s.trees.remove(&rel);
-                    s.heaps.remove(&rel);
-                    db.unlink(rel)?;
-                }
-                Some(Ddl::Dropped(rel)) => {
-                    s.heaps.insert(rel, Arc::new(Heap::new(db.pool.clone(), rel)));
-                }
-                None => {}
-            }
+            if let Some(ddl) = &step.ddl { ddl.undo(db, s, self.last)?; }
             self.steps.pop();
         }
         Ok(())
@@ -530,7 +432,8 @@ impl Txn {
         if self.snapshot.take().is_some() { return Ok(()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        let sync = db.options.synchronous_commit || self.steps.iter().any(|st| matches!(st.ddl, Some(Ddl::Dropped(_))));
+        let sync = db.options.synchronous_commit || self.force_sync
+            || self.steps.iter().any(|st| st.ddl.as_ref().map_or(false, |d| d.dropped().is_some()));
         if self.last != 0 {
             let end = db.wal.append(&Record::new(self.xid, self.last, Kind::CommitAt(crate::replication::timestamp()?)))?;
             if sync {
@@ -545,7 +448,7 @@ impl Txn {
             }
         }
         for step in &self.steps {
-            if let Some(Ddl::Dropped(rel)) = step.ddl {
+            if let Some(rel) = step.ddl.as_ref().and_then(|d| d.dropped()) {
                 s.trees.remove(&rel);
                 if let Err(e) = db.unlink(rel) {
                     eprintln!("store deferred unlink rel={} error={}", rel, e.message);

@@ -76,6 +76,8 @@ struct Parser<'a> {
     query_depth: usize,
     cte_count: usize,
     eof: Token,
+    /// The session's database: `db.schema.name` naming it is accepted.
+    catalog: Option<&'a str>,
 }
 
 impl<'a> Parser<'a> {
@@ -223,10 +225,15 @@ impl<'a> Parser<'a> {
             return Ok(QualifiedName { schema: None, name: first.name, position: first.position });
         }
         let second = self.label()?;
-        if self.is(&TokenKind::Dot) {
+        if self.eat(&TokenKind::Dot) {
+            // Only the current database may be named.
+            let third = self.label()?;
+            if self.catalog == Some(first.name.as_str()) {
+                return Ok(QualifiedName { schema: Some(second), name: third, position: first.position });
+            }
             return Err(SqlError::at(
                 codes::FEATURE_NOT_SUPPORTED,
-                String::from("cross-database references are not implemented"),
+                format!("cross-database references are not implemented: \"{}.{}.{}\"", first.name, second, third),
                 first.position,
             ));
         }
@@ -1109,7 +1116,7 @@ impl<'a> Parser<'a> {
             "grant" | "revoke" | "reassign" => self.utility(),
             "set" | "reset" | "show" if self.is_kw_n(1,"role") ||
                 self.is_kw_n(1,"session") && matches!(self.keyword_n(2),Some("authorization"|"role")) => self.utility(),
-            "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default")) => self.utility(),
+            "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default"|"database")) => self.utility(),
             "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
             "set" | "show" | "reset" => {
                 self.bump();
@@ -2986,9 +2993,15 @@ impl<'a> Parser<'a> {
 /// Parses a query string into statements. Empty statements (`;;`) are skipped, so an empty
 /// query gives an empty list. As in PostgreSQL, a syntax error anywhere fails the whole string.
 pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
+    parse_in(src, None)
+}
+
+/// Like `parse`, for a session connected to `catalog`: a three-part name
+/// whose first part is that database resolves as `schema.name`.
+pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -3007,7 +3020,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)

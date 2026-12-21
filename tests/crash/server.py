@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|databases|busy|upgrade|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -761,6 +761,244 @@ def concurrent(root):
               "exact counters,", total, "FK races,", len(inserted), "insert wins,", len(deleted), "delete wins")
 
 
+def connect_to(database):
+    return pgclient.connect("127.0.0.1", PORT, database=database, timeout=30)
+
+
+def files(root):
+    return sorted(p.name for p in (root / "db" / "base").iterdir())
+
+
+def databases(root, n):
+    """Same-named tables in three databases written by concurrent sessions,
+    with CREATE and DROP DATABASE under SIGKILL. After every restart each
+    database holds exactly its acknowledged rows (in-flight ones may go
+    either way), every acknowledged CREATE/DROP DATABASE took effect
+    whole, and dropped databases leave no files behind."""
+    import threading
+    names = ["d1", "d2", "d3"]
+    acked = {d: set() for d in names}
+    inflight = {d: set() for d in names}
+    present, maybe = set(), set()
+    with server(root), connect() as c:
+        query(c, "create database tpl is_template true")
+        with connect_to("tpl") as t:
+            query(t, "create table seed(k int primary key, v text); insert into seed values(1,'seed')")
+        for d in names:
+            query(c, f"create database {d}")
+            with connect_to(d) as t:
+                query(t, f"create table t(k int primary key, v text); insert into t values(0,'{d}')")
+                acked[d].add(0)
+        baseline = files(root)
+    key = 1
+
+    def write(d, start, stop, flag):
+        try:
+            with connect_to(d) as w:
+                for k in range(start, stop):
+                    if flag.is_set():
+                        return
+                    inflight[d].add(k)
+                    query(w, f"insert into t values({k},'{d}{k}')")
+                    acked[d].add(k)
+                    inflight[d].discard(k)
+        except Exception:  # noqa: BLE001 - the kill ends every session
+            pass
+
+    def ddl(i, flag):
+        try:
+            with connect() as w:
+                for j in range(4):
+                    if flag.is_set():
+                        return
+                    name = f"x{i}_{j}"
+                    maybe.add(name)
+                    query(w, f"create database {name} template tpl")
+                    maybe.discard(name)
+                    present.add(name)
+                    if j % 2:
+                        old = f"x{i}_{j-1}"
+                        present.discard(old)
+                        maybe.add(old)
+                        query(w, f"drop database {old}")
+                        maybe.discard(old)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def check(c):
+        listed = {r[0] for r in query(c, "select datname from pg_database").rows}
+        assert present <= listed, (present - listed)
+        assert listed - present - maybe <= {"krait", "postgres", "template0", "template1", "tpl", *names}, listed
+        for name in sorted(listed & (present | maybe)):
+            with connect_to(name) as t:
+                assert query(t, "select * from seed").rows == [["1", "seed"]], name
+        for d in names:
+            with connect_to(d) as t:
+                rows = {int(r[0]) for r in query(t, "select k from t").rows}
+                assert acked[d] <= rows, (d, sorted(acked[d] - rows)[:5])
+                assert rows <= acked[d] | inflight[d], (d, sorted(rows - acked[d] - inflight[d])[:5])
+                assert query(t, f"select count(*) from t where v <> '{d}' || k::text and k <> 0").rows == [["0"]]
+                acked[d] = rows
+                inflight[d] = set()
+        present.intersection_update(listed)
+        present.update(listed & maybe)
+        maybe.clear()
+
+    for i in range(1, n + 1):
+        with server(root) as proc, connect() as c:
+            check(c)
+            flag = threading.Event()
+            threads = [threading.Thread(target=write, args=(d, key + 1000 * j, key + 1000 * j + 400, flag))
+                       for j, d in enumerate(names)]
+            threads.append(threading.Thread(target=write, args=("d1", key + 3000, key + 3400, flag)))
+            threads.append(threading.Thread(target=ddl, args=(i, flag)))
+            for t in threads:
+                t.start()
+            time.sleep(random.uniform(0.2, 1.5))
+            proc.kill()
+            assert proc.wait(30) == -signal.SIGKILL
+            flag.set()
+            for t in threads:
+                t.join(60)
+            key += 4000
+        if i % 10 == 0:
+            print(i, "kills,", sum(map(len, acked.values())), "acknowledged rows,", len(present), "databases", flush=True)
+    with server(root), connect() as c:
+        check(c)
+        for name in sorted(present):
+            query(c, f"drop database {name}")
+        assert files(root) == baseline or set(files(root)) <= set(baseline), (len(files(root)), len(baseline))
+    with server(root):
+        assert set(files(root)) <= set(baseline)
+    print(n, "kills passed,", sum(map(len, acked.values())), "acknowledged rows in", len(names),
+          "databases, no files left by dropped databases")
+
+
+def busy(root):
+    """CREATE, DROP and ALTER DATABASE wait for other sessions before the
+    installer lease: an idle session on the target gives 55006 after about
+    five seconds while commits in another database go on; DROP ... WITH
+    (FORCE) terminates the session, which receives 57P01."""
+    import threading
+    with server(root), connect() as c:
+        query(c, "create table hits(i int)")
+        query(c, "create database victim")
+        query(c, "create database tpl")
+        victim, holder = connect_to("victim"), connect_to("tpl")
+        query(victim, "select 1")
+        query(holder, "select 1")
+        latency, stop = [], threading.Event()
+
+        def commits():
+            with connect() as w:
+                while not stop.is_set():
+                    start = time.monotonic()
+                    query(w, "insert into hits values (1)")
+                    latency.append(time.monotonic() - start)
+                    time.sleep(.02)
+
+        writer = threading.Thread(target=commits)
+        writer.start()
+        try:
+            start = time.monotonic()
+            dropped = c.query("drop database victim")
+            waited = time.monotonic() - start
+            copied = c.query("create database copy template tpl")
+            renamed = c.query("alter database tpl rename to tpl2")
+        finally:
+            stop.set()
+            writer.join()
+        failure = dropped[-1].error
+        assert failure and failure["C"] == "55006" and failure.get("D") == "There is 1 other session using the database.", dropped
+        assert 4 < waited < 15, waited
+        failure = copied[-1].error
+        assert failure and failure["C"] == "55006" and failure["M"] == 'source database "tpl" is being accessed by other users', copied
+        assert renamed[-1].error and renamed[-1].error["C"] == "55006", renamed
+        # One commit every 20 ms went on throughout the three waits.
+        assert len(latency) > 100 and max(latency) < 1, (len(latency), max(latency))
+        query(c, "drop database victim with (force)")
+        kind, body = victim._read_message()
+        terminated = pgclient._fields(body)
+        assert kind == "E" and terminated["C"] == "57P01", (kind, terminated)
+        assert query(c, "select datname from pg_database where datname in ('victim','tpl','copy')").rows == [["tpl"]]
+        holder.close()
+        query(c, "alter database tpl rename to tpl2")
+        assert query(c, "select count(*) > 100 from hits").rows == [["t"]]
+        # Shared writes leave a private writer in another database valid,
+        # and pg_locks lists the locks of every database.
+        with connect_to("tpl2") as w:
+            query(w, "create table w(i int primary key)")
+            query(w, "begin; insert into w values (1)", "T")
+            query(c, "create database later")
+            query(c, "create role later_role")
+            query(c, "grant connect on database later to later_role")
+            query(w, "insert into w values (2); commit")
+            assert query(w, "select count(*) from w").rows == [["2"]]
+            query(w, "begin; lock table w in access exclusive mode", "T")
+            assert query(c, """select l.mode from pg_locks l join pg_database d on d.oid = l.database
+                where d.datname = 'tpl2' and l.locktype = 'relation'""").rows == [["AccessExclusiveLock"]]
+            query(w, "commit")
+    print("busy target databases: 55006 after", round(waited, 1), "s;", len(latency), "commits elsewhere meanwhile, slowest",
+          round(max(latency) * 1000), "ms; WITH (FORCE) terminated the session (57P01);",
+          "a private writer survived CREATE DATABASE/ROLE and GRANT; pg_locks showed another database's lock")
+
+
+def upgrade(root):
+    """A directory written by a pre-databases build (KRAIT_OLD_KRAITD)
+    becomes database `krait` with OID 16384, as w15 reported it, gains
+    empty postgres, template1 and template0, and the old build then
+    refuses it. The first w15 object takes OID 16384 too, so its ACL and
+    the database ACL must stay apart."""
+    old = os.environ["KRAIT_OLD_KRAITD"]
+    global CMD
+    current = CMD
+    CMD = [old, *current[1:]]
+    try:
+        with server(root), connect() as c:
+            query(c, """create table first(i int); create role legacy login; alter role legacy set extra_float_digits = 2;
+                        grant select on first to legacy; create schema kept; create table kept.t(i int primary key, v text);
+                        insert into kept.t select g, md5(g::text) from generate_series(1,300) g;
+                        create index t_v on kept.t(v); create sequence kept.s start 40;
+                        grant usage on schema kept to legacy; grant select on kept.t to legacy;
+                        grant create on database krait to legacy""")
+            assert query(c, "select nextval('kept.s')").rows == [["40"]]
+            assert query(c, "select 'first'::regclass::oid, oid from pg_database where datname='krait'").rows == [["16384", "16384"]]
+            before = query(c, "select * from kept.t order by i").rows
+    finally:
+        CMD = current
+    databases = [["1", "template1", "t", "t"], ["4", "template0", "t", "f"], ["5", "postgres", "f", "t"],
+                 ["16384", "krait", "f", "t"]]
+    with server(root):
+        with connect() as c:
+            assert query(c, "select current_database(), (select oid from pg_database where datname=current_database())").rows == [["krait", "16384"]]
+            assert query(c, "select * from kept.t order by i").rows == before
+            assert query(c, "select nextval('kept.s')").rows == [["41"]]
+            assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows == databases
+            assert query(c, "select has_database_privilege('legacy','krait','create'), has_database_privilege('legacy','postgres','create'), "
+                            "has_table_privilege('legacy','kept.t','select'), has_table_privilege('legacy','first','select')").rows == [["t", "f", "t", "t"]]
+            assert query(c, "select rolconfig from pg_roles where rolname='legacy'").rows == [["{extra_float_digits=2}"]]
+            assert query(c, "select datacl from pg_database where datname='krait'").rows[0][0].count("legacy=C/") == 1
+        with connect_to("postgres") as c:
+            error(c, "select * from kept.t", "42P01")
+            assert query(c, "select count(*) from pg_class where oid >= 16384").rows == [["0"]]
+            assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows == databases
+            query(c, "create database fresh")
+            with connect_to("fresh") as f:
+                error(f, "select * from kept.t", "42P01")
+                assert query(f, "select count(*) from pg_roles where rolname='legacy'").rows == [["1"]]
+        control = (root / "db" / "krait.control").read_bytes()
+        assert control[4:8] == (3).to_bytes(4, "little"), control[4:8]
+    with server(root), connect() as c:
+        assert query(c, "select count(*) from kept.t").rows == [["300"]]
+        assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows[:4] == databases
+    refused = subprocess.run([old, "--listen", ADDR, "--data", root / "db"], capture_output=True, timeout=60)
+    assert refused.returncode != 0, refused
+    assert b"invalid control file magic or version" in refused.stderr + refused.stdout, refused.stderr
+    print("pre-databases directory opened as krait (OID 16384) with 300 rows, roles, grants and settings, "
+          "beside empty postgres, template1 and template0; "
+          "old build refused the upgraded directory:", refused.stderr.decode().strip().splitlines()[-1])
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
     with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
@@ -779,6 +1017,12 @@ if __name__ == "__main__":
             concurrent(root)
         elif mode == "bulk":
             bulk(root)
+        elif mode == "upgrade":
+            upgrade(root)
+        elif mode == "busy":
+            busy(root)
+        elif mode == "databases":
+            databases(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode in ("crash", "audit"):
             crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
         elif mode == "e2e":
@@ -786,4 +1030,4 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk or e2e")
+            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk, databases, busy, upgrade or e2e")

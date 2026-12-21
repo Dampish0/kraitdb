@@ -34,10 +34,10 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_get_function_sqlbody"|"vector_text"|"pg_get_functiondef"|"pg_get_function_identity_arguments"|"quote_ident"|"quote_literal"|"pg_get_function_result"|"pg_get_function_arguments"|"pg_get_statisticsobjdef_columns",1) |
         ("pg_get_triggerdef",1|2) | ("catalog_byte",2) | ("set_config",3) => Text,
         ("pg_get_ruledef",1|2) | ("pg_get_viewdef",1|2) | ("current_setting",1|2) | ("format_type",2) | ("pg_get_indexdef",1|3) |
-        ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char",1) |
+        ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char"|"pg_tablespace_location",1) |
         ("obj_description",1|2) | ("col_description"|"shobj_description",2) => Text,
         ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace",1) |
-        ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size",1) => Int8,
+        ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size"|"pg_database_size",1) => Int8,
         ("pg_my_temp_schema",0) => Int8,
         ("ssl_is_used",0) => Bool,
         ("pg_backend_pid"|"inet_server_port",0) => Int4,
@@ -50,6 +50,16 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
 
 fn number(v: &Value) -> Option<i64> {
     match v { L(n) => Some(*n), I(n) => Some(i64::from(*n)), _ => format_text(v)?.parse().ok() }
+}
+
+/// An `oid` argument as PostgreSQL coerces it: int4 reinterprets its
+/// bits, int8 must lie in 0..=4294967295 (22003 otherwise).
+fn oid_arg(v: &Value) -> Result<Option<u32>, SqlError> {
+    match v {
+        I(n) => Ok(Some(*n as u32)),
+        L(n) => u32::try_from(*n).map(Some).map_err(|_| SqlError::new("22003", "OID out of range".to_string())),
+        _ => Ok(format_text(v).and_then(|t| t.parse::<u32>().ok())),
+    }
 }
 
 pub(super) fn object(s: &str) -> Option<QualifiedName> {
@@ -265,7 +275,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
     Ok(match name {
         "session_user" => S(settings.session.clone()),
         "current_user"|"current_role"|"user" => S(settings.user.clone()),
-        "current_database"|"current_catalog" => S(settings.database.clone()),
+        "current_database"|"current_catalog" => S(db.sec().databases.get(&db.sec().database).map_or_else(|| settings.database.clone(),|d| d.name.clone())),
         "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
         "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
         "pg_my_temp_schema" => L(i64::from(db.space_id("pg_temp").unwrap_or(0))),
@@ -299,9 +309,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "set_config" => a.get(1).cloned().unwrap_or(N),
         "acldefault" if s=="n" && a.get(1).and_then(number)==Some(6171) =>
             types::parse_text(Type::Array(25),"{pg_database_owner=UC/pg_database_owner}")?,
-        "acldefault" if matches!(s.as_str(),"T"|"r") => {
+        "acldefault" if matches!(s.as_str(),"T"|"r"|"d") => {
             let owner=a.get(1).and_then(number).and_then(|n|u32::try_from(n).ok()).ok_or_else(no_transaction)?;
-            let acl=grants::Acl::new(16384,owner,if s=="T" { "type" } else { "table" });
+            let kind=match s.as_str() { "T" => "type", "d" => "database", _ => "table" };
+            let acl=grants::Acl::new(16384,owner,kind);
             types::arrays::strings(acl.strings(db.sec(),"").into_iter().map(Some).collect())?
         }
         "acldefault" => types::arrays::strings(Vec::new())?,
@@ -350,10 +361,30 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
                 db.tables.values().find_map(|t| t.comments.get(&(oid,col)).cloned()).map_or(N,S)
             }
         }
-        "shobj_description" => N,
+        // initdb's comments on the built-in databases; COMMENT ON DATABASE
+        // is not supported, so no other shared object has one.
+        "shobj_description" => match (oid, a.get(1).and_then(format_text).as_deref()) {
+            (1, Some("pg_database")) => S("default template for new databases".to_string()),
+            (4, Some("pg_database")) => S("unmodifiable empty database".to_string()),
+            (5, Some("pg_database")) => S("default administrative connection database".to_string()),
+            _ => N,
+        },
         "has_schema_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_database_privilege"|"has_column_privilege"|
         "has_type_privilege"|"has_function_privilege"|"pg_has_role" => privilege(db,name,a)?,
         "pg_size_pretty" => S(pretty(number(v).unwrap_or(0))),
+        // Both built-in tablespaces live in the data directory.
+        "pg_tablespace_location" => if matches!(oid,1663|1664) { S(String::new()) } else { N },
+        "pg_database_size" => {
+            let found=match v {
+                S(n)=>Some(db.database_id(n)?),
+                _=>oid_arg(v)?.filter(|n|db.sec().databases.contains_key(n)),
+            };
+            let Some(id)=found else { return Ok(N); };
+            if !db.allowed(db.uid(),id,"database","connect","",false) && !db.sec().has(db.uid(),3375,"usage") {
+                return Err(SqlError::new("42501",format!("permission denied for database {}",db.sec().databases.get(&id).map_or("",|d|d.name.as_str()))));
+            }
+            L(db.store()?.space_bytes(id)?)
+        }
         "pg_relation_size"|"pg_table_size"|"pg_total_relation_size"|"pg_indexes_size" => {
             db.size(db.reg_oid("regclass",&s).unwrap_or(0),name)?
         }
@@ -376,11 +407,15 @@ fn privilege(db:&Engine,name:&str,a:&[Value]) -> Result<Value,SqlError> {
     let (id,kind)=match name {
         "pg_has_role"=>(role(obj)?,"role"),
         "has_database_privilege"=>{
-            if raw!=db.settings.database && raw!="16384" {
+            let found=match obj {
+                S(_)=>db.sec().databases.iter().find(|(_,d)|d.name==raw).map(|(&id,_)|id),
+                _=>oid_arg(obj)?.filter(|n|db.sec().databases.contains_key(n)),
+            };
+            let Some(id)=found else {
                 if !matches!(obj,S(_)) { return Ok(N); }
                 return Err(SqlError::new("3D000",format!("database \"{}\" does not exist",raw)));
-            }
-            (5,"database")
+            };
+            (id,"database")
         }
         "has_schema_privilege"=>{
             let Some(id)=db.reg_oid("regnamespace",&raw).filter(|n|db.spaces.contains_key(n)) else {

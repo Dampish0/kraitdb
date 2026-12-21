@@ -85,6 +85,9 @@ def clients(relay):
         a.start()
         with connect(0) as c:
             query(c, "create table ops(id int primary key, v text); insert into ops select i,md5(i::text) from generate_series(1,500) i")
+            query(c, "create database ops2")
+            with connect(0, database="ops2") as o:
+                query(o, "create table ops(id int primary key, v text); insert into ops select i,'ops2' from generate_series(1,50) i")
             standby.backup()
             standby.start(0)
             standby.logged("streaming from")
@@ -110,6 +113,8 @@ def clients(relay):
                 with connect(1) as r:
                     assert checksum(r) == expected
                     assert scalar(r, "pg_is_in_recovery()") == "f"
+                with connect(1, database="ops2") as r:
+                    assert scalar(r, "count(*) from ops where v='ops2'") == "50"
                 b.stop()
                 print(f"-F{fmt} -X {mode} slot={slot} source={source} pg_verifybackup -n and restart {expected}", flush=True)
         standby.stop()
@@ -488,7 +493,8 @@ def before_end():
         legacy = root / "legacy"
         shutil.copytree(b.db, legacy)
         control = (legacy / "krait.control").read_bytes()
-        assert len(control) == 37 and control[4:8] == struct.pack("<I", 2), control
+        # Version 3 (databases) keeps the version 2 layout.
+        assert len(control) == 37 and control[4:8] == struct.pack("<I", 3), control
         body = control[:4] + struct.pack("<I", 1) + control[8:25]
         (legacy / "krait.control").write_bytes(body + struct.pack("<I", crc32c(body)))
         result, _ = restore(legacy, root, dest, "time=" + after, n + 1)
@@ -496,6 +502,41 @@ def before_end():
         result, _ = restore(legacy, root, dest, "latest", n + 2)
         assert result.returncode == 0, result.stderr[-600:]
         print("time, xid, name and LSN targets before the backup end refused for a seed and a stopped standby")
+
+
+def databases():
+    """PITR to a restore point between two CREATE DATABASE commands
+    recovers exactly the first; replay before the point also undoes a
+    DROP DATABASE that came after it."""
+    with cluster() as (a, b, r):
+        root = a.db.parent
+        dest = root / "archive"
+        a.start(None, "--wal-archive", dest)
+        with connect(0) as c:
+            query(c, "create database gone")
+            b.backup()
+            query(c, "create database first")
+            with connect(0, database="first") as f:
+                query(f, "create table t(i int); insert into t values(1)")
+            scalar(c, "pg_create_restore_point('between')")
+            query(c, "create database second")
+            query(c, "drop database gone")
+            scalar(c, "pg_switch_wal()")
+            wait(lambda: int(scalar(c, "archived_count from pg_stat_archiver")) >= 1)
+        a.stop()
+        for target, expected in (("name=between", ["first", "gone"]), ("latest", ["first", "second"])):
+            r.db = root / f"restore-{target.split('=')[0]}"
+            shutil.copytree(b.db, r.db)
+            r.start(None, "--restore-from", dest, "--recovery-target", target, "--recovery-action", "promote")
+            with connect(2) as restored:
+                names = [x[0] for x in query(restored, "select datname from pg_database where datname in "
+                                             "('first','second','gone') order by 1").rows]
+                assert names == expected, (target, names)
+            with connect(2, database="first") as f:
+                assert scalar(f, "count(*) from t") == "1"
+            r.stop()
+            print("restored", target, names)
+        print("PITR between two CREATE DATABASE commands recovered exactly the first")
 
 
 if __name__ == "__main__":
@@ -508,6 +549,8 @@ if __name__ == "__main__":
         before_end()
     if mode in ("local", "recovery", "all"):
         recovery()
+    if mode in ("local", "databases", "all"):
+        databases()
     if mode in ("clients", "relay", "all"):
         if os.name == "nt":
             remote()

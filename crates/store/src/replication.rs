@@ -148,7 +148,9 @@ impl Store {
         // After promotion a primary restart expects registered files
         // to exist. Make new directory entries durable before that switch.
         if allocated { db.sync_base()?; }
-        s.heaps = registry(&db.pool, &mut present, s.next_rel)?;
+        let (heaps, names) = registry(&db.pool, &mut present, s.next_rel)?;
+        s.heaps = heaps;
+        s.names = names;
         s.horizon = end;
         db.pool.set_redo_lsn(end);
         if let Some(at) = checkpoint {

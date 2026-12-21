@@ -1,9 +1,9 @@
 # PostgreSQL 17 compatibility
 
 Durable Krait matches **3,851 of 3,919** PostgreSQL 17.11 statements in the
-sequential corpus. Comparison by file and statement retained all 3,837
-previous matches. Twelve gains cover row locking clauses and two cover
-lock_timeout.
+sequential corpus. Comparison by file and statement retained all 3,851
+previous matches, with no gains (multiple databases changed no corpus
+statement).
 
 | Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
 |---|---:|---:|---:|---:|---:|
@@ -29,6 +29,23 @@ SERIALIZABLE retains exclusive writer admission. SSI remains open.
 The [isolation runner](../tests/isolation/run.py) matched all 1,364
 steps in 126 schedules recorded on PostgreSQL 17.11. The admission
 test also drained 1,000 jobs exactly once across eight workers.
+
+## Databases
+
+[Several databases per cluster](databases.md) follow PostgreSQL 17:
+the 117-statement `databases` e2e case (CREATE/ALTER/DROP DATABASE,
+templates, CONNECT, settings, `\c` failures, cross-database names) and
+the createdb, dropdb, `psql -l`, `\l`, `\l+`, `\c`, `\conninfo`,
+`pg_dump -d` and `pg_dumpall` round trips match. Deviations:
+
+| Behaviour | Krait | PostgreSQL |
+|---|---|---|
+| Encodings other than UTF8, ICU, `OID` option | `0A000` (ICU and `OID` before the duplicate-name check) | accepted |
+| Unknown locale names with a template other than template0 | `22023` from the template check | `42809` (no such locale) |
+| `pg_database_size` | bytes of the database's own files | includes FSM, VM and directory overhead |
+| `pg_stat_database` counters | 0 (only `numbackends` is live) | counted |
+| `db.schema.name` inside routine bodies and views | `0A000` even for the current database | resolves the current database |
+| A login racing DROP DATABASE | admitted, then `3D000` at its first statement | refused at login (`3D000`) |
 
 ## Transport
 

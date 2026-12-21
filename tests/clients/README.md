@@ -33,3 +33,9 @@ reuses the connection. Both targets run stock pgbench at scale one,
 with four clients and 200 transactions per client in simple, extended
 and prepared mode. Use the same environment with
 `sh tests/clients/run.sh reference` for PostgreSQL.
+
+`databases.py` compares createdb, dropdb, `psql -l`, `\l`, `\l+`, `\c`
+and `\conninfo` with the reference, then restores `pg_dump -d` of one
+database and a full `pg_dumpall` into PostgreSQL and a second Krait. It
+needs two disposable Krait servers on `KRAIT_PORT` and
+`KRAIT_RESTORE_PORT` and the reference container in `KRAIT_REF_NAME`.

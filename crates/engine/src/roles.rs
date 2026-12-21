@@ -31,12 +31,50 @@ pub(super) struct Member {
     pub set: bool,
 }
 
+/// A cluster-wide database entry, keyed by OID in `Security::databases`.
+#[derive(Clone,Default)]
+pub(super) struct Database {
+    /// Shared catalog key. Equal to the OID except for the upgraded `krait`
+    /// (OID 16384, which the w15 allocator may have given to a role); 0 = OID.
+    pub key: u32,
+    pub name: String,
+    pub owner: u32,
+    pub encoding: String,
+    pub collate: String,
+    pub ctype: String,
+    /// `c` (libc) or `b` (builtin).
+    pub provider: String,
+    pub locale: String,
+    pub template: bool,
+    pub allow: bool,
+    pub limit: i32,
+}
+
+/// Settings applied at login: database 0 means every database, role 0
+/// every role (`pg_db_role_setting`).
+#[derive(Clone,Default)]
+pub(super) struct DbSetting {
+    pub database: u32,
+    pub role: u32,
+    /// In the order first set, as PostgreSQL keeps `setconfig`.
+    pub config: Vec<(String,String)>,
+}
+
 #[derive(Clone)]
 pub(super) struct Security {
     pub roles: BTreeMap<u32,Role>,
     pub members: BTreeMap<u32,Member>,
     pub acls: BTreeMap<u32,grants::Acl>,
+    /// Database ACLs by database OID. Database and relation OIDs may
+    /// coincide (the upgraded `krait` is 16384), so they are kept apart.
+    pub db_acls: BTreeMap<u32,grants::Acl>,
     pub policies: BTreeMap<u32,policies::Policy>,
+    pub databases: BTreeMap<u32,Database>,
+    pub db_settings: BTreeMap<u32,DbSetting>,
+    /// The database these definitions were loaded for.
+    pub database: u32,
+    /// Its owner, an implicit member of pg_database_owner.
+    pub owner: u32,
 }
 
 impl Default for Security {
@@ -48,7 +86,8 @@ impl Default for Security {
             roles.insert(oid, Role { name: name.to_string(), inherit: true, limit: -1, ..Role::default() });
         }
         roles.insert(6171,Role { name:"pg_database_owner".to_string(),inherit:true,limit:-1,..Role::default() });
-        Self { roles,members:BTreeMap::new(),acls:BTreeMap::new(),policies:BTreeMap::new() }
+        Self { roles,members:BTreeMap::new(),acls:BTreeMap::new(),db_acls:BTreeMap::new(),policies:BTreeMap::new(),
+            databases:BTreeMap::new(),db_settings:BTreeMap::new(),database:store::DEFAULT_SPACE,owner:10 }
     }
 }
 
@@ -75,7 +114,7 @@ impl Security {
         while let Some(id) = todo.pop() {
             if id == to { return true; }
             if !seen.insert(id) { continue; }
-            if id == 10 { todo.push(6171); }
+            if id == self.owner { todo.push(6171); }
             for m in self.members.values() {
                 if m.member == id && match mode { "set" => m.set,"usage" => m.inherit,_ => true } {
                     todo.push(m.role);
@@ -106,6 +145,18 @@ pub struct Admission {
     pub verifier: Option<auth::Verifier>,
     pub expired: bool,
     config: BTreeMap<String,String>,
+    /// The requested database, if it exists.
+    pub database: Option<DatabaseTarget>,
+}
+
+/// What login needs to know about the requested database.
+pub struct DatabaseTarget {
+    pub oid: u32,
+    pub allow: bool,
+    pub limit: i32,
+    /// Database-wide settings, then the role's settings in this database.
+    general: Vec<(String,String)>,
+    specific: Vec<(String,String)>,
 }
 
 impl Admission {
@@ -115,13 +166,18 @@ impl Admission {
         settings.session = name.to_string();
         settings.user = name.to_string();
         settings.identities = [self.oid;3];
+        // PostgreSQL precedence: role in database, role, database.
+        let none = Vec::new();
+        let (general,specific) = self.database.as_ref().map_or((&none,&none),|t| (&t.general,&t.specific));
+        for (k,v) in general { settings.run("set",k,Some(v))?; }
         for (k,v) in &self.config { settings.run("set",k,Some(v))?; }
+        for (k,v) in specific { settings.run("set",k,Some(v))?; }
         Ok(())
     }
 }
 
 impl Schema {
-    pub fn admission(&self,user: &str) -> Result<Admission,SqlError> {
+    pub fn admission(&self,user: &str,database: &str) -> Result<Admission,SqlError> {
         let s = &self.0.objects.security;
         // The legacy replication login is an alias for the bootstrap OID.
         let oid = if user == "postgres" { 10 } else { s.id(user).unwrap_or(0) };
@@ -132,8 +188,14 @@ impl Schema {
             let until = types::parse_in(Type::Timestamptz,&r.until,clock)?;
             types::compare(&until,&types::parse_in(Type::Timestamptz,"now",clock)?)? != Some(Ordering::Greater)
         };
+        let target = s.databases.iter().find(|(_,d)| d.name == database).map(|(&id,d)| {
+            let config = |db: u32,role: u32| s.db_settings.values().find(|x| x.database==db && x.role==role)
+                .map_or_else(Vec::new,|x| x.config.clone());
+            DatabaseTarget { oid:id,allow:d.allow,limit:d.limit,general:config(id,0),specific:config(id,oid) }
+        });
         Ok(Admission { oid,login:r.login,external:r.external,admin:r.admin,replication:r.replication,limit:r.limit,expired,
-            connect:self.0.allowed(oid,5,"database","connect","",false),
+            connect:target.as_ref().map_or(false,|t| self.0.allowed(oid,t.oid,"database","connect","",false)),
+            database:target,
             config:r.config.clone(),verifier:auth::Verifier::parse(&r.password),
             groups:s.roles.iter().filter(|(id,_)| s.reaches(oid,**id,"member")).map(|(_,r)| r.name.clone()).collect() })
     }
@@ -186,6 +248,10 @@ impl Engine {
         if matches!(verb.as_str(),"set"|"reset"|"show") {
             c.bump();
             return self.switch(c,&verb).map(Some);
+        }
+        if kind=="database" && matches!(verb.as_str(),"create"|"alter"|"drop") {
+            c.bump(); c.bump();
+            return self.database_command(c,&verb).map(Some);
         }
         let row = kind=="table" && (2..9).any(|i| c.word(i)=="row" && c.word(i+1)=="level");
         if !matches!(verb.as_str(),"grant"|"revoke"|"reassign") && !row &&
@@ -264,6 +330,15 @@ impl Engine {
             if id!=self.uid() || !matches!(c.word(0),"password"|"encrypted"|"set"|"reset"|"with") { self.manage(id,"alter")?; }
             (id,self.sec().roles.get(&id).cloned().ok_or_else(||missing(&name))?)
         };
+        if !create && c.eat("in") {
+            c.need("database")?;
+            let db = self.database_id(&c.id()?)?;
+            if !matches!(c.word(0),"set"|"reset") { return Err(c.bad()); }
+            self.manage(id,"alter")?;
+            let sql = c.until(&[]);
+            self.database_setting(db,id,&sql)?;
+            return Ok(QueryResult::command("ALTER ROLE".to_string()));
+        }
         if !create && c.eat("rename") {
             c.need("to")?;
             if self.settings.identities.contains(&id) || id<16384 {
@@ -461,13 +536,16 @@ impl Engine {
             self.manage(id,"drop")?;
             self.check_reserved(id)?;
             if id<16384 || self.settings.identities.contains(&id) { return Err(denied("current user cannot be dropped".to_string())); }
-            let deps=self.dependencies(id);
+            let mut deps=self.dependencies(id);
+            deps.extend(self.remote_dependencies(id)?);
             if !deps.is_empty() {
                 return Err(SqlError::new("2BP01",format!("role \"{}\" cannot be dropped because some objects depend on it",name))
                     .with_detail(deps.join("\n")));
             }
             let ids:Vec<_>=self.sec().members.iter().filter(|(_,m)| [m.member,m.role,m.grantor].contains(&id)).map(|(&i,_)|i).collect();
             for i in ids { self.objects.security.members.remove(&i); self.forget_security(i)?; }
+            let settings:Vec<_>=self.sec().db_settings.iter().filter(|(_,x)| x.role==id).map(|(&i,_)|i).collect();
+            for i in settings { self.objects.security.db_settings.remove(&i); self.forget_security(i)?; }
             self.objects.security.roles.remove(&id);
             self.forget_security(id)?;
         }

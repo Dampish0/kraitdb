@@ -46,10 +46,28 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
+| 200 | Database entry (cluster-wide), versions 1 and 2 |
+| 201 | Login settings for a database and role (cluster-wide), version 1 |
 | 241 | Routine, versions 1 through 3 |
 | 242 | Enabled trigger, versions 1 through 3 |
 | 243 | Disabled trigger, versions 1 through 3 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
+
+Catalog rows live in partitions: one per database plus the shared
+partition (database 0), which holds tags 140, 141, 200, 201 and the 142
+ACLs of databases. A pre-databases directory keeps its rows as system
+heap tag 1; the first start of this build moves roles, memberships and
+the database ACL to the shared partition (system heap tag 3) under their
+existing keys and the rest to database `krait` (16384). Tag 200 v1: version byte,
+name, owner u32, encoding, LC_COLLATE, LC_CTYPE, provider (`c` libc, `b`
+builtin), builtin locale, template flag, allow-connections flag and
+connection limit as u32 (i32). Key: the database OID. Tag 200 v2 (an
+upgraded `krait`, whose OID may also name an old object): the OID as u32
+after the version byte, then the v1 fields; the key is fresh and also
+keys the database's ACL. Tag 201 v1: version
+byte, database u32, role u32, a u16 count and that many name/value text
+pairs in the order set. Either may be 0 for "all". Layouts and the
+upgrade path: [databases](databases.md).
 
 Tag 160 extends the v6 table layout. Views and named types still use their
 existing envelopes. Tables without the new features continue to use tag 6.

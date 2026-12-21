@@ -741,8 +741,80 @@ def measure():
             follower.stop(True)
 
 
+def databases():
+    """A standby built from a base backup taken while databases are created
+    follows CREATE/DROP DATABASE and writes in every database, refuses
+    logins to dropped ones, and keeps all of them after promotion."""
+    def rows(i, db, sql):
+        with connect(i, database=db) as c:
+            return query(c, sql).rows
+
+    with cluster() as (a, b, _):
+        a.start()
+        with connect(0) as p:
+            query(p, "create database tpl is_template true")
+            with connect(0, database="tpl") as t:
+                query(t, "create table seed(k int primary key); insert into seed values(1)")
+            for d in ("r1", "r2"):
+                query(p, f"create database {d} template tpl")
+                with connect(0, database=d) as t:
+                    query(t, f"create table t(k int primary key, v text); insert into t values(1,'{d}')")
+            with ThreadPoolExecutor(1) as pool:
+                backup = pool.submit(b.backup)
+                wait(lambda: any((b.db / "base").glob("[0-9]*")))
+                query(p, "create database r3 template tpl")
+                with connect(0, database="r2") as t:
+                    query(t, "insert into t values(2,'r2')")
+                backup.result()
+            b.start(0)
+            b.logged("streaming from")
+            with connect(0, database="r3") as t:
+                query(t, "create table t(k int primary key, v text); insert into t values(1,'r3')")
+            query(p, "drop database r1")
+            query(p, "create database r4 template tpl")
+            with connect(1) as r:
+                caught_up(p, r)
+                names = [x[0] for x in query(r, "select datname from pg_database order by datname").rows]
+                assert names == ["krait", "postgres", "r2", "r3", "r4", "template0", "template1", "tpl"], names
+            assert rows(1, "r2", "select * from t order by k") == [["1", "r2"], ["2", "r2"]]
+            assert rows(1, "r3", "select * from t order by k") == [["1", "r3"]]
+            assert rows(1, "r4", "select * from seed") == [["1"]]
+            try:
+                connect(1, database="r1").close()
+                raise AssertionError("dropped database accepted a login")
+            except pgclient.ServerError as e:
+                assert e.fields.get("C") == "3D000", e.fields
+            # Writes in every database keep streaming; same-named tables stay apart.
+            with connect(1, database="r3") as standby:
+                for n in range(2, 40):
+                    for d in ("r2", "r3"):
+                        with connect(0, database=d) as t:
+                            query(t, f"insert into t values({n+1},'{d}')")
+                with connect(1) as r:
+                    caught_up(p, r)
+                assert scalar(standby, "count(*) from t where v='r3'") == "39"
+                error(standby, "insert into t values(0,'x')", "25006")
+            assert rows(1, "r2", "select count(*) from t") == [["40"]]
+        a.stop()
+        with connect(1) as r:
+            assert scalar(r, "pg_promote()") == "t"
+        with connect(1, database="r4") as t:
+            query(t, "create table after(i int); insert into after values(1)")
+        with connect(1) as r:
+            query(r, "drop database r2")
+            query(r, "create database r5")
+        assert rows(1, "r5", "select count(*) from pg_class where relname='seed'") == [["0"]]
+        b.stop()
+        b.start()
+        assert rows(1, "r4", "select * from after") == [["1"]]
+        names = [x[0] for x in rows(1, "krait", "select datname from pg_database where datname like 'r%' order by 1")]
+        assert names == ["r3", "r4", "r5"], names
+        b.stop()
+    print("standby followed CREATE/DROP DATABASE across a base backup, writes in 3 databases, promotion")
+
+
 if __name__ == "__main__":
-    cases = (baseline, wire, converge, restarts, failover, slots, measure)
+    cases = (baseline, wire, converge, restarts, failover, slots, databases, measure)
     chosen = sys.argv[1:] or [f.__name__ for f in cases]
     for name in chosen:
         next(f for f in cases if f.__name__ == name)()
