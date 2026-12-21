@@ -3,7 +3,63 @@
 use super::*;
 use std::io::Read;
 
+pub(super) fn timestamp() -> Result<u64, SqlError> {
+    let elapsed = std::time::UNIX_EPOCH.try_elapsed().map_err(io)?;
+    u64::try_from(elapsed.as_micros()).ok().and_then(|n| n.checked_sub(946684800000000)).ok_or_else(offline)
+}
+
 impl Store {
+    pub fn writer_xid(&self) -> Option<u64> {
+        self.inner.lock().ok()?.active.and_then(|(xid, last)| if last == 0 { None } else { Some(xid) })
+    }
+
+    /// Last commit timestamp through the current WAL end (None: unknown)
+    /// and the next transaction ID. At a replica's received position no
+    /// transaction is open, so every lower ID was decided before it.
+    pub fn consistent(&self) -> Result<(Option<u64>, u64), SqlError> {
+        let s = self.inner.lock()?;
+        Ok((self.inner.wal.last_commit()?, s.next_xid))
+    }
+
+    /// The caller holds the installer. Preserve contiguous record framing
+    /// across the switch, including the case of a tail shorter than a header.
+    /// Each filler record is appended under the state lock, which orders
+    /// it against checkpoints, but written and synced after releasing it.
+    pub fn mark_wal(&self, name: Option<&str>) -> Result<u64, SqlError> {
+        let wal = &self.inner.wal;
+        let size = self.inner.options.segment_size;
+        let recovering = || SqlError::new("55000", "recovery is in progress".to_string());
+        if let Some(label) = name {
+            if label.is_empty() || label.len() > 63 {
+                return Err(SqlError::new("22023", "restore point name must be 1 to 63 bytes".to_string()));
+            }
+            let s = self.inner.lock()?;
+            if s.replica { return Err(recovering()); }
+            let at = wal.append(&wal::Record::new(0, 0, Kind::RestorePoint(label.to_string())))?;
+            drop(s);
+            wal.flush_to(at)?;
+            return Ok(at);
+        }
+        loop {
+            let s = self.inner.lock()?;
+            if s.replica { return Err(recovering()); }
+            let at = wal.end_lsn()?;
+            if at % size == 0 {
+                drop(s);
+                wal.flush_to(at)?;
+                return Ok(at);
+            }
+            let mut left = size.saturating_sub(at % size);
+            if left < 26 { left = left.checked_add(size).ok_or_else(corrupt)?; }
+            let mut n = left.min(wal::MAX_RECORD as u64);
+            if n < left && left.saturating_sub(n) < 26 { n = n.saturating_sub(26); }
+            let pad = n.checked_sub(26).ok_or_else(corrupt)?;
+            let end = wal.append(&wal::Record::new(0, 0, Kind::Padding(pad as usize)))?;
+            drop(s);
+            wal.flush_to(end)?;
+        }
+    }
+
     pub fn position(&self) -> Result<u64, SqlError> {
         self.inner.wal.end_lsn()
     }
@@ -56,7 +112,7 @@ impl Store {
                 active = Some(rec.xid);
             }
             match &rec.kind {
-                Kind::Commit | Kind::Abort => { active = None; decision = true; }
+                Kind::Commit | Kind::CommitAt(_) | Kind::Abort => { active = None; decision = true; }
                 Kind::Checkpoint { redo_lsn, next_xid, next_rel, active_xids, .. } => {
                     if !active_xids.is_empty() || *redo_lsn != at { return Err(corrupt()); }
                     checkpoint = Some(at);
@@ -74,7 +130,7 @@ impl Store {
         Ok((checkpoint, decision))
     }
 
-    pub fn replay(&self, from: u64, checkpoint: Option<u64>) -> Result<(), SqlError> {
+    pub fn replay(&self, from: u64, checkpoint: Option<u64>, keep: u64) -> Result<(), SqlError> {
         let db = &self.inner;
         let mut s = db.state.lock().map_err(|_| offline())?;
         if !s.failed || !s.replica || s.active.is_some() { return Err(offline()); }
@@ -98,10 +154,13 @@ impl Store {
         if let Some(at) = checkpoint {
             for &rel in s.heaps.keys() { db.pool.files().sync(rel)?; }
             db.sync_base()?;
-            Control { checkpoint_lsn: at, redo_lsn: at, clean_shutdown: false }.write(&db.dir)?;
+            // The commit time covers the whole installed range, which
+            // recovery always rescans from this checkpoint.
+            let commit_time = db.wal.last_commit()?;
+            Control { checkpoint_lsn: at, redo_lsn: at, clean_shutdown: false, commit_time }.write(&db.dir)?;
             s.base = at;
             s.checkpoint = at;
-            db.wal.prune(at)?;
+            db.wal.prune(at.min(keep))?;
         }
         s.failed = false;
         Ok(())

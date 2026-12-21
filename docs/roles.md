@@ -6,7 +6,7 @@ The bootstrap login is `krait` (OID 10). The historical replication
 login `postgres` maps to the same administrator. Protect **both** names
 in [HBA](auth.md). Without HBA, a client can claim either name.
 There is one physical database, so its ACL applies to every startup
-database alias. Use a protected transport. Krait has no TLS.
+database alias. Use a protected transport such as [native TLS](tls.md).
 
 ```sql
 CREATE ROLE reporting;
@@ -33,6 +33,14 @@ applies to password checks. CONNECTION LIMIT counts ordinary sessions
 per catalog OID and exempts superusers. Role defaults apply at login.
 The users file overrides the verifier and can bootstrap file-only users.
 See [authentication](auth.md) for precedence and mock exchanges.
+
+## Operations roles
+
+Grant pg_read_all_stats (3375) only to monitoring accounts that may see
+other sessions' SQL, which can include credentials. pg_signal_backend
+(4200) permits cancellation and termination of other non-superuser
+backends. These permissions follow INHERIT. See [operations](backup.md)
+for visibility, timeouts and SQLSTATEs.
 
 ## Membership and ownership
 

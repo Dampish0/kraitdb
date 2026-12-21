@@ -1477,11 +1477,22 @@ impl<'a> Binder<'a> {
                 let ty = if name == "pg_get_serial_sequence" { Type::Text } else { Type::Int8 };
                 Ok(Bound::new(Kind::Call(name.to_string(), args), ty, pos))
             }
-            ("pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
+            ("pg_cancel_backend", 1) | ("pg_terminate_backend", 1 | 2) => {
+                let func = if name == "pg_cancel_backend" { "pg_cancel_backend" } else { "pg_terminate_backend" };
+                let mut args = Vec::new();
+                for (i, arg) in bound.into_iter().enumerate() {
+                    args.push(self.coerce_implicit(arg, if i == 0 { Type::Int4 } else { Type::Int8 })?);
+                }
+                Ok(Bound::new(Kind::Func(Func::Replication(func), args), Type::Bool, pos))
+            }
+            ("pg_create_restore_point", 1) |
+            ("pg_switch_wal" | "pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
                 | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "krait_replication_status", 0)
             | ("pg_create_physical_replication_slot" | "pg_drop_replication_slot", 1) => {
                 let (func, ty) = match name {
                     "pg_is_in_recovery" => ("pg_is_in_recovery", Type::Bool),
+                    "pg_switch_wal" => ("pg_switch_wal", Type::Text),
+                    "pg_create_restore_point" => ("pg_create_restore_point", Type::Text),
                     "pg_promote" => ("pg_promote", Type::Bool),
                     "pg_last_wal_receive_lsn" => ("pg_last_wal_receive_lsn", Type::Text),
                     "pg_last_wal_replay_lsn" => ("pg_last_wal_replay_lsn", Type::Text),

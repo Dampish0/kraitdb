@@ -58,9 +58,9 @@ fn publish(wal: &Wal, at: Lsn, snapshot: Kind, prune: bool) -> Result<Lsn, SqlEr
     let redo = validate(&snapshot, at)?;
     let mut record = Record::new(0, 0, snapshot);
     record.flags = prune as u8;
-    let end = wal.append_frame(&record, Some(at))?;
+    let (end, commit_time) = wal.append_noting(&record, Some(at))?;
     wal.flush_to(end)?;
-    wal.publish(&Control { checkpoint_lsn: at, redo_lsn: redo, clean_shutdown: false })?;
+    wal.publish(&Control { checkpoint_lsn: at, redo_lsn: redo, clean_shutdown: false, commit_time })?;
     if prune {
         wal.segments.prune(redo)?;
     }
@@ -158,7 +158,7 @@ impl Analysis {
             }
             if rec.xid != 0 {
                 let status = match rec.kind {
-                    Kind::Commit => Txn::Committed,
+                    Kind::Commit | Kind::CommitAt(_) => Txn::Committed,
                     Kind::Abort => Txn::Aborted,
                     _ => Txn::Active(lsn),
                 };
@@ -200,7 +200,8 @@ pub fn recover_with_segment_size<H: RecoveryHandler>(
     let mut scan = Reader::with_segment_size(dir, control.map_or(0, |c| c.checkpoint_lsn), size)?;
     let table = Analysis::scan(&mut scan, control)?;
     let mut report = table.report(scan.position());
-    let wal = Wal::resume(segments, report.end_lsn)?;
+    // A temporary writer for undo's CLRs and aborts; it publishes no checkpoint.
+    let wal = Wal::resume(segments, report.end_lsn, None)?;
     let from = control.map_or(0, |c| c.redo_lsn);
     let first_page = table.dirty.values().copied().min().unwrap_or(report.end_lsn);
     redo(dir, size, from, first_page, handler, &mut report)?;

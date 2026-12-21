@@ -7,6 +7,7 @@ rattle_library(
         "//crates/auth",
         "//crates/tls",
         "//crates/crc32c",
+        "//crates/crypto",
         "//crates/store",
         "//crates/types",
         "//crates/types/sqlbase",

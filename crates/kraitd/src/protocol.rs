@@ -156,6 +156,8 @@ struct Portal {
 }
 
 struct Session<'a> {
+    registry: &'a Registry,
+    stopped: Arc<AtomicBool>,
     batch: batch::Batch<'a>,
     skip: bool,
     statements: BTreeMap<String, Arc<Prepared>>,
@@ -460,6 +462,7 @@ impl<'a> Session<'a> {
             Frontend::Query(text) => {
                 self.statements.remove("");
                 self.portals.remove("");
+                self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
                 let statements = statements(&self.text)?;
                 if statements.is_empty() {
@@ -480,6 +483,7 @@ impl<'a> Session<'a> {
                 }
             }
             Frontend::Parse(name, text, types) => {
+                self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
                 if name.is_empty() { self.statements.remove(""); }
                 let mut stmts = statements(&self.text)?;
@@ -507,6 +511,7 @@ impl<'a> Session<'a> {
             Frontend::Execute(name, limit) => {
                 let mut p = self.portals.remove(&name).ok_or_else(|| no_portal(&name))?;
                 let prepared = &p.prepared;
+                self.registry.running(self.batch.settings.pid, &prepared.text);
                 self.text = prepared.text.clone();
                 let mut keep = true;
                 if let Some(stmt) = &prepared.statement {
@@ -556,6 +561,7 @@ impl<'a> Session<'a> {
             let (tag, body) = frame(stream)?;
             if self.skip && tag != b'S' && tag != b'X' { continue; }
             self.batch.cancel.store(false, Ordering::Relaxed);
+            if self.stopped.load(Ordering::Acquire) { return Err(Failure::End); }
             self.context = None;
             let decoded = wire::decode(tag, &body);
             drop(body);
@@ -563,6 +569,7 @@ impl<'a> Session<'a> {
                 Ok(msg) => self.dispatch(stream, &mut out, msg),
                 Err(e) => Err(e.into()),
             };
+            if self.stopped.load(Ordering::Acquire) { return Err(Failure::End); }
             let failed = match result {
                 Ok(()) => false,
                 Err(Failure::Sql(error)) => {
@@ -589,6 +596,8 @@ impl<'a> Session<'a> {
             }
             reported = self.batch.settings.clone();
             if tag == b'Q' || tag == b'S' {
+                self.registry.idle(self.batch.settings.pid, self.batch.status, self.batch.writer_xid(),
+                    self.batch.settings.application_name());
                 wire::put_ready_for_query(&mut out, self.batch.status);
             }
             if failed || matches!(tag, b'Q' | b'S' | b'H') || out.len() >= OUTPUT_LIMIT {
@@ -602,8 +611,8 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32) -> io::Result<()> {
-    let mut session = Session {
+pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
+    let mut session = Session { registry, stopped,
         batch: batch::Batch::new(shared, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };

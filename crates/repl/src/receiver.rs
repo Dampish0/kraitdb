@@ -50,12 +50,23 @@ fn receive(node: &Node, host: &dyn Host, address: &str, slot: Option<&str>, dela
     host.install(&history, &mut pending, at, at)?;
     eprintln!("streaming from {} at {} timeline {}", address, lsn(at), history.timeline());
     *delay = 50;
+    let addr = sock.peer_addr().map_err(io)?;
+    node.lock()?.receiver = Some(Receiver { start: at, timeline: history.timeline(), slot: slot.map(str::to_string),
+        host: addr.ip().to_string(), port: i32::from(addr.port()), written: at, flushed: at,
+        latest: primary, ..Receiver::default() });
     let mut written = at;
     let mut target = at;
     while node.standby() {
         let (tag, bytes) = frame(&mut sock, CHUNK + 25)?;
         if tag != b'd' { return Err(bad()); }
         let (kind, mut body) = bytes.split_first().ok_or_else(bad)?;
+        if let Some(r) = node.lock()?.receiver.as_mut() {
+            let mut fields = body;
+            if *kind == b'w' { long(&mut fields)?; }
+            r.latest = long(&mut fields)?;
+            r.sent = long(&mut fields)?;
+            r.receipt = now();
+        }
         match *kind {
             b'k' if body.len() == 17 => {
                 if long(&mut body)? < at { return Err(bad()); }
@@ -81,6 +92,7 @@ fn receive(node: &Node, host: &dyn Host, address: &str, slot: Option<&str>, dela
             }
             _ => return Err(bad()),
         }
+        if let Some(r) = node.lock()?.receiver.as_mut() { r.written = written; r.flushed = at; }
         reply(&mut sock, at)?;
     }
     Ok(())
@@ -89,7 +101,9 @@ fn receive(node: &Node, host: &dyn Host, address: &str, slot: Option<&str>, dela
 pub fn follow(node: &Node, host: &dyn Host, address: &str, slot: Option<&str>) {
     let mut delay = 50;
     while node.standby() {
-        if let Err(e) = receive(node, host, address, slot, &mut delay) {
+        let result = receive(node, host, address, slot, &mut delay);
+        if let Ok(mut s) = node.lock() { s.receiver = None; }
+        if let Err(e) = result {
             if !node.standby() { break; }
             eprintln!("wal receiver: {} {} (retry in {} ms)", e.code, e.message, delay);
             std::thread::sleep(Duration::from_millis(delay));

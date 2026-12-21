@@ -36,7 +36,8 @@ def connect():
 def server(root, stop=signal.SIGTERM):
     log = root / "log"
     with log.open("wb") as out:
-        proc = subprocess.Popen([*CMD, root / "db"], stdout=out, stderr=out)
+        archive = ["--wal-archive", root / "archive"] if os.getenv("KRAIT_TEST_ARCHIVE") else []
+        proc = subprocess.Popen([*CMD, root / "db", *archive], stdout=out, stderr=out)
         try:
             deadline = time.monotonic() + 60
             while proc.poll() is None and time.monotonic() < deadline:

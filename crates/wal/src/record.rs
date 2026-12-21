@@ -11,6 +11,10 @@ pub const MAX_RECORD: usize = 4 * 1024 * 1024;
 pub enum Kind {
     PageRedo { rel: u32, page_no: u32, payload: Vec<u8> },
     Commit,
+    /// Version two decisions carry UTC microseconds since 2000.
+    CommitAt(u64),
+    RestorePoint(String),
+    Padding(usize),
     Abort,
     /// redo_lsn is a scan boundary. rec_lsn and last_lsn are record ends.
     Checkpoint {
@@ -48,6 +52,10 @@ impl Record {
         let (tag, size) = match &self.kind {
             Kind::PageRedo { payload, .. } => (1, payload.len().checked_add(8)),
             Kind::Commit => (2, Some(0)),
+            Kind::CommitAt(_) => (7, Some(8)),
+            Kind::RestorePoint(name) if !name.is_empty() && name.len() <= 63 => (8, Some(name.len())),
+            Kind::RestorePoint(_) => return Err(bad_record()),
+            Kind::Padding(n) => (9, Some(*n)),
             Kind::Abort => (3, Some(0)),
             Kind::Checkpoint { dirty_pages, active_xids, .. } => {
                 let items = dirty_pages.len().checked_add(active_xids.len()).ok_or_else(too_large)?;
@@ -99,6 +107,9 @@ impl Record {
                 out.extend_from_slice(&original_start.to_le_bytes());
                 out.extend_from_slice(&undo_next_lsn.to_le_bytes());
             }
+            Kind::CommitAt(t) => out.extend_from_slice(&t.to_le_bytes()),
+            Kind::RestorePoint(name) => out.extend_from_slice(name.as_bytes()),
+            Kind::Padding(_) => out.resize(len, 0),
             Kind::Commit | Kind::Abort => {}
         }
         let crc = crc32c::crc32c(&out);
@@ -125,6 +136,16 @@ impl Record {
         let kind = match tag {
             1 => Kind::PageRedo { rel: input.word()?, page_no: input.word()?, payload: input.rest()? },
             2 => Kind::Commit,
+            7 if xid != 0 => Kind::CommitAt(input.long()?),
+            8 if xid == 0 && !input.0.is_empty() && input.0.len() <= 63 => {
+                Kind::RestorePoint(String::from_utf8(input.rest()?).map_err(|_| bad_record())?)
+            }
+            9 if xid == 0 && input.0.iter().all(|b| *b == 0) => {
+                let n = input.0.len();
+                input.take(n)?;
+                Kind::Padding(n)
+            }
+            7..=9 => return Err(bad_record()),
             3 => Kind::Abort,
             4 => input.checkpoint()?,
             5 => Kind::Logical { payload: input.rest()? },

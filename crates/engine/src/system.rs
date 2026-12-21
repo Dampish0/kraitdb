@@ -509,11 +509,76 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
 }
 
 impl Engine {
+    fn statistics(&self, node: &repl::Node, rows: &mut Rows, name: &str) -> Result<(), SqlError> {
+        let stamp = |n: u64| if n == 0 { N } else {
+            types::Temporal::recv(types::TimeKind::Timestamptz, &n.to_be_bytes()).map(Value::Temporal).unwrap_or(N)
+        };
+        let all = self.sec().has(self.uid(), 3375, "usage");
+        if name == "pg_stat_archiver" {
+            let s = node.archiver_stats()?;
+            rows.push(&[("archived_count",Value::Int8(s.archived)),("failed_count",Value::Int8(s.failed)),
+                ("last_archived_wal",s.last.map_or(N,Value::Text)),("last_archived_time",stamp(s.time)),
+                ("last_failed_wal",s.failure.map_or(N,Value::Text)),("last_failed_time",stamp(s.failed_at))]);
+            return Ok(());
+        }
+        if name == "pg_stat_wal_receiver" {
+            if let Some(r) = node.receiver()? {
+                if !all { rows.push(&[("pid",I(2000000001))]); return Ok(()); }
+                rows.push(&[("pid",I(2000000001)),("status",text("streaming")),
+                    ("receive_start_lsn",Value::Text(repl::lsn(r.start))),("receive_start_tli",I(r.timeline as i32)),
+                    ("written_lsn",Value::Text(repl::lsn(r.written))),("flushed_lsn",Value::Text(repl::lsn(r.flushed))),
+                    ("received_tli",I(r.timeline as i32)),("last_msg_send_time",stamp(r.sent)),
+                    ("last_msg_receipt_time",stamp(r.receipt)),("latest_end_lsn",Value::Text(repl::lsn(r.latest))),
+                    ("slot_name",r.slot.map_or(N,Value::Text)),("sender_host",Value::Text(r.host)),("sender_port",I(r.port))]);
+            }
+            return Ok(());
+        }
+        let sessions = node.sessions.list();
+        let senders = node.senders()?;
+        for r in sessions {
+            let visible = all || self.sec().has(self.uid(),r.role,"usage");
+            let mut fields = vec![("pid",I(r.pid as i32)),("usesysid",id(r.role)),
+                ("usename",text(self.sec().name(r.role))),("application_name",text(&r.application))];
+            if !r.database.is_empty() {
+                fields.push(("datid",id(16384)));
+                fields.push(("datname",text(&r.database)));
+            }
+            if visible {
+                fields.push(("client_addr",types::Inet::parse(types::NetKind::Inet,&r.addr).map(Value::Inet).unwrap_or(N)));
+                fields.push(("client_port",I(i32::from(r.port))));
+                fields.push(("backend_start",stamp(r.start)));
+            }
+            if name == "pg_stat_replication" {
+                let Some(p) = senders.iter().find(|p| p.pid == r.pid) else { continue; };
+                if visible {
+                    fields.extend_from_slice(&[("state",text(&p.state)),("sync_state",text(&p.sync)),("sent_lsn",text(&p.sent)),
+                        ("write_lsn",text(&p.write)),("flush_lsn",text(&p.flush)),("replay_lsn",text(&p.apply)),
+                        ("reply_time",stamp(p.reply)),("sync_priority",I(if p.sync == "async" { 0 } else { 1 }))]);
+                }
+            } else if visible {
+                fields.extend_from_slice(&[("state",text(&r.state)),("backend_type",text(&r.backend)),
+                    ("xact_start",stamp(r.transaction)),("query_start",stamp(r.query_start)),("state_change",stamp(r.changed)),
+                    ("query",text(&r.query)),("backend_xid",r.xid.map_or(N,|x| text(&x.to_string())))]);
+                if let Some((kind, event)) = &r.wait {
+                    fields.push(("wait_event_type",text(kind)));
+                    fields.push(("wait_event",text(event)));
+                }
+            } else {
+                fields.push(("query",text("<insufficient privilege>")));
+            }
+            rows.push(&fields);
+        }
+        if name == "pg_stat_activity" {
+            if node.receiver()?.is_some() { rows.push(&[("pid",I(2000000001)),("backend_type",text("walreceiver"))]); }
+            if node.archiving()? { rows.push(&[("pid",I(2000000002)),("backend_type",text("archiver"))]); }
+        }
+        Ok(())
+    }
+
     pub(super) fn system_rows(&self,table: &Table) -> Result<Vec<Row>,SqlError> {
         let mut rows = Rows { table,rows: Vec::new() };
         let name = table.name.as_str();
         let db = &self.settings.database;
-        let user = &self.settings.user;
         match name {
             "pg_type" => type_rows(&mut rows),
             "pg_proc" | "routines" | "parameters" => {
@@ -608,11 +673,9 @@ impl Engine {
                     ("cipher",if suite.is_empty() {N} else {text(suite)}),
                     ("bits",if suite.is_empty() {N} else {I(bits)})]);
             }
-            "pg_stat_activity" => rows.push(&[
-                ("client_addr",types::Inet::parse(types::NetKind::Inet,&self.settings.client_addr).map(Value::Inet).unwrap_or(N)),
-                ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(16384)),("datname",text(db)),
-                ("usesysid",id(10)),("usename",text(user)),("state",text("active")),("backend_type",text("client backend")),
-                ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]),
+            "pg_stat_activity" | "pg_stat_archiver" | "pg_stat_replication" | "pg_stat_wal_receiver" => {
+                if let Some(node) = &self.replication { self.statistics(node, &mut rows, name)?; }
+            }
             "pg_settings" => for (k,v) in self.settings.values.iter() {
                 rows.push(&[("name",text(k)),("setting",text(v)),("context",text("user")),("vartype",text("string"))]);
             }

@@ -166,9 +166,10 @@ impl repl::Host for Shared {
         self.node.snapshot(&self.store, pid)
     }
 
-    fn stop_backup(&self) -> Result<u64, SqlError> {
+    fn stop_backup(&self) -> Result<(u64, Option<u64>), SqlError> {
         let _lease = self.gate.enter(|| Ok(()))?;
-        self.node.publish(&self.store)
+        let stop = self.node.publish(&self.store)?;
+        Ok((stop, self.store.consistent()?.0))
     }
 
     fn install(&self, history: &repl::History, input: &mut std::fs::File, start: u64, end: u64)
@@ -228,6 +229,10 @@ impl<'a> Batch<'a> {
 
     pub fn recoverable(&self) -> bool {
         !self.invalid && self.saved.is_some() && self.db.as_ref().map_or(false, Engine::has_savepoints)
+    }
+
+    pub fn writer_xid(&self) -> Option<u64> {
+        self.lease.as_ref().and_then(|_| self.shared.store.writer_xid())
     }
 
     pub fn standby(&self) -> bool { self.shared.node.standby() }
@@ -306,7 +311,7 @@ impl<'a> Batch<'a> {
             let safe = effects.read_safe(text);
             let root = self.shared.lock();
             if root.version == version {
-                let read = safe && usable(&root);
+                let read = safe && (usable(&root) || root.image.is_some() && root.barrier && crate::activity::monitor(text));
                 return (root, read);
             }
         }

@@ -34,7 +34,12 @@ On its own, this work gained 18 statements over the 3,751-match baseline
 [Native TLS 1.3](tls.md) is experimental and disabled by default.
 Krait supports SSLRequest, PostgreSQL 17 direct TLS with ALPN `postgresql`,
 SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
-`pg_stat_ssl` and `pg_stat_activity` cover the current session only.
+`pg_stat_ssl` covers the current session. [Operations](backup.md) includes
+live `pg_stat_activity`, backend signals, physical sender and receiver
+views, archival recovery and PostgreSQL 17 base backup transport.
+WAL and data files remain Krait-specific. A recovery target before the
+backup end fails with PostgreSQL's message as 55000 (PostgreSQL: FATAL,
+no SQLSTATE); a missing target also fails as 55000.
 No TLS 1.2, RSA certificates, client certificates or session tickets.
 
 ## SQL and DDL

@@ -104,7 +104,7 @@ impl Meta {
         Ok(Meta { history, received, timestamp, slots })
     }
 
-    pub fn write(&self, dir: &str) -> Result<(), SqlError> {
+    pub fn encode(&self) -> Result<String, SqlError> {
         let at = self.received.map(|n| n.to_string()).unwrap_or_else(|| "-".to_string());
         let mut body = format!("K1 {} {} {}", self.history.id, at, self.timestamp);
         for (name, pos) in &self.slots { body.push_str(&format!("\n{} {}", name, pos)); }
@@ -112,6 +112,11 @@ impl Meta {
         body.push_str(&self.history.text(self.history.timeline())?);
         let text = format!("{}\n{}", crc32c::crc32c(body.as_bytes()), body);
         if text.len() > 1048576 { return Err(invalid()); }
+        Ok(text)
+    }
+
+    pub fn write(&self, dir: &str) -> Result<(), SqlError> {
+        let text = self.encode()?;
         let path = format!("{}/krait.replication", dir);
         let tmp = format!("{}.tmp", path);
         let mut f = File::create(&tmp).map_err(io)?;
