@@ -465,6 +465,36 @@ impl Events {
         Ok(self.result)
     }
 
+    /// Move what another action of the same MERGE queued for its last row
+    /// here, so one statement has one ordered AFTER ROW and RI queue.
+    pub fn absorb(&mut self, other: &mut Events) {
+        self.after.append(&mut other.after);
+        self.edits.append(&mut other.edits);
+        self.result.rows.append(&mut other.result.rows);
+        self.result.typed_rows.append(&mut other.result.typed_rows);
+        self.count = self.count.saturating_add(std::mem::take(&mut other.count));
+        if let (Some(mine),Some(theirs)) = (&mut self.route,&mut other.route) { mine.base.absorb(&mut theirs.base); }
+    }
+
+    /// Fire what MERGE queued. `actions` is in BEFORE STATEMENT order
+    /// (insert, update, delete), `main` indexes the one that absorbed the
+    /// others, and AFTER STATEMENT runs in the reverse order.
+    pub fn finish_merge(db: &mut Engine, mut actions: [Option<Events>;3], main: usize) -> Result<QueryResult,SqlError> {
+        let Some(mut first) = actions.get_mut(main).and_then(Option::take) else { return Err(no_transaction()); };
+        if let Some(route) = &mut first.route { route.base.fire_rows(db)?; }
+        for (i,action) in actions.iter().enumerate().rev() {
+            let action = if i == main { Some(&first) } else { action.as_ref() };
+            if let Some(route) = action.and_then(|a|a.route.as_ref()) { route.base.statement(db,false)?; }
+        }
+        first.route = None;
+        first.fire_rows(db)?;
+        for (i,action) in actions.iter().enumerate().rev() {
+            if let Some(a) = if i == main { Some(&first) } else { action.as_ref() } { a.statement(db,false)?; }
+        }
+        first.result.tag = format!("MERGE {}",first.count);
+        Ok(first.result)
+    }
+
     pub fn finish(mut self, db: &mut Engine) -> Result<QueryResult,SqlError> {
         self.fire(db)?;
         let prefix = if self.op == "INSERT" { "INSERT 0" } else { self.op };

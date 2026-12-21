@@ -710,17 +710,23 @@ impl Engine {
     }
 
     pub(super) fn plan_branch(&self, s: &Select, outer: Option<&Scope>, hidden: Option<&Scope>, resolve_unknown: bool) -> Result<Plan, SqlError> {
-        self.plan_query(s,outer,hidden,resolve_unknown,None)
+        self.plan_query(s,outer,hidden,resolve_unknown,None,None)
     }
 
     /// RETURNING checks each referenced column. An automatic view rewrite
     /// binds its mapping first and checks the actual read/write sets later.
     pub(super) fn target_plan(&self,s:&Select,table:&Table,mapping:bool) -> Result<Plan,SqlError> {
-        self.plan_query(s,None,None,true,Some((table,mapping)))
+        self.plan_query(s,None,None,true,Some((table,mapping)),None)
+    }
+
+    /// MERGE's RETURNING reads a namespace the caller built (target and
+    /// source in one row), so there is no FROM list to bind.
+    pub(super) fn merge_returning(&self,s:&Select,namespace:Scope) -> Result<Plan,SqlError> {
+        self.plan_query(s,None,None,true,None,Some(namespace))
     }
 
     fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
-        resolve_unknown: bool,target:Option<(&Table,bool)>) -> Result<Plan,SqlError> {
+        resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
         let depth = hidden.map_or(0,|s| s.plan_depth).max(outer.map_or(0,|s| s.plan_depth));
         if depth >= 80 {
             return Err(SqlError::new("54001","stack depth limit exceeded".to_string()));
@@ -741,7 +747,10 @@ impl Engine {
             env.ctes.insert(c.name.name.clone(), (at, slots));
             ctes.push((at, plan));
         }
-        let (mut namespace, mut inputs) = if let Some((table,mapping))=target {
+        let returning = preset.is_some();
+        let (mut namespace, mut inputs) = if let Some(scope)=preset {
+            (scope,Vec::new())
+        } else if let Some((table,mapping))=target {
             let [item, extra @ ..]=s.from.as_slice() else { return Err(no_transaction()); };
             let mut scope=Scope::table(table,&item.first)?;
             if mapping { for c in &mut scope.columns { c.origin=None; } }
@@ -766,8 +775,8 @@ impl Engine {
         let width = namespace.columns.len();
         namespace.enclose(outer, hidden);
         let scope = Some(&namespace);
-        let mut binder = Binder::query(self, scope, "SELECT");
-        binder.aggregates_allowed = true;
+        let mut binder = Binder::query(self, scope, if returning { "RETURNING" } else { "SELECT" });
+        binder.aggregates_allowed = !returning;
         for (id,w) in &s.windows {
             if binder.named.iter().any(|(k,_)| k.name == id.name) {
                 return Err(SqlError::at("42P20",format!("window \"{}\" is already defined",id.name),id.position));
@@ -778,7 +787,7 @@ impl Engine {
         for item in &s.items {
             match item {
                 SelectItem::Wildcard { position } | SelectItem::TableWildcard { position, .. } => {
-                    let scope = match if s.from.is_empty() { None } else { scope } {
+                    let scope = match if s.from.is_empty() && !returning { None } else { scope } {
                         Some(scope) => scope,
                         None => {
                             return Err(match item {

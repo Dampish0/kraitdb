@@ -1,4 +1,4 @@
-//! INSERT, UPDATE, DELETE and COPY.
+//! INSERT, UPDATE, DELETE, MERGE and COPY.
 
 use super::*;
 
@@ -321,5 +321,80 @@ impl<'a> Parser<'a> {
         let from = self.dml_source("using")?;
         let filter = self.where_clause()?;
         Ok(Delete { from, returning: self.returning()?, table, filter })
+    }
+
+    /// `MERGE INTO [ONLY] target USING source ON condition WHEN ... [RETURNING]`.
+    /// rattleDB has no inheritance, so ONLY and `*` change nothing.
+    pub(super) fn merge(&mut self) -> Result<Merge, SqlError> {
+        self.bump();
+        self.expect_kw("into")?;
+        self.eat_kw("only");
+        let at = self.start();
+        let name = self.qualified_name()?;
+        if self.is_op("*") { self.bump(); }
+        let alias = if self.eat_kw("as") { Some(self.col_id()?.name) }
+            else if matches!(self.peek().kind, TokenKind::Word { .. }) && !self.is_kw("using") { Some(self.col_id()?.name) }
+            else { None };
+        let table = TableRef { lateral: false, rows_from: Vec::new(), function: None, derived: None,
+            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new() };
+        self.expect_kw("using")?;
+        self.eat_kw("only");
+        let from = vec![self.from_item()?];
+        self.expect_kw("on")?;
+        let on = self.expr()?;
+        let target = table.alias.clone().unwrap_or_else(|| table.name.name.clone());
+        let mut clauses = vec![self.merge_when(&target)?];
+        while self.is_kw("when") { clauses.push(self.merge_when(&target)?); }
+        Ok(Merge { table, from, on, clauses, returning: self.returning()? })
+    }
+
+    fn merge_when(&mut self, target: &str) -> Result<MergeWhen, SqlError> {
+        self.expect_kw("when")?;
+        let matched = if self.eat_kw("matched") {
+            MergeMatch::Matched
+        } else {
+            self.expect_kw("not")?;
+            self.expect_kw("matched")?;
+            if !self.eat_kw("by") { MergeMatch::NotMatchedByTarget }
+            else if self.eat_kw("source") { MergeMatch::NotMatchedBySource }
+            else { self.expect_kw("target")?; MergeMatch::NotMatchedByTarget }
+        };
+        let condition = if self.eat_kw("and") { Some(self.expr()?) } else { None };
+        self.expect_kw("then")?;
+        let inserts = matched == MergeMatch::NotMatchedByTarget;
+        let action = if self.eat_kw("do") {
+            self.expect_kw("nothing")?;
+            MergeAction::Nothing
+        } else if inserts && self.eat_kw("insert") {
+            self.merge_insert()?
+        } else if !inserts && self.eat_kw("delete") {
+            MergeAction::Delete
+        } else if !inserts && self.eat_kw("update") {
+            // Array element assignments name the target as the command does.
+            MergeAction::Update(self.assignments(target)?)
+        } else {
+            return Err(self.unexpected());
+        };
+        Ok(MergeWhen { matched, condition, action })
+    }
+
+    fn merge_insert(&mut self) -> Result<MergeAction, SqlError> {
+        let columns = if self.is(&TokenKind::LParen) { Some(self.name_list()?) } else { None };
+        let overriding = if self.eat_kw("overriding") {
+            let system = self.eat_kw("system");
+            if !system { self.expect_kw("user")?; }
+            self.expect_kw("value")?;
+            Some(system)
+        } else { None };
+        if columns.is_none() && overriding.is_none() && self.eat_kw("default") {
+            self.expect_kw("values")?;
+            return Ok(MergeAction::Insert { columns, overriding, values: None });
+        }
+        self.expect_kw("values")?;
+        self.expect(&TokenKind::LParen)?;
+        let mut values = vec![self.value_or_default()?];
+        while self.eat(&TokenKind::Comma) { values.push(self.value_or_default()?); }
+        self.expect(&TokenKind::RParen)?;
+        Ok(MergeAction::Insert { columns, overriding, values: Some(values) })
     }
 }

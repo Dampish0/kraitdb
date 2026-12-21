@@ -166,6 +166,7 @@ impl Engine {
             Statement::Select(s) => self.plan(s, None, None)?.explain(self, &mut lines)?,
             Statement::Update(s) => self.explain_target(&mut lines, "Update", &s.table, s.filter.as_ref())?,
             Statement::Delete(s) => self.explain_target(&mut lines, "Delete", &s.table, s.filter.as_ref())?,
+            Statement::Merge(s) => self.explain_merge(&mut lines, s)?,
             _ => return Err(SqlError::new("0A000", "unsupported EXPLAIN statement".to_string())),
         }
         let mut result = QueryResult::command("EXPLAIN".to_string());

@@ -89,6 +89,21 @@ impl Scope {
         Ok(())
     }
 
+    /// The same row layout with the slots in `gone` out of reach by name,
+    /// as MERGE's `WHEN NOT MATCHED` clauses hide one side of its join.
+    pub(super) fn without(&self, gone: std::ops::Range<usize>) -> Scope {
+        let mut scope = self.clone();
+        scope.visible.retain(|i| !gone.contains(i));
+        let names: Vec<String> = self.names.iter()
+            .filter(|(_, slots)| slots.iter().all(|i| gone.contains(i))).map(|(n, _)| n.clone()).collect();
+        for name in names {
+            scope.names.remove(&name);
+            scope.relations.remove(&name);
+            scope.hidden.insert(name.clone(), (name, false));
+        }
+        scope
+    }
+
     /// Append the namespace of an independent input and adjust its slot numbers.
     pub(super) fn append(&mut self, rhs: Scope) -> Result<(), SqlError> {
         let offset = self.columns.len();

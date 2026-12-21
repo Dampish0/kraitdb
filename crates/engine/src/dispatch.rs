@@ -78,6 +78,8 @@ impl Engine {
             Statement::Insert(_) => "INSERT",
             Statement::Update(_) => "UPDATE",
             Statement::Delete(_) => "DELETE",
+            // PostgreSQL lets a read-only transaction run a MERGE that writes nothing.
+            Statement::Merge(s) if s.clauses.iter().any(|c|c.action != sql::MergeAction::Nothing) => "MERGE",
             Statement::ViewOwner(..) | Statement::ViewSecurity(..) => "ALTER VIEW",
             Statement::Owner(_,schema,_) => if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" },
             Statement::CreateSchema(..) => "CREATE SCHEMA",
@@ -103,7 +105,7 @@ impl Engine {
             _ => "",
         })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
-            | Statement::Update(_) | Statement::Delete(_) | Statement::With(..) | Statement::Copy(_) | Statement::Call(_) | Statement::Routine(_)) {
+            | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) | Statement::With(..) | Statement::Copy(_) | Statement::Call(_) | Statement::Routine(_)) {
             self.settings.note_query();
         }
         match statement {
@@ -176,6 +178,7 @@ impl Engine {
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),
             Statement::Delete(s) => self.delete(s),
+            Statement::Merge(s) => self.merge(s),
             Statement::Alter(name, action) => self.alter(name, action),
             Statement::With(ctes,body) => self.with_changes(ctes,body),
             Statement::SetConstraints(ids,mode) => self.set_constraints(ids,*mode),

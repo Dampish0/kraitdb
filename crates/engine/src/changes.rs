@@ -60,6 +60,7 @@ impl Engine {
                         Statement::Insert(s)=>&s.table,
                         Statement::Delete(s)=>&s.table.name,
                         Statement::Update(s)=>&s.table.name,
+                        Statement::Merge(s)=>&s.table.name,
                         _=>return Err(no_transaction()),
                     };
                     let t = self.writable(name)?;

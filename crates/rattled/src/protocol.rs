@@ -285,7 +285,7 @@ impl<'a> Session<'a> {
     /// Rebind SELECT against the current catalog for fresh origins and
     /// column names. A change to the promised wire types requires a new Parse.
     fn columns(&mut self, p: &Prepared) -> Result<Option<Vec<Column>>, SqlError> {
-        if let Some(stmt @ (Statement::Select(_) | Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Call(_) | Statement::Explain(_))) = &p.statement {
+        if let Some(stmt @ (Statement::Select(_) | Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) | Statement::Call(_) | Statement::Explain(_))) = &p.statement {
             let desc = self.batch.describe(stmt, &p.desc.parameters)?;
             p.check_columns(&desc.columns)?;
             return Ok(desc.columns);

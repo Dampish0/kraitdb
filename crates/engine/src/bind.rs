@@ -1205,6 +1205,15 @@ impl<'a> Binder<'a> {
             "column generation expression"|"index expression"|"index predicate") {
             return Err(crate::stored::volatility_error(self.clause));
         }
+        if name == "merge_action" && args.is_empty() && !star {
+            // Only MERGE's RETURNING scope carries the action column.
+            if let Some(scope) = self.scope {
+                if let Some(&slot) = scope.entry(None,"#merge",at).ok().flatten().as_ref().and_then(|s|s.first()) {
+                    return self.column_at(slot,at);
+                }
+            }
+            return Err(SqlError::at("42601","MERGE_ACTION() can only be used in the RETURNING list of a MERGE command".to_string(),at));
+        }
         if name == "row" {
             let fields = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));

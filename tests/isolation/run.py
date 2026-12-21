@@ -228,6 +228,7 @@ def schedules():
         ("r","@drain"),("s","@drain"),("s","commit"),("r","rollback"),("w",PAIR)]
     yield from counters()
     yield from upserts()
+    yield from merges()
     yield from xids()
     yield from waits()
     yield from serializable()
@@ -374,6 +375,41 @@ def upserts():
         ("r", "insert into iso_pair values(1,5,'x') on conflict(k) do update set v=excluded.v+iso_pair.v where iso_pair.v<100 returning k,v,payload"),
         ("r", "insert into iso_pair values(1,5,'x') on conflict on constraint iso_pair_pkey do nothing"),
         ("r", PAIR)]
+
+
+def merges():
+    """MERGE against a concurrent writer of its target rows: READ COMMITTED
+    joins and tests WHEN conditions on the newest version and loses no
+    update; repeatable read fails instead."""
+    add = ("merge into iso_pair t using (values(1,1),(5,1)) s(k,v) on t.k=s.k "
+           "when matched then update set v=t.v+s.v "
+           "when not matched then insert values(s.k,s.v,'m') returning merge_action(),t.k,t.v")
+    pick = ("merge into iso_pair t using (values(1,1)) s(k,v) on t.k=s.k "
+            "when matched and t.v=40 then update set v=t.v+s.v "
+            "when matched then delete "
+            "when not matched then insert values(9,s.v,'n') returning merge_action(),t.k,t.v")
+    firsts = (("update", "update iso_pair set v=v+100 where k=1"),
+              ("key", "update iso_pair set k=3 where k=1"),
+              ("delete", "delete from iso_pair where k=1"),
+              ("insert", "insert into iso_pair values(5,7,'r')"),
+              ("merge", add))
+    for label, level in (("rc", "begin"), ("rr", RR)):
+        for decision in ("commit", "rollback"):
+            for kind, first in firsts:
+                # Only `add` has a source row for the inserted key.
+                for name, second in (("add", add), ("pick", pick))[:1 if kind == "insert" else 2]:
+                    # A key committed while MERGE waits: PostgreSQL's MERGE
+                    # keeps its snapshot and raises 23505; ours starts after
+                    # the writer, so it matches the row (docs/dml.md).
+                    if decision == "commit" and name == "add" and (kind == "insert" or (label, kind) == ("rc", "merge")):
+                        continue
+                    yield f"merge/{label}/{kind}/{name}/{decision}", [("r", level), ("s", level), ("s", PAIR),
+                        ("r", first), ("s", "@wait " + second), ("r", decision), ("s", "@drain"),
+                        ("s", PAIR), ("s", "commit"), ("w", PAIR)]
+            # An UPDATE that arrives second waits for the MERGE.
+            yield f"merge/{label}/first/{decision}", [("r", level), ("s", level), ("s", PAIR), ("r", add),
+                ("s", "@wait update iso_pair set v=v+100 where k=1"), ("r", decision), ("s", "@drain"),
+                ("s", PAIR), ("s", "commit"), ("w", PAIR)]
 
 
 def xids():

@@ -997,6 +997,52 @@ FATAL 42601: --foo requires a value
 FATAL 22023: invalid value for parameter "statement_timeout": "abc"
 {'TimeZone': 'Nowhere/Land'}
 FATAL 22023: invalid value for parameter "TimeZone": "Nowhere/Land"
+-- merge setup
+C 435245415445205441424c4500
+C 494e534552542030203100
+Z 49
+-- merge parameters
+1
+t 000400000017000000140000001400000019
+T [('action', False, 0, 25, -1, -1, 0), ('k', False, 0, 23, 4, -1, 0), ('v', False, 0, 20, 8, -1, 0), ('w', False, 0, 25, -1, -1, 0)]
+2
+T [('action', False, 0, 25, -1, -1, 0), ('k', False, 0, 23, 4, -1, 0), ('v', False, 0, 20, 8, -1, 0), ('w', False, 0, 25, -1, -1, 0)]
+D 00040000000655504441544500000001310000000231310000000142
+C 4d45524745203100
+Z 49
+-- merge inserts in binary
+2
+D 000400000006494e5345525400000004000000020000000800000000000000160000000143
+C 4d45524745203100
+Z 49
+-- merge in pipeline
+2
+D 000400000006494e53455254000000013300000001330000000144
+C 4d45524745203100
+2
+D 00040000000655504441544500000001330000000233330000000145
+C 4d45524745203100
+Z 49
+-- merge second time
+1
+2
+E {'S': 'ERROR', 'C': '21000', 'M': 'MERGE command cannot affect row a second time'}
+Z 49
+-- merge without returning
+1
+t 000100000017
+n
+2
+n
+C 4d45524745203100
+Z 49
+-- merge cleanup
+T [('k', True, 1, 23, 4, -1, 0), ('v', True, 2, 20, 8, -1, 0), ('w', True, 3, 25, -1, -1, 0)]
+D 000300000001310000000231310000000162
+D 000300000001320000000232320000000163
+C 53454c454354203200
+C 44524f50205441424c4500
+Z 49
 -- atomic
 T [('count', False, 0, 20, 8, -1, 0)]
 D 0001000000023130

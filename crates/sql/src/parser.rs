@@ -60,7 +60,7 @@ fn is_unsupported_statement(w: &str) -> bool {
         w,
         "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "close" | "cluster" | "comment" | "copy"
             | "deallocate" | "declare" | "discard" | "do" | "execute" | "explain" | "fetch" | "grant" | "import"
-            | "listen" | "load" | "lock" | "merge" | "move" | "notify" | "prepare" | "reassign" | "refresh"
+            | "listen" | "load" | "lock" | "move" | "notify" | "prepare" | "reassign" | "refresh"
             | "reindex" | "release" | "reset" | "revoke" | "savepoint" | "security" | "set" | "show" | "truncate"
             | "unlisten" | "vacuum"
     )
@@ -490,7 +490,7 @@ impl<'a> Parser<'a> {
                     self.expect(&TokenKind::RParen)?;
                 }
                 self.expect_kw("as")?;
-                if !matches!(self.keyword(), Some("select" | "with" | "insert" | "delete" | "update" | "table")) {
+                if !matches!(self.keyword(), Some("select" | "with" | "insert" | "delete" | "update" | "merge" | "table")) {
                     return Err(self.unexpected());
                 }
                 Ok(Statement::Prepare(name, types, Box::new(self.statement()?)))
@@ -547,6 +547,7 @@ impl<'a> Parser<'a> {
             "insert" => self.insert().map(Statement::Insert),
             "update" => self.update().map(Statement::Update),
             "delete" => self.delete().map(Statement::Delete),
+            "merge" => self.merge().map(Statement::Merge),
             "lock" => {
                 self.bump();
                 self.eat_kw("table");
@@ -616,6 +617,7 @@ impl<'a> Parser<'a> {
                     Some("select" | "with") => Statement::Select(self.select()?),
                     Some("update") => Statement::Update(self.update()?),
                     Some("delete") => Statement::Delete(self.delete()?),
+                    Some("merge") => Statement::Merge(self.merge()?),
                     Some("discard") => return Err(self.unexpected()),
                     _ => return Err(unsupported("EXPLAIN statement", self.start())),
                 };
@@ -683,7 +685,7 @@ impl<'a> Parser<'a> {
             "with" => {
                 let ctes = self.with_list(true)?;
                 let body = match self.keyword() {
-                    Some("insert"|"update"|"delete") => self.statement()?,
+                    Some("insert"|"update"|"delete"|"merge") => self.statement()?,
                     _ if ctes.iter().all(|c|c.change.is_none()) => return self.select_tail(ctes).map(Statement::Select),
                     _ => Statement::Select(self.select_tail(Vec::new())?),
                 };

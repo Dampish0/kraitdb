@@ -278,6 +278,22 @@ def cases():
     yield 'startup timezone reset', 'startup timezone'
     # Settings in the startup packet, directly or in options (PGOPTIONS).
     yield 'startup settings', 'startup settings'
+    # MERGE infers $n from the columns they are assigned to. RETURNING uses
+    # expressions, as table OIDs in a row description depend on the cluster.
+    yield 'merge setup', simple('create table proto_merge(k int primary key, v bigint, w text); '
+                                "insert into proto_merge values(1,10,'a')")
+    merge = ('merge into proto_merge t using (select $1::int as k) s on t.k=s.k '
+             'when matched and t.v<$2 then update set v=$3, w=$4 '
+             'when not matched then insert values(s.k,$3,$4) '
+             'returning merge_action() as action, t.k+0 as k, t.v+0 as v, upper(t.w) as w')
+    yield 'merge parameters', parse(merge, 'mp'), (b'D', b'Smp\0'), bind([b'1', b'100', b'11', b'b'], 'mp'), portal, execute(), sync
+    yield 'merge inserts in binary', bind([b'2', b'100', b'22', b'c'], 'mp', results=[1]), execute(), sync
+    yield 'merge in pipeline', bind([b'3', b'0', b'3', b'd'], 'mp'), execute(), bind([b'3', b'5', b'33', b'e'], 'mp'), execute(), sync
+    yield 'merge second time', parse('merge into proto_merge t using (values($1::int),($1)) s(k) on t.k=s.k '
+                                     'when matched then delete'), bind([b'1']), execute(), sync
+    yield 'merge without returning', parse('merge into proto_merge t using (select $1::int as k) s on t.k=s.k '
+                                           'when matched then delete'), (b'D', b'S\0'), bind([b'3']), portal, execute(), sync
+    yield 'merge cleanup', simple('select * from proto_merge order by k; drop table proto_merge')
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 

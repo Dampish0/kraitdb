@@ -60,7 +60,8 @@ exclusive writer admission through transaction end. That includes any
 statement that fires a trigger, writes through views, referential
 actions (CASCADE, SET NULL, SET DEFAULT), TRUNCATE, COPY FROM, DO,
 CALL, effectful functions, row security policies that call them,
-and DDL. The classifier errs toward serializing.
+MERGE (whatever its actions) and DDL. The classifier errs toward
+serializing.
 
 An upsert follows PostgreSQL's speculative insertion. It reserves the
 arbiter keys (waiting for an in-progress inserter), probes the latest

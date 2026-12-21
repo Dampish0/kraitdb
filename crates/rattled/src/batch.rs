@@ -186,7 +186,7 @@ impl<'a> Batch<'a> {
         if ddl {
             client.acquire(Resource::Schema,locks::EXCLUSIVE,locks::WAIT,"schema")?;
         }
-        let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) |
+        let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) |
             Statement::LockTable(..) | Statement::With(..));
         let data = dml || matches!(stmt,Statement::Select(_) | Statement::Explain(_));
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
