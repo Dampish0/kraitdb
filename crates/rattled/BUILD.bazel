@@ -1,7 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
 
 rattle_binary(
-    name = "kraitd",
+    name = "rattled",
     deps = [
         "//crates/tls",
         "//crates/auth",
@@ -16,7 +16,7 @@ rattle_binary(
 )
 
 rattle_test(
-    name = "kraitd_test",
+    name = "rattled_test",
     size = "small",
-    crate = ":kraitd",
+    crate = ":rattled",
 )

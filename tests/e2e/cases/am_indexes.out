@@ -1,0 +1,1228 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 7)
+-- setup
+DROP TABLE IF EXISTS ami_h;
+--
+(setup: output not checked)
+
+=== #2 (line 9)
+-- setup
+DROP TABLE IF EXISTS ami_j;
+--
+(setup: output not checked)
+
+=== #3 (line 11)
+-- setup
+DROP TABLE IF EXISTS ami_a;
+--
+(setup: output not checked)
+
+=== #4 (line 13)
+-- setup
+DROP TABLE IF EXISTS ami_r;
+--
+(setup: output not checked)
+
+=== #5 (line 15)
+-- setup
+DROP TABLE IF EXISTS ami_book;
+--
+(setup: output not checked)
+
+=== #6 (line 17)
+-- setup
+DROP TABLE IF EXISTS ami_x;
+--
+(setup: output not checked)
+
+=== #7 (line 19)
+-- setup
+DROP TABLE IF EXISTS ami_d;
+--
+(setup: output not checked)
+
+=== #8 (line 21)
+-- setup
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+--
+(setup: output not checked)
+
+=== #9 (line 23)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #10 (line 24)
+SHOW enable_seqscan;
+--
+columns: enable_seqscan (text 25)
+row: off
+tag: SHOW
+
+=== #11 (line 25)
+SHOW gin_pending_list_limit;
+--
+columns: gin_pending_list_limit (text 25)
+row: 4MB
+tag: SHOW
+
+=== #12 (line 28)
+CREATE TABLE ami_h (id int PRIMARY KEY, a int, s varchar(10));
+--
+tag: CREATE TABLE
+
+=== #13 (line 29)
+INSERT INTO ami_h SELECT g, g % 7, 'v' || (g % 5) FROM generate_series(1, 60) g;
+--
+tag: INSERT 0 60
+
+=== #14 (line 30)
+INSERT INTO ami_h VALUES (61, NULL, NULL);
+--
+tag: INSERT 0 1
+
+=== #15 (line 31)
+CREATE INDEX ami_h_a ON ami_h USING hash (a);
+--
+tag: CREATE INDEX
+
+=== #16 (line 32)
+CREATE INDEX ami_h_s ON ami_h USING hash (s) WITH (fillfactor = 70);
+--
+tag: CREATE INDEX
+
+=== #17 (line 33)
+SELECT id FROM ami_h WHERE a = 3 ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 10
+row: 17
+row: 24
+row: 31
+row: 38
+row: 45
+row: 52
+row: 59
+tag: SELECT 9
+
+=== #18 (line 34)
+SELECT id FROM ami_h WHERE s = 'v2' AND id < 20 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 7
+row: 12
+row: 17
+tag: SELECT 4
+
+=== #19 (line 35)
+SELECT count(*) FROM ami_h WHERE a IS NULL;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #20 (line 36)
+SELECT count(*) FROM ami_h WHERE a = 99;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #21 (line 37)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_h WHERE a = 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ami_h_a on ami_h
+row: "  Index Cond: (a = 1)"
+tag: EXPLAIN
+
+=== #22 (line 38)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_h WHERE a = 1 AND id > 3;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ami_h_a on ami_h
+row: "  Index Cond: (a = 1)"
+row: "  Filter: (id > 3)"
+tag: EXPLAIN
+
+=== #23 (line 39)
+EXPLAIN (COSTS OFF) DELETE FROM ami_h WHERE a = 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Delete on ami_h
+row: "  ->  Index Scan using ami_h_a on ami_h"
+row: "        Index Cond: (a = 1)"
+tag: EXPLAIN
+
+=== #24 (line 40)
+UPDATE ami_h SET a = 100 WHERE id = 5;
+--
+tag: UPDATE 1
+
+=== #25 (line 41)
+DELETE FROM ami_h WHERE a = 6;
+--
+tag: DELETE 8
+
+=== #26 (line 42)
+SELECT id FROM ami_h WHERE a = 100 ORDER BY id;
+--
+columns: id (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #27 (line 43)
+SELECT count(*) FROM ami_h WHERE a = 6;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #28 (line 44)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'ami_h' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX ami_h_a ON public.ami_h USING hash (a)
+row: CREATE UNIQUE INDEX ami_h_pkey ON public.ami_h USING btree (id)
+row: CREATE INDEX ami_h_s ON public.ami_h USING hash (s) WITH (fillfactor='70')
+tag: SELECT 3
+
+=== #29 (line 45)
+CREATE INDEX ami_h_bad ON ami_h USING hash (a, s);
+--
+ERROR 0A000 access method "hash" does not support multicolumn indexes
+
+=== #30 (line 46)
+CREATE UNIQUE INDEX ami_h_bad ON ami_h USING hash (a);
+--
+ERROR 0A000 access method "hash" does not support unique indexes
+
+=== #31 (line 47)
+CREATE INDEX ami_h_bad ON ami_h USING hash (a DESC);
+--
+ERROR 0A000 access method "hash" does not support ASC/DESC options
+
+=== #32 (line 48)
+CREATE INDEX ami_h_bad ON ami_h USING hash (a) INCLUDE (s);
+--
+ERROR 0A000 access method "hash" does not support included columns
+
+=== #33 (line 49)
+CREATE INDEX ami_h_bad ON ami_h USING hash (a) WITH (fillfactor = 5);
+--
+ERROR 22023 value 5 out of bounds for option "fillfactor"
+
+=== #34 (line 50)
+CREATE INDEX ami_h_bad ON ami_h USING foo (a);
+--
+ERROR 42704 access method "foo" does not exist
+
+=== #35 (line 51)
+CREATE INDEX ami_h_bad ON ami_h USING gin (a);
+--
+ERROR 42704 data type integer has no default operator class for access method "gin"
+
+=== #36 (line 52)
+CREATE INDEX ami_h_bad ON ami_h USING btree (a text_ops);
+--
+ERROR 42804 operator class "text_ops" does not accept data type integer
+
+=== #37 (line 53)
+CREATE INDEX ami_h_ok ON ami_h USING btree (a int4_ops);
+--
+tag: CREATE INDEX
+
+=== #38 (line 54)
+DROP INDEX ami_h_ok;
+--
+tag: DROP INDEX
+
+=== #39 (line 57)
+CREATE TABLE ami_j (id int PRIMARY KEY, j jsonb);
+--
+tag: CREATE TABLE
+
+=== #40 (line 58)
+INSERT INTO ami_j VALUES (1, '{"a": 1, "b": [1, 2]}'), (2, '{"a": 2}'), (3, '{"b": {"c": 3}}'),
+  (4, '[1, "a", {"a": 1}]'), (5, '"a"'), (6, '{}'), (7, NULL), (8, '{"a": null, "d": true}');
+--
+tag: INSERT 0 8
+
+=== #41 (line 60)
+CREATE INDEX ami_j_ops ON ami_j USING gin (j);
+--
+tag: CREATE INDEX
+
+=== #42 (line 61)
+CREATE INDEX ami_j_path ON ami_j USING gin (j jsonb_path_ops) WITH (fastupdate = off, gin_pending_list_limit = 128);
+--
+tag: CREATE INDEX
+
+=== #43 (line 62)
+SELECT id FROM ami_j WHERE j @> '{"a": 1}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #44 (line 63)
+SELECT id FROM ami_j WHERE j @> '{}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 6
+row: 8
+tag: SELECT 5
+
+=== #45 (line 64)
+SELECT id FROM ami_j WHERE j @> '[1]' ORDER BY id;
+--
+columns: id (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #46 (line 65)
+SELECT id FROM ami_j WHERE j @> '{"b": {"c": 3}}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #47 (line 66)
+SELECT id FROM ami_j WHERE j ? 'a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 4
+row: 5
+row: 8
+tag: SELECT 5
+
+=== #48 (line 67)
+SELECT id FROM ami_j WHERE j ?| ARRAY['b', 'd'] ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+row: 8
+tag: SELECT 3
+
+=== #49 (line 68)
+SELECT id FROM ami_j WHERE j ?& ARRAY['a', 'b'] ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #50 (line 69)
+SELECT id FROM ami_j WHERE j ?& ARRAY[]::text[] ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 8
+tag: SELECT 7
+
+=== #51 (line 70)
+SELECT id FROM ami_j WHERE j @> '{"a": null}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 8
+tag: SELECT 1
+
+=== #52 (line 71)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_j WHERE j ? 'a';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on ami_j
+row: "  Recheck Cond: (j ? 'a'::text)"
+row: "  ->  Bitmap Index Scan on ami_j_ops"
+row: "        Index Cond: (j ? 'a'::text)"
+tag: EXPLAIN
+
+=== #53 (line 72)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_j WHERE j ?& '{b}';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on ami_j
+row: "  Recheck Cond: (j ?& '{b}'::text[])"
+row: "  ->  Bitmap Index Scan on ami_j_ops"
+row: "        Index Cond: (j ?& '{b}'::text[])"
+tag: EXPLAIN
+
+=== #54 (line 73)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'ami_j' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX ami_j_ops ON public.ami_j USING gin (j)
+row: CREATE INDEX ami_j_path ON public.ami_j USING gin (j jsonb_path_ops) WITH (fastupdate=off, gin_pending_list_limit='128')
+row: CREATE UNIQUE INDEX ami_j_pkey ON public.ami_j USING btree (id)
+tag: SELECT 3
+
+=== #55 (line 74)
+CREATE INDEX ami_j_bad ON ami_j USING gin (j) WITH (fillfactor = 50);
+--
+ERROR 22023 unrecognized parameter "fillfactor"
+
+=== #56 (line 75)
+CREATE INDEX ami_j_bad ON ami_j USING gin (j) WITH (fastupdate = maybe);
+--
+ERROR 22023 invalid value for boolean option "fastupdate": maybe
+
+=== #57 (line 76)
+CREATE INDEX ami_j_bad ON ami_j USING gin (j) WITH (gin_pending_list_limit = 10);
+--
+ERROR 22023 value 10 out of bounds for option "gin_pending_list_limit"
+
+=== #58 (line 77)
+CREATE INDEX ami_j_bad ON ami_j USING gin (j foo_ops);
+--
+ERROR 42704 operator class "foo_ops" does not exist for access method "gin"
+
+=== #59 (line 78)
+CREATE INDEX ami_j_bad ON ami_j USING gin (j array_ops);
+--
+ERROR 42804 operator class "array_ops" does not accept data type jsonb
+
+=== #60 (line 81)
+CREATE TABLE ami_a (id int PRIMARY KEY, arr int[], tags text[]);
+--
+tag: CREATE TABLE
+
+=== #61 (line 82)
+INSERT INTO ami_a VALUES (1, '{1,2,3}', '{a,b}'), (2, '{2,3}', '{b}'), (3, '{}', '{}'), (4, NULL, NULL),
+  (5, '{3,NULL}', '{c,NULL}'), (6, '{1,1,1}', '{a}');
+--
+tag: INSERT 0 6
+
+=== #62 (line 84)
+CREATE INDEX ami_a_arr ON ami_a USING gin (arr);
+--
+tag: CREATE INDEX
+
+=== #63 (line 85)
+CREATE INDEX ami_a_tags ON ami_a USING gin (tags);
+--
+tag: CREATE INDEX
+
+=== #64 (line 86)
+SELECT id FROM ami_a WHERE arr && '{1}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 6
+tag: SELECT 2
+
+=== #65 (line 87)
+SELECT id FROM ami_a WHERE arr @> '{2,3}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #66 (line 88)
+SELECT id FROM ami_a WHERE arr @> '{}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 5
+row: 6
+tag: SELECT 5
+
+=== #67 (line 89)
+SELECT id FROM ami_a WHERE arr <@ '{1,2,3}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 6
+tag: SELECT 4
+
+=== #68 (line 90)
+SELECT id FROM ami_a WHERE arr = '{2,3}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #69 (line 91)
+SELECT id FROM ami_a WHERE tags && ARRAY['a', 'c'] ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 5
+row: 6
+tag: SELECT 3
+
+=== #70 (line 92)
+SELECT id FROM ami_a WHERE '{1}' && arr ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 6
+tag: SELECT 2
+
+=== #71 (line 93)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_a WHERE arr && '{1}';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on ami_a
+row: "  Recheck Cond: (arr && '{1}'::integer[])"
+row: "  ->  Bitmap Index Scan on ami_a_arr"
+row: "        Index Cond: (arr && '{1}'::integer[])"
+tag: EXPLAIN
+
+=== #72 (line 94)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_a WHERE tags @> '{a,b}';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on ami_a
+row: "  Recheck Cond: (tags @> '{a,b}'::text[])"
+row: "  ->  Bitmap Index Scan on ami_a_tags"
+row: "        Index Cond: (tags @> '{a,b}'::text[])"
+tag: EXPLAIN
+
+=== #73 (line 95)
+UPDATE ami_a SET arr = '{9}' WHERE id = 2;
+--
+tag: UPDATE 1
+
+=== #74 (line 96)
+SELECT id FROM ami_a WHERE arr && '{2,9}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #75 (line 99)
+CREATE TABLE ami_r (id int PRIMARY KEY, r int4range, m int4multirange, t tsrange);
+--
+tag: CREATE TABLE
+
+=== #76 (line 100)
+INSERT INTO ami_r SELECT g, int4range(g, g + g % 5 + 1), int4multirange(int4range(g, g + 2), int4range(g + 10, g + 12)),
+  tsrange('2020-01-01'::timestamp + g * interval '1 day', '2020-01-01'::timestamp + (g + 3) * interval '1 day')
+  FROM generate_series(1, 40) g;
+--
+tag: INSERT 0 40
+
+=== #77 (line 103)
+INSERT INTO ami_r VALUES (41, 'empty', '{}', 'empty'), (42, NULL, NULL, NULL), (43, '(,5)', '{(,3)}', '(,)'),
+  (44, '[30,)', '{[30,)}', '["2020-02-01",)');
+--
+tag: INSERT 0 4
+
+=== #78 (line 105)
+CREATE INDEX ami_r_r ON ami_r USING gist (r);
+--
+tag: CREATE INDEX
+
+=== #79 (line 106)
+CREATE INDEX ami_r_m ON ami_r USING gist (m) WITH (buffering = auto, fillfactor = 80);
+--
+tag: CREATE INDEX
+
+=== #80 (line 107)
+CREATE INDEX ami_r_t ON ami_r USING gist (t);
+--
+tag: CREATE INDEX
+
+=== #81 (line 108)
+SELECT id FROM ami_r WHERE r && '[10,12)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 8
+row: 9
+row: 10
+row: 11
+tag: SELECT 4
+
+=== #82 (line 109)
+SELECT id FROM ami_r WHERE r @> 7 ORDER BY id;
+--
+columns: id (int4 23)
+row: 4
+row: 6
+row: 7
+tag: SELECT 3
+
+=== #83 (line 110)
+SELECT id FROM ami_r WHERE r @> '[3,4)'::int4range ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+row: 43
+tag: SELECT 3
+
+=== #84 (line 111)
+SELECT id FROM ami_r WHERE r <@ '[1,6)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 5
+row: 41
+tag: SELECT 4
+
+=== #85 (line 112)
+SELECT id FROM ami_r WHERE r << '[4,5)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #86 (line 113)
+SELECT id FROM ami_r WHERE r >> '[37,38)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 38
+row: 39
+row: 40
+tag: SELECT 3
+
+=== #87 (line 114)
+SELECT id FROM ami_r WHERE r &< '[3,4)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #88 (line 115)
+SELECT id FROM ami_r WHERE r &> '[39,40)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 39
+row: 40
+tag: SELECT 2
+
+=== #89 (line 116)
+SELECT id FROM ami_r WHERE r -|- '[20,21)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 17
+row: 21
+tag: SELECT 2
+
+=== #90 (line 117)
+SELECT id FROM ami_r WHERE r = '[5,6)' ORDER BY id;
+--
+columns: id (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #91 (line 118)
+SELECT id FROM ami_r WHERE r = 'empty' ORDER BY id;
+--
+columns: id (int4 23)
+row: 41
+tag: SELECT 1
+
+=== #92 (line 119)
+SELECT id FROM ami_r WHERE r <@ '[1,3)' AND r <@ 'empty' ORDER BY id;
+--
+columns: id (int4 23)
+row: 41
+tag: SELECT 1
+
+=== #93 (line 120)
+SELECT id FROM ami_r WHERE 7 <@ r ORDER BY id;
+--
+columns: id (int4 23)
+row: 4
+row: 6
+row: 7
+tag: SELECT 3
+
+=== #94 (line 121)
+SELECT id FROM ami_r WHERE m && '{[11,12)}' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 10
+row: 11
+tag: SELECT 3
+
+=== #95 (line 122)
+SELECT id FROM ami_r WHERE m @> 25 ORDER BY id;
+--
+columns: id (int4 23)
+row: 14
+row: 15
+row: 24
+row: 25
+tag: SELECT 4
+
+=== #96 (line 123)
+SELECT id FROM ami_r WHERE t && tsrange('2020-01-10', '2020-01-11') ORDER BY id;
+--
+columns: id (int4 23)
+row: 7
+row: 8
+row: 9
+row: 43
+tag: SELECT 4
+
+=== #97 (line 124)
+SELECT id FROM ami_r WHERE t @> '2020-02-15'::timestamp ORDER BY id;
+--
+columns: id (int4 23)
+row: 43
+row: 44
+tag: SELECT 2
+
+=== #98 (line 125)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_r WHERE r && '[1,5)';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ami_r_r on ami_r
+row: "  Index Cond: (r && '[1,5)'::int4range)"
+tag: EXPLAIN
+
+=== #99 (line 126)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_r WHERE '[1,5)'::int4range && r;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ami_r_r on ami_r
+row: "  Index Cond: (r && '[1,5)'::int4range)"
+tag: EXPLAIN
+
+=== #100 (line 127)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_r WHERE 3 <@ r;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ami_r_r on ami_r
+row: "  Index Cond: (r @> 3)"
+tag: EXPLAIN
+
+=== #101 (line 128)
+EXPLAIN (COSTS OFF) SELECT id FROM ami_r WHERE r && int4range(1, 5);
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using ami_r_r on ami_r
+row: "  Index Cond: (r && '[1,5)'::int4range)"
+tag: EXPLAIN
+
+=== #102 (line 129)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'ami_r' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX ami_r_m ON public.ami_r USING gist (m) WITH (buffering=auto, fillfactor='80')
+row: CREATE UNIQUE INDEX ami_r_pkey ON public.ami_r USING btree (id)
+row: CREATE INDEX ami_r_r ON public.ami_r USING gist (r)
+row: CREATE INDEX ami_r_t ON public.ami_r USING gist (t)
+tag: SELECT 4
+
+=== #103 (line 130)
+CREATE INDEX ami_r_bad ON ami_r USING gist (r) WITH (buffering = maybe);
+--
+ERROR 22023 invalid value for enum option "buffering": maybe
+
+=== #104 (line 131)
+CREATE INDEX ami_r_bad ON ami_r USING gist (r jsonb_ops);
+--
+ERROR 42704 operator class "jsonb_ops" does not exist for access method "gist"
+
+=== #105 (line 132)
+CREATE INDEX ami_r_bad ON ami_r USING gist (r NULLS FIRST);
+--
+ERROR 0A000 access method "gist" does not support NULLS FIRST/LAST options
+
+=== #106 (line 135)
+CREATE TABLE ami_book (id int, room int, during tsrange, EXCLUDE USING gist (room WITH =, during WITH &&));
+--
+tag: CREATE TABLE
+
+=== #107 (line 136)
+INSERT INTO ami_book VALUES (1, 1, '[2020-01-01, 2020-01-03)'), (2, 2, '[2020-01-01, 2020-01-03)');
+--
+tag: INSERT 0 2
+
+=== #108 (line 137)
+INSERT INTO ami_book VALUES (3, 1, '[2020-01-02, 2020-01-05)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_book_room_during_excl"
+
+=== #109 (line 138)
+INSERT INTO ami_book VALUES (3, 1, '[2020-01-03, 2020-01-05)');
+--
+tag: INSERT 0 1
+
+=== #110 (line 139)
+INSERT INTO ami_book VALUES (4, NULL, '[2020-01-01, 2020-01-09)'), (5, NULL, '[2020-01-01, 2020-01-09)');
+--
+tag: INSERT 0 2
+
+=== #111 (line 140)
+INSERT INTO ami_book VALUES (6, 1, NULL), (7, 1, NULL);
+--
+tag: INSERT 0 2
+
+=== #112 (line 141)
+UPDATE ami_book SET during = '[2020-01-02, 2020-01-04)' WHERE id = 1;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_book_room_during_excl"
+
+=== #113 (line 142)
+UPDATE ami_book SET during = '[2020-01-01, 2020-01-02)' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #114 (line 143)
+INSERT INTO ami_book VALUES (8, 3, '[2020-01-01, 2020-01-03)'), (9, 3, '[2020-01-02, 2020-01-04)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_book_room_during_excl"
+
+=== #115 (line 144)
+SELECT id, room, during FROM ami_book ORDER BY id;
+--
+columns: id (int4 23) | room (int4 23) | during (? 3908)
+row: 1 | 1 | "[\"2020-01-01 00:00:00\",\"2020-01-02 00:00:00\")"
+row: 2 | 2 | "[\"2020-01-01 00:00:00\",\"2020-01-03 00:00:00\")"
+row: 3 | 1 | "[\"2020-01-03 00:00:00\",\"2020-01-05 00:00:00\")"
+row: 4 | NULL | "[\"2020-01-01 00:00:00\",\"2020-01-09 00:00:00\")"
+row: 5 | NULL | "[\"2020-01-01 00:00:00\",\"2020-01-09 00:00:00\")"
+row: 6 | 1 | NULL
+row: 7 | 1 | NULL
+tag: SELECT 7
+
+=== #116 (line 145)
+SELECT conname, contype, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'ami_book'::regclass ORDER BY conname;
+--
+columns: conname (name 19) | contype (char 18) | pg_get_constraintdef (text 25)
+row: ami_book_room_during_excl | x | EXCLUDE USING gist (room WITH =, during WITH &&)
+tag: SELECT 1
+
+=== #117 (line 146)
+SELECT conexclop FROM pg_constraint WHERE conname = 'ami_book_room_during_excl';
+--
+columns: conexclop (? 1028)
+row: {96,3888}
+tag: SELECT 1
+
+=== #118 (line 147)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'ami_book';
+--
+columns: indexdef (text 25)
+row: CREATE INDEX ami_book_room_during_excl ON public.ami_book USING gist (room, during)
+tag: SELECT 1
+
+=== #119 (line 148)
+SELECT c.relname, a.amname FROM pg_class c JOIN pg_am a ON a.oid = c.relam WHERE c.relname LIKE 'ami_%' AND c.relkind = 'i' ORDER BY c.relname;
+--
+columns: relname (name 19) | amname (name 19)
+row: ami_a_arr | gin
+row: ami_a_pkey | btree
+row: ami_a_tags | gin
+row: ami_book_room_during_excl | gist
+row: ami_h_a | hash
+row: ami_h_pkey | btree
+row: ami_h_s | hash
+row: ami_j_ops | gin
+row: ami_j_path | gin
+row: ami_j_pkey | btree
+row: ami_r_m | gist
+row: ami_r_pkey | btree
+row: ami_r_r | gist
+row: ami_r_t | gist
+tag: SELECT 14
+
+=== #120 (line 149)
+SELECT indisunique, indisexclusion, indimmediate, indoption FROM pg_index WHERE indrelid = 'ami_book'::regclass;
+--
+columns: indisunique (bool 16) | indisexclusion (bool 16) | indimmediate (bool 16) | indoption (? 22)
+row: f | t | t | 0 0
+tag: SELECT 1
+
+=== #121 (line 151)
+CREATE TABLE ami_x (i int, r int4range);
+--
+tag: CREATE TABLE
+
+=== #122 (line 152)
+INSERT INTO ami_x VALUES (1, '[1,5)'), (2, '[3,8)');
+--
+tag: INSERT 0 2
+
+=== #123 (line 153)
+ALTER TABLE ami_x ADD CONSTRAINT ami_xe EXCLUDE USING gist (r WITH &&);
+--
+ERROR 23P01 could not create exclusion constraint "ami_xe"
+
+=== #124 (line 154)
+ALTER TABLE ami_x ADD CONSTRAINT ami_xe EXCLUDE USING gist (r WITH &&) WHERE (i > 1);
+--
+tag: ALTER TABLE
+
+=== #125 (line 155)
+INSERT INTO ami_x VALUES (3, '[4,6)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_xe"
+
+=== #126 (line 156)
+INSERT INTO ami_x VALUES (0, '[4,6)');
+--
+tag: INSERT 0 1
+
+=== #127 (line 157)
+SELECT pg_get_constraintdef(oid), pg_get_constraintdef(oid, true) FROM pg_constraint WHERE conname = 'ami_xe';
+--
+columns: pg_get_constraintdef (text 25) | pg_get_constraintdef (text 25)
+row: EXCLUDE USING gist (r WITH &&) WHERE ((i > 1)) | EXCLUDE USING gist (r WITH &&) WHERE (i > 1)
+tag: SELECT 1
+
+=== #128 (line 158)
+ALTER TABLE ami_x ADD CONSTRAINT ami_xh EXCLUDE USING hash (i WITH =);
+--
+tag: ALTER TABLE
+
+=== #129 (line 159)
+INSERT INTO ami_x VALUES (2, '[100,101)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_xh"
+
+=== #130 (line 160)
+INSERT INTO ami_x VALUES (NULL, '[200,201)'), (NULL, '[300,301)');
+--
+tag: INSERT 0 2
+
+=== #131 (line 161)
+ALTER TABLE ami_x ADD CONSTRAINT ami_xb EXCLUDE USING btree (i WITH =) WHERE (i > 1);
+--
+tag: ALTER TABLE
+
+=== #132 (line 162)
+INSERT INTO ami_x VALUES (1, '[400,401)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_xh"
+
+=== #133 (line 163)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING gist (r WITH <<);
+--
+ERROR 42809 operator <<(anyrange,anyrange) is not commutative
+
+=== #134 (line 164)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING gist (i WITH <>);
+--
+ERROR 23P01 could not create exclusion constraint "ami_bad"
+
+=== #135 (line 165)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING gin (r WITH &&);
+--
+ERROR 0A000 access method "gin" does not support exclusion constraints
+
+=== #136 (line 166)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING btree (i WITH <);
+--
+ERROR 42809 operator <(integer,integer) is not commutative
+
+=== #137 (line 167)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING btree (i WITH <>);
+--
+ERROR 42809 operator <>(integer,integer) is not a member of operator family "integer_ops"
+
+=== #138 (line 168)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING hash (i WITH <>);
+--
+ERROR 42809 operator <>(integer,integer) is not a member of operator family "integer_ops"
+
+=== #139 (line 169)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING hash (r WITH &&);
+--
+ERROR 42809 operator &&(anyrange,anyrange) is not a member of operator family "range_ops"
+
+=== #140 (line 170)
+ALTER TABLE ami_x ADD CONSTRAINT ami_bad EXCLUDE USING gist (i WITH <);
+--
+ERROR 42809 operator <(integer,integer) is not commutative
+
+=== #141 (line 171)
+SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'ami_x'::regclass ORDER BY conname;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: ami_xb | EXCLUDE USING btree (i WITH =) WHERE ((i > 1))
+row: ami_xe | EXCLUDE USING gist (r WITH &&) WHERE ((i > 1))
+row: ami_xh | EXCLUDE USING hash (i WITH =)
+tag: SELECT 3
+
+=== #142 (line 172)
+SELECT i, r FROM ami_x ORDER BY i, r;
+--
+columns: i (int4 23) | r (? 3904)
+row: 0 | [4,6)
+row: 1 | [1,5)
+row: 2 | [3,8)
+row: NULL | [200,201)
+row: NULL | [300,301)
+tag: SELECT 5
+
+=== #143 (line 174)
+CREATE TABLE ami_d (id int, r int4range, EXCLUDE USING gist (r WITH &&) DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #144 (line 175)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #145 (line 176)
+INSERT INTO ami_d VALUES (1, '[1,5)'), (2, '[3,8)');
+--
+tag: INSERT 0 2
+transaction status: T
+
+=== #146 (line 177)
+UPDATE ami_d SET r = '[5,8)' WHERE id = 2;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #147 (line 178)
+COMMIT;
+--
+tag: COMMIT
+
+=== #148 (line 179)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #149 (line 180)
+INSERT INTO ami_d VALUES (3, '[6,7)');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #150 (line 181)
+COMMIT;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_d_r_excl"
+
+=== #151 (line 182)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #152 (line 183)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #153 (line 184)
+INSERT INTO ami_d VALUES (4, '[0,2)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_d_r_excl"
+transaction status: E
+
+=== #154 (line 185)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #155 (line 186)
+SELECT id, r FROM ami_d ORDER BY id;
+--
+columns: id (int4 23) | r (? 3904)
+row: 1 | [1,5)
+row: 2 | [5,8)
+tag: SELECT 2
+
+=== #156 (line 187)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'ami_d'::regclass;
+--
+columns: pg_get_constraintdef (text 25)
+row: EXCLUDE USING gist (r WITH &&) DEFERRABLE INITIALLY DEFERRED
+tag: SELECT 1
+
+=== #157 (line 190)
+DO $$ BEGIN BEGIN INSERT INTO ami_d VALUES (5, '[100,110)'); INSERT INTO ami_x VALUES (2, '[900,901)'); EXCEPTION WHEN exclusion_violation THEN RAISE NOTICE 'caught %', SQLSTATE; END; INSERT INTO ami_d VALUES (6, '[105,106)'); END $$;
+--
+notice: NOTICE 00000 caught 23P01
+tag: DO
+
+=== #158 (line 191)
+DO $$ BEGIN BEGIN INSERT INTO ami_x VALUES (6, '[500,510)'); RAISE EXCEPTION 'undo'; EXCEPTION WHEN raise_exception THEN NULL; END; INSERT INTO ami_x VALUES (7, '[505,506)'); END $$;
+--
+tag: DO
+
+=== #159 (line 192)
+SELECT id, r FROM ami_d ORDER BY id;
+--
+columns: id (int4 23) | r (? 3904)
+row: 1 | [1,5)
+row: 2 | [5,8)
+row: 6 | [105,106)
+tag: SELECT 3
+
+=== #160 (line 193)
+CREATE TEMP TABLE ami_tmp (r numrange, EXCLUDE USING gist (r WITH &&));
+--
+tag: CREATE TABLE
+
+=== #161 (line 194)
+INSERT INTO ami_tmp VALUES ('[0.5,0.75)'), ('[0.75,1)'), ('(,0)');
+--
+tag: INSERT 0 3
+
+=== #162 (line 195)
+INSERT INTO ami_tmp VALUES ('[0.7,0.8)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_tmp_r_excl"
+
+=== #163 (line 196)
+INSERT INTO ami_tmp VALUES ('[-5,-4)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "ami_tmp_r_excl"
+
+=== #164 (line 197)
+SELECT r FROM ami_tmp WHERE r && '[0.6,0.9)' ORDER BY r;
+--
+columns: r (? 3906)
+row: [0.5,0.75)
+row: [0.75,1)
+tag: SELECT 2
+
+=== #165 (line 198)
+DROP TABLE ami_tmp;
+--
+tag: DROP TABLE
+
+=== #166 (line 201)
+SELECT oid, amname, amhandler, amtype FROM pg_am WHERE amname IN ('heap', 'btree', 'hash', 'gin', 'gist') ORDER BY oid;
+--
+columns: oid (oid 26) | amname (name 19) | amhandler (? 24) | amtype (char 18)
+row: 2 | heap | heap_tableam_handler | t
+row: 403 | btree | bthandler | i
+row: 405 | hash | hashhandler | i
+row: 783 | gist | gisthandler | i
+row: 2742 | gin | ginhandler | i
+tag: SELECT 5
+
+=== #167 (line 202)
+SELECT opcname, opcmethod, opcintype, opcdefault FROM pg_opclass WHERE oid IN (10020, 10037, 10064, 10078, 10082, 10090, 10091) ORDER BY oid;
+--
+columns: opcname (name 19) | opcmethod (oid 26) | opcintype (oid 26) | opcdefault (bool 16)
+row: int4_ops | 405 | 23 | t
+row: text_ops | 405 | 25 | t
+row: array_ops | 2742 | 2277 | t
+row: range_ops | 783 | 3831 | t
+row: multirange_ops | 783 | 4537 | t
+row: jsonb_ops | 2742 | 3802 | t
+row: jsonb_path_ops | 2742 | 3802 | f
+tag: SELECT 7
+
+=== #168 (line 203)
+SELECT opfname FROM pg_opfamily WHERE oid IN (SELECT opcfamily FROM pg_opclass WHERE oid IN (10090, 10091, 10078)) ORDER BY opfname;
+--
+columns: opfname (name 19)
+row: jsonb_ops
+row: jsonb_path_ops
+row: range_ops
+tag: SELECT 3
+
+=== #169 (line 204)
+SELECT amopstrategy, amopopr FROM pg_amop WHERE amopfamily = (SELECT opcfamily FROM pg_opclass WHERE oid = 10090) ORDER BY amopstrategy;
+--
+columns: amopstrategy (int2 21) | amopopr (oid 26)
+row: 7 | 3246
+row: 9 | 3247
+row: 10 | 3248
+row: 11 | 3249
+row: 15 | 4012
+row: 16 | 4013
+tag: SELECT 6
+
+=== #170 (line 205)
+SELECT c.relname, i.indclass, i.indoption FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname LIKE 'ami_%' AND c.relname <> 'ami_book_room_during_excl' ORDER BY c.relname;
+--
+columns: relname (name 19) | indclass (? 30) | indoption (? 22)
+row: ami_a_arr | 10064 | 0
+row: ami_a_pkey | 1978 | 0
+row: ami_a_tags | 10064 | 0
+row: ami_d_r_excl | 10078 | 0
+row: ami_h_a | 10020 | 0
+row: ami_h_pkey | 1978 | 0
+row: ami_h_s | 10037 | 0
+row: ami_j_ops | 10090 | 0
+row: ami_j_path | 10091 | 0
+row: ami_j_pkey | 1978 | 0
+row: ami_r_m | 10082 | 0
+row: ami_r_pkey | 1978 | 0
+row: ami_r_r | 10078 | 0
+row: ami_r_t | 10078 | 0
+row: ami_xb | 1978 | 0
+row: ami_xe | 10078 | 0
+row: ami_xh | 10020 | 0
+tag: SELECT 17
+
+=== #171 (line 207)
+DROP TABLE ami_h;
+--
+tag: DROP TABLE
+
+=== #172 (line 208)
+DROP TABLE ami_j;
+--
+tag: DROP TABLE
+
+=== #173 (line 209)
+DROP TABLE ami_a;
+--
+tag: DROP TABLE
+
+=== #174 (line 210)
+DROP TABLE ami_r;
+--
+tag: DROP TABLE
+
+=== #175 (line 211)
+DROP TABLE ami_book;
+--
+tag: DROP TABLE
+
+=== #176 (line 212)
+DROP TABLE ami_x;
+--
+tag: DROP TABLE
+
+=== #177 (line 213)
+DROP TABLE ami_d;
+--
+tag: DROP TABLE
+
+=== #178 (line 214)
+DROP EXTENSION IF EXISTS ami_missing;
+--
+notice: NOTICE 00000 extension "ami_missing" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #179 (line 215)
+DROP EXTENSION ami_missing;
+--
+ERROR 42704 extension "ami_missing" does not exist
+
+=== #180 (line 216)
+DROP EXTENSION btree_gist;
+--
+tag: DROP EXTENSION

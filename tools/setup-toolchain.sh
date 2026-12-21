@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sets up the Rattle toolchain that Krait builds with, beside this checkout:
+# Sets up the Rattle toolchain that rattleDB builds with, beside this checkout:
 #
 #   ../rattle             upstream anthropics/rattle at the pinned commit
 #   ../rattle/rattle/build/rattle   the compiler, checked against the pinned SHA-256
@@ -56,9 +56,9 @@ if [ "$source" != "$target" ]; then
 fi
 echo "compiler: $target (sha256 matches)"
 
-# Krait checks the logic's and the library's proofs itself, and takes no recorded results.
+# rattleDB checks the logic's and the library's proofs itself, and takes no recorded results.
 if [ -e "$upstream/rattle/build/checked" ]; then
-  echo "warning: $upstream/rattle/build/checked holds recorded proof results; Krait's builds don't use them" >&2
+  echo "warning: $upstream/rattle/build/checked holds recorded proof results; rattleDB's builds don't use them" >&2
 fi
 if grep -qs 'checked=take' "$here/user.bazelrc"; then
   die "user.bazelrc takes recorded proof results (checked=take); remove that line"

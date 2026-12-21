@@ -109,7 +109,7 @@ PageOp tags 1 through 6 denote Init, Insert, Delete, Update, Compact and
 FullImage. Init carries a type byte. Row edits carry a little-endian u16
 slot and, except for Delete, a u16 length and bytes. Images are 8192 bytes.
 
-Krait's 24-byte header and first pointer leave 8160 bytes. PostgreSQL 17
+rattleDB's 24-byte header and first pointer leave 8160 bytes. PostgreSQL 17
 without TOAST has the same maximum for an entire tuple on 8 KiB pages.
 Its [layout](https://www.postgresql.org/docs/17/storage-page-layout.html)
 and [MaxHeapTupleSize](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/include/access/htup_details.h#L655-L666)

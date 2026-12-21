@@ -1,6 +1,6 @@
 # Namespaces and metadata
 
-Krait resolves a relation by namespace OID and local identifier. Unqualified
+rattleDB resolves a relation by namespace OID and local identifier. Unqualified
 names use the connection's `search_path`. The default is `"$user", public`.
 Only existing schemas participate. Unless listed explicitly, `pg_catalog`
 precedes ordinary schemas for reads. The first existing explicit entry is the creation
@@ -46,10 +46,33 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
+| 200 | Database entry (cluster-wide), versions 1 and 2 |
+| 201 | Login settings for a database and role (cluster-wide), version 1 |
+| 220 | Access method envelope: hash, GIN and GiST index definitions, followed by the table version |
+| 240 | Column statistics (one pg_statistic row), version 1. See [statistics](statistics.md) |
+| 245 | Relation statistics (reltuples, relpages, analyze and vacuum times and counts), version 1 |
+| 246 | Column statistics target from `SET STATISTICS`, version 1 |
+| 247 | Installed extension (name, version), version 1 |
 | 241 | Routine, versions 1 through 3 |
 | 242 | Enabled trigger, versions 1 through 3 |
 | 243 | Disabled trigger, versions 1 through 3 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
+
+Catalog rows live in partitions: one per database plus the shared
+partition (database 0), which holds tags 140, 141, 200, 201 and the 142
+ACLs of databases. A pre-databases directory keeps its rows as system
+heap tag 1; the first start of this build moves roles, memberships and
+the database ACL to the shared partition (system heap tag 3) under their
+existing keys and the rest to database `rattledb` (16384). Tag 200 v1: version byte,
+name, owner u32, encoding, LC_COLLATE, LC_CTYPE, provider (`c` libc, `b`
+builtin), builtin locale, template flag, allow-connections flag and
+connection limit as u32 (i32). Key: the database OID. Tag 200 v2 (an
+upgraded `rattledb`, whose OID may also name an old object): the OID as u32
+after the version byte, then the v1 fields; the key is fresh and also
+keys the database's ACL. Tag 201 v1: version
+byte, database u32, role u32, a u16 count and that many name/value text
+pairs in the order set. Either may be 0 for "all". Layouts and the
+upgrade path: [databases](databases.md).
 
 Tag 160 extends the v6 table layout. Views and named types still use their
 existing envelopes. Tables without the new features continue to use tag 6.
@@ -62,6 +85,15 @@ Key ordinal 65535 selects the expression at that position. The tree's
 unique bit records physical enforcement. A deferrable key uses a non-unique
 tree and its constraint owner records logical uniqueness. A foreign key
 adds the timing byte before the parent name.
+
+Tag 220 follows the optional view prefix and the optional 123 column
+extension, immediately before the table version byte. It holds version 1, a u16 count and, per non-btree index, the
+u16 index position, a method byte (1 hash, 2 gin, 3 gist), counted u32
+opclass OIDs, counted exclusion operator texts and counted storage
+parameter (name, value) texts. Those indexes store logical key ordinals
+with zero order flags. The loader derives the physical B+tree spec from the
+opclasses; see [indexes.md](indexes.md). Tables without such an index never
+write tag 220, and servers without it refuse the directory (XX001).
 
 The loader accepts the older formats unchanged and rebinds expressions
 against the recovered column list before opening each tree. No eager rewrite
@@ -101,7 +133,7 @@ Temporary definitions use the same encodings inside the session only.
 The trailer stores a little-endian namespace OID, owner name and counted
 comments keyed by object OID and column number (zero for a table or index).
 Strings and counts use u16 framing. Legacy records without a trailer
-belong to namespace 2200 and owner krait. Old array columns report rank
+belong to namespace 2200 and owner rattledb. Old array columns report rank
 one because no declaration rank was stored. Values still carry their own
 dimensions. Opening a database replaces pre-types text-array index keys,
 including those in the catalog branch's v4.
@@ -131,7 +163,7 @@ upgrade. New named types use the same tag. A pre-ACL type lacks an owner
 name and reports OID zero until an administrator assigns ownership.
 Temporary relation ACLs stay in the local catalog.
 The legacy owner name remains for compatibility. Indexes follow the table.
-Legacy routines belong to krait. An upgraded SECURITY DEFINER routine
+Legacy routines belong to rattledb. An upgraded SECURITY DEFINER routine
 without a previous ACL starts without PUBLIC EXECUTE. See
 [roles](roles.md) for admission, defaults and replay.
 
@@ -177,9 +209,9 @@ columns. indnkeyatts excludes those columns. indexprs and indpred expose
 deparsed SQL through pg_get_expr. They do not encode PostgreSQL's private
 parse tree representation. NOT NULL is an attribute
 flag in PostgreSQL 17. The information schema also represents it as CHECK.
-Ordinals follow Krait's dense physical column list. DROP COLUMN leaves no
+Ordinals follow rattleDB's dense physical column list. DROP COLUMN leaves no
 dropped-column placeholder. The pg_class estimate is -1 until statistics
-exist. Size functions count physical Krait pages, including index pages
+exist. Size functions count physical rattleDB pages, including index pages
 for total size. There is no separate PostgreSQL TOAST relation.
 
 ## Scope and integration
@@ -196,7 +228,7 @@ for total size. There is no separate PostgreSQL TOAST relation.
   committed snapshot is published to login at commit and replay boundaries.
   pg_roles and pg_user mask passwords. Only superusers can read pg_authid
   and pg_shadow.
-- Krait has one physical database. The compatibility rows for postgres,
+- rattleDB has one physical database. The compatibility rows for postgres,
   template0 and template1 have datallowconn false when not current. A startup
   database name is still an alias for the single database. There is no
   separate storage or template cloning.
@@ -215,6 +247,29 @@ as user queries. Each iteration sees the preceding frontier. UNION removes
 duplicates across iterations. The executor checks cancellation and limits
 estimated working memory to 128 MiB.
 
+## Historical names
+
+rattleDB was called Krait until 2026-12-21. These on-disk and wire names
+keep the old spelling so that existing data directories, backups and
+standbys keep working; they are formats, not branding, and never change:
+
+| Name | Where |
+|---|---|
+| magic 0x4b524149 ("KRAI") | bytes 0-3 of the control file ([wal](wal.md)) |
+| krait.control, krait.control.tmp | control file and its synced temporary |
+| krait.archive (KA1), krait.pgbackup (KB1) | archive setting and base-backup marker ([backup](backup.md)) |
+| krait.replication, krait.receive | replication state and partial receive range ([replication](replication.md)) |
+| krait.target, krait.restore | recovery receipt and staging ([backup](backup.md)) |
+| krait.pid | data-directory lock file ([storage](storage.md)) |
+| `Krait` marker in timeline history lines | `krait.replication` and history files |
+| owner name `krait` in pre-v5 table definitions | read as the bootstrap role (OID 10) |
+
+All catalog tags are unchanged. A cluster upgraded from a pre-databases
+build gets database `rattledb` (16384). A cluster created by a pre-rename
+build with databases keeps its stored database name `krait`; connect with
+`-d krait` or `ALTER DATABASE krait RENAME TO rattledb`. The bootstrap
+role (OID 10) is named `rattledb` unless the old cluster had stored it.
+
 ## Reproducing client checks
 
 Use disposable empty databases, the cached postgres:17-alpine image and
@@ -222,8 +277,8 @@ the reference server from tests/e2e/reference.sh. The psql runner compares
 the complete stdout from the psql script with the PostgreSQL recording.
 The dump runner uses pg_dump and psql from the same image, with
 ON_ERROR_STOP enabled for restores. It compares SHA-256 of ordered COPY
-streams for each table. KRAIT_PORT defaults to 47391 and KRAIT_RESTORE_PORT
-to 47392. KRAIT_REF_NAME defaults to krait-ref-catalog.
+streams for each table. RATTLEDB_PORT defaults to 47391 and RATTLEDB_RESTORE_PORT
+to 47392. RATTLEDB_REF_NAME defaults to rattledb-ref-catalog.
 
 ```sh
 python -B tests/clients/psql/run.py --reference
@@ -240,5 +295,5 @@ function result, trigger effect, table comment, ownership, grants and
 policy visibility. The full restore also compares ordered COPY checksums.
 Full restores check three sequence values and a cascading delete.
 Of 34 commands, 33 match, including `\d directory`. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
-and reports 16 kB for directory, goods and shipments. Krait has one 8192-byte heap page. Both
+and reports 16 kB for directory, goods and shipments. rattleDB has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.

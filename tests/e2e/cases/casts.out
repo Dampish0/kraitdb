@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 SELECT '42'::int, ' 42 '::int, '+7'::int, '-7'::int, '007'::int, '-2147483648'::int, CAST('5' AS integer);

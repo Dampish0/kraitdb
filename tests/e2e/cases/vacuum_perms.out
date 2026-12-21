@@ -1,0 +1,280 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS pm_t;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP ROLE IF EXISTS pm_u;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+CREATE ROLE pm_u;
+--
+tag: CREATE ROLE
+
+=== #4 (line 7)
+CREATE TABLE pm_t (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+INSERT INTO pm_t SELECT g, 'v' || g FROM generate_series(1, 20) g;
+--
+tag: INSERT 0 20
+
+=== #6 (line 9)
+CREATE VIEW pm_v AS SELECT a FROM pm_t;
+--
+tag: CREATE VIEW
+
+=== #7 (line 10)
+SET ROLE pm_u;
+--
+tag: SET
+
+=== #8 (line 11)
+ANALYZE pm_t;
+--
+notice: WARNING 01000 permission denied to analyze "pm_t", skipping it
+tag: ANALYZE
+
+=== #9 (line 12)
+VACUUM pm_t;
+--
+notice: WARNING 01000 permission denied to vacuum "pm_t", skipping it
+tag: VACUUM
+
+=== #10 (line 13)
+VACUUM (ANALYZE) pm_t;
+--
+notice: WARNING 01000 permission denied to vacuum "pm_t", skipping it
+tag: VACUUM
+
+=== #11 (line 14)
+ANALYZE pm_t (a);
+--
+notice: WARNING 01000 permission denied to analyze "pm_t", skipping it
+tag: ANALYZE
+
+=== #12 (line 15)
+RESET ROLE;
+--
+tag: RESET
+
+=== #13 (line 16)
+SELECT last_analyze IS NULL AS no_analyze, last_vacuum IS NULL AS no_vacuum FROM pg_stat_user_tables WHERE relname = 'pm_t';
+--
+columns: no_analyze (bool 16) | no_vacuum (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #14 (line 17)
+GRANT MAINTAIN ON pm_t TO pm_u;
+--
+tag: GRANT
+
+=== #15 (line 18)
+SET ROLE pm_u;
+--
+tag: SET
+
+=== #16 (line 19)
+ANALYZE pm_t;
+--
+tag: ANALYZE
+
+=== #17 (line 20)
+VACUUM pm_t;
+--
+tag: VACUUM
+
+=== #18 (line 21)
+RESET ROLE;
+--
+tag: RESET
+
+=== #19 (line 22)
+SELECT analyze_count, vacuum_count FROM pg_stat_user_tables WHERE relname = 'pm_t';
+--
+columns: analyze_count (int8 20) | vacuum_count (int8 20)
+row: 1 | 1
+tag: SELECT 1
+
+=== #20 (line 23)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #21 (line 24)
+VACUUM pm_t;
+--
+ERROR 25001 VACUUM cannot run inside a transaction block
+transaction status: E
+
+=== #22 (line 25)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #23 (line 26)
+VACUUM (bogus) pm_t;
+--
+ERROR 42601 unrecognized VACUUM option "bogus" [position 9]
+
+=== #24 (line 27)
+VACUUM (full, analyze) pm_t;
+--
+tag: VACUUM
+
+=== #25 (line 28)
+VACUUM (index_cleanup auto, parallel 0, truncate off, skip_locked, freeze) pm_t;
+--
+tag: VACUUM
+
+=== #26 (line 29)
+VACUUM (analyze, verbose false) pm_t (a);
+--
+tag: VACUUM
+
+=== #27 (line 30)
+VACUUM (parallel -1) pm_t;
+--
+ERROR 42601 parallel workers for vacuum must be between 0 and 1024 [position 9]
+
+=== #28 (line 31)
+VACUUM (parallel 1000) pm_t;
+--
+tag: VACUUM
+
+=== #29 (line 32)
+VACUUM (full, parallel 2) pm_t;
+--
+ERROR 0A000 VACUUM FULL cannot be performed in parallel
+
+=== #30 (line 33)
+VACUUM (index_cleanup maybe) pm_t;
+--
+ERROR 42601 index_cleanup requires a Boolean value
+
+=== #31 (line 34)
+ANALYZE pm_t (nosuch);
+--
+ERROR 42703 column "nosuch" of relation "pm_t" does not exist
+
+=== #32 (line 35)
+ANALYZE nosuch;
+--
+ERROR 42P01 relation "nosuch" does not exist
+
+=== #33 (line 36)
+ANALYZE (verbose, skip_locked) pm_t;
+--
+notice: INFO 00000 analyzing "public.pm_t"
+notice: INFO 00000 "pm_t": scanned 1 of 1 pages, containing 20 live rows and 0 dead rows; 20 rows in sample, 20 estimated total rows
+tag: ANALYZE
+
+=== #34 (line 37)
+ANALYZE pm_v;
+--
+notice: WARNING 01000 skipping "pm_v" --- cannot analyze non-tables or special system tables
+tag: ANALYZE
+
+=== #35 (line 38)
+VACUUM pm_v;
+--
+notice: WARNING 01000 skipping "pm_v" --- cannot vacuum non-tables or special system tables
+tag: VACUUM
+
+=== #36 (line 39)
+ANALYZE VERBOSE pm_t;
+--
+notice: INFO 00000 analyzing "public.pm_t"
+notice: INFO 00000 "pm_t": scanned 1 of 1 pages, containing 20 live rows and 0 dead rows; 20 rows in sample, 20 estimated total rows
+tag: ANALYZE
+
+=== #37 (line 40)
+SELECT count(*) FROM pg_stats WHERE tablename = 'pm_t';
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT reltuples, relpages > 0 AS has_pages FROM pg_class WHERE relname = 'pm_t';
+--
+columns: reltuples (float4 700) | has_pages (bool 16)
+row: 20 | t
+tag: SELECT 1
+
+=== #39 (line 42)
+ALTER TABLE pm_t ALTER COLUMN a SET STATISTICS 5;
+--
+tag: ALTER TABLE
+
+=== #40 (line 43)
+ALTER TABLE pm_t ALTER COLUMN a SET STATISTICS -2;
+--
+ERROR 22023 statistics target -2 is too low
+
+=== #41 (line 44)
+ALTER TABLE pm_t ALTER COLUMN a SET STATISTICS 20000;
+--
+notice: WARNING 22023 lowering statistics target to 10000
+tag: ALTER TABLE
+
+=== #42 (line 45)
+ALTER TABLE pm_t ALTER COLUMN zz SET STATISTICS 5;
+--
+ERROR 42703 column "zz" of relation "pm_t" does not exist
+
+=== #43 (line 46)
+VACUUM (parallel 2, full) pm_t;
+--
+ERROR 0A000 VACUUM FULL cannot be performed in parallel
+
+=== #44 (line 47)
+VACUUM (full, parallel 2) pm_t;
+--
+ERROR 0A000 VACUUM FULL cannot be performed in parallel
+
+=== #45 (line 48)
+VACUUM (full, parallel 0);
+--
+tag: VACUUM
+
+=== #46 (line 49)
+VACUUM (parallel 2, full false);
+--
+tag: VACUUM
+
+=== #47 (line 50)
+VACUUM (parallel);
+--
+ERROR 42601 parallel option requires a value between 0 and 1024 [position 9]
+
+=== #48 (line 51)
+VACUUM (parallel 'x');
+--
+ERROR 42601 parallel requires an integer value
+
+=== #49 (line 52)
+DROP VIEW pm_v;
+--
+tag: DROP VIEW
+
+=== #50 (line 53)
+DROP TABLE pm_t;
+--
+tag: DROP TABLE
+
+=== #51 (line 54)
+DROP ROLE pm_u;
+--
+tag: DROP ROLE

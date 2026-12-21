@@ -13,7 +13,7 @@ pub(super) type Spaces = BTreeMap<u32,Namespace>;
 pub(super) fn builtins() -> Spaces {
     let mut spaces = BTreeMap::new();
     for (id,name) in [(11,"pg_catalog"),(99,"pg_toast"),(2200,"public"),(13317,"information_schema")] {
-        let owner = if id == 2200 { "pg_database_owner" } else { "krait" };
+        let owner = if id == 2200 { "pg_database_owner" } else { "rattledb" };
         let comment = if id == 2200 { "standard public schema" } else { "" };
         spaces.insert(id,Namespace { name: name.to_string(),owner: owner.to_string(),comment: comment.to_string() });
     }
@@ -127,7 +127,7 @@ impl Engine {
                 format!("schema \"{}\" already exists, skipping",name)))); }
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",name)));
         }
-        self.require(5,"database",&self.settings.database,"create")?;
+        self.require(self.sec().database,"database",&self.settings.database,"create")?;
         let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
         let role=self.sec().name(creator);
         if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
@@ -142,7 +142,7 @@ impl Engine {
         let id = self.required_schema(old)?;
         allow(id)?;
         self.require_owner(id,"schema",old)?;
-        self.require(5,"database",&self.settings.database,"create")?;
+        self.require(self.sec().database,"database",&self.settings.database,"create")?;
         check_name(new)?;
         if self.space_id(new).is_some() {
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",new)));

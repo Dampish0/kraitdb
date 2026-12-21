@@ -24,6 +24,8 @@ pub(super) struct Extra {
     pub include: Vec<usize>,
     pub options: sql::KeyOptions,
     pub fillfactor: Option<i64>,
+    /// Hash, GIN or GiST definition; None for btree.
+    pub access: Option<std::sync::Arc<methods::Access>>,
 }
 
 fn invalid() -> SqlError {
@@ -31,10 +33,21 @@ fn invalid() -> SqlError {
 }
 
 impl Index {
-    pub fn unique(&self) -> bool { self.spec.unique || self.owner != Owner::None }
+    /// Btree keys that must be distinct. A general exclusion constraint
+    /// is owned but checked by `exclusion`.
+    pub fn unique(&self) -> bool { self.extra.access.is_none() && (self.spec.unique || self.owner != Owner::None) }
 
     pub fn eligible(&self) -> bool {
         self.extra.predicate.is_none() && self.extra.expressions.is_empty() && !self.extra.options.exclude
+            && self.extra.access.is_none()
+    }
+
+    /// The tree's physical key: a btree's logical key, or one per access method entry.
+    fn physical(&self, table: &Table, key: &[Value]) -> Result<Vec<Row>,SqlError> {
+        match &self.extra.access {
+            None => Ok(vec![key.to_vec()]),
+            Some(access) => access.entries(&methods::types(table,self),key),
+        }
     }
 
     pub fn matches(&self,n:usize,b:&Bound) -> bool {
@@ -92,7 +105,9 @@ impl Index {
         tx.visit(table.oid, |tid, row| {
             params::check_cancel(cancel)?;
             let Some(key) = self.key(db,&row)? else { return Ok(true); };
-            entries.push((self.spec.key(&key)?, tid, key));
+            for physical in self.physical(table,&key)? {
+                entries.push((self.spec.key(&physical)?, tid, physical));
+            }
             Ok(true)
         })?;
         entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -118,6 +133,7 @@ impl Index {
     }
 
     pub fn validate_unique(&self,db:&Engine,t:&Table) -> Result<(),SqlError> {
+        if self.extra.access.is_some() { return exclusion::validate(db,t,self,false); }
         let mut seen = BTreeSet::new();
         let current = db.tx()?;
         let latest = current.constraint_view(t.oid)?;
@@ -164,12 +180,26 @@ impl Table {
             }
         }
         for (oid,key) in keys { tx.reserve(oid,key)?; }
+        if let Some(old) = old {
+            for index in &self.indexes {
+                let Some(access) = &index.extra.access else { continue; };
+                if !index.extra.options.exclude { continue; }
+                if let Some(key) = index.key(db,old)? { exclusion::release(db,tx,index,access,&key)?; }
+            }
+        }
         Ok(())
     }
 
     pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, db: &Engine,visible:&Visibility) -> Result<(), SqlError> {
         for index in &self.indexes {
             let Some(key) = index.key(db,row)? else { continue; };
+            if let Some(access) = &index.extra.access {
+                if insert && index.extra.options.exclude { exclusion::insert(db,tx,self,index,access,&key,visible)?; }
+                for physical in index.physical(self,&key)? {
+                    if !tx.membership(self.oid,index.oid,&physical,tid,insert)? { return Err(invalid()); }
+                }
+                continue;
+            }
             if insert && index.spec.unique && (tx.private_writer() || index.extra.options.nulls_equal)
                 && (index.extra.options.nulls_equal || !key.iter().any(Value::is_null)) {
                 let mut found = false;
@@ -200,6 +230,12 @@ impl Table {
     }
 }
 
+fn fillfactor(n: i64) -> Result<i64,SqlError> {
+    if (10..=100).contains(&n) { return Ok(n); }
+    Err(SqlError::new("22023",format!("value {} out of bounds for option \"fillfactor\"",n))
+        .with_detail("Valid values are between \"10\" and \"100\".".to_string()))
+}
+
 /// Reserve space for the suffix and clip both identifiers at UTF-8 boundaries.
 pub(super) fn generated(table: &str, columns: &str, suffix: &str) -> String {
     let mut a = table.to_string();
@@ -214,7 +250,7 @@ pub(super) fn generated(table: &str, columns: &str, suffix: &str) -> String {
 impl Engine {
     pub fn relation_exists(&self, schema: u32, name: &str) -> bool {
         let key = namespace::key(schema,name);
-        self.objects.sequences.contains_key(&key) || self.tables.contains_key(&key) || self.virtuals.contains_key(&key) ||
+        self.objects.sequences.contains_key(&key) || self.tables.contains_key(&key) || self.virtuals.get(&key).map_or(false,|t| !self.extension_hidden(&t.name)) ||
             self.tables.values().any(|t| t.schema == schema && t.indexes.iter().any(|x| x.spec.name == name))
     }
 
@@ -291,7 +327,24 @@ impl Engine {
             }
             keys.push((i, false, false));
         }
-        self.build(table, name, keys, true, Owner::Unique,Extra { options:options.clone(),..Extra::default() })
+        let mut extra = Extra { options:options.clone(),..Extra::default() };
+        if let Some(spec) = extra.options.access.take() {
+            let mut columns = Vec::new();
+            for &(i,_,_) in &keys { columns.push((table.columns.get(i).ok_or_else(invalid)?.ty,false,false)); }
+            let resolved = methods::resolve(&spec,&columns,false,false,self.extension_installed("btree_gist"))?;
+            if let Some(e) = &spec.predicate {
+                extra.predicate = Some((e.clone(),table.stored(e,"index predicate",None)?));
+            }
+            match resolved {
+                Some(access) => extra.access = Some(std::sync::Arc::new(access)),
+                None => for (k,v) in &spec.options {
+                    if k != "fillfactor" { return Err(SqlError::new("22023",format!("unrecognized parameter \"{}\"",k))); }
+                    let n = v.parse::<i64>().map_err(|_| SqlError::new("22023",format!("invalid value for integer option \"fillfactor\": {}",v)))?;
+                    extra.fillfactor = Some(fillfactor(n)?);
+                },
+            }
+        }
+        self.build(table, name, keys, true, Owner::Unique,extra)
     }
 
     fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
@@ -300,6 +353,7 @@ impl Engine {
         let mut keys = Vec::new();
         let mut columns = Vec::new();
         let mut labels = Vec::new();
+        let general = extra.access.is_some();
         for (i, desc, nulls_first) in order {
             if let Some((e,b)) = extra.expressions.get(&keys.len()) {
                 keys.push(EXPR);
@@ -308,7 +362,7 @@ impl Engine {
                 continue;
             }
             let c = table.columns.get(i).ok_or_else(invalid)?;
-            if matches!(c.ty, Type::Json | Type::JsonPath) {
+            if !general && matches!(c.ty, Type::Json | Type::JsonPath) {
                 return Err(SqlError::new("42704", format!(
                     "data type {} has no default operator class for access method \"btree\"", c.ty.name())));
             }
@@ -334,14 +388,21 @@ impl Engine {
         };
         if owner == Owner::Primary { table.key_name = Some(name.clone()); }
         // Deferred checks allow transient duplicates in a non-unique physical tree.
-        let spec = btree::Spec { name, unique:unique && extra.options.mode.is_none(), columns };
+        let columns = match &extra.access {
+            Some(access) => access.spec(&columns.iter().map(|c| c.ty).collect::<Vec<_>>()),
+            None => columns,
+        };
+        let spec = btree::Spec { name, unique:unique && extra.options.mode.is_none() && !general, columns };
         let mut index = Index { extra, spec, oid: 0, owner, keys };
         let entries = index.entries(table, &self.tx()?, self, &self.visibility(table,&[]),self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
+        // Like PostgreSQL, building an index is one sequential scan of the table.
+        self.counters.scan_now(table.oid, crate::settings::micros().unwrap_or(0), i64::try_from(rows.len()).unwrap_or(i64::MAX));
         let cancel = self.cancel.clone();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         index.oid = if table.schema == temporary::TEMP { tx.temp.build(index.spec.clone(),&rows)? }
             else { tx.build_index_checked(index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))? };
+        if general && index.extra.options.exclude { exclusion::validate(self,table,&index,true)?; }
         table.indexes.push(index);
         Ok(())
     }
@@ -363,13 +424,7 @@ impl Engine {
         let mut keys = Vec::new();
         let mut extra = Extra::default();
         extra.options.nulls_equal = s.nulls_equal;
-        extra.fillfactor = s.fillfactor;
-        if let Some(n) = s.fillfactor {
-            if !(10..=100).contains(&n) {
-                return Err(SqlError::new("22023",format!("value {} out of bounds for option \"fillfactor\"",n))
-                    .with_detail("Valid values are between \"10\" and \"100\".".to_string()));
-            }
-        }
+        let mut columns = Vec::new();
         for (e,desc,first) in &s.columns {
             let i = if let ExprKind::Column {name,..} = &e.kind {
                 table.column_index(name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",name)))?
@@ -378,8 +433,18 @@ impl Engine {
                 extra.expressions.insert(keys.len(),(e.clone(),b));
                 EXPR
             };
+            let ty = match extra.expressions.get(&keys.len()) {
+                Some((_,b)) => b.ty,
+                None => table.columns.get(i).ok_or_else(invalid)?.ty,
+            };
+            columns.push((ty,*desc,*first));
             keys.push((i,*desc,*first));
         }
+        if let Some(spec) = &s.access {
+            let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.extension_installed("btree_gist"))?;
+            extra.access = resolved.map(std::sync::Arc::new);
+        }
+        if extra.access.is_none() { extra.fillfactor = s.fillfactor.map(fillfactor).transpose()?; }
         if let Some(e) = &s.predicate {
             extra.predicate = Some((e.clone(),table.stored(e,"index predicate",None)?));
         }
@@ -421,6 +486,7 @@ impl Engine {
                 table.comments.remove(&(oid,0));
                 tx.drop_relation(oid)?;
                 table.save(tx)?;
+                self.counters.forget_index(oid);
             } else if s.if_exists {
                 result = result.with_notice("NOTICE", SqlError::new("00000", format!("index \"{}\" does not exist, skipping", name)));
             } else {

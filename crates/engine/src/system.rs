@@ -26,7 +26,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
         for col in fields.next().unwrap_or("").split_whitespace() {
             if let Some((name,wire)) = col.split_once(':') {
                 let ty = match int(wire) {
-                    24 if name != "typinput" && name != "typoutput" => Type::Int8,
+                    24 if !matches!(name,"typinput"|"typoutput"|"amhandler"|"amproc") => Type::Int8,
                     22 => Type::Array(21),
                     30 | 1028 => Type::Array(20),
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
@@ -35,7 +35,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                 columns.push(ColumnDef { generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
-        let table = Table { generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "krait".to_string(),key_name: None,
+        let table = Table { generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "rattledb".to_string(),key_name: None,
             primary_key: Vec::new(), indexes: Vec::new(), comments: BTreeMap::new() };
         out.insert(table.key(),table);
     }
@@ -91,12 +91,15 @@ pub(super) fn quote(s: &str) -> String {
 
 pub(super) fn index_columns(t: &Table,x: &Index,order: bool) -> Vec<String> {
     let mut keys = Vec::new();
-    for (n,(&k,col)) in x.keys.iter().zip(&x.spec.columns).enumerate() {
+    let plain = btree::Column::new(Type::Int4,false);
+    for (n,&k) in x.keys.iter().enumerate() {
+        let col = if x.extra.access.is_some() { &plain } else { x.spec.columns.get(n).unwrap_or(&plain) };
         let mut name = if let Some((e,_)) = x.extra.expressions.get(&n) {
             let sql = expression(e).unwrap_or_default();
             if matches!(e.kind,ExprKind::Function {..}) { sql } else { format!("({})",sql) }
         } else { t.columns.get(k).map(|c|quote(&c.name)).unwrap_or_default() };
         if order {
+            if let Some(c) = methods::shown_class(t,x,n) { name.push(' '); name.push_str(&c); }
             if col.desc { name.push_str(" DESC"); }
             if col.nulls_first != col.desc { name.push_str(if col.nulls_first { " NULLS FIRST" } else { " NULLS LAST" }); }
         }
@@ -109,28 +112,51 @@ fn timing(mode:Option<bool>) -> &'static str {
     match mode { None=>"",Some(false)=>" DEFERRABLE",Some(true)=>" DEFERRABLE INITIALLY DEFERRED" }
 }
 
-pub(super) fn constraint(t: &Table,x: &Index) -> String {
+pub(super) fn constraint(t: &Table,x: &Index,pretty: bool) -> String {
     let opts = &x.extra.options;
-    let mut keys = index_columns(t,x,false);
-    let kind = if opts.exclude {
-        for k in &mut keys { k.push_str(" WITH ="); }
-        "EXCLUDE USING btree"
-    } else if x.owner == Owner::Primary { "PRIMARY KEY" }
-    else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
-    format!("{} ({}){}",kind,keys.join(", "),timing(opts.mode))
+    if !opts.exclude {
+        let kind = if x.owner == Owner::Primary { "PRIMARY KEY" }
+            else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
+        return format!("{} ({}){}",kind,index_columns(t,x,false).join(", "),timing(opts.mode));
+    }
+    let access = x.extra.access.as_deref();
+    let mut keys = index_columns(t,x,true);
+    for (n,k) in keys.iter_mut().enumerate() {
+        let op = access.and_then(|a| a.operators.get(n)).map_or("=",|o| o.as_str());
+        k.push_str(" WITH ");
+        k.push_str(op);
+    }
+    let mut out = format!("EXCLUDE USING {} ({})",access.map_or("btree",|a| a.method.name()),keys.join(", "));
+    out.push_str(&storage(x));
+    if let Some(p) = x.extra.predicate.as_ref().and_then(|(e,_)| expression(e)) {
+        if pretty && p.starts_with('(') { out.push_str(&format!(" WHERE {}",p)); }
+        else { out.push_str(&format!(" WHERE ({})",p)); }
+    }
+    out.push_str(timing(opts.mode));
+    out
+}
+
+/// Storage parameters as pg_get_indexdef prints them.
+fn storage(x: &Index) -> String {
+    match &x.extra.access {
+        Some(a) if !a.options.is_empty() => methods::reloptions(&a.options),
+        Some(_) => String::new(),
+        None => x.extra.fillfactor.map_or_else(String::new,|n| format!(" WITH (fillfactor='{}')",n)),
+    }
 }
 
 pub(super) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     let table = if pretty && db.visible(t.oid) { quote(&t.name) }
         else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
-    let mut out = format!("CREATE {}INDEX {} ON {} USING btree ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
-        quote(&x.spec.name),table,index_columns(t,x,true).join(", "));
+    let method = x.extra.access.as_ref().map_or("btree",|a| a.method.name());
+    let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
+        quote(&x.spec.name),table,method,index_columns(t,x,true).join(", "));
     if !x.extra.include.is_empty() {
         let cols:Vec<_> = x.extra.include.iter().filter_map(|&i|t.columns.get(i).map(|c|quote(&c.name))).collect();
         out.push_str(&format!(" INCLUDE ({})",cols.join(", ")));
     }
     if x.extra.options.nulls_equal { out.push_str(" NULLS NOT DISTINCT"); }
-    if let Some(n) = x.extra.fillfactor { out.push_str(&format!(" WITH (fillfactor='{}')",n)); }
+    out.push_str(&storage(x));
     if let Some((e,_)) = &x.extra.predicate {
         if let Some(p) = expression(e) {
             let clause = if pretty && matches!(e.kind,ExprKind::Binary {..} | ExprKind::IsNull {..} | ExprKind::IsBool {..}) {
@@ -243,7 +269,8 @@ fn has_triggers(db:&Engine,t:&Table) -> bool {
 
 fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
     let (oid,name,kind,n,am) = match index {
-        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len().saturating_add(x.extra.include.len()),403),
+        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len().saturating_add(x.extra.include.len()),
+            x.extra.access.as_ref().map_or(403,|a| a.method.oid())),
         None => {
             let kind = match &t.view {
                 Some(v) if v.materialized => "m",
@@ -253,6 +280,11 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
             (t.oid,t.name.as_str(),kind,t.columns.len(),if matches!(kind,"r"|"m") { 2 } else { 0 })
         }
     };
+    // ANALYZE and VACUUM leave the row count; an index shares its table's count.
+    let (pages,tuples) = match db.objects.statistics.relations.get(&t.oid).or_else(|| db.temporary.stats.relations.get(&t.oid)) {
+        Some(s) if matches!(kind,"r"|"i"|"m") => (if kind=="i" { s.relpages.min(1) } else { s.relpages },f64::from(s.reltuples)),
+        _ => (0,-1.0),
+    };
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
         ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(db.owner_id(t.oid))),
         ("reloptions",if kind=="v" && t.view.as_ref().map_or(false,|v|v.invoker) {
@@ -261,8 +293,8 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
         ("relacl",db.acl_value(oid,"table","").unwrap_or(N)),
         ("relrowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.enabled))),
         ("relforcerowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.force))),
-        ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(0)),
-        ("reltuples",Value::Float8(-1.0)),("relallvisible",I(0)),("reltoastrelid",id(0)),
+        ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(pages)),
+        ("reltuples",Value::Float8(tuples)),("relallvisible",I(0)),("reltoastrelid",id(0)),
         ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else { "p" })),
         ("relnatts",num(n)),("relchecks",num(if index.is_some() {0} else {t.rules.iter().filter(|r| matches!(r.test,constraints::Test::Check(_))).count()})),("relispopulated",B(t.view.as_ref().map_or(true,|v| v.populated))),("relhasrules",B(t.view.is_some())),("relreplident",text(if matches!(kind,"r"|"m") {"d"} else {"n"})),
         ("relhastriggers",B(index.is_none() && oid>=16384 && has_triggers(db,t))),("relrewrite",id(0))]);
@@ -315,7 +347,13 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("indexname",name),("indexdef",text(&indexdef(db,t,x,false)))]),
         "pg_index" => {
             let exprs:Vec<_> = x.extra.expressions.values().filter_map(|(e,_)|expression(e)).collect();
-            let opts: Vec<_> = x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect();
+            let (opts,classes,collations): (Vec<_>,Vec<_>,Vec<_>) = match &x.extra.access {
+                Some(a) => (x.keys.iter().map(|_| "0".to_string()).collect(),a.classes.iter().map(u32::to_string).collect(),
+                    methods::types(t,x).iter().map(|ty| if ty.is_text() {"100"} else {"0"}).collect()),
+                None => (x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect(),
+                    x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect(),
+                    x.spec.columns.iter().map(|c| if c.ty.is_text() {"100"} else {"0"}).collect()),
+            };
             rows.push(&[("indexrelid",id(x.oid)),("indrelid",id(t.oid)),("indnatts",num(keys.len())),
                 ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
@@ -323,8 +361,8 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
                 ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
                 ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
-                ("indclass",vector(Type::Int8,&x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect::<Vec<_>>().join(" "))),
-                ("indcollation",vector(Type::Int8,&x.spec.columns.iter().map(|c| if c.ty.is_text() {"100"} else {"0"}).collect::<Vec<_>>().join(" ")))]);
+                ("indclass",vector(Type::Int8,&classes.join(" "))),
+                ("indcollation",vector(Type::Int8,&collations.join(" ")))]);
         }
         "pg_constraint" if x.owner != Owner::None => rows.push(&[("oid",id(x.oid)),("conname",name),
             ("connamespace",id(t.schema)),("contype",text(if opts.exclude {"x"} else if x.owner==Owner::Primary { "p" } else { "u" })),
@@ -332,7 +370,8 @@ fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("convalidated",B(true)),("conrelid",id(t.oid)),("contypid",id(0)),("conindid",id(x.oid)),
             ("conparentid",id(0)),("confrelid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),
             ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
-            ("connoinherit",B(true)),("conkey",text(&format!("{{{}}}",keys.join(","))))]),
+            ("connoinherit",B(true)),("conkey",text(&format!("{{{}}}",keys.join(",")))),
+            ("conexclop",if opts.exclude { text(&methods::exclusion_operators(t,x)) } else { N })]),
         _ => {}
     }
 }
@@ -508,23 +547,71 @@ fn information(db: &Engine,rows: &mut Rows,t: &Table) {
     }
 }
 
+/// One pg_locks row.
+struct LockRow { database: u32, kind: &'static str, rel: Option<u32>, slot: Option<i32>, xid: Option<u64>, pid: u32, mode: u8, granted: bool }
+
 impl Engine {
     /// Sessions waiting in the row/table lock manager, with PostgreSQL's
     /// wait_event names, so pg_stat_activity can report lock waits.
     fn lock_waits(&self) -> Result<Vec<(u32,&'static str)>, SqlError> {
         let mut waits = Vec::new();
-        if let Some(client) = &self.tx()?.locks {
-            for (resource,pid,_,granted) in client.manager.report() {
-                if granted { continue; }
-                let event = match resource {
-                    locks::Resource::Row(..) => "tuple",
-                    locks::Resource::Key(..) => "transactionid",
-                    _ => "relation",
-                };
-                if !waits.iter().any(|(p,_)| *p == pid) { waits.push((pid,event)); }
-            }
+        for lock in self.pg_locks()? {
+            if lock.granted { continue; }
+            if !waits.iter().any(|(p,_)| *p == lock.pid) { waits.push((lock.pid,lock.kind)); }
         }
         Ok(waits)
+    }
+
+    /// The lock table as PostgreSQL shows it. A row lock lives in the
+    /// tuple, not the lock table: a holder shows only its transaction ID.
+    /// The first waiter for a row holds the heavyweight tuple lock and
+    /// waits on a holder's ID (transactionid); later waiters queue on the
+    /// tuple lock (tuple). A unique-key waiter waits on the inserter's ID.
+    /// Lists every database's lock table (each database has its own).
+    fn pg_locks(&self) -> Result<Vec<LockRow>, SqlError> {
+        let tables = match &self.replication {
+            Some(node) => node.sessions.lock_tables(),
+            None => self.tx()?.locks.as_ref().map_or_else(Vec::new,|c| vec![(self.sec().database,c.manager.clone())]),
+        };
+        let mut out = Vec::new();
+        for (database,manager) in tables { Self::lock_rows(database,&manager,&mut out); }
+        Ok(out)
+    }
+
+    fn lock_rows(database: u32, manager: &locks::Manager, out: &mut Vec<LockRow>) {
+        use locks::Resource::*;
+        let xids = manager.xids();
+        let xid_of = |pid: u32| xids.iter().find(|(p,_)| *p == pid).map(|(_,x)| *x);
+        for &(pid,xid) in &xids {
+            out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: Some(xid), pid, mode: 6 /* ExclusiveLock */, granted: true });
+        }
+        let report = manager.report();
+        let mut first: Vec<locks::Resource> = Vec::new();
+        for (resource,pid,mode,granted) in &report {
+            let (pid,mode,granted) = (*pid,*mode,*granted);
+            match resource {
+                Schema | Writers => {}
+                Table(oid) => out.push(LockRow { database, kind: "relation", rel: Some(*oid), slot: None, xid: None, pid, mode, granted }),
+                Row(oid,_,n) if !granted => {
+                    let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);
+                    // Tuple lock strength: key share, share, no key update, update.
+                    let tuple = match mode { locks::KEY_SHARE => 0, locks::SHARE => 1, locks::NO_KEY => 6, _ => 7 };
+                    let slot = i32::try_from(*n).ok();
+                    if holder.is_some() && !first.contains(resource) {
+                        first.push(resource.clone());
+                        out.push(LockRow { database, kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: true });
+                        out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false });
+                    } else {
+                        out.push(LockRow { database, kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: false });
+                    }
+                }
+                Key(..) if !granted => {
+                    let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);
+                    out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false });
+                }
+                Row(..) | Key(..) => {}
+            }
+        }
     }
 
     fn statistics(&self, node: &repl::Node, rows: &mut Rows, name: &str, waits: &[(u32,&'static str)]) -> Result<(), SqlError> {
@@ -558,7 +645,7 @@ impl Engine {
             let mut fields = vec![("pid",I(r.pid as i32)),("usesysid",id(r.role)),
                 ("usename",text(self.sec().name(r.role))),("application_name",text(&r.application))];
             if !r.database.is_empty() {
-                fields.push(("datid",id(16384)));
+                fields.push(("datid",id(r.datid)));
                 fields.push(("datname",text(&r.database)));
             }
             if visible {
@@ -602,6 +689,7 @@ impl Engine {
         let db = &self.settings.database;
         match name {
             "pg_type" => type_rows(&mut rows),
+            "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
             "pg_proc" | "routines" | "parameters" => {
                 if name=="pg_proc" { procs(&mut rows); }
                 self.routine_rows(&mut rows)?;
@@ -619,8 +707,8 @@ impl Engine {
                     ("rngcollation",id(0)),("rngsubopc",id(opc)),
                     ("rngcanonical",id(canonical)),("rngsubdiff",id(diff))]);
             }
-            "pg_am" => for (oid,am,kind) in [(2,"heap","t"),(403,"btree","i")] {
-                rows.push(&[("oid",id(oid)),("amname",text(am)),("amtype",text(kind))]);
+            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name,self.extension_installed("btree_gist")).unwrap_or_default() {
+                rows.push(&row);
             }
             "pg_collation" => for (oid,coll) in [(100,"default"),(950,"C")] {
                 rows.push(&[("oid",id(oid)),("collname",text(coll)),("collnamespace",id(11)),("collowner",id(10)),
@@ -644,6 +732,12 @@ impl Engine {
                         ("usename",text(&r.name)),("usesysid",id(oid)),("usecreatedb",B(r.createdb)),("usesuper",B(r.admin)),
                         ("userepl",B(r.replication)),("usebypassrls",B(r.bypass)),("passwd",pass),("valuntil",until),
                         ("useconfig",config.clone()),("setrole",id(oid)),("setdatabase",id(0)),("setconfig",config)]);
+                }
+                if name=="pg_db_role_setting" {
+                    for x in self.sec().db_settings.values() {
+                        let config=types::arrays::strings(x.config.iter().map(|(k,v)|Some(format!("{}={}",k,v))).collect())?;
+                        rows.push(&[("setdatabase",id(x.database)),("setrole",id(x.role)),("setconfig",config)]);
+                    }
                 }
             }
             "pg_auth_members"|"applicable_roles" => for (&oid,m) in &self.sec().members {
@@ -670,22 +764,46 @@ impl Engine {
                     ("roles",types::arrays::strings(p.roles.iter().map(|&r|Some(if r==0 {"public"} else {self.sec().name(r)}.to_string())).collect())?),
                     ("qual",expr(&p.using)),("with_check",expr(&p.check))]);
             }
-            "pg_database" => {
-                // Template names are catalog-only, with no independent storage.
-                for (oid,n) in [(1,"template1"),(4,"template0"),(5,"postgres")] {
-                    if n==db { continue; }
-                    let acl = if oid==5 { N } else {
-                        types::arrays::vector(Type::Text,vec![text(&format!("=c/{}","krait")),text(&format!("{}=CTc/{}","krait","krait"))])?
-                    };
-                    rows.push(&[("oid",id(oid)),("datname",text(n)),("datdba",id(10)),("encoding",I(6)),
-                        ("datlocprovider",text("c")),("datistemplate",B(oid!=5)),("datallowconn",B(false)),
-                        ("datconnlimit",I(-1)),("dattablespace",id(1663)),("datacl",acl),
-                        ("datcollate",text("C")),("datctype",text("C"))]);
-                }
-                rows.push(&[("oid",id(16384)),("datacl",self.acl_value(5,"database","")?),("datname",text(db)),("datdba",id(10)),("encoding",I(6)),
-                ("datlocprovider",text("c")),("datallowconn",B(true)),("datconnlimit",I(-1)),("dattablespace",id(1663)),
-                ("datcollate",text("C")),("datctype",text("C"))]);
+            "pg_database" => for (&oid,d) in &self.sec().databases {
+                // initdb gives the templates an explicit ACL without TEMP for PUBLIC.
+                let acl = if !self.sec().db_acls.contains_key(&oid) && matches!(oid,1|4) {
+                    types::arrays::strings(self.acl(oid,"database").strings(self.sec(),"").into_iter().map(Some).collect())?
+                } else { self.acl_value(oid,"database","")? };
+                rows.push(&[("oid",id(oid)),("datname",text(&d.name)),("datdba",id(d.owner)),
+                    ("encoding",I(if d.encoding=="UTF8" {6} else {0})),("datlocprovider",text(&d.provider)),
+                    ("datistemplate",B(d.template)),("datallowconn",B(d.allow)),("dathasloginevt",B(false)),
+                    ("datconnlimit",I(d.limit)),("dattablespace",id(1663)),("datacl",acl),
+                    ("datcollate",text(&d.collate)),("datctype",text(&d.ctype)),
+                    ("datlocale",if d.locale.is_empty() {N} else {text(&d.locale)})]);
             }
+            // initdb's two tablespaces; only pg_default holds databases.
+            "pg_tablespace" => for (oid,name) in [(1663u32,"pg_default"),(1664,"pg_global")] {
+                rows.push(&[("oid",id(oid)),("spcname",text(name)),("spcowner",id(10)),("spcacl",N),("spcoptions",N)]);
+            }
+            "pg_stat_database" => {
+                let sessions = self.replication.as_ref().map_or_else(Vec::new,|n| n.sessions.list());
+                let mut all = vec![(0u32,N)];
+                all.extend(self.sec().databases.iter().filter(|(_,d)| d.allow).map(|(&oid,d)| (oid,text(&d.name))));
+                for (oid,name) in all {
+                    let backends = sessions.iter().filter(|a| a.datid==oid && oid!=0).count();
+                    let mut fields = vec![("datid",id(oid)),("datname",name),("numbackends",I(i32::try_from(backends).unwrap_or(i32::MAX)))];
+                    for c in ["xact_commit","xact_rollback","blks_read","blks_hit","tup_returned","tup_fetched","tup_inserted",
+                        "tup_updated","tup_deleted","conflicts","temp_files","temp_bytes","deadlocks","sessions",
+                        "sessions_abandoned","sessions_fatal","sessions_killed"] { fields.push((c,Value::Int8(0))); }
+                    for c in ["blk_read_time","blk_write_time","session_time","active_time","idle_in_transaction_time"] {
+                        fields.push((c,Value::Float8(0.0)));
+                    }
+                    if oid==0 { fields.retain(|(c,_)| !c.starts_with("session") && *c!="idle_in_transaction_time" && *c!="active_time"); }
+                    rows.push(&fields);
+                }
+            }
+            "pg_extension" => {
+                rows.push(&[("oid",id(13667)),("extname",text("plpgsql")),("extowner",id(10)),("extnamespace",id(11)),("extrelocatable",B(false)),("extversion",text("1.0"))]);
+                for (n,(oid,version)) in self.objects.statistics.extensions.iter() {
+                    rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(2200)),("extrelocatable",B(true)),("extversion",text(version))]);
+                }
+            }
+            "pg_stat_statements" | "pg_stat_statements_info" => self.statement_rows(&mut rows),
             "pg_stat_ssl" => {
                 let suite = &self.settings.cipher;
                 let bits = if suite.contains("AES_128") {128} else {256};
@@ -695,18 +813,14 @@ impl Engine {
                     ("bits",if suite.is_empty() {N} else {I(bits)})]);
             }
             "pg_locks" => {
-                if let Some(client) = &self.tx()?.locks {
-                    for (resource,pid,mode,granted) in client.manager.report() {
-                        use locks::Resource::*;
-                        let (kind,rel,slot) = match resource {
-                            Table(oid) => ("relation",id(oid),N),
-                            Row(oid,_,n) => ("tuple",id(oid),i32::try_from(n).map(I).unwrap_or(N)),
-                            Key(oid,_) => ("transactionid",id(oid),N),
-                            Schema | Writers => continue,
-                        };
-                        rows.push(&[("locktype",text(kind)),("database",id(16384)),("relation",rel),
-                            ("page",slot),("pid",I(pid as i32)),("mode",text(locks::name(mode))),("granted",B(granted))]);
-                    }
+                // Every database's locks, as PostgreSQL lists them.
+                for l in self.pg_locks()? {
+                    let xid = l.xid.and_then(|x| i64::try_from(x).ok()).map(Value::Int8).unwrap_or(N);
+                    rows.push(&[("locktype",text(l.kind)),
+                        ("database",if l.rel.is_some() {id(l.database)} else {N}),
+                        ("relation",l.rel.map(id).unwrap_or(N)),("page",l.slot.map(I).unwrap_or(N)),
+                        ("transactionid",xid),("pid",I(l.pid as i32)),("mode",text(locks::name(l.mode))),
+                        ("granted",B(l.granted)),("fastpath",B(false))]);
                 }
             }
             "pg_stat_activity" | "pg_stat_archiver" | "pg_stat_replication" | "pg_stat_wal_receiver" => {
@@ -720,9 +834,22 @@ impl Engine {
                     }
                     rows.push(&[
                     ("client_addr",types::Inet::parse(types::NetKind::Inet,&self.settings.client_addr).map(Value::Inet).unwrap_or(N)),
-                    ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(16384)),("datname",text(db)),
+                    ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(self.sec().database)),("datname",text(db)),
                     ("usesysid",id(10)),("usename",text(&self.settings.user)),("state",text("active")),("backend_type",text("client backend")),
                     ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]);
+                }
+            }
+            "pg_timezone_names" | "pg_timezone_abbrevs" => {
+                let now = if self.tx_start == 0 { settings::micros()? } else { self.tx_start };
+                let offset = |o: i32| datetime::make_interval(0,0,0,0,0,0,f64::from(o)).map(Value::Temporal);
+                if name == "pg_timezone_names" {
+                    for (zone,abbrev,o,dst) in types::zone_names(now) {
+                        rows.push(&[("name",text(&zone)),("abbrev",text(&abbrev)),("utc_offset",offset(o)?),("is_dst",B(dst))]);
+                    }
+                } else {
+                    for (abbrev,o,dst) in types::zone_abbrevs(now) {
+                        rows.push(&[("abbrev",text(&abbrev)),("utc_offset",offset(o)?),("is_dst",B(dst))]);
+                    }
                 }
             }
             "pg_settings" => for (k,v) in self.settings.values.iter() {
@@ -756,9 +883,9 @@ impl Engine {
             self.named_rows(&mut rows);
         }
         if name == "pg_class" {
-            for t in self.virtuals.values() { class(self,&mut rows,t,None); }
+            for t in self.virtuals.values().filter(|t| !self.extension_hidden(&t.name)) { class(self,&mut rows,t,None); }
         } else if name == "pg_attribute" {
-            for t in self.virtuals.values() {
+            for t in self.virtuals.values().filter(|t| !self.extension_hidden(&t.name)) {
                 self.check_cancel()?;
                 for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
             }
@@ -795,11 +922,17 @@ impl Engine {
                     ("hasindexes",B(!t.indexes.is_empty())),("ispopulated",B(t.view.as_ref().map_or(false,|v| v.populated)))]),
                 "pg_tables" if t.view.is_none() => rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
                     ("tableowner",text(self.sec().name(self.owner_id(t.oid)))),("rowsecurity",B(self.sec().acls.get(&t.oid).map_or(false,|a|a.enabled))),("hastriggers",B(has_triggers(self,t))),("hasindexes",B(!t.indexes.is_empty()))]),
+                "pg_stat_all_tables"|"pg_stat_user_tables"|"pg_stat_sys_tables"|"pg_statio_all_tables"|"pg_statio_user_tables"|"pg_statio_sys_tables"
+                    if t.view.as_ref().map_or(true,|v| v.materialized) => self.stat_table_row(&mut rows,t),
                 _ if table.schema == 13317 => information(self,&mut rows,t),
                 _ => {}
             }
             if matches!(name,"pg_class"|"pg_attribute"|"pg_indexes"|"pg_index"|"pg_constraint") {
                 for x in &t.indexes { indexes(self,&mut rows,t,x); }
+            } else if name.starts_with("pg_stat_") && name.ends_with("_indexes") || name.starts_with("pg_statio_") && name.ends_with("_indexes") {
+                if t.view.as_ref().map_or(true,|v| v.materialized) {
+                    for x in &t.indexes { self.stat_index_row(&mut rows,t,x); }
+                }
             }
         }
         Ok(rows.rows)
@@ -1028,6 +1161,47 @@ fn action(a:&sql::Action) -> (&'static str,&'static str) {
     }
 }
 
+/// Domain CHECK constraints have no stored OID. Give each one in a range
+/// that allocated OIDs do not reach (they count up from 16384): the top
+/// bit set, the domain OID and the check's position. The mapping is
+/// one-to-one; a domain OID of 2^23 or more, or a 256th check, gets none.
+pub(super) fn domain_check_oid(domain: u32, index: usize) -> Option<u32> {
+    let index = u32::try_from(index).ok().filter(|i| *i < 256)?;
+    if domain >= 1 << 23 { return None; }
+    Some(0x8000_0000 | domain << 8 | index)
+}
+
+/// The domain OID and check position behind `domain_check_oid`.
+pub(super) fn domain_check_of(oid: u32) -> Option<(u32, usize)> {
+    if oid & 0x8000_0000 == 0 { return None; }
+    Some((oid >> 8 & 0x7f_ffff, (oid & 0xff) as usize))
+}
+
+/// A domain CHECK as pg_get_constraintdef shows it: the domain value is the
+/// keyword VALUE, and parentheses follow the table CHECK rule below.
+pub(super) fn domain_check(check: &sql::Expr, pretty: bool) -> Option<String> {
+    const MARK: &str = "\u{1}";
+    let mut e = check.clone();
+    let mut pending = vec![&mut e];
+    let mut steps = 0usize;
+    while let Some(x) = pending.pop() {
+        steps = steps.checked_add(1)?;
+        if steps > 100_000 { return None; }
+        if matches!(&x.kind, ExprKind::Column { .. }) {
+            if let ExprKind::Column { table: None, name } = &mut x.kind {
+                if name.as_str() == "value" { *name = MARK.to_string(); }
+            }
+            continue;
+        }
+        let mut subqueries = Vec::new();
+        views::children(x, &mut pending, &mut subqueries);
+    }
+    let clause = expression(&e)?.replace(&quote(MARK), "VALUE");
+    Some(if pretty && matches!(e.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
+        format!("CHECK {}",clause)
+    } else { format!("CHECK ({})",clause) })
+}
+
 pub(super) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<String> {
     let mut out = match &r.test {
         constraints::Test::Check(expr) => {
@@ -1172,7 +1346,7 @@ impl Engine {
                     }
                     if name == "pg_constraint" {
                         for (i,(key,e)) in d.checks.iter().enumerate() {
-                            rows.push(&[("oid",id(oid.wrapping_mul(65536).wrapping_add(i as u32))),("conname",text(key)),
+                            rows.push(&[("oid",id(domain_check_oid(oid,i).unwrap_or(0))),("conname",text(key)),
                                 ("connamespace",id(t.schema)),("contype",text("c")),("convalidated",B(true)),("conrelid",id(0)),
                                 ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(e).map_or(N,Value::Text))]);
                         }
@@ -1192,5 +1366,209 @@ impl Engine {
                 ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(oid)),("typarray",id(0)),("typalign",text("i")),
                 ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
         }
+    }
+}
+
+/// `anyarray` text of a statistics slot, built like `array_out` over the element texts.
+fn slot_text(values: &[Value]) -> Value {
+    let items = values.iter().map(|v| format_text(v)).collect();
+    types::arrays::strings(items).ok().and_then(|a| format_text(&a)).map_or(N,|s| Value::Text(s))
+}
+
+fn slot_numbers(numbers: &[f32]) -> Value {
+    types::arrays::vector(Type::Float4,numbers.iter().map(|f| Value::Float4(*f)).collect()).unwrap_or(N)
+}
+
+impl Engine {
+    /// `pg_statistic` and `pg_stats` rows from the durable ANALYZE records.
+    fn statistic_rows(&self,rows: &mut Rows) -> Result<(),SqlError> {
+        let stats = rows.table.name == "pg_stats";
+        // The values are samples of other users' data: only superusers read the catalog itself.
+        if !stats && !self.superuser() { return Err(roles::denied("permission denied for table pg_statistic".to_string())); }
+        let all: Vec<(&(u32,String,bool),&std::sync::Arc<statistics::ColumnStat>)> = self.objects.statistics.columns.iter()
+            .chain(self.temporary.stats.columns.iter()).collect();
+        for ((relid,column,inherited),s) in all {
+            let Some(t) = self.tables.values().find(|t| t.oid == *relid) else { continue };
+            let Some(attnum) = t.column_index(column) else { continue };
+            if stats {
+                // PostgreSQL's view: SELECT on the column and no row security in force.
+                let readable = self.allowed(self.uid(),t.oid,"table","select","",false)
+                    || self.allowed(self.uid(),t.oid,"table","select",column,false);
+                if !readable || self.protected_as(t,self.uid()) { continue; }
+                let mut f: Vec<(&str,Value)> = vec![("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
+                    ("attname",text(column)),("inherited",B(*inherited)),("null_frac",Value::Float8(f64::from(s.nullfrac))),
+                    ("avg_width",I(s.width)),("n_distinct",Value::Float8(f64::from(s.distinct)))];
+                for slot in &s.slots {
+                    let vals = slot.values.as_ref().map_or(N,|v| slot_text(v));
+                    let nums = slot.numbers.as_ref().map_or(N,|v| slot_numbers(v));
+                    match slot.kind {
+                        1 => { f.push(("most_common_vals",vals)); f.push(("most_common_freqs",nums)); }
+                        2 => f.push(("histogram_bounds",vals)),
+                        3 => f.push(("correlation",slot.numbers.as_ref().and_then(|n| n.first()).map_or(N,|c| Value::Float8(f64::from(*c))))),
+                        4 => {
+                            f.push(("most_common_elems",vals));
+                            f.push(("most_common_elem_freqs",nums));
+                        }
+                        5 => f.push(("elem_count_histogram",nums)),
+                        _ => {}
+                    }
+                }
+                rows.push(&f);
+            } else {
+                let mut f: Vec<(String,Value)> = vec![("starelid".to_string(),id(*relid)),("staattnum".to_string(),num(attnum.saturating_add(1))),
+                    ("stainherit".to_string(),B(*inherited)),("stanullfrac".to_string(),Value::Float8(f64::from(s.nullfrac))),
+                    ("stawidth".to_string(),I(s.width)),("stadistinct".to_string(),Value::Float8(f64::from(s.distinct)))];
+                for n in 0..5usize {
+                    let k = n + 1;
+                    let slot = s.slots.get(n);
+                    f.push((format!("stakind{}",k),Value::Int2(slot.map_or(0,|s| s.kind))));
+                    f.push((format!("staop{}",k),id(slot.map_or(0,|s| s.op))));
+                    f.push((format!("stacoll{}",k),id(slot.map_or(0,|s| s.coll))));
+                    f.push((format!("stanumbers{}",k),slot.and_then(|s| s.numbers.as_ref()).map_or(N,|v| slot_numbers(v))));
+                    f.push((format!("stavalues{}",k),slot.and_then(|s| s.values.as_ref()).map_or(N,|v| slot_text(v))));
+                }
+                let borrowed: Vec<(&str,Value)> = f.iter().map(|(k,v)| (k.as_str(),v.clone())).collect();
+                rows.push(&borrowed);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn stamp(n: i64) -> Value {
+    if n == 0 { return N; }
+    types::Temporal::recv(types::TimeKind::Timestamptz, &n.to_be_bytes()).map(Value::Temporal).unwrap_or(N)
+}
+
+impl Engine {
+    /// Whether a relation belongs in the `user` (rather than `sys`) flavour of a statistics view.
+    fn stat_scope(&self,schema: u32,name: &str) -> bool {
+        let system = matches!(self.space_name(schema),"pg_catalog"|"information_schema") || self.space_name(schema).starts_with("pg_toast");
+        match name {
+            n if n.contains("_user_") => !system,
+            n if n.contains("_sys_") => system,
+            _ => true,
+        }
+    }
+
+    /// Rows of `pg_stat_statements` and `pg_stat_statements_info`.
+    fn statement_rows(&self,rows: &mut Rows) {
+        let (entries,dealloc,reset) = self.counters.statements.snapshot();
+        if rows.table.name == "pg_stat_statements_info" {
+            rows.push(&[("dealloc",Value::Int8(dealloc)),("stats_reset",stamp(if reset == 0 { self.started } else { reset }))]);
+            return;
+        }
+        let me = self.uid();
+        let see = self.superuser();
+        for ((queryid,user,database),e) in entries {
+            let shown = see || user == me;
+            let f = Value::Float8;
+            let big = Value::Int8;
+            let zero = || Value::Numeric(types::Decimal { mantissa: 0, scale: 0 });
+            let sd = if e.calls > 0 { (e.m2.max(0.0) / e.calls as f64).sqrt() } else { 0.0 };
+            rows.push(&[("userid",id(user)),("dbid",id(database)),("toplevel",B(true)),
+                ("queryid",if shown { big(queryid) } else { N }),
+                ("query",text(if shown { &e.text } else { "<insufficient privilege>" })),
+                ("plans",big(0)),("total_plan_time",f(0.0)),("min_plan_time",f(0.0)),("max_plan_time",f(0.0)),("mean_plan_time",f(0.0)),("stddev_plan_time",f(0.0)),
+                ("calls",big(e.calls)),("total_exec_time",f(e.total)),("min_exec_time",f(e.min)),("max_exec_time",f(e.max)),
+                ("mean_exec_time",f(e.mean)),("stddev_exec_time",f(sd)),("rows",big(e.rows)),
+                ("shared_blks_hit",big(0)),("shared_blks_read",big(0)),("shared_blks_dirtied",big(0)),("shared_blks_written",big(0)),
+                ("local_blks_hit",big(0)),("local_blks_read",big(0)),("local_blks_dirtied",big(0)),("local_blks_written",big(0)),
+                ("temp_blks_read",big(0)),("temp_blks_written",big(0)),
+                ("shared_blk_read_time",f(0.0)),("shared_blk_write_time",f(0.0)),("local_blk_read_time",f(0.0)),("local_blk_write_time",f(0.0)),
+                ("temp_blk_read_time",f(0.0)),("temp_blk_write_time",f(0.0)),
+                ("wal_records",big(0)),("wal_fpi",big(0)),("wal_bytes",zero()),
+                ("jit_functions",big(0)),("jit_generation_time",f(0.0)),("jit_inlining_count",big(0)),("jit_inlining_time",f(0.0)),
+                ("jit_optimization_count",big(0)),("jit_optimization_time",f(0.0)),("jit_emission_count",big(0)),("jit_emission_time",f(0.0)),
+                ("jit_deform_count",big(0)),("jit_deform_time",f(0.0)),
+                ("stats_since",stamp(e.since)),("minmax_stats_since",stamp(e.minmax_since))]);
+        }
+    }
+
+    /// One row of `pg_stat_*_tables` or `pg_statio_*_tables` from the in-memory counters.
+    fn stat_table_row(&self,rows: &mut Rows,t: &Table) {
+        let view = rows.table.name.clone();
+        if !self.stat_scope(t.schema,&view) { return; }
+        let c = self.counters.table(t.oid).unwrap_or_default();
+        let big = |n: i64| Value::Int8(n);
+        if view.contains("statio") {
+            let indexed = !t.indexes.is_empty();
+            rows.push(&[("relid",id(t.oid)),("schemaname",text(self.space_name(t.schema))),("relname",text(&t.name)),
+                ("heap_blks_read",big(0)),("heap_blks_hit",big(0)),
+                ("idx_blks_read",if indexed { big(0) } else { N }),("idx_blks_hit",if indexed { big(0) } else { N })]);
+            return;
+        }
+        let has = !t.indexes.is_empty();
+        rows.push(&[("relid",id(t.oid)),("schemaname",text(self.space_name(t.schema))),("relname",text(&t.name)),
+            ("seq_scan",big(c.seq_scan)),("last_seq_scan",stamp(c.last_seq)),("seq_tup_read",big(c.seq_tup_read)),
+            ("idx_scan",if has { big(c.idx_scan) } else { N }),("last_idx_scan",if has { stamp(c.last_idx) } else { N }),
+            ("idx_tup_fetch",if has { big(c.idx_tup_fetch) } else { N }),
+            ("n_tup_ins",big(c.ins)),("n_tup_upd",big(c.upd)),("n_tup_del",big(c.del)),("n_tup_hot_upd",big(c.hot)),
+            ("n_tup_newpage_upd",big(c.newpage)),("n_live_tup",big(c.live)),("n_dead_tup",big(c.dead)),
+            ("n_mod_since_analyze",big(c.modified)),("n_ins_since_vacuum",big(c.ins_since_vacuum)),
+            ("last_vacuum",stamp(c.last_vacuum)),("last_autovacuum",N),("last_analyze",stamp(c.last_analyze)),("last_autoanalyze",N),
+            ("vacuum_count",big(c.vacuum_count)),("autovacuum_count",big(0)),("analyze_count",big(c.analyze_count)),("autoanalyze_count",big(0))]);
+    }
+
+    /// One row of `pg_stat_*_indexes` or `pg_statio_*_indexes`.
+    fn stat_index_row(&self,rows: &mut Rows,t: &Table,x: &Index) {
+        let view = rows.table.name.clone();
+        if !self.stat_scope(t.schema,&view) { return; }
+        let c = self.counters.index(x.oid).unwrap_or_default();
+        let big = |n: i64| Value::Int8(n);
+        if view.contains("statio") {
+            rows.push(&[("relid",id(t.oid)),("indexrelid",id(x.oid)),("schemaname",text(self.space_name(t.schema))),
+                ("relname",text(&t.name)),("indexrelname",text(&x.spec.name)),("idx_blks_read",big(0)),("idx_blks_hit",big(0))]);
+            return;
+        }
+        rows.push(&[("relid",id(t.oid)),("indexrelid",id(x.oid)),("schemaname",text(self.space_name(t.schema))),
+            ("relname",text(&t.name)),("indexrelname",text(&x.spec.name)),("idx_scan",big(c.scans)),("last_idx_scan",stamp(c.last)),
+            ("idx_tup_read",big(c.tup_read)),("idx_tup_fetch",big(c.tup_fetch))]);
+    }
+
+    /// `pg_stat_get_*` for one table or index OID. An unknown OID counts as zero, as in PostgreSQL.
+    pub(super) fn stat_value(&self,name: &str,oid: u32) -> Value {
+        let table = self.counters.table(oid);
+        let index = self.counters.index(oid);
+        let is_index = index.is_some() || self.tables.values().any(|t| t.indexes.iter().any(|x| x.oid == oid));
+        let t = table.unwrap_or_default();
+        let i = index.unwrap_or_default();
+        let big = |n: i64| Value::Int8(n);
+        match name {
+            "pg_stat_get_numscans" => big(if is_index { i.scans } else { t.seq_scan }),
+            "pg_stat_get_tuples_returned" => big(if is_index { i.tup_read } else { t.seq_tup_read }),
+            "pg_stat_get_tuples_fetched" => big(if is_index { i.tup_fetch } else { t.idx_tup_fetch }),
+            "pg_stat_get_lastscan" => stamp(if is_index { i.last } else { t.last_seq.max(t.last_idx) }),
+            "pg_stat_get_tuples_inserted" => big(t.ins),
+            "pg_stat_get_tuples_updated" => big(t.upd),
+            "pg_stat_get_tuples_deleted" => big(t.del),
+            "pg_stat_get_tuples_hot_updated" => big(t.hot),
+            "pg_stat_get_tuples_newpage_updated" => big(t.newpage),
+            "pg_stat_get_live_tuples" => big(t.live),
+            "pg_stat_get_dead_tuples" => big(t.dead),
+            "pg_stat_get_mod_since_analyze" => big(t.modified),
+            "pg_stat_get_ins_since_vacuum" => big(t.ins_since_vacuum),
+            "pg_stat_get_vacuum_count" => big(t.vacuum_count),
+            "pg_stat_get_analyze_count" => big(t.analyze_count),
+            "pg_stat_get_autovacuum_count" | "pg_stat_get_autoanalyze_count" => big(0),
+            "pg_stat_get_last_vacuum_time" => stamp(t.last_vacuum),
+            "pg_stat_get_last_analyze_time" => stamp(t.last_analyze),
+            "pg_stat_get_last_autovacuum_time" | "pg_stat_get_last_autoanalyze_time" => N,
+            _ => N,
+        }
+    }
+
+    /// `pg_stat_reset()` and friends; they need superuser, as PostgreSQL's default privileges do.
+    pub(super) fn stat_reset(&self,name: &str,oid: u32) -> Result<Value,SqlError> {
+        if matches!(name,"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared") && !self.superuser() {
+            return Err(SqlError::new("42501",format!("permission denied for function {}",name)));
+        }
+        match name {
+            "pg_stat_reset" => self.counters.reset(),
+            "pg_stat_reset_single_table_counters" => self.counters.reset_one(oid),
+            "pg_stat_force_next_flush" => self.counters.force_next_flush(),
+            _ => {}
+        }
+        Ok(Value::Text(String::new()))
     }
 }

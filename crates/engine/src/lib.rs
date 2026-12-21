@@ -11,7 +11,8 @@ mod named;
 mod temporary;
 pub use temporary::Temporary;
 mod roles;
-pub use roles::Admission;
+mod databases;
+pub use roles::{Admission, DatabaseTarget};
 mod grants;
 mod policies;
 mod functions_user;
@@ -23,6 +24,9 @@ mod system;
 mod builtin;
 mod metadata;
 mod index;
+mod methods;
+mod opclasses;
+mod exclusion;
 mod stored;
 mod access;
 mod explain;
@@ -33,6 +37,10 @@ mod snapshot;
 mod copy;
 pub use params::{parameter_type, parameter_oid, Description, Schema};
 pub use snapshot::Effects;
+
+/// Exclusion constraint keys announced by transactions in progress; zero
+/// once every session has ended. Reported at shutdown for leak checks.
+pub fn exclusion_announcements() -> usize { am::registry::len() }
 pub use copy::CopyTarget;
 mod catalog;
 mod eval;
@@ -40,6 +48,11 @@ mod query;
 mod window;
 mod stats;
 mod alter;
+mod statistics;
+mod analyze;
+mod maintain;
+mod counters;
+mod statements;
 mod functions;
 mod scalar;
 mod extras;
@@ -65,8 +78,8 @@ use join::Scope;
 use catalog::{display, ColumnDef, Row, Table};
 use eval::{eval, AggState};
 
-/// The `server_version` reported to clients: the PostgreSQL version Krait speaks, then Krait's own.
-pub const SERVER_VERSION: &str = "17.11 (Krait 0.0.0)";
+/// The `server_version` reported to clients: the PostgreSQL version rattleDB speaks, then rattleDB's own.
+pub const SERVER_VERSION: &str = "17.11 (rattleDB 0.0.0)";
 
 /// PostgreSQL's limit on the columns of a table.
 const MAX_COLUMNS: usize = 1600;
@@ -120,6 +133,8 @@ impl QueryResult {
 pub struct Engine {
     pub settings: Settings,
     patterns: std::sync::Mutex<regex::Cache>,
+    /// The last zone named in timezone() or date_trunc() this statement.
+    zone_memo: std::sync::Mutex<Option<(String,types::Zone)>>,
     tx_start: i64,
     stmt_start: i64,
     temporary: Temporary,
@@ -135,6 +150,7 @@ pub struct Engine {
     replication: Option<std::sync::Arc<repl::Node>>,
     admin: bool,
     changed_catalog: bool,
+    counters: counters::Counters,
     reserved: BTreeSet<String>,
     batch: RefCell<Option<Txn>>,
     objects: functions_user::Catalog,
@@ -144,6 +160,8 @@ pub struct Engine {
     sql_arguments: bool,
     plans: Plans,
     explicit: bool,
+    /// The statement is one of several in a simple Query message.
+    implicit_block: bool,
     changes: RefCell<changes::Changes>,
     timing: constraints::Timing,
     savepoints: Vec<(String, store::Mark, Settings, constraints::Timing)>,
@@ -401,9 +419,13 @@ impl Engine {
         let (tables, spaces, objects) = definition::load(&tx, None)?;
         let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
             defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
-            patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, reserved, admin: false, changed_catalog:false,
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
-            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false, stale: false, dirty: false, params: None, cancel: None };
+        engine.counters.set_database(engine.store()?.space());
+        // Cluster-wide entries move to the shared partition before any
+        // upgrade below rewrites a role.
+        let moved = engine.bootstrap_databases()?;
         engine.upgrade_owners()?;
         engine.upgrade_triggers()?;
         engine.upgrade_keys()?;
@@ -415,12 +437,17 @@ impl Engine {
             table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.key(), table);
         }
-        if std::env::var("KRAIT_CHECK_INDEX").is_ok() {
+        if std::env::var("RATTLEDB_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
                 for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }
             }
         }
+        // The upgraded objects belong to `rattledb`; `postgres` starts empty.
+        if let Some(id) = moved {
+            engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?.move_space(store::DEFAULT_SPACE, id)?;
+        }
         engine.end_batch(true)?;
+        if moved.is_some() { engine.reload()?; }
         Ok(engine)
     }
 
@@ -483,6 +510,14 @@ impl Engine {
         self.explicit
     }
 
+    /// Whether the open transaction changed a cluster-wide catalog row.
+    pub fn wrote_shared(&self) -> bool { self.tx().map_or(false, |t| t.wrote_shared()) }
+    /// Whether this database's own catalog partition or relations changed.
+    pub fn wrote_local(&self) -> bool { self.tx().map_or(true, |t| t.wrote_local()) }
+
+    /// The server marks statements of a multi-statement Query message.
+    pub fn set_implicit_block(&mut self, on: bool) { self.implicit_block = on; }
+
     /// Reuse a transaction across Query messages in an explicit block.
     pub fn begin_batch(&mut self) -> Result<(), SqlError> {
         if self.batch.get_mut().is_none() {
@@ -499,8 +534,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Final success waits for the synchronous commit barrier.
+    /// Final success waits for the synchronous commit barrier. Exclusion
+    /// announcements are dropped only after the outcome is published.
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
+        let result = self.end_transaction(commit);
+        exclusion::finish(self);
+        result
+    }
+
+    fn end_transaction(&mut self, commit: bool) -> Result<(), SqlError> {
         if commit {
             if let Err(e) = self.recheck(true) {
                 self.end_batch(false)?;
@@ -514,17 +556,20 @@ impl Engine {
             let dirty = std::mem::take(&mut self.dirty);
             let data = std::mem::take(&mut tx.temp);
             if !commit {
+                self.counters.flush(false);
                 self.finish_temporary(data,false)?;
                 self.stale |= dirty;
                 return tx.abort();
             }
             if let Err(e) = tx.commit() {
+                self.counters.flush(false);
                 self.finish_temporary(data,false)?;
                 self.stale |= dirty;
                 // After a failed sync only recovery can resolve the decision.
                 if e.code != "08007" { tx.abort()?; }
                 return Err(e);
             }
+            self.counters.flush(true);
             self.finish_temporary(data,true)?;
         }
         Ok(())
@@ -536,6 +581,7 @@ impl Engine {
         self.runtime.take_notices();
         self.stmt_start = micros()?;
         self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
+        self.zone_memo = std::sync::Mutex::new(None);
         let standalone = self.batch.get_mut().is_none();
         self.begin_batch()?;
         // A successful rollback invalidates the statement-start mark.
@@ -545,6 +591,7 @@ impl Engine {
             return result;
         }
         let mark = self.tx()?.mark();
+        let announced = exclusion::mark(self);
         if matches!(statement, Statement::Commit | Statement::Rollback) {
             let commit = matches!(statement, Statement::Commit);
             let explicit = self.explicit;
@@ -555,7 +602,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Maintenance { .. } | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
         self.dirty |= writes;
         let mut result = self.run(statement).and_then(|result| {
             self.check_cancel()?;
@@ -580,6 +627,7 @@ impl Engine {
                 self.end_batch(false)?;
                 return Err(e);
             }
+            exclusion::rewind(self,announced);
         }
         if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
         result
@@ -591,7 +639,7 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE") && self.tx()?.private_writer();
+        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE"|"nextval()"|"setval()") && self.tx()?.private_writer();
         if !name.is_empty() && !private { self.tx()?.deny(); }
         if !name.is_empty() && ((!private && self.tx()?.read_view()) || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
@@ -609,7 +657,9 @@ impl Engine {
         }
         if command == "SAVEPOINT" {
             let mark = self.tx()?.mark();
-            self.savepoints.push((name.to_string(), mark, self.settings.clone(),self.timing.clone()));
+            let mut timing = self.timing.clone();
+            timing.entered = exclusion::enter(self);
+            self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
         }
         let i = self.savepoints.iter().rposition(|(n,_,_,_)| n == name)
@@ -621,7 +671,10 @@ impl Engine {
         let (_, mark, settings,timing) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
         self.savepoints.truncate(i.saturating_add(1));
+        let entered = timing.entered;
         self.timing = timing;
+        // Work after ROLLBACK TO is still inside the savepoint.
+        exclusion::leave(self,entered,None);
         self.settings = settings;
         self.settings.start()?;
         self.stale = true;
@@ -662,6 +715,7 @@ impl Engine {
             Statement::DropSequence(_) => "DROP SEQUENCE",
             Statement::Truncate(..) => "TRUNCATE TABLE",
             Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
+            Statement::Extension { create, .. } => if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
             _ => "",
         })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
@@ -703,7 +757,7 @@ impl Engine {
                 if *schema {
                     let oid = self.required_schema(&n.name)?;
                     namespace::allow(oid)?;
-                    self.change_owner(oid,"schema",&n.name,role,5)?;
+                    self.change_owner(oid,"schema",&n.name,role,0)?;
                 } else if let Some(seq) = self.objects.sequences.get(&namespace::key(self.resolve_schema(n),&n.name)) {
                     self.change_owner(seq.id,"sequence",&n.name,role,seq.schema)?;
                 } else {
@@ -747,10 +801,8 @@ impl Engine {
             Statement::Sequence { name, alter, missing_ok, options } => self.sequence(name,*alter,*missing_ok,options),
             Statement::DropSequence(s) => self.drop_sequence(s),
             Statement::Truncate(names, restart, cascade) => self.truncate(names,*restart,*cascade),
-            Statement::Maintenance { vacuum, table } => {
-                if let Some(name) = table { self.ddl_table(name)?; }
-                Ok(QueryResult::command(String::from(if *vacuum { "VACUUM" } else { "ANALYZE" })))
-            }
+            Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
+            Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
             Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
                 Err(SqlError::new("0A000", String::from("statement needs a session"))),
             Statement::Explain(inner) => self.explain(inner),
@@ -793,7 +845,7 @@ impl Engine {
             if let Some(id)=self.space_id(s).filter(|_|self.view_role.get().is_none()) { self.require(id,"schema",s,"usage").map_err(|e|e.or_at(name.position))?; }
         }
         let key = namespace::key(self.resolve_schema(name),&name.name);
-        match self.tables.get(&key).or_else(|| self.virtuals.get(&key)) {
+        match self.tables.get(&key).or_else(|| self.virtuals.get(&key).filter(|t| !self.extension_hidden(&t.name))) {
             Some(t) => Ok(t),
             None => Err(SqlError::at(
                 codes::UNDEFINED_TABLE,
@@ -1320,9 +1372,11 @@ impl Engine {
                     self.drop_owned_sequences(&table.key(),None)?;
                     self.remove_triggers(table.oid, None)?;
                     let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+                    let index_ids: Vec<u32> = table.indexes.iter().map(|i| i.oid).collect();
                     for index in table.indexes { tx.drop_relation(index.oid)?; }
                     tx.catalog_delete(table.oid)?;
                     tx.drop_relation(table.oid)?;
+                    self.forget_statistics(table.oid,&index_ids)?;
                 }
                 None if self.relation_exists(schema,&name.name) => {
                     return Err(SqlError::new("42809", format!("\"{}\" is not a table", name.name)));

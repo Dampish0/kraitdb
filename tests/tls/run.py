@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/e2e"))
 import pgclient
 
-BIN = ROOT / "bazel-bin/crates/kraitd/kraitd"
-CLI = ROOT / "bazel-bin/crates/krait/krait"
+BIN = ROOT / "bazel-bin/crates/rattled/rattled"
+CLI = ROOT / "bazel-bin/crates/rdb/rdb"
 TMP = Path(os.environ["TEST_TMPDIR"])
-ADDR = ("127.0.0.1", int(os.environ["KRAIT_PORT"]))
+ADDR = ("127.0.0.1", int(os.environ["RATTLEDB_PORT"]))
 TARGET = "%s:%d" % ADDR
 REQUEST = struct.pack("!II", 8, 80877103)
 
@@ -45,7 +45,7 @@ def server(proxy=False, method=None):
             cmd += ["--proxy-protocol-from", "127.0.0.1/32", "--hba", work / "hba"]
         if method:
             (work / "hba").write_text(f"host replication all all {method}\nhost all all all {method}\n")
-            verifier = subprocess.check_output([BIN, "--make-verifier", "krait"], input=b"test-only\n")
+            verifier = subprocess.check_output([BIN, "--make-verifier", "rattledb"], input=b"test-only\n")
             (work / "users").write_bytes(verifier)
             cmd += ["--users", work / "users", "--hba", work / "hba"]
         log = work / "log"
@@ -241,7 +241,7 @@ def credentials():
 
     def check(mode, allowed, password="test-only"):
         with tempfile.TemporaryDirectory(dir=TMP) as out:
-            env = dict(os.environ, KRAIT_REPL_USER="krait", KRAIT_REPL_PASSWORD=password, PGPASSWORD=password)
+            env = dict(os.environ, RATTLEDB_REPL_USER="rattledb", RATTLEDB_REPL_PASSWORD=password, PGPASSWORD=password)
             backup = [BIN, "basebackup", "--from", TARGET + " " + mode, "--data", out]
             client = [CLI, TARGET, "-c", "select 1"]
             for option in mode.split():
@@ -280,7 +280,7 @@ def forwarded():
                 sock.sendall(header + body)
                 c = pgclient.Connection(sock, 5)
                 try:
-                    c._startup("krait", "krait", {})
+                    c._startup("rattledb", "rattledb", {})
                 except pgclient.ServerError as e:
                     assert not flags and e.fields["C"] == "28000"
                 else:

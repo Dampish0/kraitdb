@@ -106,7 +106,7 @@ fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: O
                 _ => return Ok(()),
             };
             if let Some(c) = scope.columns.get(slot) {
-                if scope.dependent(&c.table, keys) || keys.iter().any(|k| k.kind == Kind::Column(slot)) {
+                if scope.dependent(slot, keys) || keys.iter().any(|k| k.kind == Kind::Column(slot)) {
                     return Ok(());
                 }
                 let message = if offset.is_some() {
@@ -784,7 +784,8 @@ impl Engine {
                             return Err(match item {
                                 SelectItem::TableWildcard { table, .. } => SqlError::at(
                                     codes::UNDEFINED_TABLE,
-                                    format!("missing FROM-clause entry for table \"{}\"", table),
+                                    format!("missing FROM-clause entry for table \"{}\"",
+                                        bind::qualifier(Some(self), table, "*", *position)?.1),
                                     *position,
                                 ),
                                 _ => SqlError::at(
@@ -796,10 +797,13 @@ impl Engine {
                         }
                     };
                     let slots = match item {
-                        SelectItem::TableWildcard { table, .. } => scope.star(table, *position)?,
-                        _ => scope.visible.as_slice(),
+                        SelectItem::TableWildcard { table, .. } => {
+                            let (schema, name) = bind::qualifier(Some(self), table, "*", *position)?;
+                            scope.entry(schema, name, *position)?.ok_or_else(|| scope.missing(name, *position))?
+                        }
+                        _ => scope.visible.clone(),
                     };
-                    for &i in slots {
+                    for i in slots {
                         if let Some(column) = scope.columns.get(i) {
                             let bound = binder.column_at(i, *position)?;
                             let wire = column.origin.and_then(|(id,n)| system::wire(id,n));
@@ -1184,7 +1188,7 @@ fn repeatable(b: &Bound) -> bool {
     match &b.kind {
         Kind::User(..) | Kind::Func(bind::Func::Replication(_),_) | Kind::Scalar(_) | Kind::ArrayQuery(_) |
         Kind::Quantified { .. } | Kind::Exists(_) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         _ => b.children().iter().all(|c| repeatable(c)),
     }
 }

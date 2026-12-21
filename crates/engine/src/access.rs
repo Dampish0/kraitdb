@@ -13,6 +13,8 @@ pub(super) struct Path<'a> {
     pub backward: bool,
     pub used: Vec<usize>,
     spans: Vec<(Endpoint, Endpoint)>,
+    /// A bitmap probe of a hash, GIN or GiST index.
+    pub probe: Option<methods::Probe>,
 }
 
 struct Endpoint {
@@ -83,7 +85,7 @@ fn constant(b: &Bound) -> bool {
     match &b.kind {
         Kind::Const(_) | Kind::NumericLiteral(_) => true,
         Kind::Func(bind::Func::Replication(_),_) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
         Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
         _ => false,
@@ -100,6 +102,15 @@ fn stable(b: &Bound) -> bool {
 pub fn fold(engine: &Engine,b: &mut Bound) {
     match &mut b.kind {
         Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
+        Kind::Call(name,args) if methods::folds(name) => {
+            for arg in args.iter_mut() {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
+                        arg.kind = if stable(arg) { Kind::Stable(Box::new(arg.clone()),v) } else { Kind::Const(v) };
+                    }
+                }
+            }
+        }
         Kind::Cmp(_,x,y) => {
             for arg in [x,y] {
                 if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
@@ -113,7 +124,7 @@ pub fn fold(engine: &Engine,b: &mut Bound) {
     }
 }
 
-fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
+pub(super) fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> {
     let mut base = b;
     while let Kind::Neg(inner) | Kind::Cast { operand: inner, .. } = &base.kind { base = inner; }
     if !matches!(base.kind, Kind::Stable(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
@@ -148,9 +159,11 @@ fn direction(index: &Index, sort: &[SortKey], skip: usize) -> Option<bool> {
 impl<'a> Path<'a> {
     pub fn choose(engine: &Execution, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey]) -> Path<'a> {
         let mut best = Path::default();
+        // Whether the best btree path has an equality or IN prefix.
+        let mut best_eq = false;
         let tests = terms(filter);
         for index in &table.indexes {
-            if !index.implied(&tests) { continue; }
+            if index.extra.access.is_some() || !index.implied(&tests) { continue; }
             let mut path = Path { index: Some(index), ..Path::default() };
             let mut prefix = Vec::new();
             for (i,c) in index.spec.columns.iter().enumerate() {
@@ -214,6 +227,7 @@ impl<'a> Path<'a> {
             if path.spans.is_empty() {
                 path.spans.push((Endpoint::new(&prefix, None), Endpoint::new(&prefix, None)));
             }
+            let eq = !prefix.is_empty() || path.spans.len() > 1;
             if let Some(back) = direction(index, sort, 0).or_else(|| direction(index, sort, prefix.len())) {
                 path.ordered = true;
                 path.backward = back;
@@ -221,6 +235,14 @@ impl<'a> Path<'a> {
             }
             if (path.ordered, path.used.len()) > (best.ordered, best.used.len()) {
                 best = path;
+                best_eq = eq;
+            }
+        }
+        // Like PostgreSQL, an access method index serving a term beats a
+        // btree path that only bounds a range and provides no order.
+        if !best_eq && !best.ordered {
+            if let Some((index,probe,used)) = methods::probe(engine,table,&tests) {
+                return Path { index: Some(index), used, probe: Some(probe), ..Path::default() };
             }
         }
         best
@@ -243,13 +265,39 @@ impl<'a> Path<'a> {
         self.read(engine, table, visit)
     }
 
+    /// Counts one scan and the rows it returned for `pg_stat_*_tables`.
     fn read<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
+    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+        let index = self.index.map(|i| i.oid);
+        engine.counters.scan(table.oid, index, crate::settings::micros().unwrap_or(0));
+        let mut seen: i64 = 0;
+        let result = self.read_rows(engine, table, |tid, row| {
+            seen = seen.saturating_add(1);
+            visit(tid, row)
+        });
+        // PostgreSQL reads an unordered range through a bitmap, which counts
+        // fetched heap tuples on the table but not on the index. A hash, GIN
+        // or GiST probe is always a bitmap scan: the index reads one entry
+        // per distinct heap tuple it hands back, and fetches none itself.
+        let bitmap = self.probe.is_some() || self.index.is_some() && !self.ordered
+            && self.spans.iter().any(|(lo, hi)| !(lo.inclusive && hi.inclusive && lo.key == hi.key));
+        engine.counters.tuples(table.oid, index, seen, if bitmap { 0 } else { seen });
+        result
+    }
+
+    fn read_rows<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
     where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
         let tx = engine.tx()?;
         let index = match self.index {
             None => return tx.visit(table.oid, visit),
             Some(index) => index,
         };
+        if let Some(probe) = &self.probe {
+            for tid in probe.tids(engine,&tx,index.oid)? {
+                if !visit(tid, fetch(&tx, table, tid)?)? { break; }
+            }
+            return Ok(());
+        }
         let direction = if self.backward { Direction::Backward } else { Direction::Forward };
         for (lo, hi) in &self.spans {
             engine.check_cancel()?;

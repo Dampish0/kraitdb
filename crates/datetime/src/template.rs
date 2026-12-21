@@ -102,7 +102,9 @@ impl Temporal {
                 "US" => pad(t%SECOND,6,false),
                 "AM" | "PM" => letter_case(if h%24 >= 12 { "PM" } else { "AM" },word),
                 "AD" | "BC" => letter_case(if y <= 0 { "BC" } else { "AD" },word),
-                "TZ" if self.kind() != Timestamp => letter_case(zone.1,word),
+                "TZ" if self.kind() != Timestamp => {
+                    letter_case(&zone.abbrev_at(match self.0 { Tz(us) => us, _ => 0 }),word)
+                }
                 "TZ" => String::new(),
                 _ => word.to_string(),
             };
@@ -111,6 +113,25 @@ impl Temporal {
         }
         Ok(Some(out))
     }
+}
+
+/// PostgreSQL's OF field: an optional sign, hours and optional `:MM`.
+fn offset_field(s: &str) -> Option<(Zone, usize)> {
+    let b = s.as_bytes();
+    let (sign, mut at) = match b.first() { Some(b'-') => (-1, 1), Some(b'+') | Some(b' ') => (1, 1), _ => (1, 0) };
+    let digits = |from: usize| b.get(from..).map_or(0, |r| r.iter().take(2).take_while(|c| c.is_ascii_digit()).count());
+    let n = digits(at);
+    if n == 0 { return None; }
+    let hours: i32 = s.get(at..at + n)?.parse().ok()?;
+    at += n;
+    let mut minutes = 0;
+    if b.get(at) == Some(&b':') {
+        let m = digits(at + 1);
+        if m == 0 { return None; }
+        minutes = s.get(at + 1..at + 1 + m)?.parse().ok()?;
+        at += 1 + m;
+    }
+    Zone::east(sign * (hours * 3600 + minutes * 60)).ok().map(|z| (z, at))
 }
 
 fn invalid(s: &str, word: &str) -> SqlError {
@@ -168,14 +189,16 @@ fn read_template(src: &str, fmt: &str, k: Kind, default: Zone) -> Res<Temporal> 
                 2
             }
             "TZ" => {
-                let name = s.split_whitespace().next().unwrap_or("");
-                zone = if name.starts_with('+') || name.starts_with('-') {
-                    parse::literal_zone(name,src)?
+                // PostgreSQL 17: the longest abbreviation prefix, else a
+                // numeric offset as for OF. Zone names are not accepted.
+                if let Some((z,len)) = zones::abbrev_prefix(s) { zone = z; len }
+                else if s.chars().next().map_or(false, |c| c.is_ascii_alphabetic()) {
+                    return Err(invalid(s,word).with_detail("Time zone abbreviation is not recognized.".to_string()));
                 } else {
-                    Zone::parse(name).map_err(|_| invalid(name,word)
-                        .with_detail("Time zone abbreviation is not recognized.".to_string()))?
-                };
-                name.len()
+                    let (z,len) = offset_field(s).ok_or_else(|| invalid(s,word))?;
+                    zone = z;
+                    len
+                }
             }
             _ => {
                 let width = match key { "YYYY" => 4, "US" => 6, "MS" => 3, _ => 2 };

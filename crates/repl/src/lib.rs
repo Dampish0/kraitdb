@@ -1,4 +1,4 @@
-//! Physical streaming for Krait's single writer. Only publish positions
+//! Physical streaming for rattleDB's single writer. Only publish positions
 //! between transactions. The sender does not need the engine reservation.
 mod control;
 mod transport;
@@ -27,7 +27,7 @@ use store::Store;
 use sqlbase::SqlError;
 use types::Value;
 
-/// kraitd holds its normal reservation only for these operations, never
+/// rattled holds its normal reservation only for these operations, never
 /// across a network read or write.
 pub trait Host {
     /// The stop position and the last commit timestamp through it.
@@ -62,6 +62,8 @@ fn parse_lsn(text: &str) -> Result<u64, SqlError> {
 pub struct Activity {
     pub pid: u32,
     pub role: u32,
+    /// Database OID; 0 for a physical walsender.
+    pub datid: u32,
     pub database: String,
     pub application: String,
     pub addr: String,
@@ -79,6 +81,8 @@ pub struct Activity {
 
 pub trait Sessions: Send + Sync {
     fn list(&self) -> Vec<Activity>;
+    /// The live lock table of every database, for pg_locks.
+    fn lock_tables(&self) -> Vec<(u32, std::sync::Arc<store::locks::Manager>)>;
     fn signal(&self, pid: u32, terminate: bool, timeout: u64, allow: &dyn Fn(u32, bool) -> bool)
         -> Result<bool, SqlError>;
     fn running(&self, pid: u32, text: &str);
@@ -189,6 +193,9 @@ impl Node {
             sent: lsn(p.sent), write: lsn(p.write), flush: lsn(p.flush), apply: lsn(p.apply), reply: p.reply,
         }).collect())
     }
+
+    /// Whether commits wait for synchronous standbys.
+    pub fn synchronous(&self) -> bool { self.required > 0 }
 
     pub fn standby(&self) -> bool {
         self.state.lock().map_or(true, |s| s.meta.received.is_some())
@@ -327,7 +334,7 @@ impl Node {
                 Ok(s.meta.received.map_or(Value::Null, |v| Value::Text(lsn(v)))),
             "pg_last_xact_replay_timestamp" if s.meta.timestamp != 0 => Ok(Value::Text(s.meta.timestamp.to_string())),
             "pg_last_xact_replay_timestamp" => Ok(Value::Null),
-            "krait_replication_status" => {
+            "rattledb_replication_status" => {
                 let mut out = String::new();
                 for p in s.peers.values() {
                     out.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",

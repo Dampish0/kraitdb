@@ -41,6 +41,22 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 3118|11|pg_foreign_table|r|ftrelid:26 ftserver:26 ftoptions:1009
 3256|11|pg_policy|r|oid:26 polname:19 polrelid:26 polcmd:18 polpermissive:16 polroles:1028 polqual:194 polwithcheck:194
 3350|11|pg_partitioned_table|r|partrelid:26 partstrat:18 partnatts:21 partdefid:26 partattrs:22 partclass:30 partcollation:30 partexprs:194
+2619|11|pg_statistic|r|starelid:26 staattnum:21 stainherit:16 stanullfrac:700 stawidth:23 stadistinct:700 stakind1:21 stakind2:21 stakind3:21 stakind4:21 stakind5:21 staop1:26 staop2:26 staop3:26 staop4:26 staop5:26 stacoll1:26 stacoll2:26 stacoll3:26 stacoll4:26 stacoll5:26 stanumbers1:1021 stanumbers2:1021 stanumbers3:1021 stanumbers4:1021 stanumbers5:1021 stavalues1:2277 stavalues2:2277 stavalues3:2277 stavalues4:2277 stavalues5:2277
+12053|11|pg_stats|v|schemaname:19 tablename:19 attname:19 inherited:16 null_frac:700 avg_width:23 n_distinct:700 most_common_vals:2277 most_common_freqs:1021 histogram_bounds:2277 correlation:700 most_common_elems:2277 most_common_elem_freqs:1021 elem_count_histogram:1021 range_length_histogram:2277 range_empty_frac:700 range_bounds_histogram:2277
+12142|11|pg_stat_all_tables|v|relid:26 schemaname:19 relname:19 seq_scan:20 last_seq_scan:1184 seq_tup_read:20 idx_scan:20 last_idx_scan:1184 idx_tup_fetch:20 n_tup_ins:20 n_tup_upd:20 n_tup_del:20 n_tup_hot_upd:20 n_tup_newpage_upd:20 n_live_tup:20 n_dead_tup:20 n_mod_since_analyze:20 n_ins_since_vacuum:20 last_vacuum:1184 last_autovacuum:1184 last_analyze:1184 last_autoanalyze:1184 vacuum_count:20 autovacuum_count:20 analyze_count:20 autoanalyze_count:20
+12152|11|pg_stat_sys_tables|v|relid:26 schemaname:19 relname:19 seq_scan:20 last_seq_scan:1184 seq_tup_read:20 idx_scan:20 last_idx_scan:1184 idx_tup_fetch:20 n_tup_ins:20 n_tup_upd:20 n_tup_del:20 n_tup_hot_upd:20 n_tup_newpage_upd:20 n_live_tup:20 n_dead_tup:20 n_mod_since_analyze:20 n_ins_since_vacuum:20 last_vacuum:1184 last_autovacuum:1184 last_analyze:1184 last_autoanalyze:1184 vacuum_count:20 autovacuum_count:20 analyze_count:20 autoanalyze_count:20
+12161|11|pg_stat_user_tables|v|relid:26 schemaname:19 relname:19 seq_scan:20 last_seq_scan:1184 seq_tup_read:20 idx_scan:20 last_idx_scan:1184 idx_tup_fetch:20 n_tup_ins:20 n_tup_upd:20 n_tup_del:20 n_tup_hot_upd:20 n_tup_newpage_upd:20 n_live_tup:20 n_dead_tup:20 n_mod_since_analyze:20 n_ins_since_vacuum:20 last_vacuum:1184 last_autovacuum:1184 last_analyze:1184 last_autoanalyze:1184 vacuum_count:20 autovacuum_count:20 analyze_count:20 autoanalyze_count:20
+12170|11|pg_statio_all_tables|v|relid:26 schemaname:19 relname:19 heap_blks_read:20 heap_blks_hit:20 idx_blks_read:20 idx_blks_hit:20 toast_blks_read:20 toast_blks_hit:20 tidx_blks_read:20 tidx_blks_hit:20
+12175|11|pg_statio_sys_tables|v|relid:26 schemaname:19 relname:19 heap_blks_read:20 heap_blks_hit:20 idx_blks_read:20 idx_blks_hit:20 toast_blks_read:20 toast_blks_hit:20 tidx_blks_read:20 tidx_blks_hit:20
+12179|11|pg_statio_user_tables|v|relid:26 schemaname:19 relname:19 heap_blks_read:20 heap_blks_hit:20 idx_blks_read:20 idx_blks_hit:20 toast_blks_read:20 toast_blks_hit:20 tidx_blks_read:20 tidx_blks_hit:20
+12183|11|pg_stat_all_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_scan:20 last_idx_scan:1184 idx_tup_read:20 idx_tup_fetch:20
+12188|11|pg_stat_sys_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_scan:20 last_idx_scan:1184 idx_tup_read:20 idx_tup_fetch:20
+12192|11|pg_stat_user_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_scan:20 last_idx_scan:1184 idx_tup_read:20 idx_tup_fetch:20
+12196|11|pg_statio_all_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_blks_read:20 idx_blks_hit:20
+12201|11|pg_statio_sys_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_blks_read:20 idx_blks_hit:20
+12205|11|pg_statio_user_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_blks_read:20 idx_blks_hit:20
+12390|2200|pg_stat_statements|v|userid:26 dbid:26 toplevel:16 queryid:20 query:25 plans:20 total_plan_time:701 min_plan_time:701 max_plan_time:701 mean_plan_time:701 stddev_plan_time:701 calls:20 total_exec_time:701 min_exec_time:701 max_exec_time:701 mean_exec_time:701 stddev_exec_time:701 rows:20 shared_blks_hit:20 shared_blks_read:20 shared_blks_dirtied:20 shared_blks_written:20 local_blks_hit:20 local_blks_read:20 local_blks_dirtied:20 local_blks_written:20 temp_blks_read:20 temp_blks_written:20 shared_blk_read_time:701 shared_blk_write_time:701 local_blk_read_time:701 local_blk_write_time:701 temp_blk_read_time:701 temp_blk_write_time:701 wal_records:20 wal_fpi:20 wal_bytes:1700 jit_functions:20 jit_generation_time:701 jit_inlining_count:20 jit_inlining_time:701 jit_optimization_count:20 jit_optimization_time:701 jit_emission_count:20 jit_emission_time:701 jit_deform_count:20 jit_deform_time:701 stats_since:1184 minmax_stats_since:1184
+12391|2200|pg_stat_statements_info|v|dealloc:20 stats_reset:1184
 3381|11|pg_statistic_ext|r|oid:26 stxrelid:26 stxname:19 stxnamespace:26 stxowner:26 stxkeys:22 stxstattarget:21 stxkind:1002 stxexprs:194
 3394|11|pg_init_privs|r|objoid:26 classoid:26 objsubid:23 privtype:18 initprivs:1034
 3456|11|pg_collation|r|oid:26 collname:19 collnamespace:26 collowner:26 collprovider:18 collisdeterministic:16 collencoding:23 collcollate:25 collctype:25 colllocale:25 collicurules:25 collversion:25
@@ -70,9 +86,12 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 12048|11|pg_sequences|v|schemaname:19 sequencename:19 sequenceowner:19 data_type:2206 start_value:20 min_value:20 max_value:20 increment_by:20 cycle:16 cache_size:20 last_value:20
 12073|11|pg_locks|v|locktype:25 database:26 relation:26 page:23 tuple:21 virtualxid:25 transactionid:28 classid:26 objid:26 objsubid:21 virtualtransaction:25 pid:23 mode:25 granted:16 fastpath:16 waitstart:1184
 12099|11|pg_seclabels|v|objoid:26 classoid:26 objsubid:23 objtype:25 objnamespace:26 objname:25 provider:25 label:25
+12122|11|pg_timezone_abbrevs|v|abbrev:25 utc_offset:1186 is_dst:16
+12126|11|pg_timezone_names|v|name:25 abbrev:25 utc_offset:1186 is_dst:16
 12104|11|pg_settings|v|name:25 setting:25 unit:25 category:25 short_desc:25 extra_desc:25 context:25 vartype:25 source:25 min_val:25 max_val:25 enumvals:1009 boot_val:25 reset_val:25 sourcefile:25 sourceline:23 pending_restart:16
 12227|11|pg_stat_replication|v|pid:23 usesysid:26 usename:19 application_name:25 client_addr:869 client_hostname:25 client_port:23 backend_start:1184 backend_xmin:28 state:25 sent_lsn:3220 write_lsn:3220 flush_lsn:3220 replay_lsn:3220 write_lag:1186 flush_lag:1186 replay_lag:1186 sync_priority:23 sync_state:25 reply_time:1184
 12236|11|pg_stat_wal_receiver|v|pid:23 status:25 receive_start_lsn:3220 receive_start_tli:23 written_lsn:3220 flushed_lsn:3220 received_tli:23 last_msg_send_time:1184 last_msg_receipt_time:1184 latest_end_lsn:3220 latest_end_time:1184 slot_name:25 sender_host:25 sender_port:23 conninfo:25
+12266|11|pg_stat_database|v|datid:26 datname:19 numbackends:23 xact_commit:20 xact_rollback:20 blks_read:20 blks_hit:20 tup_returned:20 tup_fetched:20 tup_inserted:20 tup_updated:20 tup_deleted:20 conflicts:20 temp_files:20 temp_bytes:20 deadlocks:20 checksum_failures:20 checksum_last_failure:1184 blk_read_time:701 blk_write_time:701 session_time:701 active_time:701 idle_in_transaction_time:701 sessions:20 sessions_abandoned:20 sessions_fatal:20 sessions_killed:20 stats_reset:1184
 12285|11|pg_stat_archiver|v|archived_count:20 last_archived_wal:25 last_archived_time:1184 failed_count:20 last_failed_wal:25 last_failed_time:1184 stats_reset:1184
 12249|11|pg_stat_ssl|v|pid:23 ssl:16 version:25 cipher:25 bits:23 client_dn:25 client_serial:1700 issuer_dn:25
 12222|11|pg_stat_activity|v|datid:26 datname:19 pid:23 leader_pid:23 usesysid:26 usename:19 application_name:25 client_addr:869 client_hostname:25 client_port:23 backend_start:1184 xact_start:1184 query_start:1184 state_change:1184 wait_event_type:25 wait_event:25 state:25 backend_xid:28 backend_xmin:28 query_id:20 query:25 backend_type:25
@@ -931,9 +950,12 @@ pub(super) const COMPOSITES: &str = "71|pg_type|1247|210
 12050|pg_sequences|12048|12049
 12075|pg_locks|12073|12074
 12101|pg_seclabels|12099|12100
+12124|pg_timezone_abbrevs|12122|12123
+12128|pg_timezone_names|12126|12127
 12106|pg_settings|12104|12105
 12229|pg_stat_replication|12227|12228
 12238|pg_stat_wal_receiver|12236|12237
 12287|pg_stat_archiver|12285|12286
+12268|pg_stat_database|12266|12267
 12251|pg_stat_ssl|12249|12250
 12224|pg_stat_activity|12222|12223";

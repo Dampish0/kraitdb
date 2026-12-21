@@ -1,4 +1,4 @@
-//! kraitd, the Krait server. Each connection owns a session and shares one durable store.
+//! rattled, the rattleDB server. Each connection owns a session and shares one durable store.
 
 mod activity;
 mod admission;
@@ -47,14 +47,14 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn usage() -> ! {
-    eprintln!("usage: kraitd --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("usage: rattled --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
     eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
     eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
     eprintln!("       [--wal-archive DIR] [--restore-from DIR --recovery-target latest|lsn=X/Y|time=STAMP|name=LABEL|xid=N]");
-    eprintln!("       [--recovery-inclusive on|off] [--recovery-action pause|promote|shutdown]");
-    eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
-    eprintln!("       kraitd --make-verifier USER");
+    eprintln!("       [--recovery-inclusive on|off] [--recovery-action pause|promote|shutdown] [--timezone-dir DIR]");
+    eprintln!("       rattled basebackup --from HOST:PORT --data DIR");
+    eprintln!("       rattled --make-verifier USER");
     std::process::exit(2);
 }
 
@@ -102,6 +102,7 @@ fn main() {
     let mut ssl = None;
     let mut proxy = None;
     let mut ciphers = tls::CIPHERS.to_string();
+    let mut zones = None;
     while let Some(flag) = args.next() {
         let value = match args.next() {
             Some(value) => value,
@@ -139,6 +140,7 @@ fn main() {
                 None => usage(),
             },
             "--listen" if listen.is_none() => listen = Some(value),
+            "--timezone-dir" if zones.is_none() && !value.is_empty() => zones = Some(value),
             "--hba" if hba.is_none() => hba = Some(value),
             "--users" if users.is_none() => users = Some(value),
             "--authentication-timeout" if timeout.is_none() => match value.parse::<u64>() {
@@ -150,7 +152,7 @@ fn main() {
                 match make_verifier(&value) {
                     Ok(record) => println!("{}", record),
                     Err(error) => {
-                        eprintln!("kraitd: {}", error);
+                        eprintln!("rattled: {}", error);
                         std::process::exit(1);
                     }
                 }
@@ -160,6 +162,7 @@ fn main() {
         }
     }
     let dir = match data { Some(dir) => dir, None => usage() };
+    if let Some(zones) = zones { types::set_zone_directory(&zones); }
     if restore.is_none() && (target.is_some() || inclusive.is_some() || action.is_some())
         || restore.is_some() && (standby.is_some() || archive.is_some())
         || archive.is_some() && standby.is_some() || backup && (restore.is_some() || archive.is_some()) { usage(); }
@@ -169,7 +172,7 @@ fn main() {
     if backup {
         let address = match source { Some(s) => s, None => usage() };
         if let Err(e) = repl::basebackup(&address, &dir) {
-            eprintln!("kraitd: base backup failed: {} {}", e.code, e.message);
+            eprintln!("rattled: base backup failed: {} {}", e.code, e.message);
             std::process::exit(1);
         }
         return;
@@ -181,7 +184,7 @@ fn main() {
     };
     let security = Arc::new(Security { files,ciphers,proxy,current:Mutex::new(None) });
     if let Err(e) = security.reload() {
-        eprintln!("kraitd: {}",e);
+        eprintln!("rattled: {}",e);
         std::process::exit(1);
     }
     if slot.is_some() && standby.is_none() { usage(); }
@@ -191,7 +194,7 @@ fn main() {
     let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
         Ok(policy) => Arc::new(policy),
         Err(error) => {
-            eprintln!("kraitd: {}", error);
+            eprintln!("rattled: {}", error);
             std::process::exit(1);
         }
     };
@@ -199,7 +202,7 @@ fn main() {
     let signals = match Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::Hangup, Signal::User1]) {
         Ok(signals) => signals,
         Err(e) => {
-            eprintln!("kraitd: cannot subscribe to signals: {}", e);
+            eprintln!("rattled: cannot subscribe to signals: {}", e);
             std::process::exit(1);
         }
     };
@@ -216,12 +219,12 @@ fn main() {
             let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
             engine.session_stack();
             if !node.standby() { node.publish(engine.store()?)?; }
-            Shared::new(engine, node, replication_user)
+            Shared::new(engine, node, replication_user, sessions.clone())
         });
     let engine = match opened {
         Ok(shared) => Arc::new(shared),
         Err(e) => {
-            eprintln!("kraitd: cannot open {}: {} {}", dir, e.code, e.message);
+            eprintln!("rattled: cannot open {}: {} {}", dir, e.code, e.message);
             std::process::exit(1);
         }
     };
@@ -231,40 +234,40 @@ fn main() {
         loop {
             match signals.wait() {
                 Ok(Signal::Hangup) => {
-                    if let Err(e) = reload.reload() { eprintln!("kraitd: retaining previous TLS identity: {}",e); }
+                    if let Err(e) = reload.reload() { eprintln!("rattled: retaining previous TLS identity: {}",e); }
                 }
                 Ok(Signal::User1) => {
-                    if let Err(e) = shutdown.promote() { eprintln!("kraitd: promotion failed: {}", e.message); }
+                    if let Err(e) = shutdown.promote() { eprintln!("rattled: promotion failed: {}", e.message); }
                 }
                 Ok(_) => break,
-                Err(e) => { eprintln!("kraitd: signal wait failed: {}", e); break; }
+                Err(e) => { eprintln!("rattled: signal wait failed: {}", e); break; }
             }
         }
         match shutdown.close() {
             Ok(()) => {
-                eprintln!("kraitd: clean shutdown");
+                eprintln!("rattled: clean shutdown");
                 std::process::exit(0);
             }
             Err(e) => {
-                eprintln!("kraitd: shutdown failed: {}", e.message);
+                eprintln!("rattled: shutdown failed: {}", e.message);
                 std::process::exit(1);
             }
         }
     }) {
-        eprintln!("kraitd: cannot start signal waiter: {}", e);
+        eprintln!("rattled: cannot start signal waiter: {}", e);
         std::process::exit(1);
     }
     let listener = match TcpListener::bind(listen.as_str()) {
         Ok(listener) => listener,
         Err(error) => {
-            eprintln!("kraitd: can't listen on {}: {}", listen, error);
+            eprintln!("rattled: can't listen on {}: {}", listen, error);
             std::process::exit(1);
         }
     };
     if let Some(dest) = archive {
         let node = engine.node.clone();
         if let Err(e) = thread::Builder::new().spawn(move || node.archive(&dest)) {
-            eprintln!("kraitd: cannot start archiver: {}", e);
+            eprintln!("rattled: cannot start archiver: {}", e);
             std::process::exit(1);
         }
     }
@@ -273,11 +276,11 @@ fn main() {
         if let Err(e) = thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
             repl::follow(&host.node, host.as_ref(), &address, slot.as_deref());
         }) {
-            eprintln!("kraitd: cannot start receiver: {}", e);
+            eprintln!("rattled: cannot start receiver: {}", e);
             std::process::exit(1);
         }
     }
-    println!("kraitd: listening on {}", listen);
+    println!("rattled: listening on {}", listen);
 
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
@@ -297,16 +300,22 @@ fn main() {
                     if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
                 });
                 if let Err(error) = started {
-                    eprintln!("kraitd: can't start session: {}", error);
+                    eprintln!("rattled: can't start session: {}", error);
                 }
             }
-            Err(error) => eprintln!("kraitd: accept failed: {}", error),
+            Err(error) => eprintln!("rattled: accept failed: {}", error),
         }
     }
 }
 
 fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
+}
+
+fn fatal_detail(stream: &mut TcpStream, code: &str, message: &str, detail: &str) -> io::Result<()> {
+    let mut out = Vec::new();
+    wire::put_error(&mut out, &wire::Notice { severity: "FATAL", code, message, detail: Some(detail), hint: None, position: None });
+    stream.write_all(&out)
 }
 
 fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
@@ -363,7 +372,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
             }
             None => return Ok(()),
             Some(Startup::Unsupported(_)) => {
-                return fatal(stream, "0A000", "unsupported frontend protocol: Krait speaks protocol 3.0");
+                return fatal(stream, "0A000", "unsupported frontend protocol: rattleDB speaks protocol 3.0");
             }
             Some(Startup::Protocol3) => {
                 let params = match wire::startup_params(&body) {
@@ -393,7 +402,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                     "false" | "0" | "off" => false,
                     _ => return fatal(stream, "22023", "invalid value for parameter replication"),
                 };
-                let role=match engine.admission(user) {
+                let role=match engine.admission(user,database) {
                     Ok(r)=>r,Err(e)=>return fatal(stream,e.code,&e.message),
                 };
                 if !login::authenticate(stream, &deadline, policy, user, database, replicate,&role)? {
@@ -412,9 +421,33 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 if !role.login && !(role.external && (policy.file_user(user) || legacy && replicate)) {
                     return fatal(stream,"28000",&format!("role \"{}\" is not permitted to log in",user));
                 }
-                if !replicate && !role.connect {
-                    return fatal(stream,"42501",&format!("permission denied for database \"{}\"",database));
-                }
+                // PostgreSQL checks the database after the role: existence,
+                // datallowconn, then CONNECT. A physical walsender has none.
+                let routed = !replicate || replication == "database";
+                let target = match &role.database {
+                    Some(t) => Some(t),
+                    None if routed => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
+                    None => None,
+                };
+                let (datid, database_limit) = match target.filter(|_| routed) {
+                    Some(t) => {
+                        if !t.allow {
+                            return fatal(stream,"55000",&format!("database \"{}\" is not currently accepting connections",database));
+                        }
+                        if !role.connect {
+                            return fatal_detail(stream,"42501",&format!("permission denied for database \"{}\"",database),
+                                "User does not have CONNECT privilege.");
+                        }
+                        (t.oid, t.limit)
+                    }
+                    None => (0, -1),
+                };
+                let space = if replicate { None } else {
+                    match engine.space(datid) {
+                        Some(space) => Some(space),
+                        None => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
+                    }
+                };
                 let mut bytes = [0u8; 4];
                 std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
                 let secret = u32::from_be_bytes(bytes);
@@ -424,14 +457,20 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
                     peer.ip().to_string(),peer.port());
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
+                // A TimeZone startup option overrides the role's setting, as in PostgreSQL.
+                if let Some((_, zone)) = params.iter().find(|(name, _)| name.eq_ignore_ascii_case("timezone")) {
+                    if let Err(e) = settings.set_time_zone(zone) { return fatal(stream,e.code,&e.message); }
+                }
                 let stopped = Arc::new(AtomicBool::new(false));
-                let row = repl::Activity { pid, database: if replicate { String::new() } else { database.to_string() },
+                let row = repl::Activity { pid, datid, database: if routed { database.to_string() } else { String::new() },
                     application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
                     backend: if replicate { "walsender" } else { "client backend" }.to_string(), ..repl::Activity::default() };
-                if !sessions.register(row, &role, secret, flag.clone(), stopped.clone(), control) {
-                    return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user));
+                match sessions.register(row, &role, database_limit, secret, flag.clone(), stopped.clone(), control) {
+                    Ok(()) => {}
+                    Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
+                    Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
                 }
-                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
+                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin,&settings.time_zone())
                     .and_then(|_| {
                         if replicate {
                             let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
@@ -441,7 +480,8 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                             }
                             return Ok(());
                         }
-                        protocol::messages(socket, engine, flag, admin, settings, database, pid, sessions, stopped.clone())
+                        let space = space.ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
+                        protocol::messages(socket, engine, space, flag, admin, settings, database, pid, sessions, stopped.clone())
                     });
                 sessions.remove(pid);
                 if stopped.load(Ordering::Acquire) {
@@ -455,13 +495,14 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
     }
 }
 
-fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool) -> io::Result<()> {
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool, zone: &str) -> io::Result<()> {
     let mut out = Vec::new();
     wire::put_authentication_ok(&mut out);
     for (name, value) in session::parameter_status(user, application) {
         let setting = match name {
             "in_hot_standby" if standby => "on",
             "is_superuser" if !admin => "off",
+            "TimeZone" => zone,
             _ => value,
         };
         wire::put_parameter_status(&mut out, name, setting);

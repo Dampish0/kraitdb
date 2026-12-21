@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 CREATE TABLE rg_cat (id int PRIMARY KEY,n varchar(7),flag boolean DEFAULT false);
@@ -50,8 +50,8 @@ tag: SELECT 2
 SELECT relname,pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE relname IN ('rg_cat','rg_cat_pkey') ORDER BY relname;
 --
 columns: relname (name) | pg_get_userbyid (name)
-row: rg_cat | krait
-row: rg_cat_pkey | krait
+row: rg_cat | rattledb
+row: rg_cat_pkey | rattledb
 tag: SELECT 2
 
 === #8 (line 13)
@@ -138,8 +138,8 @@ tag: SELECT 3
 SELECT nspname,pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname IN ('public','pg_catalog','information_schema') ORDER BY 1;
 --
 columns: nspname (name) | pg_get_userbyid (name)
-row: information_schema | krait
-row: pg_catalog | krait
+row: information_schema | rattledb
+row: pg_catalog | rattledb
 row: public | pg_database_owner
 tag: SELECT 3
 
@@ -156,7 +156,7 @@ tag: SELECT 3
 SELECT tablename,tableowner FROM pg_tables WHERE tablename='rg_cat' ORDER BY 1;
 --
 columns: tablename (name) | tableowner (name)
-row: rg_cat | krait
+row: rg_cat | rattledb
 tag: SELECT 1
 
 === #20 (line 25)

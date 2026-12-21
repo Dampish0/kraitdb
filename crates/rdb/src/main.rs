@@ -44,7 +44,7 @@ fn query(stream: &mut tls::Stream, user: &str, db: &str, sql: &str) -> io::Resul
         match tag {
             b'R' => {
                 let reply = login.request(&data).map_err(|message| {
-                    eprintln!("krait: {}",message);
+                    eprintln!("rdb: {}",message);
                     invalid()
                 })?;
                 if let Some(packet) = reply { stream.write_all(packet.bytes())?; }
@@ -67,12 +67,12 @@ fn query(stream: &mut tls::Stream, user: &str, db: &str, sql: &str) -> io::Resul
 }
 
 fn run() -> Result<(),String> {
-    let usage = "usage: krait HOST:PORT [--sslmode MODE] [--sslrootcert FILE] [--sslpin HEX] [--host NAME] [-U USER] [-d DB] -c SQL";
+    let usage = "usage: rdb HOST:PORT [--sslmode MODE] [--sslrootcert FILE] [--sslpin HEX] [--host NAME] [-U USER] [-d DB] -c SQL";
     let mut args = std::env::args().skip(1);
     let mut address = args.next().ok_or_else(|| usage.to_string())?;
     let mut sql = None;
-    let mut user = "krait".to_string();
-    let mut db = "krait".to_string();
+    let mut user = "rattledb".to_string();
+    let mut db = "rattledb".to_string();
     while let Some(flag) = args.next() {
         let v = args.next().ok_or_else(|| usage.to_string())?;
         match flag.as_str() {
@@ -94,7 +94,7 @@ fn run() -> Result<(),String> {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("krait: {}",e);
+        eprintln!("rdb: {}",e);
         std::process::exit(1);
     }
 }

@@ -1,13 +1,13 @@
-# Krait design
+# rattleDB design
 
 Status: draft, 2026-12-19
 Toolchain: Rattle at upstream commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, compiler SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`
 
-## 1. What Krait is
+## 1. What rattleDB is
 
-Krait is a relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle). Applications should be able to point an existing PostgreSQL driver, ORM or `psql` at Krait and keep working, within a documented subset of SQL.
+rattleDB is a relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle). Applications should be able to point an existing PostgreSQL driver, ORM or `psql` at rattleDB and keep working, within a documented subset of SQL.
 
-Krait is not a fork, a port or a wrapper of PostgreSQL. It shares no code with it. Compatibility is defined at the edges: the wire protocol, the SQL dialect, the type system and the system catalogs that drivers query.
+rattleDB is not a fork, a port or a wrapper of PostgreSQL. It shares no code with it. Compatibility is defined at the edges: the wire protocol, the SQL dialect, the type system and the system catalogs that drivers query.
 
 ### Goals
 
@@ -21,27 +21,27 @@ Krait is not a fork, a port or a wrapper of PostgreSQL. It shares no code with i
 
 - Bit-for-bit compatibility with PostgreSQL's on-disk format, its extensions (PostGIS, etc.), PL/pgSQL, or its C extension API.
 - Platforms other than x86-64 Linux, since Rattle supports only that.
-- Distributed transactions or sharding across nodes. Krait is a single primary with replicas.
+- Distributed transactions or sharding across nodes. rattleDB is a single primary with replicas.
 - Being a drop-in for every PostgreSQL feature. The supported subset is measured in [compat.md](compat.md) and tracked by tests.
 
 ## 2. Constraints from Rattle
 
 These shape the design more than any preference does. Each is from upstream's docs or source at the pinned commit.
 
-| Constraint | Consequence for Krait |
+| Constraint | Consequence for rattleDB |
 |---|---|
 | x86-64 Linux only, AVX2 required | The only target. Development on Windows/macOS happens in WSL or a container. |
 | No `mmap` system call | The buffer pool manages memory explicitly with `pread`/`pwrite`. That is the right design for a database anyway. |
 | No `io_uring` | Asynchronous network I/O uses `epoll` (whose signatures exist). Disk I/O goes through a pool of I/O threads using `pread64`/`pwrite64`/`fdatasync`. Revisit if upstream adds `io_uring`. |
 | `open` refuses `O_DIRECT` | The first version uses the OS page cache plus `fdatasync`. Whether a raw `openat` can bypass this is an open question (§15). |
 | A panic aborts the whole process (no unwinding) | One bad query must not kill every session. Hot paths aim for proven panic-freedom, allocation in query execution uses `try_` methods so out-of-memory becomes an SQL error, and recursion is bounded (§9). |
-| Cannot start a process | No `fork`-per-connection like PostgreSQL. Krait is one process with threads. |
+| Cannot start a process | No `fork`-per-connection like PostgreSQL. rattleDB is one process with threads. |
 | Stack overflow kills the process | The parser, planner and expression evaluator use explicit stacks or depth limits instead of unbounded recursion. |
-| No package ecosystem, no procedural macros, no build scripts | Krait writes its own SQL parser, hashing, crypto for authentication, and test harness. Every dependency is either Rattle's std or code in this repo. |
+| No package ecosystem, no procedural macros, no build scripts | rattleDB writes its own SQL parser, hashing, crypto for authentication, and test harness. Every dependency is either Rattle's std or code in this repo. |
 | Calling C voids the proofs (`proved = False`) | No OpenSSL, no libpq. TLS is deferred (§7.4). |
 | Holding a leveled `Mutex` forbids system calls | Never hold a page latch across I/O. This is standard practice, and Rattle enforces it. |
 | Proofs about `main` only. No liveness or timing proofs | Verification covers safety and functional properties, not "never stalls". |
-| Bazel only, ~45 min to rebuild the compiler | Krait is a Bazel module that depends on upstream's rules. The compiler is pinned and never rebuilt by us. |
+| Bazel only, ~45 min to rebuild the compiler | rattleDB is a Bazel module that depends on upstream's rules. The compiler is pinned and never rebuilt by us. |
 | Generic types can abort at run time if too large or too deeply nested (default limit 128) | Keep generic nesting shallow in executor and storage types. Add a CI check. |
 
 ## 3. Architecture overview
@@ -50,7 +50,7 @@ These shape the design more than any preference does. Each is from upstream's do
            clients (psql, JDBC, libpq, asyncpg, pgx, ...)
                          │  PostgreSQL protocol v3 over TCP
 ┌────────────────────────▼─────────────────────────────────────┐
-│ kraitd (one process)                                         │
+│ rattled (one process)                                         │
 │                                                              │
 │  net reactor (epoll, one per core) ── session state machines │
 │                         │                                    │
@@ -87,8 +87,8 @@ These shape the design more than any preference does. Each is from upstream's do
 ### 4.1 Files
 
 ```
-$KRAIT_DATA/
-  krait.conf
+$RATTLEDB_DATA/
+  rattledb.conf
   catalog/          system tables, stored as ordinary tables
   base/<db>/<rel>   one file per table or index, extended in 1 MiB chunks with fallocate
   wal/              write-ahead log segments, 64 MiB each
@@ -134,7 +134,7 @@ The remaining parts of this section describe the longer-term design.
 
 The isolation targets are as follows.
 
-| Isolation level | Krait implementation |
+| Isolation level | rattleDB implementation |
 |---|---|
 | `READ UNCOMMITTED` | Treated as `READ COMMITTED`, as PostgreSQL does |
 | `READ COMMITTED` (default) | New snapshot per statement |
@@ -186,8 +186,8 @@ Protocol v3, as specified in PostgreSQL's documentation:
 
 ### 7.2 Authentication
 
-- `trust` and `password` (cleartext) first, configured through a `krait_hba.conf` like PostgreSQL's `pg_hba.conf`.
-- `SCRAM-SHA-256` next, since it is the default in modern PostgreSQL clients. SHA-256, HMAC and PBKDF2 are implemented in Krait and checked against the RFC test vectors. Later they can be proved against a specification.
+- `trust` and `password` (cleartext) first, configured through a `rattledb_hba.conf` like PostgreSQL's `pg_hba.conf`.
+- `SCRAM-SHA-256` next, since it is the default in modern PostgreSQL clients. SHA-256, HMAC and PBKDF2 are implemented in rattleDB and checked against the RFC test vectors. Later they can be proved against a specification.
 
 ### 7.3 SQL
 
@@ -203,7 +203,7 @@ Protocol v3, as specified in PostgreSQL's documentation:
 There is no TLS library to call without voiding proofs. The plan, in order:
 
 1. Reply `N` to `SSLRequest` (TLS not available). Clients with `sslmode=prefer`, the libpq default, continue in plaintext.
-2. Document running a TLS-terminating proxy (stunnel, HAProxy) in front of Krait.
+2. Document running a TLS-terminating proxy (stunnel, HAProxy) in front of rattleDB.
 3. Later, a native TLS 1.3 implementation in Rattle. This is a large project in its own right and a natural verification target.
 
 ## 8. Execution
@@ -220,20 +220,20 @@ Since a panic or stack overflow kills every session (§2):
 1. **Proved absence of panics** in the protocol decoder, the executor's inner loops, the buffer pool and the WAL. Rattle's `#[total]` and contracts make this a compile-time property, not a hope.
 2. **Bounded recursion**: depth limits in the parser, binder, planner and expression compiler, checked against a conservative estimate of the thread's stack.
 3. **Fallible allocation** (`try_` methods) everywhere a query can allocate in proportion to its input.
-4. **Fast restart**: a supervisor (systemd, or the container runtime) restarts `kraitd`. Recovery time is a tracked metric. Replicas take over if the primary keeps failing (§10).
+4. **Fast restart**: a supervisor (systemd, or the container runtime) restarts `rattled`. Recovery time is a tracked metric. Replicas take over if the primary keeps failing (§10).
 
 ## 10. Availability and replication
 
 - **Physical streaming replication**: replicas connect with the replication protocol, receive WAL as it is written, and replay it continuously. Replicas serve read-only queries (hot standby).
 - **Synchronous replication** as an option: a commit waits until N replicas have flushed its WAL (`synchronous_standby_names`).
 - **Failover**:
-  1. Manual promotion first (`SELECT pg_promote()` / a `krait promote` command).
+  1. Manual promotion first (`SELECT pg_promote()` / a `rattled promote` command).
   2. Automatic failover later, via a small consensus group (Raft) among the nodes that elects the primary and fences the old one. Rattle can't yet prove things about distributed systems, so this part relies on testing (including Jepsen-style fault injection).
 - **Backups**: base backup plus WAL archive for point-in-time recovery.
 
 ## 11. Verification strategy
 
-Rattle lets each crate choose how much to prove. Krait uses tiers:
+Rattle lets each crate choose how much to prove. rattleDB uses tiers:
 
 | Tier | Meaning | Where |
 |---|---|---|
@@ -254,24 +254,24 @@ Tests still matter as much as proofs: proofs cover what we specify, and tests ca
 
 ## 12. Testing
 
-- **sqllogictest**: Krait runs a sqllogictest harness, starting with the public corpus filtered to supported features, and compares results with a real PostgreSQL.
-- **PostgreSQL regression tests**: a curated subset adapted for Krait.
+- **sqllogictest**: rattleDB runs a sqllogictest harness, starting with the public corpus filtered to supported features, and compares results with a real PostgreSQL.
+- **PostgreSQL regression tests**: a curated subset adapted for rattleDB.
 - **Driver matrix**: connection and basic-use tests with `psql`, libpq, JDBC, psycopg, asyncpg, pgx and node-postgres.
-- **Crash testing**: a loop that runs a workload, kills `kraitd` with `SIGKILL` at random points, restarts, and checks invariants (no lost commits, no visible uncommitted data, indexes match tables).
-- **Fuzzing**: protocol messages and SQL text. Rattle has no fuzzing tooling yet, so Krait includes a simple mutation fuzzer.
+- **Crash testing**: a loop that runs a workload, kills `rattled` with `SIGKILL` at random points, restarts, and checks invariants (no lost commits, no visible uncommitted data, indexes match tables).
+- **Fuzzing**: protocol messages and SQL text. Rattle has no fuzzing tooling yet, so rattleDB includes a simple mutation fuzzer.
 - **Benchmarks**: `pgbench` (TPC-B-like), sysbench OLTP, and a TPC-C-like workload, always compared against PostgreSQL (and pgrust) on the same machine. The harness is planned in `docs/moon/BENCH.md` on the `w13-moon` branch; no results directory exists yet.
 
 ## 13. Repository layout
 
-As built (the original plan named `catalog/`, `plan/`, `exec/`, `txn/` and `runtime/` crates; that logic lives in `engine` and `kraitd` today):
+As built (the original plan named `catalog/`, `plan/`, `exec/`, `txn/` and `runtime/` crates; that logic lives in `engine` and `rattled` today):
 
 ```
-kraitdb/
+rattledb/
   MODULE.bazel  TOOLCHAIN.md  LICENSE
   docs/                   this file, one doc per feature, compat.md, milestones/
   crates/
-    kraitd/               the server binary: sockets, sessions, admission, protocol loop, login, COPY
-    krait/                command-line client
+    rattled/              the server binary: sockets, sessions, admission, protocol loop, login, COPY
+    rdb/                  command-line client
     engine/               binder, planner, executor, catalog cache, snapshots, roles, triggers
     sql/  plpgsql/        parser; procedural language
     types/ builtins/      values, SQLSTATEs, casts; scalar functions
@@ -289,7 +289,7 @@ kraitdb/
 
 | Milestone | Scope | Done when |
 |---|---|---|
-| **M0: skeleton** | Bazel module, pinned toolchain, `kraitd` accepts a TCP connection | The proved build links an empty server |
+| **M0: skeleton** | Bazel module, pinned toolchain, `rattled` accepts a TCP connection | The proved build links an empty server |
 | **M1: talks like PostgreSQL** | Startup, `trust` auth, simple query, `CREATE TABLE`/`INSERT`/`SELECT` with `WHERE` over in-memory tables, basic types (`int4`, `int8`, `text`, `bool`, `float8`), `pg_catalog` stubs | `psql` connects and runs basic queries |
 | **M2: durable** | Pages, buffer pool, heap, WAL, recovery, single writer | Survives the kill-and-recover loop |
 | **M3: concurrent** | MVCC, isolation levels, row locks, B+tree indexes, extended query protocol, joins, aggregates, `ORDER BY`, `COPY` | `pgbench -i` and `pgbench` run unmodified |
@@ -299,10 +299,10 @@ kraitdb/
 
 ## 15. Open questions
 
-1. **Bypassing the page cache**: can a raw `openat` with `O_DIRECT` be declared, given that std's `open` refuses the flag? If not, Krait relies on the page cache plus `fdatasync`, and double buffering costs memory.
+1. **Bypassing the page cache**: can a raw `openat` with `O_DIRECT` be declared, given that std's `open` refuses the flag? If not, rattleDB relies on the page cache plus `fdatasync`, and double buffering costs memory.
 2. **Socket options**: settled. `TCP_NODELAY` is set on every session; nothing depends on `SO_REUSEPORT` yet.
-3. **Proof cost at scale**: how long proving takes for crates of Krait's size, and where AnTT's step limit forces splitting functions or crates.
+3. **Proof cost at scale**: how long proving takes for crates of rattleDB's size, and where AnTT's step limit forces splitting functions or crates.
 4. **Generic code speed**: Rattle may compile a generic function once and pass sizes at run time. Measure whether hot generic code in the executor gets specialized at `-O3`, and use concrete types where it doesn't.
-5. **Upstream status**: Rattle is a research preview that is not maintained. Krait pins one commit. Moving to a newer one is a deliberate project with a full proof re-check.
+5. **Upstream status**: Rattle is a research preview that is not maintained. rattleDB pins one commit. Moving to a newer one is a deliberate project with a full proof re-check.
 6. **CI capacity**: settled for now. There is no CI; every change is checked with the proved build and the integration suites before it is committed. Revisit before 1.0.
 7. **License**: settled. Apache-2.0, matching Rattle.

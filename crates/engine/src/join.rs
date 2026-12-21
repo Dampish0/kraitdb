@@ -22,17 +22,35 @@ pub(crate) struct Scope {
     pub columns: Vec<Slot>,
     pub visible: Vec<usize>,
     pub(super) names: BTreeMap<String, Vec<usize>>,
-    hidden: BTreeSet<String>,
+    /// FROM entries out of reach here, by reference or real name: the
+    /// entry's reference name, and whether LATERAL would make it visible.
+    hidden: BTreeMap<String, (String, bool)>,
     pub outer: Option<Box<Scope>>,
     pub ctes: BTreeMap<String, (usize, Vec<Slot>)>,
-    primary: BTreeMap<String, Vec<usize>>,
+    /// Each base table's slot range and primary key slots, by position, so
+    /// same-named tables of two schemas keep their own keys.
+    primary: Vec<(usize, usize, Vec<usize>)>,
+    /// Unaliased relations by reference name: schema and relation OID, which
+    /// `schema.table.column` matches as PostgreSQL's refnameNamespaceItem does.
+    relations: BTreeMap<String, (u32, u32)>,
+    /// Further unaliased relations with a taken reference name but another
+    /// OID (`FROM public.t, s.t`), reachable only through their schema.
+    twins: Vec<(String, u32, Vec<usize>)>,
+    /// Reference names that more than one unaliased relation uses.
+    ambiguous: BTreeSet<String>,
+    /// Real name to alias of aliased FROM items, for PostgreSQL's hint.
+    aliased: BTreeMap<String, String>,
 }
 
 impl Scope {
     /// Place outer slots after this query's own slots. Lookup walks out only
     /// after failing locally, so an inner alias shadows the whole outer table.
     pub fn enclose(&mut self, outer: Option<&Scope>, hidden: Option<&Scope>) {
-        if let Some(h) = hidden { self.hidden.extend(h.names.keys().cloned()); }
+        if let Some(h) = hidden {
+            for (key, entry) in &h.hidden { self.hidden.insert(key.clone(), entry.clone()); }
+            for (real, alias) in &h.aliased { self.hidden.insert(real.clone(), (alias.clone(), true)); }
+            for name in h.names.keys() { self.hidden.insert(name.clone(), (name.clone(), true)); }
+        }
         if let Some(s) = outer {
             self.columns.extend(s.columns.iter().cloned());
             self.outer = Some(Box::new(s.clone()));
@@ -49,7 +67,8 @@ impl Scope {
                 origin: Some((t.oid, column_number(i))),
             });
         }
-        scope.primary.insert(name.clone(), t.primary_key.clone());
+        scope.primary.push((0, t.columns.len(), t.primary_key.clone()));
+        if r.alias.is_none() { scope.relations.insert(name.clone(), (t.schema, t.oid)); }
         scope.add(name, r, columns)?;
         Ok(scope)
     }
@@ -60,7 +79,10 @@ impl Scope {
                 "table \"{}\" has {} columns available but {} columns specified", name, columns.len(), r.columns.len())));
         }
         for (c, a) in columns.iter_mut().zip(r.columns.iter()) { c.name = a.name.clone(); }
-        if name != r.name.name { self.hidden.insert(r.name.name.clone()); }
+        if name != r.name.name {
+            self.hidden.insert(r.name.name.clone(), (name.clone(), false));
+            if !name.is_empty() { self.aliased.insert(r.name.name.clone(), name.clone()); }
+        }
         self.visible = (0..columns.len()).collect();
         if !name.is_empty() { self.names.insert(name, self.visible.clone()); }
         self.columns = columns;
@@ -73,12 +95,27 @@ impl Scope {
         let shift = |i: usize| i.saturating_add(offset);
         for (name, slots) in rhs.names {
             if self.names.contains_key(&name) {
-                return Err(SqlError::new("42712", format!("table name \"{}\" specified more than once", name)));
+                // Two unaliased relations may share a name if they differ (PostgreSQL's
+                // checkNameSpaceConflicts); the name alone is then ambiguous.
+                match (self.relations.get(&name), rhs.relations.get(&name)) {
+                    (Some(a), Some(b)) if a.1 != b.1 => {
+                        self.twins.push((name.clone(), b.0, slots.into_iter().map(shift).collect()));
+                        self.ambiguous.insert(name);
+                        continue;
+                    }
+                    _ => return Err(SqlError::new("42712", format!("table name \"{}\" specified more than once", name))),
+                }
             }
+            if let Some(r) = rhs.relations.get(&name) { self.relations.insert(name.clone(), *r); }
             self.names.insert(name, slots.into_iter().map(shift).collect());
         }
-        for (name, slots) in rhs.primary {
-            self.primary.insert(name, slots.into_iter().map(shift).collect());
+        for (name, schema, slots) in rhs.twins {
+            self.twins.push((name, schema, slots.into_iter().map(shift).collect()));
+        }
+        self.ambiguous.extend(rhs.ambiguous);
+        self.aliased.extend(rhs.aliased);
+        for (start, end, slots) in rhs.primary {
+            self.primary.push((shift(start), shift(end), slots.into_iter().map(shift).collect()));
         }
         self.columns.extend(rhs.columns);
         self.hidden.extend(rhs.hidden);
@@ -86,34 +123,87 @@ impl Scope {
         Ok(())
     }
 
-    pub fn dependent(&self, name: &str, group: &[Bound]) -> bool {
-        self.primary.get(name).map_or(false, |pk| !pk.is_empty() &&
+    /// Whether `slot` belongs to a table whose whole primary key is grouped.
+    pub fn dependent(&self, slot: usize, group: &[Bound]) -> bool {
+        self.primary.iter().find(|(start, end, _)| *start <= slot && slot < *end).map_or(false, |(_, _, pk)| !pk.is_empty() &&
             pk.iter().all(|i| group.iter().any(|b| b.kind == Kind::Column(*i))))
     }
 
-    pub fn star(&self, table: &str, at: usize) -> Result<&[usize], SqlError> {
-        match self.names.get(table) {
-            Some(slots) => Ok(slots.as_slice()),
-            None if self.hidden.contains(table) => Err(SqlError::at(codes::UNDEFINED_TABLE,
-                format!("invalid reference to FROM-clause entry for table \"{}\"", table), at)),
-            None => Err(bind::missing_from(table, at)),
+    pub fn star(&self, table: &str, at: usize) -> Result<Vec<usize>, SqlError> {
+        self.entry(None, table, at)?.ok_or_else(|| self.missing(table, at))
+    }
+
+    /// The slots of the FROM entry a qualifier names, searching outward like
+    /// PostgreSQL's refnameNamespaceItem. `schema` is `Some` for `schema.table`,
+    /// holding `None` if that schema does not exist; it then matches only an
+    /// unaliased relation of that schema.
+    pub fn entry(&self, schema: Option<Option<u32>>, table: &str, at: usize) -> Result<Option<Vec<usize>>, SqlError> {
+        let local = match schema {
+            None if self.ambiguous.contains(table) => return Err(SqlError::at("42P09",
+                format!("table reference \"{}\" is ambiguous", table), at)),
+            None => self.names.get(table).cloned(),
+            Some(None) => None,
+            Some(Some(id)) => {
+                let mut found = None;
+                if self.relations.get(table).map_or(false, |r| r.0 == id) { found = self.names.get(table).cloned(); }
+                for (name, space, slots) in &self.twins {
+                    if name == table && *space == id { found = Some(slots.clone()); }
+                }
+                found
+            }
+        };
+        if local.is_some() { return Ok(local); }
+        match &self.outer {
+            Some(outer) => {
+                let offset = self.columns.len().saturating_sub(outer.columns.len());
+                Ok(outer.entry(schema, table, at)?.map(|v| v.into_iter().map(|i| offset.saturating_add(i)).collect()))
+            }
+            None => Ok(None),
         }
     }
 
-    pub fn find(&self, table: Option<&str>, name: &str, at: usize) -> Result<Option<usize>, SqlError> {
-        let local = table.map_or(false, |t| self.names.contains_key(t));
-        if let Some(outer) = &self.outer {
-            if table.is_some() && !local {
-                let offset = self.columns.len().saturating_sub(outer.columns.len());
-                return Ok(outer.find(table, name, at)?.map(|i| offset.saturating_add(i)));
+    /// PostgreSQL's errorMissingRTE for a reference to `table` that matched
+    /// no entry: find the entry it names at any level, then hint at its
+    /// alias if that is visible here, else say it is out of reach and, if
+    /// LATERAL would reach it, say so.
+    pub fn missing(&self, table: &str, at: usize) -> SqlError {
+        let mut found = None;
+        let mut level = Some(self);
+        while let Some(scope) = level {
+            if scope.names.contains_key(table) || scope.twins.iter().any(|t| t.0 == table) {
+                found = Some((table.to_string(), false));
+            } else if let Some(alias) = scope.aliased.get(table) {
+                found = Some((alias.clone(), false));
+            } else if let Some(entry) = scope.hidden.get(table) {
+                found = Some(entry.clone());
             }
+            if found.is_some() { break; }
+            level = scope.outer.as_deref();
         }
+        let (refname, lateral) = match found { Some(f) => f, None => return bind::missing_from(table, at) };
+        let mut e = SqlError::at(codes::UNDEFINED_TABLE,
+            format!("invalid reference to FROM-clause entry for table \"{}\"", table), at);
+        if refname != table && self.entry(None, &refname, at).ok().flatten().is_some() {
+            e.hint = Some(format!("Perhaps you meant to reference the table alias \"{}\".", refname));
+            return e;
+        }
+        e.detail = Some(format!("There is an entry for table \"{}\", but it cannot be referenced from this part of the query.", refname));
+        if lateral { e.hint = Some("To reference that table, you must mark this subquery with LATERAL.".to_string()); }
+        e
+    }
+
+    pub fn find(&self, table: Option<&str>, name: &str, at: usize) -> Result<Option<usize>, SqlError> {
+        self.find_in(None, table, name, at)
+    }
+
+    /// A column by optional qualifier; `schema` as for `entry`.
+    pub fn find_in(&self, schema: Option<Option<u32>>, table: Option<&str>, name: &str, at: usize) -> Result<Option<usize>, SqlError> {
         let slots = match table {
-            Some(t) => self.star(t, at)?,
-            None => self.visible.as_slice(),
+            Some(t) => self.entry(schema, t, at)?.ok_or_else(|| self.missing(t, at))?,
+            None => self.visible.clone(),
         };
         let mut found = None;
-        for &i in slots {
+        for i in slots {
             if self.columns.get(i).map_or(false, |c| c.name == name) {
                 if found.is_some() {
                     return Err(SqlError::at(codes::AMBIGUOUS_COLUMN, format!("column reference \"{}\" is ambiguous", name), at));
@@ -209,7 +299,8 @@ impl Source {
                 return Ok((scope,Source::Changed(r.name.name.clone())));
             }
         }
-        let key = namespace::key(engine.resolve_schema(&r.name),&r.name.name);
+        let space = engine.resolve_schema(&r.name);
+        let key = namespace::key(space,&r.name.name);
         if let Some(seq) = engine.objects.sequences.get(&key) {
             if !engine.defining_view.get() && !engine.allowed(engine.relation_role(),seq.id,"sequence","select","",false) {
                 return Err(roles::denied(format!("permission denied for sequence {}",seq.name)));
@@ -218,6 +309,7 @@ impl Source {
             let columns = [("last_value",Type::Int8),("log_cnt",Type::Int8),("is_called",Type::Bool)]
                 .into_iter().map(|(col,ty)| Slot { wire: None, name:col.to_string(),table:name.clone(),ty,typmod:-1,origin:None }).collect();
             let mut scope = Scope::default();
+            if r.alias.is_none() { scope.relations.insert(name.clone(),(space,seq.id)); }
             scope.add(name,r,columns)?;
             return Ok((scope,Source::Sequence(seq.id)));
         }
@@ -261,8 +353,8 @@ impl Source {
             Source::Sequence(oid) => {
                 let db = engine.engine;
                 let seq = db.objects.sequences.values().find(|s| s.id==*oid).ok_or_else(no_transaction)?;
-                let (last,called) = seq.state(&db.tx()?)?;
-                Ok(vec![vec![Value::Int8(last),Value::Int8(0),Value::Bool(called)]])
+                let c = seq.live(&db.tx()?)?;
+                Ok(vec![vec![Value::Int8(c.value),Value::Int8(c.log),Value::Bool(c.called)]])
             }
             Source::Function(f) => f.rows(engine,outer),
             Source::Lateral(plan) => plan.execute(engine,outer),
@@ -397,7 +489,7 @@ impl Step {
                 let left = x.min(y);
                 if left >= self.left_width { continue; }
                 if let Some(i) = x.max(y).checked_sub(self.left_width) {
-                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.keys.first() == Some(&i)) {
+                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.extra.access.is_none() && idx.keys.first() == Some(&i)) {
                         return Ok(Some((table, index, left)));
                     }
                 }
@@ -733,7 +825,8 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
         let (mut local, first) = Source::bind(engine, &item.first, &context)?;
         local.plan_depth = env.plan_depth;
         local.ctes = env.ctes.clone();
-        local.hidden.extend(scope.names.keys().cloned());
+        for (real, alias) in &scope.aliased { local.hidden.insert(real.clone(), (alias.clone(), false)); }
+        for name in scope.names.keys() { local.hidden.insert(name.clone(), (name.clone(), false)); }
         let mut steps = Vec::new();
         for join in &item.joins {
             let mut context = local.clone();

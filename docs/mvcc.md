@@ -21,17 +21,19 @@ changes to indexes and definitions.
   reader sees. A commit that changed nothing leaves the CSN alone, so it
   does not invalidate RR cuts.
 * SERIALIZABLE takes the installer lease before reading and retains it.
-  Transactions using that mode run in series. There is no SSI.
+  Transactions using that mode run in series. There is no SSI (see
+  [remaining work](#remaining-work)).
 * In an explicit transaction, a portal materializes once and retains a guard
   while there are unread rows. Resume returns
   the remaining values from that execution, including after an RC refresh
   or publication of a new root. Sync retains explicit portals. Transaction
   end and disconnect discard them.
-* Plain INSERT, UPDATE and DELETE, locking SELECT and LOCK TABLE use
-  private write sets. Disjoint writers can execute statements and
-  remain open together. Upserts, triggers, sequences, writable views,
-  referential actions, COPY, effectful routines and DDL take the
-  installer for the rest of the transaction. See
+* Plain INSERT, UPDATE and DELETE, upserts, sequence calls and serial
+  defaults, locking SELECT and LOCK TABLE use private write sets.
+  Disjoint writers can execute statements and remain open together.
+  Triggers, writable views, referential actions, COPY, effectful
+  routines and DDL take the installer for the rest of the transaction.
+  See
   [locking](locks.md#what-runs-privately) for the exact list,
   the write-set allowance, waits and SQL support.
 * The protocol uses SQL lexer tokens for BEGIN and START options because
@@ -104,9 +106,31 @@ the WAL through the existing replication publication path, seals the
 candidate with the exclusive end and swaps the complete root and schema
 under the publication mutex. An uncertain force or failed publication
 fences access until recovery. Rollback and disconnect never publish a
-transaction image. Separately forced sequence reservations are visible
-through shared counter cells even on abort. A newly created sequence
-stays private until commit.
+transaction image. Sequence counters live outside images in the
+store's cluster-wide allocator ([sequences](dml.md#durability-and-replication)),
+so values taken by aborted transactions are never reissued. A newly
+created sequence stays private until commit.
+
+## Transaction IDs
+
+A transaction gets its ID at its first write: its first private edit,
+row lock or unique-key reservation, or txid_current() and
+pg_current_xact_id(). The store's single ID counter issues it, and the
+write set installs under that same ID at commit, so WAL, checkpoints,
+replication and `xid=` recovery targets see the ID the client saw.
+backend_xid reports it from then on. The `_if_assigned` forms never
+assign. Readers and transactions that never wrote have none. IDs are
+issued in first-write order but decided in commit order; installation
+stays serial, so the WAL still holds one transaction's records at a
+time and PITR stops exactly at the target's decision
+([backup](backup.md)). An ID that wrote nothing durable can be issued
+again after a crash, as in PostgreSQL. A transaction falling back to
+serialized execution keeps its ID. Deviations: an ID that only locked
+rows or was only read back logs no decision, so it is no `xid=` target
+([backup](backup.md)); pg_current_xact_id
+returns bigint, not xid8; a standby raises `XX000` "cannot assign
+TransactionIds during recovery"; xmin and xmax system columns and
+backend_xmin are not available.
 
 A reader registers and takes an Arc guard under that same mutex. All
 row accesses then borrow its session-local transaction, including index
@@ -117,7 +141,7 @@ and private rows. The conservative classifier considers overloads, nested
 routine bodies, defaults, views, domain checks and defaults, and
 policies. It can serialize unrelated queries when an effectful
 definition is present. Existing row-local RLS restrictions remain in
-force. Krait has no user-defined operators, casts or aggregates. Each
+force. rattleDB has no user-defined operators, casts or aggregates. Each
 schema generation publishes a plain-data effect summary beside the
 definitions. Sessions classify outside the publication mutex and cache
 results per generation and text. They check that the generation did not
@@ -141,7 +165,7 @@ bootstraps a new primary image. No old reader crosses replay or promotion.
 
 ## Budget and reclamation
 
-`KRAIT_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
+`RATTLEDB_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
 operation. The cap charges encoded payloads, per-entry estimates and the
 installation journal. Private SQL values, replay logs and lock tables
 are outside this estimate. Private write sets have their own pool and
@@ -167,7 +191,7 @@ the whole budget after a failed complete build, fits beside the roots
 still pinned. A schema change, VACUUM, promotion or restart retries
 immediately.
 
-Set `KRAIT_SNAPSHOT_CHECK=1` to compare each candidate against the entire
+Set `RATTLEDB_SNAPSHOT_CHECK=1` to compare each candidate against the entire
 physical heap and ordered index streams before committing. It is intended
 for tests and does not evaluate SQL twice.
 
@@ -179,77 +203,50 @@ Two RR sessions holding the same cut are charged separately in the latter.
 
 ## Reproduction
 
-Use fresh disposable clusters. From the repository root run
-
-```sh
-python -B tests/isolation/run.py --record --port 54591
-python -B tests/isolation/run.py --port 21554
-python -B tests/isolation/admission.py 21554
-```
-
-Record only against the PostgreSQL 17 reference. The runner compares
-rows, tags, SQLSTATEs, ReadyForQuery status and suspended portal frames.
-Each step has a three-second timeout. The admission checks exercise the
-Krait-specific admission policy and eight-worker job queue. In the WSL
-build copy with TEST_TMPDIR and KRAIT_PORT set, run
-`python3 -B tests/crash/server.py readers` and repeat with `writers` and `bulk`.
-The replication convergence test checks 2,400 standby balance reads
-alongside two writers and compares the final dump after restart.
+On fresh disposable clusters: `python -B tests/isolation/run.py --record
+--port 54591` (PostgreSQL 17 reference only), then `run.py --port 21554`
+and `admission.py 21554` against rattleDB. The runner compares rows, tags,
+SQLSTATEs, ReadyForQuery status and suspended portal frames, with a
+three-second step timeout. In the WSL build copy with TEST_TMPDIR and
+RATTLEDB_PORT set, `tests/crash/server.py readers`, `writers`, `bulk` and
+`serial` cover crashes; replication convergence checks 2,400 standby
+balance reads alongside two writers.
 
 ## pgbench measurements
 
-For wave 2, save the proved w14 binary as `w14-trunk` in the WSL
-build copy. Run `python -B tests/isolation/bench.py '~/src/kraitdb-locks'
-21552 init` once per binary, adding `--old` for w14. Replace `init` with
-`timed --clients N` to run a scale 1 TPC-B-like workload in prepared
-mode for 30 seconds with four threads. Alternate binaries at each client
-count. The harness compares balances across accounts, branches and
-tellers and checks each change against the new history sum.
+Scale 1 TPC-B, `-c N -j 4 -T 30 -M prepared -r`, PostgreSQL 17.11's
+pgbench in the reference container, a fresh cluster per binary, w15
+and wave 3 alternating at each client count on a shared host. Account,
+teller and branch balance sums agreed after every run (pgbench truncates
+history before each run, so history covers only the last one).
 
-The interleaved results below are TPS. All six balance checks passed.
-The host also ran proof work and the wave 2 one-client sample overlapped
-e2e. Treat the measurements as a workload check. The initial prototype
-using wake-all measured 76.49, 102.77 and 89.45 TPS. Host load varies
-and the scale 1 branch row remains a serialization point.
-
-| Clients | w14 | Wave 2 |
-|---|---|---|
-| 1 | 81.17 | 49.28 |
-| 4 | 64.29 | 72.99 |
-| 16 | 69.06 | 86.28 |
-
-The historical wave 1 comparison used the PostgreSQL 17.11 Docker
-client with prepared statements. Read tests
-(`read` and `pause`) used `-S -n` and 1,600 transactions per cell.
-Values are nearest-rank p50 and p99 in microseconds followed by TPS.
-
-| Clients | w13 | w13 paused | Wave 1 | Wave 1 paused |
+| Clients | w15 TPS | Wave 3 TPS | Wave 3 END ms | Teller + branch ms |
 |---|---|---|---|---|
-| 1 | 1305/3428, 717 | 2797/30025504, 1.65 | 1068/9125, 722 | 1073/5980, 771 |
-| 4 | 1060/2680, 3366 | 9056/30000367, 6.56 | 1070/18245, 1892 | 1013/4131, 3359 |
-| 16 | 3869/13851, 3327 | 16402/29919964, 25.87 | 1889/14606, 5168 | 2036/12950, 5226 |
+| 1 | 136.4 | 134.2 | 3.84 | 1.16 |
+| 4 | 180.7 | 187.6 | 4.34 | 13.30 |
+| 16 | 166.1 | 179.8 | 4.51 | 80.53 |
 
-Wave 1 ran the entire sample during `BEGIN`, an account update and
-`SELECT pg_sleep(30)`. The w13 server lacks pg_sleep and even scale
-discovery blocks. For the w13 paused column only, the client opened
-the transaction at log creation, held the update for 30 seconds and
-used 50 reads per client to include the blocked requests in p99.
-These short samples show the effect of the stall. Host scheduling
-and Docker transport contribute to the spread in unblocked results.
-
-Three interleaved pairs of stock `write` runs used
-`-c 4 -t 200 -M prepared`. TPS in order was 66.91/77.05, 61.00/76.32
-and 60.88/74.40 (w13/wave 1). The medians were 61.00 and 76.32.
-
-The separate `pin` run skipped startup maintenance with `-n` because
-TRUNCATE waits for the RR schema pin. The reader saw the same account
-sum before and after 800 transactions at 74.50 TPS. Peak RR charge was
-41,992,009 bytes and total snapshot charge peaked at 210,700,711 bytes.
+Other statements took 0.6 to 1.2 ms. `END` is the WAL fsync (about
+4 ms here) inside the installer lease. With more clients, teller and
+branch UPDATEs wait for the previous writer's row lock, held until its
+flush returns, as in PostgreSQL; with one branch row that bounds
+throughput near 1 / 5.4 ms. Group commit cannot lift that bound (it
+would help workloads without a hot row), needs the flush moved out of
+the lease with image publication ordered behind it, and is not built.
 
 ## Remaining work
 
-SERIALIZABLE continues to serialize writers. SSI needs predicate and
-gap reads, retained decisions, read/write dependencies in both
-directions, dangerous structure detection and graph tests. Wave 3
+SERIALIZABLE continues to serialize: the lease is taken before the
+first read, so classic anomalies (write skew, the read-only receipts
+anomaly) cannot occur, but non-conflicting serializable transactions
+also wait for each other instead of raising `40001`. SSI would hook in
+at three seams: reads through a snapshot `Txn` (`get`/`visit`/index
+fetches) would record SIREAD targets per relation, page and tuple with
+promotion under a fixed memory bound; private edits and key
+reservations would check those targets for rw-conflicts in; and the
+commit path in `rattled/src/batch.rs`, already ordered by the installer
+lease, would run the Cahill/Ports dangerous-structure test and keep
+committed transactions' conflict summaries until no overlapping
+transaction remains. Wave 3
 must persist identities and generations in a versioned format before
 replacing the bridge or sending logical edits to replicas.

@@ -13,7 +13,7 @@ after configuring the primary with a certificate and a `hostssl replication`
 rule, use the following commands.
 
 ```sh
-primary='127.0.0.1:47361 sslmode=verify-full host=db.example.org sslrootcert=/etc/krait/ca.pem'
+primary='127.0.0.1:47361 sslmode=verify-full host=db.example.org sslrootcert=/etc/rattledb/ca.pem'
 "$bin" basebackup --from "$primary" --data east
 "$bin" --listen 127.0.0.1:47362 --data east --standby-of "$primary"
 ```
@@ -27,11 +27,16 @@ an accompanying `sslrootcert`.
 No failed TLS attempt retries in plaintext. Configure a standby's own
 listener separately with `--tls-cert` and `--tls-key`.
 
+A standby replays every database. It follows CREATE and DROP DATABASE
+from WAL, refuses logins to dropped databases with `3D000` and accepts
+read-only sessions in all of them. Physical replication connections are
+not bound to a database; `replication=database` connections are.
+
 ## Start a pair
 
 These examples assume a protected test host with trust authentication.
 Use the [HBA rules](auth.md) on any shared network. Set `bin` to
-`bazel-bin/crates/kraitd/kraitd.verdict`. Run each server in its own shell.
+`bazel-bin/crates/rattled/rattled.verdict`. Run each server in its own shell.
 
 ```sh
 "$bin" --listen 0.0.0.0:47361 --data primary --sync-standbys 1 --max-slot-wal-keep 1024
@@ -46,8 +51,8 @@ A backup is a standby even before first boot. Restart with the same
 writable start of a standby is refused. A primary cannot be converted to
 a standby by adding a flag. Take a new backup.
 
-The receiver uses `KRAIT_REPL_USER` (default `postgres`),
-`KRAIT_REPL_APPLICATION` (default `krait`) and `KRAIT_REPL_PASSWORD` for
+The receiver uses `RATTLEDB_REPL_USER` (default `postgres`),
+`RATTLEDB_REPL_APPLICATION` (default `rattledb`) and `RATTLEDB_REPL_PASSWORD` for
 password authentication. Use `hostssl replication` with `scram-sha-256`
 and `sslmode=verify-full`. Backup and streaming prefer SCRAM-SHA-256-PLUS
 over TLS and verify the server proof. They also support trust and plain
@@ -88,7 +93,7 @@ cannot be established, lossless promotion cannot be guaranteed.
 SELECT pg_is_in_recovery();
 SELECT pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn(), pg_last_xact_replay_timestamp();
 SELECT pg_current_wal_lsn();
-SELECT krait_replication_status();
+SELECT rattledb_replication_status();
 ```
 
 Recovery and promotion return boolean. LSNs are uppercase hexadecimal
@@ -132,7 +137,7 @@ Slots are local to the primary. Recreate them after promotion.
 ## Promotion and fencing
 
 1. Fence the old primary at the host, storage or network layer. Stop
-   clients writing there and prevent automatic restart. Krait cannot
+   clients writing there and prevent automatic restart. rattleDB cannot
    fence an independent live writer.
 2. On the chosen standby run `SELECT pg_promote()` as postgres or send
    SIGUSR1 to the running server PID. Wait for recovery to become false.
@@ -166,7 +171,7 @@ There is no cascading replication or PostgreSQL WAL interoperability.
 
 The primary publishes durable ends only between transactions. XLogData
 uses CopyBoth and standard big-endian w headers with start, sampled end
-and send time. Each chunk carries up to 64 KiB of [Krait WAL](wal.md).
+and send time. Each chunk carries up to 64 KiB of [rattleDB WAL](wal.md).
 The sampled end stays fixed for a range. Send an r status per chunk and
 on requested k keepalives. The sender accepts h feedback but has no MVCC
 horizon to adjust. An incomplete range lives in `krait.receive` and is
@@ -214,6 +219,6 @@ Header integers are big-endian. File and WAL bytes are unchanged.
   CommandComplete and ReadyForQuery.
 
 The client derives filenames locally, checks WAL framing, syncs data and
-directories and publishes `krait.control` last. This is a Krait backup
+directories and publishes `krait.control` last. This is a rattleDB backup
 format. PostgreSQL tar tools cannot restore this custom stream. A BASE_BACKUP
 request with PostgreSQL 17 options uses the separate tar protocol instead.

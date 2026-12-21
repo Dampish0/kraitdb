@@ -1,0 +1,680 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP DATABASE IF EXISTS e2e_db1 WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP DATABASE IF EXISTS e2e_db2 WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP DATABASE IF EXISTS e2e_db3 WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP DATABASE IF EXISTS e2e_tpl WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #5 (line 11)
+-- setup
+DROP ROLE IF EXISTS e2e_dbuser;
+--
+(setup: output not checked)
+
+=== #6 (line 12)
+SELECT current_database();
+--
+columns: current_database (name 19)
+row: rattledb
+tag: SELECT 1
+
+=== #7 (line 13)
+SELECT datname, encoding, datlocprovider, datcollate, datctype, datistemplate, datallowconn, datconnlimit, datacl
+  FROM pg_database WHERE datname IN ('template0','template1','postgres') ORDER BY datname;
+--
+columns: datname (name 19) | encoding (int4 23) | datlocprovider (char 18) | datcollate (text 25) | datctype (text 25) | datistemplate (bool 16) | datallowconn (bool 16) | datconnlimit (int4 23) | datacl (? 1034)
+row: postgres | 6 | c | C | C | f | t | -1 | NULL
+row: template0 | 6 | c | C | C | t | f | -1 | {=c/rattledb,rattledb=CTc/rattledb}
+row: template1 | 6 | c | C | C | t | t | -1 | {=c/rattledb,rattledb=CTc/rattledb}
+tag: SELECT 3
+
+=== #8 (line 15)
+SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='template1';
+--
+columns: pg_get_userbyid (name 19)
+row: rattledb
+tag: SELECT 1
+
+=== #9 (line 16)
+SELECT oid FROM pg_database WHERE datname IN ('template0','template1','postgres') ORDER BY oid;
+--
+columns: oid (oid 26)
+row: 1
+row: 4
+row: 5
+tag: SELECT 3
+
+=== #10 (line 18)
+CREATE DATABASE e2e_db1 ENCODING 'LATIN1';
+--
+ERROR 22023 new encoding (LATIN1) is incompatible with the encoding of the template database (UTF8)
+
+=== #11 (line 19)
+CREATE DATABASE e2e_db1 ENCODING 'xx';
+--
+ERROR 42704 xx is not a valid encoding name [position 25]
+
+=== #12 (line 20)
+CREATE DATABASE e2e_db1 LC_COLLATE 'en_US';
+--
+ERROR 22023 new collation (en_US) is incompatible with the collation of the template database (C)
+
+=== #13 (line 21)
+CREATE DATABASE e2e_db1 STRATEGY foo;
+--
+ERROR 22023 invalid create database strategy "foo"
+
+=== #14 (line 22)
+CREATE DATABASE e2e_db1 TEMPLATE nope;
+--
+ERROR 3D000 template database "nope" does not exist
+
+=== #15 (line 23)
+CREATE DATABASE e2e_db1 CONNECTION LIMIT -2;
+--
+ERROR 22023 invalid connection limit: -2
+
+=== #16 (line 24)
+CREATE DATABASE e2e_db1 TABLESPACE foo;
+--
+ERROR 42704 tablespace "foo" does not exist
+
+=== #17 (line 25)
+CREATE DATABASE e2e_db1 OWNER nobody;
+--
+ERROR 42704 role "nobody" does not exist
+
+=== #18 (line 26)
+CREATE DATABASE e2e_db1 OID 100;
+--
+ERROR 22023 OIDs less than 16384 are reserved for system objects
+
+=== #19 (line 27)
+CREATE DATABASE e2e_db1 foo 1;
+--
+ERROR 42601 option "foo" not recognized [position 25]
+
+=== #20 (line 28)
+CREATE DATABASE e2e_db1 LOCALE_PROVIDER icu;
+--
+ERROR 22023 LOCALE or ICU_LOCALE must be specified
+
+=== #21 (line 29)
+CREATE DATABASE e2e_db1 LOCALE_PROVIDER builtin;
+--
+ERROR 22023 LOCALE or BUILTIN_LOCALE must be specified
+
+=== #22 (line 30)
+CREATE DATABASE e2e_db1 LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C';
+--
+ERROR 22023 new locale provider (builtin) does not match locale provider of the template database (libc)
+
+=== #23 (line 31)
+CREATE DATABASE e2e_db1 CONNECTION LIMIT 1 CONNECTION LIMIT 2;
+--
+ERROR 42601 conflicting or redundant options [position 44]
+
+=== #24 (line 32)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 33)
+CREATE DATABASE e2e_db1;
+--
+ERROR 25001 CREATE DATABASE cannot run inside a transaction block
+transaction status: E
+
+=== #26 (line 34)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #27 (line 36)
+-- multi
+SELECT 1; CREATE DATABASE e2e_db1;
+-- end
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 25001 CREATE DATABASE cannot run inside a transaction block
+
+=== #28 (line 38)
+SELECT count(*) FROM pg_database WHERE datname='e2e_db1';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #29 (line 40)
+CREATE DATABASE e2e_tpl IS_TEMPLATE true;
+--
+tag: CREATE DATABASE
+
+=== #30 (line 41)
+-- connect e2e_tpl
+--
+connected
+
+=== #31 (line 42)
+CREATE TABLE e2e_tpl_marker(k int);
+--
+tag: CREATE TABLE
+
+=== #32 (line 43)
+INSERT INTO e2e_tpl_marker VALUES (42);
+--
+tag: INSERT 0 1
+
+=== #33 (line 44)
+CREATE SEQUENCE e2e_tpl_seq;
+--
+tag: CREATE SEQUENCE
+
+=== #34 (line 45)
+SELECT nextval('e2e_tpl_seq');
+--
+columns: nextval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #35 (line 46)
+-- connect rattledb
+--
+connected
+
+=== #36 (line 47)
+CREATE DATABASE e2e_db1 TEMPLATE e2e_tpl ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' STRATEGY wal_log;
+--
+tag: CREATE DATABASE
+
+=== #37 (line 48)
+CREATE DATABASE e2e_db1;
+--
+ERROR 42P04 database "e2e_db1" already exists
+
+=== #38 (line 50)
+CREATE DATABASE "rattledb";
+--
+ERROR 42P04 database "rattledb" already exists
+
+=== #39 (line 51)
+CREATE DATABASE rattledb TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C';
+--
+ERROR 42P04 database "rattledb" already exists
+
+=== #40 (line 52)
+-- connect postgres
+--
+connected
+
+=== #41 (line 53)
+SELECT current_database();
+--
+columns: current_database (name 19)
+row: postgres
+tag: SELECT 1
+
+=== #42 (line 54)
+CREATE DATABASE "rattledb";
+--
+ERROR 42P04 database "rattledb" already exists
+
+=== #43 (line 55)
+CREATE DATABASE "postgres";
+--
+ERROR 42P04 database "postgres" already exists
+
+=== #44 (line 56)
+-- connect rattledb
+--
+connected
+
+=== #45 (line 57)
+CREATE DATABASE e2e_db2 TEMPLATE template0 ENCODING 'utf-8' LOCALE 'C' STRATEGY file_copy;
+--
+tag: CREATE DATABASE
+
+=== #46 (line 58)
+CREATE ROLE e2e_dbuser LOGIN;
+--
+tag: CREATE ROLE
+
+=== #47 (line 59)
+CREATE DATABASE e2e_db3 OWNER e2e_dbuser CONNECTION LIMIT 5 ALLOW_CONNECTIONS true;
+--
+tag: CREATE DATABASE
+
+=== #48 (line 60)
+SELECT datname, pg_get_userbyid(datdba), encoding, datcollate, datctype, datistemplate, datallowconn, datconnlimit, datacl
+  FROM pg_database WHERE datname LIKE 'e2e%' ORDER BY datname;
+--
+columns: datname (name 19) | pg_get_userbyid (name 19) | encoding (int4 23) | datcollate (text 25) | datctype (text 25) | datistemplate (bool 16) | datallowconn (bool 16) | datconnlimit (int4 23) | datacl (? 1034)
+row: e2e_db1 | rattledb | 6 | C | C | f | t | -1 | NULL
+row: e2e_db2 | rattledb | 6 | C | C | f | t | -1 | NULL
+row: e2e_db3 | e2e_dbuser | 6 | C | C | f | t | 5 | NULL
+row: e2e_tpl | rattledb | 6 | C | C | t | t | -1 | NULL
+tag: SELECT 4
+
+=== #49 (line 62)
+SELECT has_database_privilege('e2e_db1','connect'), has_database_privilege('e2e_dbuser','e2e_db3','create');
+--
+columns: has_database_privilege (bool 16) | has_database_privilege (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #50 (line 63)
+SELECT has_database_privilege('nosuchdb','connect');
+--
+ERROR 3D000 database "nosuchdb" does not exist
+
+=== #51 (line 64)
+SELECT pg_database_size('e2e_db1') > 0, pg_database_size('nosuchdb');
+--
+ERROR 3D000 database "nosuchdb" does not exist
+
+=== #52 (line 65)
+SELECT pg_database_size(4294967301);
+--
+ERROR 22003 OID out of range
+
+=== #53 (line 66)
+SELECT has_database_privilege(4294967301, 'connect');
+--
+ERROR 22003 OID out of range
+
+=== #54 (line 67)
+SELECT pg_database_size(-1);
+--
+columns: pg_database_size (int8 20)
+row: NULL
+tag: SELECT 1
+
+=== #55 (line 69)
+ALTER DATABASE e2e_db2 RENAME TO e2e_db2b;
+--
+tag: ALTER DATABASE
+
+=== #56 (line 70)
+ALTER DATABASE e2e_db2b RENAME TO e2e_db2;
+--
+tag: ALTER DATABASE
+
+=== #57 (line 71)
+ALTER DATABASE e2e_db2 RENAME TO e2e_db1;
+--
+ERROR 42P04 database "e2e_db1" already exists
+
+=== #58 (line 72)
+ALTER DATABASE rattledb RENAME TO e2e_other;
+--
+ERROR 0A000 current database cannot be renamed
+
+=== #59 (line 73)
+ALTER DATABASE rattledb ALLOW_CONNECTIONS false;
+--
+ERROR 22023 cannot disallow connections for current database
+
+=== #60 (line 74)
+ALTER DATABASE nope OWNER TO rattledb;
+--
+ERROR 3D000 database "nope" does not exist
+
+=== #61 (line 75)
+ALTER DATABASE e2e_db2 CONNECTION LIMIT -5;
+--
+ERROR 22023 invalid connection limit: -5
+
+=== #62 (line 76)
+ALTER DATABASE e2e_db2 SET nosuch = 1;
+--
+ERROR 42704 unrecognized configuration parameter "nosuch"
+
+=== #63 (line 77)
+ALTER DATABASE e2e_db2 SET search_path = a, b;
+--
+tag: ALTER DATABASE
+
+=== #64 (line 78)
+ALTER DATABASE e2e_db2 SET extra_float_digits = 2;
+--
+tag: ALTER DATABASE
+
+=== #65 (line 79)
+ALTER ROLE e2e_dbuser IN DATABASE e2e_db2 SET extra_float_digits = 3;
+--
+tag: ALTER ROLE
+
+=== #66 (line 80)
+SELECT array_length(setconfig,1), setconfig FROM pg_db_role_setting s JOIN pg_database d ON d.oid=s.setdatabase
+  WHERE d.datname='e2e_db2' ORDER BY setrole;
+--
+columns: array_length (int4 23) | setconfig (? 1009)
+row: 2 | "{\"search_path=a, b\",extra_float_digits=2}"
+row: 1 | {extra_float_digits=3}
+tag: SELECT 2
+
+=== #67 (line 82)
+ALTER DATABASE e2e_db2 RESET extra_float_digits;
+--
+tag: ALTER DATABASE
+
+=== #68 (line 83)
+ALTER DATABASE e2e_db2 OWNER TO e2e_dbuser;
+--
+tag: ALTER DATABASE
+
+=== #69 (line 84)
+ALTER DATABASE e2e_db2 CONNECTION LIMIT 3 IS_TEMPLATE false ALLOW_CONNECTIONS true;
+--
+tag: ALTER DATABASE
+
+=== #70 (line 85)
+ALTER DATABASE e2e_db2 REFRESH COLLATION VERSION;
+--
+notice: NOTICE 00000 version has not changed
+tag: ALTER DATABASE
+
+=== #71 (line 86)
+ALTER DATABASE e2e_db2 SET TABLESPACE pg_default;
+--
+tag: ALTER DATABASE
+
+=== #72 (line 87)
+SELECT datname, pg_get_userbyid(datdba), datconnlimit FROM pg_database WHERE datname='e2e_db2';
+--
+columns: datname (name 19) | pg_get_userbyid (name 19) | datconnlimit (int4 23)
+row: e2e_db2 | e2e_dbuser | 3
+tag: SELECT 1
+
+=== #73 (line 88)
+GRANT CONNECT, CREATE, TEMPORARY ON DATABASE e2e_db2 TO e2e_dbuser;
+--
+tag: GRANT
+
+=== #74 (line 89)
+REVOKE CONNECT ON DATABASE e2e_db1 FROM PUBLIC;
+--
+tag: REVOKE
+
+=== #75 (line 90)
+SELECT datname, datacl FROM pg_database WHERE datname IN ('e2e_db1','e2e_db2') ORDER BY datname;
+--
+columns: datname (name 19) | datacl (? 1034)
+row: e2e_db1 | {=T/rattledb,rattledb=CTc/rattledb}
+row: e2e_db2 | {=Tc/e2e_dbuser,e2e_dbuser=CTc/e2e_dbuser}
+tag: SELECT 2
+
+=== #76 (line 91)
+SELECT * FROM rattledb.public.nosuch_table;
+--
+ERROR 42P01 relation "public.nosuch_table" does not exist [position 15]
+
+=== #77 (line 92)
+SELECT * FROM e2e_db1.public.t;
+--
+ERROR 0A000 cross-database references are not implemented: "e2e_db1.public.t" [position 15]
+
+=== #78 (line 94)
+-- connect nosuchdb
+--
+FATAL 3D000: database "nosuchdb" does not exist
+
+=== #79 (line 95)
+-- connect e2e_db1 e2e_dbuser
+--
+FATAL 42501: permission denied for database "e2e_db1"
+
+=== #80 (line 96)
+-- connect template0
+--
+FATAL 55000: database "template0" is not currently accepting connections
+
+=== #81 (line 97)
+-- connect e2e_db1
+--
+connected
+
+=== #82 (line 98)
+SELECT current_database();
+--
+columns: current_database (name 19)
+row: e2e_db1
+tag: SELECT 1
+
+=== #83 (line 99)
+SELECT * FROM e2e_tpl_marker;
+--
+columns: k (int4 23)
+row: 42
+tag: SELECT 1
+
+=== #84 (line 100)
+SELECT nextval('e2e_tpl_seq');
+--
+columns: nextval (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #85 (line 101)
+CREATE TABLE shared_name(k int);
+--
+tag: CREATE TABLE
+
+=== #86 (line 102)
+INSERT INTO shared_name VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #87 (line 103)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #88 (line 104)
+-- connect e2e_db2 e2e_dbuser
+--
+connected
+
+=== #89 (line 105)
+SELECT current_database(), current_user;
+--
+columns: current_database (name 19) | current_user (name 19)
+row: e2e_db2 | e2e_dbuser
+tag: SELECT 1
+
+=== #90 (line 106)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: a, b
+tag: SHOW
+
+=== #91 (line 107)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 3
+tag: SHOW
+
+=== #92 (line 108)
+SELECT count(*) FROM pg_class WHERE relname IN ('e2e_tpl_marker','shared_name');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #93 (line 109)
+CREATE TABLE public.shared_name(k int);
+--
+tag: CREATE TABLE
+
+=== #94 (line 110)
+INSERT INTO public.shared_name VALUES (2), (3);
+--
+tag: INSERT 0 2
+
+=== #95 (line 111)
+SELECT * FROM e2e_db2.public.shared_name ORDER BY k;
+--
+columns: k (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #96 (line 112)
+-- connect e2e_db1
+--
+connected
+
+=== #97 (line 113)
+SELECT * FROM shared_name ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #98 (line 116)
+-- multi
+SELECT 1 AS a; SELECT * FROM e2e_db2.public.shared_name; SELECT 2;
+-- end
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 0A000 cross-database references are not implemented: "e2e_db2.public.shared_name" [position 30]
+
+=== #99 (line 119)
+DROP ROLE e2e_dbuser;
+--
+ERROR 2BP01 role "e2e_dbuser" cannot be dropped because some objects depend on it [DETAIL: owner of database e2e_db2
+owner of database e2e_db3
+1 object in database e2e_db2]
+
+=== #100 (line 120)
+SELECT datname FROM pg_stat_activity WHERE pid = pg_backend_pid();
+--
+columns: datname (name 19)
+row: e2e_db1
+tag: SELECT 1
+
+=== #101 (line 121)
+SELECT d.datname = current_database() FROM pg_stat_activity a JOIN pg_database d ON d.oid=a.datid WHERE a.pid = pg_backend_pid();
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #102 (line 122)
+SELECT datname FROM pg_stat_database WHERE datname IS NOT NULL AND datname LIKE 'e2e%' ORDER BY datname;
+--
+columns: datname (name 19)
+row: e2e_db1
+row: e2e_db2
+row: e2e_db3
+row: e2e_tpl
+tag: SELECT 4
+
+=== #103 (line 123)
+DROP DATABASE e2e_db1;
+--
+ERROR 55006 cannot drop the currently open database
+
+=== #104 (line 124)
+DROP DATABASE e2e_tpl;
+--
+ERROR 42809 cannot drop a template database
+
+=== #105 (line 125)
+-- connect rattledb
+--
+connected
+
+=== #106 (line 126)
+DROP DATABASE nope;
+--
+ERROR 3D000 database "nope" does not exist
+
+=== #107 (line 127)
+DROP DATABASE IF EXISTS nope;
+--
+notice: NOTICE 00000 database "nope" does not exist, skipping
+tag: DROP DATABASE
+
+=== #108 (line 128)
+DROP DATABASE template1;
+--
+ERROR 42809 cannot drop a template database
+
+=== #109 (line 129)
+DROP DATABASE rattledb;
+--
+ERROR 55006 cannot drop the currently open database
+
+=== #110 (line 130)
+ALTER DATABASE e2e_tpl IS_TEMPLATE false;
+--
+tag: ALTER DATABASE
+
+=== #111 (line 131)
+DROP DATABASE e2e_tpl;
+--
+tag: DROP DATABASE
+
+=== #112 (line 132)
+DROP DATABASE e2e_db1;
+--
+tag: DROP DATABASE
+
+=== #113 (line 133)
+DROP DATABASE IF EXISTS e2e_db2 WITH (FORCE);
+--
+tag: DROP DATABASE
+
+=== #114 (line 134)
+DROP DATABASE e2e_db3;
+--
+tag: DROP DATABASE
+
+=== #115 (line 135)
+SELECT count(*) FROM pg_database WHERE datname LIKE 'e2e%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #116 (line 136)
+SELECT count(*) FROM pg_db_role_setting s WHERE NOT EXISTS (SELECT 1 FROM pg_database d WHERE d.oid = s.setdatabase) AND s.setdatabase <> 0;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #117 (line 137)
+DROP ROLE e2e_dbuser;
+--
+tag: DROP ROLE

@@ -1,7 +1,7 @@
 """Compare stock psql 17 output on an empty disposable database.
 
 Run with --reference against the local reference container. Otherwise use
-KRAIT_PORT. The runner cleans up the fixture tables, routines and schema.
+RATTLEDB_PORT. The runner cleans up the fixture tables, routines and schema.
 """
 import argparse
 import difflib
@@ -17,12 +17,12 @@ IMAGE = "postgres:17-alpine"
 
 def docker(port):
     return ["docker", "run", "--rm", "-i", "--pull=never",
-            "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=krait",
+            "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=rattledb",
             "-e", "PGHOST=host.docker.internal", "-e", f"PGPORT={port}", IMAGE]
 
 
 def run(client, sql):
-    return subprocess.run(client + ["psql", "-X", "-U", "krait", "-v", "ON_ERROR_STOP=1"],
+    return subprocess.run(client + ["psql", "-X", "-U", "rattledb", "-v", "ON_ERROR_STOP=1"],
                           input=sql, text=True, capture_output=True, timeout=90)
 
 
@@ -33,8 +33,8 @@ def main():
     args = parser.parse_args()
     if args.record and not args.reference:
         parser.error("--record needs --reference")
-    client = (["docker", "exec", "-i", os.getenv("KRAIT_REF_NAME", "krait-ref-catalog")]
-              if args.reference else docker(os.getenv("KRAIT_PORT", "47391")))
+    client = (["docker", "exec", "-i", os.getenv("RATTLEDB_REF_NAME", "rattledb-ref-catalog")]
+              if args.reference else docker(os.getenv("RATTLEDB_PORT", "47391")))
     setup = run(client, (HERE / "setup.sql").read_text() + """
         CREATE ROLE catalog_reader;
         GRANT SELECT ON goods,goods_view,goods_saved TO catalog_reader;

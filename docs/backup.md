@@ -1,6 +1,6 @@
 # Backup, archive recovery and session operations
 
-Use the same Krait build on every node. Store archives and backups like
+Use the same rattleDB build on every node. Store archives and backups like
 password files. They include data that SQL permissions would hide. Use
 a dedicated local filesystem with reliable file and directory fsync.
 Fence the old writer before making a restored copy writable.
@@ -8,7 +8,7 @@ Fence the old writer before making a restored copy writable.
 ## Start archiving before the backup
 
 ```sh
-bin=bazel-bin/crates/kraitd/kraitd
+bin=bazel-bin/crates/rattled/rattled
 mkdir -m 700 /backup/wal
 "$bin" --data primary --wal-archive /backup/wal --listen 127.0.0.1:21561
 ```
@@ -53,6 +53,11 @@ fill the primary disk. No archive_command, compression or expiration is
 provided. Keep every file from the segment containing the backup end
 through the last wanted target. Checksums provide no authentication.
 
+Archives, base backups and PITR cover the whole cluster: every database
+and the shared catalog. CREATE and DROP DATABASE are ordinary WAL-logged
+transactions, so a restore point between two CREATEs recovers exactly
+the first (see [databases](databases.md)).
+
 ## Take a base backup
 
 For the [native backup](replication.md) use an empty destination.
@@ -67,8 +72,8 @@ The same replication privilege, login policy and negotiated TLS session
 apply to the backup and a separate WAL connection.
 
 ```sh
-pg_basebackup -U krait -h 127.0.0.1 -p 21561 -D plain -Fp -X stream -P -c fast
-pg_basebackup -U krait -h 127.0.0.1 -p 21561 -D tarcopy -Ft -X fetch -P --checkpoint=fast
+pg_basebackup -U rattledb -h 127.0.0.1 -p 21561 -D plain -Fp -X stream -P -c fast
+pg_basebackup -U rattledb -h 127.0.0.1 -p 21561 -D tarcopy -Ft -X fetch -P --checkpoint=fast
 ```
 
 Extract base.tar into an empty directory for tar format. For streamed
@@ -80,9 +85,9 @@ per-file CRC32C and a SHA-256 manifest checksum. Version 1 avoids a
 dependency on PostgreSQL's global/pg_control. Only CRC32C is supported
 (0A000 for other requested checksums). The default verifier also runs
 pg_waldump, which expects a PostgreSQL page header and reports an
-invalid WAL segment size or page header in Krait record bytes. It exits
+invalid WAL segment size or page header in rattleDB record bytes. It exits
 1 with WAL parsing failed. Skipping that step leaves WAL validation to
-Krait at first start. Keep a separate copy until replay succeeds.
+rattleDB at first start. Keep a separate copy until replay succeeds.
 
 A primary takes an immediate checkpoint. On a standby the last replayed
 checkpoint supplies the start and WAL is retained through the transfer.
@@ -102,9 +107,9 @@ unknown options fail with 42601; INCREMENTAL, COMPRESSION other than
 none and TARGET other than client fail with 0A000.
 
 Transport files in pg_wal have PostgreSQL-style names and 1 MiB units.
-They contain Krait WAL, zero filled beyond the stop position. The KB1
+They contain rattleDB WAL, zero filled beyond the stop position. The KB1
 marker krait.pgbackup requests first-start conversion under the cluster
-lock. Krait validates record boundaries and checksums from checkpoint
+lock. rattleDB validates record boundaries and checksums from checkpoint
 through stop. A standby seed retires the marker after conversion; a
 direct start promotes first and retires it afterwards, so a crash at any
 point repeats the conversion or only removes the marker. krait.control
@@ -132,6 +137,15 @@ fails with "requested recovery stop point is before consistent recovery
 point" (55000; PostgreSQL reports this as FATAL without a code): an
 LSN before the end (or equal, with inclusive off), a time before the last
 commit at the end (or equal, inclusive off), an xid decided before the end.
+Private writers get their xid at their first write, so xids are not
+decided in ID order: an xid below the copy's next xid may still be
+decided after the end. Restore therefore replays the archive and reports
+the "before consistent point" error only when such an xid is never seen
+deciding; an xid that was never decided at all gets the same message.
+Deviation: PostgreSQL logs a commit for every transaction that has an
+xid; rattleDB logs no decision for one that only took an xid
+(txid_current(), row locks) without changing rows, so such an xid is
+never reached as a target and restore fails as above.
 A restore point before the end is not seen and fails as missing.
 Backups by earlier builds, and backups ending in legacy commits, have no
 recorded end commit time; time targets on them are refused, so use lsn,
@@ -140,10 +154,10 @@ name, xid or latest, or take a new backup.
 | Target | Boundary |
 | --- | --- |
 | latest (default) | Last safe record in completed archive files |
-| lsn=0/4000000 | Exclusive Krait byte position, rounded down to a safe record |
+| lsn=0/4000000 | Exclusive rattleDB byte position, rounded down to a safe record |
 | time=2026-12-20T12:05:00Z | Commit clock, UTC by default |
 | name=before_cleanup | First matching restore point |
-| xid=123 | Transaction decision with this physical xid |
+| xid=123 | Decision of the transaction with this xid (txid_current, backend_xid) |
 
 Use --recovery-inclusive off to exclude an exact match. Default is on.
 Inside a transaction the last safe position precedes the transaction.
@@ -182,9 +196,9 @@ PIDs are server-local protocol identifiers. The server tracks SQL
 backends and WAL senders after authentication. It also reports the
 archiver and a connected receiver. Idle clients wait on ClientRead.
 Query text is limited to 1023 characters. Unavailable fields such as
-query IDs, lag estimates and backend_xmin are NULL. A serialized writer
-reports its physical xid after a WAL change; a private write set has
-none until commit ([locks](locks.md)). Row and table lock waits show as
+query IDs, lag estimates and backend_xmin are NULL. A transaction
+reports its xid from its first write, row lock or txid_current() on
+([MVCC](mvcc.md#transaction-ids)); readers have none. Row and table lock waits show as
 wait_event_type Lock. Members with inherited
 privileges on the target role, superusers and pg_read_all_stats see
 query text. Other roles see <insufficient privilege>.
@@ -202,11 +216,11 @@ can still wait for the installer.
 
 ## Tests
 
-Use the proved Linux build copy, an empty TEST_TMPDIR and KRAIT_PORT
+Use the proved Linux build copy, an empty TEST_TMPDIR and RATTLEDB_PORT
 set to the first of three available ports. Run
 `python3 -B tests/ops/run.py local` in that tree. For Docker Desktop,
 use `python -B tests/ops/run.py clients` on Windows with the same
-KRAIT_PORT and the WSL build copy in ~/src/kraitdb-ops. The latter uses
+RATTLEDB_PORT and the WSL build copy in ~/src/rattledb-ops. The latter uses
 the installed postgres:17-alpine image and compares ordered rows after
 each restore. On Windows `python -B tests/ops/bench.py` runs four
 interleaved 30-second trials on new clusters. Both variants force one

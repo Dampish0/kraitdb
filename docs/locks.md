@@ -49,17 +49,28 @@ physical installer. SERIALIZABLE takes this path. There is no SSI.
 ## What runs privately
 
 Private execution covers plain INSERT, UPDATE and DELETE (including
-RETURNING and FROM/USING sources), SELECT with a locking clause, LOCK
-TABLE, and foreign key and unique checks on those statements. Every
-other write runs on the serialized path, holding exclusive writer
-admission through transaction end. That includes ON CONFLICT upserts,
-any statement that fires a trigger, writes through views, referential
-actions (CASCADE, SET NULL, SET DEFAULT), `nextval` and serial or
-identity defaults, TRUNCATE, COPY FROM, DO, CALL, effectful
-functions, row security policies that call them, SERIALIZABLE
-transactions and DDL. The classifier errs toward serializing.
+RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
+`setval` and serial or identity defaults, SELECT with a locking
+clause, LOCK TABLE, and foreign key and unique checks on those
+statements. Every other write runs on the serialized path, holding
+exclusive writer admission through transaction end. That includes any
+statement that fires a trigger, writes through views, referential
+actions (CASCADE, SET NULL, SET DEFAULT), TRUNCATE, COPY FROM, DO,
+CALL, effectful functions, row security policies that call them,
+SERIALIZABLE transactions and DDL. The classifier errs toward
+serializing.
 
-A READ COMMITTED write set may use a quarter of `KRAIT_SNAPSHOT_BYTES`.
+An upsert follows PostgreSQL's speculative insertion. It reserves the
+arbiter keys (waiting for an in-progress inserter), probes the latest
+committed state plus its own edits, and if it finds a conflicting row
+drops the reservation and takes UPDATE on that row, waiting for any
+holder. If the row changed or vanished meanwhile it probes again, so
+READ COMMITTED updates the newest version or inserts. REPEATABLE READ
+raises `40001` ("could not serialize access due to concurrent update")
+when the conflicting row is not the version its snapshot sees, for DO
+NOTHING too. A row proposed twice raises `21000`.
+
+A READ COMMITTED write set may use a quarter of `RATTLEDB_SNAPSHOT_BYTES`.
 All private sets share one pool of that budget, separate from the
 published image's meter, so a large writer cannot disable the reader
 image. The size counts COW leaves plus an estimate for the edit
@@ -113,17 +124,19 @@ honours cancellation and disconnect. After deadlock_timeout (default one second)
 walks current blocker edges under the mutex. A cycle returning to the
 waiter raises `40P01` and removes that request before waking peers.
 
-pg_locks exposes relation, tuple and unique-key grants and requests,
-with pid, mode and granted. This is a diagnostic subset. Tuple page
-uses the logical slot when representable. Unique-key rows identify
-the index. Internal schema and writer admission are omitted. These
-rows do not reproduce PostgreSQL's physical tuple or XID fields.
-Lock waiters have wait_event_type = 'Lock' in pg_stat_activity, with
-wait_event `tuple` for rows, `transactionid` for unique keys and
-`relation` for tables; PostgreSQL usually reports a lone row waiter as
-`transactionid`. A private write set gets its transaction ID when it is
-installed at commit, so its backend_xid is NULL until then; serialized
-writers report theirs at once. Monitoring queries on pg_stat_activity
+pg_locks follows PostgreSQL's shape. Each transaction with an ID holds
+`transactionid` ExclusiveLock on it. Row locks live in tuples, so
+holders show no tuple row. The first waiter for a row holds the `tuple`
+lock (AccessShare, RowShare, Exclusive or AccessExclusive for the four
+strengths) and waits with ShareLock on a holder's `transactionid`; later
+waiters wait on the `tuple` lock. A unique-key waiter waits on the
+inserter's `transactionid`. Relation grants and requests are listed
+with their modes; internal schema and writer admission are omitted.
+Tuple page holds the logical slot. pg_stat_activity reports the same
+waits as wait_event_type `Lock` with wait_event `transactionid`, `tuple`
+or `relation`. A transaction gets its ID at its first write, row lock,
+key reservation or txid_current(), as in PostgreSQL, and reports it as
+backend_xid from then on. Monitoring queries on pg_stat_activity
 and pg_cancel_backend/pg_terminate_backend skip the schema lock, so an
 operator can stop a session that queued DDL is waiting behind.
 
@@ -145,6 +158,6 @@ on unrelated changes. The classifier remains conservative around
 effectful definitions. The lock table is process-local and unsharded.
 
 Run `tests/isolation/run.py` against a disposable cluster, followed by
-`tests/isolation/admission.py` on Krait. The latter also drains 1,000
+`tests/isolation/admission.py` on rattleDB. The latter also drains 1,000
 jobs with eight clients. The crash harness's `writers` mode kills a
 server with queued updates and checks the recovered state twice.

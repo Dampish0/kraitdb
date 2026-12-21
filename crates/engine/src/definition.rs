@@ -13,6 +13,8 @@ use sql::Action;
 use crate::namespace::{Namespace, Spaces, key};
 const VERSION: u8 = 6;
 const EXTENDED: u8 = 160;
+/// Access method envelope (hash, GIN, GiST indexes); see docs/catalog.md.
+const ACCESS: u8 = 220;
 
 fn timing(mode:Option<bool>) -> u8 {
     match mode { None=>0,Some(false)=>1,Some(true)=>2 }
@@ -60,7 +62,7 @@ impl Namespace {
 const INDEX_VERSION: u8 = 1;
 
 fn invalid() -> SqlError {
-    SqlError::new("XX001", "invalid table definition in Krait catalog".to_string())
+    SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
 }
 
 fn large() -> SqlError {
@@ -131,6 +133,9 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
         }
     }
     objects.link(&tables,&spaces)?;
+    let security = &mut objects.security;
+    security.database = tx.space();
+    security.owner = security.databases.get(&security.database).map_or(10,|d| d.owner);
     Ok((tables,spaces,objects))
 }
 
@@ -160,6 +165,22 @@ impl Table {
                 w.0.extend_from_slice(&c.domain.to_le_bytes());
                 let id = match c.ty.element().unwrap_or(c.ty) { Type::Named(id) => id, _ => 0 };
                 w.0.extend_from_slice(&id.to_le_bytes());
+            }
+        }
+        let general: Vec<_> = self.indexes.iter().enumerate().filter_map(|(n,x)| x.extra.access.as_ref().map(|a| (n,a))).collect();
+        if !general.is_empty() {
+            w.0.push(ACCESS);
+            w.0.push(1);
+            w.short(general.len())?;
+            for (n,a) in general {
+                w.short(n)?;
+                w.0.push(a.method.code());
+                w.short(a.classes.len())?;
+                for &c in &a.classes { w.oid(c); }
+                w.short(a.operators.len())?;
+                for o in &a.operators { w.text(o)?; }
+                w.short(a.options.len())?;
+                for (k,v) in &a.options { w.text(k)?; w.text(v)?; }
             }
         }
         let extended = !self.generated.is_empty() || self.indexes.iter().any(|x| {
@@ -211,10 +232,12 @@ impl Table {
                 w.0.push(255);
             }
             w.short(index.keys.len())?;
-            for (&i, col) in index.keys.iter().zip(&index.spec.columns) {
+            // An access method tree's columns are physical; its keys have no order options.
+            for (n,&i) in index.keys.iter().enumerate() {
+                let col = if index.extra.access.is_some() { None } else { index.spec.columns.get(n) };
                 w.short(i)?;
-                w.flag(col.desc);
-                w.flag(col.nulls_first);
+                w.flag(col.map_or(false,|c| c.desc));
+                w.flag(col.map_or(false,|c| c.nulls_first));
             }
         }
         w.short(self.rules.len())?;
@@ -472,6 +495,24 @@ impl<'a> Reader<'a> {
             for _ in 0..self.short()? { types.push((self.word()?,self.word()?)); }
             version = self.byte()?;
         }
+        let mut methods = BTreeMap::new();
+        if version == ACCESS {
+            if self.byte()? != 1 { return Err(invalid()); }
+            for _ in 0..self.short()? {
+                let n = self.short()?;
+                let method = am::Method::from_code(self.byte()?).ok_or_else(invalid)?;
+                let mut classes = Vec::new();
+                for _ in 0..self.short()? { classes.push(self.word()?); }
+                let mut operators = Vec::new();
+                for _ in 0..self.short()? { operators.push(self.text()?); }
+                let mut options = Vec::new();
+                for _ in 0..self.short()? { options.push((self.text()?,self.text()?)); }
+                let access = crate::methods::Access { method,classes,operators,options };
+                if methods.insert(n,access).is_some() { return Err(invalid()); }
+            }
+            if methods.is_empty() { return Err(invalid()); }
+            version = self.byte()?;
+        }
         if !matches!(version, 1 | 2 | 3 | 4 | 5 | VERSION | EXTENDED) { return Err(invalid()); }
         let extended = version == EXTENDED;
         let dml = dml || version >= VERSION;
@@ -543,7 +584,8 @@ impl<'a> Reader<'a> {
         // Types-v2 ends after the primary ordinals. Index-v2 always
         // writes a count, even for an empty list. V3 requires that count.
         if version >= 3 || (version == 2 && !self.0.is_empty()) {
-            for _ in 0..self.short()? {
+            for position in 0..self.short()? {
+                let access = methods.remove(&position);
                 if self.byte()? != INDEX_VERSION { return Err(invalid()); }
                 let index_name = self.text()?;
                 if index_name.is_empty() || self.word()? != oid { return Err(invalid()); }
@@ -560,7 +602,8 @@ impl<'a> Reader<'a> {
                     extra.options.mode = self.timing()?;
                     extra.options.nulls_equal = self.flag()?;
                     extra.options.exclude = self.flag()?;
-                    if owner!=Owner::None && unique==extra.options.mode.is_some() ||
+                    let general = access.is_some() && extra.options.exclude && !unique;
+                    if owner!=Owner::None && unique==extra.options.mode.is_some() && !general ||
                         owner==Owner::None && extra.options.mode.is_some() ||
                         extra.options.exclude && owner!=Owner::Unique { return Err(invalid()); }
                     extra.fillfactor = match self.byte()? { 0=>None,n @ 10..=100=>Some(i64::from(n)),_=>return Err(invalid()) };
@@ -599,6 +642,18 @@ impl<'a> Reader<'a> {
                     order.push(btree::Column { ty,
                         desc: self.flag()?, nulls_first: self.flag()? });
                 }
+                let order = match access {
+                    None => order,
+                    Some(access) => {
+                        let types: Vec<_> = order.iter().map(|c| c.ty).collect();
+                        if unique || owner == Owner::Primary || order.iter().any(|c| c.desc || c.nulls_first) ||
+                            extra.options.exclude != !access.operators.is_empty() ||
+                            !crate::methods::stored(&access,&types) { return Err(invalid()); }
+                        let physical = access.spec(&types);
+                        extra.access = Some(std::sync::Arc::new(access));
+                        physical
+                    }
+                };
                 if owner == Owner::Primary {
                     primary = true;
                     if keys != base.primary_key || base.key_name.as_ref() != Some(&index_name) { return Err(invalid()); }
@@ -606,8 +661,9 @@ impl<'a> Reader<'a> {
                 let spec = btree::Spec { name: index_name, unique, columns: order };
                 indexes.push(Index { extra,oid: rel, keys, spec, owner });
             }
-            if primary == base.primary_key.is_empty() { return Err(invalid()); }
+            if primary == base.primary_key.is_empty() || !methods.is_empty() { return Err(invalid()); }
         }
+        if !methods.is_empty() { return Err(invalid()); }
         let mut rules = Vec::new();
         if dml {
             for n in 0..self.short()? {
@@ -638,6 +694,8 @@ impl<'a> Reader<'a> {
             }
         }
         let mut schema = 2200;
+        // Pre-v5 definitions carry no owner: the historical bootstrap name,
+        // which grants::legacy_identity maps to OID 10.
         let mut owner = "krait".to_string();
         let mut comments = BTreeMap::new();
         // The other v4 writers ended the same index list. Only w7-catalog
@@ -754,6 +812,12 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    /// A pre-databases directory's objects move to database `rattledb`.
+    fn open_upgraded(dir: &str) -> crate::Engine {
+        let db = crate::Engine::open(dir, store::Options::default()).unwrap();
+        crate::Engine::from_store(db.store().unwrap().in_space(crate::databases::UPGRADED), None).unwrap()
+    }
+
     #[test]
     fn version_one_catalog() {
         // t(x int4), no default or primary key.
@@ -796,7 +860,7 @@ mod tests {
         }
         if version==5 {
             w.0.extend_from_slice(&2200u32.to_le_bytes());
-            w.text("krait")?;
+            w.text("krait")?; // as the pre-rename build wrote it
             w.short(0)?;
         }
         if version==4 && !numeric && !routines {
@@ -870,7 +934,7 @@ mod tests {
         tx.commit().unwrap();
         store.close().unwrap();
         for n in [9,10] {
-            let mut db = crate::Engine::open(&dir,store::Options::default()).unwrap();
+            let mut db = open_upgraded(&dir);
             assert!(db.tables.get("t").unwrap().columns.first().unwrap().identity==Some(false));
             assert!(db.tables.get("t").unwrap().columns.first().unwrap().ty==Type::Int2);
             let select = sql::parse("select i from t where i=8").unwrap();
@@ -900,7 +964,7 @@ mod tests {
             let dir = format!("{}/upgrade-{}", root, name);
             let routines = matches!(name, "plpgsql" | "pl-v3" | "w8");
             let tree = legacy(&dir, version, indexed, numeric, routines).unwrap();
-            let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
+            let mut db = open_upgraded(&dir);
             if name=="catalog" {
                 db.execute(sql::parse("set search_path=archive").unwrap().first().unwrap()).unwrap();
             }
@@ -922,7 +986,7 @@ mod tests {
                 }
             }
             db.close().unwrap();
-            let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
+            let mut db = open_upgraded(&dir);
             if name=="catalog" {
                 db.execute(sql::parse("set search_path=archive").unwrap().first().unwrap()).unwrap();
             }
@@ -969,10 +1033,21 @@ impl Writer {
     fn oid(&mut self,id:u32) { self.0.extend_from_slice(&id.to_le_bytes()); }
 }
 
+/// Whether an encoded ACL entry (tag 142) protects a database.
+pub(super) fn database_acl(bytes:&[u8]) -> bool {
+    let mut r=Reader(bytes);
+    (|| -> Result<bool,SqlError> {
+        if r.byte()?!=142 { return Ok(false); }
+        r.byte()?; r.word()?; r.word()?;
+        Ok(r.text()?=="database")
+    })().unwrap_or(false)
+}
+
 impl Security {
     pub fn load(&mut self,id:u32,bytes:&[u8]) -> Result<bool,SqlError> {
         let mut r=Reader(bytes);
         let tag=r.byte()?;
+        if matches!(tag,DATABASE|DB_SETTING) { return self.load_database(id,tag,r).map(|_| true); }
         if !(140..=144).contains(&tag) { return Ok(false); }
         let version=r.byte()?;
         if version!=1 && !(tag==140 && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
@@ -998,7 +1073,8 @@ impl Security {
                 for _ in 0..r.short()? {
                     a.items.push(Grant { by:r.word()?,to:r.word()?,right:r.text()?,column:r.text()?,option:r.flag()? });
                 }
-                if self.acls.insert(a.object,a).is_some() { return Err(invalid()); }
+                let map=if !a.defaults && a.kind=="database" { &mut self.db_acls } else { &mut self.acls };
+                if map.insert(a.object,a).is_some() { return Err(invalid()); }
             }
             143 => {
                 let mut p=Policy { table:r.word()?,name:r.text()?,command:r.text()?,permissive:r.flag()?,
@@ -1013,9 +1089,63 @@ impl Security {
     }
 }
 
+/// Catalog tag of a database entry (shared partition). Version 1 is keyed
+/// by the database OID; version 2 stores the OID after the version byte.
+pub(super) const DATABASE: u8 = 200;
+/// Catalog tag of a per-database or per-role-in-database setting entry.
+pub(super) const DB_SETTING: u8 = 201;
+
+impl Security {
+    fn load_database(&mut self,id:u32,tag:u8,mut r:Reader) -> Result<(),SqlError> {
+        let version=r.byte()?;
+        if version!=1 && !(tag==DATABASE && version==2) { return Err(invalid()); }
+        if tag==DATABASE {
+            let oid=if version==2 { r.word()? } else { id };
+            let d=super::roles::Database { key:id,name:r.text()?,owner:r.word()?,encoding:r.text()?,collate:r.text()?,ctype:r.text()?,
+                provider:r.text()?,locale:r.text()?,template:r.flag()?,allow:r.flag()?,limit:r.word()? as i32 };
+            if d.name.is_empty() || id==0 || oid==0 || self.databases.values().any(|x| x.name==d.name || x.key==id) { return Err(invalid()); }
+            if self.databases.insert(oid,d).is_some() { return Err(invalid()); }
+        } else {
+            if id<16384 { return Err(invalid()); }
+            let mut x=super::roles::DbSetting { database:r.word()?,role:r.word()?,config:Vec::new() };
+            for _ in 0..r.short()? { let k=r.text()?; x.config.push((k,r.text()?)); }
+            if self.db_settings.insert(id,x).is_some() { return Err(invalid()); }
+        }
+        if !r.0.is_empty() { return Err(invalid()); }
+        Ok(())
+    }
+}
+
 impl Engine {
+    /// Roles, memberships, databases, database ACLs and login settings
+    /// belong to the cluster; everything else to the current database.
     fn security_record(&mut self,id:u32,w:Writer) -> Result<(),SqlError> {
-        self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?.catalog_put(id,&w.0)
+        let shared=match w.0.first() {
+            Some(140|141|200|201) => true,
+            Some(142) => database_acl(&w.0),
+            _ => false,
+        };
+        let tx=self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?;
+        if shared { tx.catalog_put_shared(id,&w.0) } else { tx.catalog_put(id,&w.0) }
+    }
+
+    pub(super) fn save_database(&mut self,id:u32) -> Result<(),SqlError> {
+        let d=self.sec().databases.get(&id).ok_or_else(invalid)?;
+        let key=if d.key==0 { id } else { d.key };
+        let mut w=Writer(vec![DATABASE,if key==id {1} else {2}]);
+        if key!=id { w.oid(id); }
+        w.text(&d.name)?; w.oid(d.owner); w.text(&d.encoding)?; w.text(&d.collate)?; w.text(&d.ctype)?;
+        w.text(&d.provider)?; w.text(&d.locale)?; w.flag(d.template); w.flag(d.allow); w.oid(d.limit as u32);
+        self.security_record(key,w)
+    }
+
+    pub(super) fn save_db_setting(&mut self,id:u32) -> Result<(),SqlError> {
+        let x=self.sec().db_settings.get(&id).ok_or_else(invalid)?;
+        let mut w=Writer(vec![DB_SETTING,1]);
+        w.oid(x.database); w.oid(x.role);
+        w.short(x.config.len())?;
+        for (k,v) in &x.config { w.text(k)?; w.text(v)?; }
+        self.security_record(id,w)
     }
 
     pub(super) fn save_role(&mut self,id:u32) -> Result<(),SqlError> {
@@ -1053,7 +1183,8 @@ impl Engine {
             w.oid(g.by); w.oid(g.to); w.text(&g.right)?; w.text(&g.column)?; w.flag(g.option);
         }
         self.security_record(a.id,w)?;
-        self.objects.security.acls.insert(a.object,a);
+        if !a.defaults && a.kind=="database" { self.objects.security.db_acls.insert(a.object,a); }
+        else { self.objects.security.acls.insert(a.object,a); }
         Ok(())
     }
 

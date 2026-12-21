@@ -1,4 +1,4 @@
-//! Krait's SQL types and values, PostgreSQL's errors, and the rules for converting between them.
+//! rattleDB's SQL types and values, PostgreSQL's errors, and the rules for converting between them.
 //!
 //! Every function here may get user input, so none of them panics: a bad input gives a `SqlError`.
 
@@ -12,7 +12,7 @@ mod ops;
 mod text;
 
 pub use numeric::Numeric;
-pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone};
+pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone, set_zone_directory, zone_abbrevs, zone_names};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};
@@ -254,7 +254,7 @@ pub struct ColumnType {
 /// Looks up a type by the name that SQL gives it, already folded to lower case, with words
 /// separated by one space: `integer`, `double precision`, `character varying`.
 ///
-/// `Ok(None)` means that no such type exists, and an error means that Krait doesn't support it yet.
+/// `Ok(None)` means that no such type exists, and an error means that rattleDB doesn't support it yet.
 pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
     let scalar = name.trim_end_matches("[]");
     let array = scalar != name || scalar.starts_with('_');

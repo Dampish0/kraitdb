@@ -222,6 +222,17 @@ fn control_file() {
     ok(c.write(&dir));
     assert!(ok(Control::read(&dir)) == Some(c));
     assert!(ok(fs::metadata(format!("{}/krait.control", dir))).len() == 37);
+    // Version 3 is written. Version 2 (same layout) still opens; others fail.
+    let current = ok(fs::read(format!("{}/krait.control", dir)));
+    assert!(current.get(4..8) == Some(3u32.to_le_bytes().as_slice()));
+    for (version, accepted) in [(2u32, true), (4, false), (1, false)] {
+        let mut body = current.get(..33).unwrap_or_default().to_vec();
+        if let Some(v) = body.get_mut(4..8) { v.copy_from_slice(&version.to_le_bytes()); }
+        let crc = crc32c::crc32c(&body);
+        body.extend_from_slice(&crc.to_le_bytes());
+        ok(fs::write(format!("{}/krait.control", dir), &body));
+        assert!(Control::read(&dir).is_ok() == accepted);
+    }
     // Version 1 (29 bytes) still opens, with an unknown commit time.
     let mut v1 = Vec::new();
     v1.extend_from_slice(&0x4b524149u32.to_le_bytes());

@@ -36,25 +36,34 @@ fn displacement(s: &str, posix: bool) -> Option<i32> {
     Some((h*3600 + m*60 + sec) * if s.starts_with('-') { -1 } else { 1 })
 }
 
+/// UTC, GMT or a displacement such as `UTC+3` or `-05:30`, with the POSIX
+/// west-positive sign. Named zones are looked up after this.
+pub(super) fn fixed(name: &str) -> Option<Zone> {
+    let lower = name.trim().to_ascii_lowercase();
+    let s = lower.as_str();
+    if matches!(s, "utc" | "z") { return Some(Zone::UTC); }
+    if s == "gmt" { return Some(Zone(0,"GMT",None)); }
+    let (raw,label) = if let Some(r) = s.strip_prefix("utc") { (r,"UTC") }
+        else if let Some(r) = s.strip_prefix("gmt") { (r,"GMT") }
+        else { (s,"") };
+    displacement(raw,true).map(|v| Zone(-v,label,None))
+}
+
+/// A TimeZone setting that is a plain number of hours, like strtod would read it.
+pub(super) fn hours(s: &str) -> Option<f64> {
+    let body = s.strip_prefix('+').or_else(|| s.strip_prefix('-')).unwrap_or(s);
+    if body.is_empty() || !body.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+        || !body.bytes().any(|c| c.is_ascii_digit()) { return None; }
+    s.strip_prefix('+').unwrap_or(s).parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 impl Zone {
-    /// TimeZone setting or AT TIME ZONE operand. POSIX signs are west-positive.
-    pub fn parse(name: &str) -> Res<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        let s = lower.as_str();
-        if matches!(s, "utc" | "z") { return Ok(Zone::UTC); }
-        if s == "gmt" { return Ok(Zone(0,"GMT")); }
-        let (raw,label) = if let Some(r) = s.strip_prefix("utc") { (r,"UTC") }
-            else if let Some(r) = s.strip_prefix("gmt") { (r,"GMT") }
-            else { (s,"") };
-        if let Some(v) = displacement(raw,true) { return Ok(Zone(-v,label)); }
-        Err(SqlError::new("22023", format!("time zone \"{}\" not recognized", name)))
-    }
 
     /// Zone argument of make_timestamptz. Bare offsets are east-positive.
     pub fn parse_iso(name: &str) -> Res<Self> {
         let s = name.trim();
         if s.starts_with('+') || s.starts_with('-') {
-            return displacement(s,false).map(|v| Zone(v,"")).ok_or_else(||
+            return displacement(s,false).map(|v| Zone(v,"",None)).ok_or_else(||
                 SqlError::new("22023",format!("numeric time zone \"{}\" out of range",name)));
         }
         Zone::parse(name)
@@ -63,7 +72,7 @@ impl Zone {
 
 pub(super) fn literal_zone(s: &str, src: &str) -> Res<Zone> {
     if s.starts_with('+') || s.starts_with('-') {
-        return displacement(s,false).map(|v| Zone(v,"")).ok_or_else(|| SqlError::new("22009",
+        return displacement(s,false).map(|v| Zone(v,"",None)).ok_or_else(|| SqlError::new("22009",
             format!("time zone displacement out of range: \"{}\"", src)));
     }
     Zone::parse(s)
@@ -159,6 +168,12 @@ pub(super) fn clock(s: &str, pm: Option<bool>, minute_second: bool) -> Option<i1
 }
 
 fn civil_input(k: Kind, src: &str, lower: &str, session: Session) -> Res<Temporal> {
+    civil(k,src,lower,session).map(|(t,_,_)| t)
+}
+
+/// Decode a civil literal; for time input also report the zone and whether a
+/// date was given (its day number), which timetz needs.
+fn civil(k: Kind, src: &str, lower: &str, session: Session) -> Res<(Temporal, Option<Zone>, Option<i64>)> {
     let bad = || syntax(k,src);
     let mut fields = Vec::new();
     let mut pm = None;
@@ -200,6 +215,15 @@ fn civil_input(k: Kind, src: &str, lower: &str, session: Session) -> Res<Tempora
             zone = Some(literal_zone(token,src)?);
             continue;
         }
+        // Any other word that is not a month may be an abbreviation or a zone name.
+        if token.starts_with(|c: char| c.is_ascii_alphabetic()) && month(token).is_none()
+            && !(token.starts_with('j') && token.get(1..2).map_or(false, |c| digits(c))) {
+            if let Ok(z) = Zone::parse(token) {
+                if zone.is_some() { return Err(bad()); }
+                zone = Some(z);
+                continue;
+            }
+        }
         if let Some(raw) = token.strip_prefix('j') {
             if raw.starts_with(|c: char| c.is_ascii_digit()) {
                 let (a,b) = raw.split_once('.').unwrap_or((raw,""));
@@ -238,6 +262,7 @@ fn civil_input(k: Kind, src: &str, lower: &str, session: Session) -> Res<Tempora
             }
         }
     }
+    let dated = relative.is_some() || julian.is_some() || !fields.is_empty();
     let (day,mut t) = if let Some(day) = relative {
         if !fields.is_empty() || julian.is_some() { return Err(bad()); }
         (day,0)
@@ -256,7 +281,8 @@ fn civil_input(k: Kind, src: &str, lower: &str, session: Session) -> Res<Tempora
         Time => Ok(Temporal(T(t))),
         _ => local_stamp(k,day,t,zone.unwrap_or(session.zone)),
     };
-    result.map_err(|e| SqlError::new(e.code, format!("{}: \"{}\"",e.message,src)))
+    result.map(|v| (v, zone, if dated { Some(day) } else { None }))
+        .map_err(|e| SqlError::new(e.code, format!("{}: \"{}\"",e.message,src)))
 }
 
 impl Session {
@@ -276,5 +302,39 @@ impl Session {
             "now" => Temporal(Tz(self.now)).cast(k,self.zone)?.ok_or_else(|| range(k)),
             _ => civil_input(k,src,s,self),
         }
+    }
+
+    /// timetz input: the time of day and, when the text names one, its fixed
+    /// offset. As in PostgreSQL's DecodeTimeOnly, a zone name that changes
+    /// its offset needs a date to choose one, while a dynamic abbreviation
+    /// uses today's date.
+    pub fn parse_timetz(self, src: &str) -> Res<(Temporal, Option<Zone>)> {
+        self.timetz(src).map_err(|mut e| {
+            e.message = e.message.replacen("for type time:", "for type time with time zone:", 1);
+            e
+        })
+    }
+
+    fn timetz(self, src: &str) -> Res<(Temporal, Option<Zone>)> {
+        if src.len() > 128 { return Err(syntax(Time,src)); }
+        let lower = src.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "allballs" | "now") { return Ok((self.parse(Time,src)?, None)); }
+        let (t, zone, day) = civil(Time,src,&lower,self)?;
+        let zone = match zone {
+            None => return Ok((t, None)),
+            Some(z) => z,
+        };
+        // A zone with one offset needs no date, as in pg_get_timezone_offset.
+        if !zone.dynamic() {
+            if let Some(o) = zone.fixed_offset() { return Zone::east(o).map(|z| (t, Some(z))); }
+        }
+        let day = match day {
+            Some(d) => d,
+            None if zone.dynamic() => Temporal(Tz(self.now)).local(self.zone).0,
+            None => return Err(syntax(Time,src)),
+        };
+        let time = match t.0 { T(us) => us, _ => 0 };
+        let offset = zone.local_offset(day as i128 * DAY as i128 + time as i128);
+        Zone::east((offset / SECOND) as i32).map(|z| (t, Some(z)))
     }
 }

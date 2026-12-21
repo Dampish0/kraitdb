@@ -39,7 +39,9 @@ pub enum Statement {
     RollbackTo(String),
     Sequence { name: QualifiedName, alter: bool, missing_ok: bool, options: SequenceOptions },
     DropSequence(DropTable),
-    Maintenance { vacuum: bool, table: Option<QualifiedName> },
+    /// `CREATE EXTENSION` (`create`) or `DROP EXTENSION`; schema is the SCHEMA clause.
+    Extension { create: bool, names: Vec<String>, skip: bool, schema: Option<String>, cascade: bool },
+    Maintenance { vacuum: bool, table: Option<QualifiedName>, spec: Box<Maintain> },
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
     Deallocate(Option<String>),
@@ -53,8 +55,31 @@ pub enum Statement {
     Rollback,
 }
 
+/// One `name [value]` entry of a VACUUM or ANALYZE option list, as written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaintOption {
+    pub name: String,
+    pub value: Option<String>,
+    pub position: usize,
+}
+
+/// What a VACUUM or ANALYZE statement asked for. The legacy keywords and the
+/// parenthesized list are kept apart so the engine can apply PostgreSQL's
+/// option rules and error texts.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Maintain {
+    pub full: bool,
+    pub freeze: bool,
+    pub verbose: bool,
+    pub analyze: bool,
+    pub options: Vec<MaintOption>,
+    pub targets: Vec<(QualifiedName, Vec<Ident>)>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
+    /// `ALTER COLUMN c SET STATISTICS n`; -1 restores the default target.
+    Statistics(Ident, i64),
     SetSchema(String),
     Multiple(Vec<Alter>),
     AddMissing(ColumnDef),
@@ -214,6 +239,24 @@ pub struct KeyOptions {
     pub mode: Option<bool>,
     pub nulls_equal: bool,
     pub exclude: bool,
+    /// A non-btree method, operator class or general exclusion. The
+    /// engine moves it out before comparing stored options with defaults.
+    pub access: Option<Box<Access>>,
+}
+
+/// Index access method clauses beyond plain btree keys.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Access {
+    /// Lowercase method name as written after USING.
+    pub method: String,
+    /// Operator class per key column, if written.
+    pub opclasses: Vec<Option<String>>,
+    /// Exclusion operator per key column (empty for CREATE INDEX).
+    pub operators: Vec<String>,
+    /// Storage parameters in written order, fillfactor included.
+    pub options: Vec<(String, String)>,
+    /// Exclusion constraint WHERE clause.
+    pub predicate: Option<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -228,6 +271,7 @@ pub struct CreateIndex {
     pub if_not_exists: bool,
     /// Column, descending, NULLS FIRST (defaults resolved by parser).
     pub columns: Vec<(Expr, bool, bool)>,
+    pub access: Option<Box<Access>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -438,7 +482,7 @@ pub enum UnaryOp {
     Not,
     Minus,
     Plus,
-    /// An operator that Krait doesn't know, kept so the error can name it.
+    /// An operator that rattleDB doesn't know, kept so the error can name it.
     Other(String),
 }
 

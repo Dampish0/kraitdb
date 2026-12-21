@@ -305,32 +305,54 @@ impl Events {
         view:Option<(&views::Projection,&[usize])>) -> Result<Option<Row>,SqlError> {
         let mut candidate = Some(row);
         if !self.before(db,&None,&mut candidate)? { return Ok(None); }
-        if let Some(c) = conflict {
+        // PostgreSQL's speculative insertion: wait for any in-progress
+        // inserter of a conflicting key (our key reservation queues behind
+        // it), then probe the latest committed state. A conflicting row is
+        // locked and re-checked; if it changed or vanished meanwhile, READ
+        // COMMITTED starts over and REPEATABLE READ fails with 40001.
+        let mut update = update;
+        while let Some(c) = conflict {
             let excluded = candidate.as_ref().ok_or_else(no_transaction)?;
             let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
+            let oid = table.oid;
+            let mark = db.tx()?.lock_mark();
             {
                 let tx = db.tx()?;
                 table.reserve_keys(&tx,db,None,Some(excluded))?;
             }
             db.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
-            let found = c.find(db,&db.tx()?,excluded)?;
-            if let Some(id) = found {
-                let Some(u) = update else { return Ok(None); };
-                if affected.contains(&id) {
-                    let mut e = SqlError::new("21000","ON CONFLICT DO UPDATE command cannot affect row a second time".to_string());
-                    e.hint = Some("Ensure that no rows proposed for insertion within the same command have duplicate constrained values.".to_string());
-                    return Err(e);
+            let found = {
+                let tx = db.tx()?;
+                match tx.constraint_view(oid)? {
+                    Some(latest) => c.find(db,&latest,excluded)?,
+                    None => c.find(db,&tx,excluded)?,
                 }
-                let oid = db.tables.get(&self.table).ok_or_else(no_transaction)?.oid;
-                let Some((id,newer)) = db.tx()?.lock_row(oid,id,locks::UPDATE,locks::WAIT,&self.table)?
-                    else { return Err(locks::stale()); };
-                let old = match newer {
-                    Some(row) => {
-                        db.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
-                        row
-                    }
-                    None => db.tx()?.get(oid,id)?.ok_or_else(no_transaction)?,
-                };
+            };
+            let Some(id) = found else { break; };
+            // Lock the row rather than its keys: a FOR UPDATE holder may
+            // still delete it, and must not then wait for our reservation.
+            db.tx()?.release_locks(mark);
+            // Repeatable read must not act on a row its snapshot cannot see
+            // (PostgreSQL's ExecCheckTIDVisible / ExecCheckTupleVisible).
+            let repeatable = db.settings.isolation() != "read committed";
+            if repeatable && !db.tx()?.sees_latest(oid,id)? { return Err(locks::stale()); }
+            let Some(u) = update.as_deref_mut() else { return Ok(None); };
+            if affected.contains(&id) {
+                let mut e = SqlError::new("21000","ON CONFLICT DO UPDATE command cannot affect row a second time".to_string());
+                e.hint = Some("Ensure that no rows proposed for insertion within the same command have duplicate constrained values.".to_string());
+                return Err(e);
+            }
+            // Found in a root newer than our refreshed snapshot (a
+            // serialized writer moved it meanwhile): refresh and probe again.
+            if !db.tx()?.knows_row(oid,id) { continue; }
+            // Changed or deleted while we waited: probe again, as
+            // PostgreSQL rechecks the arbiter after waiting on the holder.
+            let id = match db.tx()?.lock_row(oid,id,locks::UPDATE,locks::WAIT,&self.table)? {
+                Some((id,None)) => id,
+                _ => continue,
+            };
+            {
+                let old = db.tx()?.get(oid,id)?.ok_or_else(no_transaction)?;
                 let mut input = Vec::new();
                 for row in [&old,excluded] {
                     if let Some((_,mapping))=view {

@@ -48,7 +48,7 @@ fn is_bare_label_excluded(w: &str) -> bool {
         || matches!(w, "over" | "filter" | "within" | "varying" | "without" | "day" | "hour" | "minute" | "month" | "second" | "year")
 }
 
-/// Statements that PostgreSQL has and Krait doesn't yet.
+/// Statements that PostgreSQL has and rattleDB doesn't yet.
 fn is_unsupported_statement(w: &str) -> bool {
     matches!(
         w,
@@ -76,6 +76,8 @@ struct Parser<'a> {
     query_depth: usize,
     cte_count: usize,
     eof: Token,
+    /// The session's database: `db.schema.name` naming it is accepted.
+    catalog: Option<&'a str>,
 }
 
 impl<'a> Parser<'a> {
@@ -223,10 +225,15 @@ impl<'a> Parser<'a> {
             return Ok(QualifiedName { schema: None, name: first.name, position: first.position });
         }
         let second = self.label()?;
-        if self.is(&TokenKind::Dot) {
+        if self.eat(&TokenKind::Dot) {
+            // Only the current database may be named.
+            let third = self.label()?;
+            if self.catalog == Some(first.name.as_str()) {
+                return Ok(QualifiedName { schema: Some(second), name: third, position: first.position });
+            }
             return Err(SqlError::at(
                 codes::FEATURE_NOT_SUPPORTED,
-                String::from("cross-database references are not implemented"),
+                format!("cross-database references are not implemented: \"{}.{}.{}\"", first.name, second, third),
                 first.position,
             ));
         }
@@ -445,23 +452,28 @@ impl<'a> Parser<'a> {
         };
         let position = self.bump().start;
         if matches!(self.keyword(), Some("any" | "some" | "all")) {
-            let all = self.is_kw("all");
-            self.bump();
-            self.expect(&TokenKind::LParen)?;
-            if !self.query_start() {
-                let rhs = self.expr()?;
-                self.expect(&TokenKind::RParen)?;
-                let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
-                return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false },position);
-            }
-            let query = self.subquery()?;
-            return self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position);
+            return self.quantified(left, op, position);
         }
         let right = self.like_expr()?;
         if self.comparison_op().is_some() {
             return Err(self.unexpected());
         }
         self.binary(op, left, right, position)
+    }
+
+    /// `left op ANY|SOME|ALL (array or subquery)`, at the quantifier keyword.
+    fn quantified(&mut self, left: Expr, op: BinaryOp, position: usize) -> Result<Expr, SqlError> {
+        let all = self.is_kw("all");
+        self.bump();
+        self.expect(&TokenKind::LParen)?;
+        if !self.query_start() {
+            let rhs = self.expr()?;
+            self.expect(&TokenKind::RParen)?;
+            let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
+            return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false },position);
+        }
+        let query = self.subquery()?;
+        self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position)
     }
 
     fn like_expr(&mut self) -> Result<Expr, SqlError> {
@@ -531,13 +543,26 @@ impl<'a> Parser<'a> {
             if self.is_kw("operator") && self.peek_n(1).kind == TokenKind::LParen {
                 let position = self.bump().start;
                 self.bump();
-                self.expect_kw("pg_catalog")?;
-                self.expect(&TokenKind::Dot)?;
+                if self.eat_kw("pg_catalog") { self.expect(&TokenKind::Dot)?; }
                 let op = self.op().ok_or_else(|| self.unexpected())?.to_string();
                 self.bump();
                 self.expect(&TokenKind::RParen)?;
+                // OPERATOR() keeps the precedence of other operators but means the built-in one.
+                let op = match op.as_str() {
+                    "=" => BinaryOp::Eq, "<>" | "!=" => BinaryOp::NotEq, "<" => BinaryOp::Lt,
+                    "<=" => BinaryOp::LtEq, ">" => BinaryOp::Gt, ">=" => BinaryOp::GtEq,
+                    "+" => BinaryOp::Add, "-" => BinaryOp::Sub, "*" => BinaryOp::Mul,
+                    "/" => BinaryOp::Div, "%" => BinaryOp::Mod, "^" => BinaryOp::Pow,
+                    "||" => BinaryOp::Concat, _ => BinaryOp::Other(op),
+                };
+                // pg_dump and psql write `x OPERATOR(pg_catalog.=) ANY (array[...])`.
+                if matches!(self.keyword(), Some("any" | "some" | "all"))
+                    && matches!(op, BinaryOp::Eq | BinaryOp::NotEq | BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq) {
+                    left = self.quantified(left, op, position)?;
+                    continue;
+                }
                 let right = self.additive()?;
-                left = self.binary(BinaryOp::Other(op), left, right, position)?;
+                left = self.binary(op, left, right, position)?;
                 continue;
             }
             let op = match self.op() {
@@ -1044,11 +1069,15 @@ impl<'a> Parser<'a> {
         if !self.eat(&TokenKind::Dot) {
             return self.node(ExprKind::Column { table: None, name: text }, position);
         }
-        let name = self.label()?;
-        if self.is(&TokenKind::Dot) {
-            return Err(unsupported("column references with more than two parts", position));
+        // `schema.table.column` and longer: the qualifier keeps every part,
+        // joined by NUL, and the binder applies PostgreSQL's rules to it.
+        let mut parts = vec![text];
+        let mut name = self.label()?;
+        while self.eat(&TokenKind::Dot) {
+            parts.push(name);
+            name = self.label()?;
         }
-        self.node(ExprKind::Column { table: Some(text), name }, position)
+        self.node(ExprKind::Column { table: Some(parts.join("\0")), name }, position)
     }
 
     /// Only SQL-standard bodies can contain unquoted statement separators.
@@ -1109,7 +1138,7 @@ impl<'a> Parser<'a> {
             "grant" | "revoke" | "reassign" => self.utility(),
             "set" | "reset" | "show" if self.is_kw_n(1,"role") ||
                 self.is_kw_n(1,"session") && matches!(self.keyword_n(2),Some("authorization"|"role")) => self.utility(),
-            "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default")) => self.utility(),
+            "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default"|"database")) => self.utility(),
             "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
             "set" | "show" | "reset" => {
                 self.bump();
@@ -1131,7 +1160,12 @@ impl<'a> Parser<'a> {
                     self.expect_kw("level")?;
                     "transaction_isolation".to_string()
                 } else if zone { self.bump(); self.bump(); String::from("timezone") }
-                    else { self.label()?.to_ascii_lowercase() };
+                    else {
+                        let mut n = self.label()?.to_ascii_lowercase();
+                        // Extension settings such as pg_stat_statements.max.
+                        while self.eat(&TokenKind::Dot) { n.push('.'); n.push_str(&self.label()?.to_ascii_lowercase()); }
+                        n
+                    };
                 let value = if word != "set" { None } else {
                     if self.is_op("=") { self.bump(); }
                     else if !zone { self.expect_kw("to")?; }
@@ -1275,17 +1309,7 @@ impl<'a> Parser<'a> {
                 if !cascade { self.eat_kw("restrict"); }
                 Ok(Statement::Truncate(names, restart, cascade))
             }
-            "vacuum" | "analyze" | "analyse" => {
-                self.bump();
-                let vacuum = word == "vacuum";
-                if vacuum && !self.eat_kw("analyze") { self.eat_kw("analyse"); }
-                let table = if self.at_eof() || self.is(&TokenKind::Semicolon) {
-                    None
-                } else {
-                    Some(self.qualified_name()?)
-                };
-                Ok(Statement::Maintenance { vacuum, table })
-            }
+            "vacuum" | "analyze" | "analyse" => self.maintenance(word == "vacuum"),
             "drop" => self.drop(),
             "explain" => {
                 self.bump();
@@ -1394,13 +1418,19 @@ impl<'a> Parser<'a> {
             return Ok(SelectItem::Wildcard { position });
         }
         if let TokenKind::Word { text, quoted } = self.peek().kind.clone() {
-            let wildcard = self.peek_n(1).kind == TokenKind::Dot
-                && self.peek_n(2).kind == TokenKind::Op(String::from("*"));
+            // `t.*`, `schema.t.*`, ...: qualifier parts joined by NUL.
+            let mut n = 1;
+            while self.peek_n(n).kind == TokenKind::Dot && matches!(self.peek_n(n.saturating_add(1)).kind, TokenKind::Word { .. }) {
+                n = n.saturating_add(2);
+            }
+            let wildcard = self.peek_n(n).kind == TokenKind::Dot
+                && self.peek_n(n.saturating_add(1)).kind == TokenKind::Op(String::from("*"));
             if wildcard && (quoted || !is_reserved(&text)) {
-                self.bump();
-                self.bump();
-                self.bump();
-                return Ok(SelectItem::TableWildcard { table: text, position });
+                let mut parts = Vec::new();
+                for _ in 0..n.saturating_add(2) {
+                    if let TokenKind::Word { text, .. } = self.bump().kind { parts.push(text); }
+                }
+                return Ok(SelectItem::TableWildcard { table: parts.join("\0"), position });
             }
         }
         let expr = self.expr()?;
@@ -2495,25 +2525,100 @@ impl<'a> Parser<'a> {
         let exclude = self.eat_kw("exclude");
         let mut columns = Vec::new();
         let mut nulls_equal = false;
+        let mut access = None;
         if exclude {
-            if !self.eat_kw("using") || !self.eat_kw("btree") {
-                return Err(unsupported("non-btree exclusion constraints",self.start()));
-            }
+            let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
+            let mut spec = Access { method, ..Access::default() };
             self.expect(&TokenKind::LParen)?;
             loop {
                 columns.push(self.col_id()?);
+                spec.opclasses.push(self.opclass()?);
                 self.expect_kw("with")?;
-                if !self.is_op("=") { return Err(unsupported("non-equality exclusion constraints",self.start())); }
-                self.bump();
+                spec.operators.push(self.exclusion_operator()?);
                 if !self.eat(&TokenKind::Comma) { break; }
             }
             self.expect(&TokenKind::RParen)?;
+            if self.is_kw("include") { return Err(unsupported("INCLUDE in exclusion constraints",self.start())); }
+            spec.options = self.index_with()?.1;
+            if self.eat_kw("where") {
+                self.expect(&TokenKind::LParen)?;
+                spec.predicate = Some(self.expr()?);
+                self.expect(&TokenKind::RParen)?;
+            }
+            let plain = spec.method == "btree" && spec.operators.iter().all(|o| o == "=") && spec.options.is_empty()
+                && spec.predicate.is_none() && spec.opclasses.iter().all(Option::is_none);
+            if !plain { access = Some(Box::new(spec)); }
         } else {
             self.expect_kw("unique")?;
             nulls_equal = self.nulls_equal()?;
             columns = self.name_list()?;
         }
-        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal }))
+        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal,access }))
+    }
+
+    /// `op` or `OPERATOR(schema.op)` after WITH in an exclusion element.
+    fn exclusion_operator(&mut self) -> Result<String,SqlError> {
+        if self.eat_kw("operator") {
+            self.expect(&TokenKind::LParen)?;
+            if matches!(self.peek().kind,TokenKind::Word {..}) {
+                self.label()?;
+                self.expect(&TokenKind::Dot)?;
+            }
+            let op = self.op().map(str::to_string).ok_or_else(|| self.unexpected())?;
+            self.bump();
+            self.expect(&TokenKind::RParen)?;
+            return Ok(op);
+        }
+        let op = self.op().map(str::to_string).ok_or_else(|| self.unexpected())?;
+        self.bump();
+        Ok(op)
+    }
+
+    /// An optional operator class name after an index element.
+    fn opclass(&mut self) -> Result<Option<String>,SqlError> {
+        match self.keyword() {
+            None if !matches!(self.peek().kind,TokenKind::Word {..}) => return Ok(None),
+            Some("asc" | "desc" | "nulls" | "with" | "collate") => return Ok(None),
+            _ => {}
+        }
+        let mut name = self.label()?;
+        if self.eat(&TokenKind::Dot) { name = self.label()?; }
+        if self.is(&TokenKind::LParen) { return Err(unsupported("operator class parameters",self.start())); }
+        Ok(Some(name))
+    }
+
+    /// `WITH (name [= value], ...)` storage parameters of an index, in
+    /// written order; fillfactor also appears separately.
+    fn index_with(&mut self) -> Result<(Option<i64>,Vec<(String,String)>),SqlError> {
+        let mut fillfactor = None;
+        let mut options = Vec::new();
+        if !self.eat_kw("with") { return Ok((None,options)); }
+        self.expect(&TokenKind::LParen)?;
+        loop {
+            let name = self.label()?.to_ascii_lowercase();
+            let mut value = "true".to_string();
+            if self.is_op("=") {
+                self.bump();
+                let negative = self.is_op("-");
+                if negative || self.is_op("+") { self.bump(); }
+                value = match &self.peek().kind {
+                    TokenKind::Number(n) | TokenKind::String(n) => n.clone(),
+                    TokenKind::Word { text, .. } => text.clone(),
+                    _ => return Err(self.unexpected()),
+                };
+                self.bump();
+                if negative { value = format!("-{}",value); }
+            }
+            if name == "fillfactor" {
+                let n = value.parse::<i64>().map_err(|_| SqlError::new("22023",
+                    format!("invalid value for integer option \"fillfactor\": {}",value)))?;
+                fillfactor = Some(n);
+            }
+            options.push((name,value));
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok((fillfactor,options))
     }
 
     fn index_key(&mut self) -> Result<Expr,SqlError> {
@@ -2540,6 +2645,7 @@ impl<'a> Parser<'a> {
             return Ok(stmt);
         }
         if temporary { return self.table_statement(true); }
+        if self.is_kw("extension") { return self.extension(true); }
         match self.keyword() {
             Some("schema") => {
                 self.bump();
@@ -2558,11 +2664,13 @@ impl<'a> Parser<'a> {
                 let name = if self.is_kw("on") && !if_not_exists { None } else { Some(self.col_id()?.name) };
                 self.expect_kw("on")?;
                 let table = self.qualified_name()?;
-                if self.eat_kw("using") { self.expect_kw("btree")?; }
+                let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
                 self.expect(&TokenKind::LParen)?;
                 let mut columns = Vec::new();
+                let mut opclasses = Vec::new();
                 loop {
                     let col = self.index_key()?;
+                    opclasses.push(self.opclass()?);
                     let desc = self.eat_kw("desc");
                     if !desc { self.eat_kw("asc"); }
                     let first = if self.eat_kw("nulls") {
@@ -2574,9 +2682,14 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::RParen)?;
                 let include = if self.eat_kw("include") { self.name_list()? } else { Vec::new() };
                 let nulls_equal = self.nulls_equal()?;
-                let fillfactor = self.fillfactor()?;
+                let (fillfactor,options) = self.index_with()?;
+                if method == "btree" && options.iter().any(|(k,_)| k != "fillfactor") {
+                    return Err(unsupported("CREATE TABLE options", self.start()));
+                }
                 let predicate = self.where_clause()?;
-                Ok(Statement::CreateIndex(CreateIndex { name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor }))
+                let access = if method == "btree" && opclasses.iter().all(Option::is_none) { None }
+                    else { Some(Box::new(Access { method, opclasses, options, ..Access::default() })) };
+                Ok(Statement::CreateIndex(CreateIndex { name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
             }
             Some("table") => self.table_statement(false),
             Some("temp") | Some("temporary") | Some("unlogged") | Some("global") | Some("local") => {
@@ -2683,7 +2796,9 @@ impl<'a> Parser<'a> {
             } else {
                 let set = self.eat_kw("set");
                 if !set { self.expect_kw("drop")?; }
-                if self.eat_kw("not") {
+                if set && self.eat_kw("statistics") {
+                    Alter::Statistics(id, self.signed()?)
+                } else if self.eat_kw("not") {
                     self.expect_kw("null")?;
                     Alter::NotNull(id, set)
                 } else if self.eat_kw("default") {
@@ -2715,6 +2830,58 @@ impl<'a> Parser<'a> {
         }
         let action = if actions.len()==1 { actions.pop().ok_or_else(||self.unexpected())? } else { Alter::Multiple(actions) };
         Ok(if view { Statement::AlterView(table, action) } else { Statement::Alter(table, action) })
+    }
+
+    /// `VACUUM [FULL] [FREEZE] [VERBOSE] [ANALYZE]` or `VACUUM (options)`,
+    /// and `ANALYZE [VERBOSE]` or `ANALYZE (options)`, then optional
+    /// `table [(column, ...)]` targets.
+    fn maintenance(&mut self, vacuum: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let mut spec = Maintain::default();
+        if self.eat(&TokenKind::LParen) {
+            loop {
+                let position = self.start();
+                let name = self.label()?;
+                let mut value = None;
+                if !self.is(&TokenKind::Comma) && !self.is(&TokenKind::RParen) {
+                    let negative = self.is_op("-");
+                    if negative { self.bump(); }
+                    let token = self.bump();
+                    value = Some(match token.kind {
+                        TokenKind::Word { text, .. } => text,
+                        TokenKind::Number(text) if negative => format!("-{}", text),
+                        TokenKind::Number(text) => text,
+                        TokenKind::String(text) => text,
+                        _ => return Err(self.unexpected()),
+                    });
+                }
+                spec.options.push(MaintOption { name, value, position });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+        } else if vacuum {
+            spec.full = self.eat_kw("full");
+            spec.freeze = self.eat_kw("freeze");
+            spec.verbose = self.eat_kw("verbose");
+            spec.analyze = self.eat_kw("analyze") || self.eat_kw("analyse");
+        } else {
+            spec.verbose = self.eat_kw("verbose");
+        }
+        while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
+            let name = self.qualified_name()?;
+            let mut columns = Vec::new();
+            if self.eat(&TokenKind::LParen) {
+                loop {
+                    columns.push(self.col_id()?);
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+            }
+            spec.targets.push((name, columns));
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        let table = spec.targets.first().map(|t| t.0.clone());
+        Ok(Statement::Maintenance { vacuum, table, spec: Box::new(spec) })
     }
 
     fn create_table(&mut self) -> Result<CreateTable, SqlError> {
@@ -2934,9 +3101,40 @@ impl<'a> Parser<'a> {
         Ok(ColumnDef { primary_mode, options, generated, constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
     }
 
+    /// `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA s] [VERSION v] [CASCADE]`
+    /// and `DROP EXTENSION [IF EXISTS] name [CASCADE | RESTRICT]`.
+    fn extension(&mut self, create: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let skip = self.eat_kw("if");
+        if skip {
+            if create { self.expect_kw("not")?; }
+            self.expect_kw("exists")?;
+        }
+        let mut names = vec![self.col_id()?.name];
+        let mut schema = None;
+        let mut cascade = false;
+        if create {
+            self.eat_kw("with");
+            loop {
+                if self.eat_kw("schema") { schema = Some(self.col_id()?.name); }
+                else if self.eat_kw("version") {
+                    if matches!(self.peek().kind, TokenKind::String(_)) { self.bump(); } else { self.col_id()?; }
+                }
+                else if self.eat_kw("cascade") { cascade = true; }
+                else { break; }
+            }
+        } else {
+            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?.name); }
+            cascade = self.eat_kw("cascade");
+            if !cascade { self.eat_kw("restrict"); }
+        }
+        Ok(Statement::Extension { create, names, skip, schema, cascade })
+    }
+
     fn drop(&mut self) -> Result<Statement, SqlError> {
         self.bump();
         let position = self.start();
+        if self.is_kw("extension") { return self.extension(false); }
         if self.eat_kw("schema") {
             let skip = self.eat_kw("if");
             if skip { self.expect_kw("exists")?; }
@@ -2986,9 +3184,15 @@ impl<'a> Parser<'a> {
 /// Parses a query string into statements. Empty statements (`;;`) are skipped, so an empty
 /// query gives an empty list. As in PostgreSQL, a syntax error anywhere fails the whole string.
 pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
+    parse_in(src, None)
+}
+
+/// Like `parse`, for a session connected to `catalog`: a three-part name
+/// whose first part is that database resolves as `schema.name`.
+pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -3007,7 +3211,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)

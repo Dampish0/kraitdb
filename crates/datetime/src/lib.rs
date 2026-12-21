@@ -1,5 +1,6 @@
 //! PostgreSQL 17 temporal values. Bind operands to compatible kinds before comparing.
-//! All civil calculations use the proleptic Gregorian calendar and a fixed UTC offset.
+//! All civil calculations use the proleptic Gregorian calendar. A zone is a
+//! fixed UTC offset or a named zone whose offset depends on the instant.
 
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
@@ -13,6 +14,10 @@ mod construct;
 mod arithmetic;
 mod interval;
 mod parse;
+mod posix;
+mod tzif;
+mod zones;
+pub use zones::{set_zone_directory, zone_abbrevs, zone_names};
 pub use construct::{make_date, make_time, make_timestamp, make_timestamptz, to_timestamp};
 pub use interval::{make_interval, parse_interval};
 use construct::local_stamp;
@@ -58,19 +63,25 @@ impl Kind {
     }
 }
 
-/// Seconds east of UTC. Numeric offsets in timestamp literals use this sign.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Zone(i32, &'static str);
+/// Seconds east of UTC and an abbreviation, or rules for a named zone.
+/// With zone-file rules the abbreviation, when present, is a dynamic one
+/// such as MSK; with POSIX rules it holds the standard and daylight
+/// abbreviations separated by NUL. Numeric offsets in timestamp literals
+/// use the east-positive sign.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zone(i32, &'static str, Option<zones::Rule>);
+
+impl Eq for Zone {}
 
 impl Zone {
-    pub const UTC: Zone = Zone(0,"UTC");
+    pub const UTC: Zone = Zone(0,"UTC",None);
 
     /// Construct a fixed displacement without the POSIX sign reversal.
     pub fn east(seconds: i32) -> Res<Self> {
         if seconds <= -57600 || seconds >= 57600 {
             return Err(err("22023", "time zone displacement out of range"));
         }
-        Ok(Zone(seconds,""))
+        Ok(Zone(seconds,"",None))
     }
 
     fn micros(self) -> i64 {

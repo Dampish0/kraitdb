@@ -34,7 +34,7 @@ and lower bounds. The signature used by DROP includes the array type.
 
 Overloads use input types. The binder ranks compatible candidates by exact
 matches, preferred types and the string category for unknown literals.
-Ties report 42725. Resolution covers Krait's scalar types and omits
+Ties report 42725. Resolution covers rattleDB's scalar types and omits
 polymorphic argument types and named call notation.
 Use explicit casts to disambiguate. DROP FUNCTION checks trigger
 dependencies and supports CASCADE. Replacement preserves the routine OID
@@ -105,16 +105,16 @@ binds against the new path.
 
 ## Stack budget
 
-The server reserves 48 MiB per session thread. On entry to a function,
+The server reserves 64 MiB per session thread. On entry to a function,
 trigger or DO block, the engine compares a local variable's address with
 one in the outermost call. The byte difference includes intervening SQL
-evaluation, nested blocks and EXECUTE. At 32 MiB it returns 54001. The
+evaluation, nested blocks and EXECUTE. At 48 MiB it returns 54001. The
 remaining 16 MiB allows two of the former 8 MiB stacks for the caller,
 the work between checks and unwinding. The max_stack_depth hint describes
 a build-time limit. There is no runtime setting. Embedded engines default
 to a 1 MiB call budget unless the caller provisions a session stack.
 
-The initial address probe in kraitd measured 27,584 bytes per recursive
+The initial address probe in rattled measured 27,584 bytes per recursive
 PL/pgSQL call and 16,304 per SQL call between levels 100 and 900. A
 self-firing trigger used 19,232 bytes per call and an alternating EXECUTE
 and SQL chain averaged 19,024. The original binary without logging reached
@@ -158,7 +158,7 @@ DROP TABLE removes the table's triggers.
   A single scalar SETOF target expands its rows. Use FROM for tables.
 * Validation of embedded SQL can be deferred until execution. Error
   positions, nested context stacks and diagnostics for unsupported
-  constructs can differ. The condition table covers common Krait
+  constructs can differ. The condition table covers common rattleDB
   errors. SQL bodies do not track dependencies beyond trigger links.
 * Execution materializes results and queued trigger rows in memory.
   Scans can materialize input before invoking a writer in an expression.

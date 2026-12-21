@@ -2,7 +2,7 @@
 
 ## Getting started
 
-The bootstrap login is `krait` (OID 10). The historical replication
+The bootstrap login is `rattledb` (OID 10). The historical replication
 login `postgres` maps to the same administrator. Protect **both** names
 in [HBA](auth.md). Without HBA, a client can claim either name.
 There is one physical database, so its ACL applies to every startup
@@ -143,7 +143,7 @@ GRANT EXECUTE ON FUNCTION inventory.item_count() TO reporting;
 COMMIT;
 ```
 
-Krait uses only pg_catalog when an unpinned definer call changes the
+rattleDB uses only pg_catalog when an unpinned definer call changes the
 effective role. Calls by the function owner keep the existing path.
 PostgreSQL may inherit the caller's path. Function settings and identity are scoped to
 the call. The trigger creator needs TRIGGER and EXECUTE. A trigger fires
@@ -169,7 +169,7 @@ FORCE ROW LEVEL SECURITY is set. COPY FROM rejects protected targets.
 ## Security and upgrades
 
 For the bootstrap alias, HBA must select the same allowed method for
-`postgres` and `krait` at the same address, database and replication mode.
+`postgres` and `rattledb` at the same address, database and replication mode.
 An alias match cannot override a rejection or missing canonical match.
 The canonical users-file verifier takes precedence. Without HBA, **both
 names allow unrestricted administrator access**.
@@ -237,10 +237,10 @@ written columns. A duplicate key requires read access to every key column.
 
 Use disposable clusters. The recorded SQL files include `objects_roles.sql`,
 `roles.sql`, `role_security.sql` and `role_matrix.sql`. The latter changes database ACLs,
-so use a fresh database for the stock client comparison. Set KRAIT_REF_NAME
-to the reference container, KRAIT_PORT to the source and KRAIT_RESTORE_PORT
+so use a fresh database for the stock client comparison. Set RATTLEDB_REF_NAME
+to the reference container, RATTLEDB_PORT to the source and RATTLEDB_RESTORE_PORT
 to the empty restore server. Run `tests/clients/roles.py` with Python and
 the local PostgreSQL 17 image. The test uses TCP inside the reference
-container and host.docker.internal for Krait. Both servers need a trust
-rule for krait followed by SCRAM for other users. Restrict these rules
+container and host.docker.internal for rattleDB. Both servers need a trust
+rule for rattledb followed by SCRAM for other users. Restrict these rules
 to the isolated test network. Restore the reference HBA after testing.

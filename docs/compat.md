@@ -1,45 +1,129 @@
 # PostgreSQL 17 compatibility
 
-Durable Krait matches **3,851 of 3,919** PostgreSQL 17.11 statements in the
-sequential corpus. Comparison by file and statement retained all 3,837
-previous matches. Twelve gains cover row locking clauses and two cover
-lock_timeout.
+Durable rattleDB matches **3,882 of 3,919** PostgreSQL 17.11 statements in the
+sequential corpus, measured on the rattleDB rename of the w16 wave. The ORM
+branch added 16 named time-zone gains (SET/SHOW TimeZone, AT TIME ZONE with
+IANA zones, and zone names, abbreviations and DST edges in timestamptz input).
+Twelve more come from re-recording transcripts that predated the DETAIL of
+23505 errors.
 
 | Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
 |---|---:|---:|---:|---:|---:|
 | Clients | 132 | 136 | 4 | 0 | 0 |
-| DDL | 371 | 391 | 16 | 1 | 3 |
-| Queries | 960 | 962 | 2 | 0 | 0 |
-| Session | 819 | 844 | 7 | 17 | 1 |
-| Types | 1,569 | 1,586 | 3 | 14 | 0 |
-| Total | 3,851 | 3,919 | 32 | 32 | 4 |
+| DDL | 379 | 391 | 10 | 0 | 2 |
+| Queries | 962 | 962 | 0 | 0 | 0 |
+| Session | 825 | 844 | 2 | 16 | 1 |
+| Types | 1,584 | 1,586 | 2 | 0 | 0 |
+| Total | 3,882 | 3,919 | 18 | 16 | 3 |
+
+## Index access methods
+
+Hash, GIN and GiST indexes and exclusion constraints are described in
+[indexes](indexes.md). `tests/e2e/cases/am_indexes.sql` records 166
+statements from PostgreSQL 17.11: catalog rows, `indexdef`, EXPLAIN shapes,
+results, option errors and exclusion conflicts. `tests/e2e/am_diff.py`
+replays 600 random rounds (5,875 queries over 12 scenarios) against both
+servers with 0 mismatches. Fourteen isolation schedules recorded from
+PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
+`tests/crash/indexes.py amfuzz` compares indexed and unindexed copies, and
+`amcrash` kills the server during builds and private commits.
+
+Known differences: the physical layouts, hash codes, btree_gist OIDs
+(fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
+list, `0A000` for `brin`, `spgist` and non-default btree opclasses such as
+`text_pattern_ops`, and `42601` for `CREATE INDEX CONCURRENTLY`. `ON
+CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
+the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
+skips the row.
+
+## ORM catalog queries and time zones
+
+[Qualified names](query.md#qualified-names) (`schema.table.column`,
+`rattledb.schema.table.column`, `schema.table.*`, `OPERATOR(pg_catalog.=)`
+including with ANY/ALL) and [named IANA zones](datetime.md#named-zones)
+match PostgreSQL 17 in three e2e files: `qualified_names` (111
+statements), `timezones` (103: ten zones in both hemispheres, DST gaps and
+overlaps in 2024 and 2038-2100, abbreviations, AT TIME ZONE both ways,
+`pg_timezone_names`/`pg_timezone_abbrevs`) and `orm_reflection` (63:
+the SQLAlchemy 2.x PostgreSQL dialect's has_table, has_sequence,
+has_schema, schema/table/view/sequence names, view definition, columns,
+enums, domains, primary key, unique, foreign key, check, index and
+comment reflection, and Django's table list, table description,
+sequences, relations and constraints introspection). A pg_dump 17 dump
+of a timestamptz table taken under Australia/Sydney restores identically
+into rattleDB and PostgreSQL under America/Chicago.
+
+Known differences, kept out of those files:
+
+| Case | PostgreSQL 17 | rattleDB |
+|---|---|---|
+| Whole-row reference `count(t.*)`, `count(public.t.*)`, bare `t` | row value | 42601 syntax error (`t.*` in an argument), 42703 (bare `t`); unchanged from before |
+| `'z'::"char"` | type `"char"` | bpchar |
+| `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
+| `CASE ... THEN NULL ELSE name_col END` | name | text |
+| pg_attribute system columns (ctid, xmin, ...) | listed | absent |
+| Deparsed implicit casts (`score > 0::numeric`, `qty::integer` for a domain) | shown | omitted |
+| Nested CHECK deparse `CHECK (a <> 7 AND a < 100)` | minimal parentheses | fully parenthesized |
+| Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
+| ParameterStatus after SET LOCAL TimeZone inside a transaction | sent | not sent (the value reverts at transaction end) |
+| tzdata | as built | host files under `--timezone-dir` |
 
 ## Concurrent transactions
 
 [Private writers](mvcc.md) use the committed statement cut in READ
 COMMITTED and READ UNCOMMITTED. REPEATABLE READ keeps its first query
 cut. [Row locks](locks.md) support all four modes, OF, NOWAIT and
-SKIP LOCKED. Only plain INSERT, UPDATE and DELETE, locking SELECT and
-LOCK TABLE run privately; upserts, triggers, sequences, referential
-actions, COPY, effectful routines and DDL serialize writers (the
-[full list](locks.md#what-runs-privately)). A stale RR upgrade to
-serialized execution can still raise `40001` on unrelated changes.
-SERIALIZABLE retains exclusive writer admission. SSI remains open.
+SKIP LOCKED. Plain INSERT, UPDATE and DELETE, ON CONFLICT upserts,
+sequence calls and serial or identity defaults, locking SELECT and
+LOCK TABLE run privately; triggers, referential actions, COPY,
+effectful routines and DDL serialize writers (the
+[full list](locks.md#what-runs-privately)). Upserts wait for
+in-progress conflicting writers and raise `21000` and RR `40001` as
+PostgreSQL does. nextval is cluster-wide and never reissues a value
+after rollback or crash. Transactions get their ID at the first write
+(txid_current, backend_xid); pg_current_xact_id returns bigint, not
+xid8. pg_locks and Lock wait events follow PostgreSQL's
+transactionid/tuple shape. A stale RR upgrade to serialized execution
+can still raise `40001` on unrelated changes. SERIALIZABLE retains
+exclusive writer admission. SSI remains open.
 
-The [isolation runner](../tests/isolation/run.py) matched all 1,364
-steps in 126 schedules recorded on PostgreSQL 17.11. The admission
-test also drained 1,000 jobs exactly once across eight workers.
+The [isolation runner](../tests/isolation/run.py) matched all 1,733
+steps in 164 schedules recorded on PostgreSQL 17.11, including
+sequences, upserts in both orders under RC and RR, transaction IDs and
+wait events. The admission test also drained 1,000 jobs exactly once
+across eight workers.
+
+## Databases
+
+[Several databases per cluster](databases.md) follow PostgreSQL 17:
+the 117-statement `databases` e2e case (CREATE/ALTER/DROP DATABASE,
+templates, CONNECT, settings, `\c` failures, cross-database names) and
+the createdb, dropdb, `psql -l`, `\l`, `\l+`, `\c`, `\conninfo`,
+`pg_dump -d` and `pg_dumpall` round trips match. Deviations:
+
+| Behaviour | rattleDB | PostgreSQL |
+|---|---|---|
+| Encodings other than UTF8, ICU, `OID` option | `0A000` (ICU and `OID` before the duplicate-name check) | accepted |
+| Unknown locale names with a template other than template0 | `22023` from the template check | `42809` (no such locale) |
+| `pg_database_size` | bytes of the database's own files | includes FSM, VM and directory overhead |
+| `pg_stat_database` counters | 0 (only `numbackends` is live) | counted |
+| `db.schema.name` inside routine bodies and views | `0A000` even for the current database | resolves the current database |
+| A login racing DROP DATABASE | admitted, then `3D000` at its first statement | refused at login (`3D000`) |
 
 ## Transport
 
 [Native TLS 1.3](tls.md) is experimental and disabled by default.
-Krait supports SSLRequest, PostgreSQL 17 direct TLS with ALPN `postgresql`,
+rattleDB supports SSLRequest, PostgreSQL 17 direct TLS with ALPN `postgresql`,
 SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
+[Statistics](statistics.md): `ANALYZE` and `VACUUM` with PostgreSQL 17 options,
+durable `pg_statistic` and `pg_stats` that match PostgreSQL exactly for tables
+that fit the sample, `pg_stat_user_tables/indexes` counters, and
+`pg_stat_statements` with normalized text. Deviations are listed there.
 `pg_stat_ssl` covers the current session. [Operations](backup.md) includes
 live `pg_stat_activity` (with row and table lock waits as `Lock` wait
 events), backend signals, physical sender and receiver
 views, archival recovery and PostgreSQL 17 base backup transport.
-WAL and data files remain Krait-specific. A recovery target before the
+WAL and data files remain rattleDB-specific. A recovery target before the
 backup end fails with PostgreSQL's message as 55000 (PostgreSQL: FATAL,
 no SQLSTATE); a missing target also fails as 55000.
 No TLS 1.2, RSA certificates, client certificates or session tickets.
@@ -53,8 +137,8 @@ queries and three from Unicode escape strings.
 
 The largest remaining groups include session settings (20) and
 `timestamptz` (10). DDL gaps include
-hash indexes, unlogged and partitioned tables and prepared statement
-diagnostics. Thirteen differences involve SQLSTATE 23505. Krait retains
+unlogged and partitioned tables and prepared statement
+diagnostics. Thirteen differences involve SQLSTATE 23505. rattleDB retains
 key DETAIL even where the older transcript omitted it.
 
 The five sql14 files add 655 PostgreSQL-recorded statements covering
@@ -65,7 +149,7 @@ size difference in psql and the pg_dump restore fixtures.
 
 ## Combined trunk
 
-Durable Krait matched **3,751 of 3,919** PostgreSQL 17.11 regression statements.
+Durable rattleDB matched **3,751 of 3,919** PostgreSQL 17.11 regression statements.
 Comparing by file and statement number retained all 3,654 passes from
 w11-trunk and all 3,467 from w11-objroles. The remaining 168 statements
 include 54 output differences, 64 SQLSTATE differences and 50 unsupported
@@ -74,7 +158,7 @@ adds 211 statements to the end-to-end suite, separate from this corpus.
 
 ## Query execution on the DML trunk
 
-Durable Krait matched **3,654 of 3,919** PostgreSQL 17.11 regression statements
+Durable rattleDB matched **3,654 of 3,919** PostgreSQL 17.11 regression statements
 (93.24%). Comparing each file and statement number retained all 3,552 matches
 from w10-trunk and all 3,252 from w8-query. The result is their exact union,
 with 102 gains over the DML parent and 402 over the query parent.
@@ -88,7 +172,7 @@ with 102 gains over the DML parent and 402 over the query parent.
 | Types | 1,505 | 1,586 | 3 | 69 | 9 |
 | Total | 3,654 | 3,919 | 56 | 130 | 79 |
 
-Both PostgreSQL and durable Krait passed **5,008 statements in 72 files**
+Both PostgreSQL and durable rattleDB passed **5,008 statements in 72 files**
 and **102 protocol transcripts**. The [135 new statements](../tests/e2e/cases/merge_query_dml.sql)
 exercise window and aggregate inputs, recursive SEARCH and CYCLE, volatile
 sequence calls, lateral joins, lockstep routines and built-in SRFs, upserts,
@@ -133,7 +217,7 @@ base revision. New cases cover joined and upsert projections.
 | queries/delete | 52/52 | |
 | ddl/constraints | 39/65 | UNIQUE diagnostics, NULLS NOT DISTINCT and EXCLUDE |
 
-PostgreSQL 17.11 and durable Krait both passed all 2,500 statements and
+PostgreSQL 17.11 and durable rattleDB both passed all 2,500 statements and
 90 protocol transcripts. These include cached sequences, joined RETURNING
 projections and DETAIL checks for foreign keys, CHECK and NOT NULL.
 See [DML limits and recovery](dml.md) for the single-writer model, cached
@@ -151,7 +235,7 @@ number and checking SQL text found no missing or changed statements.
 
 The remaining 452 comprise 76 result differences, 156 SQLSTATE
 differences and 220 unsupported statements. The regression runner
-therefore exits nonzero. PostgreSQL and durable Krait each passed
+therefore exits nonzero. PostgreSQL and durable rattleDB each passed
 **5,081 of 5,081** e2e statements in 71 files. The 270 statements in
 [objects_roles.sql](../tests/e2e/cases/objects_roles.sql) include 39
 permission denials (42501), seven constraint violations and two CHECK
@@ -161,7 +245,7 @@ describe which identity each operation uses. Both servers matched all
 and full pg_dump restores passed on both targets, including the PUBLIC
 USAGE revocation. The roles-only dump contained both fixture roles.
 
-PostgreSQL matched all 30 psql commands. Krait matched 29, including
+PostgreSQL matched all 30 psql commands. rattleDB matched 29, including
 the ACL displays. The existing `\dt+` size difference remains for
 goods and shipments. See [catalog checks](catalog.md#reproducing-client-checks).
 
@@ -175,7 +259,7 @@ results, 156 have differing SQLSTATEs and 220 use unsupported features.
 The [objects notes](objects.md) describe scope, limitations and benchmarks.
 
 The six new end-to-end files add 632 statements. All 3,962 statements and
-93 protocol transcripts matched on a fresh PostgreSQL and durable Krait.
+93 protocol transcripts matched on a fresh PostgreSQL and durable rattleDB.
 
 ## Roles and privileges
 
@@ -204,7 +288,7 @@ differences and 248 unsupported cases.
 
 ## Query work on w8-query
 
-Krait matched **3,252/3,919** statements (82.98%) on port 47425. The unchanged
+rattleDB matched **3,252/3,919** statements (82.98%) on port 47425. The unchanged
 parent at `449f834` matched 3,125. Comparing file, statement number and SQL
 found **127 gains and zero lost passes**. Of 421 PostgreSQL error cases, 348
 matched. The remaining 667 differences include 53 wrong outputs, 372 SQLSTATE
@@ -224,12 +308,12 @@ The remaining WITH case uses DELETE RETURNING. Two labels in rank.py
 differences in INSERT statements. The literals and tags themselves pass.
 
 The [query fixtures](query.md#checks) add 709 statements and four protocol
-transcripts. PostgreSQL 17.11 and durable Krait each passed 2,638/2,638
+transcripts. PostgreSQL 17.11 and durable rattleDB each passed 2,638/2,638
 statements and 85/85 transcripts. Earlier sections below report historical runs.
 
 ## SQL types integration on w7-types
 
-Krait matched **3,125 of 3,919 statements (79.74%)**, up 552 from the 2,573 measured
+rattleDB matched **3,125 of 3,919 statements (79.74%)**, up 552 from the 2,573 measured
 on `079a660`. Comparing file and statement number found **zero lost passes**.
 The runner completed all 68 files. It matched 334 of 421 PostgreSQL error cases.
 
@@ -256,7 +340,7 @@ The runner completed all 68 files. It matched 334 of 421 PostgreSQL error cases.
 | int4 and int8 | 138/164 | 164/164 |
 | aggregates and float8 | 161/181 | 167/181 |
 
-The UUID duplicate has the right 23505 and message. Krait includes the key DETAIL
+The UUID duplicate has the right 23505 and message. rattleDB includes the key DETAIL
 seen on a fresh PostgreSQL 17.11, which the older corpus transcript omits.
 The other remaining mismatch in these new scalar functions is `tan(4::float8)`.
 Rattle produced 1.1578212823495775 and Alpine PostgreSQL produced 1.1578212823495777.
@@ -271,7 +355,7 @@ and RETURNING (36). The ranker attributes dependent errors to a first blocker.
 Reproduce with a proved server in the wire build copy from the repository root in Git Bash.
 
 ```sh
-KRAIT_BUILD_DIR='~/src/kraitdb-wire' python -B tests/regress/run.py --check --server 127.0.0.1:47385 --manage-krait --jsonl after.jsonl
+RATTLEDB_BUILD_DIR='~/src/rattledb-wire' python -B tests/regress/run.py --check --server 127.0.0.1:47385 --manage-rattled --jsonl after.jsonl
 python -B tests/regress/rank.py after.jsonl
 ```
 
@@ -295,7 +379,7 @@ durable server from tests/regress/run.py.
 The pg_catalog and information_schema files matched 29/29 and 20/20.
 All 26 statements mentioning pg_class matched, up from zero. The session
 identity feature rose from 0/23 to 22/23. All four remaining client
-differences are version strings that intentionally identify Krait. The catalog layout,
+differences are version strings that intentionally identify rattleDB. The catalog layout,
 remaining limitations and raw client comparison are in
 [the catalog notes](catalog.md).
 
@@ -304,7 +388,7 @@ remaining limitations and raw client comparison are in
 The following measurements and examples describe the original survey.
 They predate subsequent SQL, type, index and catalog work.
 
-**Krait matched 1,922 of 3,919 statements (49.04%)** at `5d7f4fda8769eb48d267615855d0dc987e24000b`.
+**rattleDB matched 1,922 of 3,919 statements (49.04%)** at `5d7f4fda8769eb48d267615855d0dc987e24000b`.
 PostgreSQL 17.11 matched all 3,919 on replay. All 68 files completed on both servers without a timeout or disconnect.
 
 | Area | Matched / total | Rate | Wrong output | SQLSTATE mismatch | Unsupported |
@@ -332,7 +416,7 @@ S means a local change, M involves several SQL or catalog components, L requires
 The consumer column identifies likely affected uses. A diagnostic or banner mismatch may be harmless to a real client.
 Examples link to the exact SQL. Errors omit severity and position unless relevant. For successful responses the table shows the differing output.
 
-| Misses | Gap | Work | Consumer or use | Example | Krait result |
+| Misses | Gap | Work | Consumer or use | Example | rattleDB result |
 |---:|---|:---:|---|---|---|
 | 127 | SET, SHOW, RESET and current_setting | L | JDBC, psycopg | [`SHOW transaction_isolation;`](../tests/regress/sql/clients/jdbc.sql#L10) | `0A000 SHOW is not supported yet` |
 | 91 | Arrays and ANY/ALL | L | psql, Django ArrayField | [`SELECT '{}'::int[] AS value;`](../tests/regress/sql/types/arrays.sql#L4) | `0A000 arrays is not supported yet` |
@@ -387,7 +471,7 @@ Examples link to the exact SQL. Errors omit severity and position unless relevan
 | 7 | START TRANSACTION tag | S | JDBC command tags | [`START TRANSACTION;`](../tests/regress/sql/session/transactions.sql#L25) | `BEGIN vs START TRANSACTION` |
 | 5 | pg_constraint | M | Django migrations | [`SELECT conname,contype FROM pg_constraint WHERE conrelid='rg_cat'::regclass ORDER BY 1;`](../tests/regress/sql/session/pg_catalog.sql#L26) | `42P01 relation "pg_constraint" does not exist` |
 | 5 | EXECUTE arity error omits statement name | S | psql diagnostics | [`EXECUTE rg_stmt(1,2);`](../tests/regress/sql/ddl/prepare.sql#L10) | `42601 wrong number of parameters for prepared statement` |
-| 4 | Server identity text | S | Version probes | [`SELECT version();`](../tests/regress/sql/clients/jdbc.sql#L5) | `PostgreSQL 17.0 (Krait 0.0.0) â€¦ vs 17.11` |
+| 4 | Server identity text | S | Version probes | [`SELECT version();`](../tests/regress/sql/clients/jdbc.sql#L5) | `PostgreSQL 17.0 (rattleDB 0.0.0) â€¦ vs 17.11` |
 | 4 | TEMP and UNLOGGED tables | L | psql staging | [`CREATE TEMP TABLE rg_var (i int);`](../tests/regress/sql/ddl/create_table.sql#L43) | `0A000 temporary and unlogged tables is not supported yet` |
 | 4 | INSERT SELECT | M | Django data migrations | [`INSERT INTO rg_ins SELECT 60,3,'ok';`](../tests/regress/sql/queries/insert.sql#L41) | `0A000 INSERT ... SELECT is not supported yet` |
 | 4 | Trailing escape evaluation | S | Django filters | [`SELECT 'x' LIKE 'x\';`](../tests/regress/sql/session/patterns.sql#L12) | `22025 LIKE pattern must not end with escape character` |
@@ -438,19 +522,19 @@ Run in Git Bash from the parent of the regress worktree with the assigned script
 Start with both ports free. The runner creates a new data directory for each run. The checkout needs the corpus alongside the measured engine.
 
 ```sh
-git -C krait rev-parse HEAD
-sh scripts/sync.sh && wsl -d Ubuntu-24.04 -- bash -s -- regress build //crates/kraitd < scripts/bt.sh
-cd krait/tests
-export KRAIT_REF_NAME=krait-ref-regress KRAIT_REF_PORT=54351
+git -C rattledb rev-parse HEAD
+sh scripts/sync.sh && wsl -d Ubuntu-24.04 -- bash -s -- regress build //crates/rattled < scripts/bt.sh
+cd rattledb/tests
+export RATTLEDB_REF_NAME=rattledb-ref-regress RATTLEDB_REF_PORT=54351
 (cd e2e && ./reference.sh start)
 cd regress
 # Only to regenerate the checked-in transcripts on a clean PostgreSQL 17.11
 python -B run.py --record --server 127.0.0.1:54351
 python -B run.py --check --server 127.0.0.1:54351
 (cd ../e2e && ./reference.sh stop)
-python -B run.py --check --server 127.0.0.1:47351 --manage-krait --jsonl krait.jsonl
+python -B run.py --check --server 127.0.0.1:47351 --manage-rattled --jsonl rattledb.jsonl
 # The preceding check exits 1 on mismatches.
-python -B rank.py krait.jsonl
+python -B rank.py rattledb.jsonl
 ```
 
 [Runner details](../tests/regress/README.md) cover deadlines, comparison and server management.

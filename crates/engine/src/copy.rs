@@ -8,6 +8,7 @@ fn generated(name:&str) -> SqlError {
 
 pub struct CopyTarget {
     mark: store::Mark,
+    announced: u64,
     events: trigger::Events,
     defaults: Vec<Option<Bound>>,
     pub columns: Vec<(String, Type)>,
@@ -43,15 +44,18 @@ impl Engine {
         let domains = slots.iter().filter_map(|&i| table.columns.get(i).map(|c| c.domain)).collect();
         let written:Vec<_>=slots.iter().filter_map(|&i|table.columns.get(i)).map(|c|c.name.clone()).collect();
         let mark = self.tx()?.mark();
+        let announced = exclusion::mark(self);
         self.dirty = true;
         let events = self.events(name, "INSERT", &written)?;
-        Ok(CopyTarget { mark, events, defaults, columns, slots,domains,invalid_field: None })
+        Ok(CopyTarget { mark, announced, events, defaults, columns, slots,domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
     pub fn rollback_copy(&mut self, target: &CopyTarget) -> Result<(), SqlError> {
         self.stale = true;
-        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(target.mark)
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(target.mark)?;
+        exclusion::rewind(self,target.announced);
+        Ok(())
     }
 
     pub fn copy_row(&mut self, target: &mut CopyTarget, values: Vec<Value>) -> Result<bool, SqlError> {

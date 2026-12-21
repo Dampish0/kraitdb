@@ -99,14 +99,14 @@ def connect(args):
     conn.output, conn.payload = bytearray(), None
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        conn._startup("krait", "krait", {"TimeZone": "UTC", "application_name": "regress"})
+        conn._startup("rattledb", "rattledb", {"TimeZone": "UTC", "application_name": "regress"})
         return conn
     except BaseException:
         sock.close()
         raise
 
 
-class ManagedKrait:
+class ManagedRattled:
     """Optional WSL lifecycle for the dedicated regress instance only."""
 
     wsl = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-s"]
@@ -122,7 +122,7 @@ class ManagedKrait:
         if self.process is None:
             return
         if self.process.poll() is None:
-            command = f"pkill -f 'kraitd.verdict --listen 0.0.0.0:{self.port} '\n"
+            command = f"pkill -f 'rattled.verdict --listen 0.0.0.0:{self.port} '\n"
             subprocess.run(self.wsl, input=command.encode(), timeout=10)
             try:
                 self.process.wait(timeout=5)
@@ -135,24 +135,24 @@ class ManagedKrait:
     def restart(self):
         self.stop()
         self.process = subprocess.Popen(self.wsl, stdin=subprocess.PIPE, stdout=sys.stderr)
-        build = os.environ.get("KRAIT_BUILD_DIR", "~/src/kraitdb-regress")
+        build = os.environ.get("RATTLEDB_BUILD_DIR", "~/src/rattledb-regress")
         self.process.stdin.write((
             f"cd {build} || exit 1\n"
             'export TEST_TMPDIR="$PWD/test-tmp"\n'
             'mkdir -p "$TEST_TMPDIR" || exit 1\n'
-            f"exec -a kraitd.verdict ./bazel-bin/crates/kraitd/kraitd "
+            f"exec -a rattled.verdict ./bazel-bin/crates/rattled/rattled "
             f'--listen 0.0.0.0:{self.port} --data "$TEST_TMPDIR/{self.data}"\n'
         ).encode())
         self.process.stdin.close()
         for _ in range(50):
             if self.process.poll() is not None:
-                raise RuntimeError("kraitd exited during startup")
+                raise RuntimeError("rattled exited during startup")
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.25):
                     return
             except OSError:
                 time.sleep(0.1)
-        raise TimeoutError("kraitd did not start")
+        raise TimeoutError("rattled did not start")
 
     def __enter__(self):
         try:
@@ -257,7 +257,7 @@ def main():
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--record", action="store_true")
     parser.add_argument("--server", required=True, metavar="HOST:PORT")
-    parser.add_argument("--manage-krait", action="store_true",
+    parser.add_argument("--manage-rattled", action="store_true",
                         help="start, restart on disconnect and stop the regress WSL build")
     parser.add_argument("--jsonl", type=Path)
     parser.add_argument("--timeout", type=float, default=5)
@@ -267,8 +267,8 @@ def main():
     if not host or not port.isdecimal() or not 0 < args.timeout < 3600:
         parser.error("specify HOST:PORT and a timeout in (0, 3600)")
     args.address = (host, int(port))
-    if args.manage_krait and (args.record or host != "127.0.0.1" or not 1 <= int(port) <= 65535):
-        parser.error("--manage-krait requires --check --server 127.0.0.1:PORT")
+    if args.manage_rattled and (args.record or host != "127.0.0.1" or not 1 <= int(port) <= 65535):
+        parser.error("--manage-rattled requires --check --server 127.0.0.1:PORT")
     paths = sorted((HERE / "sql").glob("*/*.sql"))
     if args.cases:
         paths = [p for p in paths if p.stem in args.cases]
@@ -279,11 +279,11 @@ def main():
         with closing(connect(args)) as conn:
             version = conn.parameters.get("server_version", "")
             banner = conn.query("SELECT version()")[0].rows[0][0]
-            if not version.startswith("17.") or "Krait" in banner or not banner.startswith("PostgreSQL 17."):
+            if not version.startswith("17.") or "rattleDB" in banner or not banner.startswith("PostgreSQL 17."):
                 parser.error("recording requires PostgreSQL 17")
     areas = defaultdict(Counter)
     print(f"{'case':38} total  pass  fail error unsup saved")
-    with (ManagedKrait(int(port)) if args.manage_krait else nullcontext()) as manager, (
+    with (ManagedRattled(int(port)) if args.manage_rattled else nullcontext()) as manager, (
             args.jsonl.open("w", encoding="utf8") if args.jsonl else nullcontext()) as log:
         for path in paths:
             counts = run_file(path, args, manager, log, version)

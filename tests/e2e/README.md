@@ -11,20 +11,20 @@ These tests run SQL against a live server over the PostgreSQL wire protocol and 
 | `protocol.py` | Compares 117 extended protocol and COPY transcripts with PostgreSQL 17. |
 | `reference.sh` | Starts and stops the reference PostgreSQL in Docker. |
 
-## Check Krait
+## Check rattleDB
 
 Start the durable server in WSL with a fresh test directory. The cases create and drop tables. Keep the directory separate from application data.
 
 ```sh
-bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:47361 --data ./e2e-data
+bazel-bin/crates/rattled/rattled --listen 127.0.0.1:47361 --data ./e2e-data
 ```
 
-Krait runs inside WSL. A Windows-side Python reaches a WSL-side listener on `127.0.0.1` through WSL's localhost forwarding. This was tested on 2026-12-20 under the default NAT networking: it works for listeners bound to `127.0.0.1` and to `0.0.0.0`. Use `127.0.0.1` rather than `localhost`, which may resolve to `::1`.
+rattleDB runs inside WSL. A Windows-side Python reaches a WSL-side listener on `127.0.0.1` through WSL's localhost forwarding. This was tested on 2026-12-20 under the default NAT networking: it works for listeners bound to `127.0.0.1` and to `0.0.0.0`. Use `127.0.0.1` rather than `localhost`, which may resolve to `::1`.
 
 ```sh
-# from krait/tests/e2e, with kraitd listening on PORT inside WSL
+# from rattledb/tests/e2e, with rattled listening on PORT inside WSL
 python run.py --check --server 127.0.0.1:PORT                 # every case
-python -B protocol.py --port PORT                           # or set KRAIT_PORT
+python -B protocol.py --port PORT                           # or set RATTLEDB_PORT
 python run.py --check --server 127.0.0.1:PORT where_null casts # some cases
 python run.py --check --server 127.0.0.1:PORT --loose          # errors: SQLSTATE only
 ```
@@ -35,7 +35,7 @@ On Windows, use `python` (Python 3.13 at `C:\Python313`) or `py`. The WSL distro
 
 `--check` prints a unified diff for each failing statement and a summary, and exits non-zero on any failure. It first checks the startup handshake: ParameterStatus must include `server_version`, `server_encoding=UTF8`, `client_encoding=UTF8`, `DateStyle`, `integer_datetimes=on` and `standard_conforming_strings=on`, and the server must send BackendKeyData and `ReadyForQuery('I')`. `-v` lists every ParameterStatus the server sent.
 
-The runner detects the kind of server from `version()`: a string containing `Krait`, or a failing call, means Krait. To skip detection, pass `--target krait` or `--target postgres`.
+The runner detects the kind of server from `version()`: a string containing `rattleDB`, or a failing call, means rattleDB. To skip detection, pass `--target rattledb` or `--target postgres`.
 
 ## Record the expected output
 
@@ -48,7 +48,7 @@ python run.py --check  --server 127.0.0.1:54317        # must pass: proves the o
 ./reference.sh stop                                    # stops and removes the container
 ```
 
-`--record` refuses to record from Krait unless you pass `--force`.
+`--record` refuses to record from rattleDB unless you pass `--force`.
 
 ## Writing cases
 
@@ -67,7 +67,7 @@ The runner understands these directives, each written as a whole line:
 |---|---|
 | `-- multi` ... `-- end` | Sends the lines in between verbatim as **one** Query message, which can hold several statements. An empty block sends the empty string. |
 | `-- setup` | Runs the next statement without recording or comparing its output; only an ERROR fails it. Use it for the `DROP TABLE IF EXISTS` that starts a file, whose NOTICE depends on what earlier runs left behind. |
-| `-- expect: ERROR XXXXX` | The next statement must fail with SQLSTATE `XXXXX`, and nothing else about it is compared. Use this **only** where M1.md says Krait deliberately differs from PostgreSQL, such as unsupported types or nesting deeper than 200 levels. The runner doesn't send these statements to PostgreSQL: PostgreSQL would accept them, and its state would then drift away from Krait's. All of them live in `cases/m1_deviations.sql`. |
+| `-- expect: ERROR XXXXX` | The next statement must fail with SQLSTATE `XXXXX`, and nothing else about it is compared. Use this **only** where M1.md says rattleDB deliberately differs from PostgreSQL, such as unsupported types or nesting deeper than 200 levels. The runner doesn't send these statements to PostgreSQL: PostgreSQL would accept them, and its state would then drift away from rattleDB's. All of them live in `cases/m1_deviations.sql`. |
 
 ## Output format
 

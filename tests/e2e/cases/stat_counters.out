@@ -1,0 +1,370 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+SELECT pg_stat_reset();
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS sc_t;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+CREATE TABLE sc_t (id int PRIMARY KEY, v int, s text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 7)
+CREATE INDEX sc_t_v ON sc_t (v);
+--
+tag: CREATE INDEX
+
+=== #5 (line 8)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT relname, seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup, n_mod_since_analyze, n_ins_since_vacuum, last_seq_scan IS NULL AS no_seq, last_vacuum IS NULL AS no_vac, vacuum_count, analyze_count FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: relname (name 19) | seq_scan (int8 20) | seq_tup_read (int8 20) | idx_scan (int8 20) | idx_tup_fetch (int8 20) | n_tup_ins (int8 20) | n_tup_upd (int8 20) | n_tup_del (int8 20) | n_tup_hot_upd (int8 20) | n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20) | n_ins_since_vacuum (int8 20) | no_seq (bool 16) | no_vac (bool 16) | vacuum_count (int8 20) | analyze_count (int8 20)
+row: sc_t | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | f | t | 0 | 0
+tag: SELECT 1
+
+=== #7 (line 10)
+INSERT INTO sc_t SELECT g, g % 5, 'x' FROM generate_series(1, 100) g;
+--
+tag: INSERT 0 100
+
+=== #8 (line 11)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT relname, seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup, n_mod_since_analyze, n_ins_since_vacuum FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: relname (name 19) | seq_scan (int8 20) | seq_tup_read (int8 20) | idx_scan (int8 20) | idx_tup_fetch (int8 20) | n_tup_ins (int8 20) | n_tup_upd (int8 20) | n_tup_del (int8 20) | n_tup_hot_upd (int8 20) | n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20) | n_ins_since_vacuum (int8 20)
+row: sc_t | 2 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 100 | 0 | 100 | 100
+tag: SELECT 1
+
+=== #10 (line 13)
+UPDATE sc_t SET s = 'y' WHERE id <= 10;
+--
+tag: UPDATE 10
+
+=== #11 (line 14)
+UPDATE sc_t SET v = v + 10 WHERE id <= 5;
+--
+tag: UPDATE 5
+
+=== #12 (line 15)
+DELETE FROM sc_t WHERE id > 95;
+--
+tag: DELETE 5
+
+=== #13 (line 16)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup, n_mod_since_analyze, n_ins_since_vacuum FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: n_tup_ins (int8 20) | n_tup_upd (int8 20) | n_tup_del (int8 20) | n_tup_hot_upd (int8 20) | n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20) | n_ins_since_vacuum (int8 20)
+row: 100 | 15 | 5 | 10 | 95 | 20 | 120 | 100
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: seq_scan (int8 20) | seq_tup_read (int8 20) | idx_scan (int8 20) | idx_tup_fetch (int8 20)
+row: 2 | 0 | 3 | 20
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT count(*) FROM sc_t;
+--
+columns: count (int8 20)
+row: 95
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: seq_scan (int8 20) | seq_tup_read (int8 20) | idx_scan (int8 20) | idx_tup_fetch (int8 20)
+row: 3 | 95 | 3 | 20
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT s FROM sc_t WHERE id = 7;
+--
+columns: s (text 25)
+row: y
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT s FROM sc_t WHERE id = 8;
+--
+columns: s (text 25)
+row: y
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, last_idx_scan IS NOT NULL AS has_last FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: seq_scan (int8 20) | seq_tup_read (int8 20) | idx_scan (int8 20) | idx_tup_fetch (int8 20) | has_last (bool 16)
+row: 3 | 95 | 5 | 22 | t
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT indexrelname, idx_scan, idx_tup_read, idx_tup_fetch FROM pg_stat_user_indexes WHERE relname = 'sc_t' ORDER BY indexrelname;
+--
+columns: indexrelname (name 19) | idx_scan (int8 20) | idx_tup_read (int8 20) | idx_tup_fetch (int8 20)
+row: sc_t_pkey | 5 | 22 | 2
+row: sc_t_v | 0 | 0 | 0
+tag: SELECT 2
+
+=== #24 (line 27)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 28)
+INSERT INTO sc_t VALUES (1001, 0, 'r'), (1002, 0, 'r'), (1003, 0, 'r');
+--
+tag: INSERT 0 3
+transaction status: T
+
+=== #26 (line 29)
+UPDATE sc_t SET s = 'z' WHERE id = 20;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #27 (line 30)
+DELETE FROM sc_t WHERE id = 30;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #28 (line 31)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #29 (line 32)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: n_tup_ins (int8 20) | n_tup_upd (int8 20) | n_tup_del (int8 20) | n_tup_hot_upd (int8 20) | n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20)
+row: 103 | 16 | 6 | 11 | 95 | 24 | 120
+tag: SELECT 1
+
+=== #31 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #32 (line 35)
+INSERT INTO sc_t VALUES (2001, 0, 'c');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #33 (line 36)
+COMMIT;
+--
+tag: COMMIT
+
+=== #34 (line 37)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT n_tup_ins, n_live_tup, n_dead_tup, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: n_tup_ins (int8 20) | n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20)
+row: 104 | 96 | 24 | 121
+tag: SELECT 1
+
+=== #36 (line 39)
+ANALYZE sc_t;
+--
+tag: ANALYZE
+
+=== #37 (line 40)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT n_live_tup, n_dead_tup, n_mod_since_analyze, last_analyze IS NOT NULL AS analyzed, analyze_count, vacuum_count FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20) | analyzed (bool 16) | analyze_count (int8 20) | vacuum_count (int8 20)
+row: 96 | 24 | 0 | t | 1 | 0
+tag: SELECT 1
+
+=== #39 (line 42)
+VACUUM sc_t;
+--
+tag: VACUUM
+
+=== #40 (line 43)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT n_live_tup, n_dead_tup, n_ins_since_vacuum, last_vacuum IS NOT NULL AS vacuumed, vacuum_count, analyze_count FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: n_live_tup (int8 20) | n_dead_tup (int8 20) | n_ins_since_vacuum (int8 20) | vacuumed (bool 16) | vacuum_count (int8 20) | analyze_count (int8 20)
+row: 96 | 0 | 0 | t | 1 | 1
+tag: SELECT 1
+
+=== #42 (line 45)
+VACUUM ANALYZE sc_t;
+--
+tag: VACUUM
+
+=== #43 (line 46)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT vacuum_count, analyze_count FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: vacuum_count (int8 20) | analyze_count (int8 20)
+row: 2 | 2
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT pg_stat_get_numscans('sc_t'::regclass), pg_stat_get_tuples_inserted('sc_t'::regclass), pg_stat_get_tuples_deleted('sc_t'::regclass), pg_stat_get_live_tuples('sc_t'::regclass), pg_stat_get_dead_tuples('sc_t'::regclass);
+--
+columns: pg_stat_get_numscans (int8 20) | pg_stat_get_tuples_inserted (int8 20) | pg_stat_get_tuples_deleted (int8 20) | pg_stat_get_live_tuples (int8 20) | pg_stat_get_dead_tuples (int8 20)
+row: 3 | 104 | 6 | 96 | 0
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT pg_stat_reset_single_table_counters('sc_t'::regclass);
+--
+columns: pg_stat_reset_single_table_counters (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT seq_scan, idx_scan, n_tup_ins, n_tup_upd, n_tup_del, n_live_tup, n_dead_tup, n_mod_since_analyze, n_ins_since_vacuum, vacuum_count, analyze_count FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: seq_scan (int8 20) | idx_scan (int8 20) | n_tup_ins (int8 20) | n_tup_upd (int8 20) | n_tup_del (int8 20) | n_live_tup (int8 20) | n_dead_tup (int8 20) | n_mod_since_analyze (int8 20) | n_ins_since_vacuum (int8 20) | vacuum_count (int8 20) | analyze_count (int8 20)
+row: 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT pg_stat_get_live_tuples('sc_t'::regclass), pg_stat_get_dead_tuples('sc_t'::regclass), pg_stat_get_numscans('sc_t'::regclass);
+--
+columns: pg_stat_get_live_tuples (int8 20) | pg_stat_get_dead_tuples (int8 20) | pg_stat_get_numscans (int8 20)
+row: 0 | 0 | 0
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT pg_stat_get_numscans(4000000000), pg_stat_get_live_tuples(4000000000), pg_stat_get_tuples_inserted(4000000000), pg_stat_get_last_analyze_time(4000000000) IS NULL;
+--
+columns: pg_stat_get_numscans (int8 20) | pg_stat_get_live_tuples (int8 20) | pg_stat_get_tuples_inserted (int8 20) | ?column? (bool 16)
+row: 0 | 0 | 0 | t
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT relname, heap_blks_read IS NOT NULL AS has_heap FROM pg_statio_user_tables WHERE relname = 'sc_t';
+--
+columns: relname (name 19) | has_heap (bool 16)
+row: sc_t | t
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT count(*) FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT count(*) FROM pg_stat_all_tables WHERE relname = 'sc_t';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT count(*) FROM pg_stat_sys_tables WHERE relname = 'sc_t';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT count(*) FROM pg_stat_user_indexes WHERE relname = 'sc_t';
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #56 (line 59)
+DROP TABLE sc_t;
+--
+tag: DROP TABLE
+
+=== #57 (line 60)
+SELECT count(*) FROM pg_stat_user_tables WHERE relname = 'sc_t';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

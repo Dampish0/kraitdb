@@ -1,4 +1,4 @@
-"""Run in the build tree with TEST_TMPDIR and KRAIT_PORT set.
+"""Run in the build tree with TEST_TMPDIR and RATTLEDB_PORT set.
 
 On Docker Desktop run 'python -B tests/ops/run.py clients' from Windows
 and 'python3 -B tests/ops/run.py local' in WSL. The clients mode relays
@@ -30,7 +30,7 @@ FORMATS = [("p", "stream", False, 0), ("t", "fetch", False, 0),
 
 def client(fmt, mode, slot, source):
     docker = ["docker", "run", "--rm", "--pull=never",
-              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=krait",
+              "--add-host=host.docker.internal:host-gateway", "-e", "PGUSER=rattledb",
               "-e", "PGHOST=host.docker.internal", "-e", f"PGPORT={PORT + source}", "postgres:17-alpine"]
     script = """set -eu
 d=$(mktemp -d)
@@ -55,7 +55,7 @@ def remote():
     # Keep the WSL side responsible for all process cleanup, even if a
     # Docker command fails while the primary is waiting for its archive.
     cmd = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-c",
-           f"cd {os.environ.get('KRAIT_BUILD_DIR', '~/src/kraitdb-ops')} && TEST_TMPDIR=$(mktemp -d) KRAIT_PORT={PORT} python3 -Bu tests/ops/run.py relay"]
+           f"cd {os.environ.get('RATTLEDB_BUILD_DIR', '~/src/rattledb-ops')} && TEST_TMPDIR=$(mktemp -d) RATTLEDB_PORT={PORT} python3 -Bu tests/ops/run.py relay"]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             for fmt, mode, slot, source in FORMATS:
@@ -85,6 +85,9 @@ def clients(relay):
         a.start()
         with connect(0) as c:
             query(c, "create table ops(id int primary key, v text); insert into ops select i,md5(i::text) from generate_series(1,500) i")
+            query(c, "create database ops2")
+            with connect(0, database="ops2") as o:
+                query(o, "create table ops(id int primary key, v text); insert into ops select i,'ops2' from generate_series(1,50) i")
             standby.backup()
             standby.start(0)
             standby.logged("streaming from")
@@ -110,6 +113,8 @@ def clients(relay):
                 with connect(1) as r:
                     assert checksum(r) == expected
                     assert scalar(r, "pg_is_in_recovery()") == "f"
+                with connect(1, database="ops2") as r:
+                    assert scalar(r, "count(*) from ops where v='ops2'") == "50"
                 b.stop()
                 print(f"-F{fmt} -X {mode} slot={slot} source={source} pg_verifybackup -n and restart {expected}", flush=True)
         standby.stop()
@@ -127,16 +132,16 @@ def activity():
             info = query(admin, "select state,query,backend_start is not null,xact_start is not null,"
                                 "query_start is not null,state_change is not null,wait_event,backend_xid" + sql).rows[0]
             assert info[:7] == ["idle in transaction", "begin; insert into leases values (1)", "t", "t", "t", "t", "ClientRead"], info
-            # A private write set gets its transaction ID when it is installed
-            # at commit, so backend_xid is NULL until then (docs/locks.md).
-            assert info[7] is None, info
+            # A private write set gets its transaction ID at its first write,
+            # as in PostgreSQL, long before it installs (docs/mvcc.md).
+            assert info[7] is not None and int(info[7]) > 0, info
             with connect(0, "observer") as watcher:
                 assert scalar(watcher, "query" + sql) == "<insufficient privilege>"
                 error(watcher, f"select pg_terminate_backend({pid})", "42501")
             assert scalar(admin, f"pg_terminate_backend({pid},5000)") == "t"
             assert scalar(admin, "count(*) from leases") == "0"
             with connect(0) as serialized:
-                # Upserts take the serialized path, which assigns the ID at once.
+                # Upserts also run privately and get their ID at the first write.
                 query(serialized, "begin; insert into leases values (2) on conflict do nothing", "T")
                 assert scalar(admin, f"backend_xid from pg_stat_activity where pid={serialized.backend_pid}"), "serialized xid"
                 query(serialized, "rollback")
@@ -183,7 +188,7 @@ def recovery():
             wait(lambda: int(scalar(c, "archived_count from pg_stat_archiver")) >= 1)
             query(c, "insert into ops values(2)")
             scalar(c, "pg_switch_wal()")
-            # Serialized (upsert) so backend_xid is known before commit.
+            # backend_xid is known from the first write on.
             query(c, "begin; insert into ops values(3),(4) on conflict do nothing", "T")
             with connect(0) as monitor:
                 xid = scalar(monitor, f"backend_xid from pg_stat_activity where pid={c.backend_pid}")
@@ -365,7 +370,7 @@ def streaming():
                     assert kind == "E" and b"C" + code.encode() + b"\0" in msg.body, (options, kind, msg.body)
             plain_start(0, here, here)
         # Kill the first start of a converted copy at random points.
-        rng = random.Random(int(os.environ.get("KRAIT_SEED", "7")))
+        rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "7")))
         b.db = dest
         kills = 0
         while True:
@@ -432,7 +437,7 @@ def before_end():
             query(c, "create table gone(i int); insert into gone values(1),(2)")
             early = scalar(c, "pg_current_wal_lsn()")
             scalar(c, "pg_create_restore_point('early')")
-            # Serialized (upsert) so backend_xid is known before commit.
+            # backend_xid is known from the first write on.
             query(c, "begin; insert into gone values(3) on conflict do nothing", "T")
             with connect(0) as monitor:
                 xid = scalar(monitor, f"backend_xid from pg_stat_activity where pid={c.backend_pid}")
@@ -488,7 +493,8 @@ def before_end():
         legacy = root / "legacy"
         shutil.copytree(b.db, legacy)
         control = (legacy / "krait.control").read_bytes()
-        assert len(control) == 37 and control[4:8] == struct.pack("<I", 2), control
+        # Version 3 (databases) keeps the version 2 layout.
+        assert len(control) == 37 and control[4:8] == struct.pack("<I", 3), control
         body = control[:4] + struct.pack("<I", 1) + control[8:25]
         (legacy / "krait.control").write_bytes(body + struct.pack("<I", crc32c(body)))
         result, _ = restore(legacy, root, dest, "time=" + after, n + 1)
@@ -496,6 +502,87 @@ def before_end():
         result, _ = restore(legacy, root, dest, "latest", n + 2)
         assert result.returncode == 0, result.stderr[-600:]
         print("time, xid, name and LSN targets before the backup end refused for a seed and a stopped standby")
+
+
+def out_of_order():
+    """Private writers get their IDs at the first write, so decisions can
+    come in the other order. PITR to such an ID stops exactly at its
+    decision, also when the backup ended between assignment and decision,
+    and when the two writers run in different databases."""
+    with cluster() as (a, b, r):
+        root = a.db.parent
+        dest = root / "archive"
+        a.start(None, "--wal-archive", dest)
+        with connect(0) as c:
+            query(c, "create table ids(who text)")
+            query(c, "create database other")
+        with connect(0, database="other") as o:
+            query(o, "create table ids(who text)")
+        with connect(0) as c, connect(0) as first, connect(0, database="other") as second:
+            query(first, "begin; insert into ids values ('first')", "T")
+            query(second, "begin; insert into ids values ('second')", "T")
+            early = int(query(first, "select txid_current()", "T").rows[0][0])
+            late = int(query(second, "select pg_current_xact_id()", "T").rows[0][0])
+            assert early < late, (early, late)
+            assert scalar(c, f"backend_xid from pg_stat_activity where pid={first.backend_pid}") == str(early)
+            b.backup()
+            query(second, "commit")
+            query(first, "commit")
+            query(c, "insert into ids values ('after')")
+            scalar(c, "pg_switch_wal()")
+            wait(lambda: int(scalar(c, "archived_count from pg_stat_archiver")) >= 1)
+        a.stop()
+        cases = [(early, True, ["first", "second"]), (early, False, ["second"]),
+                 (late, True, ["second"]), (late, False, [])]
+        for n, (xid, inclusive, rows) in enumerate(cases):
+            target = f"xid={xid}"
+            result, copy = restore(b.db, root, dest, target, 100 + n, inclusive)
+            assert result.returncode == 0, (target, inclusive, result.stderr[-600:])
+            r.db = copy
+            r.start(None, "--restore-from", dest, "--recovery-target", target, "--recovery-inclusive",
+                    "on" if inclusive else "off", "--recovery-action", "pause")
+            got = []
+            for where in ({}, {"database": "other"}):
+                with connect(2, **where) as restored:
+                    got += [row[0] for row in query(restored, "select who from ids").rows]
+            assert sorted(got) == rows, (target, inclusive, got)
+            r.stop()
+    print("xid targets decided out of ID order, across the backup end and two databases, recover exactly")
+
+
+def databases():
+    """PITR to a restore point between two CREATE DATABASE commands
+    recovers exactly the first; replay before the point also undoes a
+    DROP DATABASE that came after it."""
+    with cluster() as (a, b, r):
+        root = a.db.parent
+        dest = root / "archive"
+        a.start(None, "--wal-archive", dest)
+        with connect(0) as c:
+            query(c, "create database gone")
+            b.backup()
+            query(c, "create database first")
+            with connect(0, database="first") as f:
+                query(f, "create table t(i int); insert into t values(1)")
+            scalar(c, "pg_create_restore_point('between')")
+            query(c, "create database second")
+            query(c, "drop database gone")
+            scalar(c, "pg_switch_wal()")
+            wait(lambda: int(scalar(c, "archived_count from pg_stat_archiver")) >= 1)
+        a.stop()
+        for target, expected in (("name=between", ["first", "gone"]), ("latest", ["first", "second"])):
+            r.db = root / f"restore-{target.split('=')[0]}"
+            shutil.copytree(b.db, r.db)
+            r.start(None, "--restore-from", dest, "--recovery-target", target, "--recovery-action", "promote")
+            with connect(2) as restored:
+                names = [x[0] for x in query(restored, "select datname from pg_database where datname in "
+                                             "('first','second','gone') order by 1").rows]
+                assert names == expected, (target, names)
+            with connect(2, database="first") as f:
+                assert scalar(f, "count(*) from t") == "1"
+            r.stop()
+            print("restored", target, names)
+        print("PITR between two CREATE DATABASE commands recovered exactly the first")
 
 
 if __name__ == "__main__":
@@ -508,6 +595,10 @@ if __name__ == "__main__":
         before_end()
     if mode in ("local", "recovery", "all"):
         recovery()
+    if mode in ("local", "order", "all"):
+        out_of_order()
+    if mode in ("local", "databases", "all"):
+        databases()
     if mode in ("clients", "relay", "all"):
         if os.name == "nt":
             remote()

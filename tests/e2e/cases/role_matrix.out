@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 2)
 CREATE ROLE mx_group;
@@ -60,7 +60,7 @@ row: f
 tag: SELECT 1
 
 === #11 (line 13)
-SELECT has_table_privilege('krait','mx_data','SELECT');
+SELECT has_table_privilege('rattledb','mx_data','SELECT');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -100,7 +100,7 @@ row: f
 tag: SELECT 1
 
 === #17 (line 19)
-SELECT has_table_privilege('krait','mx_data','SELECT');
+SELECT has_table_privilege('rattledb','mx_data','SELECT');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -135,7 +135,7 @@ row: f
 tag: SELECT 1
 
 === #22 (line 24)
-SELECT has_table_privilege('krait','mx_data','SELECT WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','SELECT WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -175,7 +175,7 @@ row: f
 tag: SELECT 1
 
 === #28 (line 30)
-SELECT has_table_privilege('krait','mx_data','SELECT WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','SELECT WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -215,7 +215,7 @@ row: f
 tag: SELECT 1
 
 === #34 (line 36)
-SELECT has_table_privilege('krait','mx_data','SELECT');
+SELECT has_table_privilege('rattledb','mx_data','SELECT');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -250,7 +250,7 @@ row: f
 tag: SELECT 1
 
 === #39 (line 42)
-SELECT has_table_privilege('krait','mx_data','INSERT');
+SELECT has_table_privilege('rattledb','mx_data','INSERT');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -290,7 +290,7 @@ row: f
 tag: SELECT 1
 
 === #45 (line 48)
-SELECT has_table_privilege('krait','mx_data','INSERT');
+SELECT has_table_privilege('rattledb','mx_data','INSERT');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -325,7 +325,7 @@ row: f
 tag: SELECT 1
 
 === #50 (line 53)
-SELECT has_table_privilege('krait','mx_data','INSERT WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','INSERT WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -365,7 +365,7 @@ row: f
 tag: SELECT 1
 
 === #56 (line 59)
-SELECT has_table_privilege('krait','mx_data','INSERT WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','INSERT WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -405,7 +405,7 @@ row: f
 tag: SELECT 1
 
 === #62 (line 65)
-SELECT has_table_privilege('krait','mx_data','INSERT');
+SELECT has_table_privilege('rattledb','mx_data','INSERT');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -440,7 +440,7 @@ row: f
 tag: SELECT 1
 
 === #67 (line 71)
-SELECT has_table_privilege('krait','mx_data','UPDATE');
+SELECT has_table_privilege('rattledb','mx_data','UPDATE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -480,7 +480,7 @@ row: f
 tag: SELECT 1
 
 === #73 (line 77)
-SELECT has_table_privilege('krait','mx_data','UPDATE');
+SELECT has_table_privilege('rattledb','mx_data','UPDATE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -515,7 +515,7 @@ row: f
 tag: SELECT 1
 
 === #78 (line 82)
-SELECT has_table_privilege('krait','mx_data','UPDATE WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','UPDATE WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -555,7 +555,7 @@ row: f
 tag: SELECT 1
 
 === #84 (line 88)
-SELECT has_table_privilege('krait','mx_data','UPDATE WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','UPDATE WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -595,7 +595,7 @@ row: f
 tag: SELECT 1
 
 === #90 (line 94)
-SELECT has_table_privilege('krait','mx_data','UPDATE');
+SELECT has_table_privilege('rattledb','mx_data','UPDATE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -630,7 +630,7 @@ row: f
 tag: SELECT 1
 
 === #95 (line 100)
-SELECT has_table_privilege('krait','mx_data','DELETE');
+SELECT has_table_privilege('rattledb','mx_data','DELETE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -670,7 +670,7 @@ row: f
 tag: SELECT 1
 
 === #101 (line 106)
-SELECT has_table_privilege('krait','mx_data','DELETE');
+SELECT has_table_privilege('rattledb','mx_data','DELETE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -705,7 +705,7 @@ row: f
 tag: SELECT 1
 
 === #106 (line 111)
-SELECT has_table_privilege('krait','mx_data','DELETE WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','DELETE WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -745,7 +745,7 @@ row: f
 tag: SELECT 1
 
 === #112 (line 117)
-SELECT has_table_privilege('krait','mx_data','DELETE WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','DELETE WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -785,7 +785,7 @@ row: f
 tag: SELECT 1
 
 === #118 (line 123)
-SELECT has_table_privilege('krait','mx_data','DELETE');
+SELECT has_table_privilege('rattledb','mx_data','DELETE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -820,7 +820,7 @@ row: f
 tag: SELECT 1
 
 === #123 (line 129)
-SELECT has_table_privilege('krait','mx_data','TRUNCATE');
+SELECT has_table_privilege('rattledb','mx_data','TRUNCATE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -860,7 +860,7 @@ row: f
 tag: SELECT 1
 
 === #129 (line 135)
-SELECT has_table_privilege('krait','mx_data','TRUNCATE');
+SELECT has_table_privilege('rattledb','mx_data','TRUNCATE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -895,7 +895,7 @@ row: f
 tag: SELECT 1
 
 === #134 (line 140)
-SELECT has_table_privilege('krait','mx_data','TRUNCATE WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','TRUNCATE WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -935,7 +935,7 @@ row: f
 tag: SELECT 1
 
 === #140 (line 146)
-SELECT has_table_privilege('krait','mx_data','TRUNCATE WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','TRUNCATE WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -975,7 +975,7 @@ row: f
 tag: SELECT 1
 
 === #146 (line 152)
-SELECT has_table_privilege('krait','mx_data','TRUNCATE');
+SELECT has_table_privilege('rattledb','mx_data','TRUNCATE');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1010,7 +1010,7 @@ row: f
 tag: SELECT 1
 
 === #151 (line 158)
-SELECT has_table_privilege('krait','mx_data','REFERENCES');
+SELECT has_table_privilege('rattledb','mx_data','REFERENCES');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1050,7 +1050,7 @@ row: f
 tag: SELECT 1
 
 === #157 (line 164)
-SELECT has_table_privilege('krait','mx_data','REFERENCES');
+SELECT has_table_privilege('rattledb','mx_data','REFERENCES');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1085,7 +1085,7 @@ row: f
 tag: SELECT 1
 
 === #162 (line 169)
-SELECT has_table_privilege('krait','mx_data','REFERENCES WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','REFERENCES WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1125,7 +1125,7 @@ row: f
 tag: SELECT 1
 
 === #168 (line 175)
-SELECT has_table_privilege('krait','mx_data','REFERENCES WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','REFERENCES WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1165,7 +1165,7 @@ row: f
 tag: SELECT 1
 
 === #174 (line 181)
-SELECT has_table_privilege('krait','mx_data','REFERENCES');
+SELECT has_table_privilege('rattledb','mx_data','REFERENCES');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1200,7 +1200,7 @@ row: f
 tag: SELECT 1
 
 === #179 (line 187)
-SELECT has_table_privilege('krait','mx_data','TRIGGER');
+SELECT has_table_privilege('rattledb','mx_data','TRIGGER');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1240,7 +1240,7 @@ row: f
 tag: SELECT 1
 
 === #185 (line 193)
-SELECT has_table_privilege('krait','mx_data','TRIGGER');
+SELECT has_table_privilege('rattledb','mx_data','TRIGGER');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1275,7 +1275,7 @@ row: f
 tag: SELECT 1
 
 === #190 (line 198)
-SELECT has_table_privilege('krait','mx_data','TRIGGER WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','TRIGGER WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1315,7 +1315,7 @@ row: f
 tag: SELECT 1
 
 === #196 (line 204)
-SELECT has_table_privilege('krait','mx_data','TRIGGER WITH GRANT OPTION');
+SELECT has_table_privilege('rattledb','mx_data','TRIGGER WITH GRANT OPTION');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1355,7 +1355,7 @@ row: f
 tag: SELECT 1
 
 === #202 (line 210)
-SELECT has_table_privilege('krait','mx_data','TRIGGER');
+SELECT has_table_privilege('rattledb','mx_data','TRIGGER');
 --
 columns: has_table_privilege (bool 16)
 row: t
@@ -1390,7 +1390,7 @@ row: f
 tag: SELECT 1
 
 === #207 (line 216)
-SELECT has_schema_privilege('krait','public','CREATE');
+SELECT has_schema_privilege('rattledb','public','CREATE');
 --
 columns: has_schema_privilege (bool 16)
 row: t
@@ -1430,7 +1430,7 @@ row: f
 tag: SELECT 1
 
 === #213 (line 222)
-SELECT has_schema_privilege('krait','public','CREATE');
+SELECT has_schema_privilege('rattledb','public','CREATE');
 --
 columns: has_schema_privilege (bool 16)
 row: t
@@ -1465,7 +1465,7 @@ row: f
 tag: SELECT 1
 
 === #218 (line 227)
-SELECT has_schema_privilege('krait','public','CREATE WITH GRANT OPTION');
+SELECT has_schema_privilege('rattledb','public','CREATE WITH GRANT OPTION');
 --
 columns: has_schema_privilege (bool 16)
 row: t
@@ -1505,7 +1505,7 @@ row: f
 tag: SELECT 1
 
 === #224 (line 233)
-SELECT has_schema_privilege('krait','public','CREATE WITH GRANT OPTION');
+SELECT has_schema_privilege('rattledb','public','CREATE WITH GRANT OPTION');
 --
 columns: has_schema_privilege (bool 16)
 row: t
@@ -1545,197 +1545,197 @@ row: f
 tag: SELECT 1
 
 === #230 (line 239)
-SELECT has_schema_privilege('krait','public','CREATE');
+SELECT has_schema_privilege('rattledb','public','CREATE');
 --
 columns: has_schema_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #231 (line 241)
-SELECT has_database_privilege('mx_group','krait','CREATE');
+SELECT has_database_privilege('mx_group','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #232 (line 242)
-SELECT has_database_privilege('mx_reader','krait','CREATE');
+SELECT has_database_privilege('mx_reader','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #233 (line 243)
-SELECT has_database_privilege('mx_set','krait','CREATE');
+SELECT has_database_privilege('mx_set','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #234 (line 244)
-SELECT has_database_privilege('mx_other','krait','CREATE');
+SELECT has_database_privilege('mx_other','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #235 (line 245)
-SELECT has_database_privilege('krait','krait','CREATE');
+SELECT has_database_privilege('rattledb','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #236 (line 246)
-GRANT CREATE ON database krait TO mx_group WITH GRANT OPTION;
+GRANT CREATE ON database rattledb TO mx_group WITH GRANT OPTION;
 --
 tag: GRANT
 
 === #237 (line 247)
-SELECT has_database_privilege('mx_group','krait','CREATE');
+SELECT has_database_privilege('mx_group','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #238 (line 248)
-SELECT has_database_privilege('mx_reader','krait','CREATE');
+SELECT has_database_privilege('mx_reader','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #239 (line 249)
-SELECT has_database_privilege('mx_set','krait','CREATE');
+SELECT has_database_privilege('mx_set','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #240 (line 250)
-SELECT has_database_privilege('mx_other','krait','CREATE');
+SELECT has_database_privilege('mx_other','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #241 (line 251)
-SELECT has_database_privilege('krait','krait','CREATE');
+SELECT has_database_privilege('rattledb','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #242 (line 252)
-SELECT has_database_privilege('mx_group','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_group','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #243 (line 253)
-SELECT has_database_privilege('mx_reader','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_reader','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #244 (line 254)
-SELECT has_database_privilege('mx_set','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_set','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #245 (line 255)
-SELECT has_database_privilege('mx_other','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_other','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #246 (line 256)
-SELECT has_database_privilege('krait','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('rattledb','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #247 (line 257)
-REVOKE GRANT OPTION FOR CREATE ON database krait FROM mx_group;
+REVOKE GRANT OPTION FOR CREATE ON database rattledb FROM mx_group;
 --
 tag: REVOKE
 
 === #248 (line 258)
-SELECT has_database_privilege('mx_group','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_group','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #249 (line 259)
-SELECT has_database_privilege('mx_reader','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_reader','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #250 (line 260)
-SELECT has_database_privilege('mx_set','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_set','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #251 (line 261)
-SELECT has_database_privilege('mx_other','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('mx_other','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #252 (line 262)
-SELECT has_database_privilege('krait','krait','CREATE WITH GRANT OPTION');
+SELECT has_database_privilege('rattledb','rattledb','CREATE WITH GRANT OPTION');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #253 (line 263)
-REVOKE CREATE ON database krait FROM mx_group;
+REVOKE CREATE ON database rattledb FROM mx_group;
 --
 tag: REVOKE
 
 === #254 (line 264)
-SELECT has_database_privilege('mx_group','krait','CREATE');
+SELECT has_database_privilege('mx_group','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #255 (line 265)
-SELECT has_database_privilege('mx_reader','krait','CREATE');
+SELECT has_database_privilege('mx_reader','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #256 (line 266)
-SELECT has_database_privilege('mx_set','krait','CREATE');
+SELECT has_database_privilege('mx_set','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #257 (line 267)
-SELECT has_database_privilege('mx_other','krait','CREATE');
+SELECT has_database_privilege('mx_other','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #258 (line 268)
-SELECT has_database_privilege('krait','krait','CREATE');
+SELECT has_database_privilege('rattledb','rattledb','CREATE');
 --
 columns: has_database_privilege (bool 16)
 row: t
@@ -1775,7 +1775,7 @@ row: f
 tag: SELECT 1
 
 === #264 (line 274)
-SELECT has_column_privilege('krait','mx_data','a','SELECT');
+SELECT has_column_privilege('rattledb','mx_data','a','SELECT');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -1810,7 +1810,7 @@ row: f
 tag: SELECT 1
 
 === #269 (line 279)
-SELECT has_column_privilege('krait','mx_data','a','SELECT WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','a','SELECT WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -1845,7 +1845,7 @@ row: f
 tag: SELECT 1
 
 === #274 (line 284)
-SELECT has_column_privilege('krait','mx_data','b','SELECT');
+SELECT has_column_privilege('rattledb','mx_data','b','SELECT');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -1880,7 +1880,7 @@ row: f
 tag: SELECT 1
 
 === #279 (line 289)
-SELECT has_column_privilege('krait','mx_data','b','SELECT WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','b','SELECT WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -1920,7 +1920,7 @@ row: f
 tag: SELECT 1
 
 === #285 (line 295)
-SELECT has_column_privilege('krait','mx_data','a','SELECT');
+SELECT has_column_privilege('rattledb','mx_data','a','SELECT');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -1960,7 +1960,7 @@ row: f
 tag: SELECT 1
 
 === #291 (line 301)
-SELECT has_column_privilege('krait','mx_data','a','INSERT');
+SELECT has_column_privilege('rattledb','mx_data','a','INSERT');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -1995,7 +1995,7 @@ row: f
 tag: SELECT 1
 
 === #296 (line 306)
-SELECT has_column_privilege('krait','mx_data','a','INSERT WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','a','INSERT WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2030,7 +2030,7 @@ row: f
 tag: SELECT 1
 
 === #301 (line 311)
-SELECT has_column_privilege('krait','mx_data','b','INSERT');
+SELECT has_column_privilege('rattledb','mx_data','b','INSERT');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2065,7 +2065,7 @@ row: f
 tag: SELECT 1
 
 === #306 (line 316)
-SELECT has_column_privilege('krait','mx_data','b','INSERT WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','b','INSERT WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2105,7 +2105,7 @@ row: f
 tag: SELECT 1
 
 === #312 (line 322)
-SELECT has_column_privilege('krait','mx_data','a','INSERT');
+SELECT has_column_privilege('rattledb','mx_data','a','INSERT');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2145,7 +2145,7 @@ row: f
 tag: SELECT 1
 
 === #318 (line 328)
-SELECT has_column_privilege('krait','mx_data','a','UPDATE');
+SELECT has_column_privilege('rattledb','mx_data','a','UPDATE');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2180,7 +2180,7 @@ row: f
 tag: SELECT 1
 
 === #323 (line 333)
-SELECT has_column_privilege('krait','mx_data','a','UPDATE WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','a','UPDATE WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2215,7 +2215,7 @@ row: f
 tag: SELECT 1
 
 === #328 (line 338)
-SELECT has_column_privilege('krait','mx_data','b','UPDATE');
+SELECT has_column_privilege('rattledb','mx_data','b','UPDATE');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2250,7 +2250,7 @@ row: f
 tag: SELECT 1
 
 === #333 (line 343)
-SELECT has_column_privilege('krait','mx_data','b','UPDATE WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','b','UPDATE WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2290,7 +2290,7 @@ row: f
 tag: SELECT 1
 
 === #339 (line 349)
-SELECT has_column_privilege('krait','mx_data','a','UPDATE');
+SELECT has_column_privilege('rattledb','mx_data','a','UPDATE');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2330,7 +2330,7 @@ row: f
 tag: SELECT 1
 
 === #345 (line 355)
-SELECT has_column_privilege('krait','mx_data','a','REFERENCES');
+SELECT has_column_privilege('rattledb','mx_data','a','REFERENCES');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2365,7 +2365,7 @@ row: f
 tag: SELECT 1
 
 === #350 (line 360)
-SELECT has_column_privilege('krait','mx_data','a','REFERENCES WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','a','REFERENCES WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2400,7 +2400,7 @@ row: f
 tag: SELECT 1
 
 === #355 (line 365)
-SELECT has_column_privilege('krait','mx_data','b','REFERENCES');
+SELECT has_column_privilege('rattledb','mx_data','b','REFERENCES');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2435,7 +2435,7 @@ row: f
 tag: SELECT 1
 
 === #360 (line 370)
-SELECT has_column_privilege('krait','mx_data','b','REFERENCES WITH GRANT OPTION');
+SELECT has_column_privilege('rattledb','mx_data','b','REFERENCES WITH GRANT OPTION');
 --
 columns: has_column_privilege (bool 16)
 row: t
@@ -2475,189 +2475,189 @@ row: f
 tag: SELECT 1
 
 === #366 (line 376)
-SELECT has_column_privilege('krait','mx_data','a','REFERENCES');
+SELECT has_column_privilege('rattledb','mx_data','a','REFERENCES');
 --
 columns: has_column_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #367 (line 377)
-REVOKE TEMP ON DATABASE krait FROM PUBLIC;
+REVOKE TEMP ON DATABASE rattledb FROM PUBLIC;
 --
 tag: REVOKE
 
 === #368 (line 378)
-SELECT has_database_privilege('mx_group','krait','TEMP');
+SELECT has_database_privilege('mx_group','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #369 (line 379)
-SELECT has_database_privilege('mx_reader','krait','TEMP');
+SELECT has_database_privilege('mx_reader','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #370 (line 380)
-SELECT has_database_privilege('mx_set','krait','TEMP');
+SELECT has_database_privilege('mx_set','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #371 (line 381)
-SELECT has_database_privilege('mx_other','krait','TEMP');
+SELECT has_database_privilege('mx_other','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #372 (line 382)
-SELECT has_database_privilege('krait','krait','TEMP');
+SELECT has_database_privilege('rattledb','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #373 (line 383)
-GRANT TEMP ON DATABASE krait TO mx_group;
+GRANT TEMP ON DATABASE rattledb TO mx_group;
 --
 tag: GRANT
 
 === #374 (line 384)
-SELECT has_database_privilege('mx_group','krait','TEMP');
+SELECT has_database_privilege('mx_group','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #375 (line 385)
-SELECT has_database_privilege('mx_reader','krait','TEMP');
+SELECT has_database_privilege('mx_reader','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #376 (line 386)
-SELECT has_database_privilege('mx_set','krait','TEMP');
+SELECT has_database_privilege('mx_set','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #377 (line 387)
-SELECT has_database_privilege('mx_other','krait','TEMP');
+SELECT has_database_privilege('mx_other','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #378 (line 388)
-SELECT has_database_privilege('krait','krait','TEMP');
+SELECT has_database_privilege('rattledb','rattledb','TEMP');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #379 (line 389)
-REVOKE TEMP ON DATABASE krait FROM mx_group;
+REVOKE TEMP ON DATABASE rattledb FROM mx_group;
 --
 tag: REVOKE
 
 === #380 (line 390)
-GRANT TEMP ON DATABASE krait TO PUBLIC;
+GRANT TEMP ON DATABASE rattledb TO PUBLIC;
 --
 tag: GRANT
 
 === #381 (line 391)
-REVOKE CONNECT ON DATABASE krait FROM PUBLIC;
+REVOKE CONNECT ON DATABASE rattledb FROM PUBLIC;
 --
 tag: REVOKE
 
 === #382 (line 392)
-SELECT has_database_privilege('mx_group','krait','CONNECT');
+SELECT has_database_privilege('mx_group','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #383 (line 393)
-SELECT has_database_privilege('mx_reader','krait','CONNECT');
+SELECT has_database_privilege('mx_reader','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #384 (line 394)
-SELECT has_database_privilege('mx_set','krait','CONNECT');
+SELECT has_database_privilege('mx_set','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #385 (line 395)
-SELECT has_database_privilege('mx_other','krait','CONNECT');
+SELECT has_database_privilege('mx_other','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #386 (line 396)
-SELECT has_database_privilege('krait','krait','CONNECT');
+SELECT has_database_privilege('rattledb','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #387 (line 397)
-GRANT CONNECT ON DATABASE krait TO mx_group;
+GRANT CONNECT ON DATABASE rattledb TO mx_group;
 --
 tag: GRANT
 
 === #388 (line 398)
-SELECT has_database_privilege('mx_group','krait','CONNECT');
+SELECT has_database_privilege('mx_group','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #389 (line 399)
-SELECT has_database_privilege('mx_reader','krait','CONNECT');
+SELECT has_database_privilege('mx_reader','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #390 (line 400)
-SELECT has_database_privilege('mx_set','krait','CONNECT');
+SELECT has_database_privilege('mx_set','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #391 (line 401)
-SELECT has_database_privilege('mx_other','krait','CONNECT');
+SELECT has_database_privilege('mx_other','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: f
 tag: SELECT 1
 
 === #392 (line 402)
-SELECT has_database_privilege('krait','krait','CONNECT');
+SELECT has_database_privilege('rattledb','rattledb','CONNECT');
 --
 columns: has_database_privilege (bool 16)
 row: t
 tag: SELECT 1
 
 === #393 (line 403)
-REVOKE CONNECT ON DATABASE krait FROM mx_group;
+REVOKE CONNECT ON DATABASE rattledb FROM mx_group;
 --
 tag: REVOKE
 
 === #394 (line 404)
-GRANT CONNECT ON DATABASE krait TO PUBLIC;
+GRANT CONNECT ON DATABASE rattledb TO PUBLIC;
 --
 tag: GRANT
 
@@ -2746,21 +2746,21 @@ row: f
 tag: SELECT 1
 
 === #407 (line 417)
-SELECT pg_has_role('krait','mx_reader','USAGE');
+SELECT pg_has_role('rattledb','mx_reader','USAGE');
 --
 columns: pg_has_role (bool 16)
 row: t
 tag: SELECT 1
 
 === #408 (line 418)
-SELECT pg_has_role('krait','mx_set','USAGE');
+SELECT pg_has_role('rattledb','mx_set','USAGE');
 --
 columns: pg_has_role (bool 16)
 row: t
 tag: SELECT 1
 
 === #409 (line 419)
-SELECT pg_has_role('krait','mx_group','USAGE');
+SELECT pg_has_role('rattledb','mx_group','USAGE');
 --
 columns: pg_has_role (bool 16)
 row: t
@@ -2851,21 +2851,21 @@ row: f
 tag: SELECT 1
 
 === #422 (line 432)
-SELECT pg_has_role('krait','mx_reader','MEMBER');
+SELECT pg_has_role('rattledb','mx_reader','MEMBER');
 --
 columns: pg_has_role (bool 16)
 row: t
 tag: SELECT 1
 
 === #423 (line 433)
-SELECT pg_has_role('krait','mx_set','MEMBER');
+SELECT pg_has_role('rattledb','mx_set','MEMBER');
 --
 columns: pg_has_role (bool 16)
 row: t
 tag: SELECT 1
 
 === #424 (line 434)
-SELECT pg_has_role('krait','mx_group','MEMBER');
+SELECT pg_has_role('rattledb','mx_group','MEMBER');
 --
 columns: pg_has_role (bool 16)
 row: t
@@ -2956,21 +2956,21 @@ row: f
 tag: SELECT 1
 
 === #437 (line 447)
-SELECT pg_has_role('krait','mx_reader','SET');
+SELECT pg_has_role('rattledb','mx_reader','SET');
 --
 columns: pg_has_role (bool 16)
 row: t
 tag: SELECT 1
 
 === #438 (line 448)
-SELECT pg_has_role('krait','mx_set','SET');
+SELECT pg_has_role('rattledb','mx_set','SET');
 --
 columns: pg_has_role (bool 16)
 row: t
 tag: SELECT 1
 
 === #439 (line 449)
-SELECT pg_has_role('krait','mx_group','SET');
+SELECT pg_has_role('rattledb','mx_group','SET');
 --
 columns: pg_has_role (bool 16)
 row: t

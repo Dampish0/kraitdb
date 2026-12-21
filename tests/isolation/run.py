@@ -32,11 +32,19 @@ create role iso_reader;
 grant select on iso_pair to iso_reader;
 alter table iso_pair enable row level security;
 create policy iso_positive on iso_pair using (v > 0);
-create policy iso_even on iso_pair as restrictive using (k < 10)
+create policy iso_even on iso_pair as restrictive using (k < 10);
+create sequence iso_seq;
+create table iso_serial(id serial primary key, v int);
+create table iso_ident(id int generated always as identity primary key, v int);
+create extension if not exists btree_gist;
+create table iso_room(room int, during int4range, exclude using gist (room with =, during with &&));
+create table iso_hash(k int, exclude using hash (k with =));
+create table iso_late(r int4range, exclude using gist (r with &&) deferrable initially deferred)
 """
 CLEAN = ("drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
-         "drop table iso_pair; drop sequence iso_counter; drop role iso_reader")
-RESET = "delete from iso_defer; delete from iso_child; delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
+         "drop table iso_pair; drop sequence iso_counter; drop role iso_reader; drop sequence iso_seq; "
+         "drop table iso_serial; drop table iso_ident; drop table iso_room; drop table iso_hash; drop table iso_late")
+RESET = "delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); delete from iso_defer; delete from iso_child; delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
 VISIBLE = "select k,v from iso_pair where k<10 order by k"
 BALANCE = "select sum(v) from iso_pair where k<10"
 
@@ -169,9 +177,145 @@ def schedules():
     yield "timeout", [("r","begin"),("r",change),("s","set lock_timeout='60ms'"),("s",change),("r","rollback")]
     yield "downgrade", [("r","begin"),("r",row+"share"),("r","savepoint x"),("r",row+"update"),
         ("r","rollback to x"),("s",row+"share nowait"),("s",row+"update nowait"),("r","rollback")]
+    rooms = "select room, during from iso_room order by room, during"
+    for decision in ("commit", "rollback"):
+        for label, first, second, probe in [
+            ("exclude-gist", "insert into iso_room values (1,'[1,5)')", "insert into iso_room values (1,'[3,8)')", rooms),
+            ("exclude-hash", "insert into iso_hash values (1)", "insert into iso_hash values (1)", "select k from iso_hash"),
+            ("exclude-move", "update iso_room set during='[20,30)' where room=9", "insert into iso_room values (9,'[25,26)')", rooms),
+            ("exclude-delete", "delete from iso_room where room=9", "insert into iso_room values (9,'[2,4)')", rooms),
+            ("exclude-vacate", "update iso_room set during='[20,30)' where room=9", "insert into iso_room values (9,'[1,2)')", rooms),
+        ]:
+            yield label + "/" + decision, [("w", "begin"), ("w", first),
+                ("r", "@wait " + second), ("w", decision), ("r", "@drain"), ("s", probe)]
+        yield "exclude-deferred/" + decision, [("w", "begin"), ("w", "insert into iso_late values ('[1,5)')"),
+            ("r", "begin"), ("r", "insert into iso_late values ('[3,8)')"), ("r", "@wait commit"),
+            ("w", decision), ("r", "@drain"), ("s", "select r from iso_late order by r")]
+    yield "exclude-disjoint", [("w", "begin"), ("w", "insert into iso_room values (1,'[1,5)')"),
+        ("r", "insert into iso_room values (1,'[5,8)')"), ("r", "insert into iso_room values (2,'[1,5)')"),
+        ("r", "insert into iso_room values (9,'[3,4)')"), ("w", "commit"), ("s", rooms)]
+    yield "exclude-own", [("r", "begin"), ("r", "insert into iso_room values (1,'[1,5)')"),
+        ("r", "savepoint x"), ("r", "insert into iso_room values (1,'[2,3)')"), ("r", "rollback to x"),
+        ("r", "insert into iso_room values (1,'[5,6)')"), ("s", "insert into iso_room values (2,'[1,9)')"),
+        ("r", "commit"), ("s", rooms)]
+    room = lambda r, span: f"insert into iso_room values ({r},'{span}')"
+    # Two waiters on one owner proceed independently once it rolls back.
+    yield "exclude-waiters", [("w", "begin"), ("w", room(1, "[1,10)")), ("r", "begin"),
+        ("r", "@wait " + room(1, "[2,3)")), ("s", "begin"), ("s", "@wait " + room(1, "[5,6)")),
+        ("w", "rollback"), ("r", "@drain"), ("s", "@drain"), ("r", "@wait " + room(1, "[5,7)")),
+        ("s", "commit"), ("r", "@drain"), ("r", "rollback"), ("w", rooms)]
+    yield "exclude-timeout", [("w", "begin"), ("w", room(1, "[1,5)")),
+        ("s", "set lock_timeout='60ms'"), ("s", room(1, "[3,8)")), ("s", "reset lock_timeout"),
+        ("s", "set statement_timeout='60ms'"), ("s", room(1, "[2,3)")), ("s", "reset statement_timeout"),
+        ("w", "commit"), ("s", rooms)]
+    yield "exclude-deadlock", [("r", "set deadlock_timeout='200ms'"), ("r", "begin"), ("s", "begin"),
+        ("r", room(1, "[1,5)")), ("s", room(2, "[1,5)")), ("r", "@wait " + room(2, "[3,8)")),
+        ("s", "@wait " + room(1, "[3,8)")), ("r", "@drain"), ("s", "@drain"), ("s", "commit"),
+        ("r", "rollback"), ("w", rooms)]
+    yield "exclude-savepoint", [("r", "begin"), ("r", room(1, "[0,1)")), ("r", "savepoint x"),
+        ("r", room(1, "[1,5)")), ("s", "@wait " + room(1, "[3,8)")), ("r", "rollback to x"),
+        ("s", "@drain"), ("r", room(1, "[20,21)")), ("r", "commit"), ("w", rooms)]
     yield "deadlock", [("r","set deadlock_timeout='200ms'"),("r","begin"),("s","begin"),
         ("r",change),("s",other),("r","@wait "+other),("s","@wait "+change),
         ("r","@drain"),("s","@drain"),("s","commit"),("r","rollback"),("w",PAIR)]
+    yield from counters()
+    yield from upserts()
+    yield from xids()
+    yield from waits()
+
+
+def counters():
+    """nextval is not transactional: values are never handed out twice,
+    whatever the outcome of the transaction that took them."""
+    seq = "select nextval('iso_seq')"
+    for level in ("begin", RR):
+        yield "seq/abort/" + level, [("r", level), ("r", seq), ("w", "begin"), ("w", seq),
+            ("r", "rollback"), ("w", seq), ("w", "commit"), ("s", "select currval('iso_seq')"),
+            ("s", seq), ("r", "select lastval()"), ("r", "select currval('iso_seq')"),
+            ("s", "select last_value,is_called from iso_seq")]
+        for table in ("iso_serial", "iso_ident"):
+            ins = f"insert into {table}(v) values(1) returning id"
+            yield f"seq/{table}/{level}", [("w", f"delete from {table}"), ("r", level), ("r", ins), ("w", level), ("w", ins),
+                ("s", ins), ("r", "rollback"), ("w", ins), ("w", "commit"), ("s", ins),
+                ("s", f"select id,v from {table} order by id")]
+    yield "seq/setval", [("r", "begin"), ("r", "select setval('iso_seq',100)"), ("w", seq),
+        ("r", "rollback"), ("w", seq), ("s", "select setval('iso_seq',7,false)"), ("w", seq),
+        ("w", "select last_value,is_called from iso_seq")]
+    yield "seq/readonly", [("r", "begin read only"), ("r", seq), ("r", "rollback"),
+        ("r", "begin read only"), ("r", "select setval('iso_seq',1)"), ("r", "rollback")]
+
+
+def upserts():
+    """Speculative insertion: wait for an in-progress inserter or updater,
+    then update or insert; repeatable read fails when the row it would
+    update is invisible to its snapshot."""
+    new = "insert into iso_pair values(5,1,'u') on conflict(k) do update set v=iso_pair.v+excluded.v returning k,v"
+    old = "insert into iso_pair values(1,1,'u') on conflict(k) do update set v=iso_pair.v+excluded.v returning k,v"
+    nothing = "insert into iso_pair values(5,1,'u') on conflict do nothing returning k"
+    for label, level in (("rc", "begin"), ("rr", RR)):
+        for decision in ("commit", "rollback"):
+            # Both orders: the second session upserts after the first.
+            yield f"upsert/{label}/insert/{decision}", [("r", level), ("s", level), ("s", PAIR),
+                ("r", new), ("s", "@wait " + new), ("r", decision), ("s", "@drain"), ("s", "commit"), ("w", PAIR)]
+            yield f"upsert/{label}/nothing/{decision}", [("r", level), ("s", level), ("s", PAIR),
+                ("r", new), ("s", "@wait " + nothing), ("r", decision), ("s", "@drain"), ("s", "commit"), ("w", PAIR)]
+            for kind, first in (("update", "update iso_pair set v=v+1 where k=1"),
+                                ("delete", "delete from iso_pair where k=1"),
+                                ("upsert", old)):
+                yield f"upsert/{label}/{kind}/{decision}", [("r", level), ("s", level), ("s", PAIR),
+                    ("r", first), ("s", "@wait " + old), ("r", decision), ("s", "@drain"),
+                    ("s", PAIR), ("s", "commit"), ("w", PAIR)]
+        yield f"upsert/{label}/invisible", [("s", level), ("s", PAIR),
+            ("w", "insert into iso_pair values(5,9,'w')"), ("s", nothing), ("s", "rollback"),
+            ("s", level), ("s", PAIR), ("w", "update iso_pair set v=v+1 where k=1"), ("s", old),
+            ("s", "rollback"), ("w", PAIR)]
+    yield "upsert/twice", [("r", "insert into iso_pair values(5,1,'a'),(5,2,'b') on conflict(k) do update set v=excluded.v"),
+        ("r", "insert into iso_pair values(5,1,'a'),(5,2,'b') on conflict do nothing returning k,v"),
+        ("r", PAIR)]
+    yield "upsert/where", [("r", "insert into iso_pair values(1,5,'x') on conflict(k) do update set v=99 where iso_pair.v>100 returning v"),
+        ("r", "insert into iso_pair values(1,5,'x') on conflict(k) do update set v=excluded.v+iso_pair.v where iso_pair.v<100 returning k,v,payload"),
+        ("r", "insert into iso_pair values(1,5,'x') on conflict on constraint iso_pair_pkey do nothing"),
+        ("r", PAIR)]
+
+
+def xids():
+    """A transaction ID is assigned at the first write, or by txid_current()."""
+    assigned = "select txid_current_if_assigned() is not null"
+    have = "select count(*) from pg_stat_activity where backend_xid is not null"
+    yield "xid/first_write", [("r", "begin"), ("r", assigned), ("r", PAIR), ("r", assigned),
+        ("w", "begin"), ("w", "update iso_pair set v=v+1 where k=1"), ("w", assigned), ("s", have),
+        ("r", "insert into iso_pair values(5,5,'x')"), ("r", assigned), ("s", have),
+        ("r", "select txid_current() = txid_current_if_assigned()"),
+        ("r", "select pg_current_xact_id()::text = txid_current()::text"),
+        ("w", "rollback"), ("r", "commit"), ("s", have), ("r", assigned)]
+    yield "xid/explicit", [("r", "begin"), ("r", "select txid_current() > 0"), ("r", assigned),
+        ("s", have), ("r", "rollback"), ("r", "select txid_current_if_assigned()"),
+        ("r", "begin"), ("r", "select k from iso_pair where k=1 for share"), ("r", assigned), ("r", "rollback")]
+    # Switching to serialized execution (here for DDL) keeps the ID.
+    mine = "select backend_xid::text = (select x::text from iso_x) from pg_stat_activity where pid = pg_backend_pid()"
+    yield "xid/fallback", [("r", "begin"), ("r", "select txid_current() > 0"),
+        ("r", "create temp table iso_x as select txid_current() as x"),
+        ("r", "select x = txid_current_if_assigned() from iso_x"), ("r", mine),
+        ("r", "select x = txid_current() from iso_x"), ("r", "rollback")]
+
+
+def waits():
+    """Row waiters: the first holds the tuple lock and waits on the
+    holder's ID; later ones queue on the tuple lock."""
+    change = "update iso_pair set v=v+1 where k=1"
+    events = "select wait_event_type,wait_event from pg_stat_activity where wait_event_type='Lock' order by wait_event"
+    table = ("select locktype,mode,granted,count(*) from pg_locks where locktype in ('tuple','transactionid') "
+             "group by 1,2,3 order by 1,2,3")
+    yield "wait/row", [("r", "begin"), ("r", change), ("s", "begin"), ("s", "@wait " + change),
+        ("w", "begin"), ("w", "@wait " + change), ("m", events), ("m", table),
+        ("r", "rollback"), ("s", "@drain"), ("m", events), ("m", table), ("s", "commit"), ("w", "@drain"),
+        ("w", "commit"), ("m", table)]
+    ins = "insert into iso_pair values(5,1,'x')"
+    yield "wait/key", [("r", "begin"), ("r", ins), ("s", "@wait " + ins), ("m", events), ("m", table),
+        ("r", "commit"), ("s", "@drain")]
+    yield "wait/share", [("r", "begin"), ("r", "select k from iso_pair where k=1 for share"),
+        ("s", "begin"), ("s", "@wait " + change), ("m", events), ("m", table),
+        ("r", "commit"), ("s", "@drain"), ("s", "rollback")]
 
 
 def run(conn, sql):
@@ -187,7 +331,8 @@ def run(conn, sql):
     rows = []
     for r in result:
         if r.error:
-            assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01"), (sql, r.error)
+            assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01",
+                                    "21000", "55000", "25006", "25P02", "23P01", "57014"), (sql, r.error)
             rows.append(r.error["C"])
         else:
             rows.append(r.rows if r.columns else r.tag)
@@ -207,15 +352,16 @@ def main():
     connect = lambda: pgclient.connect("127.0.0.1", args.port, timeout=3)
     with connect() as admin:
         version = admin.parameters["server_version"]
-        if args.record and ("Krait" in version or not version.startswith("17.")):
+        if args.record and ("rattleDB" in version or not version.startswith("17.")):
             parser.error("record only on PostgreSQL 17")
         run(admin, SETUP)
         try:
             for name, steps in schedules():
                 run(admin, RESET)
                 with ExitStack() as stack:
-                    sessions = {n: stack.enter_context(connect()) for n in "rsw"}
-                    pool = stack.enter_context(ThreadPoolExecutor(2))
+                    names = sorted(set("rsw") | {n for n, _ in steps})
+                    sessions = {n: stack.enter_context(connect()) for n in names}
+                    pool = stack.enter_context(ThreadPoolExecutor(3))
                     waits = {}
                     results = []
                     for i, (n, sql) in enumerate(steps):

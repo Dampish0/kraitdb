@@ -1,0 +1,348 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP DATABASE IF EXISTS e2e_setdb WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+-- setup
+DROP ROLE IF EXISTS e2e_setr;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+CREATE ROLE e2e_setr LOGIN;
+--
+tag: CREATE ROLE
+
+=== #4 (line 8)
+CREATE DATABASE e2e_setdb;
+--
+tag: CREATE DATABASE
+
+=== #5 (line 9)
+ALTER DATABASE e2e_setdb SET extra_float_digits = 1;
+--
+tag: ALTER DATABASE
+
+=== #6 (line 10)
+ALTER DATABASE e2e_setdb SET search_path = db_path;
+--
+tag: ALTER DATABASE
+
+=== #7 (line 11)
+ALTER DATABASE e2e_setdb SET statement_timeout = '11s';
+--
+tag: ALTER DATABASE
+
+=== #8 (line 12)
+ALTER DATABASE e2e_setdb SET lock_timeout = '5s';
+--
+tag: ALTER DATABASE
+
+=== #9 (line 13)
+ALTER DATABASE e2e_setdb SET TimeZone = 'America/Chicago';
+--
+tag: ALTER DATABASE
+
+=== #10 (line 14)
+ALTER ROLE e2e_setr SET extra_float_digits = 2;
+--
+tag: ALTER ROLE
+
+=== #11 (line 15)
+ALTER ROLE e2e_setr SET search_path = role_path;
+--
+tag: ALTER ROLE
+
+=== #12 (line 16)
+ALTER ROLE e2e_setr SET lock_timeout = '7s';
+--
+tag: ALTER ROLE
+
+=== #13 (line 17)
+ALTER ROLE e2e_setr IN DATABASE e2e_setdb SET extra_float_digits = 3;
+--
+tag: ALTER ROLE
+
+=== #14 (line 18)
+ALTER ROLE e2e_setr IN DATABASE e2e_setdb SET TimeZone = 'Asia/Tokyo';
+--
+tag: ALTER ROLE
+
+=== #15 (line 19)
+-- connect e2e_setdb e2e_setr
+--
+connected
+
+=== #16 (line 20)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 3
+tag: SHOW
+
+=== #17 (line 21)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: role_path
+tag: SHOW
+
+=== #18 (line 22)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 11s
+tag: SHOW
+
+=== #19 (line 23)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text 25)
+row: 7s
+tag: SHOW
+
+=== #20 (line 24)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: Asia/Tokyo
+tag: SHOW
+
+=== #21 (line 25)
+SET extra_float_digits = 0;
+--
+tag: SET
+
+=== #22 (line 26)
+SET search_path = elsewhere;
+--
+tag: SET
+
+=== #23 (line 27)
+SET statement_timeout = 0;
+--
+tag: SET
+
+=== #24 (line 28)
+SET TimeZone = 'UTC';
+--
+tag: SET
+
+=== #25 (line 29)
+RESET extra_float_digits;
+--
+tag: RESET
+
+=== #26 (line 30)
+RESET search_path;
+--
+tag: RESET
+
+=== #27 (line 31)
+RESET statement_timeout;
+--
+tag: RESET
+
+=== #28 (line 32)
+RESET TimeZone;
+--
+tag: RESET
+
+=== #29 (line 33)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 3
+tag: SHOW
+
+=== #30 (line 34)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: role_path
+tag: SHOW
+
+=== #31 (line 35)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 11s
+tag: SHOW
+
+=== #32 (line 36)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: Asia/Tokyo
+tag: SHOW
+
+=== #33 (line 37)
+SET lock_timeout = '1s';
+--
+tag: SET
+
+=== #34 (line 38)
+SET extra_float_digits = 0;
+--
+tag: SET
+
+=== #35 (line 39)
+RESET ALL;
+--
+tag: RESET
+
+=== #36 (line 40)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text 25)
+row: 7s
+tag: SHOW
+
+=== #37 (line 41)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 3
+tag: SHOW
+
+=== #38 (line 42)
+SET TimeZone TO DEFAULT;
+--
+tag: SET
+
+=== #39 (line 43)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: Asia/Tokyo
+tag: SHOW
+
+=== #40 (line 44)
+-- connect e2e_setdb
+--
+connected
+
+=== #41 (line 45)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 1
+tag: SHOW
+
+=== #42 (line 46)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: db_path
+tag: SHOW
+
+=== #43 (line 47)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: America/Chicago
+tag: SHOW
+
+=== #44 (line 48)
+SET extra_float_digits = 0;
+--
+tag: SET
+
+=== #45 (line 49)
+RESET extra_float_digits;
+--
+tag: RESET
+
+=== #46 (line 50)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 1
+tag: SHOW
+
+=== #47 (line 51)
+-- connect rattledb e2e_setr
+--
+connected
+
+=== #48 (line 52)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 2
+tag: SHOW
+
+=== #49 (line 53)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: role_path
+tag: SHOW
+
+=== #50 (line 54)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 0
+tag: SHOW
+
+=== #51 (line 55)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text 25)
+row: 7s
+tag: SHOW
+
+=== #52 (line 56)
+-- connect rattledb
+--
+connected
+
+=== #53 (line 57)
+ALTER ROLE e2e_setr IN DATABASE e2e_setdb RESET ALL;
+--
+tag: ALTER ROLE
+
+=== #54 (line 58)
+-- connect e2e_setdb e2e_setr
+--
+connected
+
+=== #55 (line 59)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 2
+tag: SHOW
+
+=== #56 (line 60)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: America/Chicago
+tag: SHOW
+
+=== #57 (line 61)
+-- connect rattledb
+--
+connected
+
+=== #58 (line 62)
+DROP DATABASE e2e_setdb;
+--
+tag: DROP DATABASE
+
+=== #59 (line 63)
+ALTER ROLE e2e_setr RESET ALL;
+--
+tag: ALTER ROLE
+
+=== #60 (line 64)
+DROP ROLE e2e_setr;
+--
+tag: DROP ROLE

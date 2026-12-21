@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 1)
 CREATE FUNCTION pc_sign(n int) RETURNS text LANGUAGE plpgsql AS $$ BEGIN IF n<0 THEN RETURN 'negative'; ELSIF n=0 THEN RETURN 'zero'; ELSIF n>0 THEN RETURN 'positive'; ELSE RETURN 'missing'; END IF; END $$;

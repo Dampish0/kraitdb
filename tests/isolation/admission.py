@@ -1,4 +1,4 @@
-"""Krait-only scheduling assertions on a disposable snapshot-enabled node."""
+"""rattleDB-only scheduling assertions on a disposable snapshot-enabled node."""
 from contextlib import ExitStack
 from pathlib import Path
 import select
@@ -55,7 +55,7 @@ def schema_pin(connect):
     """DDL from a routine or trigger publishes a new generation without
     the top-level barrier. An RR reader must keep the definitions of its
     cut, or fail cleanly; never wrong rows or XX001. PostgreSQL would
-    block the DDL on locks instead, so these are Krait-only."""
+    block the DDL on locks instead, so these are rattleDB-only."""
     w, a = connect(), connect()
     ok(w, "create table pin_t(i int); insert into pin_t values (1),(2)")
     ok(w, "create function pin_add() returns int language plpgsql as "

@@ -1,0 +1,153 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP DATABASE IF EXISTS e2e_qdb WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+CREATE DATABASE e2e_qdb;
+--
+tag: CREATE DATABASE
+
+=== #3 (line 6)
+-- connect e2e_qdb
+--
+connected
+
+=== #4 (line 7)
+CREATE TABLE qd_t(a int, b text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+INSERT INTO qd_t VALUES (1,'x'),(2,'y');
+--
+tag: INSERT 0 2
+
+=== #6 (line 9)
+SELECT current_database();
+--
+columns: current_database (name 19)
+row: e2e_qdb
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT e2e_qdb.public.qd_t.a FROM qd_t ORDER BY 1;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #8 (line 11)
+SELECT e2e_qdb.public.qd_t.* FROM qd_t ORDER BY a;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x
+row: 2 | y
+tag: SELECT 2
+
+=== #9 (line 12)
+SELECT count(*) FROM e2e_qdb.public.qd_t;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT a FROM e2e_qdb.public.qd_t WHERE e2e_qdb.public.qd_t.b = 'y';
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT rattledb.public.qd_t.a FROM qd_t;
+--
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.a [position 8]
+
+=== #12 (line 15)
+SELECT rattledb.public.qd_t.* FROM qd_t;
+--
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.* [position 8]
+
+=== #13 (line 16)
+SELECT * FROM rattledb.public.qd_t;
+--
+ERROR 0A000 cross-database references are not implemented: "rattledb.public.qd_t" [position 15]
+
+=== #14 (line 17)
+SELECT   rattledb.public.qd_t.b FROM e2e_qdb.public.qd_t;
+--
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.b [position 10]
+
+=== #15 (line 18)
+INSERT INTO rattledb.public.qd_t VALUES (3,'z');
+--
+ERROR 0A000 cross-database references are not implemented: "rattledb.public.qd_t" [position 13]
+
+=== #16 (line 21)
+-- multi
+SELECT 1 AS a; SELECT * FROM rattledb.public.qd_t; SELECT 2;
+-- end
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 0A000 cross-database references are not implemented: "rattledb.public.qd_t" [position 30]
+
+=== #17 (line 24)
+-- multi
+SELECT 1 AS a; SELECT rattledb.public.qd_t.a FROM qd_t; SELECT 2;
+-- end
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 0A000 cross-database references are not implemented: rattledb.public.qd_t.a [position 23]
+
+=== #18 (line 26)
+SELECT count(*) FROM qd_t;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #19 (line 27)
+-- connect rattledb
+--
+connected
+
+=== #20 (line 28)
+CREATE TABLE qd_t(a int);
+--
+tag: CREATE TABLE
+
+=== #21 (line 29)
+SELECT e2e_qdb.public.qd_t.a FROM qd_t;
+--
+ERROR 0A000 cross-database references are not implemented: e2e_qdb.public.qd_t.a [position 8]
+
+=== #22 (line 30)
+SELECT * FROM e2e_qdb.public.qd_t;
+--
+ERROR 0A000 cross-database references are not implemented: "e2e_qdb.public.qd_t" [position 15]
+
+=== #23 (line 31)
+SELECT rattledb.public.qd_t.a FROM qd_t;
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #24 (line 32)
+DROP TABLE qd_t;
+--
+tag: DROP TABLE
+
+=== #25 (line 33)
+DROP DATABASE e2e_qdb;
+--
+tag: DROP DATABASE

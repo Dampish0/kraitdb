@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 CREATE TABLE rg_copy (id int PRIMARY KEY,v text);
@@ -133,7 +133,7 @@ tag: SELECT 7
 -- stdin "11\tdup\n1\tno\n"
 COPY rg_copy FROM STDIN;
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_copy_pkey"
+ERROR 23505 duplicate key value violates unique constraint "rg_copy_pkey" [DETAIL: Key (id)=(1) already exists.]
 
 === #17 (line 28)
 SELECT * FROM rg_copy ORDER BY id;

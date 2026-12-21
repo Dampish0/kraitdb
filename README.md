@@ -1,9 +1,9 @@
-# Krait
+# rattleDB
 
 A relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with formal verification.
 
 > [!WARNING]
-> Krait now persists tables and recovers committed transactions from WAL. It is experimental. Keep backups and avoid production data.
+> rattleDB now persists tables and recovers committed transactions from WAL. It is experimental. Keep backups and avoid production data.
 
 ## Goals
 
@@ -13,7 +13,7 @@ A relational database, compatible with PostgreSQL, written from scratch in [Ratt
 - **Available.** Fast crash recovery, streaming replication to hot standbys, and later automatic failover.
 - **Proved where it matters.** Every crate is proved memory safe. Protocol decoders and storage codecs are proved panic-free, and MVCC visibility and B+tree invariants get functional proofs.
 
-Krait isn't affiliated with or endorsed by the PostgreSQL Global Development Group or Anthropic. It shares no code with PostgreSQL.
+rattleDB isn't affiliated with or endorsed by the PostgreSQL Global Development Group or Anthropic. It shares no code with PostgreSQL.
 
 Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rattle imposes, and the milestones.
 
@@ -21,12 +21,14 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 
 | Milestone | Scope | State |
 |---|---|---|
-| M0: skeleton | Bazel module, pinned toolchain, `kraitd` accepts connections | ✅ |
+| M0: skeleton | Bazel module, pinned toolchain, `rattled` accepts connections | ✅ |
 | M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
 | M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md) and [row locks](docs/locks.md) |
+| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md), upserts, [sequences](docs/dml.md#sequences), early transaction IDs, [row locks](docs/locks.md) and [hash, GIN and GiST](docs/indexes.md); SERIALIZABLE still runs in series (no SSI) |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | Operations | [WAL archiving, point-in-time recovery, pg_basebackup and activity](docs/backup.md) | Experimental |
+| Databases | [Several databases per cluster: CREATE/ALTER/DROP DATABASE, templates, login routing, CONNECT privilege](docs/databases.md) | Experimental |
+| Statistics | [ANALYZE, durable `pg_statistic`/`pg_stats`, `pg_stat_*` table and index counters, `pg_stat_statements`, VACUUM options](docs/statistics.md) | Experimental |
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
@@ -34,9 +36,9 @@ Clients use [simple and extended queries, prepared statements, COPY and cancella
 
 See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
 
-See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, savepoints, upserts, deferrable constraints and equality exclusions. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
+See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, [hash, GIN and GiST indexes](docs/indexes.md), savepoints, upserts, deferrable constraints and exclusion constraints. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
 
-PostgreSQL 17.11 and durable Krait passed all 7,838 [end-to-end statements](tests/e2e) in 89 files and 123 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,851 of 3,919 statements, retaining all 3,837 prior matches. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 126 schedules.
+PostgreSQL 17.11 and durable rattleDB passed all 8,953 [end-to-end statements](tests/e2e) in 103 files and 133 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,882 of 3,919 statements. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 182 schedules.
 
 Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 
@@ -48,8 +50,8 @@ You need x86-64 Linux with AVX2 (WSL 2 works), git, gcc, Bazelisk installed as `
 
 ```sh
 mkdir -p ~/src && cd ~/src
-git clone https://github.com/Dampish0/kraitdb
-cd kraitdb
+git clone https://github.com/Dampish0/rattledb
+cd rattledb
 tools/setup-toolchain.sh /path/to/rattle   # checks the compiler's SHA-256
 bazel build //crates/...                    # compiles and proves
 bazel test //crates/...
@@ -58,7 +60,7 @@ bazel test //crates/...
 The first build checks the standard library's proofs, which takes several minutes. Then run the proved server:
 
 ```sh
-bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data
+bazel-bin/crates/rattled/rattled --listen 127.0.0.1:5432 --data ./rattledb-data
 psql -h 127.0.0.1 -U postgres -c "SELECT version()"
 ```
 
@@ -67,9 +69,13 @@ Use a missing or empty data directory for a new cluster. Restart with the same p
 **Without `--hba`, anyone who can reach the server can claim the bootstrap superuser.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then configure SQL logins or supply a users file.
 
 ```sh
-bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data \
-    --hba krait_hba.conf --users krait_users.conf
+bazel-bin/crates/rattled/rattled --listen 127.0.0.1:5432 --data ./rattledb-data \
+    --hba rattledb_hba.conf --users rattledb_users.conf
 ```
+
+## Releases and container
+
+Prebuilt Linux x86-64 binaries are on the [releases page](https://github.com/Dampish0/rattledb/releases) with SHA-256 checksums. The [container image](docs/container.md) `ghcr.io/dampish0/rattledb` is built `FROM scratch`, runs as non-root and starts only with mounted access rules.
 
 ## Layout
 
@@ -81,7 +87,7 @@ bazel-bin/crates/kraitd/kraitd --listen 127.0.0.1:5432 --data ./krait-data \
 | `crates/engine` | The catalog, binding and type resolution, evaluation, and statement execution |
 | `crates/store`, `crates/storage`, `crates/wal` | Transactions, heaps, buffer pool, WAL and recovery |
 | `crates/repl` | WAL streaming, online backup, retention, timelines and synchronous commit |
-| `crates/kraitd` | The server |
+| `crates/rattled` | The server |
 | `tests/e2e` | End-to-end tests whose expected output is recorded from PostgreSQL 17 |
 | `docs/DESIGN.md` | Architecture, constraints, milestones, open questions |
 | `docs/milestones/` | Each milestone's plan and progress log |

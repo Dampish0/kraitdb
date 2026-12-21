@@ -1,4 +1,4 @@
-//! Krait's page, file and heap layer. The engine supplies WAL append and flush.
+//! rattleDB's page, file and heap layer. The engine supplies WAL append and flush.
 
 pub mod page;
 pub mod heap_page;

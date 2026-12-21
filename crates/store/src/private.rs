@@ -126,6 +126,7 @@ impl Txn {
 
     fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
         if !self.pending() {
+            self.assign_xid()?;
             let root = self.view()?.clone();
             let meter = match &self.private.meter {
                 Some(m) => m.clone(),
@@ -181,7 +182,23 @@ impl Txn {
     pub fn reserve(&self,index:u32,key:Vec<u8>) -> Result<(),SqlError> {
         if let Some(l) = &self.locks {
             if self.private.enabled && !self.temp.contains(index) {
+                // An inserter has its ID before it can wait, as in PostgreSQL.
+                self.assign_xid()?;
                 l.acquire(Resource::Key(index,key),locks::UPDATE,locks::WAIT,"unique index")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Wait until no transaction holds `key` exclusively, keeping no grant,
+    /// as PostgreSQL's XactLockTableWait takes and drops a ShareLock. Two
+    /// waiters on one owner therefore never queue behind each other.
+    pub fn await_key(&self,index:u32,key:Vec<u8>) -> Result<(),SqlError> {
+        if let Some(l) = &self.locks {
+            if self.private.enabled && !self.temp.contains(index) {
+                let mark = l.manager.mark(l.pid);
+                l.acquire(Resource::Key(index,key),locks::SHARE,locks::WAIT,"exclusion constraint")?;
+                l.manager.rewind(l.pid,mark);
             }
         }
         Ok(())
@@ -246,16 +263,51 @@ impl Txn {
         if self.temp.contains(rel) || synthetic(tid) { return Ok(same); }
         let Some(view) = &self.snapshot else { return Ok(same); };
         let id = view.row_id(rel,tid).ok_or_else(corrupt)?;
+        if self.private.enabled || self.owner.is_some() { self.assign_xid()?; }
         if !l.acquire(Resource::Row(rel,id.generation,id.slot),mode,how,name)? { return Ok(None); }
         // Our own version is authoritative; nobody else could change it.
         if self.private.touched.contains(&(rel,tid)) { return Ok(same); }
         let latest = self.latest(l)?;
         match latest.follow(view,rel,tid)? {
             Some((_,false)) => Ok(same),
+            None if l.repeatable => Err(locks::deleted()),
             _ if l.repeatable => Err(locks::stale()),
             None => Ok(None),
             Some((t,true)) => Ok(Some((t,Some(latest.get(rel,t)?.ok_or_else(corrupt)?)))),
         }
+    }
+
+    /// Whether this transaction's snapshot has a row at `tid`. A row an
+    /// upsert found in a newer root may have moved after the snapshot was
+    /// refreshed; the caller then refreshes and probes again.
+    pub fn knows_row(&self,rel:u32,tid:Tid) -> bool {
+        if self.locks.is_none() || self.temp.contains(rel) || synthetic(tid) { return true; }
+        self.snapshot.as_ref().map_or(true,|view| view.row_id(rel,tid).is_some())
+    }
+
+    /// Whether this transaction's snapshot sees the latest committed
+    /// version of the row at `tid` (its own changes count as seen). ON
+    /// CONFLICT on REPEATABLE READ must not act on a conflicting version
+    /// its snapshot cannot see: PostgreSQL raises 40001 there.
+    pub fn sees_latest(&self,rel:u32,tid:Tid) -> Result<bool,SqlError> {
+        let Some(l) = &self.locks else { return Ok(true); };
+        if !self.private.enabled || self.temp.contains(rel) || synthetic(tid) { return Ok(true); }
+        if self.private.touched.contains(&(rel,tid)) { return Ok(true); }
+        let view = self.view()?;
+        let latest = self.latest(l)?;
+        if latest.changes().csn == view.changes().csn { return Ok(true); }
+        Ok(latest.same_version(view,rel,tid))
+    }
+
+    /// Release locks taken since `mark` (from Txn::lock_mark) while keeping
+    /// staged changes, e.g. key reservations of an upsert that found a
+    /// conflicting row and will lock it instead.
+    pub fn release_locks(&self,mark:usize) {
+        if let Some(l) = &self.locks { l.manager.rewind(l.pid,mark); }
+    }
+
+    pub fn lock_mark(&self) -> usize {
+        self.locks.as_ref().map_or(0,|l|l.manager.mark(l.pid))
     }
 
     /// Translate private savepoints before replaying their next change.

@@ -1,0 +1,141 @@
+//! GIN operator classes as entry sets. A row stores one physical pair per
+//! distinct entry; a query asks for all or any of a set of entries.
+use super::*;
+
+const LONGEST: usize = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class { JsonbOps, JsonbPathOps, ArrayOps }
+
+/// Which rows a qualifying operator can match, before recheck.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Need {
+    /// Rows holding every entry. Never empty.
+    All(Vec<Vec<u8>>),
+    /// Rows holding at least one entry. Empty matches nothing.
+    Any(Vec<Vec<u8>>),
+    /// Every indexed (non-NULL) row of the column.
+    Full,
+}
+
+/// Marker of a row with no other entry: an empty array, an array of only
+/// NULLs, or a jsonb document without scalars.
+pub const EMPTY: &[u8] = b"Z";
+
+fn bounded(mut entry: Vec<u8>) -> Vec<u8> {
+    if entry.len() > LONGEST {
+        let h = fnv64(&[&entry]);
+        entry = vec![b'H'];
+        entry.extend_from_slice(&h.to_be_bytes());
+    }
+    entry
+}
+
+fn elements(v: &Value) -> Res<Vec<Vec<u8>>> {
+    let Value::Array(t, a) = v else { return Err(SqlError::new("42804", "GIN array_ops needs an array".to_string())); };
+    let mut out = Vec::new();
+    for x in a.unnest().flatten() {
+        let mut e = vec![b'E'];
+        e.extend_from_slice(&canonical(*t, x)?);
+        out.push(bounded(e));
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+fn texts(v: &Value) -> Res<Vec<Vec<u8>>> {
+    let Value::Array(_, a) = v else { return Err(SqlError::new("42804", "expected text[]".to_string())); };
+    let mut out = Vec::new();
+    for x in a.unnest().flatten() {
+        match x {
+            Value::Text(s) => out.push(types::Jsonb::gin_key(s)),
+            _ => return Err(SqlError::new("42804", "expected text[]".to_string())),
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// Distinct sorted entries of a column value. NULL is not indexed.
+pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
+    match (class, v) {
+        (_, Value::Null) => Ok(Vec::new()),
+        (Class::ArrayOps, _) => {
+            let mut e = elements(v)?;
+            if e.is_empty() { e.push(EMPTY.to_vec()); }
+            Ok(e)
+        }
+        (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
+        _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
+    }
+}
+
+/// None if the class cannot serve `column OP q`. A NULL query matches
+/// nothing, since every supported operator is strict.
+pub fn query(class: Class, op: &str, q: &Value) -> Res<Option<Need>> {
+    if q.is_null() { return Ok(Some(Need::Any(Vec::new()))); }
+    let all = |e: Vec<Vec<u8>>| if e.is_empty() { Need::Full } else { Need::All(e) };
+    Ok(Some(match (class, op, q) {
+        (Class::ArrayOps, "&&", _) => Need::Any(elements(q)?),
+        (Class::ArrayOps, "@>", _) => all(elements(q)?),
+        (Class::ArrayOps, "<@", _) => {
+            let mut e = elements(q)?;
+            e.push(EMPTY.to_vec());
+            Need::Any(e)
+        }
+        (Class::ArrayOps, "=", _) => {
+            let e = elements(q)?;
+            if e.is_empty() { Need::Any(vec![EMPTY.to_vec()]) } else { Need::All(e) }
+        }
+        (Class::JsonbOps | Class::JsonbPathOps, "@>", Value::Jsonb(j)) => all(j.gin_query(class == Class::JsonbPathOps)),
+        (Class::JsonbOps, "?", Value::Text(s)) => Need::All(vec![types::Jsonb::gin_key(s)]),
+        (Class::JsonbOps, "?|", _) => Need::Any(texts(q)?),
+        (Class::JsonbOps, "?&", _) => all(texts(q)?),
+        _ => return Ok(None),
+    }))
+}
+
+pub fn spec() -> Vec<btree::Column> {
+    vec![btree::Column::new(Type::Int2, false), btree::Column::new(Type::Bytea, false)]
+}
+
+/// Physical keys of one key column (`column` is its position).
+pub fn keys(class: Class, column: usize, v: &Value) -> Res<Vec<Vec<Value>>> {
+    let n = i16::try_from(column).map_err(|_| SqlError::new("54011", "too many index columns".to_string()))?;
+    Ok(entries(class, v)?.into_iter().map(|e| vec![Value::Int2(n), Value::Bytea(e)]).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use types::Array;
+
+    fn ints(v: &[Option<i32>]) -> Value {
+        let a = Array::new(vec![(v.len() as i32, 1)], v.iter().map(|x| x.map(Value::Int4)).collect()).unwrap();
+        Value::Array(Type::Int4, Box::new(a))
+    }
+
+    #[test]
+    fn arrays() {
+        let row = entries(Class::ArrayOps, &ints(&[Some(1), Some(2), Some(2), None])).unwrap();
+        assert!(row.len() == 2);
+        assert!(entries(Class::ArrayOps, &ints(&[None])).unwrap() == vec![EMPTY.to_vec()]);
+        assert!(entries(Class::ArrayOps, &Value::Null).unwrap().is_empty());
+        assert!(query(Class::ArrayOps, "@>", &ints(&[])).unwrap() == Some(Need::Full));
+        assert!(query(Class::ArrayOps, "&&", &ints(&[])).unwrap() == Some(Need::Any(Vec::new())));
+        let Some(Need::Any(e)) = query(Class::ArrayOps, "<@", &ints(&[Some(1)])).unwrap() else { panic!() };
+        assert!(e.len() == 2 && e.contains(&EMPTY.to_vec()));
+        assert!(query(Class::ArrayOps, "?", &ints(&[])).unwrap().is_none());
+    }
+
+    #[test]
+    fn jsonb() {
+        let d = Value::Jsonb(types::Jsonb::parse(r#"{"a":[1,"b"]}"#).unwrap());
+        let row = entries(Class::JsonbOps, &d).unwrap();
+        let Some(Need::All(q)) = query(Class::JsonbOps, "?", &Value::Text("a".to_string())).unwrap() else { panic!() };
+        assert!(q.iter().all(|e| row.contains(e)));
+        assert!(query(Class::JsonbPathOps, "?", &Value::Text("a".to_string())).unwrap().is_none());
+    }
+}

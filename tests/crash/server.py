@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|analyze|dml|concurrent|writers|readers|bulk|serial|upserts|databases|busy|upgrade|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -20,11 +20,11 @@ sys.path.insert(0, str(E2E))
 import pgclient
 from protocol import bind, done, execute, parse, sync, transcript
 
-PORT = int(os.environ.get("KRAIT_PORT", "47361"))
-if os.environ.get("KRAIT_SEED"):
-    random.seed(int(os.environ["KRAIT_SEED"]))
+PORT = int(os.environ.get("RATTLEDB_PORT", "47361"))
+if os.environ.get("RATTLEDB_SEED"):
+    random.seed(int(os.environ["RATTLEDB_SEED"]))
 ADDR = f"0.0.0.0:{PORT}"
-CMD = [str(ROOT / "bazel-bin/crates/kraitd/kraitd"), "--listen", ADDR,
+CMD = [str(ROOT / "bazel-bin/crates/rattled/rattled"), "--listen", ADDR,
        "--buffers", "2", "--data"]
 
 
@@ -37,7 +37,7 @@ def server(root, stop=signal.SIGTERM, env=None, buffers="2"):
     log = root / "log"
     with log.open("wb") as out:
         cmd = [*CMD[:-3], "--buffers", buffers, "--data"]
-        archive = ["--wal-archive", root / "archive"] if os.getenv("KRAIT_TEST_ARCHIVE") else []
+        archive = ["--wal-archive", root / "archive"] if os.getenv("RATTLEDB_TEST_ARCHIVE") else []
         proc = subprocess.Popen([*cmd, root / "db", *archive], stdout=out, stderr=out,
                                 env=None if env is None else {**os.environ, **env})
         try:
@@ -202,7 +202,7 @@ def objects(root):
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.
         query(c, "delete from parent")
-        assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","krait"]]
+        assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","rattledb"]]
         error(c, "insert into source(i) values(0)", "23514")
         query(c, "set role object_reader")
         assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
@@ -228,7 +228,7 @@ def restart(root):
     other.mkdir()
     (other / "sentinel").touch()
     refused = subprocess.run([*CMD, other], capture_output=True, timeout=10)
-    assert refused.returncode != 0 and b"not a Krait cluster" in refused.stderr
+    assert refused.returncode != 0 and b"not a rattleDB cluster" in refused.stderr
     assert list(other.iterdir()) == [other / "sentinel"]
     with server(root), connect() as c:
         query(c, """create table items(id int, v varchar(3) not null, obsolete bool);
@@ -562,6 +562,123 @@ def dml(root, n):
     print(n, "DML crashes passed,", len(seen), "distinct values,", acks, "ACKs,", len(committed), "committed")
 
 
+def analyze(root, n):
+    """Kill during ANALYZE and VACUUM ANALYZE. Statistics are all-or-nothing and acked ones survive.
+
+    A second database `st_db2`, copied from rattledb, has the same relation OIDs
+    but its own statistics and toggles btree_gist while the server is killed:
+    the opclasses follow the durable extension record of each database."""
+    import threading
+    acked = 0
+    target = None
+    # btree_gist in st_db2: True/False once a toggle was acknowledged.
+    ext = {"state": None}
+    exclusions = [0]
+
+    def verify_ext(c, d):
+        # rattledb keeps btree_gist and its exclusion constraint across every kill.
+        assert query(c, "select count(*) from pg_extension where extname='btree_gist'").rows == [["1"]]
+        assert query(c, "select count(*) from pg_opclass where opcname='gist_int4_ops'").rows == [["1"]]
+        k = exclusions[0] = exclusions[0] + 1
+        query(c, f"insert into sx values ({k}, '[1,5)')")
+        error(c, f"insert into sx values ({k}, '[3,9)')", "23P01")
+        query(c, "create index st_gist on st using gist (k); drop index st_gist")
+        installed = query(d, "select count(*) from pg_extension where extname='btree_gist'").rows[0][0] == "1"
+        if ext["state"] is not None:
+            assert installed == ext["state"], (installed, ext)
+        opclasses = query(d, "select count(*) from pg_opclass where opcname='gist_int4_ops'").rows
+        assert opclasses == [["1" if installed else "0"]], (opclasses, installed)
+        if installed:
+            query(d, "create index st_gist on st using gist (k); drop index st_gist")
+        else:
+            error(d, "create index st_gist on st using gist (k)", "42704")
+        # st_db2 analyzed its own, different contents: rattledb's pg_stats never shows them.
+        assert query(d, "select n_distinct from pg_stats where tablename='st' and attname='k'").rows == [["-1"]]
+        return installed
+
+    def verify(c):
+        rows = query(c, "select attname, n_distinct, null_frac from pg_stats where tablename='st' order by attname").rows
+        if not acked:
+            assert len(rows) in (0, 2), rows
+            return
+        assert rows == [["id", "-1", "0"], ["k", "-0.2", "0"]], rows
+        tuples = query(c, "select reltuples from pg_class where relname='st'").rows
+        assert tuples == [["100"]], tuples
+        # Like PostgreSQL, a crash discards the cumulative counters (they restart at zero),
+        # while the statistics themselves (pg_statistic, reltuples) are durable.
+        count, stamp = query(c, "select analyze_count, last_analyze is null from pg_stat_user_tables where relname='st'").rows[0]
+        assert (count, stamp) == ("0", "t"), (count, stamp)
+        if target is not None:
+            # Twenty values, five rows each: the default target keeps all 20 as most common,
+            # target 7 keeps 7. Statistics from before the SET STATISTICS may still be there.
+            got = query(c, "select array_length(most_common_vals::text::int[], 1) from pg_stats where tablename='st' and attname='k'").rows
+            assert got in ([["7"]], [["20"]]), got
+
+    with server(root):
+        with connect() as c:
+            query(c, "create table st(id int primary key, k int); insert into st select g, g % 20 from generate_series(1, 100) g")
+            query(c, "create extension btree_gist; create table sx(k int, r int4range, exclude using gist (k with =, r with &&))")
+        with connect_to("postgres") as p:
+            query(p, "create database st_db2 template rattledb")
+        with connect_to("st_db2") as d:
+            assert query(d, "select count(*) from pg_extension where extname='btree_gist'").rows == [["1"]]
+            query(d, "drop table sx; update st set k = id; analyze st")
+    for step in range(n):
+        with server(root) as proc, connect() as c, connect_to("st_db2") as d:
+            verify(c)
+            installed = verify_ext(c, d)
+            toggle = "drop extension btree_gist" if installed else "create extension btree_gist"
+            toggled = {}
+
+            def flip():
+                try:
+                    with connect_to("st_db2") as e:
+                        response = e.query(toggle)
+                        toggled["ok"] = not any(r.error for r in response)
+                except Exception:
+                    toggled["ok"] = False
+            flipper = threading.Thread(target=flip)
+            flipper.start()
+            statement = "analyze st" if step % 2 else "vacuum analyze st"
+            state = {}
+
+            def run():
+                try:
+                    with connect() as d:
+                        response = d.query(statement)
+                        state["ok"] = not any(r.error for r in response)
+                except Exception:
+                    state["ok"] = False
+            worker = threading.Thread(target=run)
+            worker.start()
+            time.sleep(random.random() * .02)
+            if step % 3 == 0:
+                worker.join()
+                if state.get("ok"):
+                    acked += 1
+                if step % 6 == 0:
+                    query(c, "alter table st alter column k set statistics 7")
+                    target = 7
+            if step % 4 == 0:
+                flipper.join()
+            proc.kill()
+            assert proc.wait(30) == -signal.SIGKILL
+            worker.join()
+            flipper.join()
+            if state.get("ok") and step % 3 != 0:
+                acked += 1
+            ext["state"] = (not installed) if toggled.get("ok") else None
+    with server(root), connect() as c, connect_to("st_db2") as d:
+        verify(c)
+        verify_ext(c, d)
+        query(c, "analyze st")
+        rows = query(c, "select attname from pg_stats where tablename='st'").rows
+        assert len(rows) == 2, rows
+        got = query(c, "select array_length(most_common_vals::text::int[], 1) from pg_stats where tablename='st' and attname='k'").rows
+        assert got == [["7" if target else "20"]], (got, target)
+    print(n, "ANALYZE crashes passed,", acked, "acked analyses")
+
+
 def readers(root):
     """Kill with two old guards, a committed transfer and an incomplete one."""
     with server(root) as proc, connect() as w, connect() as r, connect() as s:
@@ -641,7 +758,7 @@ def bulk(root):
     big_rows = [["20000", str(20000 * 20001 // 2), "2"]]
     base_rows = [["8000", str(8000 * 8001 // 2), "1"]]
     restore = "delete from big where id > 8000; update big set pad=repeat('a',200); vacuum big"
-    with server(root, env={"KRAIT_SNAPSHOT_BYTES": "32000000", "KRAIT_SNAPSHOT_CHECK": "1"},
+    with server(root, env={"RATTLEDB_SNAPSHOT_BYTES": "32000000", "RATTLEDB_SNAPSHOT_CHECK": "1"},
                 buffers="1000"), \
             connect() as c, connect() as o:
         query(c, "create table big(id int primary key, pad text); create table small(k int primary key, v int)")
@@ -761,9 +878,431 @@ def concurrent(root):
               "exact counters,", total, "FK races,", len(inserted), "insert wins,", len(deleted), "delete wins")
 
 
+def serials(root, rounds=5):
+    """Kill the server under 8 sessions taking serial values (some in
+    transactions that roll back) and upserting shared keys, half of them
+    in a second database copied from the first. Each database's counter
+    is its own: the copy continues from the template's live value, no
+    value is ever handed out twice within a database, and every
+    acknowledged commit survives."""
+    import threading
+    clients, keys = 8, 4
+    names = ["rattledb", "seqdb"]
+    seen = {d: [] for d in names}
+    committed = {d: [] for d in names}
+    upserts = [0, 0]  # acknowledged, attempted
+    failures = []
+    guard = threading.Lock()
+
+    def worker(i, stop):
+        rng = random.Random(i)
+        d = names[i % 2]
+        try:
+            with connect_to(d) as c:
+                while not stop.is_set():
+                    if rng.random() < .3:
+                        with guard:
+                            upserts[1] += 1
+                        query(c, f"insert into tally values({rng.randrange(keys)},1) "
+                                 "on conflict(k) do update set n=tally.n+excluded.n")
+                        with guard:
+                            upserts[0] += 1
+                        continue
+                    query(c, "begin", "T")
+                    value = int(query(c, f"insert into ids(w) values({i}) returning id", "T").rows[0][0])
+                    with guard:
+                        seen[d].append(value)
+                    keep = rng.random() < .6
+                    query(c, "commit" if keep else "rollback")
+                    if keep:
+                        with guard:
+                            committed[d].append(value)
+        except (OSError, pgclient.ProtocolError):
+            pass
+        except BaseException as exc:
+            with guard:
+                failures.append(repr(exc))
+
+    with server(root):
+        with connect() as c:
+            query(c, "create table ids(id serial primary key, w int); create table tally(k int primary key, n int)")
+            for _ in range(3):
+                committed["rattledb"].append(int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0]))
+            seen["rattledb"] += committed["rattledb"]
+        with connect_to("postgres") as p:
+            query(p, "create database seqdb template rattledb")
+        with connect_to("seqdb") as c:
+            first = int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0])
+            assert first == 4, first
+            assert query(c, "select count(*) from ids").rows == [["4"]]
+            seen["seqdb"] += [1, 2, 3, first]
+            committed["seqdb"] += [1, 2, 3, first]
+        with connect() as c:
+            assert int(query(c, "select nextval('ids_id_seq')").rows[0][0]) == 4
+            seen["rattledb"].append(4)
+    for r in range(rounds):
+        with server(root) as proc:
+            stop = threading.Event()
+            threads = [threading.Thread(target=worker, args=(r * clients + i, stop)) for i in range(clients)]
+            for th in threads:
+                th.start()
+            time.sleep(random.uniform(.3, 1.2))
+            proc.kill()
+            proc.wait()
+            stop.set()
+            for th in threads:
+                th.join(30)
+            assert not failures, failures[:3]
+        with server(root):
+            total = 0
+            for d in names:
+                with connect_to(d) as c:
+                    stored = [int(row[0]) for row in query(c, "select id from ids order by id").rows]
+                    assert len(stored) == len(set(stored))
+                    assert set(committed[d]) <= set(stored), (d, sorted(set(committed[d]) - set(stored))[:5])
+                    # Values seen by rolled-back or unacknowledged inserts are never stored again.
+                    assert not (set(stored) - set(seen[d])), (d, sorted(set(stored) - set(seen[d]))[:5])
+                    fresh = int(query(c, "insert into ids(w) values(-1) returning id").rows[0][0])
+                    assert fresh > max(seen[d]), (d, fresh, max(seen[d]))
+                    seen[d].append(fresh)
+                    committed[d].append(fresh)
+                    total += int(query(c, "select coalesce(sum(n),0) from tally").rows[0][0])
+                    assert len(query(c, "select k from tally").rows) <= keys
+            assert upserts[0] <= total <= upserts[1], (upserts, total)
+    for d in names:
+        assert len(seen[d]) == len(set(seen[d])), d
+    print(rounds, "kills,", sum(map(len, seen.values())), "values handed out once in", len(names), "databases,",
+          sum(map(len, committed.values())), "committed,", upserts[0], "acknowledged upserts")
+
+
+def hot_upserts(root, seconds=10):
+    """8 sessions upsert and update two hot keys whose rows grow and
+    shrink, so updates move the row while upserts probe it. READ COMMITTED upserts
+    never fail and none is lost; REPEATABLE READ may only raise 40001."""
+    import threading
+    clients, keys = 8, 2
+    counts = {"rc": 0, "rr": 0, "rr40001": 0}
+    failures = []
+    guard = threading.Lock()
+    stop = threading.Event()
+    grow = ("insert into hot values({k},1,'x') on conflict(k) do update set n=hot.n+1, "
+            "pad=case when length(hot.pad) > 3000 then 'x' else hot.pad || repeat('y', 97) end")
+
+    def worker(i):
+        rng = random.Random(i)
+        try:
+            with connect() as c:
+                while not stop.is_set():
+                    sql = grow.format(k=rng.randrange(keys))
+                    roll = rng.random()
+                    if roll < .3:
+                        query(c, sql)
+                        kind = "rc"
+                    elif roll < .6:
+                        # A plain update moves the row without the key
+                        # reservation upserts queue on.
+                        # Serialized writers (here SERIALIZABLE) take no key
+                        # reservation, so they can move the row mid-probe.
+                        serial = rng.random() < .7
+                        if serial:
+                            query(c, "begin isolation level serializable", "T")
+                        tag = query(c, f"update hot set n=n+1, pad=case when length(pad) > 3000 then 'x' "
+                                       f"else pad || repeat('z', 89) end where k={rng.randrange(keys)}",
+                                    "T" if serial else "I").tag
+                        if serial:
+                            query(c, "commit")
+                        if tag != "UPDATE 1":
+                            continue
+                        kind = "rc"
+                    elif roll < .8:
+                        query(c, "begin", "T")
+                        query(c, sql, "T")
+                        query(c, sql, "T")
+                        query(c, "commit")
+                        kind = "rc"
+                        with guard:
+                            counts[kind] += 1
+                    else:
+                        query(c, "begin isolation level repeatable read", "T")
+                        response = c.query(sql)
+                        code = next((r.error["C"] for r in response if r.error), None)
+                        if code == "40001":
+                            query(c, "rollback")
+                            with guard:
+                                counts["rr40001"] += 1
+                            continue
+                        assert code is None, (sql, code, [r.error for r in response if r.error])
+                        query(c, "commit")
+                        kind = "rr"
+                    with guard:
+                        counts[kind] += 1
+        except BaseException as exc:
+            with guard:
+                failures.append(repr(exc))
+
+    with server(root), connect() as c:
+        query(c, "create table hot(k int primary key, n int, pad text)")
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(clients)]
+        for th in threads:
+            th.start()
+        time.sleep(seconds)
+        stop.set()
+        for th in threads:
+            th.join(60)
+        assert not failures, failures[:3]
+        total = int(query(c, "select coalesce(sum(n),0) from hot").rows[0][0])
+        assert total == counts["rc"] + counts["rr"], (counts, total)
+    print(clients, "sessions,", total, "upserts on", keys, "moving rows,", counts["rr40001"], "RR 40001")
+
+
+def connect_to(database):
+    return pgclient.connect("127.0.0.1", PORT, database=database, timeout=30)
+
+
+def files(root):
+    return sorted(p.name for p in (root / "db" / "base").iterdir())
+
+
+def databases(root, n):
+    """Same-named tables in three databases written by concurrent sessions,
+    with CREATE and DROP DATABASE under SIGKILL. After every restart each
+    database holds exactly its acknowledged rows (in-flight ones may go
+    either way), every acknowledged CREATE/DROP DATABASE took effect
+    whole, and dropped databases leave no files behind."""
+    import threading
+    names = ["d1", "d2", "d3"]
+    acked = {d: set() for d in names}
+    inflight = {d: set() for d in names}
+    present, maybe = set(), set()
+    with server(root), connect() as c:
+        query(c, "create database tpl is_template true")
+        with connect_to("tpl") as t:
+            query(t, "create table seed(k int primary key, v text); insert into seed values(1,'seed')")
+        for d in names:
+            query(c, f"create database {d}")
+            with connect_to(d) as t:
+                query(t, f"create table t(k int primary key, v text); insert into t values(0,'{d}')")
+                acked[d].add(0)
+        baseline = files(root)
+    key = 1
+
+    def write(d, start, stop, flag):
+        try:
+            with connect_to(d) as w:
+                for k in range(start, stop):
+                    if flag.is_set():
+                        return
+                    inflight[d].add(k)
+                    query(w, f"insert into t values({k},'{d}{k}')")
+                    acked[d].add(k)
+                    inflight[d].discard(k)
+        except Exception:  # noqa: BLE001 - the kill ends every session
+            pass
+
+    def ddl(i, flag):
+        try:
+            with connect() as w:
+                for j in range(4):
+                    if flag.is_set():
+                        return
+                    name = f"x{i}_{j}"
+                    maybe.add(name)
+                    query(w, f"create database {name} template tpl")
+                    maybe.discard(name)
+                    present.add(name)
+                    if j % 2:
+                        old = f"x{i}_{j-1}"
+                        present.discard(old)
+                        maybe.add(old)
+                        query(w, f"drop database {old}")
+                        maybe.discard(old)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def check(c):
+        listed = {r[0] for r in query(c, "select datname from pg_database").rows}
+        assert present <= listed, (present - listed)
+        assert listed - present - maybe <= {"rattledb", "postgres", "template0", "template1", "tpl", *names}, listed
+        for name in sorted(listed & (present | maybe)):
+            with connect_to(name) as t:
+                assert query(t, "select * from seed").rows == [["1", "seed"]], name
+        for d in names:
+            with connect_to(d) as t:
+                rows = {int(r[0]) for r in query(t, "select k from t").rows}
+                assert acked[d] <= rows, (d, sorted(acked[d] - rows)[:5])
+                assert rows <= acked[d] | inflight[d], (d, sorted(rows - acked[d] - inflight[d])[:5])
+                assert query(t, f"select count(*) from t where v <> '{d}' || k::text and k <> 0").rows == [["0"]]
+                acked[d] = rows
+                inflight[d] = set()
+        present.intersection_update(listed)
+        present.update(listed & maybe)
+        maybe.clear()
+
+    for i in range(1, n + 1):
+        with server(root) as proc, connect() as c:
+            check(c)
+            flag = threading.Event()
+            threads = [threading.Thread(target=write, args=(d, key + 1000 * j, key + 1000 * j + 400, flag))
+                       for j, d in enumerate(names)]
+            threads.append(threading.Thread(target=write, args=("d1", key + 3000, key + 3400, flag)))
+            threads.append(threading.Thread(target=ddl, args=(i, flag)))
+            for t in threads:
+                t.start()
+            time.sleep(random.uniform(0.2, 1.5))
+            proc.kill()
+            assert proc.wait(30) == -signal.SIGKILL
+            flag.set()
+            for t in threads:
+                t.join(60)
+            key += 4000
+        if i % 10 == 0:
+            print(i, "kills,", sum(map(len, acked.values())), "acknowledged rows,", len(present), "databases", flush=True)
+    with server(root), connect() as c:
+        check(c)
+        for name in sorted(present):
+            query(c, f"drop database {name}")
+        assert files(root) == baseline or set(files(root)) <= set(baseline), (len(files(root)), len(baseline))
+    with server(root):
+        assert set(files(root)) <= set(baseline)
+    print(n, "kills passed,", sum(map(len, acked.values())), "acknowledged rows in", len(names),
+          "databases, no files left by dropped databases")
+
+
+def busy(root):
+    """CREATE, DROP and ALTER DATABASE wait for other sessions before the
+    installer lease: an idle session on the target gives 55006 after about
+    five seconds while commits in another database go on; DROP ... WITH
+    (FORCE) terminates the session, which receives 57P01."""
+    import threading
+    with server(root), connect() as c:
+        query(c, "create table hits(i int)")
+        query(c, "create database victim")
+        query(c, "create database tpl")
+        victim, holder = connect_to("victim"), connect_to("tpl")
+        query(victim, "select 1")
+        query(holder, "select 1")
+        latency, stop = [], threading.Event()
+
+        def commits():
+            with connect() as w:
+                while not stop.is_set():
+                    start = time.monotonic()
+                    query(w, "insert into hits values (1)")
+                    latency.append(time.monotonic() - start)
+                    time.sleep(.02)
+
+        writer = threading.Thread(target=commits)
+        writer.start()
+        try:
+            start = time.monotonic()
+            dropped = c.query("drop database victim")
+            waited = time.monotonic() - start
+            copied = c.query("create database copy template tpl")
+            renamed = c.query("alter database tpl rename to tpl2")
+        finally:
+            stop.set()
+            writer.join()
+        failure = dropped[-1].error
+        assert failure and failure["C"] == "55006" and failure.get("D") == "There is 1 other session using the database.", dropped
+        assert 4 < waited < 15, waited
+        failure = copied[-1].error
+        assert failure and failure["C"] == "55006" and failure["M"] == 'source database "tpl" is being accessed by other users', copied
+        assert renamed[-1].error and renamed[-1].error["C"] == "55006", renamed
+        # One commit every 20 ms went on throughout the three waits.
+        assert len(latency) > 100 and max(latency) < 1, (len(latency), max(latency))
+        query(c, "drop database victim with (force)")
+        kind, body = victim._read_message()
+        terminated = pgclient._fields(body)
+        assert kind == "E" and terminated["C"] == "57P01", (kind, terminated)
+        assert query(c, "select datname from pg_database where datname in ('victim','tpl','copy')").rows == [["tpl"]]
+        holder.close()
+        query(c, "alter database tpl rename to tpl2")
+        assert query(c, "select count(*) > 100 from hits").rows == [["t"]]
+        # Shared writes leave a private writer in another database valid,
+        # and pg_locks lists the locks of every database.
+        with connect_to("tpl2") as w:
+            query(w, "create table w(i int primary key)")
+            query(w, "begin; insert into w values (1)", "T")
+            query(c, "create database later")
+            query(c, "create role later_role")
+            query(c, "grant connect on database later to later_role")
+            query(w, "insert into w values (2); commit")
+            assert query(w, "select count(*) from w").rows == [["2"]]
+            query(w, "begin; lock table w in access exclusive mode", "T")
+            assert query(c, """select l.mode from pg_locks l join pg_database d on d.oid = l.database
+                where d.datname = 'tpl2' and l.locktype = 'relation'""").rows == [["AccessExclusiveLock"]]
+            query(w, "commit")
+    print("busy target databases: 55006 after", round(waited, 1), "s;", len(latency), "commits elsewhere meanwhile, slowest",
+          round(max(latency) * 1000), "ms; WITH (FORCE) terminated the session (57P01);",
+          "a private writer survived CREATE DATABASE/ROLE and GRANT; pg_locks showed another database's lock")
+
+
+def upgrade(root):
+    """A directory written by a pre-databases build (RATTLEDB_OLD_RATTLED)
+    becomes database `rattledb` with OID 16384, the OID w15 reported for its
+    database, gains empty postgres, template1 and template0, and the old
+    build then refuses it. The first w15 object takes OID 16384 too, so its
+    ACL and the database ACL must stay apart. The old build predates the
+    rename: its bootstrap role and database are both called krait, and its
+    table definitions name that owner, which now resolves to rattledb."""
+    old = os.environ["RATTLEDB_OLD_RATTLED"]
+    global CMD
+    current = CMD
+    CMD = [old, *current[1:]]
+    try:
+        old_name = "krait"  # the pre-rename bootstrap role and database
+        with server(root), pgclient.connect("127.0.0.1", PORT, user=old_name, database=old_name, timeout=30) as c:
+            query(c, """create table first(i int); create role legacy login; alter role legacy set extra_float_digits = 2;
+                        grant select on first to legacy; create schema kept; create table kept.t(i int primary key, v text);
+                        insert into kept.t select g, md5(g::text) from generate_series(1,300) g;
+                        create index t_v on kept.t(v); create sequence kept.s start 40;
+                        grant usage on schema kept to legacy; grant select on kept.t to legacy;
+                        grant create on database krait to legacy""")
+            assert query(c, "select nextval('kept.s')").rows == [["40"]]
+            assert query(c, "select 'first'::regclass::oid, oid from pg_database where datname='krait'").rows == [["16384", "16384"]]
+            before = query(c, "select * from kept.t order by i").rows
+    finally:
+        CMD = current
+    databases = [["1", "template1", "t", "t"], ["4", "template0", "t", "f"], ["5", "postgres", "f", "t"],
+                 ["16384", "rattledb", "f", "t"]]
+    with server(root):
+        with connect() as c:
+            assert query(c, "select current_database(), (select oid from pg_database where datname=current_database())").rows == [["rattledb", "16384"]]
+            assert query(c, "select * from kept.t order by i").rows == before
+            assert query(c, "select nextval('kept.s')").rows == [["41"]]
+            assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows == databases
+            assert query(c, "select has_database_privilege('legacy','rattledb','create'), has_database_privilege('legacy','postgres','create'), "
+                            "has_table_privilege('legacy','kept.t','select'), has_table_privilege('legacy','first','select')").rows == [["t", "f", "t", "t"]]
+            assert query(c, "select rolconfig from pg_roles where rolname='legacy'").rows == [["{extra_float_digits=2}"]]
+            # The old bootstrap role is the renamed one, not a new identity.
+            assert query(c, "select current_user, (select count(*) from pg_roles where rolname='krait')").rows == [["rattledb", "0"]]
+            assert query(c, "select tablename, tableowner from pg_tables where tablename in ('first','t') order by 1").rows == \
+                [["first", "rattledb"], ["t", "rattledb"]]
+            assert query(c, "select datacl from pg_database where datname='rattledb'").rows[0][0].count("legacy=C/") == 1
+        with connect_to("postgres") as c:
+            error(c, "select * from kept.t", "42P01")
+            assert query(c, "select count(*) from pg_class where oid >= 16384").rows == [["0"]]
+            assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows == databases
+            query(c, "create database fresh")
+            with connect_to("fresh") as f:
+                error(f, "select * from kept.t", "42P01")
+                assert query(f, "select count(*) from pg_roles where rolname='legacy'").rows == [["1"]]
+        control = (root / "db" / "krait.control").read_bytes()
+        assert control[4:8] == (3).to_bytes(4, "little"), control[4:8]
+    with server(root), connect() as c:
+        assert query(c, "select count(*) from kept.t").rows == [["300"]]
+        assert query(c, "select oid, datname, datistemplate, datallowconn from pg_database order by oid").rows[:4] == databases
+    refused = subprocess.run([old, "--listen", ADDR, "--data", root / "db"], capture_output=True, timeout=60)
+    assert refused.returncode != 0, refused
+    assert b"invalid control file magic or version" in refused.stderr + refused.stdout, refused.stderr
+    print("pre-databases directory opened as rattledb (OID 16384) with 300 rows, roles, grants and settings, "
+          "beside empty postgres, template1 and template0; "
+          "old build refused the upgraded directory:", refused.stderr.decode().strip().splitlines()[-1])
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "crash"
-    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-port-") as tmp:
+    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="rattledb-port-") as tmp:
         root = Path(tmp)
         if mode == "objects":
             objects(root)
@@ -771,6 +1310,8 @@ if __name__ == "__main__":
             restart(root)
         elif mode == "dml":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif mode == "analyze":
+            analyze(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode == "readers":
             readers(root)
         elif mode == "writers":
@@ -779,6 +1320,16 @@ if __name__ == "__main__":
             concurrent(root)
         elif mode == "bulk":
             bulk(root)
+        elif mode == "serial":
+            serials(root, int(sys.argv[2]) if len(sys.argv) > 2 else 5)
+        elif mode == "upserts":
+            hot_upserts(root, float(sys.argv[2]) if len(sys.argv) > 2 else 10)
+        elif mode == "upgrade":
+            upgrade(root)
+        elif mode == "busy":
+            busy(root)
+        elif mode == "databases":
+            databases(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode in ("crash", "audit"):
             crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
         elif mode == "e2e":
@@ -786,4 +1337,5 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk or e2e")
+            raise SystemExit("use restart, crash, audit, analyze, dml, concurrent, writers, readers, bulk, serial, upserts, "
+                             "databases, busy, upgrade or e2e")

@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 1)
 CREATE ROLE fk_alice;
@@ -344,7 +344,7 @@ tag: SELECT 1
 SELECT current_user;
 --
 columns: current_user (name 19)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #67 (line 68)
@@ -440,7 +440,7 @@ transaction status: T
 SELECT current_user;
 --
 columns: current_user (name 19)
-row: krait
+row: rattledb
 tag: SELECT 1
 transaction status: T
 

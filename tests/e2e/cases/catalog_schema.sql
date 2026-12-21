@@ -1,5 +1,5 @@
 -- Namespaces, shadowing, identifiers and rollback
-CREATE SCHEMA cat_a AUTHORIZATION krait;
+CREATE SCHEMA cat_a AUTHORIZATION rattledb;
 CREATE SCHEMA cat_b;
 CREATE SCHEMA IF NOT EXISTS cat_b;
 CREATE SCHEMA cat_b;
@@ -76,15 +76,15 @@ SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema='ca
 SELECT routine_name FROM information_schema.routines WHERE routine_schema='cat_a';
 SELECT parameter_name FROM information_schema.parameters WHERE specific_schema='cat_a';
 SELECT character_set_name,character_repertoire,form_of_use FROM information_schema.character_sets;
-SELECT role_name FROM information_schema.enabled_roles WHERE role_name='krait';
+SELECT role_name FROM information_schema.enabled_roles WHERE role_name='rattledb';
 DROP SCHEMA cat_a CASCADE;
 RESET search_path;
-CREATE SCHEMA krait;
+CREATE SCHEMA rattledb;
 SELECT current_schema(),current_schemas(true);
 CREATE TABLE cat_path(x int);
-SELECT to_regclass('krait.cat_path')::text;
+SELECT to_regclass('rattledb.cat_path')::text;
 DROP TABLE cat_path;
-DROP SCHEMA krait;
+DROP SCHEMA rattledb;
 SET search_path TO public, pg_temp, pg_catalog;
 SELECT current_schema(),current_schemas(true);
 SET search_path TO absent;

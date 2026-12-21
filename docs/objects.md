@@ -103,7 +103,7 @@ The six original object recordings contain 632 statements.
 The objects_roles.sql recording adds 270 statements.
 The protocol suite checks text and binary enum binds, binary record fields,
 a NULL attribute and domain COPY rollback. In the proved build tree set
-TEST_TMPDIR and KRAIT_PORT to a disposable directory and listener, then run
+TEST_TMPDIR and RATTLEDB_PORT to a disposable directory and listener, then run
 
     python3 -B tests/crash/server.py objects
     python3 -B tests/crash/objects.py

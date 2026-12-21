@@ -144,7 +144,7 @@ declare v text; begin execute 'select ('||q||')::text' into v; return coalesce(v
 exception when others then return sqlstate||' '||sqlerrm;end$$;
 """
 sql += "\n".join(f"select to_json(pg_temp.checkrx({quote(q)}));" for _, q, _ in cases)
-run = subprocess.run(["docker", "exec", "-i", "krait-ref-regex", "psql", "-U", "krait",
+run = subprocess.run(["docker", "exec", "-i", "rattledb-ref-regex", "psql", "-U", "rattledb",
                       "-XqAt", "-v", "ON_ERROR_STOP=1"], input=sql.encode(), stdout=subprocess.PIPE,
                      check=True)
 rows = run.stdout.decode().splitlines()

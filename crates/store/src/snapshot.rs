@@ -52,6 +52,7 @@ impl Meter {
     pub(crate) fn live(&self) -> usize { self.live.load(Ordering::Relaxed) }
     fn note_peak(&self) {
         if let Ok(mut peak) = self.peak.lock() { *peak = (*peak).max(self.live()); }
+        if let Some(p) = &self.parent { p.note_peak(); }
     }
 }
 
@@ -225,7 +226,6 @@ impl ChangeBatch {
 
 #[derive(Clone)]
 struct Image {
-    sequences: Arc<Mutex<BTreeMap<u32,(u64,Vec<u8>)>>>,
     generation: u64,
     next: u64,
     rows: BTreeMap<u32,Pages<Tid,Tuple>>,
@@ -241,10 +241,11 @@ struct Image {
 impl Image {
     /// Compare complete physical order at the same installer boundary.
     /// No SQL, volatile expression or policy is evaluated a second time.
-    fn check(&self, state: &State) -> Result<(),SqlError> {
+    fn check(&self, state: &State, space: u32) -> Result<(),SqlError> {
+        let phys = |rel: &u32| state.names.phys(space,*rel).ok_or_else(corrupt);
         for (rel,pages) in &self.rows {
             let mut rows = pages.entries();
-            state.heaps.get(rel).ok_or_else(corrupt)?.scan(|tid,row| {
+            state.heaps.get(&phys(rel)?).ok_or_else(corrupt)?.scan(|tid,row| {
                 let (t,(_,bytes)) = rows.next().ok_or_else(corrupt)?;
                 if *t != tid || bytes.as_slice() != row { return Err(corrupt()); }
                 Ok(())
@@ -253,7 +254,7 @@ impl Image {
         }
         for (rel,index) in &self.indexes {
             let mut pairs = index.pairs.entries();
-            state.trees.get(rel).ok_or_else(corrupt)?.range_isolated(
+            state.trees.get(&phys(rel)?).ok_or_else(corrupt)?.range_isolated(
                 Bound::Unbounded,Bound::Unbounded,Direction::Forward,|key,tid| {
                     let ((k,t),_) = pairs.next().ok_or_else(corrupt)?;
                     if k.as_slice() != key || *t != tid { return Err(corrupt()); }
@@ -327,7 +328,10 @@ impl Image {
 /// client pins a different cut.
 #[derive(Clone)]
 pub struct Budget {
-    limit: usize,
+    /// The cluster-wide limit.
+    total: usize,
+    /// This budget's current share of `total`.
+    share: Arc<AtomicUsize>,
     meter: Arc<Meter>,
     private: Arc<Meter>,
     shadow: bool,
@@ -337,13 +341,35 @@ impl Budget {
     /// Private write sets draw on a separate pool of the same size, so a
     /// large writer can neither disable the published image nor exhaust
     /// the reader budget.
-    pub fn new(limit: usize) -> Self { Self { limit, meter: Arc::new(Meter::default()),
+    pub fn new(limit: usize) -> Self { Self { total: limit, share: Arc::new(AtomicUsize::new(limit)),
+        // A hard cap on the images of all databases together: an image
+        // charge fails once the cluster meter passes it, whatever the
+        // database's own share (see docs/databases.md).
+        meter: Arc::new(Meter { cap: limit, ..Meter::default() }),
         private: Arc::new(Meter { cap: limit, ..Meter::default() }),
-        shadow: std::env::var("KRAIT_SNAPSHOT_CHECK").is_ok() } }
+        shadow: std::env::var("RATTLEDB_SNAPSHOT_CHECK").is_ok() } }
+    /// A database's budget: its own meter, whose parent is this one's,
+    /// so the cluster meter still sees every root. Private write sets
+    /// share the cluster pool.
+    pub fn space(&self) -> Self {
+        Self { total: self.total, share: Arc::new(AtomicUsize::new(self.total)),
+            meter: Arc::new(Meter { parent: Some(self.meter.clone()), ..Meter::default() }),
+            private: self.private.clone(), shadow: self.shadow }
+    }
+    /// Cap this database's images at `total / parts`.
+    pub fn divide(&self, parts: usize) {
+        self.share.store(self.total / parts.max(1), Ordering::Relaxed);
+    }
+    /// Cap this database's images at `bytes`, at most the cluster limit.
+    pub fn set_share(&self, bytes: usize) {
+        self.share.store(bytes.min(self.total), Ordering::Relaxed);
+    }
+    /// The cluster-wide limit, whatever this budget's share.
+    pub fn total(&self) -> usize { self.total }
     /// Bytes currently held by private write sets.
     pub fn private_live(&self) -> usize { self.private.live() }
     pub fn peak(&self) -> usize { self.meter.peak.lock().map_or(0, |p| *p) }
-    pub fn limit(&self) -> usize { self.limit }
+    pub fn limit(&self) -> usize { self.share.load(Ordering::Relaxed) }
     /// Bytes currently held by published and pinned roots.
     pub fn live(&self) -> usize { self.meter.live() }
 }
@@ -364,17 +390,6 @@ impl Drop for Root {
 pub struct SnapshotGuard(Arc<Root>);
 
 impl SnapshotGuard {
-    /// Sequence reservations are redo-only and deliberately independent
-    /// of transaction outcome. Never publish an uncommitted CREATE.
-    pub(crate) fn sequence(&self, rel: u32, end: u64, row: Vec<u8>) -> Result<(),SqlError> {
-        if self.0.image.rows.contains_key(&rel) {
-            let mut cells = self.0.image.sequences.lock().map_err(|_| offline())?;
-            if cells.get(&rel).map_or(false, |(prior,_)| *prior >= end) { return Err(corrupt()); }
-            cells.insert(rel,(end,row));
-        }
-        Ok(())
-    }
-
     pub fn changes(&self) -> &ChangeBatch { &self.0.changes }
     /// Logical size, counting leaves shared with other roots.
     pub fn bytes(&self) -> usize { self.0.logical }
@@ -422,6 +437,16 @@ impl SnapshotGuard {
         Ok(rows.entries().find(|(_,pair)| pair.0 == *id).map(|(t,_)|(*t,true)))
     }
 
+    /// Whether `other` holds exactly this root's version of the row at `tid`.
+    pub(crate) fn same_version(&self, other:&Self, rel:u32, tid:Tid) -> bool {
+        let mine = self.0.image.rows.get(&rel).and_then(|p|p.get(&tid));
+        let theirs = other.0.image.rows.get(&rel).and_then(|p|p.get(&tid));
+        match (mine,theirs) {
+            (Some((a,x)),Some((b,y))) => a == b && Arc::ptr_eq(x,y),
+            _ => false,
+        }
+    }
+
     /// The candidate is never shared before force. Filling the exclusive
     /// end needs no allocation and cannot partially install a relation.
     pub fn seal(&mut self, end: u64) -> Result<(),SqlError> {
@@ -434,25 +459,15 @@ impl SnapshotGuard {
     }
 
     pub(crate) fn get(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>,SqlError> {
-        if tid == (0,0) {
-            if let Some((_,row)) = self.0.image.sequences.lock().map_err(|_| offline())?.get(&rel) {
-                return Ok(Some(decode_row(row)?));
-            }
-        }
         self.0.image.rows.get(&rel).ok_or_else(corrupt)?.get(&tid)
             .map(|(_,v)| decode_row(v)).transpose()
     }
 
-    /// A sequence's committed counter cell replaces its image row, as in get.
+    /// Sequence heaps are read through crate::sequence, never the image.
     pub(crate) fn visit<F>(&self, rel: u32, mut visit: F) -> Result<(),SqlError>
     where F: FnMut(Tid,Vec<Value>) -> Result<bool,SqlError> {
-        let cell = self.0.image.sequences.lock().map_err(|_| offline())?.get(&rel).map(|(_,row)| row.clone());
         for (tid,(_,bytes)) in self.0.image.rows.get(&rel).ok_or_else(corrupt)?.entries() {
-            let row = match &cell {
-                Some(row) if *tid == (0,0) => decode_row(row)?,
-                _ => decode_row(bytes)?,
-            };
-            if !visit(*tid,row)? { return Ok(()); }
+            if !visit(*tid,decode_row(bytes)?)? { return Ok(()); }
         }
         Ok(())
     }
@@ -499,7 +514,7 @@ impl Txn {
     /// a complete scan. A drop removes the whole incarnation.
     pub fn prepare_image(&mut self, prior: Option<&SnapshotGuard>, budget: &Budget, csn: Csn, schema: u64)
         -> Result<Option<SnapshotGuard>,SqlError> {
-        if budget.limit == 0 || self.journal.overflow { return Ok(None); }
+        if budget.limit() == 0 || self.journal.overflow { return Ok(None); }
         match self.prepare_inner(prior,budget,csn,schema) {
             Err(e) if e.code == "53200" => Ok(None),
             r => r.map(Some),
@@ -509,33 +524,19 @@ impl Txn {
     fn prepare_inner(&mut self, prior: Option<&SnapshotGuard>, budget: &Budget, csn: Csn, schema: u64)
         -> Result<SnapshotGuard,SqlError> {
         let db = self.owner.as_ref().ok_or_else(offline)?;
-        let limit = budget.limit;
+        let limit = budget.limit();
+        let space = self.space();
         let s = db.lock()?;
+        let live = |rel: &u32| s.names.phys(space,*rel).is_some();
         let mut image = match prior {
             Some(root) => root.0.image.clone(),
             None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(),
-                generation: csn, next: 0, bytes: 0, sequences: Arc::new(Mutex::new(BTreeMap::new())),
+                generation: csn, next: 0, bytes: 0,
                 meter: budget.meter.clone(), private: budget.private.clone() },
         };
         let reset = prior.map_or(true, |r| r.changes().schema != schema);
-        if reset && prior.is_some() {
-            // A schema barrier also retires sequence cells of dropped heaps.
-            let cells = image.sequences.lock().map_err(|_| offline())?.clone();
-            image.sequences = Arc::new(Mutex::new(cells));
-            image.sequences.lock().map_err(|_| offline())?.retain(|rel,_| s.heaps.contains_key(rel));
-        }
-        // Redo-only sequence effects bypass the transaction journal.
-        // Fold the latest committed cells into the next directory too.
-        if prior.is_some() {
-            let cells = image.sequences.lock().map_err(|_| offline())?.clone();
-            for (rel,(_,bytes)) in cells {
-                if s.heaps.contains_key(&rel) && image.rows.contains_key(&rel) {
-                    image.apply(&Edit::Row(rel,Some((0,0)),Some(((0,0),bytes))),limit)?;
-                }
-            }
-        }
         for (rel,_) in image.sizes.clone() {
-            if !s.heaps.contains_key(&rel) {
+            if !live(&rel) {
                 image.sizes.remove(&rel);
                 if let Some(rows) = image.rows.remove(&rel) {
                     for e in rows.entries() { image.bytes = image.bytes.saturating_sub(e.weight()); }
@@ -550,12 +551,12 @@ impl Txn {
             let rel = match edit { Edit::Row(r,..) | Edit::Pair(r,..) => r };
             if image.sizes.contains_key(rel) { image.apply(edit,limit)?; }
         }
-        for (&rel,h) in &s.heaps {
-            if rel == SYSTEM { continue; }
-            let size = i64::from(db.pool.files().num_pages(rel)?) * 8192;
+        for (rel,phys) in s.names.space(space) {
+            let h = s.heaps.get(&phys).ok_or_else(corrupt)?;
+            let size = i64::from(db.pool.files().num_pages(phys)?) * 8192;
             if image.sizes.insert(rel,size).is_some() { continue; }
             image.charge(512,limit)?;
-            if let Some(tree) = s.trees.get(&rel) {
+            if let Some(tree) = s.trees.get(&phys) {
                 let spec = tree.specification().clone();
                 image.indexes.insert(rel,Index { spec, pairs: Pages(Vec::new()) });
                 tree.range_isolated(Bound::Unbounded,Bound::Unbounded,Direction::Forward,|key,tid| {
@@ -567,14 +568,16 @@ impl Txn {
                 h.scan(|tid,row| image.apply(&Edit::Row(rel,None,Some((tid,row.to_vec()))),limit))?;
             }
         }
-        if budget.shadow { image.check(&s)?; }
+        if budget.shadow { image.check(&s,space)?; }
         let charge = image.directory().checked_add(self.journal.bytes).ok_or_else(full)?;
         let logical = image.bytes.checked_add(self.journal.bytes).ok_or_else(full)?;
         let changes = ChangeBatch { xid: self.xid, csn, end: 0, schema, reset, edits: Vec::new() };
         // From here the root's drop returns its own charge.
         budget.meter.add(charge);
         let mut root = Root { image, charge, logical, changes };
-        if budget.meter.live() > limit { return Err(full()); }
+        // The directory counts against the cluster cap too.
+        let pool = budget.meter.parent.as_ref().filter(|_| limit != usize::MAX);
+        if budget.meter.live() > limit || pool.map_or(false, |p| p.live() > p.cap) { return Err(full()); }
         budget.meter.note_peak();
         root.changes.edits = std::mem::take(&mut self.journal.edits);
         Ok(SnapshotGuard(Arc::new(root)))

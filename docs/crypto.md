@@ -149,7 +149,7 @@ are in the crypto unit tests. Timing-leak measurements are under [Measured timin
 The December 20 workspace passed 23/23 proved test targets (247
 tests, including 14 crypto and 12 auth). OpenSSL 3.0.13 differential
 checks passed 2000 randomized cases per algorithm and direction, including
-12000 key imports. Fresh PostgreSQL 17 on port 54511 and durable Krait on
+12000 key imports. Fresh PostgreSQL 17 on port 54511 and durable rattleDB on
 47481 both passed SCRAM-SHA-256 login, server proof and SELECT 1. Both
 servers were stopped.
 
@@ -180,8 +180,8 @@ and build changes. The server build settings are unchanged. The shared
 machine adds noise. Use these as approximate single-process rates.
 The probe times at least 250 ms per case, including allocations. OpenSSL
 3.0.13 uses `speed -elapsed -seconds 1 -mr`. Each populated cell gives
-**Krait operations/s / reference operations/s / reference-to-Krait ratio**.
-For random bytes and equality only the Krait rate is shown.
+**rattleDB operations/s / reference operations/s / reference-to-rattleDB ratio**.
+For random bytes and equality only the rattleDB rate is shown.
 
 | Fixed-size operation | Rate |
 |---|---:|
@@ -211,7 +211,7 @@ For random bytes and equality only the Krait rate is shown.
 | ChaCha | 1985968.00 / 3636016.00 / 1.83 | 803572.00 / 1496357.00 / 1.86 | 69646.05 / 164167.00 / 2.36 |
 | random | 914592.00 | 409359.09 | 43258.96 |
 
-Ed and EC mean Ed25519 and ECDSA P-256. Krait signs or verifies the full input.
+Ed and EC mean Ed25519 and ECDSA P-256. rattleDB signs or verifies the full input.
 OpenSSL speed's fixed-message public-key results repeat across the columns.
 These are per-operation baselines. No complete handshake was measured. AEAD measures
 sealing with a preloaded key, fresh counter nonce and empty AAD. OpenSSL's

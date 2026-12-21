@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 CREATE TABLE rg_parent (id int PRIMARY KEY);
@@ -177,7 +177,7 @@ tag: INSERT 0 1
 === #32 (line 41)
 INSERT INTO rg_child VALUES (2,1);
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key" [DETAIL: Key (v)=(1) already exists.]
 
 === #33 (line 42)
 INSERT INTO rg_child VALUES (3,NULL);
@@ -207,7 +207,7 @@ tag: INSERT 0 1
 === #38 (line 47)
 UPDATE rg_child SET v=2 WHERE id=0;
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key" [DETAIL: Key (v)=(2) already exists.]
 
 === #39 (line 48)
 SELECT * FROM rg_child ORDER BY id;
@@ -245,7 +245,7 @@ tag: INSERT 0 1
 === #44 (line 55)
 INSERT INTO rg_child VALUES (2,1);
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key" [DETAIL: Key (v)=(1) already exists.]
 
 === #45 (line 56)
 INSERT INTO rg_child VALUES (3,NULL);
@@ -255,7 +255,7 @@ tag: INSERT 0 1
 === #46 (line 57)
 INSERT INTO rg_child VALUES (4,NULL);
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key" [DETAIL: Key (v)=(null) already exists.]
 
 === #47 (line 58)
 INSERT INTO rg_child VALUES (5,-1);
@@ -275,7 +275,7 @@ tag: INSERT 0 1
 === #50 (line 61)
 UPDATE rg_child SET v=2 WHERE id=0;
 --
-ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key"
+ERROR 23505 duplicate key value violates unique constraint "rg_child_v_key" [DETAIL: Key (v)=(2) already exists.]
 
 === #51 (line 62)
 SELECT * FROM rg_child ORDER BY id;

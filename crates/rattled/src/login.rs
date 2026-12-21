@@ -35,7 +35,7 @@ impl Policy {
             None => Users::parse("", "")?,
         };
         if hba.is_none() {
-            eprintln!("kraitd: WARNING: no --hba supplied, trusting every connection");
+            eprintln!("rattled: WARNING: no --hba supplied, trusting every connection");
         }
         let seed = if hba.is_some() { auth::mock_seed().ok() } else { None };
         Ok(Policy { hba, users, seed, timeout: Duration::from_secs(seconds) })
@@ -155,8 +155,8 @@ impl Channel<'_> {
         let peer = self.stream.peer_addr()?.ip();
         let selected=hba.transport(peer,user,database,replication,&role.groups,self.stream.encrypted);
         // Both spellings reach OID 10. A broad fallback rule for postgres
-        // must never weaken a specific rule for krait.
-        if user=="postgres" && selected!=hba.transport(peer,"krait",database,replication,&role.groups,self.stream.encrypted) {
+        // must never weaken a specific rule for rattledb.
+        if user=="postgres" && selected!=hba.transport(peer,"rattledb",database,replication,&role.groups,self.stream.encrypted) {
             return Err(Failure::Fatal("28000","inconsistent HBA methods for bootstrap alias".to_string()));
         }
         let method = match selected {
@@ -170,7 +170,7 @@ impl Channel<'_> {
         };
         let seed = policy.seed.as_ref().ok_or_else(random_error)?;
         let verifier = if role.expired { None } else {
-            let canonical=if user=="postgres" { "krait" } else { user };
+            let canonical=if user=="postgres" { "rattledb" } else { user };
             policy.users.lookup(canonical).or(policy.users.lookup(user)).or(role.verifier.as_ref())
         };
         let login = Login::from_verifier(verifier,user,seed,method==Method::Scram);

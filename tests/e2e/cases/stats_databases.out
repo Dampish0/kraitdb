@@ -1,0 +1,290 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP DATABASE IF EXISTS e2e_sdb_a WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+-- setup
+DROP DATABASE IF EXISTS e2e_sdb_b WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #3 (line 8)
+-- setup
+DROP DATABASE IF EXISTS e2e_sdb_tpl WITH (FORCE);
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+CREATE DATABASE e2e_sdb_tpl;
+--
+tag: CREATE DATABASE
+
+=== #5 (line 10)
+-- connect e2e_sdb_tpl
+--
+connected
+
+=== #6 (line 11)
+CREATE EXTENSION btree_gist;
+--
+tag: CREATE EXTENSION
+
+=== #7 (line 12)
+CREATE TABLE sdb_t (id int PRIMARY KEY, v int, s text);
+--
+tag: CREATE TABLE
+
+=== #8 (line 13)
+INSERT INTO sdb_t SELECT g, g % 4, CASE WHEN g % 10 = 0 THEN NULL ELSE 'x' END FROM generate_series(1, 200) g;
+--
+tag: INSERT 0 200
+
+=== #9 (line 14)
+ANALYZE sdb_t;
+--
+tag: ANALYZE
+
+=== #10 (line 15)
+CREATE INDEX sdb_g ON sdb_t USING gist (v);
+--
+tag: CREATE INDEX
+
+=== #11 (line 16)
+SELECT attname, null_frac, n_distinct FROM pg_stats WHERE tablename = 'sdb_t' ORDER BY attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | n_distinct (float4 700)
+row: id | 0 | -1
+row: s | 0.1 | 1
+row: v | 0 | 4
+tag: SELECT 3
+
+=== #12 (line 17)
+-- connect rattledb
+--
+connected
+
+=== #13 (line 18)
+CREATE DATABASE e2e_sdb_a TEMPLATE e2e_sdb_tpl;
+--
+tag: CREATE DATABASE
+
+=== #14 (line 19)
+CREATE DATABASE e2e_sdb_b TEMPLATE e2e_sdb_tpl;
+--
+tag: CREATE DATABASE
+
+=== #15 (line 20)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sdb_t';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #16 (line 21)
+-- connect e2e_sdb_a
+--
+connected
+
+=== #17 (line 22)
+SELECT extname, extversion FROM pg_extension ORDER BY extname;
+--
+columns: extname (name 19) | extversion (text 25)
+row: btree_gist | 1.7
+row: plpgsql | 1.0
+tag: SELECT 2
+
+=== #18 (line 23)
+SELECT attname, null_frac, n_distinct FROM pg_stats WHERE tablename = 'sdb_t' ORDER BY attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | n_distinct (float4 700)
+row: id | 0 | -1
+row: s | 0.1 | 1
+row: v | 0 | 4
+tag: SELECT 3
+
+=== #19 (line 24)
+SELECT reltuples FROM pg_class WHERE relname = 'sdb_t';
+--
+columns: reltuples (float4 700)
+row: 200
+tag: SELECT 1
+
+=== #20 (line 25)
+SELECT n_tup_ins, n_live_tup, analyze_count FROM pg_stat_user_tables WHERE relname = 'sdb_t';
+--
+columns: n_tup_ins (int8 20) | n_live_tup (int8 20) | analyze_count (int8 20)
+row: 0 | 0 | 0
+tag: SELECT 1
+
+=== #21 (line 26)
+UPDATE sdb_t SET v = id, s = NULL WHERE id <= 100;
+--
+tag: UPDATE 100
+
+=== #22 (line 27)
+ANALYZE;
+--
+tag: ANALYZE
+
+=== #23 (line 28)
+SELECT attname, null_frac, n_distinct FROM pg_stats WHERE tablename = 'sdb_t' ORDER BY attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | n_distinct (float4 700)
+row: id | 0 | -1
+row: s | 0.55 | 1
+row: v | 0 | -0.505
+tag: SELECT 3
+
+=== #24 (line 29)
+SELECT count(*) FROM sdb_t WHERE v = 3;
+--
+columns: count (int8 20)
+row: 26
+tag: SELECT 1
+
+=== #25 (line 30)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #26 (line 31)
+SELECT n_tup_upd, analyze_count FROM pg_stat_user_tables WHERE relname = 'sdb_t';
+--
+columns: n_tup_upd (int8 20) | analyze_count (int8 20)
+row: 100 | 1
+tag: SELECT 1
+
+=== #27 (line 32)
+-- connect e2e_sdb_b
+--
+connected
+
+=== #28 (line 33)
+SELECT attname, null_frac, n_distinct FROM pg_stats WHERE tablename = 'sdb_t' ORDER BY attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | n_distinct (float4 700)
+row: id | 0 | -1
+row: s | 0.1 | 1
+row: v | 0 | 4
+tag: SELECT 3
+
+=== #29 (line 34)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #30 (line 35)
+SELECT n_tup_upd, analyze_count FROM pg_stat_user_tables WHERE relname = 'sdb_t';
+--
+columns: n_tup_upd (int8 20) | analyze_count (int8 20)
+row: 0 | 0
+tag: SELECT 1
+
+=== #31 (line 36)
+DROP EXTENSION btree_gist;
+--
+ERROR 2BP01 cannot drop extension btree_gist because other objects depend on it
+
+=== #32 (line 37)
+DROP INDEX sdb_g;
+--
+tag: DROP INDEX
+
+=== #33 (line 38)
+DROP EXTENSION btree_gist;
+--
+tag: DROP EXTENSION
+
+=== #34 (line 39)
+SELECT extname FROM pg_extension ORDER BY extname;
+--
+columns: extname (name 19)
+row: plpgsql
+tag: SELECT 1
+
+=== #35 (line 40)
+SELECT count(*) FROM pg_opclass WHERE opcname = 'gist_int4_ops';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #36 (line 41)
+CREATE INDEX sdb_g2 ON sdb_t USING gist (v);
+--
+ERROR 42704 data type integer has no default operator class for access method "gist"
+
+=== #37 (line 42)
+CREATE INDEX sdb_g2 ON sdb_t USING gist (v gist_int4_ops);
+--
+ERROR 42704 operator class "gist_int4_ops" does not exist for access method "gist"
+
+=== #38 (line 43)
+-- connect e2e_sdb_a
+--
+connected
+
+=== #39 (line 44)
+SELECT extname FROM pg_extension ORDER BY extname;
+--
+columns: extname (name 19)
+row: btree_gist
+row: plpgsql
+tag: SELECT 2
+
+=== #40 (line 45)
+SELECT count(*) FROM pg_opclass WHERE opcname = 'gist_int4_ops';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT count(*) FROM sdb_t WHERE v = 3;
+--
+columns: count (int8 20)
+row: 26
+tag: SELECT 1
+
+=== #42 (line 47)
+SELECT pg_stat_force_next_flush();
+--
+columns: pg_stat_force_next_flush (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #43 (line 48)
+SELECT n_tup_upd, analyze_count FROM pg_stat_user_tables WHERE relname = 'sdb_t';
+--
+columns: n_tup_upd (int8 20) | analyze_count (int8 20)
+row: 100 | 1
+tag: SELECT 1
+
+=== #44 (line 49)
+-- connect rattledb
+--
+connected
+
+=== #45 (line 50)
+DROP DATABASE e2e_sdb_a;
+--
+tag: DROP DATABASE
+
+=== #46 (line 51)
+DROP DATABASE e2e_sdb_b;
+--
+tag: DROP DATABASE
+
+=== #47 (line 52)
+DROP DATABASE e2e_sdb_tpl;
+--
+tag: DROP DATABASE

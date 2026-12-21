@@ -34,6 +34,9 @@ pub struct Settings {
     /// Clones across savepoints and nested calls share session-local values.
     pub(super) counters: std::sync::Arc<std::sync::Mutex<sequence::Session>>,
     application: String,
+    /// Session defaults from the role and the startup packet, which RESET
+    /// returns to, as PostgreSQL's reset values from PGC_S_USER and PGC_S_CLIENT.
+    resets: Arc<BTreeMap<String,String>>,
     pub zone: types::Zone,
     timeout: i64,
     pub lock_timeout: u64,
@@ -43,7 +46,7 @@ pub struct Settings {
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);32] = [
+const DEFAULTS: [(&str,&str);42] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
@@ -55,6 +58,10 @@ const DEFAULTS: [(&str,&str);32] = [
     ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
     ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
     ("ssl","off"), ("ssl_min_protocol_version","TLSv1.3"), ("ssl_ciphers",""),
+    // Planner switches are accepted and ignored; GIN has no pending list.
+    ("enable_seqscan","on"), ("enable_indexscan","on"), ("enable_bitmapscan","on"), ("gin_pending_list_limit","4MB"),
+    ("default_statistics_target","100"), ("shared_preload_libraries",""), ("pg_stat_statements.max","5000"),
+    ("pg_stat_statements.track","top"), ("pg_stat_statements.track_utility","on"), ("pg_stat_statements.save","on"),
 ];
 
 impl Settings {
@@ -66,7 +73,7 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, standby: false, queried: false }
+        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), resets: Arc::new(BTreeMap::new()), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, standby: false, queried: false }
     }
 
     pub fn connection(&mut self, enabled: bool, suites: &str, encrypted: bool, cipher: &str, addr: String, port: u16) {
@@ -101,6 +108,26 @@ impl Settings {
 
     pub fn isolation(&self) -> &str {
         self.values.get("transaction_isolation").map_or("read committed", |v| v.as_str())
+    }
+
+    /// TimeZone from the startup packet; PostgreSQL refuses the login if it is invalid.
+    pub fn set_time_zone(&mut self, value: &str) -> Result<(),SqlError> {
+        self.set_default("TimeZone",value)
+    }
+
+    /// Set a parameter and make the value what RESET returns to.
+    pub fn set_default(&mut self, name: &str, value: &str) -> Result<(),SqlError> {
+        self.run("set",name,Some(value))?;
+        if let Some((key,_)) = DEFAULTS.iter().find(|(k,_)| k.eq_ignore_ascii_case(name)) {
+            let mut next = (*self.resets).clone();
+            next.insert(key.to_string(),value.to_string());
+            self.resets = Arc::new(next);
+        }
+        Ok(())
+    }
+
+    pub fn time_zone(&self) -> String {
+        self.values.get("TimeZone").cloned().unwrap_or_else(|| "UTC".to_string())
     }
 
     pub fn set_isolation(&mut self, value: &str) -> Result<(),SqlError> {
@@ -170,6 +197,8 @@ impl Settings {
             reset.change("transaction_isolation",self.isolation());
             reset.counters = self.counters.clone();
             if self.read_only() { reset.change("transaction_read_only","on"); }
+            for (k,v) in self.resets.iter() { reset.run("set",k,Some(v))?; }
+            reset.resets = self.resets.clone();
             *self = reset;
             return Ok(QueryResult::command("RESET".to_string()));
         }
@@ -182,7 +211,12 @@ impl Settings {
             r.rows.push(vec![self.values.get(key).cloned()]);
             return Ok(r);
         }
-        let raw = input.unwrap_or(if key == "application_name" { &self.application } else { default });
+        let resets = self.resets.clone();
+        let raw = match (input, resets.get(key)) {
+            (Some(v), _) => v,
+            (None, Some(v)) => v.as_str(),
+            (None, None) => if key == "application_name" { &self.application } else { default },
+        };
         let bad = || SqlError::new("22023", format!("invalid value for parameter \"{}\": \"{}\"", key,raw));
         let lower = raw.to_ascii_lowercase();
         let value = match key {
@@ -196,8 +230,10 @@ impl Settings {
                 lower
             }
             "TimeZone" => {
-                self.zone = types::Zone::parse(raw).map_err(|_| bad())?;
-                raw.to_string()
+                // SHOW reports the canonical spelling, as PostgreSQL does.
+                let (zone, shown) = types::Zone::setting(raw).ok_or_else(bad)?;
+                self.zone = zone;
+                shown
             }
             "DateStyle" => {
                 for part in lower.split(',') {
@@ -209,7 +245,18 @@ impl Settings {
             "client_encoding" if matches!(lower.as_str(),"utf8"|"utf-8"|"unicode") => "UTF8".to_string(),
             "in_hot_standby" => return Err(SqlError::new("55P02",
                 "parameter \"in_hot_standby\" cannot be changed".to_string())),
-            "transaction_read_only" | "default_transaction_read_only" | "standard_conforming_strings" => match lower.as_str() {
+            "gin_pending_list_limit" => {
+                let n = lower.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let factor: i64 = match lower.get(n.len()..).ok_or_else(bad)? { ""|"kb" => 1, "mb" => 1024, "gb" => 1048576, _ => return Err(bad()) };
+                let kb = n.trim().parse::<i64>().ok().and_then(|v| v.checked_mul(factor)).ok_or_else(bad)?;
+                if !(64..=2147483647).contains(&kb) {
+                    return Err(SqlError::new("22023",format!(
+                        "{} kB is outside the valid range for parameter \"gin_pending_list_limit\" (64 kB .. 2147483647 kB)",kb)));
+                }
+                if kb % 1048576 == 0 { format!("{}GB",kb/1048576) } else if kb % 1024 == 0 { format!("{}MB",kb/1024) } else { format!("{}kB",kb) }
+            }
+            "transaction_read_only" | "default_transaction_read_only" | "standard_conforming_strings"
+                | "enable_seqscan" | "enable_indexscan" | "enable_bitmapscan" => match lower.as_str() {
                 "on"|"true"|"1"|"yes" => "on".to_string(),
                 "off"|"false"|"0"|"no" => "off".to_string(),
                 _ => return Err(bad()),
@@ -245,6 +292,26 @@ impl Settings {
             "extra_float_digits" if matches!(raw.parse::<i32>(),Ok(-15..=3)) => raw.to_string(),
             "idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
             "synchronize_seqscans"|"row_security"|"check_function_bodies" if matches!(lower.as_str(),"off"|"false"|"on"|"true") => lower,
+            "default_statistics_target" => {
+                let n = raw.trim().parse::<i64>().map_err(|_| bad())?;
+                if !(1..=10000).contains(&n) {
+                    return Err(SqlError::new("22023",format!(
+                        "{} is outside the valid range for parameter \"{}\" (1 .. 10000)",n,key)));
+                }
+                n.to_string()
+            }
+            "shared_preload_libraries" | "pg_stat_statements.max" => return Err(SqlError::new("55P02",
+                format!("parameter \"{}\" cannot be changed without restarting the server",key))),
+            "pg_stat_statements.track" | "pg_stat_statements.track_utility" if !self.is_superuser => return Err(SqlError::new("42501",
+                format!("permission denied to set parameter \"{}\"",key))),
+            "pg_stat_statements.save" => return Err(SqlError::new("55P02",
+                "parameter \"pg_stat_statements.save\" cannot be changed now".to_string())),
+            "pg_stat_statements.track" if matches!(lower.as_str(),"none"|"top"|"all") => lower,
+            "pg_stat_statements.track_utility" => match lower.as_str() {
+                "on"|"true"|"1"|"yes" => "on".to_string(),
+                "off"|"false"|"0"|"no" => "off".to_string(),
+                _ => return Err(bad()),
+            },
             "xmloption" if lower=="content" => lower,
             "password_encryption" if lower=="scram-sha-256" => lower,
             "default_table_access_method" if lower=="heap" => lower,

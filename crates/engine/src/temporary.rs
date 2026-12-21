@@ -13,6 +13,11 @@ pub struct Temporary {
     acls: BTreeMap<u32,grants::Acl>,
     space: Option<namespace::Namespace>,
     actions: BTreeMap<u32,sql::OnCommit>,
+    /// ANALYZE results and counters of this session's temporary tables. They
+    /// are not durable, replicated or visible to other sessions.
+    pub(super) stats: crate::statistics::Statistics,
+    pub(super) stat_ids: u32,
+    pub(super) counts: crate::counters::Book,
 }
 
 /// The first session-private allocation is always the namespace.
@@ -46,11 +51,13 @@ impl Engine {
     pub fn attach(&mut self, local: &mut Temporary) {
         self.mount(local);
         self.temporary = std::mem::take(local);
+        self.counters.put_local(std::mem::take(&mut self.temporary.counts));
         if let Some(tx) = self.batch.get_mut().as_mut() { tx.temp = std::mem::take(&mut self.temporary.data); }
     }
 
     pub fn detach(&mut self) -> Temporary {
         self.unmount();
+        self.temporary.counts = self.counters.take_local();
         std::mem::take(&mut self.temporary)
     }
 
@@ -91,6 +98,9 @@ impl Engine {
         }
         self.temporary.counters.retain(|id,_|data.contains(*id));
         self.temporary.actions.retain(|id,_| data.contains(*id));
+        // Statistics and counts of dropped or rolled-back temporary relations go with them.
+        self.temporary.stats.retain(|id| data.contains(id));
+        self.counters.retain_local(|id| data.contains(id));
         self.temporary.data = data;
         Ok(())
     }
@@ -101,7 +111,7 @@ impl Engine {
                 return Err(SqlError::new("42P16","cannot create temporary relation in non-temporary schema".to_string()));
             }
         }
-        self.require(5,"database",&self.settings.database,"temp")?;
+        self.require(self.sec().database,"database",&self.settings.database,"temp")?;
         if !self.spaces.contains_key(&TEMP) {
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let id = tx.temp.create()?;

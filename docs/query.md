@@ -99,6 +99,42 @@ outer scope. LEFT JOIN pads an empty or filtered result with NULLs.
 ROWS FROM and multiple target SRFs zip by position, padding shorter sets.
 WITH ORDINALITY numbers the zipped result from one.
 
+## Qualified names
+
+A column reference may name its relation as `t.c`, `schema.t.c` or
+`rattledb.schema.t.c`, and `schema.t.*` or `rattledb.schema.t.*` expand a
+relation, as in PostgreSQL. The parser joins the qualifier parts with NUL
+into the column's `table` string; the binder (`bind.rs` `qualifier`)
+checks the catalog part and matches the rest against FROM entries in
+`join.rs` `Scope`. An entry with an alias answers only to the alias; an
+unaliased relation answers to its name and to `schema.name`. Two unaliased
+relations with the same name in different schemas may both appear in one
+FROM; an unqualified reference to that name is then 42P09 ambiguous.
+Errors follow PostgreSQL 17: a qualifier naming no FROM entry is 42P01
+`missing FROM-clause entry`, or, when an entry exists at some level but is
+out of reach, `invalid reference to FROM-clause entry` (errorMissingRTE)
+with the HINT `Perhaps you meant to reference the table alias` if the
+entry's alias is visible, else the DETAIL `There is an entry for table
+...` plus the LATERAL HINT when LATERAL would reach it; a database other than the current one is 0A000
+`cross-database references are not implemented`, and five or more parts
+are 42601 `improper qualified name (too many dotted names)`. There is no
+`table.column.field` fallback for composite columns, as in PostgreSQL.
+
+Stored views keep their source text and bind relations by OID. A relation
+renamed or moved since is read with its original name as an alias, and
+qualified references to it (matched by schema and name) name that alias.
+Two unaliased relations sharing a name (`FROM public.t, s.t`) cannot both
+take one, so their qualified references are rewritten to the current
+schema and name instead. Either way the view survives renames as in
+PostgreSQL. Functional dependence on a primary key (selecting other
+columns of a table grouped by its key) is tracked per FROM entry, so such
+twins keep separate keys.
+
+`OPERATOR(op)` and `OPERATOR(pg_catalog.op)` mean the built-in operator and
+keep the precedence of other operators; a comparison operator written this
+way may be followed by ANY, SOME or ALL (`relkind OPERATOR(pg_catalog.=)
+ANY (array[...])`, as pg_dump and psql send).
+
 ## Limits
 
 - Query nesting, expression height, set-operation height, and CTE count
@@ -143,7 +179,7 @@ WITH RECURSIVE q(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM q WHERE x<100000)
 ### Stored expression and partial index lookups
 
 Run [stored.py](../tests/crash/stored.py) from a WSL build copy with
-TEST_TMPDIR and KRAIT_PORT set. It loads a million rows into a fresh
+TEST_TMPDIR and RATTLEDB_PORT set. It loads a million rows into a fresh
 durable database, builds both unique indexes, checks both plans and
 compares results with and without the partial predicate. The client
 times 100 simple queries per index after one warm-up. On this shared
@@ -159,7 +195,7 @@ WSL host the median round trips were 0.360 ms and 0.340 ms respectively.
 
 ### Local measurements
 
-One run against a fresh durable Krait in WSL, from a Windows simple-query
+One run against a fresh durable rattleDB in WSL, from a Windows simple-query
 client. Times include result transfer. The two window queries reduce the
 output with max as shown above.
 

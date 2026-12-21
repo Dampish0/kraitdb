@@ -1,32 +1,32 @@
-                  List of relations
- Schema |      Name      |       Type        | Owner 
---------+----------------+-------------------+-------
- public | directory      | table             | krait
- public | goods          | table             | krait
- public | goods_saved    | materialized view | krait
- public | goods_view     | view              | krait
- public | orders         | table             | krait
- public | orders_id_seq  | sequence          | krait
- public | orders_ref_seq | sequence          | krait
- public | shipments      | table             | krait
+                   List of relations
+ Schema |      Name      |       Type        |  Owner   
+--------+----------------+-------------------+----------
+ public | directory      | table             | rattledb
+ public | goods          | table             | rattledb
+ public | goods_saved    | materialized view | rattledb
+ public | goods_view     | view              | rattledb
+ public | orders         | table             | rattledb
+ public | orders_id_seq  | sequence          | rattledb
+ public | orders_ref_seq | sequence          | rattledb
+ public | shipments      | table             | rattledb
 (8 rows)
 
-         List of relations
- Schema |   Name    | Type  | Owner 
---------+-----------+-------+-------
- public | directory | table | krait
- public | goods     | table | krait
- public | orders    | table | krait
- public | shipments | table | krait
+           List of relations
+ Schema |   Name    | Type  |  Owner   
+--------+-----------+-------+----------
+ public | directory | table | rattledb
+ public | goods     | table | rattledb
+ public | orders    | table | rattledb
+ public | shipments | table | rattledb
 (4 rows)
 
-                                         List of relations
- Schema |   Name    | Type  | Owner | Persistence | Access method |    Size    |    Description    
---------+-----------+-------+-------+-------------+---------------+------------+-------------------
- public | directory | table | krait | permanent   | heap          | 16 kB      | 
- public | goods     | table | krait | permanent   | heap          | 16 kB      | Product directory
- public | orders    | table | krait | permanent   | heap          | 8192 bytes | 
- public | shipments | table | krait | permanent   | heap          | 16 kB      | 
+                                          List of relations
+ Schema |   Name    | Type  |  Owner   | Persistence | Access method |    Size    |    Description    
+--------+-----------+-------+----------+-------------+---------------+------------+-------------------
+ public | directory | table | rattledb | permanent   | heap          | 16 kB      | 
+ public | goods     | table | rattledb | permanent   | heap          | 16 kB      | Product directory
+ public | orders    | table | rattledb | permanent   | heap          | 8192 bytes | 
+ public | shipments | table | rattledb | permanent   | heap          | 16 kB      | 
 (4 rows)
 
                           Table "public.goods"
@@ -38,6 +38,7 @@
  enabled | boolean               |           |          | true
 Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
+    "goods_code_hash" hash (code)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
 Policies (row security disabled):
@@ -56,6 +57,7 @@ Triggers:
  enabled | boolean               |           |          | true           | plain    |             |              | 
 Indexes:
     "goods_pkey" PRIMARY KEY, btree (id)
+    "goods_code_hash" hash (code)
     "goods_code_key" UNIQUE CONSTRAINT, btree (code)
     "goods_label" btree (label)
 Policies (row security disabled):
@@ -66,53 +68,54 @@ Triggers:
     stamp_goods BEFORE INSERT ON goods FOR EACH ROW EXECUTE FUNCTION warehouse.stamp_goods()
 Access method: heap
 
-                  List of relations
- Schema |      Name      | Type  | Owner |   Table   
---------+----------------+-------+-------+-----------
- public | directory_ex   | index | krait | directory
- public | directory_id   | index | krait | directory
- public | directory_live | index | krait | directory
- public | goods_code_key | index | krait | goods
- public | goods_label    | index | krait | goods
- public | goods_pkey     | index | krait | goods
- public | orders_pkey    | index | krait | orders
- public | orders_ref_key | index | krait | orders
-(8 rows)
+                    List of relations
+ Schema |      Name       | Type  |  Owner   |   Table   
+--------+-----------------+-------+----------+-----------
+ public | directory_ex    | index | rattledb | directory
+ public | directory_id    | index | rattledb | directory
+ public | directory_live  | index | rattledb | directory
+ public | goods_code_hash | index | rattledb | goods
+ public | goods_code_key  | index | rattledb | goods
+ public | goods_label     | index | rattledb | goods
+ public | goods_pkey      | index | rattledb | goods
+ public | orders_pkey     | index | rattledb | orders
+ public | orders_ref_key  | index | rattledb | orders
+(9 rows)
 
         List of schemas
    Name    |       Owner       
 -----------+-------------------
  public    | pg_database_owner
- warehouse | krait
+ warehouse | rattledb
 (2 rows)
 
                                 List of roles
    Role name    |                         Attributes                         
 ----------------+------------------------------------------------------------
  catalog_reader | Cannot login
- krait          | Superuser, Create role, Create DB, Replication, Bypass RLS
+ rattledb       | Superuser, Create role, Create DB, Replication, Bypass RLS
 
-                                                   Access privileges
- Schema |      Name      |       Type        |   Access privileges    |    Column privileges     |       Policies       
---------+----------------+-------------------+------------------------+--------------------------+----------------------
- public | directory      | table             |                        |                          | 
- public | goods          | table             | krait=arwdDxtm/krait  +| label:                  +| view_goods:         +
-        |                |                   | catalog_reader=r/krait |   catalog_reader=w/krait |   (u): (id > 0)     +
-        |                |                   |                        |                          |   to: catalog_reader
- public | goods_saved    | materialized view | krait=arwdDxtm/krait  +|                          | 
-        |                |                   | catalog_reader=r/krait |                          | 
- public | goods_view     | view              | krait=arwdDxtm/krait  +|                          | 
-        |                |                   | catalog_reader=r/krait |                          | 
- public | orders         | table             |                        |                          | 
- public | orders_id_seq  | sequence          |                        |                          | 
- public | orders_ref_seq | sequence          |                        |                          | 
- public | shipments      | table             |                        |                          | 
+                                                       Access privileges
+ Schema |      Name      |       Type        |     Access privileges      |      Column privileges      |       Policies       
+--------+----------------+-------------------+----------------------------+-----------------------------+----------------------
+ public | directory      | table             |                            |                             | 
+ public | goods          | table             | rattledb=arwdDxtm/rattledb+| label:                     +| view_goods:         +
+        |                |                   | catalog_reader=r/rattledb  |   catalog_reader=w/rattledb |   (u): (id > 0)     +
+        |                |                   |                            |                             |   to: catalog_reader
+ public | goods_saved    | materialized view | rattledb=arwdDxtm/rattledb+|                             | 
+        |                |                   | catalog_reader=r/rattledb  |                             | 
+ public | goods_view     | view              | rattledb=arwdDxtm/rattledb+|                             | 
+        |                |                   | catalog_reader=r/rattledb  |                             | 
+ public | orders         | table             |                            |                             | 
+ public | orders_id_seq  | sequence          |                            |                             | 
+ public | orders_ref_seq | sequence          |                            |                             | 
+ public | shipments      | table             |                            |                             | 
 (8 rows)
 
-             Default access privileges
- Owner |  Schema   | Type  |   Access privileges    
--------+-----------+-------+------------------------
- krait | warehouse | table | catalog_reader=r/krait
+                Default access privileges
+  Owner   |  Schema   | Type  |     Access privileges     
+----------+-----------+-------+---------------------------
+ rattledb | warehouse | table | catalog_reader=r/rattledb
 (1 row)
 
                                          List of schemas
@@ -120,18 +123,18 @@ Access method: heap
 -----------+-------------------+----------------------------------------+------------------------
  public    | pg_database_owner | pg_database_owner=UC/pg_database_owner+| standard public schema
            |                   | =U/pg_database_owner                   | 
- warehouse | krait             |                                        | 
+ warehouse | rattledb          |                                        | 
 (2 rows)
 
-                                             List of databases
-   Name    | Owner | Encoding | Locale Provider | Collate | Ctype | Locale | ICU Rules | Access privileges 
------------+-------+----------+-----------------+---------+-------+--------+-----------+-------------------
- krait     | krait | UTF8     | libc            | C       | C     |        |           | 
- postgres  | krait | UTF8     | libc            | C       | C     |        |           | 
- template0 | krait | UTF8     | libc            | C       | C     |        |           | =c/krait         +
-           |       |          |                 |         |       |        |           | krait=CTc/krait
- template1 | krait | UTF8     | libc            | C       | C     |        |           | =c/krait         +
-           |       |          |                 |         |       |        |           | krait=CTc/krait
+                                                List of databases
+   Name    |  Owner   | Encoding | Locale Provider | Collate | Ctype | Locale | ICU Rules |   Access privileges   
+-----------+----------+----------+-----------------+---------+-------+--------+-----------+-----------------------
+ postgres  | rattledb | UTF8     | libc            | C       | C     |        |           | 
+ rattledb  | rattledb | UTF8     | libc            | C       | C     |        |           | 
+ template0 | rattledb | UTF8     | libc            | C       | C     |        |           | =c/rattledb          +
+           |          |          |                 |         |       |        |           | rattledb=CTc/rattledb
+ template1 | rattledb | UTF8     | libc            | C       | C     |        |           | =c/rattledb          +
+           |          |          |                 |         |       |        |           | rattledb=CTc/rattledb
 (4 rows)
 
           List of data types
@@ -165,6 +168,9 @@ Access method: heap
  token    | uuid      |           |          | 
 Indexes:
     "stock_pkey" PRIMARY KEY, btree (sku)
+    "stock_span" gist (span)
+    "stock_span_excl" EXCLUDE USING gist (span WITH &&) WHERE (quantity > 0)
+    "stock_tags" gin (tags) WITH (fastupdate=off)
 Referenced by:
     TABLE "orders" CONSTRAINT "orders_sku_fk" FOREIGN KEY (sku) REFERENCES warehouse.stock(sku) ON UPDATE CASCADE ON DELETE CASCADE
 
@@ -195,43 +201,43 @@ Indexes:
     "directory_id" UNIQUE CONSTRAINT, btree (id) DEFERRABLE INITIALLY DEFERRED
     "directory_live" UNIQUE, btree (lower(email)) INCLUDE (id) WHERE removed IS NULL
 
-             List of relations
- Schema |      Name      |   Type   | Owner 
---------+----------------+----------+-------
- public | orders_id_seq  | sequence | krait
- public | orders_ref_seq | sequence | krait
+               List of relations
+ Schema |      Name      |   Type   |  Owner   
+--------+----------------+----------+----------
+ public | orders_id_seq  | sequence | rattledb
+ public | orders_ref_seq | sequence | rattledb
 (2 rows)
 
-            List of relations
-  Schema   |   Name   |   Type   | Owner 
------------+----------+----------+-------
- warehouse | batch_no | sequence | krait
+             List of relations
+  Schema   |   Name   |   Type   |  Owner   
+-----------+----------+----------+----------
+ warehouse | batch_no | sequence | rattledb
 (1 row)
 
-         List of relations
- Schema |    Name    | Type | Owner 
---------+------------+------+-------
- public | goods_view | view | krait
+           List of relations
+ Schema |    Name    | Type |  Owner   
+--------+------------+------+----------
+ public | goods_view | view | rattledb
 (1 row)
 
-                List of relations
- Schema |    Name     |       Type        | Owner 
---------+-------------+-------------------+-------
- public | goods_saved | materialized view | krait
+                  List of relations
+ Schema |    Name     |       Type        |  Owner   
+--------+-------------+-------------------+----------
+ public | goods_saved | materialized view | rattledb
 (1 row)
 
-                                            List of data types
- Schema |      Name      | Internal name  | Size | Elements | Owner |   Access privileges    | Description 
---------+----------------+----------------+------+----------+-------+------------------------+-------------
- public | shipping_state | shipping_state | 4    | ready   +| krait | krait=U/krait         +| 
-        |                |                |      | sent     |       | catalog_reader=U/krait | 
+                                               List of data types
+ Schema |      Name      | Internal name  | Size | Elements |  Owner   |     Access privileges     | Description 
+--------+----------------+----------------+------+----------+----------+---------------------------+-------------
+ public | shipping_state | shipping_state | 4    | ready   +| rattledb | rattledb=U/rattledb      +| 
+        |                |                |      | sent     |          | catalog_reader=U/rattledb | 
 (1 row)
 
-                                            List of data types
- Schema |     Name      | Internal name | Size  | Elements | Owner |   Access privileges    | Description 
---------+---------------+---------------+-------+----------+-------+------------------------+-------------
- public | location_pair | location_pair | tuple |          | krait | krait=U/krait         +| 
-        |               |               |       |          |       | catalog_reader=U/krait | 
+                                               List of data types
+ Schema |     Name      | Internal name | Size  | Elements |  Owner   |     Access privileges     | Description 
+--------+---------------+---------------+-------+----------+----------+---------------------------+-------------
+ public | location_pair | location_pair | tuple |          | rattledb | rattledb=U/rattledb      +| 
+        |               |               |       |          |          | catalog_reader=U/rattledb | 
 (1 row)
 
                             List of domains
@@ -240,11 +246,11 @@ Indexes:
  public | item_count | integer |           | not null |         | 
 (1 row)
 
-                                                List of domains
- Schema |    Name    |  Type   | Collation | Nullable | Default | Check |   Access privileges    | Description 
---------+------------+---------+-----------+----------+---------+-------+------------------------+-------------
- public | item_count | integer |           | not null |         |       | krait=U/krait         +| 
-        |            |         |           |          |         |       | catalog_reader=U/krait | 
+                                                 List of domains
+ Schema |    Name    |  Type   | Collation | Nullable | Default | Check |     Access privileges     | Description 
+--------+------------+---------+-----------+----------+---------+-------+---------------------------+-------------
+ public | item_count | integer |           | not null |         |       | rattledb=U/rattledb      +| 
+        |            |         |           |          |         |       | catalog_reader=U/rattledb | 
 (1 row)
 
              View "public.goods_view"
@@ -267,7 +273,7 @@ CREATE TABLE
 Output format is unaligned.
 List of relations
 Schema|Name|Type|Owner
-pg_temp_N|scratch|table|krait
+pg_temp_N|scratch|table|rattledb
 (1 row)
 Table "pg_temp_N.scratch"
 Column|Type|Collation|Nullable|Default

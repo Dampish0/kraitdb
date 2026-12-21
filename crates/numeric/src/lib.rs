@@ -123,6 +123,9 @@ impl Numeric {
     }
 
     /// True for ordinary numbers, including zero.
+    /// Base-10000 digit groups stored, as PostgreSQL's `ndigits`.
+    pub fn digit_count(&self) -> usize { self.digits.len() }
+
     pub fn is_finite(&self) -> bool {
         matches!(self.kind, Negative | Zero | Positive)
     }

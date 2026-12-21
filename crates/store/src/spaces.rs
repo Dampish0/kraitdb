@@ -1,0 +1,414 @@
+//! Databases inside one store: the system heap row encodings, relation
+//! membership (`Names`), catalog partitions and whole-database copy, drop
+//! and move. `txn.rs` keeps only the hooks (`Ddl` undo, `resolve`).
+//! See docs/databases.md.
+use crate::txn::{heap, missing};
+use crate::{codec::Input, corrupt, recovery, Shared, State, Tid, Txn, SYSTEM, SHARED_SPACE, DEFAULT_SPACE};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use storage::{apply, Heap, PageOp};
+use types::SqlError;
+use wal::Record;
+
+/// Relation membership changes a statement made, undone with its heap
+/// step during rollback.
+pub(crate) enum Ddl {
+    Created(u32),
+    /// Physical relation, database and logical OID.
+    Dropped(u32, u32, u32),
+    /// Physical relation, logical OID, and the database it came from.
+    Moved(u32, u32, u32),
+}
+
+impl Ddl {
+    /// Called after the step's compensation record `clr` is logged.
+    pub(crate) fn undo(&self, db: &Shared, s: &mut State, clr: u64) -> Result<(), SqlError> {
+        match *self {
+            Ddl::Created(rel) => {
+                db.wal.flush_to(clr)?;
+                s.trees.remove(&rel);
+                s.heaps.remove(&rel);
+                s.names.remove(rel);
+                db.unlink(rel)?;
+            }
+            Ddl::Dropped(rel, space, logical) => {
+                s.names.insert(rel, space, logical)?;
+                s.heaps.insert(rel, Arc::new(Heap::new(db.pool.clone(), rel)));
+            }
+            Ddl::Moved(rel, logical, from) => {
+                s.names.remove(rel);
+                s.names.insert(rel, from, logical)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A dropped relation, unlinked after the durable commit.
+    pub(crate) fn dropped(&self) -> Option<u32> {
+        match *self { Ddl::Dropped(rel, ..) => Some(rel), _ => None }
+    }
+}
+
+fn allocate(s: &mut State) -> Result<u32, SqlError> {
+    let rel = s.next_rel;
+    s.next_rel = rel.checked_add(1).ok_or_else(|| SqlError::new("54000", "OID exhausted".to_string()))?;
+    Ok(rel)
+}
+
+/// Relation membership: physical file number to (database, logical OID)
+/// and back. Physical numbers are cluster unique; logical OIDs are
+/// unique within a database. See docs/databases.md.
+#[derive(Default, Clone)]
+pub(crate) struct Names {
+    by_phys: BTreeMap<u32, (u32, u32)>,
+    by_name: BTreeMap<(u32, u32), u32>,
+}
+
+impl Names {
+    pub(crate) fn insert(&mut self, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
+        if space == SHARED_SPACE || self.by_phys.contains_key(&phys) || self.by_name.contains_key(&(space, logical)) {
+            return Err(corrupt());
+        }
+        self.by_phys.insert(phys, (space, logical));
+        self.by_name.insert((space, logical), phys);
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, phys: u32) -> Option<(u32, u32)> {
+        let name = self.by_phys.remove(&phys)?;
+        self.by_name.remove(&name);
+        Some(name)
+    }
+
+    pub(crate) fn phys(&self, space: u32, logical: u32) -> Option<u32> {
+        self.by_name.get(&(space, logical)).copied()
+    }
+
+    pub(crate) fn of(&self, phys: u32) -> Option<(u32, u32)> {
+        self.by_phys.get(&phys).copied()
+    }
+
+    /// (logical, physical) pairs of one database in logical order.
+    pub(crate) fn space(&self, space: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.by_name.range((space, 0)..=(space, u32::MAX)).map(|(&(_, l), &p)| (l, p))
+    }
+}
+
+/// A system heap row. Tags 0 and 1 are the pre-databases format and
+/// belong to `postgres`; tags 2 and 3 name their database explicitly.
+/// See docs/databases.md.
+pub(crate) enum Entry<'a> {
+    Relation { phys: u32, space: u32, logical: u32 },
+    Catalog { space: u32, key: u32, bytes: &'a [u8] },
+}
+
+pub(crate) fn entry(row: &[u8]) -> Result<Entry<'_>, SqlError> {
+    let mut input = Input(row);
+    let tag = input.byte()?;
+    let key = input.word()?;
+    match tag {
+        0 if input.0.is_empty() => Ok(Entry::Relation { phys: key, space: DEFAULT_SPACE, logical: key }),
+        1 => Ok(Entry::Catalog { space: DEFAULT_SPACE, key, bytes: input.0 }),
+        2 => {
+            let space = input.word()?;
+            let logical = input.word()?;
+            if !input.0.is_empty() || space == SHARED_SPACE { return Err(corrupt()); }
+            Ok(Entry::Relation { phys: key, space, logical })
+        }
+        3 => {
+            let id = input.word()?;
+            Ok(Entry::Catalog { space: key, key: id, bytes: input.0 })
+        }
+        _ => Err(corrupt()),
+    }
+}
+
+/// The canonical encoding: `postgres` keeps the original tags.
+fn relation_row(phys: u32, space: u32, logical: u32) -> Vec<u8> {
+    let mut row = Vec::with_capacity(13);
+    if space == DEFAULT_SPACE && phys == logical {
+        row.push(0);
+        row.extend_from_slice(&phys.to_le_bytes());
+    } else {
+        row.push(2);
+        row.extend_from_slice(&phys.to_le_bytes());
+        row.extend_from_slice(&space.to_le_bytes());
+        row.extend_from_slice(&logical.to_le_bytes());
+    }
+    row
+}
+
+fn catalog_row(space: u32, key: u32, value: &[u8]) -> Vec<u8> {
+    let mut row = Vec::with_capacity(value.len().saturating_add(9));
+    if space == DEFAULT_SPACE {
+        row.push(1);
+    } else {
+        row.push(3);
+        row.extend_from_slice(&space.to_le_bytes());
+    }
+    row.extend_from_slice(&key.to_le_bytes());
+    row.extend_from_slice(value);
+    row
+}
+
+fn find_by<F: FnMut(&Entry<'_>) -> bool>(s: &State, mut pick: F) -> Result<Option<Tid>, SqlError> {
+    let mut found = None;
+    heap(s, SYSTEM)?.scan(|tid, row| {
+        if pick(&entry(row)?) {
+            if found.is_some() {
+                return Err(corrupt());
+            }
+            found = Some(tid);
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn find_relation(s: &State, rel: u32) -> Result<Option<Tid>, SqlError> {
+    find_by(s, |e| matches!(e, Entry::Relation { phys, .. } if *phys == rel))
+}
+
+fn find_catalog(s: &State, partition: u32, id: u32) -> Result<Option<Tid>, SqlError> {
+    find_by(s, |e| matches!(e, Entry::Catalog { space, key, .. } if *space == partition && *key == id))
+}
+
+impl Txn {
+    /// The database this writer belongs to.
+    pub fn space(&self) -> u32 { self.space }
+    /// Whether a row of the shared catalog partition changed.
+    pub fn wrote_shared(&self) -> bool { self.shared_write }
+    /// Whether a catalog row or relation of this database changed.
+    pub fn wrote_local(&self) -> bool { self.local_write }
+
+    fn touched(&mut self, space: u32) {
+        if space == SHARED_SPACE { self.shared_write = true; }
+        if space == self.space { self.local_write = true; }
+    }
+
+    /// Translate a logical OID of this database to its physical relation.
+    pub(crate) fn resolve(&self, s: &State, rel: u32) -> Result<u32, SqlError> {
+        if rel == SYSTEM { return Err(missing()); }
+        s.names.phys(self.space, rel).ok_or_else(missing)
+    }
+
+    /// Allocate a physical relation for a logical OID of `space` and
+    /// publish its file and registry row. Rollback unlinks it.
+    fn register(&mut self, db: &Shared, s: &mut State, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
+        let end = db.wal.append(&Record::new(0, 0, recovery::allocation(phys)))?;
+        db.wal.flush_to(end)?;
+        db.pool.files().create(phys)?;
+        let row = relation_row(phys, space, logical);
+        if let Err(e) = db.sync_base().and_then(|_| self.edit(db, s, SYSTEM, SYSTEM, None, Some(&row))) {
+            db.unlink(phys)?;
+            return Err(e);
+        }
+        self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Created(phys));
+        self.touched(space);
+        s.names.insert(phys, space, logical)?;
+        s.heaps.insert(phys, Arc::new(Heap::new(db.pool.clone(), phys)));
+        Ok(())
+    }
+
+    /// Reserve a permanent OID before publishing the new file name. A new
+    /// relation's physical number equals its logical OID.
+    pub fn create_relation(&mut self) -> Result<u32, SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let rel = allocate(&mut s)?;
+        self.register(&db, &mut s, rel, self.space, rel)?;
+        Ok(rel)
+    }
+
+    /// Hide the relation now. Unlink only after a durable commit.
+    pub fn drop_relation(&mut self, rel: u32) -> Result<(), SqlError> {
+        if self.temp.contains(rel) { return self.temp.remove(rel); }
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let phys = self.resolve(&s, rel)?;
+        self.unregister(&db, &mut s, phys)
+    }
+
+    fn unregister(&mut self, db: &Shared, s: &mut State, phys: u32) -> Result<(), SqlError> {
+        let tid = find_relation(s, phys)?.ok_or_else(missing)?;
+        let (space, logical) = s.names.of(phys).ok_or_else(missing)?;
+        self.edit(db, s, SYSTEM, SYSTEM, Some(tid), None)?;
+        self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Dropped(phys, space, logical));
+        self.touched(space);
+        s.heaps.remove(&phys);
+        s.names.remove(phys);
+        Ok(())
+    }
+
+    /// Insert or replace opaque engine metadata. A key already present
+    /// in the shared partition is replaced there; a new key belongs to
+    /// this database.
+    pub fn catalog_put(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
+        if self.temp.contains(key) { return self.temp.define(key,value); }
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        let (partition, old) = match find_catalog(&s, self.space, key)? {
+            Some(tid) => (self.space, Some(tid)),
+            None => match find_catalog(&s, SHARED_SPACE, key)? {
+                Some(tid) => (SHARED_SPACE, Some(tid)),
+                None => (self.space, None),
+            },
+        };
+        self.put_row(&db, &mut s, partition, key, old, value)
+    }
+
+    fn put_row(&mut self, db: &Shared, s: &mut State, partition: u32, key: u32, old: Option<Tid>, value: &[u8])
+        -> Result<(), SqlError> {
+        self.touched(partition);
+        self.edit(db, s, SYSTEM, SYSTEM, old, Some(&catalog_row(partition, key, value)))?;
+        Ok(())
+    }
+
+    /// Insert or replace a cluster-wide catalog entry (roles, databases).
+    pub fn catalog_put_shared(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        if find_catalog(&s, self.space, key)?.is_some() { return Err(corrupt()); }
+        let old = find_catalog(&s, SHARED_SPACE, key)?;
+        self.put_row(&db, &mut s, SHARED_SPACE, key, old, value)
+    }
+
+    /// Removing a missing catalog key succeeds.
+    pub fn catalog_delete(&mut self, key: u32) -> Result<(), SqlError> {
+        if self.temp.contains(key) { return self.temp.define(key,&[]); }
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        for partition in [self.space, SHARED_SPACE] {
+            if let Some(tid) = find_catalog(&s, partition, key)? {
+                self.touched(partition);
+                self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?;
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Scan this database's and the shared engine entries, in heap order.
+    pub fn catalog_scan(&self) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
+        let mut rows = self.partition_rows(None)?;
+        self.temp.catalog(&mut rows);
+        Ok(rows)
+    }
+
+    /// The committed and own entries of exactly one partition.
+    pub fn catalog_partition(&self, partition: u32) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
+        self.partition_rows(Some(partition))
+    }
+
+    fn partition_rows(&self, only: Option<u32>) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
+        let db = self.shared()?;
+        let s = db.lock()?;
+        let mut rows = Vec::new();
+        heap(&s, SYSTEM)?.scan(|_, row| {
+            if let Entry::Catalog { space, key, bytes } = entry(row)? {
+                let wanted = match only { Some(p) => space == p, None => space == self.space || space == SHARED_SPACE };
+                if wanted { rows.push((key, bytes.to_vec())); }
+            }
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
+    /// Copy every relation and catalog entry of `template` into the empty
+    /// database `target`. Relations get new physical numbers and keep their
+    /// logical OIDs. Pages travel as redo-only full images, so the copy
+    /// needs no new WAL record kind and replays on standbys and in PITR.
+    /// The caller excludes other sessions of the template.
+    pub fn copy_space(&mut self, template: u32, target: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        if template == target || target == SHARED_SPACE || template == SHARED_SPACE
+            || s.names.space(target).next().is_some() {
+            return Err(SqlError::new("XX000", "invalid database copy".to_string()));
+        }
+        self.force_sync = true;
+        let relations: Vec<(u32, u32)> = s.names.space(template).collect();
+        for (logical, source) in relations {
+            let phys = allocate(&mut s)?;
+            self.register(&db, &mut s, phys, target, logical)?;
+            let files = db.pool.files();
+            for n in 0..files.num_pages(source)? {
+                let image = {
+                    let pin = db.pool.pin_read(source, n)?;
+                    Box::new(*pin.page()?)
+                };
+                while files.num_pages(phys)? <= n { files.extend(phys)?; }
+                let mut pin = db.pool.pin_write(phys, n)?;
+                let op = PageOp::FullImage(image);
+                let end = db.wal.append(&Record::new(0, 0, recovery::page_record(phys, n, &op)))?;
+                s.dirty.entry((phys, n)).or_insert(end);
+                apply(pin.page_mut()?, &op, end)?;
+            }
+            crate::sequence::copy_live(&db, &mut s, source, phys)?;
+        }
+        let mut rows = Vec::new();
+        heap(&s, SYSTEM)?.scan(|_, row| {
+            if let Entry::Catalog { space, key, bytes } = entry(row)? {
+                if space == template { rows.push((key, bytes.to_vec())); }
+            }
+            Ok(())
+        })?;
+        for (key, bytes) in rows {
+            self.edit(&db, &mut s, SYSTEM, SYSTEM, None, Some(&catalog_row(target, key, &bytes)))?;
+        }
+        Ok(())
+    }
+
+    /// Hide every relation and catalog entry of a database. Files are
+    /// unlinked only after the durable commit; a rollback restores all.
+    pub fn drop_space(&mut self, space: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        if space == SHARED_SPACE || space == self.space {
+            return Err(SqlError::new("XX000", "invalid database drop".to_string()));
+        }
+        self.force_sync = true;
+        let relations: Vec<u32> = s.names.space(space).map(|(_, p)| p).collect();
+        for phys in relations { self.unregister(&db, &mut s, phys)?; }
+        let mut tids = Vec::new();
+        heap(&s, SYSTEM)?.scan(|tid, row| {
+            if matches!(entry(row)?, Entry::Catalog { space: p, .. } if p == space) { tids.push(tid); }
+            Ok(())
+        })?;
+        for tid in tids { self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?; }
+        Ok(())
+    }
+
+    /// Reassign every relation and catalog entry of database `from` to
+    /// the empty database `to`, without copying pages: only system heap
+    /// rows change. Used once, by the pre-databases upgrade.
+    pub fn move_space(&mut self, from: u32, to: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        if from == to || from == SHARED_SPACE || to == SHARED_SPACE
+            || s.names.space(to).next().is_some() {
+            return Err(SqlError::new("XX000", "invalid database move".to_string()));
+        }
+        self.force_sync = true;
+        self.touched(from);
+        self.touched(to);
+        let mut rows = Vec::new();
+        heap(&s, SYSTEM)?.scan(|tid, row| {
+            match entry(row)? {
+                Entry::Relation { phys, space, logical } if space == from => rows.push((tid, relation_row(phys, to, logical), Some((phys, logical)))),
+                Entry::Catalog { space, key, bytes } if space == from => rows.push((tid, catalog_row(to, key, bytes), None)),
+                _ => {}
+            }
+            Ok(())
+        })?;
+        for (tid, row, relation) in rows {
+            self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), Some(&row))?;
+            if let Some((phys, logical)) = relation {
+                self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Moved(phys, logical, from));
+                s.names.remove(phys);
+                s.names.insert(phys, to, logical)?;
+            }
+        }
+        Ok(())
+    }
+}

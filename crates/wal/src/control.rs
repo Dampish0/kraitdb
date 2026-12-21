@@ -5,13 +5,16 @@ use std::io::{ErrorKind, Read, Write};
 use types::SqlError;
 
 const MAGIC: u32 = 0x4b524149;
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const UNKNOWN: u64 = u64::MAX;
 
 /// Both pointers are scan starts. A checkpoint at byte zero is valid.
 /// Version 2 adds the timestamp of the last commit record at or before
 /// the WAL this pointer recovers (None: unknown, as for version 1).
 /// Earlier builds reject version 2 files by length, failing closed.
+/// Version 3 has the version 2 layout and marks the multi-database
+/// system heap (docs/databases.md). Builds before it accept only
+/// versions 1 and 2, so they refuse an upgraded directory.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Control {
     pub checkpoint_lsn: Lsn,
@@ -34,8 +37,10 @@ impl Control {
         file.read_exact(buf.get_mut(..len as usize).ok_or_else(|| corrupt("short control file"))?).map_err(io_error)?;
         let bytes: &[u8] = buf.get(..len as usize).ok_or_else(|| corrupt("short control file"))?;
         let mut input = Input(bytes);
-        let version = if body == 25 { 1 } else { VERSION };
-        if input.word()? != MAGIC || input.word()? != version {
+        let magic = input.word()?;
+        let version = input.word()?;
+        let known = if body == 25 { version == 1 } else { version == 2 || version == VERSION };
+        if magic != MAGIC || !known {
             return Err(corrupt("invalid control file magic or version"));
         }
         let checkpoint_lsn = input.long()?;

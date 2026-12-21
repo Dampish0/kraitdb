@@ -1,9 +1,9 @@
 //! SQL text to syntax trees: a lexer and parser that follow PostgreSQL's grammar for the
-//! statements Krait supports.
+//! statements rattleDB supports.
 
 pub mod ast;
 pub mod lexer;
 mod parser;
 
 pub use ast::*;
-pub use parser::{parse, parse_type, MAX_HEIGHT, MAX_NESTING};
+pub use parser::{parse, parse_in, parse_type, MAX_HEIGHT, MAX_NESTING};

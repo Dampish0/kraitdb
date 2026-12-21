@@ -10,7 +10,7 @@ for type in ED25519 P256; do
         args=(-algorithm ED25519)
         if [[ $type == P256 ]]; then args=(-algorithm EC -pkeyopt ec_paramgen_curve:prime256v1); fi
         openssl genpkey "${args[@]}" -out ca.key
-        openssl req -x509 -new -key ca.key -days 3 -subj '/CN=Krait test CA' -out ca.pem \
+        openssl req -x509 -new -key ca.key -days 3 -subj '/CN=rattleDB test CA' -out ca.pem \
             -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign'
         openssl genpkey "${args[@]}" -out server.key
         openssl req -new -key server.key -subj /CN=localhost -out request

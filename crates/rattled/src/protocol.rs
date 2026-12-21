@@ -100,8 +100,8 @@ fn isolation(stmt: &Statement, text: &str) -> Result<Option<&'static str>,SqlErr
 
 /// Standalone SET TRANSACTION is outside the parser's pg_dump subset.
 /// Accept only the four exact isolation clauses as a normal setting.
-fn statements(text: &str) -> Result<Vec<Statement>,SqlError> {
-    match sql::parse(text) {
+fn statements(text: &str, database: &str) -> Result<Vec<Statement>,SqlError> {
+    match sql::parse_in(text, Some(database)) {
         Ok(v) => Ok(v),
         Err(error) => {
             let mut out = Vec::new();
@@ -114,13 +114,29 @@ fn statements(text: &str) -> Result<Vec<Statement>,SqlError> {
                         continue;
                     }
                 }
-                let Ok(mut parsed) = sql::parse(&src) else { return Err(error); };
+                let Ok(mut parsed) = sql::parse_in(&src, Some(database)) else { return Err(error); };
                 out.append(&mut parsed);
             }
             if out.is_empty() { return Err(error); }
             Ok(out)
         }
     }
+}
+
+/// Like PostgreSQL, which rejects a cross-database name only when it
+/// reaches that statement, a simple Query runs the statements before
+/// it and then fails. Returns those statements, their texts and the error.
+fn leading(text: &str, database: &str, error: SqlError) -> Result<(Vec<Statement>, Vec<String>, SqlError), SqlError> {
+    if !(error.code == "0A000" && error.message.starts_with("cross-database references")) { return Err(error); }
+    let mut out = Vec::new();
+    let mut texts = Vec::new();
+    for src in sources(text, 2)? {
+        let Ok(mut parsed) = sql::parse_in(&src, Some(database)) else { return Ok((out, texts, error)); };
+        if parsed.len() != 1 { return Err(error); }
+        out.append(&mut parsed);
+        texts.push(src);
+    }
+    Err(error)
 }
 
 struct Prepared {
@@ -325,7 +341,21 @@ impl<'a> Session<'a> {
     }
 
     /// Utility statements and SQL PREPARE share this path with simple Query.
+    /// Runs one statement and, while `pg_stat_statements` is installed, records
+    /// it with its time and row count. Failed statements are not recorded.
     fn run(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement,
+           source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
+        let started = if self.batch.statements_on() { Some(std::time::Instant::now()) } else { None };
+        let prepared = match stmt { Statement::Execute(id, _) => self.statements.get(id).map(|p| p.text.clone()), _ => None };
+        let result = self.run_statement(stream, out, stmt, source, params);
+        if let (Some(t), Ok(r)) = (started, &result) {
+            let text = prepared.as_deref().unwrap_or(source);
+            self.batch.record_statement(text, prepared.is_some(), &r.tag, t.elapsed().as_secs_f64() * 1000.0);
+        }
+        result
+    }
+
+    fn run_statement(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement,
            source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
         self.check(stmt)?;
         self.batch.settings.start()?;
@@ -465,29 +495,44 @@ impl<'a> Session<'a> {
                 self.portals.remove("");
                 self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
-                let statements = statements(&self.text)?;
+                let (statements, texts, deferred) = match statements(&self.text, &self.batch.settings.database) {
+                    Ok(statements) => {
+                        // Classify each statement by its own text. If the lexical
+                        // split disagrees with the parser (BEGIN ATOMIC bodies),
+                        // empty texts route every statement through the installer.
+                        let texts = sources(&self.text,statements.len()).unwrap_or_default();
+                        let texts = if texts.len() == statements.len() { texts }
+                            else { vec![String::new(); statements.len()] };
+                        (statements, texts, None)
+                    }
+                    Err(e) => {
+                        let (statements, texts, error) = leading(&self.text, &self.batch.settings.database, e)?;
+                        (statements, texts, Some(error))
+                    }
+                };
                 if statements.is_empty() {
+                    if let Some(error) = deferred { return Err(error.into()); }
                     if self.batch.status == b'I' { self.finish(stream,true, out)?; }
                     wire::put_empty_query_response(out);
                 }
-                // Classify each statement by its own text. If the lexical
-                // split disagrees with the parser (BEGIN ATOMIC bodies),
-                // empty texts route every statement through the installer.
-                let texts = sources(&self.text,statements.len()).unwrap_or_default();
-                let mut texts = if texts.len() == statements.len() { texts }
-                    else { vec![String::new(); statements.len()] }.into_iter();
+                let mut texts = texts.into_iter();
+                let multi = statements.len() > 1 || deferred.is_some();
                 let mut statements = statements.iter().peekable();
                 while let Some(stmt) = statements.next() {
-                    let result = self.run(stream, out, stmt, &texts.next().unwrap_or_default(), None)?;
+                    self.batch.implicit_block = multi;
+                    let result = self.run(stream, out, stmt, &texts.next().unwrap_or_default(), None);
+                    self.batch.implicit_block = false;
+                    let result = result?;
                     let mut next = 0;
-                    self.emit(stream, out, &result, &[], &mut next, 0, true, statements.peek().is_none())?;
+                    self.emit(stream, out, &result, &[], &mut next, 0, true, statements.peek().is_none() && deferred.is_none())?;
                 }
+                if let Some(error) = deferred { return Err(error.into()); }
             }
             Frontend::Parse(name, text, types) => {
                 self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
                 if name.is_empty() { self.statements.remove(""); }
-                let mut stmts = statements(&self.text)?;
+                let mut stmts = statements(&self.text, &self.batch.settings.database)?;
                 if stmts.len() > 1 {
                     return Err(SqlError::new("42601", String::from("cannot insert multiple commands into a prepared statement")).into());
                 }
@@ -618,9 +663,9 @@ fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
+pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<batch::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
     let mut session = Session { registry, stopped,
-        batch: batch::Batch::new(shared, cancel, admin), skip: false,
+        batch: batch::Batch::new(shared, space, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };
     session.batch.settings = settings;

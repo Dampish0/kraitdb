@@ -1,5 +1,5 @@
 # Expected output recorded from PostgreSQL 17.11 by run.py --record.
-# The reference Krait must match. Re-record instead of editing by hand.
+# The reference rattleDB must match. Re-record instead of editing by hand.
 
 === #1 (line 4)
 SELECT 1 AS ok;
@@ -59,21 +59,21 @@ tag: SELECT 1
 SELECT current_database();
 --
 columns: current_database (name)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #10 (line 17)
 SELECT current_user;
 --
 columns: current_user (name)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #11 (line 18)
 SELECT session_user;
 --
 columns: session_user (name)
-row: krait
+row: rattledb
 tag: SELECT 1
 
 === #12 (line 19)

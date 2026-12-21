@@ -784,6 +784,10 @@ impl<'a> Binder<'a> {
                 if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
             }
         }
+        let (schema, table) = match table {
+            Some(t) => { let (s, t) = qualifier(self.engine, t, name, at)?; (s, Some(t)) }
+            None => (None, None),
+        };
         let scope = match self.scope {
             Some(scope) => scope,
             None => {
@@ -809,7 +813,7 @@ impl<'a> Binder<'a> {
                 return Ok(Bound::new(Kind::Call("cast_oid".to_string(),vec![v]),Type::Int8,at));
             }
         }
-        match scope.find(table, name, at)? {
+        match scope.find_in(schema, table, name, at)? {
             Some(index) => self.column_at(index, at),
             None => Err(SqlError::at(
                 codes::UNDEFINED_COLUMN,
@@ -1477,6 +1481,8 @@ impl<'a> Binder<'a> {
                 let ty = if name == "pg_get_serial_sequence" { Type::Text } else { Type::Int8 };
                 Ok(Bound::new(Kind::Call(name.to_string(), args), ty, pos))
             }
+            ("txid_current" | "pg_current_xact_id" | "txid_current_if_assigned" | "pg_current_xact_id_if_assigned", 0) =>
+                Ok(Bound::new(Kind::Call(name.to_string(), Vec::new()), Type::Int8, pos)),
             ("pg_cancel_backend", 1) | ("pg_terminate_backend", 1 | 2) => {
                 let func = if name == "pg_cancel_backend" { "pg_cancel_backend" } else { "pg_terminate_backend" };
                 let mut args = Vec::new();
@@ -1487,7 +1493,7 @@ impl<'a> Binder<'a> {
             }
             ("pg_create_restore_point", 1) |
             ("pg_switch_wal" | "pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
-                | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "krait_replication_status", 0)
+                | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "rattledb_replication_status", 0)
             | ("pg_create_physical_replication_slot" | "pg_drop_replication_slot", 1) => {
                 let (func, ty) = match name {
                     "pg_is_in_recovery" => ("pg_is_in_recovery", Type::Bool),
@@ -1500,7 +1506,7 @@ impl<'a> Binder<'a> {
                     "pg_current_wal_lsn" => ("pg_current_wal_lsn", Type::Text),
                     "pg_create_physical_replication_slot" => ("pg_create_physical_replication_slot", Type::Text),
                     "pg_drop_replication_slot" => ("pg_drop_replication_slot", Type::Text),
-                    _ => ("krait_replication_status", Type::Text),
+                    _ => ("rattledb_replication_status", Type::Text),
                 };
                 if bound.len() == 1 {
                     let arg = bound.pop().ok_or_else(|| not_exist_function(name, &[], at))?;
@@ -1640,6 +1646,28 @@ impl<'a> Binder<'a> {
             }
             _ => Err(not_exist_function(name, &[arg], at)),
         }
+    }
+}
+
+/// How PostgreSQL's transformColumnRef reads a NUL-joined qualifier: `table`,
+/// `schema.table`, or `database.schema.table` naming the current database.
+/// The schema is `Some(None)` when no such schema exists.
+pub(crate) fn qualifier<'a>(engine: Option<&crate::Engine>, table: &'a str, last: &str, at: usize)
+    -> Result<(Option<Option<u32>>, &'a str), SqlError> {
+    let parts: Vec<&'a str> = table.split('\0').collect();
+    let list = || format!("{}.{}", parts.join("."), last);
+    match parts.as_slice() {
+        [t] => Ok((None, *t)),
+        [s, t] => Ok((Some(engine.and_then(|db| db.space_id(s))), *t)),
+        [d, s, t] => {
+            if engine.map_or(true, |db| db.settings.database.as_str() != *d) {
+                return Err(SqlError::at(codes::FEATURE_NOT_SUPPORTED,
+                    format!("cross-database references are not implemented: {}", list()), at));
+            }
+            Ok((Some(engine.and_then(|db| db.space_id(s))), *t))
+        }
+        _ => Err(SqlError::at(codes::SYNTAX_ERROR,
+            format!("improper qualified name (too many dotted names): {}", list()), at)),
     }
 }
 

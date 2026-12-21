@@ -18,9 +18,9 @@ sys.path.insert(0, str(ROOT / "tests/crash"))
 from server import query, error, pgclient, parse, bind, execute, sync, done, transcript
 from protocol import describe
 
-BIN = ROOT / "bazel-bin/crates/kraitd/kraitd"
-PORT = int(os.environ.get("KRAIT_PORT", 47361))
-rng = random.Random(int(os.environ.get("KRAIT_SEED", "505")))
+BIN = ROOT / "bazel-bin/crates/rattled/rattled"
+PORT = int(os.environ.get("RATTLEDB_PORT", 47361))
+rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "505")))
 clock = time.monotonic
 
 
@@ -29,7 +29,7 @@ def addr(i):
 
 
 def upstream_address(i):
-    ca = os.environ.get("KRAIT_REPL_TEST_CA")
+    ca = os.environ.get("RATTLEDB_REPL_TEST_CA")
     return addr(i) + (f" sslmode=verify-full sslrootcert={ca}" if ca else "")
 
 
@@ -69,14 +69,14 @@ class Node:
     def start(self, upstream=None, *options):
         assert self.proc is None
         cmd = [BIN, "--listen", f"0.0.0.0:{PORT+self.i}", "--data", self.db, "--buffers", "8"]
-        if os.environ.get("KRAIT_REPL_TEST_CA"):
-            d = Path(os.environ["KRAIT_REPL_TEST_CA"]).parent
+        if os.environ.get("RATTLEDB_REPL_TEST_CA"):
+            d = Path(os.environ["RATTLEDB_REPL_TEST_CA"]).parent
             cmd += ["--tls-cert", d / "chain.pem", "--tls-key", d / "server.key"]
         if upstream is not None:
             cmd += ["--standby-of", upstream_address(upstream)]
         with self.log.open("wb") as out:
             self.proc = subprocess.Popen([*cmd, *options], stdout=out, stderr=out,
-                                         env=dict(os.environ, KRAIT_CHECK_INDEX="1"))
+                                         env=dict(os.environ, RATTLEDB_CHECK_INDEX="1"))
         wait(lambda: self.proc.poll() is not None or b"listening on" in self.log.read_bytes())
         assert self.proc.poll() is None, self.log.read_text()
 
@@ -108,7 +108,7 @@ class Node:
 
 @contextmanager
 def cluster():
-    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="krait-repl-") as tmp, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(dir=os.environ["TEST_TMPDIR"], prefix="rattledb-repl-") as tmp, ExitStack() as stack:
         nodes = [Node(Path(tmp), i) for i in range(3)]
         for node in nodes:
             stack.callback(node.stop, True)
@@ -126,7 +126,7 @@ def baseline():
         a.start()
         for test in ("e2e/protocol.py", "clients/cancel.py"):
             subprocess.run([sys.executable, "-B", ROOT / "tests" / test], check=True,
-                           env=dict(os.environ, KRAIT_PORT=str(PORT)))
+                           env=dict(os.environ, RATTLEDB_PORT=str(PORT)))
         a.stop()
 
 
@@ -138,10 +138,10 @@ def login_identities():
         users_late = a.log.parent / "users_late"
         users_late.write_text("external_user md5" + "0" * 32 + "\nsquatter md5" + "0" * 32 + "\n")
         rules = a.log.parent / "hba"
-        rules.write_text("host all krait all trust\nhost all postgres all reject\n"
+        rules.write_text("host all rattledb all trust\nhost all postgres all reject\n"
                          "host all all all trust\nhost replication all all trust\n")
         a.start(None, "--users", users, "--hba", rules, "--replication-user", "sender")
-        with connect(0, "krait") as c:
+        with connect(0, "rattledb") as c:
             query(c, "create role manager createrole; grant create on schema public to external_user")
             query(c, "set role manager; create role candidate; create role squatter login")
             for name in ("external_user", "sender"):
@@ -165,8 +165,8 @@ def login_identities():
                 a.proc = None
             else:
                 raise AssertionError(opts)
-        # The alias would match the broad fallback, while krait is rejected.
-        rules.write_text("host all krait all reject\nhost all all all trust\nhost replication all all trust\n")
+        # The alias would match the broad fallback, while rattledb is rejected.
+        rules.write_text("host all rattledb all reject\nhost all all all trust\nhost replication all all trust\n")
         a.start(None, "--users", users, "--hba", rules)
         for user, opts, code in [("postgres", {}, "28000"),
                                  ("squatter", {"replication": "true"}, "42501"),
@@ -199,7 +199,7 @@ def wire():
         with connect(0, "alice", replication="database") as c:
             result = query(c, "IDENTIFY_SYSTEM")
             assert result.columns == [("systemid", 25), ("timeline", 23), ("xlogpos", 25), ("dbname", 25)]
-            assert result.rows[0][3] == "krait"
+            assert result.rows[0][3] == "rattledb"
             xlog = result.rows[0][2]
             c._send(b"Q", f"START_REPLICATION PHYSICAL {xlog} TIMELINE 1\0".encode())
             assert c._read_message()[0] == "W"
@@ -231,6 +231,31 @@ def wire():
             resp = p.query("insert into blocked values(7)")
             assert resp[-1].tag == "INSERT 0 1" and "already committed locally" in resp.notices[0]["D"]
             assert scalar(observer, "i from blocked") == "7"
+            # Cached counter values logged by a rolled-back transaction
+            # still wait for the standby, also when committing nothing else.
+            query(p, "create sequence cached cache 20")
+            query(p, "begin; select nextval('cached'); rollback")
+            resp = p.query("begin isolation level serializable; select nextval('cached'); commit")
+            assert resp[-1].tag == "COMMIT" and resp[1].rows == [["2"]], resp
+            assert any("already committed locally" in n["D"] for n in resp.notices), resp.notices
+            # Publishing a counter record queues for the installer behind an
+            # idle serialized transaction; a cancel ends that queue.
+            with connect(0) as holder, connect(0) as taker, ThreadPoolExecutor(2) as both:
+                assert query(taker, "begin; select nextval('cached')", "T").rows == [["21"]]
+                # The serialized transaction is admitted once the taker's
+                # locks are gone, before the taker publishes its counter.
+                held = both.submit(query, holder, "begin isolation level serializable; select 1", "T")
+                time.sleep(.3)
+                future = both.submit(taker.query, "commit")
+                held.result(5)
+                time.sleep(.5)
+                assert not future.done()
+                with socket.create_connection(("127.0.0.1", PORT)) as cancel:
+                    cancel.sendall(struct.pack("!IIII", 16, 80877102, taker.backend_pid, taker.backend_key))
+                resp = future.result(5)
+                assert resp[-1].tag == "COMMIT" and "already committed locally" in resp.notices[0]["D"], resp
+                query(holder, "set statement_timeout='250ms'", "T")
+                query(holder, "commit")
             query(p, "reset statement_timeout")
             future = pool.submit(query, p, "insert into blocked values(42)")
             wait(lambda: scalar(observer, "count(*) from blocked") == "2")
@@ -253,7 +278,16 @@ def apply(c, sql):
 
 
 TYPED = """create table typed(n numeric(12,2) primary key, z timestamptz, d interval, j jsonb, a int[], r int4range);
-           create index typed_z on typed(z); create index typed_j on typed(j)"""
+           create index typed_z on typed(z); create index typed_j on typed(j);
+           create index typed_jg on typed using gin (j jsonb_path_ops); create index typed_ag on typed using gin (a);
+           create index typed_rg on typed using gist (r); create index typed_dh on typed using hash (d);
+           alter table typed add constraint typed_rx exclude using gist (r with &&) where (n < 0)"""
+AM_PROBES = ["j @> '{{\"key\": {k}}}'", "a && array[{k}]", "r @> {k}", "d = '{k} days'"]
+
+
+def am_probes(c, k):
+    """Hash, GIN and GiST index scans over typed rows."""
+    return [query(c, "select n from typed where " + p.format(k=k) + " order by n").rows for p in AM_PROBES]
 
 
 def typed(n):
@@ -334,8 +368,18 @@ def converge():
                          "create trigger inc before insert on archive.items for each row execute function archive.inc(); "
                          "insert into archive.items values(86,3); alter schema archive rename to history")
                 caught_up(p, r)
-                assert scalar(r, "last_value from history.tickets") == "10"
+                # A standby sees the row the primary logged ahead (10 + 32),
+                # as PostgreSQL's SEQ_LOG_VALS does.
+                assert scalar(r, "last_value from history.tickets") == "42"
                 assert scalar(r, "count(*) from pg_constraint where conrelid='history.items'::regclass") == "3"
+                # Statistics and extensions are catalog rows: they replicate.
+                query(p, "create extension pg_stat_statements; alter table pad alter column v set statistics 50; analyze pad")
+                caught_up(p, r)
+                assert query(r, "select attname, n_distinct from pg_stats where tablename='pad' order by 1").rows == \
+                    query(p, "select attname, n_distinct from pg_stats where tablename='pad' order by 1").rows
+                assert scalar(r, "count(*) from pg_stats where tablename='pad'") == "2"
+                assert scalar(r, "reltuples::int from pg_class where relname='pad'") == "2000"
+                assert scalar(r, "count(*) from pg_extension where extname='pg_stat_statements'") == "1"
                 query(p, """create role standby_reader login; grant select on after_backup to standby_reader;
                     alter table after_backup enable row level security;
                     create policy filtered on after_backup to standby_reader using (i = 42);
@@ -358,6 +402,10 @@ def converge():
                 assert scalar(r, "folded from directory where lower(email)='bee' and gone is null") == "bee"
                 assert scalar(r, "count(*) from directory where lower(email)='sea' and gone is null") == "0"
                 assert scalar(r, "pg_get_indexdef('active_email'::regclass)") == scalar(p, "pg_get_indexdef('active_email'::regclass)")
+                for k in range(0, 10):
+                    assert am_probes(r, k) == am_probes(p, k), k
+                assert scalar(r, "pg_get_indexdef('typed_jg'::regclass)").endswith("USING gin (j jsonb_path_ops)")
+                error(p, "insert into typed values(-1,null,null,null,null,'[1,5)'),(-2,null,null,null,null,'[4,9)')", "23P01")
                 query(p, """create type temperature as enum ('cold','warm');
                     create domain positive as integer check (value > 0);
                     create table readings(seq positive, state temperature);
@@ -402,7 +450,7 @@ def converge():
                 assert scalar(r, "now() is not null") == "t"
                 query(r, "reset timezone")
                 error(r, "set transaction_read_only=off", "0A000")
-                assert "krait" in scalar(p, "krait_replication_status()")
+                assert "rattledb" in scalar(p, "rattledb_replication_status()")
                 for sql in ("insert into ext values(9)", "update ext set i=2", "delete from ext",
                             "drop table tx", "create index nope on ext(i)", "copy ext from stdin",
                             "truncate tx", "select nextval('x')"):
@@ -588,6 +636,11 @@ def failover():
                     [f"{i}.13", "2020-01-02 00:00:00+00", f"{i} day" + ("s" if i != 1 else ""), f'{{"key": {i}}}']
                     for i in actual[1:]]
                 assert r.parameters["in_hot_standby"] == "off"
+                for k in (1, actual[-1] if len(actual) > 1 else 1):
+                    rows = set(actual[1:])
+                    want = [[[f"{k}.13"]] if k in rows else []] * 2 + [
+                        [[f"{i}.13"] for i in (k - 1, k) if i in rows], [[f"{k}.13"]] if k in rows else []]
+                    assert am_probes(r, k) == want, (k, am_probes(r, k), want)
                 total += len(ack)
                 races += len(actual) - 1 - len(ack)
             b.stop(True)
@@ -636,7 +689,7 @@ def slots():
                 caught_up(p, r)
                 assert query(r, "select * from t order by i").rows == query(p, "select * from t order by i").rows
             b.stop()
-            wait(lambda: not scalar(p, "krait_replication_status()"))
+            wait(lambda: not scalar(p, "rattledb_replication_status()"))
             query(p, "select pg_drop_replication_slot('keep')")
             query(p, "select pg_create_physical_replication_slot('dead')")
             c.start(0)
@@ -741,8 +794,80 @@ def measure():
             follower.stop(True)
 
 
+def databases():
+    """A standby built from a base backup taken while databases are created
+    follows CREATE/DROP DATABASE and writes in every database, refuses
+    logins to dropped ones, and keeps all of them after promotion."""
+    def rows(i, db, sql):
+        with connect(i, database=db) as c:
+            return query(c, sql).rows
+
+    with cluster() as (a, b, _):
+        a.start()
+        with connect(0) as p:
+            query(p, "create database tpl is_template true")
+            with connect(0, database="tpl") as t:
+                query(t, "create table seed(k int primary key); insert into seed values(1)")
+            for d in ("r1", "r2"):
+                query(p, f"create database {d} template tpl")
+                with connect(0, database=d) as t:
+                    query(t, f"create table t(k int primary key, v text); insert into t values(1,'{d}')")
+            with ThreadPoolExecutor(1) as pool:
+                backup = pool.submit(b.backup)
+                wait(lambda: any((b.db / "base").glob("[0-9]*")))
+                query(p, "create database r3 template tpl")
+                with connect(0, database="r2") as t:
+                    query(t, "insert into t values(2,'r2')")
+                backup.result()
+            b.start(0)
+            b.logged("streaming from")
+            with connect(0, database="r3") as t:
+                query(t, "create table t(k int primary key, v text); insert into t values(1,'r3')")
+            query(p, "drop database r1")
+            query(p, "create database r4 template tpl")
+            with connect(1) as r:
+                caught_up(p, r)
+                names = [x[0] for x in query(r, "select datname from pg_database order by datname").rows]
+                assert names == ["postgres", "r2", "r3", "r4", "rattledb", "template0", "template1", "tpl"], names
+            assert rows(1, "r2", "select * from t order by k") == [["1", "r2"], ["2", "r2"]]
+            assert rows(1, "r3", "select * from t order by k") == [["1", "r3"]]
+            assert rows(1, "r4", "select * from seed") == [["1"]]
+            try:
+                connect(1, database="r1").close()
+                raise AssertionError("dropped database accepted a login")
+            except pgclient.ServerError as e:
+                assert e.fields.get("C") == "3D000", e.fields
+            # Writes in every database keep streaming; same-named tables stay apart.
+            with connect(1, database="r3") as standby:
+                for n in range(2, 40):
+                    for d in ("r2", "r3"):
+                        with connect(0, database=d) as t:
+                            query(t, f"insert into t values({n+1},'{d}')")
+                with connect(1) as r:
+                    caught_up(p, r)
+                assert scalar(standby, "count(*) from t where v='r3'") == "39"
+                error(standby, "insert into t values(0,'x')", "25006")
+            assert rows(1, "r2", "select count(*) from t") == [["40"]]
+        a.stop()
+        with connect(1) as r:
+            assert scalar(r, "pg_promote()") == "t"
+        with connect(1, database="r4") as t:
+            query(t, "create table after(i int); insert into after values(1)")
+        with connect(1) as r:
+            query(r, "drop database r2")
+            query(r, "create database r5")
+        assert rows(1, "r5", "select count(*) from pg_class where relname='seed'") == [["0"]]
+        b.stop()
+        b.start()
+        assert rows(1, "r4", "select * from after") == [["1"]]
+        names = [x[0] for x in rows(1, "rattledb", "select datname from pg_database where datname ~ '^r[0-9]+$' order by 1")]
+        assert names == ["r3", "r4", "r5"], names
+        b.stop()
+    print("standby followed CREATE/DROP DATABASE across a base backup, writes in 3 databases, promotion")
+
+
 if __name__ == "__main__":
-    cases = (baseline, wire, converge, restarts, failover, slots, measure)
+    cases = (baseline, wire, converge, restarts, failover, slots, databases, measure)
     chosen = sys.argv[1:] or [f.__name__ for f in cases]
     for name in chosen:
         next(f for f in cases if f.__name__ == name)()

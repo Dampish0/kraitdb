@@ -10,8 +10,11 @@ const ENABLED: u8 = 0xf2;
 const DISABLED: u8 = 0xf3;
 
 /// Thread reservation includes headroom for the outer query, one full
-/// parser/evaluator descent between checks and reporting an error.
-pub const SESSION_STACK: usize = 48 * 1024 * 1024;
+/// parser/evaluator descent between checks and reporting an error. The
+/// budget keeps PostgreSQL's 900-deep PL/pgSQL and SQL recursion working as
+/// executor frames grow (statistics counters, access-method probes); only
+/// touched pages of the reservation are committed.
+pub const SESSION_STACK: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) struct CallStack {
@@ -26,6 +29,9 @@ impl Default for CallStack {
 }
 
 impl CallStack {
+    /// Inside a routine or DO block.
+    pub(super) fn nested(&self) -> bool { self.base.is_some() }
+
     /// Compare addresses only. The caller owns a local for the duration
     /// of the invocation. No pointer is stored or dereferenced.
     pub(super) fn enter(self, marker: &u8) -> Result<Self,SqlError> {
@@ -55,6 +61,7 @@ pub(super) struct Catalog {
     programs: BTreeMap<u32, Arc<plpgsql::Program>>,
     legacy: Vec<u32>,
     pub triggers: BTreeMap<u32, (Trigger, String)>,
+    pub statistics: crate::statistics::Statistics,
 }
 
 fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }
@@ -77,6 +84,7 @@ fn append_bindings(all:&mut Vec<u32>,ids:&[u32]) -> Result<(),SqlError> {
 impl Catalog {
     pub fn load(&mut self, oid: u32, bytes: &[u8]) -> Result<bool, SqlError> {
         if self.security.load(oid,bytes)? { return Ok(true); }
+        if self.statistics.load(oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
@@ -988,7 +996,7 @@ impl Engine {
 }
 
 impl Spi for Engine {
-    type Mark = (store::Mark, Settings);
+    type Mark = (store::Mark, Settings, (Option<u64>,u64));
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1037,9 +1045,11 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone())) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self))) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
+        // The handler continues outside the exception block.
+        exclusion::leave(self,mark.2,mark.2.0);
         self.settings = mark.1;
         self.reload_transaction()
     }
