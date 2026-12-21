@@ -14,15 +14,15 @@ impl Engine {
 
     /// Whether the statement table is collecting.
     pub fn statements_active(&self) -> bool {
-        self.extension_installed(NAME) && self.settings.values.get("pg_stat_statements.track").map(|s| s.as_str()) != Some("none")
+        self.extension_installed(NAME) && self.settings.value("pg_stat_statements.track") != Some("none")
     }
 
     /// Records one successful statement; `tag` is its command tag.
     pub fn record_statement(&self, text: &str, executing: bool, tag: &str, ms: f64) {
         let n = normalize(text, executing);
-        let on = |k: &str| self.settings.values.get(k).map(|s| s.as_str()) != Some("off");
+        let on = |k: &str| self.settings.value(k) != Some("off");
         if n.skip || n.text.is_empty() || (n.utility && !on("pg_stat_statements.track_utility")) { return; }
-        let max = self.settings.values.get("pg_stat_statements.max").and_then(|s| s.parse().ok()).unwrap_or(5000);
+        let max = self.settings.value("pg_stat_statements.max").and_then(|s| s.parse().ok()).unwrap_or(5000);
         let now = settings::micros().unwrap_or(0);
         self.counters.statements.record(self.uid(), self.counters.database(), hash(&n.key), &n.text, rows_of(tag), ms, now, max);
     }

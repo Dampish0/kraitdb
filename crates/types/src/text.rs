@@ -1,12 +1,21 @@
 //! PostgreSQL's text formats: how each type is printed in a result and parsed from a string.
 
-use crate::{Clock, Zone, format_float8, codes, Numeric, SqlError, Type, Value};
+use crate::{Clock, Intervals, Order, Style, Zone, format_float8, codes, Numeric, SqlError, Type, Value};
 
 /// A value's text form, as a `DataRow` carries it, or `None` for `NULL`.
 pub fn format_text(value: &Value) -> Option<String> {
     format_in(value, Zone::UTC)
 }
 
+/// The text of a value inside JSON, which ignores DateStyle.
+pub fn format_json(value: &Value, zone: Zone) -> Option<String> {
+    match value {
+        Value::Temporal(t) => Some(t.xsd(zone)),
+        _ => format_in(value,zone),
+    }
+}
+
+/// A value's text form for a session with this zone and its output styles.
 pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
     match value {
         Value::Timetz(t,z) => Some(format!("{}{}",t.format(*z),z.text())),
@@ -54,8 +63,8 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
             Some(out)
         }
         Value::Int2(v) => Some(v.to_string()),
-        Value::Float4(v) => Some(builtins::numbers::real_out(*v,1)),
-        Value::Bytea(v) => Some(builtins::bytea::output(v,true)),
+        Value::Float4(v) => Some(builtins::numbers::real_out(*v,zone.style().digits.into())),
+        Value::Bytea(v) => Some(builtins::bytea::output(v,!zone.style().escape)),
         Value::Uuid(v) => Some(v.output()),
         Value::Inet(v) => Some(v.format(net::Kind::Inet)),
         Value::Cidr(v) => Some(v.format(net::Kind::Cidr)),
@@ -67,7 +76,7 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Int4(n) => Some(n.to_string()),
         Value::Int8(n) => Some(n.to_string()),
         Value::Number(d) => Some(d.to_string()),
-        Value::Float8(f) => Some(format_float8(*f)),
+        Value::Float8(f) => Some(builtins::numbers::double_out(*f,zone.style().digits.into())),
         Value::Text(s) | Value::Bpchar(s) => Some(s.clone()),
     }
 }
@@ -164,6 +173,27 @@ fn parse_bool(input: &str) -> Result<bool, SqlError> {
 /// Parses a string into a value of the type, as PostgreSQL's input functions do.
 pub fn parse_text(ty: Type, input: &str) -> Result<Value, SqlError> {
     parse_in(ty, input, Clock::new(Zone::UTC, 0)?)
+}
+
+/// The value of a literal that every session reads the same way: under any
+/// DateStyle, IntervalStyle, TimeZone and clock. `None` if they differ.
+pub fn settled(ty: Type, input: &str) -> Result<Option<Value>, SqlError> {
+    let base = Style::DEFAULT;
+    let first = parse_in(ty, input, Clock::new(Zone::UTC, 0)?);
+    let mut same = first.is_ok();
+    let mut valid = same;
+    for (order,intervals,offset,now) in [(Order::Dmy,Intervals::Standard,3600,100_000_000_000_000),
+                                         (Order::Ymd,Intervals::Postgres,-7200,300_000_000_000_000)] {
+        let zone = Zone::east(offset)?.styled(Style { order,intervals,..base });
+        let other = parse_in(ty, input, Clock::new(zone, now)?);
+        valid |= other.is_ok();
+        same &= matches!((&first,&other),(Ok(a),Ok(b)) if a == b);
+    }
+    match first {
+        Err(e) if !valid => Err(e),
+        Ok(v) if same => Ok(Some(v)),
+        _ => Ok(None),
+    }
 }
 
 pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> {

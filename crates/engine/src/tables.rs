@@ -83,6 +83,7 @@ impl Engine {
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
         let mut table = Table { generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        self.settle_generated(&mut table)?;
         table.bind_generated()?;
         for (_,b) in &table.generated {
             if constraints::references(b).is_empty() { eval(&Execution::new(self),b,&[],&[])?; }

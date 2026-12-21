@@ -50,6 +50,7 @@ impl Engine {
             if result.is_err() { self.stale = true; }
         }
         if let Ok(q) = &mut result { q.notices.extend(self.runtime.take_notices()); }
+        if result.is_ok() { self.settings.settle(); } else { self.settings.discard_live(); }
         if result.is_err() {
             self.stale |= writes && !self.tx()?.read_view();
             if let Err(e) = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
@@ -107,7 +108,7 @@ impl Engine {
             self.settings.note_query();
         }
         match statement {
-            Statement::Setting { command, name, value } => self.settings.run(command, name, value.as_deref()),
+            Statement::Setting { command, name, value } => self.setting(command, name, value.as_deref()),
             Statement::Routine(src) => self.utility(src),
             Statement::Call(expr) => self.call(expr),
             Statement::LockTable(names,mode,nowait) => {
@@ -154,25 +155,7 @@ impl Engine {
             Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
             Statement::RenameSchema(old,new) => self.rename_schema(old,new),
             Statement::Comment(kind,name,col,value) => self.comment(kind,name,col.as_deref(),value.as_deref()),
-            Statement::Select(s) => {
-                let result = self.select(s)?;
-                // set_config is supported as a single session command.
-                if s.from.is_empty() && s.items.len() == 1 && !result.rows.is_empty() {
-                    if let Some(SelectItem::Expr { expr,.. }) = s.items.first() {
-                        if let ExprKind::Function {name,args,..} = &expr.kind {
-                            if name == "set_config" {
-                                if let [key,value,local] = args.as_slice() {
-                                    if let (ExprKind::String(k),ExprKind::String(v),ExprKind::Bool(false)) =
-                                        (&key.kind,&value.kind,&local.kind) {
-                                        self.settings.run("set",k,Some(v))?;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Ok(result)
-            }
+            Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),
             Statement::Delete(s) => self.delete(s),

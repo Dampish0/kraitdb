@@ -25,10 +25,9 @@ fn mutable(b:&Bound) -> bool {
         Kind::Cast {operand,..} => {
             let from = operand.ty.element().unwrap_or(operand.ty);
             let to = b.ty.element().unwrap_or(b.ty);
-            from != to && (matches!(from,Timestamptz) || matches!(to,Timestamptz|Timetz)
-                || matches!(from,Text|Varchar|Bpchar) && to.temporal().is_some()
-                || from == Unknown && to.temporal().is_some() && matches!(&operand.kind,
-                    Kind::Const(Value::Text(s)) if matches!(s.to_ascii_lowercase().trim(),"now"|"today"|"yesterday"|"tomorrow")))
+            // A literal gets its value when the definition is stored.
+            from != to && from != Unknown && (matches!(from,Timestamptz) || matches!(to,Timestamptz|Timetz)
+                || matches!(from,Text|Varchar|Bpchar) && to.temporal().is_some())
         }
         Kind::Func(bind::Func::Builtin(functions::Builtin::Concat | functions::Builtin::ConcatWs),_) => true,
         Kind::Call(name,args) => matches!(name.as_str(),"now"|"current_date"|"current_time"|"localtime"|

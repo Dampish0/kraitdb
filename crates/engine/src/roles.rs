@@ -171,9 +171,9 @@ impl Admission {
         // becomes the value RESET returns to.
         let none = Vec::new();
         let (general,specific) = self.database.as_ref().map_or((&none,&none),|t| (&t.general,&t.specific));
-        for (k,v) in general { settings.set_default(k,v)?; }
-        for (k,v) in &self.config { settings.set_default(k,v)?; }
-        for (k,v) in specific { settings.set_default(k,v)?; }
+        for (k,v) in general { settings.set_default(k,v,true)?; }
+        for (k,v) in &self.config { settings.set_default(k,v,true)?; }
+        for (k,v) in specific { settings.set_default(k,v,true)?; }
         Ok(())
     }
 }
@@ -247,10 +247,6 @@ impl Engine {
     pub(super) fn security_command(&mut self,c: &mut Cursor) -> Result<Option<QueryResult>,SqlError> {
         let verb = c.word(0).to_string();
         let kind = c.word(1).to_string();
-        if matches!(verb.as_str(),"set"|"reset"|"show") {
-            c.bump();
-            return self.switch(c,&verb).map(Some);
-        }
         if kind=="database" && matches!(verb.as_str(),"create"|"alter"|"drop") {
             c.bump(); c.bump();
             return self.database_command(c,&verb).map(Some);
@@ -287,39 +283,27 @@ impl Engine {
         self.settings.is_superuser = self.sec().admin(login);
     }
 
-    fn switch(&mut self,c: &mut Cursor,verb: &str) -> Result<QueryResult,SqlError> {
-        let authorization = c.eat("session") && c.eat("authorization");
-        if !authorization { c.need("role")?; }
-        if verb == "show" {
-            let mut q = self.settings.run("show","search_path",None)?;
-            if let Some(col) = q.columns.as_mut().and_then(|v| v.first_mut()) {
-                col.name = if authorization { "session_authorization" } else { "role" }.to_string();
+    /// SET ROLE and SET SESSION AUTHORIZATION. No value means RESET.
+    pub(super) fn switch(&self,s: &mut Settings,command: &str,authorization: bool,name: Option<&str>) -> Result<QueryResult,SqlError> {
+        if s.restricted { return Err(denied("cannot set parameter \"role\" within security-definer function".to_string())); }
+        let [login,session,_] = s.identities;
+        let (id,name) = match name.filter(|n| authorization || *n != "none") {
+            None => if authorization { (login,s.login.clone()) } else { (session,s.session.clone()) },
+            Some(name) => {
+                let id = self.sec().id(name).ok_or_else(|| SqlError::new("22023",missing(name).message))?;
+                if authorization {
+                    if login != id && !self.sec().admin(login) { return Err(denied("permission denied to set session authorization".to_string())); }
+                } else if !self.sec().has(session,id,"set") {
+                    return Err(denied(format!("permission denied to set role \"{}\"",name)));
+                }
+                (id,name.to_string())
             }
-            q.rows = vec![vec![Some(if authorization { self.settings.session.clone() }
-                else if self.settings.session==self.settings.user { "none".to_string() } else { self.settings.user.clone() })]];
-            return Ok(q);
-        }
-        if self.settings.restricted { return Err(denied("cannot set parameter \"role\" within security-definer function".to_string())); }
-        let [login,session,_] = self.settings.identities;
-        c.eat("to"); c.eat("=");
-        let reset = verb=="reset" || c.eat("default") || !authorization && c.eat("none");
-        let (id,name) = if reset {
-            if authorization { (login,self.settings.login.clone()) } else { (session,self.settings.session.clone()) }
-        } else {
-            let name = if matches!(c.kind(),TokenKind::String(_)) { c.string()? } else { c.id()? };
-            let id = self.sec().id(&name).ok_or_else(|| SqlError::new("22023",missing(&name).message))?;
-            if authorization {
-                if login != id && !self.sec().admin(login) { return Err(denied("permission denied to set session authorization".to_string())); }
-            } else if !self.sec().has(session,id,"set") {
-                return Err(denied(format!("permission denied to set role \"{}\"",name)));
-            }
-            (id,name)
         };
-        if authorization { self.settings.session = name.clone(); }
-        self.settings.identities = [login,if authorization {id} else {session},id];
-        self.settings.is_superuser=self.sec().admin(id);
-        self.settings.user = name;
-        Ok(QueryResult::command(verb.to_ascii_uppercase()))
+        if authorization { s.session = name.clone(); }
+        s.identities = [login,if authorization {id} else {session},id];
+        s.is_superuser=self.sec().admin(id);
+        s.user = name;
+        Ok(QueryResult::command(command.to_ascii_uppercase()))
     }
 
     fn manage(&self,id: u32,action: &str) -> Result<(),SqlError> {
@@ -365,7 +349,9 @@ impl Engine {
             let sql = c.until(&[]);
             let stmts = sql::parse(&sql)?;
             let Some(Statement::Setting { command,name,value }) = stmts.first() else { return Err(c.bad()); };
+            if command != "set" && command != "reset" || matches!(name.as_str(),"role"|"session_authorization"|"transaction"|"characteristics") { return Err(c.bad()); }
             let mut test = Settings::new("");
+            test.is_superuser = self.superuser();
             test.run(command,name,value.as_deref())?;
             if let Some(v) = value { r.config.insert(name.clone(),v.clone()); }
             else if name=="all" { r.config.clear(); } else { r.config.remove(name); }

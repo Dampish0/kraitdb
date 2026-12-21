@@ -668,7 +668,7 @@ impl Engine {
         let stack = self.stack.enter(&marker)?;
         self.check_cancel()?;
         let mut child = self.schema().0;
-        child.settings = self.settings.clone();
+        child.settings = self.settings.frame();
         child.tx_start = self.tx_start;
         child.stmt_start = self.stmt_start;
         child.store = self.store.clone();
@@ -682,6 +682,11 @@ impl Engine {
         *child.batch.get_mut() = slot.take();
         let result = child.invoke_inner(id,values,extra);
         *slot = child.batch.get_mut().take();
+        if result.is_ok() {
+            child.settings.settle();
+            let (path,definer) = self.objects.functions.get(&id).map_or((false,false),|f| (f.path.is_some() || f.definer,f.definer));
+            self.settings.adopt(&child.settings,path,definer);
+        }
         result
     }
 
@@ -1001,6 +1006,7 @@ impl Spi for Engine {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
         let result = self.spi_query(text,vars,dynamic);
+        if result.is_ok() { self.settings.settle(); } else { self.settings.discard_live(); }
         self.params = saved;
         self.locals = names;
         result

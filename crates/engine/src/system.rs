@@ -295,7 +295,7 @@ impl Engine {
                     ("client_addr",types::Inet::parse(types::NetKind::Inet,&self.settings.client_addr).map(Value::Inet).unwrap_or(N)),
                     ("client_port",I(i32::from(self.settings.client_port))),("pid",I(self.settings.pid as i32)),("datid",id(self.sec().database)),("datname",text(db)),
                     ("usesysid",id(10)),("usename",text(&self.settings.user)),("state",text("active")),("backend_type",text("client backend")),
-                    ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]);
+                    ("application_name",text(self.settings.application_name()))]);
                 }
             }
             "pg_timezone_names" | "pg_timezone_abbrevs" => {
@@ -311,8 +311,17 @@ impl Engine {
                     }
                 }
             }
-            "pg_settings" => for (k,v) in self.settings.values.iter() {
-                rows.push(&[("name",text(k)),("setting",text(v)),("context",text("user")),("vartype",text("string"))]);
+            "pg_settings" => for (s,setting,reset,source) in self.settings.listed() {
+                let some = |t: &str| if t.is_empty() { N } else { text(t) };
+                let choices = if s.choices.is_empty() { N } else {
+                    types::arrays::strings(s.choices.split(',').map(|c| Some(c.to_string())).collect())?
+                };
+                rows.push(&[("name",text(s.name)),("setting",Value::Text(setting)),("unit",some(s.unit)),("category",text(s.category)),
+                    ("short_desc",text(s.about)),("extra_desc",some(s.more)),("context",text(s.context)),("vartype",text(match s.kind {
+                        syscat::settings::Kind::Bool => "bool", syscat::settings::Kind::Int => "integer", syscat::settings::Kind::Real => "real",
+                        syscat::settings::Kind::Text => "string", syscat::settings::Kind::Enum => "enum" })),
+                    ("source",text(source)),("min_val",some(s.low)),("max_val",some(s.high)),("enumvals",choices),
+                    ("boot_val",text(s.default)),("reset_val",Value::Text(reset)),("pending_restart",B(false))]);
             }
             "enabled_roles" => for (&oid,r) in &self.sec().roles {
                 if self.sec().has(self.uid(),oid,"usage") { rows.push(&[("role_name",text(&r.name))]); }

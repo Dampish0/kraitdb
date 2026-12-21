@@ -893,14 +893,19 @@ impl<'a> Binder<'a> {
             if let Kind::Const(value) = &b.kind {
                 let value = match value {
                     Value::Text(s) if to.temporal().is_some() || to == Type::Timetz || to.element().is_some() || to.family().is_some() => {
-                        // A DEFAULT is rebound without an engine. Defer local
-                        // time interpretation until its transaction is known.
-                        if self.engine.is_none() {
-                            types::parse_text(to,s).map_err(|e| e.or_at(b.pos))?;
-                            return Ok(Some(Bound { kind: Kind::Cast { operand: Box::new(b), truncate }, ty: to, typmod, pos }));
+                        // A DEFAULT is rebound without an engine. Literals that
+                        // depend on the session wait until it's known.
+                        match self.engine {
+                            Some(db) => {
+                                let value = types::parse_in(to, s, db.clock()?).map_err(|e| e.or_at(b.pos))?;
+                                db.note_literal(to, s, b.pos)?;
+                                value
+                            }
+                            None => match types::settled(to, s).map_err(|e| e.or_at(b.pos))? {
+                                Some(value) => value,
+                                None => return Ok(Some(Bound { kind: Kind::Cast { operand: Box::new(b), truncate }, ty: to, typmod, pos })),
+                            },
                         }
-                        let clock = self.engine.ok_or_else(crate::no_transaction)?.clock()?;
-                        types::parse_in(to, s, clock).map_err(|e| e.or_at(b.pos))?
                     }
                     Value::Text(s) => parse_text(to, s).map_err(|e| e.or_at(b.pos))?,
                     other => other.clone(),

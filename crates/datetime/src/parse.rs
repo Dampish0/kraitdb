@@ -8,8 +8,6 @@ pub(super) fn syntax(k: Kind, src: &str) -> SqlError {
     SqlError::new("22007", format!("invalid input syntax for type {}: \"{}\"", name, src))
 }
 
-/// For a month outside 1..12 or day outside 1..31 PostgreSQL also gives
-/// HINT "Perhaps you need a different \"datestyle\" setting." SqlError lacks hints.
 fn field(src: &str) -> SqlError {
     SqlError::new("22008", format!("date/time field value out of range: \"{}\"", src))
 }
@@ -42,11 +40,11 @@ pub(super) fn fixed(name: &str) -> Option<Zone> {
     let lower = name.trim().to_ascii_lowercase();
     let s = lower.as_str();
     if matches!(s, "utc" | "z") { return Some(Zone::UTC); }
-    if s == "gmt" { return Some(Zone(0,"GMT",None)); }
+    if s == "gmt" { return Some(Zone::of(0,"GMT",None)); }
     let (raw,label) = if let Some(r) = s.strip_prefix("utc") { (r,"UTC") }
         else if let Some(r) = s.strip_prefix("gmt") { (r,"GMT") }
         else { (s,"") };
-    displacement(raw,true).map(|v| Zone(-v,label,None))
+    displacement(raw,true).map(|v| Zone::of(-v,label,None))
 }
 
 /// A TimeZone setting that is a plain number of hours, like strtod would read it.
@@ -63,7 +61,7 @@ impl Zone {
     pub fn parse_iso(name: &str) -> Res<Self> {
         let s = name.trim();
         if s.starts_with('+') || s.starts_with('-') {
-            return displacement(s,false).map(|v| Zone(v,"",None)).ok_or_else(||
+            return displacement(s,false).map(|v| Zone::of(v,"",None)).ok_or_else(||
                 SqlError::new("22023",format!("numeric time zone \"{}\" out of range",name)));
         }
         Zone::parse(name)
@@ -72,7 +70,7 @@ impl Zone {
 
 pub(super) fn literal_zone(s: &str, src: &str) -> Res<Zone> {
     if s.starts_with('+') || s.starts_with('-') {
-        return displacement(s,false).map(|v| Zone(v,"",None)).ok_or_else(|| SqlError::new("22009",
+        return displacement(s,false).map(|v| Zone::of(v,"",None)).ok_or_else(|| SqlError::new("22009",
             format!("time zone displacement out of range: \"{}\"", src)));
     }
     Zone::parse(s)
@@ -100,7 +98,7 @@ fn year(s: &str, bc: bool, k: Kind, src: &str) -> Res<i64> {
     Ok(if bc { 1-y } else { y })
 }
 
-fn calendar_day(parts: &[&str], bc: bool, k: Kind, src: &str) -> Res<i64> {
+fn calendar_day(parts: &[&str], bc: bool, order: Order, k: Kind, src: &str) -> Res<i64> {
     let bad = || syntax(k,src);
     let first = *parts.first().ok_or_else(bad)?;
     let (a,b,c) = match parts.len() {
@@ -118,17 +116,23 @@ fn calendar_day(parts: &[&str], bc: bool, k: Kind, src: &str) -> Res<i64> {
         3 => (first,*parts.get(1).ok_or_else(bad)?,*parts.get(2).ok_or_else(bad)?),
         _ => return Err(bad()),
     };
-    let (ys,m,ds) = if let Some(m) = month(a) {
-        (c,m,b)
-    } else if a.len() >= 3 || parts.len() == 1 {
-        (a,match month(b) { Some(m) => m, None => number(b,k,src)? },c)
-    } else if let Some(m) = month(b) {
-        (c,m,a)
+    // Three digits can only be a year. DateStyle decides the rest, except
+    // that a month's name always leaves the day before the year.
+    let named = [(a,b,c),(b,a,c),(c,a,b)].into_iter().find_map(|(name,p,q)| month(name).map(|m| (m,p,q)));
+    let (ys,m,ds) = if let Some((m,p,q)) = named {
+        if p.len() >= 3 || (order == Order::Ymd && q.len() < 3) { (p,m,q) } else { (q,m,p) }
+    } else if a.len() >= 3 || parts.len() == 1 || order == Order::Ymd {
+        (a,number(b,k,src)?,c)
+    } else if order == Order::Dmy {
+        (c,number(b,k,src)?,a)
     } else {
         (c,number(a,k,src)?,b)
     };
     let y = year(ys,bc,k,src)?;
     let d = number(ds,k,src)?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Err(field(src).with_hint("Perhaps you need a different \"datestyle\" setting.".to_string()));
+    }
     if !valid(y,m,d) { return Err(field(src)); }
     Ok(days(y,m,d))
 }
@@ -270,7 +274,7 @@ fn civil(k: Kind, src: &str, lower: &str, session: Session) -> Res<(Temporal, Op
         if !fields.is_empty() || time.is_some() { return Err(bad()); }
         pair
     } else if k == Time && fields.is_empty() { (0,0) }
-    else { (calendar_day(&fields,bc.unwrap_or(false),k,src)?,0) };
+    else { (calendar_day(&fields,bc.unwrap_or(false),session.zone.style().order,k,src)?,0) };
     if let Some(word) = time {
         let v = clock(word,pm,false).ok_or_else(bad)?;
         if v < 0 || v > DAY as i128 { return Err(field(src)); }
@@ -286,14 +290,25 @@ fn civil(k: Kind, src: &str, lower: &str, session: Session) -> Res<(Temporal, Op
 }
 
 impl Session {
-    /// Parse in ISO, MDY mode using a transaction-stable clock for relative words.
+    /// Parse in the order of DateStyle, using a transaction-stable clock for relative words.
     pub fn parse(self, k: Kind, src: &str) -> Res<Temporal> {
         if src.len() > 128 { return Err(syntax(k,src)); }
         let lower = src.trim().to_ascii_lowercase();
         let s = lower.as_str();
         match s {
             "infinity" | "+infinity" | "-infinity" if k != Time => infinite(k,s.starts_with('-')),
-            _ if k == Interval => parse_interval(src,""),
+            _ if k == Interval => {
+                let v = parse_interval(src,"")?;
+                // The SQL standard's leading minus is for every field, unless
+                // a later one has a sign too.
+                let mut fields = s.split_whitespace();
+                if self.zone.style().intervals != Intervals::Standard || !fields.next().map_or(false,|f| f.starts_with('-')) ||
+                    fields.any(|f| f.starts_with(['-','+'])) { return Ok(v); }
+                match v {
+                    Temporal(I(m,d,t)) => interval(-(m.abs() as i128),-(d.abs() as i128),-(t.abs() as i128)),
+                    _ => Ok(v),
+                }
+            }
             "allballs" if k == Time => Ok(Temporal(T(0))),
             "epoch" if k != Time => match k {
                 Date => date(-UNIX / DAY),

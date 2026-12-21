@@ -333,7 +333,7 @@ impl Engine {
             for &(i,_,_) in &keys { columns.push((table.columns.get(i).ok_or_else(invalid)?.ty,false,false)); }
             let resolved = methods::resolve(&spec,&columns,false,false,self.extension_installed("btree_gist"))?;
             if let Some(e) = &spec.predicate {
-                extra.predicate = Some((e.clone(),table.stored(e,"index predicate",None)?));
+                extra.predicate = Some(self.settled(table,e,"index predicate")?);
             }
             match resolved {
                 Some(access) => extra.access = Some(std::sync::Arc::new(access)),
@@ -429,8 +429,7 @@ impl Engine {
             let i = if let ExprKind::Column {name,..} = &e.kind {
                 table.column_index(name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",name)))?
             } else {
-                let b = table.stored(e,"index expression",None)?;
-                extra.expressions.insert(keys.len(),(e.clone(),b));
+                extra.expressions.insert(keys.len(),self.settled(&table,e,"index expression")?);
                 EXPR
             };
             let ty = match extra.expressions.get(&keys.len()) {
@@ -446,7 +445,7 @@ impl Engine {
         }
         if extra.access.is_none() { extra.fillfactor = s.fillfactor.map(fillfactor).transpose()?; }
         if let Some(e) = &s.predicate {
-            extra.predicate = Some((e.clone(),table.stored(e,"index predicate",None)?));
+            extra.predicate = Some(self.settled(&table,e,"index predicate")?);
         }
         for id in &s.include {
             let i = table.column_index(&id.name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",id.name)))?;

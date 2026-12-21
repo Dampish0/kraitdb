@@ -263,7 +263,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
     let s = format_text(v).unwrap_or_default();
     let oid = number(v).unwrap_or(0) as u32;
     let settings = &db.settings;
-    if v.is_null() && !a.is_empty() { return Ok(N); }
+    if v.is_null() && !a.is_empty() && name != "set_config" { return Ok(N); }
     if let Some(kind) = name.strip_prefix("regout_") {
         return Ok(S(db.reg_name(kind.parse().unwrap_or(0),oid)));
     }
@@ -282,8 +282,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         return Err(SqlError::new(code,format!("{} \"{}\" does not exist",label,s)));
     }
     Ok(match name {
-        "session_user" => S(settings.session.clone()),
-        "current_user"|"current_role"|"user" => S(settings.user.clone()),
+        "session_user" => S(settings.identity().1),
+        "current_user"|"current_role"|"user" => S(settings.identity().0),
         "current_database"|"current_catalog" => S(db.sec().databases.get(&db.sec().database).map_or_else(|| settings.database.clone(),|d| d.name.clone())),
         "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
         "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
@@ -315,7 +315,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         }
         "quote_ident" => S(quote(&s)),
         "quote_literal" => S(format!("'{}'",s.replace('\'',"''"))),
-        "set_config" => a.get(1).cloned().unwrap_or(N),
+        "set_config" => db.set_config(a)?,
         "acldefault" if s=="n" && a.get(1).and_then(number)==Some(6171) =>
             types::parse_text(Type::Array(25),"{pg_database_owner=UC/pg_database_owner}")?,
         "acldefault" if matches!(s.as_str(),"T"|"r"|"d") => {
@@ -325,10 +325,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             types::arrays::strings(acl.strings(db.sec(),"").into_iter().map(Some).collect())?
         }
         "acldefault" => types::arrays::strings(Vec::new())?,
-        "current_setting" => match settings.values.iter().find(|(k,_)| k.eq_ignore_ascii_case(&s)) {
-            Some((_,value)) => S(value.clone()),
+        "current_setting" => match settings.current(&s)? {
+            Some(value) => S(value),
             None if matches!(a.get(1),Some(B(true))) => N,
-            None => return Err(SqlError::new("42704",format!("unrecognized configuration parameter \"{}\"",s))),
+            None => return Err(crate::settings::unrecognized(&s)),
         }
         "pg_encoding_to_char" => S(match oid { 0=>"SQL_ASCII",6=>"UTF8",8=>"LATIN1",_=>"" }.to_string()),
         "pg_get_userbyid" => S(db.sec().roles.get(&oid).map_or_else(||format!("unknown (OID={})",oid),|r|r.name.clone())),

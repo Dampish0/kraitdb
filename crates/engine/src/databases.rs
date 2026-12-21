@@ -515,7 +515,11 @@ impl Engine {
         let Some(Statement::Setting { command, name, value }) = stmts.first() else {
             return Err(SqlError::new("42601", format!("syntax error at or near \"{}\"", sql.split_whitespace().next().unwrap_or(""))));
         };
+        if command != "set" && command != "reset" || matches!(name.as_str(),"role"|"session_authorization"|"transaction"|"characteristics") {
+            return Err(SqlError::new("0A000", format!("\"{}\" cannot be stored as a login setting yet", name)));
+        }
         let mut test = Settings::new("");
+        test.is_superuser = self.superuser();
         if !(command == "reset" && name == "all") { test.run(command, name, value.as_deref())?; }
         let existing = self.sec().db_settings.iter().find(|(_, x)| x.database == database && x.role == role).map(|(&k, x)| (k, x.clone()));
         let (key, mut entry) = match existing {

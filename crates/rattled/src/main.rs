@@ -282,6 +282,12 @@ fn main() {
         }
     }
     println!("rattled: listening on {}", listen);
+    let (address, port) = listen.rsplit_once(':').unwrap_or((listen.as_str(), "5432"));
+    let mut server = vec![("data_directory", dir.clone()), ("listen_addresses", address.trim_matches(|c| matches!(c,'[' | ']')).to_string()),
+        ("port", port.to_string())];
+    // Pages of 8 kB, shown in the largest whole unit.
+    if let Some(n) = frames { server.push(("shared_buffers", n.to_string())); }
+    let server = Arc::new(server);
 
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
@@ -294,10 +300,11 @@ fn main() {
                 next_pid = if next_pid >= 2_000_000_000 { 1 } else { next_pid.saturating_add(1) };
                 let shared = Arc::clone(&engine);
                 let policy = Arc::clone(&policy);
+                let server = Arc::clone(&server);
                 let sessions = Arc::clone(&sessions);
                 let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
                     // A disconnect or a failed write ends just this session.
-                    let _ = serve(&mut stream, control, pid, &shared, &policy, &sessions, &security);
+                    let _ = serve(&mut stream, control, pid, &shared, &policy, &sessions, &security, &server);
                     if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
                 });
                 if let Err(error) = started {
@@ -319,7 +326,7 @@ fn fatal_detail(stream: &mut TcpStream, code: &str, message: &str, detail: &str)
     stream.write_all(&out)
 }
 
-fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
+fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security, server: &[(&str, String)]) -> io::Result<()> {
     let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
     // Send each protocol reply as soon as it is written. Without this,
     // Nagle holds the tail of the login reply for the client's delayed
@@ -457,6 +464,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 let peer = stream.peer_addr()?;
                 settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
                     peer.ip().to_string(),peer.port());
+                for (name, value) in server { settings.describe_server(name,value); }
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
                 if let Err((code, message)) = session::startup_settings(&mut settings, &params) {
                     return fatal(stream,code,&message);

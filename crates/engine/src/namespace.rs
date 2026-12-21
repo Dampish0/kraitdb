@@ -64,14 +64,12 @@ impl Engine {
     /// Missing entries (including pg_temp before its creation) are invisible.
     pub(super) fn path_ids(&self,implicit: bool) -> Vec<u32> {
         let mut path = Vec::new();
-        if let Some(raw) = self.settings.values.get("search_path") {
-            if let Ok(tokens) = sql::lexer::tokenize(raw) {
-                for token in tokens {
-                    if let sql::lexer::TokenKind::Word { text,.. } = token.kind {
-                        let name = if text == "$user" { &self.settings.user } else { &text };
-                        if let Some(id) = self.space_id(name) {
-                            if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
-                        }
+        if let Ok(tokens) = sql::lexer::tokenize(self.settings.search_path()) {
+            for token in tokens {
+                if let sql::lexer::TokenKind::Word { text,.. } = token.kind {
+                    let name = if text == "$user" { &self.settings.user } else { &text };
+                    if let Some(id) = self.space_id(name) {
+                        if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
                     }
                 }
             }
@@ -85,7 +83,7 @@ impl Engine {
         if let Some(s) = &n.schema { return self.space_id(s).unwrap_or(0); }
         // The default path is on every bind and every heap lookup. Avoid
         // allocating lexer tokens when no role schema shadows public.
-        if !self.spaces.contains_key(&temporary::TEMP) && self.settings.values.get("search_path").map(|s| s.as_str()) == Some("\"$user\", public")
+        if !self.spaces.contains_key(&temporary::TEMP) && self.settings.search_path() == crate::settings::SEARCH_PATH
             && self.space_id(&self.settings.user).is_none() && self.space_name(2200) == "public" {
             if self.virtuals.contains_key(&key(11,&n.name)) { return 11; }
             if self.tables.contains_key(&n.name) && self.allowed(self.uid(),2200,"schema","usage","",false) { return 2200; }

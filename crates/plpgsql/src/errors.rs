@@ -147,7 +147,7 @@ impl<S: Spi> Frame<'_, S> {
         }
         if e.message.is_empty() { e.message = e.state().to_string(); }
         if exception { return Err(e); }
-        if !matches!(level, "DEBUG" | "LOG") { self.spi.notice(level, e); }
+        self.spi.notice(level, e);
         Ok(())
     }
 }

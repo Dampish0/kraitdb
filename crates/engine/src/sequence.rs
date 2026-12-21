@@ -410,7 +410,7 @@ impl Engine {
     /// CHECKs and column defaults store syntax trees, while policies
     /// and domain history store SQL. Track the exact literal token in
     /// either representation, including inside nested calls and CASE.
-    pub(super) fn pin_literals(&self,expr:&mut sql::Expr) -> Result<BTreeMap<usize,u32>,SqlError> {
+    pub(super) fn pin_literals(&self,expr:&mut sql::Expr) -> Result<BTreeMap<usize,String>,SqlError> {
         let mut edits=BTreeMap::new();
         let mut pending=vec![expr];
         while let Some(e)=pending.pop() {
@@ -424,7 +424,7 @@ impl Engine {
             if let Some((kind,arg))=target {
                 if let ExprKind::String(raw)=&mut arg.kind {
                     let oid=self.literal_oid(kind,raw,arg.position)?;
-                    edits.insert(arg.position,oid);
+                    edits.insert(arg.position,oid.to_string());
                     *raw=oid.to_string();
                 }
             }
@@ -433,15 +433,15 @@ impl Engine {
         Ok(edits)
     }
 
-    pub(super) fn pinned_sql(src:&str,mut edits:BTreeMap<usize,u32>) -> Result<String,SqlError> {
+    pub(super) fn pinned_sql(src:&str,mut edits:BTreeMap<usize,String>) -> Result<String,SqlError> {
         if edits.is_empty() { return Ok(src.to_string()); }
         let mut out=String::new();
         let mut at=0;
         for token in sql::lexer::tokenize(src)? {
-            if let Some(id)=edits.remove(&token.start) {
+            if let Some(text)=edits.remove(&token.start) {
                 if !matches!(token.kind,sql::lexer::TokenKind::String(_)) { return Err(invalid()); }
                 out.push_str(src.get(at..token.start).ok_or_else(invalid)?);
-                out.push_str(&format!("'{}'",id));
+                out.push_str(&format!("'{}'",text));
                 at=token.end;
             }
         }
@@ -451,7 +451,10 @@ impl Engine {
     }
 
     pub(super) fn resolve_default(&self,c:&mut ColumnDef) -> Result<(),SqlError> {
-        if let Some(e)=&mut c.default { self.pin_literals(e)?; }
+        let Some(mut e)=c.default.take() else { return Ok(()); };
+        self.pin_literals(&mut e)?;
+        self.settle_expr(&mut e,|e|bind_default(&ColumnDef { default:Some(e.clone()),..c.clone() }))?;
+        c.default=Some(e);
         Ok(())
     }
 

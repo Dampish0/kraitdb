@@ -1,0 +1,1621 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+SET timezone = 'America/New_York';
+--
+tag: SET
+
+=== #2 (line 4)
+SET datestyle = 'iso, mdy';
+--
+tag: SET
+
+=== #3 (line 5)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #4 (line 6)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: 2024-03-01 20:02:03.5-05 | 2024-03-02 01:02:03 | 2024-03-02 | 0044-03-15 BC | 0044-03-15 00:00:00 BC | 12345-01-02 | infinity | -infinity
+tag: SELECT 1
+
+=== #5 (line 7)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {2024-03-02} | "(\"2024-03-02 01:02:00\",\"2024-07-02 00:00:00-04\")" | [2024-03-02,2024-03-05) | "[\"2024-03-02 00:00:00\",\"2024-03-05 00:00:00\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 2024-03-02 | 2024-03-02 | 2024-03-02 01:02:00 | 2024-03-02 | 2024-03-02 | 2024-03-02
+tag: SELECT 1
+
+=== #8 (line 11)
+SET datestyle = 'sql, mdy';
+--
+tag: SET
+
+=== #9 (line 12)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: SQL, MDY
+tag: SHOW
+
+=== #10 (line 13)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: 03/01/2024 20:02:03.5 EST | 03/02/2024 01:02:03 | 03/02/2024 | 03/15/0044 BC | 03/15/0044 00:00:00 BC | 01/02/12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {03/02/2024} | "(\"03/02/2024 01:02:00\",\"07/02/2024 00:00:00 EDT\")" | [03/02/2024,03/05/2024) | "[\"03/02/2024 00:00:00\",\"03/05/2024 00:00:00\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 03/02/2024 | 03/02/2024 | 03/02/2024 01:02:00 | 03/02/2024 | 2024-03-02 | 03/02/2024
+tag: SELECT 1
+
+=== #14 (line 18)
+SET datestyle = 'sql, dmy';
+--
+tag: SET
+
+=== #15 (line 19)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: SQL, DMY
+tag: SHOW
+
+=== #16 (line 20)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: 01/03/2024 20:02:03.5 EST | 02/03/2024 01:02:03 | 02/03/2024 | 15/03/0044 BC | 15/03/0044 00:00:00 BC | 02/01/12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #17 (line 21)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {02/03/2024} | "(\"02/03/2024 01:02:00\",\"02/07/2024 00:00:00 EDT\")" | [02/03/2024,05/03/2024) | "[\"02/03/2024 00:00:00\",\"05/03/2024 00:00:00\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #18 (line 22)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #19 (line 23)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 02/03/2024 | 02/03/2024 | 02/03/2024 01:02:00 | 02/03/2024 | 2024-03-02 | 02/03/2024
+tag: SELECT 1
+
+=== #20 (line 25)
+SET datestyle = 'sql, ymd';
+--
+tag: SET
+
+=== #21 (line 26)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: SQL, YMD
+tag: SHOW
+
+=== #22 (line 27)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: 03/01/2024 20:02:03.5 EST | 03/02/2024 01:02:03 | 03/02/2024 | 03/15/0044 BC | 03/15/0044 00:00:00 BC | 01/02/12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #23 (line 28)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {03/02/2024} | "(\"03/02/2024 01:02:00\",\"07/02/2024 00:00:00 EDT\")" | [03/02/2024,03/05/2024) | "[\"03/02/2024 00:00:00\",\"03/05/2024 00:00:00\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #24 (line 29)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #25 (line 30)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 03/02/2024 | 03/02/2024 | 03/02/2024 01:02:00 | 03/02/2024 | 2024-03-02 | 03/02/2024
+tag: SELECT 1
+
+=== #26 (line 32)
+SET datestyle = 'postgres, mdy';
+--
+tag: SET
+
+=== #27 (line 33)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, MDY
+tag: SHOW
+
+=== #28 (line 34)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: Fri Mar 01 20:02:03.5 2024 EST | Sat Mar 02 01:02:03 2024 | 03-02-2024 | 03-15-0044 BC | Fri Mar 15 00:00:00 0044 BC | 01-02-12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #29 (line 35)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {03-02-2024} | "(\"Sat Mar 02 01:02:00 2024\",\"Tue Jul 02 00:00:00 2024 EDT\")" | [03-02-2024,03-05-2024) | "[\"Sat Mar 02 00:00:00 2024\",\"Tue Mar 05 00:00:00 2024\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #30 (line 36)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #31 (line 37)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 03-02-2024 | 03-02-2024 | Sat Mar 02 01:02:00 2024 | 03-02-2024 | 2024-03-02 | 03-02-2024
+tag: SELECT 1
+
+=== #32 (line 39)
+SET datestyle = 'postgres, dmy';
+--
+tag: SET
+
+=== #33 (line 40)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, DMY
+tag: SHOW
+
+=== #34 (line 41)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: Fri 01 Mar 20:02:03.5 2024 EST | Sat 02 Mar 01:02:03 2024 | 02-03-2024 | 15-03-0044 BC | Fri 15 Mar 00:00:00 0044 BC | 02-01-12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #35 (line 42)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {02-03-2024} | "(\"Sat 02 Mar 01:02:00 2024\",\"Tue 02 Jul 00:00:00 2024 EDT\")" | [02-03-2024,05-03-2024) | "[\"Sat 02 Mar 00:00:00 2024\",\"Tue 05 Mar 00:00:00 2024\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #36 (line 43)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #37 (line 44)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 02-03-2024 | 02-03-2024 | Sat 02 Mar 01:02:00 2024 | 02-03-2024 | 2024-03-02 | 02-03-2024
+tag: SELECT 1
+
+=== #38 (line 46)
+SET datestyle = 'postgres, ymd';
+--
+tag: SET
+
+=== #39 (line 47)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, YMD
+tag: SHOW
+
+=== #40 (line 48)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: Fri Mar 01 20:02:03.5 2024 EST | Sat Mar 02 01:02:03 2024 | 03-02-2024 | 03-15-0044 BC | Fri Mar 15 00:00:00 0044 BC | 01-02-12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #41 (line 49)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {03-02-2024} | "(\"Sat Mar 02 01:02:00 2024\",\"Tue Jul 02 00:00:00 2024 EDT\")" | [03-02-2024,03-05-2024) | "[\"Sat Mar 02 00:00:00 2024\",\"Tue Mar 05 00:00:00 2024\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #42 (line 50)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #43 (line 51)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 03-02-2024 | 03-02-2024 | Sat Mar 02 01:02:00 2024 | 03-02-2024 | 2024-03-02 | 03-02-2024
+tag: SELECT 1
+
+=== #44 (line 53)
+SET datestyle = 'german';
+--
+tag: SET
+
+=== #45 (line 54)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: German, DMY
+tag: SHOW
+
+=== #46 (line 55)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz, '2024-03-02 01:02:03'::timestamp, '2024-03-02'::date, '0044-03-15 BC'::date, '0044-03-15 BC'::timestamp, '12345-01-02'::date, 'infinity'::date, '-infinity'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamp (timestamp 1114) | date (date 1082) | date (date 1082) | timestamptz (timestamptz 1184)
+row: 01.03.2024 20:02:03.5 EST | 02.03.2024 01:02:03 | 02.03.2024 | 15.03.0044 BC | 15.03.0044 00:00:00 BC | 02.01.12345 | infinity | -infinity
+tag: SELECT 1
+
+=== #47 (line 56)
+SELECT ARRAY['2024-03-02'::date], ROW('2024-03-02 01:02'::timestamp, '2024-07-02'::timestamptz), daterange('2024-03-02', '2024-03-05'), tsrange('2024-03-02', '2024-03-05'), '12:34+02'::timetz, '12:34'::time;
+--
+columns: array (? 1182) | row (? 2249) | daterange (? 3912) | tsrange (? 3908) | timetz (? 1266) | time (time 1083)
+row: {02.03.2024} | "(\"02.03.2024 01:02:00\",\"02.07.2024 00:00:00 EDT\")" | [02.03.2024,05.03.2024) | "[\"02.03.2024 00:00:00\",\"05.03.2024 00:00:00\")" | 12:34:00+02 | 12:34:00
+tag: SELECT 1
+
+=== #48 (line 57)
+SELECT to_json('2024-03-02'::date), to_jsonb('2024-03-02 01:02:03+00'::timestamptz), json_build_object('a', '2024-03-02'::timestamp), json_agg('2024-03-02 01:02'::timestamp);
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | json_build_object (? 114) | json_agg (? 114)
+row: "\"2024-03-02\"" | "\"2024-03-01T20:02:03-05:00\"" | "{\"a\" : \"2024-03-02T00:00:00\"}" | "[\"2024-03-02T01:02:00\"]"
+tag: SELECT 1
+
+=== #49 (line 58)
+SELECT '2024-03-02'::date::text, '2024-03-02'::date || '', concat('2024-03-02 1:02'::timestamp), format('%s', '2024-03-02'::date), to_char('2024-03-02'::date, 'YYYY-MM-DD'), string_agg('2024-03-02'::date::text, ',');
+--
+columns: text (text 25) | ?column? (text 25) | concat (text 25) | format (text 25) | to_char (text 25) | string_agg (text 25)
+row: 02.03.2024 | 02.03.2024 | 02.03.2024 01:02:00 | 02.03.2024 | 2024-03-02 | 02.03.2024
+tag: SELECT 1
+
+=== #50 (line 60)
+SET datestyle = 'sql, mdy';
+--
+tag: SET
+
+=== #51 (line 61)
+SET timezone = '5';
+--
+tag: SET
+
+=== #52 (line 62)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 06:02:03.5 +05
+tag: SELECT 1
+
+=== #53 (line 63)
+SET timezone = '5.5';
+--
+tag: SET
+
+=== #54 (line 64)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 06:32:03.5 +05:30
+tag: SELECT 1
+
+=== #55 (line 65)
+SET timezone = 'UTC';
+--
+tag: SET
+
+=== #56 (line 66)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 01:02:03.5 UTC
+tag: SELECT 1
+
+=== #57 (line 67)
+SET timezone = 'Europe/Moscow';
+--
+tag: SET
+
+=== #58 (line 68)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 04:02:03.5 MSK
+tag: SELECT 1
+
+=== #59 (line 69)
+SET timezone = 'Asia/Dubai';
+--
+tag: SET
+
+=== #60 (line 70)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 05:02:03.5 +04
+tag: SELECT 1
+
+=== #61 (line 71)
+SET timezone = '<+03>-3';
+--
+tag: SET
+
+=== #62 (line 72)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 04:02:03.5 +03
+tag: SELECT 1
+
+=== #63 (line 73)
+SET timezone = 'GMT';
+--
+tag: SET
+
+=== #64 (line 74)
+SELECT '2024-03-02 01:02:03.5+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 03/02/2024 01:02:03.5 GMT
+tag: SELECT 1
+
+=== #65 (line 75)
+RESET timezone;
+--
+tag: RESET
+
+=== #66 (line 77)
+SET datestyle = 'iso, mdy';
+--
+tag: SET
+
+=== #67 (line 78)
+SELECT '02/03/04'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #68 (line 79)
+SELECT '2/3/2004'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #69 (line 80)
+SELECT '13/02/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "13/02/2004" [position 8]
+
+=== #70 (line 81)
+SELECT '02/13/2004'::date;
+--
+columns: date (date 1082)
+row: 2004-02-13
+tag: SELECT 1
+
+=== #71 (line 82)
+SELECT '02-03-04'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #72 (line 83)
+SELECT '2-3-2004'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #73 (line 84)
+SELECT '99/02/03'::date;
+--
+ERROR 22008 date/time field value out of range: "99/02/03" [position 8]
+
+=== #74 (line 85)
+SELECT '2004/2/3'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #75 (line 86)
+SELECT '02.03.2004'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #76 (line 87)
+SELECT '02.03.04'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #77 (line 88)
+SELECT '2-Mar-04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #78 (line 89)
+SELECT '04-Mar-02'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #79 (line 90)
+SELECT 'Mar 2 04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #80 (line 91)
+SELECT '2 Mar 2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #81 (line 92)
+SELECT '2004 Mar 2'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #82 (line 93)
+SELECT '20040302'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #83 (line 94)
+SELECT '040302'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #84 (line 95)
+SELECT '99-Mar-02'::date;
+--
+ERROR 22008 date/time field value out of range: "99-Mar-02" [position 8]
+
+=== #85 (line 96)
+SELECT '02/2004/03'::date;
+--
+ERROR 22008 date/time field value out of range: "02/2004/03" [position 8]
+
+=== #86 (line 97)
+SELECT '1/2/3'::date;
+--
+columns: date (date 1082)
+row: 2003-01-02
+tag: SELECT 1
+
+=== #87 (line 98)
+SELECT '32/1/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "32/1/2004" [position 8]
+
+=== #88 (line 99)
+SELECT '2004-13-01'::date;
+--
+ERROR 22008 date/time field value out of range: "2004-13-01" [position 8]
+
+=== #89 (line 100)
+SELECT '2004-02-30'::date;
+--
+ERROR 22008 date/time field value out of range: "2004-02-30" [position 8]
+
+=== #90 (line 101)
+SELECT 'Mar-02-2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #91 (line 102)
+SELECT '02 03 04'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #92 (line 103)
+SELECT '02/Mar/04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #93 (line 104)
+SELECT 'Sat Mar 02 01:02:03 2024'::date;
+--
+columns: date (date 1082)
+row: 2024-03-02
+tag: SELECT 1
+
+=== #94 (line 105)
+SELECT '02.03.2024 01:02:03 UTC'::date;
+--
+columns: date (date 1082)
+row: 2024-02-03
+tag: SELECT 1
+
+=== #95 (line 106)
+SELECT '02/03/04 05:06'::timestamp, '02/03/04 05:06+00'::timestamptz;
+--
+columns: timestamp (timestamp 1114) | timestamptz (timestamptz 1184)
+row: 2004-02-03 05:06:00 | 2004-02-03 05:06:00+00
+tag: SELECT 1
+
+=== #96 (line 108)
+SET datestyle = 'iso, dmy';
+--
+tag: SET
+
+=== #97 (line 109)
+SELECT '02/03/04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #98 (line 110)
+SELECT '2/3/2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #99 (line 111)
+SELECT '13/02/2004'::date;
+--
+columns: date (date 1082)
+row: 2004-02-13
+tag: SELECT 1
+
+=== #100 (line 112)
+SELECT '02/13/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "02/13/2004" [position 8]
+
+=== #101 (line 113)
+SELECT '02-03-04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #102 (line 114)
+SELECT '2-3-2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #103 (line 115)
+SELECT '99/02/03'::date;
+--
+ERROR 22008 date/time field value out of range: "99/02/03" [position 8]
+
+=== #104 (line 116)
+SELECT '2004/2/3'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #105 (line 117)
+SELECT '02.03.2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #106 (line 118)
+SELECT '02.03.04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #107 (line 119)
+SELECT '2-Mar-04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #108 (line 120)
+SELECT '04-Mar-02'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #109 (line 121)
+SELECT 'Mar 2 04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #110 (line 122)
+SELECT '2 Mar 2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #111 (line 123)
+SELECT '2004 Mar 2'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #112 (line 124)
+SELECT '20040302'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #113 (line 125)
+SELECT '040302'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #114 (line 126)
+SELECT '99-Mar-02'::date;
+--
+ERROR 22008 date/time field value out of range: "99-Mar-02" [position 8]
+
+=== #115 (line 127)
+SELECT '02/2004/03'::date;
+--
+ERROR 22008 date/time field value out of range: "02/2004/03" [position 8]
+
+=== #116 (line 128)
+SELECT '1/2/3'::date;
+--
+columns: date (date 1082)
+row: 2003-02-01
+tag: SELECT 1
+
+=== #117 (line 129)
+SELECT '32/1/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "32/1/2004" [position 8]
+
+=== #118 (line 130)
+SELECT '2004-13-01'::date;
+--
+ERROR 22008 date/time field value out of range: "2004-13-01" [position 8]
+
+=== #119 (line 131)
+SELECT '2004-02-30'::date;
+--
+ERROR 22008 date/time field value out of range: "2004-02-30" [position 8]
+
+=== #120 (line 132)
+SELECT 'Mar-02-2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #121 (line 133)
+SELECT '02 03 04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #122 (line 134)
+SELECT '02/Mar/04'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #123 (line 135)
+SELECT 'Sat Mar 02 01:02:03 2024'::date;
+--
+columns: date (date 1082)
+row: 2024-03-02
+tag: SELECT 1
+
+=== #124 (line 136)
+SELECT '02.03.2024 01:02:03 UTC'::date;
+--
+columns: date (date 1082)
+row: 2024-03-02
+tag: SELECT 1
+
+=== #125 (line 137)
+SELECT '02/03/04 05:06'::timestamp, '02/03/04 05:06+00'::timestamptz;
+--
+columns: timestamp (timestamp 1114) | timestamptz (timestamptz 1184)
+row: 2004-03-02 05:06:00 | 2004-03-02 05:06:00+00
+tag: SELECT 1
+
+=== #126 (line 139)
+SET datestyle = 'iso, ymd';
+--
+tag: SET
+
+=== #127 (line 140)
+SELECT '02/03/04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #128 (line 141)
+SELECT '2/3/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "2/3/2004" [position 8]
+
+=== #129 (line 142)
+SELECT '13/02/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "13/02/2004" [position 8]
+
+=== #130 (line 143)
+SELECT '02/13/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "02/13/2004" [position 8]
+
+=== #131 (line 144)
+SELECT '02-03-04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #132 (line 145)
+SELECT '2-3-2004'::date;
+--
+ERROR 22008 date/time field value out of range: "2-3-2004" [position 8]
+
+=== #133 (line 146)
+SELECT '99/02/03'::date;
+--
+columns: date (date 1082)
+row: 1999-02-03
+tag: SELECT 1
+
+=== #134 (line 147)
+SELECT '2004/2/3'::date;
+--
+columns: date (date 1082)
+row: 2004-02-03
+tag: SELECT 1
+
+=== #135 (line 148)
+SELECT '02.03.2004'::date;
+--
+ERROR 22008 date/time field value out of range: "02.03.2004" [position 8]
+
+=== #136 (line 149)
+SELECT '02.03.04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #137 (line 150)
+SELECT '2-Mar-04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #138 (line 151)
+SELECT '04-Mar-02'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #139 (line 152)
+SELECT 'Mar 2 04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #140 (line 153)
+SELECT '2 Mar 2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #141 (line 154)
+SELECT '2004 Mar 2'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #142 (line 155)
+SELECT '20040302'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #143 (line 156)
+SELECT '040302'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #144 (line 157)
+SELECT '99-Mar-02'::date;
+--
+columns: date (date 1082)
+row: 1999-03-02
+tag: SELECT 1
+
+=== #145 (line 158)
+SELECT '02/2004/03'::date;
+--
+ERROR 22008 date/time field value out of range: "02/2004/03" [position 8]
+
+=== #146 (line 159)
+SELECT '1/2/3'::date;
+--
+columns: date (date 1082)
+row: 2001-02-03
+tag: SELECT 1
+
+=== #147 (line 160)
+SELECT '32/1/2004'::date;
+--
+ERROR 22008 date/time field value out of range: "32/1/2004" [position 8]
+
+=== #148 (line 161)
+SELECT '2004-13-01'::date;
+--
+ERROR 22008 date/time field value out of range: "2004-13-01" [position 8]
+
+=== #149 (line 162)
+SELECT '2004-02-30'::date;
+--
+ERROR 22008 date/time field value out of range: "2004-02-30" [position 8]
+
+=== #150 (line 163)
+SELECT 'Mar-02-2004'::date;
+--
+columns: date (date 1082)
+row: 2004-03-02
+tag: SELECT 1
+
+=== #151 (line 164)
+SELECT '02 03 04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #152 (line 165)
+SELECT '02/Mar/04'::date;
+--
+columns: date (date 1082)
+row: 2002-03-04
+tag: SELECT 1
+
+=== #153 (line 166)
+SELECT 'Sat Mar 02 01:02:03 2024'::date;
+--
+columns: date (date 1082)
+row: 2024-03-02
+tag: SELECT 1
+
+=== #154 (line 167)
+SELECT '02.03.2024 01:02:03 UTC'::date;
+--
+ERROR 22008 date/time field value out of range: "02.03.2024 01:02:03 UTC" [position 8]
+
+=== #155 (line 168)
+SELECT '02/03/04 05:06'::timestamp, '02/03/04 05:06+00'::timestamptz;
+--
+columns: timestamp (timestamp 1114) | timestamptz (timestamptz 1184)
+row: 2002-03-04 05:06:00 | 2002-03-04 05:06:00+00
+tag: SELECT 1
+
+=== #156 (line 171)
+SET datestyle = 'us';
+--
+tag: SET
+
+=== #157 (line 172)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #158 (line 173)
+SET datestyle = 'european';
+--
+tag: SET
+
+=== #159 (line 174)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, DMY
+tag: SHOW
+
+=== #160 (line 175)
+SET datestyle = 'noneuro';
+--
+tag: SET
+
+=== #161 (line 176)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #162 (line 177)
+SET datestyle = 'default';
+--
+tag: SET
+
+=== #163 (line 178)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #164 (line 179)
+SET datestyle = 'sql';
+--
+tag: SET
+
+=== #165 (line 180)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: SQL, MDY
+tag: SHOW
+
+=== #166 (line 181)
+SET datestyle = 'euro, german';
+--
+tag: SET
+
+=== #167 (line 182)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: German, DMY
+tag: SHOW
+
+=== #168 (line 183)
+SET datestyle = 'sql, iso';
+--
+ERROR 22023 invalid value for parameter "DateStyle": "sql, iso"
+
+=== #169 (line 184)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: German, DMY
+tag: SHOW
+
+=== #170 (line 185)
+SET datestyle = 'mdy, dmy';
+--
+ERROR 22023 invalid value for parameter "DateStyle": "mdy, dmy"
+
+=== #171 (line 186)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: German, DMY
+tag: SHOW
+
+=== #172 (line 187)
+SET datestyle = 'german, mdy';
+--
+tag: SET
+
+=== #173 (line 188)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: German, MDY
+tag: SHOW
+
+=== #174 (line 189)
+SET datestyle = '';
+--
+tag: SET
+
+=== #175 (line 190)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: German, MDY
+tag: SHOW
+
+=== #176 (line 191)
+SET datestyle = 'ISO, iso';
+--
+tag: SET
+
+=== #177 (line 192)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #178 (line 193)
+SET datestyle = 'postgresql';
+--
+tag: SET
+
+=== #179 (line 194)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, MDY
+tag: SHOW
+
+=== #180 (line 195)
+SET datestyle = 'nope';
+--
+ERROR 22023 invalid value for parameter "DateStyle": "nope"
+
+=== #181 (line 196)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, MDY
+tag: SHOW
+
+=== #182 (line 197)
+SET datestyle = 'iso;';
+--
+ERROR 22023 invalid value for parameter "DateStyle": "iso;"
+
+=== #183 (line 198)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, MDY
+tag: SHOW
+
+=== #184 (line 199)
+SET datestyle = 'postgres_x, iso';
+--
+ERROR 22023 invalid value for parameter "DateStyle": "postgres_x, iso"
+
+=== #185 (line 200)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, MDY
+tag: SHOW
+
+=== #186 (line 201)
+SET datestyle = 'iso,,mdy';
+--
+ERROR 22023 invalid value for parameter "DateStyle": "iso,,mdy"
+
+=== #187 (line 202)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: Postgres, MDY
+tag: SHOW
+
+=== #188 (line 203)
+SET datestyle = iso, 'dmy';
+--
+tag: SET
+
+=== #189 (line 204)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, DMY
+tag: SHOW
+
+=== #190 (line 205)
+SET datestyle TO DEFAULT;
+--
+tag: SET
+
+=== #191 (line 206)
+SHOW datestyle;
+--
+columns: DateStyle (text 25)
+row: ISO, MDY
+tag: SHOW
+
+=== #192 (line 210)
+-- setup
+DROP TABLE IF EXISTS style_z;
+--
+(setup: output not checked)
+
+=== #193 (line 212)
+-- setup
+DROP TABLE IF EXISTS style_g;
+--
+(setup: output not checked)
+
+=== #194 (line 214)
+-- setup
+DROP DOMAIN IF EXISTS style_d;
+--
+(setup: output not checked)
+
+=== #195 (line 216)
+-- setup
+DROP TABLE IF EXISTS style_t CASCADE;
+--
+(setup: output not checked)
+
+=== #196 (line 218)
+-- setup
+DROP VIEW IF EXISTS style_v;
+--
+(setup: output not checked)
+
+=== #197 (line 219)
+SET datestyle = 'sql, dmy';
+--
+tag: SET
+
+=== #198 (line 220)
+CREATE TABLE style_t (id int PRIMARY KEY, d date DEFAULT '02/03/2004', CHECK (d > '01/02/2000'::date));
+--
+tag: CREATE TABLE
+
+=== #199 (line 221)
+CREATE VIEW style_v AS SELECT d FROM style_t WHERE d = '02/03/2004';
+--
+tag: CREATE VIEW
+
+=== #200 (line 222)
+CREATE INDEX style_i ON style_t (id) WHERE d = '02/03/2004';
+--
+tag: CREATE INDEX
+
+=== #201 (line 223)
+CREATE DOMAIN style_d AS date DEFAULT '02/03/2004' CHECK (VALUE < '03/12/2020');
+--
+tag: CREATE DOMAIN
+
+=== #202 (line 224)
+CREATE TABLE style_g (d style_d, late bool GENERATED ALWAYS AS (d > '02/03/2005'::date) STORED, r daterange DEFAULT '[01/02/2003,03/04/2005)', a date[] DEFAULT '{01/02/2003,NULL}');
+--
+tag: CREATE TABLE
+
+=== #203 (line 225)
+SET timezone = 'Asia/Tokyo';
+--
+tag: SET
+
+=== #204 (line 226)
+CREATE TABLE style_z (id int, at timestamptz DEFAULT '2024-03-02 12:00', fixed timestamptz DEFAULT 'epoch', seen timestamptz DEFAULT 'now');
+--
+tag: CREATE TABLE
+
+=== #205 (line 227)
+RESET timezone;
+--
+tag: RESET
+
+=== #206 (line 228)
+SET datestyle = 'iso, mdy';
+--
+tag: SET
+
+=== #207 (line 229)
+SELECT array_to_string(ARRAY['2024-03-02'::date, NULL], ',', '-'), quote_literal('2024-03-02'::date), quote_nullable('1 day'::interval);
+--
+columns: array_to_string (text 25) | quote_literal (text 25) | quote_nullable (text 25)
+row: 2024-03-02,- | '2024-03-02' | '1 day'
+tag: SELECT 1
+
+=== #208 (line 230)
+INSERT INTO style_g DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #209 (line 231)
+INSERT INTO style_g VALUES ('2006-01-01'), ('2020-12-02');
+--
+tag: INSERT 0 2
+
+=== #210 (line 232)
+INSERT INTO style_g VALUES ('2020-12-04');
+--
+ERROR 23514 value for domain style_d violates check constraint "style_d_check"
+
+=== #211 (line 233)
+SELECT * FROM style_g ORDER BY d;
+--
+columns: d (date 1082) | late (bool 16) | r (? 3912) | a (? 1182)
+row: 2004-03-02 | f | [2003-02-01,2005-04-03) | {2003-02-01,NULL}
+row: 2006-01-01 | t | [2003-02-01,2005-04-03) | {2003-02-01,NULL}
+row: 2020-12-02 | t | [2003-02-01,2005-04-03) | {2003-02-01,NULL}
+tag: SELECT 3
+
+=== #212 (line 234)
+INSERT INTO style_z VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #213 (line 235)
+INSERT INTO style_z VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #214 (line 236)
+SELECT id, at, fixed, seen < now(), seen = (SELECT min(seen) FROM style_z) FROM style_z ORDER BY id;
+--
+columns: id (int4 23) | at (timestamptz 1184) | fixed (timestamptz 1184) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | 2024-03-02 03:00:00+00 | 1970-01-01 00:00:00+00 | t | t
+row: 2 | 2024-03-02 03:00:00+00 | 1970-01-01 00:00:00+00 | t | t
+tag: SELECT 2
+
+=== #215 (line 237)
+INSERT INTO style_t VALUES (9, '2004-03-02') ON CONFLICT (id) DO NOTHING;
+--
+tag: INSERT 0 1
+
+=== #216 (line 238)
+DELETE FROM style_t;
+--
+tag: DELETE 1
+
+=== #217 (line 239)
+INSERT INTO style_t VALUES (1), (2);
+--
+tag: INSERT 0 2
+
+=== #218 (line 240)
+INSERT INTO style_t VALUES (3, '02/03/2004'), (4, '2000-01-02');
+--
+ERROR 23514 new row for relation "style_t" violates check constraint "style_t_d_check"
+
+=== #219 (line 241)
+SELECT * FROM style_t ORDER BY id;
+--
+columns: id (int4 23) | d (date 1082)
+row: 1 | 2004-03-02
+row: 2 | 2004-03-02
+tag: SELECT 2
+
+=== #220 (line 242)
+SELECT * FROM style_v;
+--
+columns: d (date 1082)
+row: 2004-03-02
+row: 2004-03-02
+tag: SELECT 2
+
+=== #221 (line 243)
+SELECT id FROM style_t WHERE d = '2004-03-02' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #222 (line 244)
+DROP VIEW style_v;
+--
+tag: DROP VIEW
+
+=== #223 (line 245)
+DROP TABLE style_t;
+--
+tag: DROP TABLE
+
+=== #224 (line 246)
+DROP TABLE style_z;
+--
+tag: DROP TABLE
+
+=== #225 (line 247)
+DROP TABLE style_g;
+--
+tag: DROP TABLE
+
+=== #226 (line 248)
+DROP DOMAIN style_d;
+--
+tag: DROP DOMAIN
+
+=== #227 (line 251)
+SET intervalstyle = postgres;
+--
+tag: SET
+
+=== #228 (line 252)
+SELECT '1 day 2:03'::interval, ARRAY['1 year 2 mons'::interval], ROW('-1 day'::interval), to_json('1 day 2:03'::interval), '1 day'::interval || '', json_build_array('1:02'::interval);
+--
+columns: interval (? 1186) | array (? 1187) | row (? 2249) | to_json (? 114) | ?column? (text 25) | json_build_array (? 114)
+row: 1 day 02:03:00 | "{\"1 year 2 mons\"}" | "(\"-1 days\")" | "\"1 day 02:03:00\"" | 1 day | "[\"01:02:00\"]"
+tag: SELECT 1
+
+=== #229 (line 253)
+SELECT '-1 2:03:04'::interval, '-1 day 2:03:04'::interval;
+--
+columns: interval (? 1186) | interval (? 1186)
+row: -1 days +02:03:04 | -1 days +02:03:04
+tag: SELECT 1
+
+=== #230 (line 254)
+SET intervalstyle = sql_standard;
+--
+tag: SET
+
+=== #231 (line 255)
+SELECT '1 day 2:03'::interval, ARRAY['1 year 2 mons'::interval], ROW('-1 day'::interval), to_json('1 day 2:03'::interval), '1 day'::interval || '', json_build_array('1:02'::interval);
+--
+columns: interval (? 1186) | array (? 1187) | row (? 2249) | to_json (? 114) | ?column? (text 25) | json_build_array (? 114)
+row: 1 2:03:00 | {1-2} | "(\"-1 0:00:00\")" | "\"1 2:03:00\"" | 1 0:00:00 | "[\"1:02:00\"]"
+tag: SELECT 1
+
+=== #232 (line 256)
+SELECT '-1 2:03:04'::interval, '-1 day 2:03:04'::interval;
+--
+columns: interval (? 1186) | interval (? 1186)
+row: -1 2:03:04 | -1 2:03:04
+tag: SELECT 1
+
+=== #233 (line 257)
+SET intervalstyle = postgres_verbose;
+--
+tag: SET
+
+=== #234 (line 258)
+SELECT '1 day 2:03'::interval, ARRAY['1 year 2 mons'::interval], ROW('-1 day'::interval), to_json('1 day 2:03'::interval), '1 day'::interval || '', json_build_array('1:02'::interval);
+--
+columns: interval (? 1186) | array (? 1187) | row (? 2249) | to_json (? 114) | ?column? (text 25) | json_build_array (? 114)
+row: @ 1 day 2 hours 3 mins | "{\"@ 1 year 2 mons\"}" | "(\"@ 1 day ago\")" | "\"@ 1 day 2 hours 3 mins\"" | @ 1 day | "[\"@ 1 hour 2 mins\"]"
+tag: SELECT 1
+
+=== #235 (line 259)
+SELECT '-1 2:03:04'::interval, '-1 day 2:03:04'::interval;
+--
+columns: interval (? 1186) | interval (? 1186)
+row: @ 1 day -2 hours -3 mins -4 secs ago | @ 1 day -2 hours -3 mins -4 secs ago
+tag: SELECT 1
+
+=== #236 (line 260)
+SET intervalstyle = iso_8601;
+--
+tag: SET
+
+=== #237 (line 261)
+SELECT '1 day 2:03'::interval, ARRAY['1 year 2 mons'::interval], ROW('-1 day'::interval), to_json('1 day 2:03'::interval), '1 day'::interval || '', json_build_array('1:02'::interval);
+--
+columns: interval (? 1186) | array (? 1187) | row (? 2249) | to_json (? 114) | ?column? (text 25) | json_build_array (? 114)
+row: P1DT2H3M | {P1Y2M} | "(P-1D)" | "\"P1DT2H3M\"" | P1D | "[\"PT1H2M\"]"
+tag: SELECT 1
+
+=== #238 (line 262)
+SELECT '-1 2:03:04'::interval, '-1 day 2:03:04'::interval;
+--
+columns: interval (? 1186) | interval (? 1186)
+row: P-1DT2H3M4S | P-1DT2H3M4S
+tag: SELECT 1
+
+=== #239 (line 263)
+RESET intervalstyle;
+--
+tag: RESET
+
+=== #240 (line 266)
+SET extra_float_digits = 0;
+--
+tag: SET
+
+=== #241 (line 267)
+SELECT 0.1::float8 + 0.2, 1 / 3.0::float8, ARRAY[1 / 3.0::float8], (1 / 3.0::float8)::text, 1e20::float8, 123456789012345680::float8, 123.456::float8;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | array (? 1022) | text (text 25) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 0.3 | 0.333333333333333 | {0.333333333333333} | 0.333333333333333 | 1e+20 | 1.23456789012346e+17 | 123.456
+tag: SELECT 1
+
+=== #242 (line 268)
+SELECT 1.1::float4 / 3, ARRAY[1.1::float4 / 3], to_json(1 / 3.0::float8), 'nan'::float8, '-inf'::float4, 0::float8, 1e-7::float8;
+--
+columns: ?column? (float8 701) | array (? 1022) | to_json (? 114) | float8 (float8 701) | float4 (float4 700) | float8 (float8 701) | float8 (float8 701)
+row: 0.366666674613953 | {0.366666674613953} | 0.333333333333333 | NaN | -Infinity | 0 | 1e-07
+tag: SELECT 1
+
+=== #243 (line 269)
+SET extra_float_digits = 1;
+--
+tag: SET
+
+=== #244 (line 270)
+SELECT 0.1::float8 + 0.2, 1 / 3.0::float8, ARRAY[1 / 3.0::float8], (1 / 3.0::float8)::text, 1e20::float8, 123456789012345680::float8, 123.456::float8;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | array (? 1022) | text (text 25) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 0.30000000000000004 | 0.3333333333333333 | {0.3333333333333333} | 0.3333333333333333 | 1e+20 | 1.2345678901234568e+17 | 123.456
+tag: SELECT 1
+
+=== #245 (line 271)
+SELECT 1.1::float4 / 3, ARRAY[1.1::float4 / 3], to_json(1 / 3.0::float8), 'nan'::float8, '-inf'::float4, 0::float8, 1e-7::float8;
+--
+columns: ?column? (float8 701) | array (? 1022) | to_json (? 114) | float8 (float8 701) | float4 (float4 700) | float8 (float8 701) | float8 (float8 701)
+row: 0.36666667461395264 | {0.36666667461395264} | 0.3333333333333333 | NaN | -Infinity | 0 | 1e-07
+tag: SELECT 1
+
+=== #246 (line 272)
+SET extra_float_digits = 3;
+--
+tag: SET
+
+=== #247 (line 273)
+SELECT 0.1::float8 + 0.2, 1 / 3.0::float8, ARRAY[1 / 3.0::float8], (1 / 3.0::float8)::text, 1e20::float8, 123456789012345680::float8, 123.456::float8;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | array (? 1022) | text (text 25) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 0.30000000000000004 | 0.3333333333333333 | {0.3333333333333333} | 0.3333333333333333 | 1e+20 | 1.2345678901234568e+17 | 123.456
+tag: SELECT 1
+
+=== #248 (line 274)
+SELECT 1.1::float4 / 3, ARRAY[1.1::float4 / 3], to_json(1 / 3.0::float8), 'nan'::float8, '-inf'::float4, 0::float8, 1e-7::float8;
+--
+columns: ?column? (float8 701) | array (? 1022) | to_json (? 114) | float8 (float8 701) | float4 (float4 700) | float8 (float8 701) | float8 (float8 701)
+row: 0.36666667461395264 | {0.36666667461395264} | 0.3333333333333333 | NaN | -Infinity | 0 | 1e-07
+tag: SELECT 1
+
+=== #249 (line 275)
+SET extra_float_digits = -3;
+--
+tag: SET
+
+=== #250 (line 276)
+SELECT 0.1::float8 + 0.2, 1 / 3.0::float8, ARRAY[1 / 3.0::float8], (1 / 3.0::float8)::text, 1e20::float8, 123456789012345680::float8, 123.456::float8;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | array (? 1022) | text (text 25) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 0.3 | 0.333333333333 | {0.333333333333} | 0.333333333333 | 1e+20 | 1.23456789012e+17 | 123.456
+tag: SELECT 1
+
+=== #251 (line 277)
+SELECT 1.1::float4 / 3, ARRAY[1.1::float4 / 3], to_json(1 / 3.0::float8), 'nan'::float8, '-inf'::float4, 0::float8, 1e-7::float8;
+--
+columns: ?column? (float8 701) | array (? 1022) | to_json (? 114) | float8 (float8 701) | float4 (float4 700) | float8 (float8 701) | float8 (float8 701)
+row: 0.366666674614 | {0.366666674614} | 0.333333333333 | NaN | -Infinity | 0 | 1e-07
+tag: SELECT 1
+
+=== #252 (line 278)
+SET extra_float_digits = -15;
+--
+tag: SET
+
+=== #253 (line 279)
+SELECT 0.1::float8 + 0.2, 1 / 3.0::float8, ARRAY[1 / 3.0::float8], (1 / 3.0::float8)::text, 1e20::float8, 123456789012345680::float8, 123.456::float8;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | array (? 1022) | text (text 25) | float8 (float8 701) | float8 (float8 701) | float8 (float8 701)
+row: 0.3 | 0.3 | {0.3} | 0.3 | 1e+20 | 1e+17 | 1e+02
+tag: SELECT 1
+
+=== #254 (line 280)
+SELECT 1.1::float4 / 3, ARRAY[1.1::float4 / 3], to_json(1 / 3.0::float8), 'nan'::float8, '-inf'::float4, 0::float8, 1e-7::float8;
+--
+columns: ?column? (float8 701) | array (? 1022) | to_json (? 114) | float8 (float8 701) | float4 (float4 700) | float8 (float8 701) | float8 (float8 701)
+row: 0.4 | {0.4} | 0.3 | NaN | -Infinity | 0 | 1e-07
+tag: SELECT 1
+
+=== #255 (line 281)
+SET extra_float_digits = 4;
+--
+ERROR 22023 4 is outside the valid range for parameter "extra_float_digits" (-15 .. 3)
+
+=== #256 (line 282)
+RESET extra_float_digits;
+--
+tag: RESET
+
+=== #257 (line 285)
+SET bytea_output = escape;
+--
+tag: SET
+
+=== #258 (line 286)
+SELECT '\x01ff5c41'::bytea, ARRAY['\x0141'::bytea], ROW('\x01ff'::bytea), to_json('\x01ff'::bytea), concat('\x01ff'::bytea, 1), '\x01ff'::bytea::text;
+--
+columns: bytea (bytea 17) | array (? 1001) | row (? 2249) | to_json (? 114) | concat (text 25) | text (text 25)
+row: "\\001\\377\\\\A" | "{\"\\\\001A\"}" | "(\"\\\\001\\\\377\")" | "\"\\\\001\\\\377\"" | "\\001\\3771" | "\\001\\377"
+tag: SELECT 1
+
+=== #259 (line 287)
+RESET bytea_output;
+--
+tag: RESET
+
+=== #260 (line 288)
+SELECT '\x01ff5c41'::bytea;
+--
+columns: bytea (bytea 17)
+row: "\\x01ff5c41"
+tag: SELECT 1

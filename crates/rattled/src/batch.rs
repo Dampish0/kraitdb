@@ -175,9 +175,7 @@ impl<'a> Batch<'a> {
             self.saved = Some(self.settings.clone());
         }
         if let Some(level) = mode {
-            if self.status != b'T' || matches!(stmt,Statement::Setting { .. }) {
-                self.settings.set_isolation(level)?;
-            }
+            if self.status != b'T' { self.settings.set_isolation(level)?; }
         }
         let client = self.client(stream);
         if ddl {
@@ -564,7 +562,7 @@ impl<'a> Batch<'a> {
         if !commit || result.is_err() {
             self.settings = saved;
             self.version = 0;
-        }
+        } else { self.settings.commit(); }
         if self.lease.is_some() {
             let mut root = self.space.lock();
             if let Err(e) = &result {

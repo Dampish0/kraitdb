@@ -50,14 +50,16 @@ fn clause(c:&mut Cursor) -> Result<String,SqlError> {
 }
 
 impl Engine {
-    fn policy_clause(&self,c:&mut Cursor) -> Result<String,SqlError> {
+    fn policy_clause(&self,t:&Table,c:&mut Cursor) -> Result<String,SqlError> {
         let src=clause(c)?;
         let prefix="SELECT (";
         let Some(Statement::Select(mut s))=sql::parse(&format!("{}{})",prefix,src))?.pop() else { return Err(no_transaction()); };
         let Some(SelectItem::Expr { expr,.. })=s.items.first_mut() else { return Err(no_transaction()); };
         let mut edits=BTreeMap::new();
-        for (pos,id) in self.pin_literals(expr)? {
-            edits.insert(pos.checked_sub(prefix.len()).ok_or_else(no_transaction)?,id);
+        let mut found=self.pin_literals(expr)?;
+        if let Ok(Some(b))=expression(t,&src) { found.extend(self.settle_expr(expr,|_|Ok(b))?); }
+        for (pos,text) in found {
+            edits.insert(pos.checked_sub(prefix.len()).ok_or_else(no_transaction)?,text);
         }
         Self::pinned_sql(&src,edits)
     }
@@ -113,8 +115,8 @@ impl Engine {
             if !matches!(p.command.as_str(),"all"|"select"|"insert"|"update"|"delete") { return Err(c.bad()); }
         }
         if c.eat("to") { p.roles=names(c)?.iter().map(|n|self.grantee(n)).collect::<Result<_,_>>()?; }
-        if c.eat("using") { p.using=self.policy_clause(c)?; }
-        if c.eat("with") { c.need("check")?; p.check=self.policy_clause(c)?; }
+        if c.eat("using") { p.using=self.policy_clause(table,c)?; }
+        if c.eat("with") { c.need("check")?; p.check=self.policy_clause(table,c)?; }
         if p.command=="insert" && !p.using.is_empty() { return Err(SqlError::new("42601","only WITH CHECK expression allowed for INSERT".to_string())); }
         if matches!(p.command.as_str(),"select"|"delete") && !p.check.is_empty() {
             return Err(SqlError::new("42601","WITH CHECK cannot be applied to SELECT or DELETE".to_string()));
@@ -142,7 +144,7 @@ impl Engine {
 
     pub(super) fn row_filter_as(&self,t:&Table,op:&str,check:bool,who:u32) -> Result<Option<Filter>,SqlError> {
         if !self.protected_as(t,who) { return Ok(None); }
-        if self.settings.values.get("row_security").map_or(false,|v| matches!(v.as_str(),"off"|"false")) {
+        if self.settings.value("row_security") == Some("off") {
             return Err(roles::denied(format!("query would be affected by row-level security policy for table \"{}\"",t.name)));
         }
         let mut f=Filter { allow:Vec::new(),require:Vec::new() };

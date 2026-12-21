@@ -192,7 +192,7 @@ impl Engine {
     }
 
     fn default_target(&self) -> usize {
-        self.settings.values.get("default_statistics_target").and_then(|v| v.parse().ok()).unwrap_or(100)
+        self.settings.value("default_statistics_target").and_then(|v| v.parse().ok()).unwrap_or(100)
     }
 
     fn column_target(&self, relid: u32, column: &str) -> usize {

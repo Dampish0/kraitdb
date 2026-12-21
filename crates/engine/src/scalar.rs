@@ -128,10 +128,10 @@ pub(super) fn bad() -> SqlError { SqlError::new("42883","no matching function si
 
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     use Value::*;
-    if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty); }
+    if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty,db.settings.zone); }
     if matches!(name,"array" | "#matrix") { return crate::arrays::apply(name,a,ty); }
     if name.starts_with("json_build_") || name.starts_with("jsonb_build_") {
-        let strings: Vec<String> = a.iter().map(|v| types::format_in(v,db.settings.zone).unwrap_or_default()).collect();
+        let strings: Vec<String> = a.iter().map(|v| types::format_json(v,db.settings.zone).unwrap_or_default()).collect();
         let items: Vec<_> = a.iter().zip(&strings).map(|(v,s)| input(v,s)).collect();
         return Ok(match name {
             "json_build_array" => Json(json::Json::build_array(&items)?),
@@ -263,7 +263,7 @@ fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
     let option = |i: usize,default| match a.get(i) { Some(Bool(v)) => *v, _ => default };
     Ok(match (name,a) {
         ("to_json" | "to_jsonb",[v]) => {
-            let s = types::format_in(v,db.settings.zone).unwrap_or_default();
+            let s = types::format_json(v,db.settings.zone).unwrap_or_default();
             if name == "to_json" { Json(input(v,&s).to_json()?) } else { Jsonb(input(v,&s).to_jsonb()?) }
         }
         ("json_object" | "jsonb_object",[Array(_,k),..]) => {

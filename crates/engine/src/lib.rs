@@ -12,6 +12,7 @@ mod sequence;
 mod constraints;
 mod definition;
 mod views;
+mod literals;
 mod named;
 mod temporary;
 pub use temporary::Temporary;
@@ -145,6 +146,7 @@ pub struct Engine {
     view_role: std::cell::Cell<Option<u32>>,
     defining_view: std::cell::Cell<bool>,
     bindings: RefCell<Option<views::Bindings>>,
+    literals: RefCell<Option<literals::Literals>>,
     spaces: namespace::Spaces,
     virtuals: std::sync::Arc<BTreeMap<String,Table>>,
     started: i64,
