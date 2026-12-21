@@ -21,7 +21,7 @@ pub(crate) struct Scope {
     pub plan_depth: usize,
     pub columns: Vec<Slot>,
     pub visible: Vec<usize>,
-    names: BTreeMap<String, Vec<usize>>,
+    pub(super) names: BTreeMap<String, Vec<usize>>,
     hidden: BTreeSet<String>,
     pub outer: Option<Box<Scope>>,
     pub ctes: BTreeMap<String, (usize, Vec<Slot>)>,
@@ -502,6 +502,14 @@ impl Step {
     }
 }
 
+#[derive(Debug,Clone,PartialEq)]
+pub(super) struct RowMark {
+    pub oid:u32,
+    pub who:u32,
+    pub mode:u8,
+    pub how:u8,
+}
+
 /// Each comma-separated item has an independent ON namespace.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Input {
@@ -510,6 +518,126 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub fn access(&self,db:&Engine) -> Result<(),SqlError> {
+        for src in std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right)) {
+            if let Source::Table(id,_) = src {
+                if *id >= 16384 {
+                    let t = db.input_table(*id)?;
+                    db.tx()?.relation(*id,locks::ACCESS,locks::WAIT,&t.name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Rebuild one inner join from its original inputs with any updated
+    /// lock targets substituted. USING projections are recomputed too.
+    pub fn rejoin<'a>(&self,engine:&Execution,outer:&[Value],parts:&mut impl Iterator<Item=&'a (store::Tid,Row)>)
+        -> Result<Option<Row>,SqlError> {
+        let mut row = parts.next().ok_or_else(no_transaction)?.1.clone();
+        for step in &self.steps {
+            row.extend_from_slice(&parts.next().ok_or_else(no_transaction)?.1);
+            let Some(joined) = step.combine(engine,outer,row,false)? else { return Ok(None); };
+            row = joined;
+        }
+        Ok(Some(row))
+    }
+
+    /// Join base tables as ordinary execution does (index probes on a
+    /// direct equality, otherwise a nested loop under the join condition)
+    /// while keeping each source's TID and row. `load` yields the policy
+    /// filtered candidates of source `n` in FROM order, `keep` filters a
+    /// probed row the same way.
+    pub fn tracked(&self,e:&Execution,outer:&[Value],first:usize,
+        load:&dyn Fn(usize)->Result<Vec<(store::Tid,Row)>,SqlError>,
+        keep:&dyn Fn(usize,&Row)->Result<bool,SqlError>)
+        -> Result<Vec<(Vec<(store::Tid,Row)>,Row)>,SqlError> {
+        let db = e.engine;
+        let mut part: Vec<(Vec<(store::Tid,Row)>,Row)> = load(first)?.into_iter()
+            .map(|(tid,row)| (vec![(tid,row.clone())],row)).collect();
+        let mut at = first;
+        for step in &self.steps {
+            at = at.checked_add(1).ok_or_else(no_transaction)?;
+            let mut next = Vec::new();
+            match step.probe(db)? {
+                Some((table,index,slot)) => {
+                    let tx = db.tx()?;
+                    let col = index.spec.columns.first().ok_or_else(no_transaction)?;
+                    for (parts,row) in &part {
+                        db.check_cancel()?;
+                        let Some(v) = row.get(slot).filter(|v| !v.is_null())
+                            .and_then(|v| access::compatible(v.clone(), col.ty)) else { continue; };
+                        let values = [v];
+                        let key = btree::Bound::Included(&values);
+                        tx.range(index.oid,key,key,btree::Direction::Forward,|_,tid| {
+                            db.check_cancel()?;
+                            let right = access::fetch(&tx,table,tid)?;
+                            if !keep(at,&right)? { return Ok(true); }
+                            let mut joined = row.clone();
+                            joined.extend_from_slice(&right);
+                            if let Some(r) = step.combine(e,outer,joined,false)? {
+                                e.charge(&r)?;
+                                let mut p = parts.clone();
+                                p.push((tid,right));
+                                next.push((p,r));
+                            }
+                            Ok(true)
+                        })?;
+                    }
+                }
+                None => {
+                    let right = load(at)?;
+                    for (parts,row) in &part {
+                        for (tid,values) in &right {
+                            db.check_cancel()?;
+                            let mut joined = row.clone();
+                            joined.extend_from_slice(values);
+                            if let Some(r) = step.combine(e,outer,joined,false)? {
+                                e.charge(&r)?;
+                                let mut p = parts.clone();
+                                p.push((*tid,values.clone()));
+                                next.push((p,r));
+                            }
+                        }
+                    }
+                }
+            }
+            part = next;
+        }
+        Ok(part)
+    }
+
+    /// Relations joined by this comma-separated item.
+    pub fn sources(&self) -> usize { self.steps.len().saturating_add(1) }
+
+    pub fn marks(&self,db:&Engine,item:&sql::FromItem,clauses:&[sql::RowLock],out:&mut Vec<RowMark>)
+        -> Result<(),SqlError> {
+        let sources = std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right));
+        let refs = std::iter::once(&item.first).chain(item.joins.iter().map(|j|&j.table));
+        if self.steps.iter().any(|s| !matches!(s.kind,JoinKind::Inner)) {
+            return Err(SqlError::new("0A000","row locking is not supported on outer joins".to_string()));
+        }
+        for (src,r) in sources.zip(refs) {
+            let Source::Table(oid,who) = src else {
+                return Err(SqlError::new("0A000","row locking requires a base table".to_string()));
+            };
+            let t = db.input_table(*oid)?;
+            let alias = r.alias.as_ref().unwrap_or(&r.name.name);
+            let mut mode = 0;
+            let mut how = locks::WAIT;
+            for c in clauses {
+                if !c.targets.is_empty() && !c.targets.iter().any(|id|&id.name==alias) { continue; }
+                db.table_right_as(*who,t,"update",&[])?;
+                mode = mode.max(match c.strength {
+                    0 => locks::KEY_SHARE, 1 => locks::SHARE, 2 => locks::NO_KEY, _ => locks::UPDATE,
+                });
+                if c.nowait { how = locks::NOWAIT; }
+                else if c.skip && how == locks::WAIT { how = locks::SKIP; }
+            }
+            out.push(RowMark { oid:*oid,who:*who,mode,how });
+        }
+        Ok(())
+    }
     pub fn plain(&self) -> bool {
         self.steps.is_empty() && matches!(self.first,Source::Table(..) | Source::Cte(_))
     }

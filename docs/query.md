@@ -13,7 +13,8 @@ from the back, so late aggregate discovery in ORDER BY preserves indexes.
 4. Expand SELECT-list set-returning functions in lockstep and project.
 5. Apply the final ordering, DISTINCT or DISTINCT ON, OFFSET, and LIMIT.
 
-Simple queries without grouping, windows or SRFs retain the direct projection
+[Locking SELECT](locks.md) locks sorted candidates before OFFSET and LIMIT.
+Other simple queries without grouping, windows or SRFs retain the direct projection
 path and can stop a scan early. A comparison against a row-independent
 expression can supply an index endpoint. Binding folds immutable operands
 such as `md5('5')::uuid`. A stable operand such as `now() - interval '1 day'`

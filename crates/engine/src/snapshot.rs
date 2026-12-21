@@ -24,12 +24,30 @@ impl Engine {
             let mut writer = self.store()?.begin()?;
             let old = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if !old.read_view() { return Err(no_transaction()); }
+            let mut marks: Vec<_> = self.savepoints.iter().map(|(_,m,_,_)|*m).collect();
+            if let Err(e) = old.replay(&mut writer,&mut marks) {
+                writer.abort()?;
+                return Err(e);
+            }
             writer.temp = std::mem::take(&mut old.temp);
-            for (_,mark,_,_) in &mut self.savepoints { *mark = writer.mark(); }
+            for ((_,mark,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
             *old = writer;
         }
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.follow_sequences(root);
         Ok(())
+    }
+
+    pub fn pending(&self) -> bool { self.tx().map_or(false, |t|t.pending()) }
+
+    pub fn participate(&mut self,client:store::locks::Client,write:bool) -> Result<(),SqlError> {
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.participate(client,write);
+        Ok(())
+    }
+
+    pub fn clear_probe(&mut self) {
+        if let Some(tx) = self.batch.get_mut() {
+            if let Some(l) = &mut tx.locks { l.check = None; }
+        }
     }
 
     /// A snapshot reader attempted a write during this transaction.
@@ -165,6 +183,13 @@ impl Schema {
 }
 
 impl Effects {
+    /// DML and locking SELECT have their own snapshot execution paths.
+    /// Keep potentially effectful calls and views on the legacy route.
+    pub fn private_safe(&self,source:&str) -> bool {
+        !self.global && words(source).map_or(false, |w| !w.is_empty() && !w.iter().any(|x|
+            self.names.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"))))
+    }
+
     /// Decide before evaluating anything whether a statement can run on a
     /// snapshot. Empty or unlexable text never can. The store and engine
     /// independently deny reader writes; the session then reruns the

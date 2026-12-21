@@ -119,7 +119,9 @@ impl Index {
 
     pub fn validate_unique(&self,db:&Engine,t:&Table) -> Result<(),SqlError> {
         let mut seen = BTreeSet::new();
-        let tx = db.tx()?;
+        let current = db.tx()?;
+        let latest = current.constraint_view(t.oid)?;
+        let tx = latest.as_ref().unwrap_or(&current);
         tx.visit(t.oid,|_,row| {
             db.check_cancel()?;
             if let Some(key) = self.key(db,&row)? {
@@ -146,16 +148,37 @@ impl Index {
 }
 
 impl Table {
+    /// Serialize contenders on comparable encoded keys. Reserve deleted
+    /// keys as well, so an inserter waits for commit or abort of a delete.
+    pub fn reserve_keys(&self,tx:&Txn,db:&Engine,old:Option<&[Value]>,new:Option<&[Value]>) -> Result<(),SqlError> {
+        if !tx.private_writer() { return Ok(()); }
+        let mut keys = BTreeSet::new();
+        for index in &self.indexes {
+            if !index.unique() { continue; }
+            for row in old.into_iter().chain(new) {
+                if let Some(key) = index.key(db,row)? {
+                    if index.extra.options.nulls_equal || !key.iter().any(Value::is_null) {
+                        keys.insert((index.oid,index.spec.key(&key)?));
+                    }
+                }
+            }
+        }
+        for (oid,key) in keys { tx.reserve(oid,key)?; }
+        Ok(())
+    }
+
     pub fn edit_indexes(&self, tx: &mut Txn, tid: Tid, row: &[Value], insert: bool, db: &Engine,visible:&Visibility) -> Result<(), SqlError> {
         for index in &self.indexes {
             let Some(key) = index.key(db,row)? else { continue; };
-            if insert && index.spec.unique && index.extra.options.nulls_equal && key.iter().any(Value::is_null) {
+            if insert && index.spec.unique && (tx.private_writer() || index.extra.options.nulls_equal)
+                && (index.extra.options.nulls_equal || !key.iter().any(Value::is_null)) {
                 let mut found = false;
-                tx.range(index.oid,btree::Bound::Included(&key),btree::Bound::Included(&key),
+                let latest = tx.constraint_view(self.oid)?;
+                latest.as_ref().unwrap_or(tx).range(index.oid,btree::Bound::Included(&key),btree::Bound::Included(&key),
                     btree::Direction::Forward,|_,_| { found = true; Ok(false) })?;
                 if found { return Err(index.duplicate(self,&key,&db.settings,false,visible)); }
             }
-            if !tx.index_edit(index.oid, &key, tid, insert)? {
+            if !tx.membership(self.oid,index.oid, &key, tid, insert)? {
                 if insert { return Err(index.duplicate(self, &key, &db.settings, false,visible)); }
                 return Err(invalid());
             }

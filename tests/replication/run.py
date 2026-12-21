@@ -431,7 +431,7 @@ def converge():
 
                 def transfers():
                     with connect(0) as writer:
-                        for i in range(300):
+                        for i in range(150):
                             query(writer, "begin; update accounts set v=v-1 where i=1", "T")
                             query(writer, "update accounts set v=v+1 where i=2; commit")
 
@@ -453,13 +453,14 @@ def converge():
                             messages = list(transcript(other, [parse("select sum(v) from accounts"), describe, sync]))
                             assert not any(m.startswith("E ") for m in messages), messages
 
-                with ThreadPoolExecutor(4) as pool:
+                with ThreadPoolExecutor(5) as pool:
                     futures = [pool.submit(reader) for _ in range(2)]
                     described = pool.submit(describer)
-                    tx = pool.submit(transfers)
+                    tx = [pool.submit(transfers) for _ in range(2)]
                     balances = set().union(*(f.result() for f in futures))
                     described.result()
-                    tx.result()
+                    for writer in tx:
+                        writer.result()
                     assert len(balances) > 1, balances
                 caught_up(p, r)
                 assert scalar(r, "v from accounts where i=1") == "700"

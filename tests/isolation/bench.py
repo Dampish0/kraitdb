@@ -1,7 +1,7 @@
 """Windows host, WSL build copy and the cached PostgreSQL 17 pgbench client.
 
-Save a proved baseline binary as w13-tls in the build tree. Supply BASE,
-PORT and MODE (init, write, pin, read or pause). A separate disposable cluster
+Save a proved baseline binary as w14-trunk in the build tree. Supply BASE,
+PORT and MODE (init, timed, write, pin, read or pause). A separate disposable cluster
 per binary keeps the initial scale, history growth and restart count equal.
 """
 import argparse
@@ -22,9 +22,9 @@ WSL = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-s"]
 
 @contextmanager
 def server(base, port, old, dataset):
-    binary = "./w13-tls" if old else "./bazel-bin/crates/kraitd/kraitd"
-    directory = "test-tmp/bench-" + ("old" if old else "new") + dataset
-    cmd = (f"cd {base} || exit 1\nmkdir -p test-tmp\n"
+    binary = "./w14-trunk" if old else "./bazel-bin/crates/kraitd/kraitd"
+    directory = "test-tmp/bench-w15-" + ("old" if old else "new") + dataset
+    cmd = (f"cd {base} || exit 1\nexport TEST_TMPDIR=$PWD/test-tmp\nmkdir -p $TEST_TMPDIR\n"
            f"echo $$\nexec {binary} --listen 0.0.0.0:{port} --data {directory}\n")
     proc = subprocess.Popen(WSL, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     proc.stdin.write(cmd.encode())
@@ -99,14 +99,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("base")
     parser.add_argument("port", type=int)
-    parser.add_argument("mode", choices=["init", "write", "pin", "read", "pause"])
+    parser.add_argument("mode", choices=["timed", "init", "write", "pin", "read", "pause"])
     parser.add_argument("--old", action="store_true")
+    parser.add_argument("--clients", type=int, choices=[1,4,16], default=4)
     args = parser.parse_args()
-    print(args.mode, "w13" if args.old else "wave1", flush=True)
+    print(args.mode, "w14" if args.old else "wave2", flush=True)
     with server(args.base, args.port, args.old, ""):
         with pgclient.connect("127.0.0.1", args.port, timeout=60) as c:
             if args.mode == "init":
                 bench(args.port, ["-i", "-s", "1"])
+                return
+            if args.mode == "timed":
+                # Default pgbench maintenance truncates history, but the
+                # three other balances are cumulative across invocations.
+                before = int(c.query("select sum(bbalance) from pgbench_branches")[0].rows[0][0])
+                bench(args.port, ["-c", str(args.clients), "-j", "4", "-T", "30", "-M", "prepared"])
+                balances = []
+                for table, column in [("accounts","abalance"), ("branches","bbalance"),
+                                      ("tellers","tbalance"), ("history","delta")]:
+                    balances.append(c.query(f"select sum({column}) from pgbench_{table}")[0].rows[0][0])
+                assert len(set(balances[:3])) == 1 and int(balances[0]) == before + int(balances[3]), balances
+                print("consistent balances", balances)
                 return
             if args.mode in ("write", "pin"):
                 if args.mode == "pin":

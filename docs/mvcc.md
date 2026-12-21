@@ -1,4 +1,4 @@
-# M3 wave 1 snapshot readers
+# M3 concurrent transactions
 
 A primary can answer a SELECT while another connection has an open
 write transaction. The answer contains all edits through one committed
@@ -11,10 +11,12 @@ changes to indexes and definitions.
   READ UNCOMMITTED has the same visibility.
 * REPEATABLE READ keeps the first query cut through transaction end.
   BEGIN alone does not choose that cut. A writer still sees its own
-  preceding commands. Trying to write from an old RR cut raises
-  `40001` if another installer has committed, even on disjoint data.
-  Retry the whole transaction. The cut keeps the definitions it was
-  taken with. DDL run from a routine or trigger, which does not pass the
+  preceding commands. Updating or locking a version replaced since
+  the cut raises `40001`, even if the new row has identical values.
+  Changes to unrelated rows do not invalidate private writes.
+  Upgrades to the serialized path still validate the whole cut.
+  The cut retains its original definitions. DDL run from a routine or
+  trigger, which does not pass the
   top-level barrier, cannot change the columns or tables an open RR
   reader sees. A commit that changed nothing leaves the CSN alone, so it
   does not invalidate RR cuts.
@@ -25,11 +27,13 @@ changes to indexes and definitions.
   the remaining values from that execution, including after an RC refresh
   or publication of a new root. Sync retains explicit portals. Transaction
   end and disconnect discard them.
-* One writer, including a writer paused between protocol frames, owns
-  the physical transaction. DML, COPY FROM, locking statements and
-  effectful routines continue to serialize. DDL takes a coarse barrier.
-  Existing readers finish or give up their schema pin before joining the
-  installer queue. New readers may wait behind DDL.
+* Plain INSERT, UPDATE and DELETE, locking SELECT and LOCK TABLE use
+  private write sets. Disjoint writers can execute statements and
+  remain open together. Upserts, triggers, sequences, writable views,
+  referential actions, COPY, effectful routines and DDL take the
+  installer for the rest of the transaction. See
+  [locking](locks.md#what-runs-privately) for the exact list,
+  the write-set allowance, waits and SQL support.
 * The protocol uses SQL lexer tokens for BEGIN and START options because
   the AST keeps the access mode but discards the isolation clause.
   Standalone SET TRANSACTION ISOLATION LEVEL and the pg_dump RR read-only
@@ -46,9 +50,11 @@ before installer admission. Privileges are rechecked at execution. During
 standby replay Parse and Describe keep the previous definitions. Only a
 failed reload fences the server.
 
-DDL marks the transaction only after its barrier holds. A barrier wait
-cancelled by a timeout clears the barrier, so a retry after ROLLBACK TO
-waits again.
+Logical schema and writer locks cover admission to private and
+serialized execution. A DDL request waits before taking physical
+ownership, allowing earlier writers to commit. An engine that must
+switch execution paths replays its private changes under exclusive
+writer admission. The switch translates savepoint marks as it goes.
 
 The server gate issues checked FIFO tickets under a short mutex. Each
 queued ticket has one condition variable. Only the head can claim a free
@@ -69,13 +75,19 @@ a delete followed by an insert at the same TID creates a distinct ID.
 The old TID and old index memberships still exist in every older root
 that contains them. Row IDs are meaningless across restarts or rebuilds.
 
-The sole installer appends logical heap and index changes to a command
+The physical installer appends logical heap and index changes to a command
 journal alongside the existing undo chain. A savepoint carries independent
 journal and physical marks. Rollback truncates the journal. Statement
 execution freezes candidate input where a callable can modify it.
-For own reads the physical writer already contains preceding commands,
-including writes from completed nested commands. It needs no shared
-transaction status lookup.
+Each private writer lazily forks the committed heap and index directory.
+Its COW pages hold the transaction's own changes. Inserts take local
+TIDs with a slot outside the physical page range. Updates keep their
+local TID. An RC refresh applies the transaction's ordered edits to
+the new root. A rollback to a savepoint truncates the edits and
+reconstructs the surviving overlay. Commit translates every temporary
+TID and subsequent move as it applies the row values and index keys
+to a single store transaction. SQL expressions do not run again.
+Uncommitted private changes have no WAL or recovery state.
 
 A candidate root copies the directory and uses copy-on-write sorted
 leaves of up to 128 entries. Heap leaves map TIDs to IDs and encoded rows.
@@ -99,9 +111,9 @@ stays private until commit.
 A reader registers and takes an Arc guard under that same mutex. All
 row accesses then borrow its session-local transaction, including index
 fetches, subqueries, joins, nested SQL and policy evaluation. Reader
-transactions have no live store owner. The installer route is chosen
-before effectful calls and reuses the physical transaction for triggers
-and FK checks. The conservative classifier considers overloads, nested
+transactions have no live store owner. The installer route handles
+effectful calls and triggers. Foreign key checks can run against committed
+and private rows. The conservative classifier considers overloads, nested
 routine bodies, defaults, views, domain checks and defaults, and
 policies. It can serialize unrelated queries when an effectful
 definition is present. Existing row-local RLS restrictions remain in
@@ -120,9 +132,9 @@ the error. Results are materialized before they are sent, so the
 session discards the first run and reruns the statement once under the
 installer lease.
 
-A read transaction upgrading to a writer transfers its empty savepoint
-marks after admission. RC adopts the latest installed state. RR validates
-the CSN before switching. A stale RR snapshot never reads the live heap.
+RC adopts the latest installed state at the next statement. RR validates
+the CSN before switching to serialized execution. A stale RR snapshot
+never reads the live heap.
 Standbys keep serialized read transactions and replay whole WAL prefixes
 under the lease. Reload invalidates the schema generation. Promotion
 bootstraps a new primary image. No old reader crosses replay or promotion.
@@ -131,7 +143,11 @@ bootstraps a new primary image. No old reader crosses replay or promotion.
 
 `KRAIT_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
 operation. The cap charges encoded payloads, per-entry estimates and the
-journal. Each leaf charges a shared meter once while any root references
+installation journal. Private SQL values, replay logs and lock tables
+are outside this estimate. Private write sets have their own pool and
+per-transaction allowance (see [locking](locks.md#what-runs-privately));
+exceeding it moves the transaction to the serialized path rather than
+failing. Each leaf charges a shared meter once while any root references
 it, and each root charges its unshared directory and journal. A new root
 that shares most leaves with a pinned old one costs only the changed
 leaves. This is still an estimate, not RSS. Candidate construction and
@@ -140,6 +156,11 @@ new decision disables the snapshot route. Previously pinned readers keep
 their images. Any other failure to build an image also disables the
 route; the server is not fenced.
 
+If publication loses image coverage, a private writer's next statement
+reruns on the serialized path. At commit, the writer installs its edits
+physically; deferred checks then run against the physical heap under
+exclusive writer admission. Only REPEATABLE READ raises `40001`, when
+its cut is stale.
 A disabled route retries a complete image after a backoff of 1, 2, 4,
 and up to 1024 decisions. It retries only once the last image size, or
 the whole budget after a failed complete build, fits beside the roots
@@ -161,25 +182,44 @@ Two RR sessions holding the same cut are charged separately in the latter.
 Use fresh disposable clusters. From the repository root run
 
 ```sh
-python -B tests/isolation/run.py --record --port 54571
-python -B tests/isolation/run.py --port 21534
-python -B tests/isolation/admission.py 21534
+python -B tests/isolation/run.py --record --port 54591
+python -B tests/isolation/run.py --port 21554
+python -B tests/isolation/admission.py 21554
 ```
 
 Record only against the PostgreSQL 17 reference. The runner compares
 rows, tags, SQLSTATEs, ReadyForQuery status and suspended portal frames.
 Each step has a three-second timeout. The admission checks exercise the
-Krait-specific serialization policy. In the WSL build copy with
-TEST_TMPDIR and KRAIT_PORT set, run `python3 -B tests/crash/server.py readers`.
+Krait-specific admission policy and eight-worker job queue. In the WSL
+build copy with TEST_TMPDIR and KRAIT_PORT set, run
+`python3 -B tests/crash/server.py readers` and repeat with `writers` and `bulk`.
 The replication convergence test checks 2,400 standby balance reads
-against transfers and compares the final dump again after restart.
+alongside two writers and compares the final dump after restart.
 
 ## pgbench measurements
 
-On the same WSL host, use `python -B tests/isolation/bench.py
-'~/src/kraitdb-mvcc' 21534 MODE` and add `--old` for the saved w13-tls
-binary. Use `init` once per binary for a fresh scale 1 database. The
-PostgreSQL 17.11 Docker client used prepared statements. Read tests
+For wave 2, save the proved w14 binary as `w14-trunk` in the WSL
+build copy. Run `python -B tests/isolation/bench.py '~/src/kraitdb-locks'
+21552 init` once per binary, adding `--old` for w14. Replace `init` with
+`timed --clients N` to run a scale 1 TPC-B-like workload in prepared
+mode for 30 seconds with four threads. Alternate binaries at each client
+count. The harness compares balances across accounts, branches and
+tellers and checks each change against the new history sum.
+
+The interleaved results below are TPS. All six balance checks passed.
+The host also ran proof work and the wave 2 one-client sample overlapped
+e2e. Treat the measurements as a workload check. The initial prototype
+using wake-all measured 76.49, 102.77 and 89.45 TPS. Host load varies
+and the scale 1 branch row remains a serialization point.
+
+| Clients | w14 | Wave 2 |
+|---|---|---|
+| 1 | 81.17 | 49.28 |
+| 4 | 64.29 | 72.99 |
+| 16 | 69.06 | 86.28 |
+
+The historical wave 1 comparison used the PostgreSQL 17.11 Docker
+client with prepared statements. Read tests
 (`read` and `pause`) used `-S -n` and 1,600 transactions per cell.
 Values are nearest-rank p50 and p99 in microseconds followed by TPS.
 
@@ -206,14 +246,10 @@ TRUNCATE waits for the RR schema pin. The reader saw the same account
 sum before and after 800 transactions at 74.50 TPS. Peak RR charge was
 41,992,009 bytes and total snapshot charge peaked at 210,700,711 bytes.
 
-## Wave 2
+## Remaining work
 
-Separate private write sets from installation. Add row, schema, FK and
-unique key queues with compatible modes, conversions and deadlock
-detection. Recheck RC candidates and predicates after waits. Validate
-specific RR write conflicts and deferred constraints. Replace conservative
-call routing with bound effect information. Keep ordered, complete
-installation and synchronous acknowledgment boundaries. Track predicate
-and gap reads plus retained decisions before introducing SSI. Wave 3
+SERIALIZABLE continues to serialize writers. SSI needs predicate and
+gap reads, retained decisions, read/write dependencies in both
+directions, dangerous structure detection and graph tests. Wave 3
 must persist identities and generations in a versioned format before
 replacing the bridge or sending logical edits to replicas.

@@ -46,10 +46,10 @@ that snapshot and only a successful DDL commit publishes a replacement.
 Once execution acquires the store transaction, the session sees its own
 DDL. Other sessions can still prepare against the committed schema.
 
-The session reserves the writer through Sync or transaction end, releasing
-the mutex between messages and during socket I/O. Other executions can
-wait behind an idle writer. An error aborts the transaction and releases
-the reservation even in E. A suspended portal retains materialized values
+The session retains its [transaction locks](locks.md) through Sync or
+transaction end. Other executions can wait behind an idle holder.
+An unrecoverable statement error aborts the transaction and releases
+its locks even in E. A suspended portal retains materialized values
 without page pins or latches. Flush can expose provisional CommandComplete
 messages. For an implicit extended batch, wait for CommandComplete and
 ReadyForQuery after Sync with no intervening error before recording an ACK.
@@ -81,9 +81,8 @@ BackendKeyData contains a session ID and four bytes from /dev/urandom.
 A separate registry lets CancelRequest signal the executing session while
 it holds the engine lock. Requests get no reply. A matching request sets
 an atomic flag checked during heap decoding, row processing, writes and
-at sort completion. Blocking socket I/O or waiting for the writer can delay
-cancellation.
-SET is unsupported in this checkout. Add statement_timeout when session
-settings are available.
+at sort completion. Queued requests check cancellation, disconnect and
+statement_timeout between timed waits. lock_timeout limits each logical
+lock acquisition. Blocking socket I/O can delay cancellation.
 
 See [client checks](../tests/clients/README.md) for reproduction commands.

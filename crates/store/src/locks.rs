@@ -1,0 +1,297 @@
+//! Transaction locks. A waiter has one outstanding request. Rebuild
+//! edges while holding the queue mutex so cancellations, conversions
+//! and new blockers cannot leave a stale cycle.
+use super::*;
+use std::time::Duration;
+
+#[derive(Clone,PartialEq,Eq,PartialOrd,Ord)]
+pub enum Resource {
+    Schema,
+    Writers,
+    Table(u32),
+    Row(u32,u64,u64),
+    Key(u32,Vec<u8>),
+}
+
+// Table modes in PostgreSQL lock number order (zero based). Row modes
+// use the same four conflict sets as these particular table modes.
+pub const ACCESS: u8 = 0;
+pub const ROW_SHARE: u8 = 1;
+pub const ROW_EXCLUSIVE: u8 = 2;
+pub const EXCLUSIVE: u8 = 7;
+pub const KEY_SHARE: u8 = 1;
+pub const SHARE: u8 = 4;
+pub const NO_KEY: u8 = 5;
+pub const UPDATE: u8 = 6;
+
+fn conflicts(a:u8,b:u8) -> bool {
+    match (a.min(b),a.max(b)) {
+        (0,x) => x >= 7,
+        (1,x) => x >= 6,
+        (2,x) => x >= 4,
+        (3,_) => true,
+        (4,x) => x >= 5,
+        _ => true,
+    }
+}
+
+/// Holding `held` already excludes everyone a `wanted` grant would.
+/// Row strengths are totally ordered, so a stronger tuple lock covers a
+/// weaker request; a weaker one must be converted (upgraded).
+fn covers(held:u8,wanted:u8) -> bool {
+    (0..8u8).all(|x| !conflicts(wanted,x) || conflicts(held,x))
+}
+
+pub fn name(mode:u8) -> &'static str {
+    match mode {
+        0 => "AccessShareLock", 1 => "RowShareLock", 2 => "RowExclusiveLock",
+        3 => "ShareUpdateExclusiveLock", 4 => "ShareLock", 5 => "ShareRowExclusiveLock",
+        6 => "ExclusiveLock", _ => "AccessExclusiveLock",
+    }
+}
+
+pub const WAIT:u8 = 0;
+pub const NOWAIT:u8 = 1;
+pub const SKIP:u8 = 2;
+
+pub trait Check: Send + Sync {
+    fn check(&self) -> Result<(),SqlError>;
+}
+
+#[derive(Default)]
+struct Queue {
+    held: Vec<(u32,u8)>,
+    line: Vec<(u32,u8)>,
+}
+
+impl Queue {
+    fn blockers(&self,pid:u32,mode:u8) -> Vec<u32> {
+        let mut out = Vec::new();
+        for &(owner,m) in &self.held {
+            if owner != pid && conflicts(m,mode) { out.push(owner); }
+        }
+        for &(owner,m) in &self.line {
+            if owner == pid { break; }
+            // Don't queue a conversion behind someone blocked by us.
+            if conflicts(m,mode) && !self.held.iter().any(|&(p,h)| p==pid && conflicts(h,m)) {
+                out.push(owner);
+            }
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+struct State {
+    queues: BTreeMap<Resource,Queue>,
+    history: BTreeMap<u32,Vec<(Resource,u8)>>,
+    waiting: BTreeMap<u32,(Resource,u8,Arc<Condvar>)>,
+}
+
+impl State {
+    fn cycle(&self,start:u32) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![start];
+        while let Some(p) = pending.pop() {
+            if !seen.insert(p) { continue; }
+            if let Some((r,m,_)) = self.waiting.get(&p) {
+                if let Some(q) = self.queues.get(r) {
+                    for other in q.blockers(p,*m) {
+                        if other == start { return true; }
+                        pending.push(other);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn remove(&mut self,r:&Resource,pid:u32,held:Option<u8>) {
+        if let Some(q) = self.queues.get_mut(r) {
+            match held {
+                Some(m) => q.held.retain(|pair| *pair != (pid,m)),
+                None => q.line.retain(|&(p,_)| p != pid),
+            }
+            // Wake only newly eligible requests on this resource. A hot
+            // tuple must not wake an entire server of unrelated waiters.
+            for &(p,m) in &q.line {
+                if q.blockers(p,m).is_empty() {
+                    if let Some((_,_,bell)) = self.waiting.get(&p) { bell.notify_one(); }
+                }
+            }
+            if q.held.is_empty() && q.line.is_empty() { self.queues.remove(r); }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Manager {
+    state: Mutex<State>,
+    image: Mutex<Option<SnapshotGuard>>,
+}
+
+impl Manager {
+    fn lock(&self) -> MutexGuard<'_,State> {
+        self.state.lock().unwrap_or_else(|e|e.into_inner())
+    }
+
+    pub fn publish(&self,image:Option<SnapshotGuard>) {
+        *self.image.lock().unwrap_or_else(|e|e.into_inner()) = image;
+    }
+
+    /// The newest published image, or None while images are disabled.
+    pub fn latest(&self) -> Result<Option<SnapshotGuard>,SqlError> {
+        Ok(self.image.lock().map_err(|_|offline())?.clone())
+    }
+
+    pub fn mark(&self,pid:u32) -> usize {
+        self.lock().history.get(&pid).map_or(0,Vec::len)
+    }
+
+    pub fn rewind(&self,pid:u32,mark:usize) {
+        let mut state = self.lock();
+        if let Some(mut log) = state.history.remove(&pid) {
+            while log.len() > mark {
+                if let Some((r,m)) = log.pop() { state.remove(&r,pid,Some(m)); }
+            }
+            if !log.is_empty() { state.history.insert(pid,log); }
+        }
+    }
+
+    pub fn report(&self) -> Vec<(Resource,u32,u8,bool)> {
+        let mut rows = Vec::new();
+        for (r,q) in &self.lock().queues {
+            for &(pid,m) in &q.held { rows.push((r.clone(),pid,m,true)); }
+            for &(pid,m) in &q.line { rows.push((r.clone(),pid,m,false)); }
+        }
+        rows
+    }
+}
+
+pub fn stale() -> SqlError {
+    SqlError::new("40001","could not serialize access due to concurrent update".to_string())
+}
+
+#[derive(Clone)]
+pub struct Client {
+    pub manager: Arc<Manager>,
+    pub pid: u32,
+    pub timeout: u64,
+    pub deadlock: u64,
+    pub repeatable: bool,
+    pub check: Option<Arc<dyn Check>>,
+}
+
+impl Client {
+    pub fn acquire(&self,r:Resource,mode:u8,how:u8,table:&str) -> Result<bool,SqlError> {
+        let mut state = self.manager.lock();
+        let q = state.queues.entry(r.clone()).or_default();
+        // Tuple and key grants are converted in place: an existing grant
+        // satisfies an equal or weaker request, and a stronger request is
+        // queued as a conversion that keeps the weaker grant meanwhile.
+        // Table modes stay separate entries, as pg_locks reports them.
+        let tuple = matches!(r,Resource::Row(..)|Resource::Key(..));
+        if q.held.iter().any(|&(p,h)| p==self.pid && (h==mode || tuple && covers(h,mode))) { return Ok(true); }
+        if q.blockers(self.pid,mode).is_empty() {
+            q.held.push((self.pid,mode));
+            state.history.entry(self.pid).or_default().push((r,mode));
+            return Ok(true);
+        }
+        if how == SKIP { return Ok(false); }
+        if how == NOWAIT {
+            let what = if matches!(r,Resource::Row(..)) { "row in relation" } else { "relation" };
+            return Err(SqlError::new("55P03",format!("could not obtain lock on {} \"{}\"",what,table)));
+        }
+        let clock = |_| SqlError::new("58000","clock unavailable".to_string());
+        let start = Instant::try_now().map_err(clock)?;
+        q.line.push((self.pid,mode));
+        let bell = Arc::new(Condvar::new());
+        state.waiting.insert(self.pid,(r.clone(),mode,bell.clone()));
+        let tick = if self.timeout == 0 { 10 } else { self.timeout.min(10) };
+        loop {
+            let (guard,_) = bell.wait_timeout(state,Duration::from_millis(tick))
+                .unwrap_or_else(|e|e.into_inner());
+            drop(guard);
+            let check = self.check.as_ref().map_or(Ok(()),|c|c.check())
+                .and_then(|_|Instant::try_now().map_err(clock));
+            state = self.manager.lock();
+            let result = check.and_then(|now| {
+                let elapsed = now.duration_since(start);
+                if self.timeout != 0 && elapsed >= Duration::from_millis(self.timeout) {
+                    return Err(SqlError::new("55P03","canceling statement due to lock timeout".to_string()));
+                }
+                let q = state.queues.get(&r).ok_or_else(corrupt)?;
+                let others = q.blockers(self.pid,mode);
+                if others.is_empty() { return Ok(true); }
+                if elapsed >= Duration::from_millis(self.deadlock) && state.cycle(self.pid) {
+                    return Err(SqlError::new("40P01","deadlock detected".to_string()).with_detail(
+                        format!("Process {} waits for {} on relation {}; blocked by process {}.",
+                            self.pid,name(mode),table,others.first().copied().unwrap_or(0))));
+                }
+                Ok(false)
+            });
+            if matches!(result,Ok(false)) { continue; }
+            state.waiting.remove(&self.pid);
+            if result.is_ok() {
+                state.queues.entry(r.clone()).or_default().held.push((self.pid,mode));
+                state.history.entry(self.pid).or_default().push((r.clone(),mode));
+            }
+            state.remove(&r,self.pid,None);
+            return result;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn row_conflicts() {
+        for (i,a) in [KEY_SHARE,SHARE,NO_KEY,UPDATE].into_iter().enumerate() {
+            for (j,b) in [KEY_SHARE,SHARE,NO_KEY,UPDATE].into_iter().enumerate() {
+                assert!(conflicts(a,b) == (i+j >= 3));
+            }
+        }
+    }
+
+    #[test]
+    fn tuple_upgrade() {
+        let m = Arc::new(Manager::default());
+        let a = Client { manager:m.clone(),pid:1,timeout:0,deadlock:10,repeatable:false,check:None };
+        let b = Client { pid:2,..a.clone() };
+        let r = Resource::Row(12,1,9);
+        // A non-key update admits a foreign key probe.
+        assert!(matches!(a.acquire(r.clone(),NO_KEY,WAIT,"t"),Ok(true)));
+        let mark = m.mark(1);
+        assert!(matches!(a.acquire(r.clone(),SHARE,WAIT,"t"),Ok(true)));
+        assert!(m.mark(1) == mark);
+        let probe = m.mark(2);
+        assert!(matches!(b.acquire(r.clone(),KEY_SHARE,SKIP,"t"),Ok(true)));
+        // A later delete must convert to UPDATE and wait for the probe.
+        assert!(a.acquire(r.clone(),UPDATE,NOWAIT,"t").is_err());
+        m.rewind(2,probe);
+        assert!(matches!(a.acquire(r.clone(),UPDATE,NOWAIT,"t"),Ok(true)));
+        assert!(Some(m.mark(1)) == mark.checked_add(1));
+        assert!(matches!(b.acquire(r.clone(),KEY_SHARE,SKIP,"t"),Ok(false)));
+        assert!(matches!(a.acquire(r.clone(),NO_KEY,WAIT,"t"),Ok(true)));
+        assert!(Some(m.mark(1)) == mark.checked_add(1));
+        // Rolling back the conversion restores the weaker grant only.
+        m.rewind(1,mark);
+        assert!(matches!(b.acquire(r.clone(),KEY_SHARE,SKIP,"t"),Ok(true)));
+        assert!(matches!(b.acquire(r,SHARE,SKIP,"t"),Ok(false)));
+    }
+
+    #[test]
+    fn queue_edges_and_rewind() {
+        let m = Arc::new(Manager::default());
+        let a = Client { manager:m.clone(),pid:1,timeout:0,deadlock:10,repeatable:false,check:None };
+        let b = Client { pid:2,..a.clone() };
+        let r = Resource::Row(12,1,7);
+        assert!(a.acquire(r.clone(),SHARE,WAIT,"t").is_ok());
+        let mark = m.mark(1);
+        assert!(a.acquire(r.clone(),UPDATE,WAIT,"t").is_ok());
+        assert!(matches!(b.acquire(r.clone(),SHARE,SKIP,"t"),Ok(false)));
+        m.rewind(1,mark);
+        assert!(matches!(b.acquire(r,SHARE,SKIP,"t"),Ok(true)));
+    }
+}

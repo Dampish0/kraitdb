@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|readers|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -33,10 +33,12 @@ def connect():
 
 
 @contextmanager
-def server(root, stop=signal.SIGTERM):
+def server(root, stop=signal.SIGTERM, env=None, buffers="2"):
     log = root / "log"
     with log.open("wb") as out:
-        proc = subprocess.Popen([*CMD, root / "db"], stdout=out, stderr=out)
+        cmd = [*CMD[:-3], "--buffers", buffers, "--data"]
+        proc = subprocess.Popen([*cmd, root / "db"], stdout=out, stderr=out,
+                                env=None if env is None else {**os.environ, **env})
         try:
             deadline = time.monotonic() + 60
             while proc.poll() is None and time.monotonic() < deadline:
@@ -583,6 +585,116 @@ def readers(root):
     print("old readers, partial writer, restart and index passed")
 
 
+def writers(root):
+    """Kill with private writes, blocked waiters and a racing decision."""
+    from contextlib import ExitStack
+    read = "select k,v from cuts order by k"
+    with server(root) as proc, ExitStack() as stack:
+        admin = stack.enter_context(connect())
+        query(admin, "create table cuts(k int primary key,v int); create index cv on cuts(v); "
+                     "insert into cuts select g,0 from generate_series(1,8) g")
+        writers = [stack.enter_context(connect()) for _ in range(4)]
+        waiters = [stack.enter_context(connect()) for _ in writers]
+        for i, w in enumerate(writers):
+            query(w, f"begin; update cuts set v={i+1} where k in ({i+1},{i+5})", "T")
+        assert query(admin, read).rows == [[str(k),"0"] for k in range(1,9)]
+        query(writers[0], "commit")
+        for i, c in enumerate(waiters):
+            c._send(b"Q", f"update cuts set v=90 where k={2+i%2}\0".encode())
+        deadline = time.monotonic() + 5
+        while query(admin, "select count(*) from pg_locks where not granted").rows != [["4"]]:
+            assert time.monotonic() < deadline
+        writers[3]._send(b"Q", b"commit\0")
+        time.sleep(random.uniform(0,.002))
+        proc.kill()
+        proc.wait()
+    for _ in range(2):
+        with server(root), connect() as c:
+            rows = query(c, read).rows
+            assert rows in ([[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
+                              for k in range(1,9)] for last in (0,4)), rows
+            assert query(c, "select k from cuts where v=1 order by k").rows == [["1"],["5"]]
+    print("4 writers, 4 blocked updates, durable ACK, atomic racing commit and 2 restarts passed")
+
+
+def tags(c):
+    out = []
+    while True:
+        kind, body = c._read_message()
+        if kind == "Z":
+            return out
+        if kind == "C":
+            out.append(body.cstring())
+        if kind == "E":
+            out.append(pgclient._fields(body)["C"])
+
+
+def bulk(root):
+    """Private write sets larger than their allowance move to the
+    serialized path instead of failing with 53200. The 32 MB budget
+    holds the 20,000-row image and its rebuilds, so readers keep their
+    snapshot; each bulk change is larger than the 8 MB allowance. A
+    normal buffer pool keeps the bulk statements fast."""
+    base = "insert into big select g, repeat('a',200) from generate_series(1,8000) g"
+    count = "select count(*), sum(id), count(distinct pad) from big"
+    big_rows = [["20000", str(20000 * 20001 // 2), "2"]]
+    base_rows = [["8000", str(8000 * 8001 // 2), "1"]]
+    restore = "delete from big where id > 8000; update big set pad=repeat('a',200); vacuum big"
+    with server(root, env={"KRAIT_SNAPSHOT_BYTES": "32000000", "KRAIT_SNAPSHOT_CHECK": "1"},
+                buffers="1000"), \
+            connect() as c, connect() as o:
+        query(c, "create table big(id int primary key, pad text); create table small(k int primary key, v int)")
+        query(c, base + "; insert into small values (1,0),(2,0)")
+        query(c, "vacuum big")
+        # Autocommit bulk insert and bulk update.
+        query(c, "insert into big select g, repeat('b',200) from generate_series(8001,20000) g")
+        assert query(c, count).rows == big_rows
+        query(c, restore)
+        query(c, "update big set pad=repeat('c',600)")
+        assert query(c, count).rows == base_rows
+        query(c, restore)
+        # Inside a block: earlier private changes and savepoints survive
+        # the switch, and a later savepoint still rolls back.
+        query(c, "begin; update small set v=1 where k=1; savepoint a; update small set v=9 where k=2", "T")
+        query(c, "insert into big select g, repeat('d',200) from generate_series(8001,20000) g", "T")
+        query(c, "rollback to a", "T")
+        assert query(c, count, "T").rows == base_rows
+        query(c, "insert into big select g, repeat('d',200) from generate_series(8001,20000) g", "T")
+        # A reader still uses the published image (no wait on the writer).
+        assert query(o, count).rows == base_rows
+        query(c, "savepoint b; update big set pad=repeat('e',600) where id <= 8000", "T")
+        assert query(c, "select k,v from small order by k", "T").rows == [["1","1"],["2","0"]]
+        query(c, "savepoint z; delete from big where id > 19000; rollback to z; commit")
+        assert query(o, count).rows == big_rows
+        assert query(o, "select k,v from small order by k").rows == [["1","1"],["2","0"]]
+        query(c, restore)
+        query(c, "begin; update small set v=2 where k=2; update big set pad=repeat('f',600); commit")
+        assert query(o, count).rows == base_rows
+        query(c, restore)
+        # REPEATABLE READ keeps its cut and is not capped.
+        query(c, "begin isolation level repeatable read; select count(*) from small", "T")
+        query(o, "update small set v=3 where k=1")
+        query(c, "insert into big select g, repeat('g',200) from generate_series(8001,20000) g", "T")
+        assert query(c, "select v from small where k=1", "T").rows == [["1"]]
+        query(c, "commit")
+        assert query(o, count).rows == big_rows
+        query(c, restore)
+        # Other writers keep working while and after a large set switches.
+        query(c, "begin; insert into big select g, repeat('h',200) from generate_series(8001,20000) g", "T")
+        o._send(b"Q", b"update small set v=7 where k=1\0")
+        query(c, "commit")
+        assert tags(o) == ["UPDATE 1"]
+        assert query(o, "select v from small where k=1").rows == [["7"]]
+        assert query(o, count).rows == big_rows
+        # Ordinary small private writes still run after the bulk commits.
+        query(c, restore)
+        query(c, "begin; update small set v=8 where k=1", "T")
+        query(o, "update small set v=8 where k=2")
+        query(c, "commit")
+        assert query(o, "select k,v from small order by k").rows == [["1","8"],["2","8"]]
+    print("bulk insert/update autocommit, in blocks, savepoints, RR and concurrent writers passed")
+
+
 def concurrent(root):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -660,8 +772,12 @@ if __name__ == "__main__":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode == "readers":
             readers(root)
+        elif mode == "writers":
+            writers(root)
         elif mode == "concurrent":
             concurrent(root)
+        elif mode == "bulk":
+            bulk(root)
         elif mode in ("crash", "audit"):
             crash(root, int(sys.argv[2]) if len(sys.argv) > 2 else 100, mode == "audit")
         elif mode == "e2e":
@@ -669,4 +785,4 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent, readers or e2e")
+            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk or e2e")

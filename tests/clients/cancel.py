@@ -68,6 +68,17 @@ with pgclient.connect(*addr, timeout=30) as c:
                 break
         assert error and error['C'] == '57014', error
         assert c.query('select 42')[0].rows == [['42']]
-        print('SELECT, PL/pgSQL and recursive cancellation, timeout and reuse passed')
+        with pgclient.connect(*addr, timeout=5) as holder:
+            assert holder.query("begin; select i from proto_cancel where i=0 for update").status == "T"
+            c._send(b'Q', b'update proto_cancel set i=-1 where i=0\0')
+            assert not select.select([c.sock], [], [], .08)[0]
+            cancel(c, c.backend_key)
+            kind, body = c._read_message()
+            assert kind == "E" and pgclient._fields(body)["C"] == "57014"
+            kind, body = c._read_message()
+            assert kind == "Z" and body.body == b"I"
+            assert holder.query("commit").status == "I"
+            assert c.query("select i from proto_cancel where i=0 for update nowait")[0].rows == [["0"]]
+        print('SELECT, PL/pgSQL, recursive and lock cancellation, timeout and reuse passed')
     finally:
         c.query('drop table proto_cancel')
