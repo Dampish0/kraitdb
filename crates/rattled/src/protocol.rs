@@ -259,6 +259,18 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
 }
 
 impl<'a> Session<'a> {
+    /// What depends on the session's temporary objects is dropped durably
+    /// when it ends, however it ends.
+    fn leave(&mut self, stream:&mut Arc<TcpStream>) {
+        if let Err(e) = self.batch.finish(false,None) { eprintln!("rattled: disconnect rollback: {}", e.message); return; }
+        if !self.batch.leave() { return; }
+        let mut out = Vec::new();
+        let stmt = Statement::Discard(sql::Discard::All);
+        let done = self.execute(stream, &mut out, &stmt, "DISCARD ALL", None, None, None)
+            .and_then(|_| self.finish(stream, true, &mut out).map_err(Failure::from));
+        if let Err(Failure::Sql(e)) = done { eprintln!("rattled: session end cleanup: {}", e.message); }
+    }
+
     fn finish(&mut self, stream:&Arc<TcpStream>, commit: bool, out: &mut Vec<u8>) -> Result<(), SqlError> {
         self.portals.clear();
         self.batch.finish(commit,Some(stream))?;
@@ -685,7 +697,9 @@ pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<
     session.batch.settings.port = stream.local_addr()?.port() as i32;
     session.batch.settings.begin(shared.node.standby());
     // Batch::drop aborts on Terminate, EOF and short writes, even in COPY.
-    match session.exchange(stream) {
+    let ended = session.exchange(stream);
+    session.leave(stream);
+    match ended {
         Err(Failure::Connection(error)) => Err(error),
         _ => Ok(()),
     }

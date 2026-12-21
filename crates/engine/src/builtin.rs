@@ -161,6 +161,7 @@ impl Engine {
             None=>self.literal_oid(kind,raw,arg.position)?,
         };
         self.record_binding(id,false)?;
+        self.note_temporary(kind,id);
         b.kind=Kind::Const(Value::Text(id.to_string()));
         Ok(())
     }

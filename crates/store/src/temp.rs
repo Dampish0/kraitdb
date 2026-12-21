@@ -1,6 +1,7 @@
 //! Session-local heaps and ordered indexes. A separate undo stack shares
 //! transaction marks with durable writes, without allocating an LSN or file.
 use super::*;
+use std::sync::atomic::{AtomicU32,Ordering};
 use btree::{Bound,Direction,Spec};
 use types::Value;
 
@@ -30,6 +31,13 @@ pub struct Temporary {
     undo: Vec<Undo>,
 }
 
+/// Temporary OIDs are at least this, above every durable one.
+pub const TEMPORARY_OIDS: u32 = 0xe000_0000;
+
+/// Sequence identities are numbered for the whole process: a permanent
+/// definition can name one, and it must not match another session's.
+static SEQUENCES: AtomicU32 = AtomicU32::new(0);
+
 fn exhausted() -> SqlError { SqlError::new("54000","temporary relation limit exceeded".to_string()) }
 
 impl Temporary {
@@ -39,6 +47,15 @@ impl Temporary {
     pub fn create(&mut self) -> Result<u32,SqlError> {
         let id = u32::MAX.checked_sub(self.next).filter(|id| *id > 0xf0000000).ok_or_else(exhausted)?;
         self.next = self.next.checked_add(1).ok_or_else(exhausted)?;
+        self.objects.insert(id,Relation::default());
+        self.undo.push(Undo::Create(id));
+        Ok(id)
+    }
+    /// The catalog identity of a temporary sequence, below every identity
+    /// that `create` hands out.
+    pub fn create_sequence(&mut self) -> Result<u32,SqlError> {
+        let n = SEQUENCES.fetch_add(1,Ordering::Relaxed);
+        let id = TEMPORARY_OIDS.checked_add(n).filter(|id| *id < 0xf000_0000).ok_or_else(exhausted)?;
         self.objects.insert(id,Relation::default());
         self.undo.push(Undo::Create(id));
         Ok(id)

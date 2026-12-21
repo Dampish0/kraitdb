@@ -15,6 +15,25 @@ Use nextval, currval, lastval, setval and pg_get_serial_sequence.
 Sequence names participate in search_path, regclass and the shared relation
 namespace. Serial and identity defaults use the counter's catalog OID.
 ALTER TABLE SET SCHEMA moves owned sequences. DROP SCHEMA CASCADE drops them.
+
+A stored expression that names a sequence depends on it: the literal given
+to nextval, currval or setval, or cast to regclass, is kept as the sequence's
+OID. DROP SEQUENCE reports 2BP01 while column or domain defaults, table or
+domain CHECKs, row policies, views, routine argument defaults, SQL-standard
+routine bodies or trigger WHEN conditions use it. CASCADE removes them; a
+domain whose default uses the sequence goes with the columns of that type.
+DROP TABLE, ALTER TABLE DROP COLUMN and DROP IDENTITY apply the same rules
+to the sequences that they drop, as do DROP SCHEMA and DROP OWNED. There is
+no dependency record: the drop reads the stored expressions.
+
+DISCARD TEMP and the end of a session remove, without a notice, what depends
+on a temporary sequence, so a permanent column loses that default. If the
+server stops first, loading the database removes it.
+
+Generated column and index expressions don't pin their literals yet, so
+they are not dependencies and fail when the sequence is gone. When several
+objects are dropped at once, the lines of the detail can be in another order
+than PostgreSQL's.
 pg_sequence, pg_sequences, pg_class and information_schema.sequences expose
 definitions. As in PostgreSQL 17 the last view omits identity sequences.
 

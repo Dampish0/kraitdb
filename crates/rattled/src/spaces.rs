@@ -191,6 +191,11 @@ impl Shared {
         let store = self.store.in_space(oid);
         let mut db = self.root.lock().schema.session(store.clone(), self.node.clone());
         db.reload()?;
+        if !self.node.standby() {
+            db.begin_batch()?;
+            db.drop_dangling_temporary()?;
+            db.end_batch(true)?;
+        }
         let budget = self.budget.space();
         let attempt = !self.node.standby() && budget.total() != 0;
         let space = Space::new(&db, store, budget, None, 1, 1, false);

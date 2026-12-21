@@ -18,11 +18,16 @@ pub struct Temporary {
     pub(super) stats: statistics::Statistics,
     pub(super) stat_ids: u32,
     pub(super) counts: counters::Book,
+    /// A stored definition was given the OID of a temporary relation.
+    pub(super) referenced: std::cell::Cell<bool>,
 }
 
 impl Temporary {
     /// Whether the session never created a temporary object.
     pub fn is_empty(&self) -> bool { self.space.is_none() }
+    /// Whether the session's end may have permanent definitions to drop, so
+    /// that it has to run `DISCARD TEMP`.
+    pub fn referenced(&self) -> bool { self.referenced.get() }
 }
 
 /// The first session-private allocation is always the namespace.
@@ -135,11 +140,15 @@ impl Engine {
 
     /// Drop every temporary relation, keeping the namespace. No ownership
     /// check applies: PostgreSQL drops them whatever the current role is.
-    /// As when a session ends, a permanent column default that uses a
-    /// temporary sequence stays behind; such dependencies aren't tracked.
+    /// What depends on a temporary sequence goes with it, silently, as with
+    /// CASCADE: a permanent column loses its default.
     fn discard_temporary(&mut self) -> Result<(),SqlError> {
         if !self.has_temporary() { return Ok(()); }
         self.invalidate();
+        let gone = sequence::Gone { objects: self.tables.values().filter(|t| t.schema == TEMP).map(|t| t.oid).collect(),column: None };
+        let ids: Vec<u32> = self.objects.sequences.values().filter(|s| s.schema == TEMP).map(|s| s.id).collect();
+        let dependents = self.sequence_dependents(&ids,&gone)?;
+        self.remove_dependents(dependents)?;
         let tables: Vec<Table> = self.tables.values().filter(|t| t.schema == TEMP).cloned().collect();
         for table in tables {
             self.tables.remove(&table.key());

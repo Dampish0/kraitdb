@@ -38,7 +38,8 @@ A pooler hands a session to its next client with `DISCARD ALL`. It returns
 the session to the login role (ending SET SESSION AUTHORIZATION and SET
 ROLE), does RESET ALL, drops every named prepared statement and portal and
 every temporary relation, and forgets `currval`, `lastval` and cached
-sequence values. It commits at once. There is no SQL LISTEN or cursor and
+sequence values. Permanent definitions that use a temporary sequence are
+dropped with it (see [sequences](dml.md#sequences)). It commits at once. There is no SQL LISTEN or cursor and
 there are no advisory locks, so none of those need releasing. It is refused
 with 25001 in a transaction block, a query of several statements, a
 function, and after another Execute in the same pipeline.
@@ -56,7 +57,9 @@ A simple Query or an extended series through Sync is one implicit batch.
 BEGIN extends the batch across Sync and Query boundaries. ReadyForQuery
 reports I outside a transaction, T in a transaction and E after a failure.
 COMMIT in E rolls back. Portals close at transaction end. On disconnect
-the session rolls back any open batch.
+the session rolls back any open batch. If a definition was given one of its
+temporary sequences, it then runs `DISCARD ALL` to drop that definition
+durably.
 
 Metadata-only Parse, Describe and Bind can use a snapshot of committed
 definitions without reserving the single writer. Recovery initializes

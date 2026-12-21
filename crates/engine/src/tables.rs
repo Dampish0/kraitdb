@@ -109,7 +109,23 @@ impl Engine {
 
     pub(crate) fn drop_relations(&mut self, s: &DropTable, kind: &str) -> Result<QueryResult, SqlError> {
         let mut result = QueryResult::command(format!("DROP {}",kind.to_ascii_uppercase()));
-        self.drop_dependencies(s, &mut result)?;
+        // What a dropped table owns goes too; report what else depends on
+        // those sequences, then on views, then on foreign keys.
+        let mut gone = sequence::Gone::default();
+        let mut owned = Vec::new();
+        let mut root = None;
+        for name in &s.names {
+            let Some(t) = self.tables.get(&namespace::key(self.resolve_schema(name),&name.name)) else { continue; };
+            gone.objects.insert(t.oid);
+            owned.extend(self.owned_sequences(&t.key(),None).iter().map(|q| q.id));
+            root = Some(format!("{} {}",t.kind(),namespace::display_name(name)));
+        }
+        if gone.objects.len() != 1 { root = None; }
+        // Foreign keys and views are reported together, in creation order.
+        let mut others = views::Cascade::default();
+        self.drop_dependencies(s, &mut others)?;
+        let mut found = views::Cascade::default();
+        self.drop_dependents(&owned,&gone,s.cascade,&mut found)?;
         for name in &s.names {
             if let Some(schema) = &name.schema {
                 if self.space_id(schema).is_none() {
@@ -135,7 +151,7 @@ impl Engine {
                         return Err(roles::denied(format!("must be owner of {} {}",table.kind(),table.name)));
                     }
                     if table.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",table.name,kind))); }
-                    self.dependents(&table,None,s.cascade,&mut result)?;
+                    self.dependents(&table,None,s.cascade,&gone,&mut others)?;
                     self.remove_acl(table.oid)?;
                     self.drop_owned_sequences(&table.key(),None)?;
                     self.remove_triggers(table.oid, None)?;
@@ -167,6 +183,9 @@ impl Engine {
                 }
             }
         }
+        others.sort();
+        found.append(others);
+        found.finish(s.cascade,root.as_deref(),&mut result)?;
         Ok(result)
     }
 }

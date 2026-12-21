@@ -1,0 +1,1185 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP DATABASE IF EXISTS sd_db;
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+-- setup
+DROP ROLE IF EXISTS sd_role;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+CREATE DATABASE sd_db;
+--
+tag: CREATE DATABASE
+
+=== #4 (line 8)
+-- connect sd_db
+--
+connected
+
+=== #5 (line 11)
+CREATE SEQUENCE s;
+--
+tag: CREATE SEQUENCE
+
+=== #6 (line 12)
+CREATE SEQUENCE s2;
+--
+tag: CREATE SEQUENCE
+
+=== #7 (line 13)
+CREATE TABLE t(k int, a int DEFAULT nextval('s'), b int DEFAULT nextval('s'::regclass) + nextval('s2'), c int CHECK (c > nextval('s')), d int DEFAULT nextval('s2'));
+--
+tag: CREATE TABLE
+
+=== #8 (line 14)
+CREATE TABLE u(k int, x bigint DEFAULT currval('s'), y bigint DEFAULT 's'::regclass::oid::bigint);
+--
+tag: CREATE TABLE
+
+=== #9 (line 15)
+DROP SEQUENCE s;
+--
+ERROR 2BP01 cannot drop sequence s because other objects depend on it
+
+=== #10 (line 16)
+DROP SEQUENCE s RESTRICT;
+--
+ERROR 2BP01 cannot drop sequence s because other objects depend on it
+
+=== #11 (line 17)
+DROP SEQUENCE s, s2;
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #12 (line 18)
+DROP SEQUENCE s, nothere;
+--
+ERROR 42P01 sequence "nothere" does not exist
+
+=== #13 (line 19)
+INSERT INTO t(k) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #14 (line 20)
+SELECT k, a, b, c, d FROM t ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23)
+row: 1 | 1 | 3 | NULL | 2
+tag: SELECT 1
+
+=== #15 (line 21)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #16 (line 22)
+DROP SEQUENCE s CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SEQUENCE
+transaction status: T
+
+=== #17 (line 23)
+INSERT INTO t(k) VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #18 (line 24)
+INSERT INTO u(k) VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #19 (line 25)
+SELECT k, a, b, c, d FROM t ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23)
+row: 1 | 1 | 3 | NULL | 2
+row: 2 | NULL | NULL | NULL | 3
+tag: SELECT 2
+transaction status: T
+
+=== #20 (line 26)
+SELECT k, x, y IS NULL AS n FROM u ORDER BY k;
+--
+columns: k (int4 23) | x (int8 20) | n (bool 16)
+row: 2 | NULL | t
+tag: SELECT 1
+transaction status: T
+
+=== #21 (line 27)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #22 (line 28)
+INSERT INTO t(k) VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #23 (line 29)
+SELECT k, a, b, d FROM t ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23) | b (int4 23) | d (int4 23)
+row: 1 | 1 | 3 | 2
+row: 3 | 4 | 9 | 5
+tag: SELECT 2
+
+=== #24 (line 30)
+DROP SEQUENCE IF EXISTS nothere, s, s2 CASCADE;
+--
+notice: NOTICE 00000 sequence "nothere" does not exist, skipping
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP SEQUENCE
+
+=== #25 (line 31)
+INSERT INTO t(k, c) VALUES (4, -100);
+--
+tag: INSERT 0 1
+
+=== #26 (line 32)
+INSERT INTO u(k) VALUES (4);
+--
+tag: INSERT 0 1
+
+=== #27 (line 33)
+SELECT k, a, b, c, d FROM t WHERE k = 4;
+--
+columns: k (int4 23) | a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23)
+row: 4 | NULL | NULL | -100 | NULL
+tag: SELECT 1
+
+=== #28 (line 34)
+SELECT k, x, y IS NULL AS n FROM u ORDER BY k;
+--
+columns: k (int4 23) | x (int8 20) | n (bool 16)
+row: 4 | NULL | t
+tag: SELECT 1
+
+=== #29 (line 35)
+CREATE SEQUENCE s;
+--
+tag: CREATE SEQUENCE
+
+=== #30 (line 36)
+DROP SEQUENCE s, s;
+--
+tag: DROP SEQUENCE
+
+=== #31 (line 39)
+CREATE SEQUENCE ds;
+--
+tag: CREATE SEQUENCE
+
+=== #32 (line 40)
+CREATE DOMAIN dchk AS int CHECK (value < 'ds'::regclass::oid::int8 + 100000);
+--
+tag: CREATE DOMAIN
+
+=== #33 (line 41)
+CREATE TABLE tchk(a dchk);
+--
+tag: CREATE TABLE
+
+=== #34 (line 42)
+DROP SEQUENCE ds;
+--
+ERROR 2BP01 cannot drop sequence ds because other objects depend on it
+
+=== #35 (line 43)
+INSERT INTO tchk VALUES (2000000000);
+--
+ERROR 23514 value for domain dchk violates check constraint "dchk_check"
+
+=== #36 (line 44)
+DROP SEQUENCE ds CASCADE;
+--
+notice: NOTICE 00000 drop cascades to constraint dchk_check
+tag: DROP SEQUENCE
+
+=== #37 (line 45)
+INSERT INTO tchk VALUES (2000000000);
+--
+tag: INSERT 0 1
+
+=== #38 (line 46)
+SELECT a FROM tchk;
+--
+columns: a (int4 23)
+row: 2000000000
+tag: SELECT 1
+
+=== #39 (line 47)
+CREATE SEQUENCE ds2;
+--
+tag: CREATE SEQUENCE
+
+=== #40 (line 48)
+CREATE DOMAIN ddef AS int DEFAULT nextval('ds2');
+--
+tag: CREATE DOMAIN
+
+=== #41 (line 49)
+CREATE TABLE tdef(k int, a ddef);
+--
+tag: CREATE TABLE
+
+=== #42 (line 50)
+INSERT INTO tdef(k) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #43 (line 51)
+DROP SEQUENCE ds2;
+--
+ERROR 2BP01 cannot drop sequence ds2 because other objects depend on it
+
+=== #44 (line 52)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #45 (line 53)
+DROP SEQUENCE ds2 CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SEQUENCE
+transaction status: T
+
+=== #46 (line 54)
+SELECT * FROM tdef;
+--
+columns: k (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #47 (line 55)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #48 (line 56)
+INSERT INTO tdef(k) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #49 (line 57)
+SELECT k, a FROM tdef ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23)
+row: 1 | 1
+row: 2 | 2
+tag: SELECT 2
+
+=== #50 (line 58)
+DROP SEQUENCE ds2 CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SEQUENCE
+
+=== #51 (line 59)
+SELECT * FROM tdef ORDER BY k;
+--
+columns: k (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #52 (line 60)
+CREATE DOMAIN ddef AS int;
+--
+tag: CREATE DOMAIN
+
+=== #53 (line 63)
+CREATE SEQUENCE ps;
+--
+tag: CREATE SEQUENCE
+
+=== #54 (line 64)
+CREATE TABLE p(a int CHECK (a <> 'ps'::regclass::oid::int), b int);
+--
+tag: CREATE TABLE
+
+=== #55 (line 65)
+CREATE POLICY pol ON p USING (b > nextval('ps')) WITH CHECK (b > 0);
+--
+tag: CREATE POLICY
+
+=== #56 (line 66)
+CREATE POLICY pol2 ON p FOR INSERT WITH CHECK (b > currval('ps'::regclass));
+--
+tag: CREATE POLICY
+
+=== #57 (line 67)
+DROP SEQUENCE ps;
+--
+ERROR 2BP01 cannot drop sequence ps because other objects depend on it
+
+=== #58 (line 68)
+DROP SEQUENCE ps CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SEQUENCE
+
+=== #59 (line 69)
+DROP POLICY pol ON p;
+--
+ERROR 42704 policy "pol" for table "p" does not exist
+
+=== #60 (line 70)
+CREATE SEQUENCE vs;
+--
+tag: CREATE SEQUENCE
+
+=== #61 (line 71)
+CREATE VIEW v AS SELECT nextval('vs') AS n;
+--
+tag: CREATE VIEW
+
+=== #62 (line 72)
+CREATE VIEW v2 AS SELECT n FROM v;
+--
+tag: CREATE VIEW
+
+=== #63 (line 73)
+DROP SEQUENCE vs;
+--
+ERROR 2BP01 cannot drop sequence vs because other objects depend on it
+
+=== #64 (line 74)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #65 (line 75)
+DROP SEQUENCE vs CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SEQUENCE
+transaction status: T
+
+=== #66 (line 76)
+SELECT * FROM v2;
+--
+ERROR 42P01 relation "v2" does not exist [position 15]
+transaction status: E
+
+=== #67 (line 77)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #68 (line 78)
+SELECT * FROM v2;
+--
+columns: n (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #69 (line 79)
+DROP SEQUENCE vs CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SEQUENCE
+
+=== #70 (line 80)
+CREATE SEQUENCE fs;
+--
+tag: CREATE SEQUENCE
+
+=== #71 (line 81)
+CREATE FUNCTION f(x bigint DEFAULT nextval('fs')) RETURNS bigint LANGUAGE sql AS 'select x';
+--
+tag: CREATE FUNCTION
+
+=== #72 (line 82)
+CREATE TABLE tg(a int);
+--
+tag: CREATE TABLE
+
+=== #73 (line 83)
+CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #74 (line 84)
+CREATE TRIGGER tr BEFORE INSERT ON tg FOR EACH ROW WHEN (new.a > nextval('fs')) EXECUTE FUNCTION tf();
+--
+tag: CREATE TRIGGER
+
+=== #75 (line 85)
+DROP SEQUENCE fs;
+--
+ERROR 2BP01 cannot drop sequence fs because other objects depend on it
+
+=== #76 (line 86)
+DROP SEQUENCE fs CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SEQUENCE
+
+=== #77 (line 87)
+SELECT f();
+--
+ERROR 42883 function f() does not exist [position 8]
+
+=== #78 (line 88)
+INSERT INTO tg VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #79 (line 91)
+CREATE TABLE o(id serial, z int);
+--
+tag: CREATE TABLE
+
+=== #80 (line 92)
+CREATE TABLE o2(k int, a int DEFAULT nextval('o_id_seq'), b int DEFAULT nextval('o_id_seq'));
+--
+tag: CREATE TABLE
+
+=== #81 (line 93)
+DROP SEQUENCE o_id_seq;
+--
+ERROR 2BP01 cannot drop sequence o_id_seq because other objects depend on it
+
+=== #82 (line 94)
+DROP TABLE o;
+--
+ERROR 2BP01 cannot drop table o because other objects depend on it
+
+=== #83 (line 95)
+ALTER TABLE o DROP COLUMN id;
+--
+ERROR 2BP01 cannot drop column id of table o because other objects depend on it
+
+=== #84 (line 96)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #85 (line 97)
+DROP TABLE o CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP TABLE
+transaction status: T
+
+=== #86 (line 98)
+INSERT INTO o2(k) VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #87 (line 99)
+SELECT k, a, b FROM o2;
+--
+columns: k (int4 23) | a (int4 23) | b (int4 23)
+row: 1 | NULL | NULL
+tag: SELECT 1
+transaction status: T
+
+=== #88 (line 100)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #89 (line 101)
+ALTER TABLE o DROP COLUMN id CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: ALTER TABLE
+
+=== #90 (line 102)
+INSERT INTO o2(k) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #91 (line 103)
+SELECT k, a, b FROM o2;
+--
+columns: k (int4 23) | a (int4 23) | b (int4 23)
+row: 2 | NULL | NULL
+tag: SELECT 1
+
+=== #92 (line 104)
+CREATE TABLE oi(id int GENERATED ALWAYS AS IDENTITY);
+--
+tag: CREATE TABLE
+
+=== #93 (line 105)
+CREATE TABLE oi2(k int, a int DEFAULT nextval('oi_id_seq'));
+--
+tag: CREATE TABLE
+
+=== #94 (line 106)
+DROP SEQUENCE oi_id_seq;
+--
+ERROR 2BP01 cannot drop sequence oi_id_seq because column id of table oi requires it
+
+=== #95 (line 107)
+DROP SEQUENCE oi_id_seq CASCADE;
+--
+ERROR 2BP01 cannot drop sequence oi_id_seq because column id of table oi requires it
+
+=== #96 (line 108)
+DROP TABLE oi;
+--
+ERROR 2BP01 cannot drop table oi because other objects depend on it
+
+=== #97 (line 109)
+ALTER TABLE oi ALTER id DROP IDENTITY;
+--
+ERROR 2BP01 cannot drop sequence oi_id_seq because other objects depend on it
+
+=== #98 (line 110)
+DROP TABLE oi CASCADE;
+--
+notice: NOTICE 00000 drop cascades to default value for column a of table oi2
+tag: DROP TABLE
+
+=== #99 (line 111)
+INSERT INTO oi2(k) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #100 (line 112)
+SELECT k, a FROM oi2;
+--
+columns: k (int4 23) | a (int4 23)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #101 (line 113)
+CREATE TABLE q(id serial PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #102 (line 114)
+CREATE TABLE q2(a int REFERENCES q, b int DEFAULT nextval('q_id_seq'));
+--
+tag: CREATE TABLE
+
+=== #103 (line 115)
+CREATE VIEW qv AS SELECT id FROM q;
+--
+tag: CREATE VIEW
+
+=== #104 (line 116)
+DROP TABLE q;
+--
+ERROR 2BP01 cannot drop table q because other objects depend on it
+
+=== #105 (line 117)
+DROP TABLE q CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP TABLE
+
+=== #106 (line 118)
+INSERT INTO q2(a) VALUES (7);
+--
+tag: INSERT 0 1
+
+=== #107 (line 119)
+SELECT a, b FROM q2;
+--
+columns: a (int4 23) | b (int4 23)
+row: 7 | NULL
+tag: SELECT 1
+
+=== #108 (line 120)
+CREATE TABLE q(id serial);
+--
+tag: CREATE TABLE
+
+=== #109 (line 121)
+CREATE TABLE q3(a int DEFAULT nextval('q_id_seq'));
+--
+tag: CREATE TABLE
+
+=== #110 (line 122)
+DROP TABLE q, q3;
+--
+tag: DROP TABLE
+
+=== #111 (line 123)
+CREATE TABLE se(id serial, b int);
+--
+tag: CREATE TABLE
+
+=== #112 (line 124)
+ALTER TABLE se ALTER b SET DEFAULT currval('se_id_seq');
+--
+tag: ALTER TABLE
+
+=== #113 (line 125)
+DROP SEQUENCE se_id_seq;
+--
+ERROR 2BP01 cannot drop sequence se_id_seq because other objects depend on it
+
+=== #114 (line 126)
+DROP SEQUENCE se_id_seq CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SEQUENCE
+
+=== #115 (line 127)
+INSERT INTO se(id) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #116 (line 128)
+SELECT id, b FROM se;
+--
+columns: id (int4 23) | b (int4 23)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #117 (line 131)
+CREATE SCHEMA sc;
+--
+tag: CREATE SCHEMA
+
+=== #118 (line 132)
+CREATE SEQUENCE sc.s;
+--
+tag: CREATE SEQUENCE
+
+=== #119 (line 133)
+CREATE TABLE sct(k int, a int DEFAULT nextval('sc.s'), b int CHECK (b <> 'sc.s'::regclass::oid::int));
+--
+tag: CREATE TABLE
+
+=== #120 (line 134)
+CREATE TABLE sc.t2(a int, id serial);
+--
+tag: CREATE TABLE
+
+=== #121 (line 135)
+CREATE TABLE sct3(k int, x int DEFAULT nextval('sc.t2_id_seq'));
+--
+tag: CREATE TABLE
+
+=== #122 (line 136)
+DROP SCHEMA sc;
+--
+ERROR 2BP01 cannot drop schema sc because other objects depend on it
+
+=== #123 (line 137)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #124 (line 138)
+DROP SCHEMA sc CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA
+transaction status: T
+
+=== #125 (line 139)
+INSERT INTO sct(k) VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #126 (line 140)
+INSERT INTO sct3(k) VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #127 (line 141)
+SELECT k, a FROM sct;
+--
+columns: k (int4 23) | a (int4 23)
+row: 1 | NULL
+tag: SELECT 1
+transaction status: T
+
+=== #128 (line 142)
+SELECT k, x FROM sct3;
+--
+columns: k (int4 23) | x (int4 23)
+row: 1 | NULL
+tag: SELECT 1
+transaction status: T
+
+=== #129 (line 143)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #130 (line 144)
+DROP SCHEMA sc CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA
+
+=== #131 (line 145)
+INSERT INTO sct(k) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #132 (line 146)
+INSERT INTO sct3(k) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #133 (line 147)
+SELECT k, a FROM sct;
+--
+columns: k (int4 23) | a (int4 23)
+row: 2 | NULL
+tag: SELECT 1
+
+=== #134 (line 148)
+SELECT k, x FROM sct3;
+--
+columns: k (int4 23) | x (int4 23)
+row: 2 | NULL
+tag: SELECT 1
+
+=== #135 (line 151)
+CREATE ROLE sd_role;
+--
+tag: CREATE ROLE
+
+=== #136 (line 152)
+GRANT CREATE, USAGE ON SCHEMA public TO sd_role;
+--
+tag: GRANT
+
+=== #137 (line 153)
+SET ROLE sd_role;
+--
+tag: SET
+
+=== #138 (line 154)
+CREATE SEQUENCE os;
+--
+tag: CREATE SEQUENCE
+
+=== #139 (line 155)
+RESET ROLE;
+--
+tag: RESET
+
+=== #140 (line 156)
+CREATE TABLE ot(k int, a int DEFAULT nextval('os'));
+--
+tag: CREATE TABLE
+
+=== #141 (line 157)
+DROP OWNED BY sd_role;
+--
+ERROR 2BP01 cannot drop sequence os because other objects depend on it
+
+=== #142 (line 158)
+INSERT INTO ot(k) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #143 (line 159)
+SELECT k, a FROM ot;
+--
+columns: k (int4 23) | a (int4 23)
+row: 1 | 1
+tag: SELECT 1
+
+=== #144 (line 160)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #145 (line 161)
+DROP OWNED BY sd_role CASCADE;
+--
+notice: NOTICE 00000 drop cascades to default value for column a of table ot
+tag: DROP OWNED
+transaction status: T
+
+=== #146 (line 162)
+INSERT INTO ot(k) VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #147 (line 163)
+SELECT k, a FROM ot ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23)
+row: 1 | 1
+row: 2 | NULL
+tag: SELECT 2
+transaction status: T
+
+=== #148 (line 164)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #149 (line 165)
+DROP OWNED BY sd_role CASCADE;
+--
+notice: NOTICE 00000 drop cascades to default value for column a of table ot
+tag: DROP OWNED
+
+=== #150 (line 166)
+INSERT INTO ot(k) VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #151 (line 167)
+SELECT k, a FROM ot ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23)
+row: 1 | 1
+row: 3 | NULL
+tag: SELECT 2
+
+=== #152 (line 168)
+DROP ROLE sd_role;
+--
+tag: DROP ROLE
+
+=== #153 (line 171)
+CREATE TEMP SEQUENCE tmps;
+--
+tag: CREATE SEQUENCE
+
+=== #154 (line 172)
+CREATE TABLE tm(k int, a int DEFAULT nextval('tmps'), c int DEFAULT 1);
+--
+tag: CREATE TABLE
+
+=== #155 (line 173)
+CREATE TEMP TABLE tt(a int DEFAULT nextval('tmps'));
+--
+tag: CREATE TABLE
+
+=== #156 (line 174)
+DROP SEQUENCE tmps;
+--
+ERROR 2BP01 cannot drop sequence tmps because other objects depend on it
+
+=== #157 (line 175)
+CREATE TEMP TABLE tq(id serial);
+--
+tag: CREATE TABLE
+
+=== #158 (line 176)
+ALTER TABLE tm ALTER c SET DEFAULT nextval('tq_id_seq');
+--
+tag: ALTER TABLE
+
+=== #159 (line 177)
+DROP TABLE tq;
+--
+ERROR 2BP01 cannot drop table tq because other objects depend on it
+
+=== #160 (line 178)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #161 (line 179)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+transaction status: T
+
+=== #162 (line 180)
+INSERT INTO tm(k) VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #163 (line 181)
+SELECT k, a, c FROM tm;
+--
+columns: k (int4 23) | a (int4 23) | c (int4 23)
+row: 1 | NULL | NULL
+tag: SELECT 1
+transaction status: T
+
+=== #164 (line 182)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #165 (line 183)
+INSERT INTO tm(k) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #166 (line 184)
+SELECT k, a, c FROM tm;
+--
+columns: k (int4 23) | a (int4 23) | c (int4 23)
+row: 2 | 1 | 1
+tag: SELECT 1
+
+=== #167 (line 185)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+
+=== #168 (line 186)
+INSERT INTO tm(k) VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #169 (line 187)
+SELECT k, a, c FROM tm ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23) | c (int4 23)
+row: 2 | 1 | 1
+row: 3 | NULL | NULL
+tag: SELECT 2
+
+=== #170 (line 189)
+CREATE TEMP SEQUENCE tmps;
+--
+tag: CREATE SEQUENCE
+
+=== #171 (line 190)
+ALTER TABLE tm ALTER a SET DEFAULT nextval('tmps');
+--
+tag: ALTER TABLE
+
+=== #172 (line 191)
+CREATE TEMP TABLE tq(id serial);
+--
+tag: CREATE TABLE
+
+=== #173 (line 192)
+ALTER TABLE tm ALTER c SET DEFAULT nextval('tq_id_seq');
+--
+tag: ALTER TABLE
+
+=== #174 (line 193)
+-- connect sd_db
+--
+connected
+
+=== #175 (line 195)
+-- setup
+SELECT pg_sleep(1);
+--
+(setup: output not checked)
+
+=== #176 (line 196)
+INSERT INTO tm(k) VALUES (4);
+--
+tag: INSERT 0 1
+
+=== #177 (line 197)
+SELECT k, a, c FROM tm ORDER BY k;
+--
+columns: k (int4 23) | a (int4 23) | c (int4 23)
+row: 2 | 1 | 1
+row: 3 | NULL | NULL
+row: 4 | NULL | NULL
+tag: SELECT 3
+
+=== #178 (line 200)
+CREATE FUNCTION a() RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #179 (line 201)
+CREATE FUNCTION b(int) RETURNS int LANGUAGE sql AS 'select 2';
+--
+tag: CREATE FUNCTION
+
+=== #180 (line 202)
+CREATE FUNCTION b(text) RETURNS int LANGUAGE sql AS 'select 3';
+--
+tag: CREATE FUNCTION
+
+=== #181 (line 203)
+CREATE PROCEDURE pr() LANGUAGE sql AS 'select 1';
+--
+tag: CREATE PROCEDURE
+
+=== #182 (line 204)
+DROP FUNCTION a(), nothere();
+--
+ERROR 42883 function nothere() does not exist
+
+=== #183 (line 205)
+DROP FUNCTION a(), b;
+--
+ERROR 42725 function name "b" is not unique
+
+=== #184 (line 206)
+SELECT a();
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #185 (line 207)
+DROP FUNCTION a(), pr();
+--
+ERROR 42809 pr() is not a function
+
+=== #186 (line 208)
+DROP PROCEDURE pr(), a();
+--
+ERROR 42809 a() is not a procedure
+
+=== #187 (line 209)
+DROP FUNCTION a, b(int);
+--
+tag: DROP FUNCTION
+
+=== #188 (line 210)
+SELECT a();
+--
+ERROR 42883 function a() does not exist [position 8]
+
+=== #189 (line 211)
+DROP FUNCTION IF EXISTS nothere(text), a, b(text), zz;
+--
+notice: NOTICE 00000 function nothere(text) does not exist, skipping
+notice: NOTICE 00000 function a() does not exist, skipping
+notice: NOTICE 00000 function zz() does not exist, skipping
+tag: DROP FUNCTION
+
+=== #190 (line 212)
+DROP FUNCTION nothere;
+--
+ERROR 42883 could not find a function named "nothere"
+
+=== #191 (line 213)
+DROP PROCEDURE nothere;
+--
+ERROR 42883 could not find a procedure named "nothere"
+
+=== #192 (line 214)
+DROP ROUTINE nothere(text);
+--
+ERROR 42883 function nothere(text) does not exist
+
+=== #193 (line 215)
+DROP FUNCTION pr();
+--
+ERROR 42809 pr() is not a function
+
+=== #194 (line 216)
+CREATE FUNCTION a() RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #195 (line 217)
+DROP ROUTINE IF EXISTS nothere(text), a, pr, nothere2;
+--
+notice: NOTICE 00000 routine nothere(text) does not exist, skipping
+notice: NOTICE 00000 routine nothere2() does not exist, skipping
+tag: DROP ROUTINE
+
+=== #196 (line 218)
+SELECT a();
+--
+ERROR 42883 function a() does not exist [position 8]
+
+=== #197 (line 219)
+CREATE FUNCTION a() RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #198 (line 220)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #199 (line 221)
+DROP ROUTINE a(), a();
+--
+tag: DROP ROUTINE
+transaction status: T
+
+=== #200 (line 222)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #201 (line 223)
+SELECT a();
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #202 (line 224)
+CREATE FUNCTION tf2() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #203 (line 225)
+CREATE TRIGGER t1 BEFORE INSERT ON tg FOR EACH ROW EXECUTE FUNCTION tf();
+--
+tag: CREATE TRIGGER
+
+=== #204 (line 226)
+CREATE TRIGGER t2 BEFORE INSERT ON tg FOR EACH ROW EXECUTE FUNCTION tf2();
+--
+tag: CREATE TRIGGER
+
+=== #205 (line 227)
+DROP FUNCTION tf(), tf2();
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #206 (line 228)
+DROP FUNCTION tf(), a(), tf2() CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP FUNCTION
+
+=== #207 (line 229)
+SELECT a();
+--
+ERROR 42883 function a() does not exist [position 8]
+
+=== #208 (line 230)
+INSERT INTO tg VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #209 (line 233)
+-- connect postgres
+--
+connected
+
+=== #210 (line 235)
+-- setup
+SELECT pg_sleep(1);
+--
+(setup: output not checked)
+
+=== #211 (line 236)
+DROP DATABASE sd_db;
+--
+tag: DROP DATABASE

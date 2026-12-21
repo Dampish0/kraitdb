@@ -4,6 +4,8 @@
 #[cfg(test)]
 mod databases;
 #[cfg(test)]
+mod sequences;
+#[cfg(test)]
 mod snapshot;
 #[cfg(test)]
 mod sql_text;

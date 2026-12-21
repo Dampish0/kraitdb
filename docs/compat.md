@@ -265,6 +265,13 @@ The [objects notes](objects.md) describe scope, limitations and benchmarks.
 The six new end-to-end files add 632 statements. All 3,962 statements and
 93 protocol transcripts matched on a fresh PostgreSQL and durable rattleDB.
 
+## Drop dependencies
+
+Dropping a sequence restricts or cascades to the stored expressions that use
+it, and DROP FUNCTION, PROCEDURE and ROUTINE accept lists. The
+`sequence_dependencies` case records both; [sequences](dml.md#sequences)
+and [routines](plpgsql.md) list what still differs.
+
 ## DISCARD
 
 `DISCARD ALL | PLANS | SEQUENCES | TEMP` follows PostgreSQL 17, including

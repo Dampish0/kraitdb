@@ -64,6 +64,8 @@ pub struct Batch<'a> {
     command: store::CommandId,
     was_standby: bool,
     invalid: bool,
+    /// The client is gone and the session is cleaning up after itself.
+    leaving: bool,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -76,7 +78,7 @@ impl<'a> Batch<'a> {
             ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false,
             vacuum: false, capture_portal: false, implicit_block: false,
             portal_pin: None, charge: 0, attached: false, command: 0,
-            was_standby: false, invalid: false, cancel,
+            was_standby: false, invalid: false, leaving: false, cancel,
         }
     }
 
@@ -131,7 +133,7 @@ impl<'a> Batch<'a> {
 
     fn wait_check(&self, stream: &TcpStream) -> Result<(),SqlError> {
         self.check_cancel()?;
-        if stream.disconnected().unwrap_or(true) {
+        if !self.leaving && stream.disconnected().unwrap_or(true) {
             return Err(SqlError::new("08006", "client disconnected".to_string()));
         }
         Ok(())
@@ -157,7 +159,8 @@ impl<'a> Batch<'a> {
         Client { manager:self.space.locks.clone(), pid:self.settings.pid,
             timeout:self.settings.lock_timeout, deadlock:self.settings.deadlock_timeout,
             repeatable:matches!(self.settings.isolation(),"repeatable read"|"serializable"),
-            check:Some(Arc::new(Probe(stream.clone(),self.settings.clone(),self.cancel.clone()))) }
+            check:if self.leaving { None }
+                else { Some(Arc::new(Probe(stream.clone(),self.settings.clone(),self.cancel.clone()))) } }
     }
 
     /// Take logical admission before physical ownership. In particular
@@ -309,6 +312,17 @@ impl<'a> Batch<'a> {
 
     /// Whether an earlier statement's transaction is still open.
     pub fn pending(&self) -> bool { self.saved.is_some() }
+
+    /// Once the transaction is over, whether ending the session changes
+    /// permanent definitions. If so, stop watching the client, which is gone.
+    pub fn leave(&mut self) -> bool {
+        if !self.local.referenced() { return false; }
+        self.leaving = true;
+        self.implicit_block = false;
+        self.status = b'I';
+        self.cancel.store(false, Ordering::Relaxed);
+        true
+    }
 
     fn has_temporary(&self) -> bool {
         !self.local.is_empty() || self.attached && self.db.as_ref().map_or(false, Engine::has_temporary)

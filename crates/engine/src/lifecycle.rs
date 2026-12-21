@@ -37,6 +37,7 @@ impl Engine {
             table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.key(), table);
         }
+        if !engine.replication.as_ref().map_or(false, |node| node.standby()) { engine.drop_dangling_temporary()?; }
         if std::env::var("RATTLEDB_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
                 for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }

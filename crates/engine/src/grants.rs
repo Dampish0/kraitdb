@@ -560,12 +560,14 @@ impl Engine {
         let new=if drop { 0 } else { c.need("to")?; self.role_id(&c.id()?)? };
         let cascade=c.eat("cascade");
         if !cascade { c.eat("restrict"); }
+        let mut result=QueryResult::command(if drop {"DROP OWNED"} else {"REASSIGN OWNED"}.to_string());
         for name in roles {
             let old=self.role_id(&name)?;
             if !self.sec().has(self.uid(),old,"usage") || new!=0 && !self.sec().has(self.uid(),new,"usage") {
                 return Err(denied("permission denied to reassign objects".to_string()));
             }
             let mut owned=self.owned_objects(old);
+            if drop { self.drop_owned_dependents(&owned,cascade,&mut result)?; }
             // Drop views before their inputs, including chains whose OID
             // order changed after CREATE OR REPLACE.
             while !owned.is_empty() {
@@ -603,7 +605,26 @@ impl Engine {
                 else { self.put_policy(id,p)?; }
             }
         }
-        Ok(QueryResult::command(if drop {"DROP OWNED"} else {"REASSIGN OWNED"}.to_string()))
+        Ok(result)
+    }
+
+    /// Report what outside `owned` depends on the sequences being dropped,
+    /// and remove every dependent: inside `owned` the order doesn't matter.
+    fn drop_owned_dependents(&mut self,owned:&[(u32,String)],cascade:bool,result:&mut QueryResult) -> Result<(),SqlError> {
+        let mut gone=sequence::Gone::default();
+        gone.objects.extend(owned.iter().map(|(id,_)|*id));
+        let seqs:Vec<u32>=self.objects.sequences.values().filter(|s|gone.objects.contains(&s.id) ||
+            s.owner.as_ref().and_then(|(table,_)|self.tables.get(table)).map_or(false,|t|gone.objects.contains(&t.oid)))
+            .map(|s|s.id).collect();
+        let root=match owned {
+            [(id,kind)] if kind=="sequence" => Some(format!("sequence {}",self.reg_name(2205,*id))),
+            _ => None,
+        };
+        let mut found=views::Cascade::default();
+        for f in self.sequence_dependents(&seqs,&gone)? { found.add(f.label,&f.on); }
+        found.finish(cascade,root.as_deref(),result)?;
+        let dependents=self.sequence_dependents(&seqs,&sequence::Gone::default())?;
+        self.remove_dependents(dependents)
     }
 }
 

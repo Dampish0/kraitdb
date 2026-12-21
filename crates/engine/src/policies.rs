@@ -49,6 +49,13 @@ fn clause(c:&mut Cursor) -> Result<String,SqlError> {
     Ok(value)
 }
 
+/// The syntax tree of a stored policy expression.
+pub(super) fn stored_expression(src:&str) -> Result<sql::Expr,SqlError> {
+    let Some(Statement::Select(mut s))=sql::parse(&format!("SELECT ({})",src))?.pop() else { return Err(no_transaction()); };
+    let Some(SelectItem::Expr { expr,.. })=s.items.pop() else { return Err(no_transaction()); };
+    Ok(expr)
+}
+
 impl Engine {
     fn policy_clause(&self,c:&mut Cursor) -> Result<String,SqlError> {
         let src=clause(c)?;

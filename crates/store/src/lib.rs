@@ -16,7 +16,7 @@ pub use steps::Steps;
 mod snapshot;
 pub use snapshot::{Budget, ChangeBatch, CommandId, Csn, Edit, RowId, SnapshotGuard, TransactionId};
 mod temp;
-pub use temp::Temporary;
+pub use temp::{Temporary, TEMPORARY_OIDS};
 
 #[cfg(test)]
 mod tests;

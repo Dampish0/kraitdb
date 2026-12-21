@@ -175,27 +175,33 @@ impl Engine {
             members.sort_by(|a,b| a.oid.cmp(&b.oid));
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
                 .map(|(&oid,_)| oid).collect();
-            let mut labels: Vec<_> = members.iter().map(|t| format!("table {}",self.reg_name(2205,t.oid))).collect();
-            let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id && s.owner.is_none()).cloned().collect();
-            for s in &sequences { labels.push(format!("sequence {}",self.reg_name(2205,s.id))); }
-            for oid in &functions {
-                if let Some(f) = self.objects.functions.get(oid) {
-                    let args: Vec<_> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty.name()).collect();
-                    labels.push(format!("{} {}({})",if f.procedure { "procedure" } else { "function" },
-                        self.reg_name(24,*oid),args.join(",")));
-                }
+            let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id).cloned().collect();
+            // Each member, with the sequences whose dependents it brings along.
+            let mut labels: Vec<(u32,String,Vec<u32>)> = members.iter().map(|t| {
+                let owned = self.owned_sequences(&t.key(),None).iter().map(|s| s.id).collect();
+                (t.oid,format!("{} {}",t.kind(),self.reg_name(2205,t.oid)),owned)
+            }).collect();
+            for s in sequences.iter().filter(|s| s.owner.is_none()) {
+                labels.push((s.id,format!("sequence {}",self.reg_name(2205,s.id)),vec![s.id]));
             }
-            if let Some(first) = labels.first() {
-                if !cascade {
-                    let detail: Vec<_> = labels.iter().map(|s| format!("{} depends on schema {}",s,system::quote(name))).collect();
-                    return Err(SqlError::new("2BP01",format!("cannot drop schema {} because other objects depend on it",name))
-                        .with_detail(detail.join("\n")));
+            for &oid in &functions { labels.push((oid,self.routine_label(oid),Vec::new())); }
+            labels.sort_by(|a,b| a.0.cmp(&b.0));
+            if !labels.is_empty() {
+                let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
+                let on = format!("schema {}",system::quote(name));
+                let mut found = views::Cascade::default();
+                for (_,label,ids) in labels {
+                    found.add(label,&on);
+                    for f in self.sequence_dependents(&ids,&gone)? { found.add(f.label,&f.on); }
                 }
-                let message = if labels.len() == 1 { format!("drop cascades to {}",first) }
-                    else { format!("drop cascades to {} other objects",labels.len()) };
-                result = result.with_notice("NOTICE",SqlError::new("00000",message));
-                for s in sequences { s.remove(self)?; }
-                for oid in functions { self.delete_function(oid)?; }
+                found.finish(cascade,Some(&format!("schema {}",name)),&mut result)?;
+                let ids: Vec<u32> = sequences.iter().map(|s| s.id).collect();
+                let dependents = self.sequence_dependents(&ids,&sequence::Gone::default())?;
+                self.remove_dependents(dependents)?;
+                for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
+                for oid in functions {
+                    if self.objects.functions.contains_key(&oid) { self.delete_function(oid)?; }
+                }
             }
             if !members.is_empty() {
                 for t in members {

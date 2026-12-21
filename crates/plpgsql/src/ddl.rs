@@ -6,7 +6,9 @@ use sql::lexer::TokenKind as K;
 
 pub enum Utility {
     Create(Routine),
-    Drop(bool, bool, String, Option<Vec<Argument>>, bool),
+    /// `DROP FUNCTION` (`Some(false)`), `PROCEDURE` (`Some(true)`) or
+    /// `ROUTINE`: IF EXISTS, each name with its argument list, CASCADE.
+    Drop(Option<bool>, bool, Vec<(String, Option<Vec<Argument>>)>, bool),
     Do(String),
     Trigger(Trigger),
     DropTrigger(bool, String, String),
@@ -297,20 +299,32 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
         if replace { p.need("replace")?; }
         let trigger = p.eat("trigger");
         let procedure = !trigger && p.eat("procedure");
-        if !trigger && !procedure { p.need("function")?; }
+        let routine = !create && !trigger && !procedure && p.eat("routine");
+        if !trigger && !procedure && !routine { p.need("function")?; }
         if create {
             if trigger { Utility::Trigger(p.trigger(replace)?) }
             else { Utility::Create(p.routine(procedure, replace)?) }
         } else {
             let missing = p.eat("if");
             if missing { p.need("exists")?; }
-            let name = p.object()?;
-            let table = if trigger { p.need("on")?; p.object()? } else { String::new() };
-            let args = if p.word(0) == "(" { Some(p.arguments()?) } else { None };
+            let mut targets = Vec::new();
+            let mut table = String::new();
+            loop {
+                let name = p.object()?;
+                if trigger { p.need("on")?; table = p.object()?; }
+                let args = if p.word(0) == "(" { Some(p.arguments()?) } else { None };
+                targets.push((name, args));
+                if trigger || !p.eat(",") { break; }
+            }
             let cascade = p.eat("cascade");
             if !cascade { p.eat("restrict"); }
-            if trigger { Utility::DropTrigger(missing, name, table) }
-            else { Utility::Drop(procedure, missing, name, args, cascade) }
+            if trigger {
+                let name = targets.pop().map(|(name, _)| name).unwrap_or_default();
+                Utility::DropTrigger(missing, name, table)
+            } else {
+                let procedure = if routine { None } else { Some(procedure) };
+                Utility::Drop(procedure, missing, targets, cascade)
+            }
         }
     };
     p.need("")?;

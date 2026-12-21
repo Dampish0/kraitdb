@@ -75,6 +75,12 @@ impl Engine {
     }
 
     pub(super) fn alter(&mut self, name: &QualifiedName, action: &Alter) -> Result<QueryResult, SqlError> {
+        self.alter_as(name,action,true)
+    }
+
+    /// `owner` is false for the columns a cascading drop removes, which needs
+    /// no right on their table.
+    pub(super) fn alter_as(&mut self, name: &QualifiedName, action: &Alter, owner: bool) -> Result<QueryResult, SqlError> {
         if let Alter::Multiple(actions) = action {
             let mut result = QueryResult::command("ALTER TABLE".to_string());
             for a in actions { result.notices.extend(self.alter(name,a)?.notices); }
@@ -84,7 +90,7 @@ impl Engine {
             return self.alter_index(name,action);
         }
         let mut table = self.ddl_table(name)?.clone();
-        self.require_owner(table.oid,"table",&table.name)?;
+        if owner { self.require_owner(table.oid,"table",&table.name)?; }
         if let Alter::Statistics(id,n) = action {
             table.required_column(&id.name)?;
             return self.set_statistics(table.oid,&id.name,*n);
@@ -283,7 +289,16 @@ impl Engine {
                 }
             }
             Alter::Drop(old,cascade) => {
-                self.dependents(&table,Some(&old.name),*cascade,&mut result)?;
+                let mut gone = sequence::Gone::default();
+                gone.column = Some((table.oid,old.name.clone()));
+                let owned: Vec<u32> = self.owned_sequences(&old_key,Some(&old.name)).iter().map(|s| s.id).collect();
+                let mut found = views::Cascade::default();
+                self.drop_dependents(&owned,&gone,*cascade,&mut found)?;
+                self.dependents(&table,Some(&old.name),*cascade,&gone,&mut found)?;
+                let root = format!("column {} of table {}",old.name,table.name);
+                found.finish(*cascade,Some(&root),&mut result)?;
+                // A default elsewhere in this table may just have been removed.
+                table = self.tables.get(&old_key).cloned().ok_or_else(no_transaction)?;
                 let index = table.required_column(&old.name)?;
                 self.guard_column(&table,&old.name)?;
                 if let Some(col) = table.dependent(index) {
@@ -301,7 +316,8 @@ impl Engine {
                         }
                     }
                     drops.push(action.clone());
-                    let result = self.alter(name,&Alter::Multiple(drops))?;
+                    let inner = self.alter_as(name,&Alter::Multiple(drops),owner)?;
+                    result.notices.extend(inner.notices);
                     return Ok(result.with_notice("NOTICE",SqlError::new("00000",format!("drop cascades to column {} of table {}",col,table.name))));
                 }
                 self.drop_owned_sequences(&old_key,Some(&old.name))?;

@@ -520,7 +520,8 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
         code: error.state(),
         message: &error.message,
         detail: error.detail.as_deref(),
-        hint: if error.hint.is_some() { error.hint.as_deref() } else if error.code == "42883" && error.message.starts_with("function ") {
+        // An empty hint says that PostgreSQL gives none here.
+        hint: if error.hint.is_some() { error.hint.as_deref().filter(|hint| !hint.is_empty()) } else if error.code == "42883" && error.message.starts_with("function ") {
             Some("No function matches the given name and argument types. You might need to add explicit type casts.")
         } else if error.message.starts_with("set-returning functions are not allowed in") || error.message.starts_with("aggregate function calls cannot contain set-returning") {
             Some("You might be able to move the set-returning function into a LATERAL FROM item.")

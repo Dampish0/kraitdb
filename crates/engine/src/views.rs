@@ -446,50 +446,104 @@ impl Engine {
         Ok(QueryResult::command("ALTER VIEW".to_string()))
     }
 
-    /// Discover transitive dependencies iteratively, including chains of views.
-    pub(super) fn dependents(&mut self, t: &Table, col: Option<&str>, cascade: bool, result: &mut QueryResult) -> Result<(),SqlError> {
+    /// The views that read the relation `id` (or one of its columns),
+    /// transitively: each view, its label and the label of what it reads.
+    pub(super) fn view_dependents(&self, id: u32, label: String, col: Option<&str>) -> Vec<(u32,String,String)> {
+        let mut work = vec![(id,label)];
+        let mut seen = BTreeSet::new();
+        let mut found = Vec::new();
+        while let Some((from,parent)) = work.pop() {
+            let mut children = Vec::new();
+            for x in self.tables.values() {
+                if let Some(v) = &x.view {
+                    if !v.dependencies.contains(&from) || (from == id && col.map_or(false,|c| !v.uses(c))) { continue; }
+                    if seen.insert(x.oid) { children.push((x.oid,format!("{} {}",x.kind(),x.name))); }
+                }
+            }
+            children.sort_by(|a,b| a.0.cmp(&b.0));
+            for (oid,label) in children {
+                found.push((oid,label.clone(),parent.clone()));
+                work.push((oid,label));
+            }
+        }
+        found
+    }
+
+    /// Report the views that read `t` to `out` and, with CASCADE, drop them.
+    pub(super) fn dependents(&mut self, t: &Table, col: Option<&str>, cascade: bool, gone: &sequence::Gone,
+                             out: &mut Cascade) -> Result<(),SqlError> {
         let root = match col {
             Some(c) => format!("column {} of table {}",c,t.name),
             None => format!("{} {}",t.kind(),t.name),
         };
-        let mut work = vec![(t.oid,root.clone())];
-        let mut seen = BTreeSet::new();
-        let mut victims = Vec::new();
-        let mut details = Vec::new();
-        while let Some((id,parent)) = work.pop() {
-            let mut children = Vec::new();
-            for x in self.tables.values() {
-                if let Some(v) = &x.view {
-                    if !v.dependencies.contains(&id) || (id == t.oid && col.map_or(false,|c| !v.uses(c))) { continue; }
-                    if seen.insert(x.oid) { children.push((x.oid,x.key(),format!("{} {}",x.kind(),x.name))); }
-                }
-            }
-            children.sort_by(|a,b| a.0.cmp(&b.0));
-            for (oid,key,label) in children {
-                details.push(format!("{} depends on {}",label,parent));
-                victims.push((key,label.clone()));
-                work.push((oid,label));
-            }
+        for (oid,label,parent) in self.view_dependents(t.oid,root,col) {
+            if gone.objects.contains(&oid) { continue; }
+            out.add_at(oid,label,&parent);
+            if cascade { self.drop_view(oid)?; }
         }
-        if victims.is_empty() { return Ok(()); }
+        Ok(())
+    }
+
+    /// Remove one view's catalog entry and storage, if it's still there.
+    pub(super) fn drop_view(&mut self, oid: u32) -> Result<(),SqlError> {
+        let Some(key) = self.tables.values().find(|t| t.oid == oid).map(Table::key) else { return Ok(()); };
+        let table = self.tables.remove(&key).ok_or_else(invalid)?;
+        self.remove_acl(table.oid)?;
+        self.remove_triggers(table.oid,None)?;
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        let index_ids: Vec<u32> = table.indexes.iter().map(|i| i.oid).collect();
+        for index in table.indexes { tx.drop_relation(index.oid)?; }
+        tx.catalog_delete(table.oid)?;
+        tx.drop_relation(table.oid)?;
+        self.forget_statistics(table.oid,&index_ids)?;
+        Ok(())
+    }
+}
+
+/// The objects a drop finds depending on what it names.
+#[derive(Default)]
+pub(super) struct Cascade {
+    /// Creation order, label and detail line.
+    items: Vec<(u32,String,String)>,
+}
+
+impl Cascade {
+    /// Record `label`, which depends on `on`. An object is listed once.
+    pub fn add(&mut self, label: String, on: &str) { self.add_at(0,label,on); }
+
+    /// `add`, for an object that `sort` places by its OID.
+    pub fn add_at(&mut self, oid: u32, label: String, on: &str) {
+        if self.items.iter().any(|(_,l,_)| *l == label) { return; }
+        let detail = format!("{} depends on {}",label,on);
+        self.items.push((oid,label,detail));
+    }
+
+    pub fn sort(&mut self) { self.items.sort_by_key(|item| item.0); }
+
+    pub fn append(&mut self, other: Cascade) {
+        for item in other.items {
+            if !self.items.iter().any(|(_,l,_)| *l == item.1) { self.items.push(item); }
+        }
+    }
+
+    /// The error of RESTRICT, or the one notice of CASCADE. `root` names the
+    /// single object being dropped; several have no name.
+    pub fn finish(self, cascade: bool, root: Option<&str>, result: &mut QueryResult) -> Result<(),SqlError> {
+        if self.items.is_empty() { return Ok(()); }
         if !cascade {
-            return Err(SqlError::new("2BP01",format!("cannot drop {} because other objects depend on it",root)).with_detail(details.join("\n")));
+            let message = match root {
+                Some(root) => format!("cannot drop {} because other objects depend on it",root),
+                None => "cannot drop desired object(s) because other objects depend on them".to_string(),
+            };
+            let details: Vec<&str> = self.items.iter().map(|item| item.2.as_str()).collect();
+            let mut e = SqlError::new("2BP01",message).with_detail(details.join("\n"));
+            e.hint = Some("Use DROP ... CASCADE to drop the dependent objects too.".to_string());
+            return Err(e);
         }
-        let notices: Vec<_> = victims.iter().map(|(_,label)| format!("drop cascades to {}",label)).collect();
+        let notices: Vec<_> = self.items.iter().map(|item| format!("drop cascades to {}",item.1)).collect();
         let error = if let [msg] = notices.as_slice() { SqlError::new("00000",msg.clone()) }
             else { SqlError::new("00000",format!("drop cascades to {} other objects",notices.len())).with_detail(notices.join("\n")) };
         result.notices.push(Notice { severity:"NOTICE",error });
-        for (key,_) in victims {
-            let table = self.tables.remove(&key).ok_or_else(invalid)?;
-            self.remove_acl(table.oid)?;
-            self.remove_triggers(table.oid,None)?;
-            let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
-            let index_ids: Vec<u32> = table.indexes.iter().map(|i| i.oid).collect();
-            for index in table.indexes { tx.drop_relation(index.oid)?; }
-            tx.catalog_delete(table.oid)?;
-            tx.drop_relation(table.oid)?;
-            self.forget_statistics(table.oid,&index_ids)?;
-        }
         Ok(())
     }
 }

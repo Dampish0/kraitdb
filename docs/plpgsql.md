@@ -36,8 +36,11 @@ Overloads use input types. The binder ranks compatible candidates by exact
 matches, preferred types and the string category for unknown literals.
 Ties report 42725. Resolution covers rattleDB's scalar types and omits
 polymorphic argument types and named call notation.
-Use explicit casts to disambiguate. DROP FUNCTION checks trigger
-dependencies and supports CASCADE. Replacement preserves the routine OID
+Use explicit casts to disambiguate. DROP FUNCTION, PROCEDURE and ROUTINE
+take a comma-separated list, look up every entry before dropping any, check
+trigger dependencies and support CASCADE. DROP AGGREGATE is not supported.
+The IF EXISTS notice names types by their SQL names (`integer`), where
+PostgreSQL prints `pg_catalog.int4`. Replacement preserves the routine OID
 and requires a compatible result.
 
 ## Procedural language

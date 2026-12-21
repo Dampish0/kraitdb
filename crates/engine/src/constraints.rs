@@ -413,18 +413,16 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn drop_dependencies(&mut self, s: &DropTable, result: &mut QueryResult) -> Result<(),SqlError> {
+    /// The foreign keys of other tables that reference the dropped ones.
+    pub(super) fn drop_dependencies(&mut self, s: &DropTable, found: &mut views::Cascade) -> Result<(),SqlError> {
         for name in &s.names {
             for (child,rule,_) in self.incoming(&namespace::key(self.resolve_schema(name),&name.name)) {
                 if s.names.iter().any(|n| namespace::key(self.resolve_schema(n),&n.name) == child) { continue; }
                 let label = self.reg_name(2205,self.tables.get(&child).ok_or_else(no_transaction)?.oid);
-                let detail = format!("constraint {} on table {} depends on table {}",rule,label,namespace::display_name(name));
-                if !s.cascade {
-                    return Err(SqlError::new("2BP01",format!("cannot drop table {} because other objects depend on it",name.name))
-                        .with_detail(detail));
-                }
-                result.notices.push(Notice { severity:"NOTICE",error:SqlError::new("00000",
-                    format!("drop cascades to constraint {} on table {}",rule,label)) });
+                let oid = self.tables.get(&child).and_then(|t| t.rules.iter().find(|r| r.name == rule)).map_or(0,|r| r.oid);
+                found.add_at(oid,format!("constraint {} on table {}",rule,label),
+                    &format!("table {}",namespace::display_name(name)));
+                if !s.cascade { continue; }
                 let t = self.tables.get_mut(&child).ok_or_else(no_transaction)?;
                 t.rules.retain(|r| r.name != rule);
                 t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;

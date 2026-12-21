@@ -334,40 +334,64 @@ impl Engine {
         Ok(())
     }
 
-    fn drop_routine(&mut self, proc_: bool, missing: bool, name: &str, args: Option<Vec<plpgsql::Argument>>,
+    /// `DROP FUNCTION | PROCEDURE | ROUTINE`. Every entry is looked up before
+    /// any is dropped, so the statement is all or nothing.
+    fn drop_routine(&mut self, proc_: Option<bool>, missing: bool, targets: Vec<(String,Option<Vec<plpgsql::Argument>>)>,
                     cascade: bool) -> Result<QueryResult, SqlError> {
-        let kind = if proc_ { "procedure" } else { "function" };
+        let kind = match proc_ { Some(true) => "procedure", Some(false) => "function", None => "routine" };
+        // PostgreSQL's lookup errors call a routine a function.
+        let looked_up = if proc_ == Some(true) { "procedure" } else { "function" };
         let mut result = QueryResult::command(format!("DROP {}", kind.to_ascii_uppercase()));
-        let ids = self.candidates(name)?;
-        let name = namespace::display_name(&qualified(name));
-        let name = name.as_str();
-        let mut found = self.objects.functions.iter().filter(|(id, f)| ids.contains(id) && f.procedure == proc_
-            && args.as_ref().map_or(true, |a| inputs(a) == inputs(&f.args)));
-        let (id, trigger) = match found.next() {
-            Some((&id, f)) => (id, f.trigger),
-            None => {
-                let sig = args.as_ref().map_or_else(|| name.to_string(), |a| signature(name, &inputs(a)));
-                if missing { return Ok(result.with_notice("NOTICE", SqlError::new("00000",
-                    format!("{} {} does not exist, skipping", kind, sig)))); }
-                return Err(SqlError::new("42883", format!("{} {} does not exist", kind, sig)));
-            }
-        };
-        if found.next().is_some() { return Err(SqlError::new("42725", format!("{} name \"{}\" is not unique", kind, name))); }
-        self.require_owner(id,kind,name)?;
-        if trigger {
-            let deps: Vec<_> = self.objects.triggers.values().filter(|(t,_)| t.function_oid == id)
-                .map(|(t,_)| (t.table_oid, t.name.clone())).collect();
-            for (table_id, trig) in deps {
-                let table = self.reg_name(2205,table_id);
-                if !cascade {
-                    return Err(SqlError::new("2BP01", format!("cannot drop function {}() because other objects depend on it", name))
-                        .with_detail(format!("trigger {} on table {} depends on function {}()", trig, table, name)));
+        let mut ids: Vec<(u32,String)> = Vec::new();
+        for (raw,args) in targets {
+            let candidates = self.candidates(&raw)?;
+            let name = namespace::display_name(&qualified(&raw));
+            let wanted = |f: &Routine| proc_.map_or(true, |p| p == f.procedure);
+            // An argument list picks among all routines; a bare name only
+            // among those of the requested kind.
+            let mut found = self.objects.functions.iter().filter(|(id, f)| candidates.contains(id) && match &args {
+                Some(a) => inputs(a) == inputs(&f.args),
+                None => wanted(f),
+            });
+            let sig = args.as_ref().map(|a| signature(&name, &inputs(a)));
+            let Some((&id, f)) = found.next() else {
+                if missing {
+                    let sig = sig.unwrap_or_else(|| format!("{}()", name));
+                    result = result.with_notice("NOTICE", SqlError::new("00000",
+                        format!("{} {} does not exist, skipping", kind, sig)));
+                    continue;
                 }
-                self.remove_triggers(table_id, Some(&trig))?;
-                result = result.with_notice("NOTICE", SqlError::new("00000", format!("drop cascades to trigger {} on table {}", trig, table)));
+                let mut e = SqlError::new("42883", match sig {
+                    Some(sig) => format!("{} {} does not exist", looked_up, sig),
+                    None => format!("could not find a {} named \"{}\"", looked_up, name),
+                });
+                e.hint = Some(String::new());
+                return Err(e);
+            };
+            if found.next().is_some() {
+                let mut e = SqlError::new("42725", format!("{} name \"{}\" is not unique", kind, name));
+                e.hint = Some(format!("Specify the argument list to select the {} unambiguously.", kind));
+                return Err(e);
+            }
+            if !wanted(f) {
+                return Err(SqlError::new("42809", format!("{} is not a {}", sig.unwrap_or_default(), kind)));
+            }
+            self.require_owner(id, if f.procedure { "procedure" } else { "function" }, &name)?;
+            if !ids.iter().any(|(other,_)| *other == id) { ids.push((id,name)); }
+        }
+        let mut found = views::Cascade::default();
+        let mut triggers = Vec::new();
+        for (id,name) in ids.iter().rev() {
+            for (t,_) in self.objects.triggers.values().filter(|(t,_)| t.function_oid == *id) {
+                found.add(format!("trigger {} on table {}", t.name, self.reg_name(2205,t.table_oid)),
+                    &format!("function {}()", name));
+                triggers.push((t.table_oid,t.name.clone()));
             }
         }
-        self.delete_function(id)?;
+        let root = match ids.as_slice() { [(_,name)] => Some(format!("function {}()", name)), _ => None };
+        found.finish(cascade, root.as_deref(), &mut result)?;
+        for (table,name) in triggers { self.remove_triggers(table, Some(&name))?; }
+        for (id,_) in ids { self.delete_function(id)?; }
         Ok(result)
     }
 
@@ -382,6 +406,13 @@ impl Engine {
         Ok(())
     }
 
+    /// "function f(integer)", as dependency reports name a routine.
+    pub(super) fn routine_label(&self, id: u32) -> String {
+        let Some(f) = self.objects.functions.get(&id) else { return String::new(); };
+        let args: Vec<_> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty.name()).collect();
+        format!("{} {}({})",if f.procedure { "procedure" } else { "function" },self.reg_name(24,id),args.join(","))
+    }
+
     pub(super) fn utility(&mut self, src: &str) -> Result<QueryResult, SqlError> {
         let mut cursor = plpgsql::Cursor::new(src)?;
         if let Some(result) = self.security_command(&mut cursor)? {
@@ -392,7 +423,9 @@ impl Engine {
         self.check_write(match &utility {
             Utility::Do(_) => "",
             Utility::Create(f) => if f.procedure { "CREATE PROCEDURE" } else { "CREATE FUNCTION" },
-            Utility::Drop(proc_, ..) => if *proc_ { "DROP PROCEDURE" } else { "DROP FUNCTION" },
+            Utility::Drop(proc_, ..) => match proc_ {
+                Some(true) => "DROP PROCEDURE", Some(false) => "DROP FUNCTION", None => "DROP ROUTINE",
+            },
             Utility::Trigger(_) => "CREATE TRIGGER",
             Utility::DropTrigger(..) => "DROP TRIGGER",
             Utility::Enable(..) => "ALTER TABLE",
@@ -400,7 +433,7 @@ impl Engine {
         })?;
         match utility {
             Utility::Create(f) => self.create_routine(f, src),
-            Utility::Drop(proc_, missing, name, args, cascade) => self.drop_routine(proc_, missing, &name, args, cascade),
+            Utility::Drop(proc_, missing, targets, cascade) => self.drop_routine(proc_, missing, targets, cascade),
             Utility::Do(body) => {
                 let program = plpgsql::parse(&body)?;
                 let marker = 0u8;

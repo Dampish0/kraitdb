@@ -286,7 +286,7 @@ impl Engine {
                 return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",key)));
             }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
-            let id = if schema==temporary::TEMP { tx.temp.create()? } else { tx.catalog_oid()? };
+            let id = if schema==temporary::TEMP { tx.temp.create_sequence()? } else { tx.catalog_oid()? };
             Sequence { local:None,schema,id, heap:0, name:key.clone(), width:8, start:1, min:1, max:i64::MAX, step:1, cycle:false, cache:1, owner:None }
         };
         if alter { self.require_owner(seq.id,"sequence",key)?; }
@@ -331,31 +331,221 @@ impl Engine {
         Ok(result)
     }
 
+    /// `DROP SEQUENCE`. Every name is resolved before anything is dropped, so
+    /// that the dependents of all of them restrict or cascade together.
     pub(super) fn drop_sequence(&mut self, s: &DropTable) -> Result<QueryResult,SqlError> {
         let mut result = QueryResult::command("DROP SEQUENCE".to_string());
+        let mut seqs: Vec<Sequence> = Vec::new();
+        let mut named = 0usize;
         for name in &s.names {
             if let Some(seq) = self.objects.sequences.get(&namespace::key(self.resolve_schema(name),&name.name)).cloned() {
                 self.require_owner(seq.id,"sequence",&seq.name)?;
-                if let Some((table,col)) = &seq.owner {
-                    let mut t = self.tables.get(table).ok_or_else(invalid)?.clone();
-                    let i = t.required_column(col)?;
-                    let c = t.columns.get_mut(i).ok_or_else(invalid)?;
-                    if c.identity.is_some() || (!s.cascade && c.default.is_some()) {
-                        return Err(SqlError::new("2BP01",format!("cannot drop sequence {} because other objects depend on it",seq.name))
-                            .with_detail(format!("default value for column {} of table {} depends on sequence {}",col,table,seq.name)));
-                    }
-                    if s.cascade {
-                        c.default = None;
-                        t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-                        self.tables.insert(table.clone(),t);
-                    }
-                }
-                seq.remove(self)?;
+                self.guard_identity(&seq)?;
+                named = named.saturating_add(1);
+                if !seqs.iter().any(|x| x.id == seq.id) { seqs.push(seq); }
             } else if s.if_exists {
                 result = result.with_notice("NOTICE",SqlError::new("00000",format!("sequence \"{}\" does not exist, skipping",name.name)));
             } else { return Err(SqlError::new("42P01",format!("sequence \"{}\" does not exist",name.name))); }
         }
+        let root = match seqs.first() {
+            Some(seq) if named == 1 => Some(format!("sequence {}",self.reg_name(2205,seq.id))),
+            _ => None,
+        };
+        let mut found = views::Cascade::default();
+        let ids: Vec<u32> = seqs.iter().map(|x| x.id).collect();
+        self.drop_dependents(&ids,&Gone::default(),s.cascade,&mut found)?;
+        found.finish(s.cascade,root.as_deref(),&mut result)?;
+        for seq in seqs { seq.remove(self)?; }
         Ok(result)
+    }
+
+    /// An identity column's sequence only goes with the column or its identity.
+    fn guard_identity(&self, seq: &Sequence) -> Result<(),SqlError> {
+        let Some((table,col)) = &seq.owner else { return Ok(()); };
+        let t = self.tables.get(table).ok_or_else(invalid)?;
+        if t.columns.get(t.required_column(col)?).ok_or_else(invalid)?.identity.is_none() { return Ok(()); }
+        let column = format!("column {} of table {}",col,self.reg_name(2205,t.oid));
+        let mut e = SqlError::new("2BP01",format!("cannot drop sequence {} because {} requires it",self.reg_name(2205,seq.id),column));
+        e.hint = Some(format!("You can drop {} instead.",column));
+        Err(e)
+    }
+
+    /// Every stored object that names a sequence accepted by `wanted`, except
+    /// those in `gone`. There is no dependency record: the stored expressions
+    /// hold the pinned OIDs. `on` names what was asked for, for the detail.
+    fn dependents_on(&self, wanted: &dyn Fn(u32) -> bool, on: &str, gone: &Gone) -> Result<Vec<Found>,SqlError> {
+        let mut found: Vec<((u32,usize),Found)> = Vec::new();
+        let mut add = |at: u32, what: Dependent, label: String, on: &str| {
+            found.push(((at,found.len()),Found { what,label,on: on.to_string() }));
+        };
+        let names = |e: &sql::Expr| -> Result<bool,SqlError> {
+            let mut hit = false;
+            pinned_arguments(&mut e.clone(),|kind,raw,_| {
+                if kind == "regclass" && raw.parse::<u32>().ok().map_or(false,wanted) { hit = true; }
+                Ok(())
+            })?;
+            Ok(hit)
+        };
+        for t in self.tables.values() {
+            if gone.objects.contains(&t.oid) { continue; }
+            let table = self.reg_name(2205,t.oid);
+            for c in &t.columns {
+                if gone.column.as_ref().map_or(false,|(oid,name)| *oid == t.oid && *name == c.name) { continue; }
+                if let Some(e) = &c.default {
+                    if names(e)? {
+                        add(t.oid,Dependent::Default { table: t.oid,column: c.name.clone() },
+                            format!("default value for column {} of table {}",c.name,table),on);
+                    }
+                }
+            }
+            for r in &t.rules {
+                if let constraints::Test::Check(e) = &r.test {
+                    if names(e)? {
+                        add(r.oid,Dependent::Check { table: t.oid,rule: r.name.clone() },
+                            format!("constraint {} on table {}",r.name,table),on);
+                    }
+                }
+            }
+            if t.view.as_ref().map_or(false,|v| v.calls.iter().any(|&id| wanted(id))) {
+                let label = format!("{} {}",t.kind(),table);
+                add(t.oid,Dependent::View { oid: t.oid },label.clone(),on);
+                for (oid,label,parent) in self.view_dependents(t.oid,label,None) {
+                    add(t.oid,Dependent::View { oid },label,&parent);
+                }
+            }
+        }
+        for (&id,p) in &self.sec().policies {
+            let Some(t) = self.tables.values().find(|t| t.oid == p.table) else { continue; };
+            if gone.objects.contains(&t.oid) { continue; }
+            let mut hit = false;
+            for src in [&p.using,&p.check] {
+                if src.is_empty() { continue; }
+                hit |= names(&policies::stored_expression(src)?)?;
+            }
+            if hit {
+                add(id,Dependent::Policy { id },format!("policy {} on table {}",p.name,self.reg_name(2205,t.oid)),on);
+            }
+        }
+        for (&id,ty) in &self.objects.types {
+            let named::Data::Domain(d) = &ty.kind else { continue; };
+            let mut by_default = false;
+            if let Some(e) = &d.default { by_default = names(e)?; }
+            if by_default {
+                let domain = format!("type {}",self.reg_name(2206,id));
+                add(id,Dependent::Domain { id },domain.clone(),on);
+                for t in self.tables.values() {
+                    if gone.objects.contains(&t.oid) || t.view.is_some() { continue; }
+                    for c in t.columns.iter().filter(|c| c.domain == id) {
+                        add(id,Dependent::DomainColumn { table: t.oid,column: c.name.clone() },
+                            format!("column {} of table {}",c.name,self.reg_name(2205,t.oid)),&domain);
+                    }
+                }
+                continue;
+            }
+            for (rule,e) in &d.checks {
+                if names(e)? {
+                    add(id,Dependent::DomainCheck { id,rule: rule.clone() },format!("constraint {}",rule),on);
+                }
+            }
+        }
+        for (&id,f) in &self.objects.functions {
+            if gone.objects.contains(&id) { continue; }
+            if f.args.iter().map(|a| &a.bindings).chain(&f.body_bindings).any(|b| b.iter().any(|&x| wanted(x))) {
+                add(id,Dependent::Function { id },self.routine_label(id),on);
+            }
+        }
+        for (&id,(t,_)) in &self.objects.triggers {
+            if gone.objects.contains(&t.table_oid) || !t.bindings.iter().any(|&x| wanted(x)) { continue; }
+            add(id,Dependent::Trigger { table: t.table_oid,name: t.name.clone() },
+                format!("trigger {} on table {}",t.name,self.reg_name(2205,t.table_oid)),on);
+        }
+        found.sort_by_key(|(at,_)| *at);
+        Ok(found.into_iter().map(|(_,f)| f).collect())
+    }
+
+    /// The dependents of several sequences in PostgreSQL's report order: an
+    /// object belongs to the first sequence named that it uses, and the last
+    /// sequence's objects are reported first, each group in creation order.
+    pub(super) fn sequence_dependents(&self, seqs: &[u32], gone: &Gone) -> Result<Vec<Found>,SqlError> {
+        let mut groups: Vec<Vec<Found>> = Vec::new();
+        for &seq in seqs {
+            let on = format!("sequence {}",self.reg_name(2205,seq));
+            let mut group = self.dependents_on(&|id| id == seq,&on,gone)?;
+            group.retain(|f| !groups.iter().flatten().any(|x| x.what == f.what));
+            groups.push(group);
+        }
+        Ok(groups.into_iter().rev().flatten().collect())
+    }
+
+    /// Report the dependents of `seqs` to `out` and, with CASCADE, remove them.
+    pub(super) fn drop_dependents(&mut self, seqs: &[u32], gone: &Gone, cascade: bool,
+                                  out: &mut views::Cascade) -> Result<(),SqlError> {
+        let found = self.sequence_dependents(seqs,gone)?;
+        for f in &found { out.add(f.label.clone(),&f.on); }
+        if cascade { self.remove_dependents(found)?; }
+        Ok(())
+    }
+
+    pub(super) fn remove_dependents(&mut self, found: Vec<Found>) -> Result<(),SqlError> {
+        if found.is_empty() { return Ok(()); }
+        let mut domains = Vec::new();
+        for f in found {
+            match f.what {
+                Dependent::Default { table,column } => self.edit_table(table,|t| {
+                    for c in t.columns.iter_mut().filter(|c| c.name == column) { c.default = None; }
+                })?,
+                Dependent::Check { table,rule } => self.edit_table(table,|t| t.rules.retain(|r| r.name != rule))?,
+                Dependent::Policy { id } => {
+                    if self.objects.security.policies.remove(&id).is_some() { self.forget_security(id)?; }
+                }
+                Dependent::DomainColumn { table,column } => {
+                    let Some(t) = self.tables.values().find(|t| t.oid == table) else { continue; };
+                    if t.column_index(&column).is_none() { continue; }
+                    let name = QualifiedName { name: t.name.clone(),schema: Some(self.space_name(t.schema).to_string()),position: 0 };
+                    let drop = sql::Alter::Drop(sql::Ident { name: column,position: 0 },true);
+                    self.alter_as(&name,&drop,false)?;
+                }
+                Dependent::Domain { id } => domains.push(id),
+                Dependent::DomainCheck { id,rule } => {
+                    let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
+                    ty.alter(&sql::TypeAction::AlterDomain(sql::DomainAction::Drop(rule.clone(),true)))?;
+                    // The type is rebuilt from its statements when it's loaded.
+                    ty.history.push(format!("ALTER DOMAIN {}.{} DROP CONSTRAINT {}",
+                        system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&rule)));
+                    ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
+                    self.objects.types.insert(id,ty);
+                }
+                Dependent::View { oid } => self.drop_view(oid)?,
+                Dependent::Function { id } => {
+                    if self.objects.functions.contains_key(&id) { self.delete_function(id)?; }
+                }
+                Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
+            }
+        }
+        // Their columns are gone by now.
+        for id in domains {
+            self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
+            self.objects.types.remove(&id);
+            self.remove_acl(id)?;
+        }
+        self.invalidate();
+        Ok(())
+    }
+
+    fn edit_table(&mut self, oid: u32, edit: impl FnOnce(&mut Table)) -> Result<(),SqlError> {
+        let Some(mut t) = self.tables.values().find(|t| t.oid == oid).cloned() else { return Ok(()); };
+        edit(&mut t);
+        t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+        self.tables.insert(t.key(),t);
+        Ok(())
+    }
+
+    /// Temporary objects end with the server, so a definition that still names
+    /// one when a database is loaded was left by a session that didn't end
+    /// cleanly, or by an older version. Drop it as that session's end would.
+    pub fn drop_dangling_temporary(&mut self) -> Result<(),SqlError> {
+        let found = self.dependents_on(&|id| id >= store::TEMPORARY_OIDS,"a temporary sequence",&Gone::default())?;
+        self.remove_dependents(found)
     }
 
     pub(super) fn owned_sequences(&self, table: &str, column: Option<&str>) -> Vec<Sequence> {
@@ -412,25 +602,20 @@ impl Engine {
     /// either representation, including inside nested calls and CASE.
     pub(super) fn pin_literals(&self,expr:&mut sql::Expr) -> Result<BTreeMap<usize,u32>,SqlError> {
         let mut edits=BTreeMap::new();
-        let mut pending=vec![expr];
-        while let Some(e)=pending.pop() {
-            let target=match &mut e.kind {
-                ExprKind::Function { name,args,.. } if matches!(name.as_str(),"nextval"|"currval"|"setval") =>
-                    args.first_mut().map(|arg|("regclass",arg)),
-                ExprKind::Cast { operand,type_name } if type_name.name.starts_with("reg") &&
-                    builtin::cast_alias(&type_name.name).is_some() => Some((type_name.name.as_str(),&mut **operand)),
-                _ => None,
-            };
-            if let Some((kind,arg))=target {
-                if let ExprKind::String(raw)=&mut arg.kind {
-                    let oid=self.literal_oid(kind,raw,arg.position)?;
-                    edits.insert(arg.position,oid);
-                    *raw=oid.to_string();
-                }
-            }
-            views::children(e,&mut pending,&mut Vec::new());
-        }
+        pinned_arguments(expr,|kind,raw,position| {
+            let oid=self.literal_oid(kind,raw,position)?;
+            self.note_temporary(kind,oid);
+            edits.insert(position,oid);
+            *raw=oid.to_string();
+            Ok(())
+        })?;
         Ok(edits)
+    }
+
+    /// Remember that a stored definition may outlive this session while
+    /// naming one of its temporary relations.
+    pub(super) fn note_temporary(&self,kind:&str,oid:u32) {
+        if kind=="regclass" && oid>=store::TEMPORARY_OIDS { self.temporary.referenced.set(true); }
     }
 
     pub(super) fn pinned_sql(src:&str,mut edits:BTreeMap<usize,u32>) -> Result<String,SqlError> {
@@ -502,6 +687,14 @@ impl Engine {
             IdentityChange::Drop(_) => {
                 c.identity = None;
                 c.default = None;
+                let mut gone = Gone::default();
+                gone.column = Some((table.oid,id.name.clone()));
+                let owned = self.owned_sequences(&key,Some(&id.name));
+                let root = owned.first().map(|s| format!("sequence {}",self.reg_name(2205,s.id)));
+                let ids: Vec<u32> = owned.iter().map(|s| s.id).collect();
+                let mut found = views::Cascade::default();
+                self.drop_dependents(&ids,&gone,false,&mut found)?;
+                found.finish(false,root.as_deref(),&mut QueryResult::command(String::new()))?;
                 self.drop_owned_sequences(&key,Some(&id.name))?;
             }
             IdentityChange::Set(always) => c.identity = Some(*always),
@@ -512,6 +705,56 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Each string literal that a stored expression reads as a `reg*` value:
+/// the first argument of a sequence function, or a cast's operand.
+fn pinned_arguments(expr: &mut sql::Expr,
+    mut visit: impl FnMut(&str,&mut String,usize) -> Result<(),SqlError>) -> Result<(),SqlError> {
+    let mut pending=vec![expr];
+    while let Some(e)=pending.pop() {
+        let target=match &mut e.kind {
+            ExprKind::Function { name,args,.. } if matches!(name.as_str(),"nextval"|"currval"|"setval") =>
+                args.first_mut().map(|arg|("regclass",arg)),
+            ExprKind::Cast { operand,type_name } if type_name.name.starts_with("reg") &&
+                builtin::cast_alias(&type_name.name).is_some() => Some((type_name.name.as_str(),&mut **operand)),
+            _ => None,
+        };
+        if let Some((kind,arg))=target {
+            if let ExprKind::String(raw)=&mut arg.kind { visit(kind,raw,arg.position)?; }
+        }
+        views::children(e,&mut pending,&mut Vec::new());
+    }
+    Ok(())
+}
+
+/// A stored object that names a sequence.
+#[derive(PartialEq)]
+enum Dependent {
+    Default { table: u32, column: String },
+    Check { table: u32, rule: String },
+    Policy { id: u32 },
+    Domain { id: u32 },
+    /// A column of a domain that's dropped goes with it.
+    DomainColumn { table: u32, column: String },
+    DomainCheck { id: u32, rule: String },
+    View { oid: u32 },
+    Function { id: u32 },
+    Trigger { table: u32, name: String },
+}
+
+/// One dependent, with the two halves of its detail line.
+pub(super) struct Found {
+    what: Dependent,
+    pub label: String,
+    pub on: String,
+}
+
+/// What the running command drops anyway, so it isn't reported.
+#[derive(Default)]
+pub(super) struct Gone {
+    pub objects: BTreeSet<u32>,
+    pub column: Option<(u32,String)>,
 }
 
 pub(super) fn identity_error(c: &ColumnDef, insert: bool) -> SqlError {
