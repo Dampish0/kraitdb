@@ -11,14 +11,15 @@ matches PostgreSQL; their page layout does not.
 
 ## AM layer
 
-`crates/engine/src/methods.rs` owns:
+`crates/syscat/src/methods.rs` owns:
 
 - the `Access` definition: method, opclass OIDs, exclusion operators and
   storage parameters in written order;
 - opclass resolution and option validation;
 - logical to physical keys (`Access::spec`, `Access::entries`);
-- probe planning, and the `pg_am`/`pg_opclass`/`pg_opfamily`/`pg_amop`/
-  `pg_amproc` rows.
+- the `pg_am`/`pg_opclass`/`pg_opfamily`/`pg_amop`/`pg_amproc` rows.
+
+`crates/engine/src/methods.rs` plans the probes.
 
 `index.rs` calls through it at five points:
 

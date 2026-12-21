@@ -185,7 +185,7 @@ column removal and is not an independent persistent allocation.
 
 ## Query execution
 
-`crates/engine/src/metadata.rs` contains column layouts, type identifiers
+`crates/syscat/src/metadata.rs` contains column layouts, type identifiers
 and selected function signatures from PostgreSQL 17.11, C locale. Built-in
 OIDs, wire types and array partners are independent of user allocations.
 `system.rs` generates rows for a referenced virtual table using the active

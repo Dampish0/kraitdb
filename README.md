@@ -85,6 +85,7 @@ Prebuilt Linux x86-64 binaries are on the [releases page](https://github.com/Dam
 | `crates/types` | SQL types and values: text input and output, casts, comparison, checked arithmetic |
 | `crates/sql` | The lexer, the parser and the syntax tree |
 | `crates/engine` | The catalog, binding and type resolution, evaluation, and statement execution |
+| `crates/syscat`, `crates/statistics` | PostgreSQL's fixed catalog contents and operator classes; planner statistics and activity counters |
 | `crates/store`, `crates/storage`, `crates/wal` | Transactions, heaps, buffer pool, WAL and recovery |
 | `crates/repl` | WAL streaming, online backup, retention, timelines and synchronous commit |
 | `crates/rattled` | The server |
