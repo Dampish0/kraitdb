@@ -1,18 +1,51 @@
 # PostgreSQL 17 compatibility
 
-Durable Krait matches **3,851 of 3,919** PostgreSQL 17.11 statements in the
-sequential corpus. Comparison by file and statement retained all 3,837
-previous matches. Twelve gains cover row locking clauses and two cover
-lock_timeout.
+Durable Krait matches **3,867 of 3,919** PostgreSQL 17.11 statements in the
+sequential corpus. Comparison by file and statement retained all 3,851
+previous matches. The 16 gains are named time zones: SET/SHOW TimeZone,
+AT TIME ZONE with IANA zones, and zone names, abbreviations and DST edges
+in timestamptz input.
 
 | Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
 |---|---:|---:|---:|---:|---:|
 | Clients | 132 | 136 | 4 | 0 | 0 |
 | DDL | 371 | 391 | 16 | 1 | 3 |
 | Queries | 960 | 962 | 2 | 0 | 0 |
-| Session | 819 | 844 | 7 | 17 | 1 |
-| Types | 1,569 | 1,586 | 3 | 14 | 0 |
-| Total | 3,851 | 3,919 | 32 | 32 | 4 |
+| Session | 821 | 844 | 6 | 16 | 1 |
+| Types | 1,583 | 1,586 | 3 | 0 | 0 |
+| Total | 3,867 | 3,919 | 31 | 17 | 4 |
+
+## ORM catalog queries and time zones
+
+[Qualified names](query.md#qualified-names) (`schema.table.column`,
+`krait.schema.table.column`, `schema.table.*`, `OPERATOR(pg_catalog.=)`
+including with ANY/ALL) and [named IANA zones](datetime.md#named-zones)
+match PostgreSQL 17 in three e2e files: `qualified_names` (111
+statements), `timezones` (103: ten zones in both hemispheres, DST gaps and
+overlaps in 2024 and 2038-2100, abbreviations, AT TIME ZONE both ways,
+`pg_timezone_names`/`pg_timezone_abbrevs`) and `orm_reflection` (63:
+the SQLAlchemy 2.x PostgreSQL dialect's has_table, has_sequence,
+has_schema, schema/table/view/sequence names, view definition, columns,
+enums, domains, primary key, unique, foreign key, check, index and
+comment reflection, and Django's table list, table description,
+sequences, relations and constraints introspection). A pg_dump 17 dump
+of a timestamptz table taken under Australia/Sydney restores identically
+into Krait and PostgreSQL under America/Chicago.
+
+Known differences, kept out of those files:
+
+| Case | PostgreSQL 17 | Krait |
+|---|---|---|
+| Whole-row reference `count(t.*)`, `count(public.t.*)`, bare `t` | row value | 42601 syntax error (`t.*` in an argument), 42703 (bare `t`); unchanged from before |
+| `'z'::"char"` | type `"char"` | bpchar |
+| `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
+| `CASE ... THEN NULL ELSE name_col END` | name | text |
+| pg_attribute system columns (ctid, xmin, ...) | listed | absent |
+| Deparsed implicit casts (`score > 0::numeric`, `qty::integer` for a domain) | shown | omitted |
+| Nested CHECK deparse `CHECK (a <> 7 AND a < 100)` | minimal parentheses | fully parenthesized |
+| Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
+| ParameterStatus after SET LOCAL TimeZone inside a transaction | sent | not sent (the value reverts at transaction end) |
+| tzdata | as built | host files under `--timezone-dir` |
 
 ## Concurrent transactions
 

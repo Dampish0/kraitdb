@@ -340,6 +340,14 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
                     return Ok(S(system::indexdef(db,t,x,matches!(a.get(2),Some(B(true))))));
                 }
             }
+            // Table rules and indexes first; then a domain CHECK (see system::domain_check_oid).
+            if let (true, Some((domain,i))) = (name == "pg_get_constraintdef", system::domain_check_of(oid)) {
+                if let Some(named::Data::Domain(d)) = db.objects.types.get(&domain).map(|t| &t.kind) {
+                    if let Some((_,check)) = d.checks.iter().nth(i) {
+                        return Ok(system::domain_check(check,a.get(1)==Some(&B(true))).map_or(N,S));
+                    }
+                }
+            }
             N
         }
         "obj_description"|"col_description" => {

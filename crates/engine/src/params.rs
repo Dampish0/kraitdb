@@ -95,7 +95,7 @@ impl Engine {
         Schema(Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
             defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
-            patterns: Mutex::new(regex::Cache::new(32)),
+            patterns: Mutex::new(regex::Cache::new(32)), zone_memo: Mutex::new(None),
             spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,
             tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, batch: RefCell::new(None), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false,
             runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),

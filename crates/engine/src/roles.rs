@@ -115,7 +115,7 @@ impl Admission {
         settings.session = name.to_string();
         settings.user = name.to_string();
         settings.identities = [self.oid;3];
-        for (k,v) in &self.config { settings.run("set",k,Some(v))?; }
+        for (k,v) in &self.config { settings.set_default(k,v)?; }
         Ok(())
     }
 }

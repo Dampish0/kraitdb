@@ -445,23 +445,28 @@ impl<'a> Parser<'a> {
         };
         let position = self.bump().start;
         if matches!(self.keyword(), Some("any" | "some" | "all")) {
-            let all = self.is_kw("all");
-            self.bump();
-            self.expect(&TokenKind::LParen)?;
-            if !self.query_start() {
-                let rhs = self.expr()?;
-                self.expect(&TokenKind::RParen)?;
-                let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
-                return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false },position);
-            }
-            let query = self.subquery()?;
-            return self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position);
+            return self.quantified(left, op, position);
         }
         let right = self.like_expr()?;
         if self.comparison_op().is_some() {
             return Err(self.unexpected());
         }
         self.binary(op, left, right, position)
+    }
+
+    /// `left op ANY|SOME|ALL (array or subquery)`, at the quantifier keyword.
+    fn quantified(&mut self, left: Expr, op: BinaryOp, position: usize) -> Result<Expr, SqlError> {
+        let all = self.is_kw("all");
+        self.bump();
+        self.expect(&TokenKind::LParen)?;
+        if !self.query_start() {
+            let rhs = self.expr()?;
+            self.expect(&TokenKind::RParen)?;
+            let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
+            return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false },position);
+        }
+        let query = self.subquery()?;
+        self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position)
     }
 
     fn like_expr(&mut self) -> Result<Expr, SqlError> {
@@ -531,13 +536,26 @@ impl<'a> Parser<'a> {
             if self.is_kw("operator") && self.peek_n(1).kind == TokenKind::LParen {
                 let position = self.bump().start;
                 self.bump();
-                self.expect_kw("pg_catalog")?;
-                self.expect(&TokenKind::Dot)?;
+                if self.eat_kw("pg_catalog") { self.expect(&TokenKind::Dot)?; }
                 let op = self.op().ok_or_else(|| self.unexpected())?.to_string();
                 self.bump();
                 self.expect(&TokenKind::RParen)?;
+                // OPERATOR() keeps the precedence of other operators but means the built-in one.
+                let op = match op.as_str() {
+                    "=" => BinaryOp::Eq, "<>" | "!=" => BinaryOp::NotEq, "<" => BinaryOp::Lt,
+                    "<=" => BinaryOp::LtEq, ">" => BinaryOp::Gt, ">=" => BinaryOp::GtEq,
+                    "+" => BinaryOp::Add, "-" => BinaryOp::Sub, "*" => BinaryOp::Mul,
+                    "/" => BinaryOp::Div, "%" => BinaryOp::Mod, "^" => BinaryOp::Pow,
+                    "||" => BinaryOp::Concat, _ => BinaryOp::Other(op),
+                };
+                // pg_dump and psql write `x OPERATOR(pg_catalog.=) ANY (array[...])`.
+                if matches!(self.keyword(), Some("any" | "some" | "all"))
+                    && matches!(op, BinaryOp::Eq | BinaryOp::NotEq | BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq) {
+                    left = self.quantified(left, op, position)?;
+                    continue;
+                }
                 let right = self.additive()?;
-                left = self.binary(BinaryOp::Other(op), left, right, position)?;
+                left = self.binary(op, left, right, position)?;
                 continue;
             }
             let op = match self.op() {
@@ -1044,11 +1062,15 @@ impl<'a> Parser<'a> {
         if !self.eat(&TokenKind::Dot) {
             return self.node(ExprKind::Column { table: None, name: text }, position);
         }
-        let name = self.label()?;
-        if self.is(&TokenKind::Dot) {
-            return Err(unsupported("column references with more than two parts", position));
+        // `schema.table.column` and longer: the qualifier keeps every part,
+        // joined by NUL, and the binder applies PostgreSQL's rules to it.
+        let mut parts = vec![text];
+        let mut name = self.label()?;
+        while self.eat(&TokenKind::Dot) {
+            parts.push(name);
+            name = self.label()?;
         }
-        self.node(ExprKind::Column { table: Some(text), name }, position)
+        self.node(ExprKind::Column { table: Some(parts.join("\0")), name }, position)
     }
 
     /// Only SQL-standard bodies can contain unquoted statement separators.
@@ -1394,13 +1416,19 @@ impl<'a> Parser<'a> {
             return Ok(SelectItem::Wildcard { position });
         }
         if let TokenKind::Word { text, quoted } = self.peek().kind.clone() {
-            let wildcard = self.peek_n(1).kind == TokenKind::Dot
-                && self.peek_n(2).kind == TokenKind::Op(String::from("*"));
+            // `t.*`, `schema.t.*`, ...: qualifier parts joined by NUL.
+            let mut n = 1;
+            while self.peek_n(n).kind == TokenKind::Dot && matches!(self.peek_n(n.saturating_add(1)).kind, TokenKind::Word { .. }) {
+                n = n.saturating_add(2);
+            }
+            let wildcard = self.peek_n(n).kind == TokenKind::Dot
+                && self.peek_n(n.saturating_add(1)).kind == TokenKind::Op(String::from("*"));
             if wildcard && (quoted || !is_reserved(&text)) {
-                self.bump();
-                self.bump();
-                self.bump();
-                return Ok(SelectItem::TableWildcard { table: text, position });
+                let mut parts = Vec::new();
+                for _ in 0..n.saturating_add(2) {
+                    if let TokenKind::Word { text, .. } = self.bump().kind { parts.push(text); }
+                }
+                return Ok(SelectItem::TableWildcard { table: parts.join("\0"), position });
             }
         }
         let expr = self.expr()?;

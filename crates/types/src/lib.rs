@@ -12,7 +12,7 @@ mod ops;
 mod text;
 
 pub use numeric::Numeric;
-pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone};
+pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone, set_zone_directory, zone_abbrevs, zone_names};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};

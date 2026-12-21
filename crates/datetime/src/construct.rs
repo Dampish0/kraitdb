@@ -4,8 +4,9 @@
 use super::*;
 
 pub(super) fn local_stamp(k: Kind, day: i64, t: i64, zone: Zone) -> Res<Temporal> {
-    let off = if k == Timestamptz { zone.micros() } else { 0 };
-    stamp(k, day as i128 * DAY as i128 + t as i128 - off as i128)
+    let local = day as i128 * DAY as i128 + t as i128;
+    let off = if k == Timestamptz { zone.local_offset(local) } else { 0 };
+    stamp(k, local - off as i128)
 }
 
 /// SQL make_date. Negative arguments count backwards from 1 BC (-1).
@@ -62,11 +63,26 @@ pub fn to_timestamp(seconds: f64) -> Res<Temporal> {
 }
 
 impl Temporal {
+    /// The fixed offset a time with time zone takes from this value in the
+    /// session zone: at an instant its offset then, for a time of day the
+    /// offset that clock time has today.
+    pub fn timetz_zone(self, session: Session) -> Zone {
+        let local = match self.0 {
+            Tz(t) => return session.zone.at(t),
+            T(t) => Temporal(Tz(session.now)).local(session.zone).0 as i128 * DAY as i128 + t as i128,
+            Ts(t) => t as i128,
+            D(d) => d as i128 * DAY as i128,
+            I(..) => return session.zone.at(session.now),
+        };
+        let utc = local - session.zone.local_offset(local) as i128;
+        session.zone.at(utc.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
+    }
+
     /// AT TIME ZONE. Attach a zone to a local timestamp or render an instant in that zone.
     pub fn timezone(self, zone: Zone) -> Res<Self> {
         let (k,v,off) = match self.0 {
-            Ts(t) => (Timestamptz,t,-zone.micros()),
-            Tz(t) => (Timestamp,t,zone.micros()),
+            Ts(t) => (Timestamptz,t,-zone.local_offset(t as i128)),
+            Tz(t) => (Timestamp,t,zone.at(t).micros()),
             _ => return Err(err("42883","expected timestamp")),
         };
         if !self.isfinite() { return infinite(k,v < 0); }

@@ -254,6 +254,19 @@ def cases():
     yield 'reader extended', parse('select a from proto_data order by a','reader'), bind([], 'reader'), execute(), sync
     yield 'reader revoke', simple('reset role; revoke select(a) on proto_data from copy_reader; set role copy_reader')
     yield 'reader cleanup', simple('reset role; revoke insert(a) on proto_data from copy_reader; drop role copy_reader')
+    # errorMissingRTE: DETAIL names the entry out of reach; HINT suggests
+    # its alias when visible, else LATERAL when that would reach it.
+    yield 'scope setup', simple('create table proto_ja(x int); create table proto_jb(y int)')
+    yield 'entry in outer join', simple('select * from proto_ja, proto_jb left join (select 1 as z) s on proto_ja.x = s.z')
+    yield 'entry by alias', simple('select proto_ja.x from proto_ja as a')
+    yield 'entry by alias outer', simple('select (select proto_ja.x from proto_jb) from proto_ja as a')
+    yield 'entry needs lateral', simple('select * from proto_ja, (select proto_ja.x) s')
+    yield 'aliased entry needs lateral', simple('select * from proto_ja a, (select proto_ja.x) s')
+    yield 'aliased entry in outer join', simple('select * from proto_ja a, proto_jb left join (select 1 as z) s on proto_ja.x = s.z')
+    yield 'joined entry needs lateral', simple('select * from proto_ja join proto_jb on true, (select proto_jb.y) s')
+    yield 'scope cleanup', simple('drop table proto_ja, proto_jb')
+    # The startup TimeZone is the session's reset value (PGC_S_CLIENT).
+    yield 'startup timezone reset', 'startup timezone'
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
 
@@ -265,7 +278,7 @@ def transcript(conn, messages):
         if kind in ('E', 'N'):
             fields = pgclient._fields(r)
             keys = 'SCMDPW'
-            if fields.get('C') == '42883' and fields.get('M', '').startswith('function '):
+            if fields.get('C') == '42883' and fields.get('M', '').startswith('function ') or fields.get('C') == '42P01':
                 keys += 'H'
             yield kind + ' ' + repr({k: fields[k] for k in keys if k in fields})
         elif kind == 'T':
@@ -295,6 +308,17 @@ def disconnect(port):
     return 'disconnected'
 
 
+def startup_zone(port):
+    lines = []
+    with pgclient.connect('127.0.0.1', port, TimeZone='Europe/Stockholm') as c:
+        lines.append('TimeZone ' + c.parameters.get('TimeZone', '?'))
+        for sql in ("show timezone", "set timezone = 'Asia/Tokyo'", "reset timezone", "show timezone",
+                    "set timezone = 'Asia/Tokyo'", "reset all", "show timezone",
+                    "set timezone = 'Asia/Tokyo'", "set timezone to default", "show timezone"):
+            lines.extend(transcript(c, [simple(sql)]))
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=os.environ.get('KRAIT_PORT', '47351'),
@@ -311,6 +335,8 @@ def main():
             lines.append('-- ' + label)
             if messages == [None]:
                 lines.append(disconnect(args.port))
+            elif messages == ['startup timezone']:
+                lines.extend(startup_zone(args.port))
             else:
                 lines.extend(transcript(c, messages))
     actual = '\n'.join(lines) + '\n'

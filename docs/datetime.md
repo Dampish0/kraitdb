@@ -41,16 +41,66 @@ postgres IntervalStyle are fixed. Years are Gregorian. The civil year before
 1 AD is 1 BC, represented internally as year zero. The first representable
 date is J0 (4714-11-24 BC). The final years are 5874897 and 294276 respectively.
 
-`Zone::UTC` is the default. `Zone::parse(name)` accepts UTC, GMT, Z and fixed
-POSIX offsets for TimeZone or AT TIME ZONE. Positive is west, so +05:30 means
-UTC minus five and a half hours. A timestamp literal such as
-`2024-02-29 13:45:00+05:30` uses ISO signs, yielding 08:15 UTC. For an explicit
-east-positive displacement use `Zone::east(seconds)`. For the seventh SQL
-argument to make_timestamptz call `Zone::parse_iso(name)`, which accepts
-east-positive numeric offsets as well as UTC+3 and the named zones.
-No IANA database, DST,
-historical rules or regional abbreviations are available. Unsupported zone
-names such as Europe/Paris return 22023 from Zone::parse.
+`Zone::UTC` is the default. A `Zone` is a fixed offset, an abbreviation, or
+an IANA zone with its rules. `Zone::setting(name)` resolves the TimeZone
+setting and returns the spelling SHOW reports, as PostgreSQL does: a bare
+number of hours is east (`3` shows `<+03>-03`), zone files are matched
+case-insensitively and shown with the file's spelling, and POSIX strings
+are shown uppercase. Abbreviations are refused there. `Zone::parse(name)`
+serves AT TIME ZONE, timezone(), date_trunc and make_timestamptz: it tries
+the abbreviation table, then UTC/GMT/Z and fixed POSIX offsets, then zone
+files, then POSIX strings, else `22023 time zone "X" not recognized`. POSIX
+offsets are positive west, so +05:30 means UTC minus five and a half hours.
+A literal such as `2024-02-29 13:45:00+05:30` uses ISO signs, yielding 08:15
+UTC. For an explicit east-positive displacement use `Zone::east(seconds)`;
+`Zone::parse_iso(name)` adds east-positive numeric offsets for
+make_timestamptz.
+
+### Named zones
+
+Zones are read at run time from compiled TZif files (RFC 8536, versions 1-3)
+under `/usr/share/zoneinfo`, or the directory given by `kraitd
+--timezone-dir DIR`, as PostgreSQL built `--with-system-tzdata` does.
+Version 2+ files use the 64-bit section; instants after the last transition
+follow the POSIX TZ footer, so DST rules continue past 2037. Parsing is
+total: a truncated or corrupt file, leap-second data, files over 1 MiB, more
+than 65536 transitions or out-of-range offsets are refused (the zone is then
+"not recognized"). Names must be at most 255 bytes of letters, digits,
+`_-+` and `/`, with no empty or dot-led component. A zone file is parsed
+once per real file (links share it) and kept for the life of the process,
+so that memory is bounded by the directory. Lookups by spelling, hits and
+misses alike, are memoized in a map of at most 8192 entries that is
+cleared when full; file I/O runs outside its lock. A POSIX string (at most
+255 bytes) is never cached: its rule travels inside the `Zone` value in 15
+bytes, and only its abbreviations are interned, at most 4096. Past that
+cap a new POSIX zone still works but prints numeric offsets for TZ. No
+lookup fails because a cache is full. The engine parses a zone argument of
+timezone() and date_trunc() once per statement while it repeats.
+
+Local times map to UTC with PostgreSQL's DetermineTimeZoneOffset rule: a
+time in a spring-forward gap uses the offset before the gap (02:30 becomes
+03:30 summer time); a repeated autumn hour uses the standard offset. Input
+literals may carry a zone name (`2024-07-01 12:00 Europe/Stockholm`) or an
+abbreviation from PostgreSQL 17's Default set (195 entries, compiled in;
+`MSK` and other dynamic entries take their zone's meaning at that instant).
+`timestamp` and `date` input ignore a zone name, as in PostgreSQL. `to_char`
+TZ/tz print the zone's abbreviation for that instant and OF its offset.
+to_timestamp's TZ accepts what PostgreSQL 17 does: the longest abbreviation
+that starts the text (`ESTX` reads as EST), else a numeric offset as for OF
+(`5` is +05). A zone name is `22007 invalid value "..." for "TZ"` with
+DETAIL `Time zone abbreviation is not recognized.`
+The engine exposes `zone_names(now)` and `zone_abbrevs(now)` as the
+`pg_timezone_names` and `pg_timezone_abbrevs` views; files that fail to load
+are left out. `session.parse_timetz(text)` follows DecodeTimeOnly: no zone
+means the session zone's offset for the current date; an abbreviation is
+its fixed offset (dynamic ones for today); a zone name or POSIX string with
+a single offset (`Etc/GMT+5`, `Etc/UTC`, `XXX3`) uses it, as
+pg_get_timezone_offset does, while one that changes offset needs a date in
+the text to choose one, else 22007.
+
+Results follow the host's tzdata, so a zone whose rules changed between
+releases can differ from a PostgreSQL built against another tzdata
+version.
 
 The parser accepts common numeric dates, English month and weekday names,
 Julian and year-day dates, ISO and compact clocks, numeric displacements,

@@ -34,6 +34,9 @@ pub struct Settings {
     /// Clones across savepoints and nested calls share session-local values.
     pub(super) counters: std::sync::Arc<std::sync::Mutex<sequence::Session>>,
     application: String,
+    /// Session defaults from the role and the startup packet, which RESET
+    /// returns to, as PostgreSQL's reset values from PGC_S_USER and PGC_S_CLIENT.
+    resets: Arc<BTreeMap<String,String>>,
     pub zone: types::Zone,
     timeout: i64,
     pub lock_timeout: u64,
@@ -66,7 +69,7 @@ impl Settings {
         let mut values = BTreeMap::new();
         for (k,v) in DEFAULTS { values.insert(k.to_string(), v.to_string()); }
         values.insert("application_name".to_string(),application.to_string());
-        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, standby: false, queried: false }
+        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "krait".to_string(), login: "krait".to_string(), user: "krait".to_string(), database: "krait".to_string(), pid: 1, port: 5432, values: Arc::new(values), application: application.to_string(), resets: Arc::new(BTreeMap::new()), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, standby: false, queried: false }
     }
 
     pub fn connection(&mut self, enabled: bool, suites: &str, encrypted: bool, cipher: &str, addr: String, port: u16) {
@@ -101,6 +104,26 @@ impl Settings {
 
     pub fn isolation(&self) -> &str {
         self.values.get("transaction_isolation").map_or("read committed", |v| v.as_str())
+    }
+
+    /// TimeZone from the startup packet; PostgreSQL refuses the login if it is invalid.
+    pub fn set_time_zone(&mut self, value: &str) -> Result<(),SqlError> {
+        self.set_default("TimeZone",value)
+    }
+
+    /// Set a parameter and make the value what RESET returns to.
+    pub fn set_default(&mut self, name: &str, value: &str) -> Result<(),SqlError> {
+        self.run("set",name,Some(value))?;
+        if let Some((key,_)) = DEFAULTS.iter().find(|(k,_)| k.eq_ignore_ascii_case(name)) {
+            let mut next = (*self.resets).clone();
+            next.insert(key.to_string(),value.to_string());
+            self.resets = Arc::new(next);
+        }
+        Ok(())
+    }
+
+    pub fn time_zone(&self) -> String {
+        self.values.get("TimeZone").cloned().unwrap_or_else(|| "UTC".to_string())
     }
 
     pub fn set_isolation(&mut self, value: &str) -> Result<(),SqlError> {
@@ -170,6 +193,8 @@ impl Settings {
             reset.change("transaction_isolation",self.isolation());
             reset.counters = self.counters.clone();
             if self.read_only() { reset.change("transaction_read_only","on"); }
+            for (k,v) in self.resets.iter() { reset.run("set",k,Some(v))?; }
+            reset.resets = self.resets.clone();
             *self = reset;
             return Ok(QueryResult::command("RESET".to_string()));
         }
@@ -182,7 +207,12 @@ impl Settings {
             r.rows.push(vec![self.values.get(key).cloned()]);
             return Ok(r);
         }
-        let raw = input.unwrap_or(if key == "application_name" { &self.application } else { default });
+        let resets = self.resets.clone();
+        let raw = match (input, resets.get(key)) {
+            (Some(v), _) => v,
+            (None, Some(v)) => v.as_str(),
+            (None, None) => if key == "application_name" { &self.application } else { default },
+        };
         let bad = || SqlError::new("22023", format!("invalid value for parameter \"{}\": \"{}\"", key,raw));
         let lower = raw.to_ascii_lowercase();
         let value = match key {
@@ -196,8 +226,10 @@ impl Settings {
                 lower
             }
             "TimeZone" => {
-                self.zone = types::Zone::parse(raw).map_err(|_| bad())?;
-                raw.to_string()
+                // SHOW reports the canonical spelling, as PostgreSQL does.
+                let (zone, shown) = types::Zone::setting(raw).ok_or_else(bad)?;
+                self.zone = zone;
+                shown
             }
             "DateStyle" => {
                 for part in lower.split(',') {

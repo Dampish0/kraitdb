@@ -194,7 +194,11 @@ fn temporal(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     let value = match (name,a) {
         ("now" | "transaction_timestamp" | "current_timestamp" | "current_date" | "localtime" | "localtimestamp",[]) =>
             db.clock()?.parse(ty.temporal().ok_or_else(bad)?,"now")?,
-        ("current_time",[]) => return Ok(Timetz(db.clock()?.parse(types::TimeKind::Time,"now")?,z)),
+        ("current_time",[]) => {
+            let clock = db.clock()?;
+            let zone = clock.parse(types::TimeKind::Timestamptz,"now")?.timetz_zone(clock);
+            return Ok(Timetz(clock.parse(types::TimeKind::Time,"now")?,zone));
+        }
         ("clock_timestamp",[]) => types::Clock::new(z,micros()?)?.parse(types::TimeKind::Timestamptz,"now")?,
         ("statement_timestamp",[]) => types::Clock::new(z,db.stmt_start)?.parse(types::TimeKind::Timestamptz,"now")?,
         ("+",[Temporal(x),Int4(n)]) | ("+",[Int4(n),Temporal(x)]) => x.add_days(*n)?,
@@ -204,12 +208,12 @@ fn temporal(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
         ("-",[Temporal(x),Temporal(y)]) => x.sub(*y,z)?,
         ("*",[Temporal(x),Float8(n)]) | ("*",[Float8(n),Temporal(x)]) => x.mul(*n)?,
         ("/",[Temporal(x),Float8(n)]) => x.div(*n)?,
-        ("timezone",[Text(zone),Temporal(x)]) => x.timezone(Zone::parse(zone)?)?,
+        ("timezone",[Text(zone),Temporal(x)]) => x.timezone(named_zone(db,zone)?)?,
         ("age",[Temporal(x)]) => db.clock()?.age(*x)?,
         ("age",[Temporal(x),Temporal(y)]) => x.age(*y,z)?,
         ("date_bin",[Temporal(step),Temporal(x),Temporal(origin)]) => x.date_bin(*step,*origin)?,
         ("date_trunc",[Text(field),Temporal(x)]) => x.date_trunc(field,z)?,
-        ("date_trunc",[Text(field),Temporal(x),Text(zone)]) => x.date_trunc(field,Zone::parse(zone)?)?,
+        ("date_trunc",[Text(field),Temporal(x),Text(zone)]) => x.date_trunc(field,named_zone(db,zone)?)?,
         ("date_part",[Text(field),Temporal(x)]) => return Ok(x.date_part(field,z)?.map(Float8).unwrap_or(Null)),
         ("extract",[Text(field),Temporal(x)]) => return Ok(match x.extract(field,z)? {
             Some((v,_)) => Number(types::Numeric::parse(&v)?), None => Null,
@@ -321,6 +325,17 @@ fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
         }
         _ => return Err(bad()),
     })
+}
+
+/// A zone argument is usually constant: parse it once per statement.
+fn named_zone(db: &Engine, name: &str) -> Res<Zone> {
+    let mut memo = db.zone_memo.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((text,zone)) = memo.as_ref() {
+        if text == name { return Ok(*zone); }
+    }
+    let zone = Zone::parse(name)?;
+    *memo = Some((name.to_string(),zone));
+    Ok(zone)
 }
 
 pub(super) fn compile(db: &Engine, pattern: &str, flags: &str) -> Res<std::sync::Arc<regex::Regex>> {

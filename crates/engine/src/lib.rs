@@ -120,6 +120,8 @@ impl QueryResult {
 pub struct Engine {
     pub settings: Settings,
     patterns: std::sync::Mutex<regex::Cache>,
+    /// The last zone named in timezone() or date_trunc() this statement.
+    zone_memo: std::sync::Mutex<Option<(String,types::Zone)>>,
     tx_start: i64,
     stmt_start: i64,
     temporary: Temporary,
@@ -401,7 +403,7 @@ impl Engine {
         let (tables, spaces, objects) = definition::load(&tx, None)?;
         let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
             defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
-            patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, reserved, admin: false, changed_catalog:false,
+            patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false,
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
             locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, stale: false, dirty: false, params: None, cancel: None };
         engine.upgrade_owners()?;
@@ -536,6 +538,7 @@ impl Engine {
         self.runtime.take_notices();
         self.stmt_start = micros()?;
         self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
+        self.zone_memo = std::sync::Mutex::new(None);
         let standalone = self.batch.get_mut().is_none();
         self.begin_batch()?;
         // A successful rollback invalidates the statement-start mark.
