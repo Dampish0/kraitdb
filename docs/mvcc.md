@@ -20,9 +20,15 @@ changes to indexes and definitions.
   top-level barrier, cannot change the columns or tables an open RR
   reader sees. A commit that changed nothing leaves the CSN alone, so it
   does not invalidate RR cuts.
-* SERIALIZABLE takes the installer lease before reading and retains it.
-  Transactions using that mode run in series. There is no SSI (see
-  [remaining work](#remaining-work)).
+* SERIALIZABLE runs on snapshots and private write sets with
+  [Serializable Snapshot Isolation](#serializable-snapshot-isolation)
+  (Cahill/Ports/Fekete predicate locking): disjoint transactions execute
+  concurrently, and dangerous rw-antidependency structures raise `40001`
+  ("could not serialize access due to read/write dependencies among
+  transactions"). When snapshots are disabled or a statement falls back to
+  the serialized path (DDL, triggers, COPY, effectful routines), the
+  transaction takes the installer lease and still checks concurrent
+  SERIALIZABLE readers at commit.
 * In an explicit transaction, a portal materializes once and retains a guard
   while there are unread rows. Resume returns
   the remaining values from that execution, including after an RC refresh
@@ -234,19 +240,58 @@ throughput near 1 / 5.4 ms. Group commit cannot lift that bound (it
 would help workloads without a hot row), needs the flush moved out of
 the lease with image publication ordered behind it, and is not built.
 
+## Serializable snapshot isolation
+
+`crates/store/src/ssi.rs` implements PostgreSQL-style SSI per database
+(`locks::Manager.ssi`). Only `SERIALIZABLE` transactions register an
+`Sxact`, keeping the same CSN snapshot cut as `REPEATABLE READ`.
+
+* **Predicate locks (`SIReadLock`).** Heap scans (`visit`/`scan_checked`)
+  and non-btree index probes lock the whole relation; point lookups
+  (`get`/`lock_row`) lock logical `(relation, generation, slot)` tuples;
+  btree `range` scans lock order-preserving encoded key ranges
+  `RangePred`. More than 64 tuple locks on a relation promote to the
+  relation; more than 64 ranges on an index promote to `IndexAll`.
+  `pg_locks` reports active entries with `mode = 'SIReadLock'`.
+* **Conflict tracking.** Concurrent `Sxact` pairs (neither committed
+  before the other's snapshot) record `from --rw--> to` edges both when
+  a write hits an existing SIREAD lock and when a read hits a concurrent
+  committed writer's retained `WriteSet` (more than 256 tuples or keys
+  promote to relation/index-wide writes). Committed transactions retain
+  their write sets until no active `SERIALIZABLE` transaction holds an
+  older snapshot; `out_to_committed_first` preserves the pivot flag
+  even after the earlier peer is garbage-collected.
+* **Eager failure timing.** Matching PostgreSQL 17, a doomed reader
+  raises `40001` immediately on its read, and a pivot writer with both
+  a live `in_conflict` and a committed `out_conflict` raises `40001`
+  immediately on `check_write` (in `append_private`) or at
+  `stage_commit` before WAL publication. Once a transaction hits `40001`,
+  `Session::poisoned` stays set until transaction end so a `ROLLBACK TO
+  SAVEPOINT` cannot silently bypass SSI. `finalize_commit` runs under
+  the installer lease once publication succeeds; rollback, errors and
+  disconnect call `abort` and release all locks immediately.
+* **Deviations.** Non-`SERIALIZABLE` transactions do not participate in
+  SSI (matching PostgreSQL). Tuple-level granularity avoids heap-page
+  false positives on disjoint rows of the same table. On a `SERIALIZABLE`
+  journal overflow on the serialized fallback path, the write set
+  promotes to `WriteSet::everything()`.
+
+## pgbench scaling on `w17-ssi`
+
+PostgreSQL 17.11 `pgbench` (`-n -c N -j min(N,4) -T 10 -M prepared`),
+default 256 MiB snapshot budget, 0 failed transactions and exact balance
+sums across all four tables at both scales:
+
+| Scale | Workload | c=1 TPS | c=4 TPS | c=16 TPS |
+|---|---|---|---|---|
+| 1 | select-only (`-S`) | 1,990.2 | 7,075.2 | 18,198.7 |
+| 1 | TPC-B | 129.7 | 246.4 | 237.5 |
+| 10 | select-only (`-S`) | 1,672.1 | 5,857.8 | 5,887.8 |
+| 10 | TPC-B | 109.8 | 131.5 | 128.6 |
+
 ## Remaining work
 
-SERIALIZABLE continues to serialize: the lease is taken before the
-first read, so classic anomalies (write skew, the read-only receipts
-anomaly) cannot occur, but non-conflicting serializable transactions
-also wait for each other instead of raising `40001`. SSI would hook in
-at three seams: reads through a snapshot `Txn` (`get`/`visit`/index
-fetches) would record SIREAD targets per relation, page and tuple with
-promotion under a fixed memory bound; private edits and key
-reservations would check those targets for rw-conflicts in; and the
-commit path in `rattled/src/batch.rs`, already ordered by the installer
-lease, would run the Cahill/Ports dangerous-structure test and keep
-committed transactions' conflict summaries until no overlapping
-transaction remains. Wave 3
-must persist identities and generations in a versioned format before
-replacing the bridge or sending logical edits to replicas.
+Wave 3 must persist identities and generations in a versioned format
+before replacing the bridge or sending logical edits to replicas.
+Write scaling beyond a single commit `fdatasync` per installer lease
+awaits group commit (M4).

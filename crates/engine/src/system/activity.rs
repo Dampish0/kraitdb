@@ -67,6 +67,11 @@ impl Engine {
                 Row(..) | Key(..) => {}
             }
         }
+        for pred in manager.ssi.report() {
+            let slot = pred.slot.and_then(|n| i32::try_from(n).ok());
+            let kind = if slot.is_some() { "tuple" } else { "relation" };
+            out.push(LockRow { database, kind, rel: Some(pred.rel), slot, xid: None, pid: pred.pid, mode: locks::SI_READ, granted: true });
+        }
     }
 
     pub(crate) fn statistics(&self, node: &repl::Node, rows: &mut Rows, name: &str, waits: &[(u32,&'static str)]) -> Result<(), SqlError> {

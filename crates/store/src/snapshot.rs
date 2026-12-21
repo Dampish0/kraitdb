@@ -472,8 +472,7 @@ impl SnapshotGuard {
         Ok(())
     }
 
-    pub(crate) fn range<F>(&self, rel: u32, lo: Bound, hi: Bound, dir: Direction, mut visit: F)
-        -> Result<(),SqlError> where F: FnMut(&[u8],Tid) -> Result<bool,SqlError> {
+    pub(crate) fn range_pred(&self, rel: u32, lo: Bound, hi: Bound) -> Result<crate::ssi::RangePred,SqlError> {
         let index = self.0.image.indexes.get(&rel).ok_or_else(corrupt)?;
         let edge = |b: Bound| -> Result<Option<Vec<u8>>,SqlError> {
             match b {
@@ -481,22 +480,29 @@ impl SnapshotGuard {
                 Bound::Included(v) | Bound::Excluded(v) => Ok(Some(btree::encode(&index.spec.columns,v)?)),
             }
         };
-        let low = edge(lo)?;
-        let high = edge(hi)?;
+        let lo_inc = !matches!(lo, Bound::Excluded(_));
+        let hi_inc = !matches!(hi, Bound::Excluded(_));
+        Ok(crate::ssi::RangePred { low: edge(lo)?, lo_inc, high: edge(hi)?, hi_inc })
+    }
+
+    pub(crate) fn range<F>(&self, rel: u32, lo: Bound, hi: Bound, dir: Direction, mut visit: F)
+        -> Result<(),SqlError> where F: FnMut(&[u8],Tid) -> Result<bool,SqlError> {
+        let index = self.0.image.indexes.get(&rel).ok_or_else(corrupt)?;
+        let pred = self.range_pred(rel, lo, hi)?;
         let backward = dir == Direction::Backward;
-        let start = low.as_ref().map_or(0, |a| index.pairs.page(&(a.clone(),(0,0))));
+        let start = pred.low.as_ref().map_or(0, |a| index.pairs.page(&(a.clone(),(0,0))));
         let mut pages = index.pairs.0.iter().skip(start);
         while let Some(p) = if backward { pages.next_back() } else { pages.next() } {
             let mut rows = p.items.iter();
             while let Some(((k,tid),_)) = if backward { rows.next_back() } else { rows.next() } {
-                if let Some(a) = &low {
-                    if k < a || (matches!(lo,Bound::Excluded(_)) && k.starts_with(a)) {
+                if let Some(a) = &pred.low {
+                    if k < a || (!pred.lo_inc && k.starts_with(a)) {
                         if backward { return Ok(()); }
                         continue;
                     }
                 }
-                if let Some(b) = &high {
-                    if k >= b && (!k.starts_with(b) || matches!(hi,Bound::Excluded(_))) {
+                if let Some(b) = &pred.high {
+                    if k >= b && (!k.starts_with(b) || !pred.hi_inc) {
                         if !backward { return Ok(()); }
                         continue;
                     }

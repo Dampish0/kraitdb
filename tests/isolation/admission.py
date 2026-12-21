@@ -228,11 +228,24 @@ def main(port):
         blocked(w)
         ok(a, "rollback")
         assert drain(w) == ["ALTER TABLE"]
-        ok(a, "begin isolation level serializable")
+        ok(a, "begin isolation level serializable; select i from fifo")
         send(w, "delete from fifo")
-        blocked(w)
-        ok(a, "commit")
         assert drain(w) == ["DELETE 1"]
+        ok(a, "commit")
+        # After a savepoint rollback following 40001, SSI stays poisoned until ROLLBACK.
+        ok(b, "rollback")
+        ok(w, "create table ssi_a(k int primary key, v int); create table ssi_b(k int primary key, v int)")
+        ok(w, "insert into ssi_a values (1,10); insert into ssi_b values (1,20)")
+        ok(a, "begin isolation level serializable; select v from ssi_b where k=1")
+        ok(b, "begin isolation level serializable; select v from ssi_b where k=1; update ssi_a set v=11 where k=1; commit")
+        ok(a, "select v from ssi_a where k=1; savepoint sp")
+        send(a, "update ssi_b set v=21 where k=1")
+        assert drain(a) == ["40001"]
+        ok(a, "rollback to savepoint sp")
+        send(a, "select v from ssi_a where k=1")
+        assert drain(a) == ["40001"]
+        ok(a, "rollback")
+        ok(w, "drop table ssi_a; drop table ssi_b")
         ok(w, "drop table fifo")
         schema_pin(connect)
         barrier_retry(connect)

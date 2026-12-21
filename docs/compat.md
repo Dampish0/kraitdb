@@ -84,14 +84,16 @@ after rollback or crash. Transactions get their ID at the first write
 (txid_current, backend_xid); pg_current_xact_id returns bigint, not
 xid8. pg_locks and Lock wait events follow PostgreSQL's
 transactionid/tuple shape. A stale RR upgrade to serialized execution
-can still raise `40001` on unrelated changes. SERIALIZABLE retains
-exclusive writer admission. SSI remains open.
+can still raise `40001` on unrelated changes. SERIALIZABLE runs
+concurrently with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolation),
+raising `40001` on write skew, phantom write skew, read-only anomalies
+and 3-transaction rw-cycles while reporting `SIReadLock` in `pg_locks`.
 
-The [isolation runner](../tests/isolation/run.py) matched all 1,733
-steps in 164 schedules recorded on PostgreSQL 17.11, including
-sequences, upserts in both orders under RC and RR, transaction IDs and
-wait events. The admission test also drained 1,000 jobs exactly once
-across eight workers.
+The [isolation runner](../tests/isolation/run.py) matched all 1,996
+steps in 195 schedules recorded on PostgreSQL 17.11, including
+sequences, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
+schedules, transaction IDs and wait events. The admission test also
+drained 1,000 jobs exactly once across eight workers.
 
 ## Databases
 

@@ -23,6 +23,7 @@ pub const KEY_SHARE: u8 = 1;
 pub const SHARE: u8 = 4;
 pub const NO_KEY: u8 = 5;
 pub const UPDATE: u8 = 6;
+pub const SI_READ: u8 = 8;
 
 fn conflicts(a:u8,b:u8) -> bool {
     match (a.min(b),a.max(b)) {
@@ -46,7 +47,7 @@ pub fn name(mode:u8) -> &'static str {
     match mode {
         0 => "AccessShareLock", 1 => "RowShareLock", 2 => "RowExclusiveLock",
         3 => "ShareUpdateExclusiveLock", 4 => "ShareLock", 5 => "ShareRowExclusiveLock",
-        6 => "ExclusiveLock", _ => "AccessExclusiveLock",
+        6 => "ExclusiveLock", 8 => "SIReadLock", _ => "AccessExclusiveLock",
     }
 }
 
@@ -130,6 +131,7 @@ impl State {
 pub struct Manager {
     state: Mutex<State>,
     image: Mutex<Option<SnapshotGuard>>,
+    pub ssi: Arc<crate::ssi::Manager>,
 }
 
 impl Manager {

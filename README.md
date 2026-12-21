@@ -24,7 +24,7 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M0: skeleton | Bazel module, pinned toolchain, `rattled` accepts connections | ✅ |
 | M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
 | M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md), upserts, [sequences](docs/dml.md#sequences), early transaction IDs, [row locks](docs/locks.md) and [hash, GIN and GiST](docs/indexes.md); SERIALIZABLE still runs in series (no SSI) |
+| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | ✅ [Private writers](docs/mvcc.md), [SSI](docs/mvcc.md#serializable-snapshot-isolation), upserts, [sequences](docs/dml.md#sequences), early transaction IDs, [row locks](docs/locks.md) and [hash, GIN and GiST](docs/indexes.md) |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | Operations | [WAL archiving, point-in-time recovery, pg_basebackup and activity](docs/backup.md) | Experimental |
 | Databases | [Several databases per cluster: CREATE/ALTER/DROP DATABASE, templates, login routing, CONNECT privilege](docs/databases.md) | Experimental |
@@ -32,13 +32,13 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Disjoint writers can execute concurrently. SERIALIZABLE retains exclusive writer admission.
+Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Disjoint writers execute concurrently, including under `SERIALIZABLE` with predicate-locking SSI.
 
 See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
 
 See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, [hash, GIN and GiST indexes](docs/indexes.md), savepoints, upserts, deferrable constraints and exclusion constraints. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
 
-PostgreSQL 17.11 and durable rattleDB passed all 8,953 [end-to-end statements](tests/e2e) in 103 files and 133 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,882 of 3,919 statements. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 182 schedules.
+PostgreSQL 17.11 and durable rattleDB passed all 8,953 [end-to-end statements](tests/e2e) in 103 files and 133 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,882 of 3,919 statements. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 195 schedules.
 
 Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 

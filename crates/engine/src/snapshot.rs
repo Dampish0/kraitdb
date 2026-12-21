@@ -34,6 +34,7 @@ impl Engine {
                 return Err(e);
             }
             writer.temp = std::mem::take(&mut old.temp);
+            writer.attach_ssi(old.ssi_session());
             for ((_,mark,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
             *old = writer;
         }
@@ -59,6 +60,15 @@ impl Engine {
     pub fn participate(&mut self,client:store::locks::Client,write:bool) -> Result<(),SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.participate(client,write);
         Ok(())
+    }
+
+    pub fn attach_ssi(&mut self, session: Option<store::ssi::Session>) -> Result<(),SqlError> {
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.attach_ssi(session);
+        Ok(())
+    }
+
+    pub fn ssi_write_set(&self, prior: Option<&SnapshotGuard>) -> store::ssi::WriteSet {
+        self.tx().map_or_else(|_| store::ssi::WriteSet::everything(), |t| t.write_set(prior))
     }
 
     pub fn clear_probe(&mut self) {

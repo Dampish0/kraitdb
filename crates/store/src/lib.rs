@@ -7,6 +7,7 @@ mod replication;
 mod txn;
 mod spaces;
 pub mod locks;
+pub mod ssi;
 mod private;
 mod sequence;
 mod steps;

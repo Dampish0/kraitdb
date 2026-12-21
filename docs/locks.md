@@ -44,7 +44,10 @@ explicit transactions. The default is ACCESS EXCLUSIVE. Ordinary
 scans request ACCESS SHARE, locking scans ROW SHARE and modifications
 ROW EXCLUSIVE. Schema changes take a coarse database-wide barrier.
 Serialized operations exclude private writers before claiming the
-physical installer. SERIALIZABLE takes this path. There is no SSI.
+physical installer. SERIALIZABLE runs on snapshots and private write
+sets with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolation),
+only taking the installer lease when a statement falls back to the
+serialized path.
 
 ## What runs privately
 
@@ -57,8 +60,7 @@ exclusive writer admission through transaction end. That includes any
 statement that fires a trigger, writes through views, referential
 actions (CASCADE, SET NULL, SET DEFAULT), TRUNCATE, COPY FROM, DO,
 CALL, effectful functions, row security policies that call them,
-SERIALIZABLE transactions and DDL. The classifier errs toward
-serializing.
+and DDL. The classifier errs toward serializing.
 
 An upsert follows PostgreSQL's speculative insertion. It reserves the
 arbiter keys (waiting for an in-progress inserter), probes the latest
@@ -132,7 +134,9 @@ strengths) and waits with ShareLock on a holder's `transactionid`; later
 waiters wait on the `tuple` lock. A unique-key waiter waits on the
 inserter's `transactionid`. Relation grants and requests are listed
 with their modes; internal schema and writer admission are omitted.
-Tuple page holds the logical slot. pg_stat_activity reports the same
+Tuple page holds the logical slot. Active `SERIALIZABLE` predicate
+locks appear with `mode = 'SIReadLock'` and `granted = true`.
+pg_stat_activity reports the same
 waits as wait_event_type `Lock` with wait_event `transactionid`, `tuple`
 or `relation`. A transaction gets its ID at its first write, row lock,
 key reservation or txid_current(), as in PostgreSQL, and reports it as

@@ -50,6 +50,9 @@ pub struct Batch<'a> {
     pinned: Option<SnapshotGuard>,
     /// The effect summary matching the definitions of an RR cut.
     pinned_effects: Option<Arc<Effects>>,
+    /// Active SSI transaction ID (when isolation level is SERIALIZABLE).
+    sxid: Option<u64>,
+    ssi_poisoned: Arc<AtomicBool>,
     force: bool,
     vacuum: bool,
     pub capture_portal: bool,
@@ -70,7 +73,7 @@ impl<'a> Batch<'a> {
             local: engine::Temporary::default(), settings: engine::Settings::new(""),
             saved: None, refresh: true, shared, space, admin, canceled_wait: false,
             status: b'I', begin_lsn: 0, lease: None, db: None, version: 0, cluster: 0,
-            ddl: false, registered: false, pinned: None, pinned_effects: None, force: false,
+            ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false,
             vacuum: false, capture_portal: false, implicit_block: false,
             portal_pin: None, charge: 0, attached: false, command: 0,
             was_standby: false, invalid: false, cancel,
@@ -143,10 +146,17 @@ impl<'a> Batch<'a> {
         }
     }
 
+    fn abort_ssi(&mut self) {
+        if let Some(id) = self.sxid.take() {
+            self.space.locks.ssi.abort(id);
+        }
+        self.ssi_poisoned = Arc::new(AtomicBool::new(false));
+    }
+
     fn client(&self,stream:&Arc<TcpStream>) -> Client {
         Client { manager:self.space.locks.clone(), pid:self.settings.pid,
             timeout:self.settings.lock_timeout, deadlock:self.settings.deadlock_timeout,
-            repeatable:self.settings.isolation()=="repeatable read",
+            repeatable:matches!(self.settings.isolation(),"repeatable read"|"serializable"),
             check:Some(Arc::new(Probe(stream.clone(),self.settings.clone(),self.cancel.clone()))) }
     }
 
@@ -188,7 +198,7 @@ impl<'a> Batch<'a> {
             client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
         }
         let force = std::mem::take(&mut self.force);
-        let eligible = !force && self.settings.isolation() != "serializable" && (control || data);
+        let eligible = !force && (control || data);
         let mut root = self.space.lock();
         let mut read = eligible && (root.image.is_some() || self.pinned.is_some());
         let mut private = false;
@@ -236,12 +246,17 @@ impl<'a> Batch<'a> {
             self.cluster = root.cluster;
         }
         let view = if keep { None } else { root.image.clone() };
-        if read && data && self.settings.isolation() == "repeatable read" && self.pinned.is_none() {
+        let repeatable = matches!(self.settings.isolation(), "repeatable read" | "serializable");
+        if read && data && repeatable && self.pinned.is_none() {
             self.charge = view.as_ref().ok_or_else(missing)?.bytes();
             root.rr_bytes = root.rr_bytes.checked_add(self.charge).ok_or_else(missing)?;
             root.peak_rr = root.peak_rr.max(root.rr_bytes);
             self.pinned = view.clone();
             self.pinned_effects = Some(root.effects.clone());
+            if self.settings.isolation() == "serializable" && self.sxid.is_none() {
+                let csn = view.as_ref().ok_or_else(missing)?.changes().csn;
+                self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, csn));
+            }
         }
         drop(root);
         let db = self.db.as_mut().ok_or_else(missing)?;
@@ -256,6 +271,15 @@ impl<'a> Batch<'a> {
             if let Some(image) = view { db.pin(image)?; }
             db.participate(Client { check:None,..client },private)
         } else { db.install(view) };
+        if began.is_ok() {
+            if let Some(id) = self.sxid {
+                db.attach_ssi(Some(store::ssi::Session {
+                    manager: self.space.locks.ssi.clone(),
+                    id,
+                    poisoned: self.ssi_poisoned.clone(),
+                }))?;
+            }
+        }
         if first { db.attach(&mut self.local); self.attached = true; }
         began
     }
@@ -334,8 +358,14 @@ impl<'a> Batch<'a> {
     /// Also returns the WAL position covering the batch's counter values.
     fn decide(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(u64,u64),SqlError> {
         let client = stream.map(|s| self.client(s));
+        let serializable = self.settings.isolation() == "serializable";
+        let mut ssi_staged = None;
         let db = self.db.as_mut().ok_or_else(missing)?;
         if commit && self.lease.is_none() && db.pending() {
+            if self.ssi_poisoned.load(Ordering::Relaxed) {
+                db.end_batch(false)?;
+                return Err(store::ssi::rw_conflict());
+            }
             let installed = (|| {
                 let client = client.ok_or_else(missing)?;
                 // Deferred FK checks may need to wait for an uncommitted
@@ -346,6 +376,7 @@ impl<'a> Batch<'a> {
                     if !db.snapshot_denied() { return Err(e); }
                     client.acquire(Resource::Writers,locks::EXCLUSIVE,locks::WAIT,"writers")?;
                 }
+                let writes = if serializable { Some(db.ssi_write_set(None)) } else { None };
                 // Nothing is installed yet, so a cancel or disconnect
                 // while queued for the installer simply rolls back.
                 self.lease = Some(self.shared.gate.enter(|| client.check.as_ref().map_or(Ok(()),|c|c.check()))?);
@@ -356,6 +387,11 @@ impl<'a> Batch<'a> {
                 if self.version != root.version { return Err(locks::stale()); }
                 let view = root.image.clone();
                 drop(root);
+                if let Some(writes) = writes {
+                    let id = self.sxid.ok_or_else(missing)?;
+                    self.space.locks.ssi.stage_commit(id, writes).map_err(|e| { self.sxid = None; e })?;
+                    ssi_staged = Some(id);
+                }
                 self.begin_lsn = self.space.store.position()?;
                 db.install(view)
             })();
@@ -363,6 +399,20 @@ impl<'a> Batch<'a> {
         }
         let covered = db.take_sequence_lsn();
         if self.lease.is_none() {
+            if commit {
+                if self.ssi_poisoned.load(Ordering::Relaxed) {
+                    db.end_batch(false)?;
+                    return Err(store::ssi::rw_conflict());
+                }
+                if let Some(id) = self.sxid.take() {
+                    if let Err(e) = self.space.locks.ssi.stage_commit(id, store::ssi::WriteSet::default()) {
+                        db.end_batch(false)?;
+                        return Err(e);
+                    }
+                    let csn = self.space.lock().csn;
+                    self.space.locks.ssi.finalize_commit(id, csn);
+                }
+            }
             db.end_batch(commit)?;
             return Ok((0,covered));
         }
@@ -385,7 +435,27 @@ impl<'a> Batch<'a> {
             // the backoff and for pinned roots to leave room.
             let full = prior.is_none() && (changed || self.was_standby || self.vacuum ||
                 (csn >= root.retry && space.budget.live().saturating_add(root.want) <= limit));
+            let base_csn = root.csn;
             drop(root);
+            if commit && serializable && ssi_staged.is_none() && !self.ddl {
+                if self.ssi_poisoned.load(Ordering::Relaxed) {
+                    return Err(store::ssi::rw_conflict());
+                }
+                let id = match self.sxid {
+                    Some(id) => id,
+                    None if decided => {
+                        let id = space.locks.ssi.begin(self.settings.pid, base_csn);
+                        self.sxid = Some(id);
+                        id
+                    }
+                    None => 0,
+                };
+                if id != 0 {
+                    let writes = if decided { db.ssi_write_set(prior.as_ref()) } else { store::ssi::WriteSet::default() };
+                    space.locks.ssi.stage_commit(id, writes).map_err(|e| { self.sxid = None; e })?;
+                    ssi_staged = Some(id);
+                }
+            }
             let attempt = decided && limit != 0 && !shared.node.standby() && (prior.is_some() || full);
             let image = if attempt {
                 image_or_none(db.candidate(prior.as_ref(),&space.budget,csn,version))
@@ -403,6 +473,10 @@ impl<'a> Batch<'a> {
             Ok(end) => end,
             Err(e) => { for s in shared.all() { s.lock().offline = true; } return Err(e); }
         };
+        if let Some(id) = ssi_staged.take() {
+            space.locks.ssi.finalize_commit(id, csn);
+            self.sxid = None;
+        }
         if decided {
             // Durable now: a failure here disables the image, never the commit.
             if let Some(Err(e)) = image.as_mut().map(|view| view.seal(end)) {
@@ -470,6 +544,7 @@ impl<'a> Batch<'a> {
                 if matches!(e.code,"08007"|"58030"|"55000"|"XX001") { root.offline = true; }
             }
         }
+        self.abort_ssi();
         self.ddl = false;
         self.vacuum = false;
         self.space.locks.end(self.settings.pid);

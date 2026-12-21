@@ -39,12 +39,20 @@ create table iso_ident(id int generated always as identity primary key, v int);
 create extension if not exists btree_gist;
 create table iso_room(room int, during int4range, exclude using gist (room with =, during with &&));
 create table iso_hash(k int, exclude using hash (k with =));
-create table iso_late(r int4range, exclude using gist (r with &&) deferrable initially deferred)
+create table iso_late(r int4range, exclude using gist (r with &&) deferrable initially deferred);
+create table iso_a(k int primary key, v int);
+create table iso_b(k int primary key, v int);
+create table iso_c(k int primary key, v int)
 """
 CLEAN = ("drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
          "drop table iso_pair; drop sequence iso_counter; drop role iso_reader; drop sequence iso_seq; "
-         "drop table iso_serial; drop table iso_ident; drop table iso_room; drop table iso_hash; drop table iso_late")
-RESET = "delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); delete from iso_defer; delete from iso_child; delete from iso_pair; insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden')"
+         "drop table iso_serial; drop table iso_ident; drop table iso_room; drop table iso_hash; drop table iso_late; "
+         "drop table iso_a; drop table iso_b; drop table iso_c")
+RESET = ("delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); "
+         "delete from iso_defer; delete from iso_child; delete from iso_pair; "
+         "insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden'); "
+         "delete from iso_a; delete from iso_b; delete from iso_c; "
+         "insert into iso_a values (1,40); insert into iso_b values (1,60); insert into iso_c values (1,50)")
 VISIBLE = "select k,v from iso_pair where k<10 order by k"
 BALANCE = "select sum(v) from iso_pair where k<10"
 
@@ -222,6 +230,96 @@ def schedules():
     yield from upserts()
     yield from xids()
     yield from waits()
+    yield from serializable()
+
+
+def serializable():
+    """Serializable snapshot isolation (SSI): concurrent execution with
+    rw-antidependency tracking and 40001 on dangerous structures.
+    Separate tables iso_a/iso_b/iso_c isolate true SSI conflicts from
+    PostgreSQL's heap-page lock granularity."""
+    SER = "begin isolation level serializable"
+    ra = "select v from iso_a where k=1"
+    rb = "select v from iso_b where k=1"
+    rc = "select v from iso_c where k=1"
+    ua = "update iso_a set v=v+1 where k=1"
+    ub = "update iso_b set v=v+1 where k=1"
+    uc = "update iso_c set v=v+1 where k=1"
+    abc = "select (select v from iso_a where k=1),(select v from iso_b where k=1),(select v from iso_c where k=1)"
+    # Classic 2-txn write skew (separate tables: zero page-lock aliasing).
+    yield "ser/write_skew", [
+        ("r", SER), ("s", SER), ("r", ra), ("s", rb),
+        ("r", ub), ("s", ua), ("r", "commit"), ("s", "commit"), ("w", abc)]
+    # Same-table write skew on iso_pair.
+    yield "ser/write_skew_same_table", [
+        ("r", SER), ("s", SER),
+        ("r", "select v from iso_pair where k=1"),
+        ("s", "select v from iso_pair where k=2"),
+        ("r", "update iso_pair set v=v+1 where k=2"),
+        ("s", "update iso_pair set v=v+1 where k=1"),
+        ("r", "commit"), ("s", "commit"), ("w", PAIR)]
+    # Second reader reads after the first writer already committed (must still detect rw-edge).
+    yield "ser/write_skew_late_read", [
+        ("r", SER), ("s", SER), ("r", rb), ("s", rb),
+        ("s", ua), ("s", "commit"), ("r", ra), ("r", ub), ("r", "commit"), ("w", abc)]
+    # Phantom write skew via sequential scan + disjoint inserts.
+    yield "ser/write_skew_insert", [
+        ("r", SER), ("s", SER), ("r", BALANCE), ("s", BALANCE),
+        ("r", "insert into iso_pair values(5,10,'r')"),
+        ("s", "insert into iso_pair values(6,10,'s')"),
+        ("r", "commit"), ("s", "commit"), ("w", PAIR)]
+    # Phantom write skew via secondary btree index range scan + disjoint inserts.
+    rng = "select count(*) from iso_pair where v>=40 and v<=60"
+    yield "ser/write_skew_index_range", [
+        ("r", SER), ("s", SER), ("r", rng), ("s", rng),
+        ("r", "insert into iso_pair values(5,45,'r')"),
+        ("s", "insert into iso_pair values(6,55,'s')"),
+        ("r", "commit"), ("s", "commit"), ("w", PAIR)]
+    # Fekete read-only anomaly: pivot commits before reader reads overwritten row.
+    yield "ser/read_only_anomaly", [
+        ("r", SER), ("s", SER), ("r", ra), ("s", ra),
+        ("s", ua), ("s", "commit"),
+        ("w", SER), ("w", ra),
+        ("r", ub), ("r", "commit"),
+        ("w", rb), ("w", "commit"), ("m", abc)]
+    # Fekete read-only anomaly: reader reads before pivot commits; pivot aborts.
+    yield "ser/read_only_anomaly_pivot", [
+        ("r", SER), ("s", SER), ("r", ra), ("s", ra),
+        ("s", ua), ("s", "commit"),
+        ("w", SER), ("w", ra), ("w", rb),
+        ("r", ub), ("r", "commit"), ("w", "commit"), ("m", abc)]
+    # Disjoint reads and writes on separate tables commit together.
+    yield "ser/disjoint_ok", [
+        ("r", SER), ("s", SER), ("r", ra), ("s", rb),
+        ("r", ua), ("s", ub), ("r", "commit"), ("s", "commit"), ("w", abc)]
+    # Disjoint point probes + disjoint inserts on separate tables commit together.
+    yield "ser/disjoint_insert", [
+        ("r", SER), ("s", SER), ("r", ra), ("s", rb),
+        ("r", "insert into iso_a values(5,10)"),
+        ("s", "insert into iso_b values(6,10)"),
+        ("r", "commit"), ("s", "commit"),
+        ("w", "select count(*) from iso_a"), ("w", "select count(*) from iso_b")]
+    # Single writer + concurrent reader: no dangerous structure, both commit.
+    yield "ser/ro_safe", [
+        ("r", SER + " read only"), ("s", SER), ("r", PAIR),
+        ("s", "update iso_pair set v=v+1 where k=1"), ("s", "commit"),
+        ("r", PAIR), ("r", "commit"), ("w", PAIR)]
+    # Aborted peer does not cause spurious 40001.
+    yield "ser/abort_clears", [
+        ("r", SER), ("s", SER), ("r", ra), ("s", rb),
+        ("r", "rollback"), ("s", ua), ("s", "commit"), ("w", abc)]
+    # 3-transaction pure rw-cycle on separate tables.
+    yield "ser/three_cycle", [
+        ("r", SER), ("s", SER), ("w", SER),
+        ("r", ra), ("s", rb), ("w", rc),
+        ("r", ub), ("s", uc), ("w", ua),
+        ("r", "commit"), ("s", "commit"), ("w", "commit"), ("m", abc)]
+    # pg_locks exposes SIReadLock entries while a SERIALIZABLE transaction is active.
+    yield "ser/siread_locks", [
+        ("r", SER), ("r", ra),
+        ("m", "select count(*) > 0 from pg_locks where mode='SIReadLock' and granted"),
+        ("r", "rollback"),
+        ("m", "select count(*) from pg_locks where mode='SIReadLock'")]
 
 
 def counters():
