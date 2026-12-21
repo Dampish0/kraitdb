@@ -183,13 +183,25 @@ impl<'a> Batch<'a> {
         if ddl {
             client.acquire(Resource::Schema,locks::EXCLUSIVE,locks::WAIT,"schema")?;
         }
-        if self.lease.is_some() { return Ok(()); }
         let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) |
             Statement::LockTable(..) | Statement::With(..));
         let data = dml || matches!(stmt,Statement::Select(_) | Statement::Explain(_));
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
             Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..));
+        if self.lease.is_some() {
+            if !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
+                let csn = self.space.lock().csn;
+                let id = self.space.locks.ssi.begin(self.settings.pid, csn);
+                self.sxid = Some(id);
+                self.db.as_mut().ok_or_else(missing)?.attach_ssi(Some(store::ssi::Session {
+                    manager: self.space.locks.ssi.clone(),
+                    id,
+                    poisoned: self.ssi_poisoned.clone(),
+                }))?;
+            }
+            return Ok(());
+        }
         // Single-source monitoring queries (pg_stat_activity, cancel and
         // terminate) read only live session state, so they skip the schema
         // lock: an operator must be able to see and stop a session that a
@@ -257,6 +269,8 @@ impl<'a> Batch<'a> {
                 let csn = view.as_ref().ok_or_else(missing)?.changes().csn;
                 self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, csn));
             }
+        } else if !read && !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
+            self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, root.csn));
         }
         drop(root);
         let db = self.db.as_mut().ok_or_else(missing)?;
@@ -405,12 +419,11 @@ impl<'a> Batch<'a> {
                     return Err(store::ssi::rw_conflict());
                 }
                 if let Some(id) = self.sxid.take() {
-                    if let Err(e) = self.space.locks.ssi.stage_commit(id, store::ssi::WriteSet::default()) {
+                    let csn = self.space.lock().csn;
+                    if let Err(e) = self.space.locks.ssi.commit_read_only(id, csn) {
                         db.end_batch(false)?;
                         return Err(e);
                     }
-                    let csn = self.space.lock().csn;
-                    self.space.locks.ssi.finalize_commit(id, csn);
                 }
             }
             db.end_batch(commit)?;
@@ -437,23 +450,25 @@ impl<'a> Batch<'a> {
                 (csn >= root.retry && space.budget.live().saturating_add(root.want) <= limit));
             let base_csn = root.csn;
             drop(root);
-            if commit && serializable && ssi_staged.is_none() && !self.ddl {
+            if commit && serializable && ssi_staged.is_none() {
                 if self.ssi_poisoned.load(Ordering::Relaxed) {
                     return Err(store::ssi::rw_conflict());
                 }
-                let id = match self.sxid {
-                    Some(id) => id,
-                    None if decided => {
-                        let id = space.locks.ssi.begin(self.settings.pid, base_csn);
-                        self.sxid = Some(id);
-                        id
+                if !self.ddl {
+                    let id = match self.sxid {
+                        Some(id) => id,
+                        None if decided => {
+                            let id = space.locks.ssi.begin(self.settings.pid, base_csn);
+                            self.sxid = Some(id);
+                            id
+                        }
+                        None => 0,
+                    };
+                    if id != 0 {
+                        let writes = if decided { db.ssi_write_set(prior.as_ref()) } else { store::ssi::WriteSet::default() };
+                        space.locks.ssi.stage_commit(id, writes).map_err(|e| { self.sxid = None; e })?;
+                        ssi_staged = Some(id);
                     }
-                    None => 0,
-                };
-                if id != 0 {
-                    let writes = if decided { db.ssi_write_set(prior.as_ref()) } else { store::ssi::WriteSet::default() };
-                    space.locks.ssi.stage_commit(id, writes).map_err(|e| { self.sxid = None; e })?;
-                    ssi_staged = Some(id);
                 }
             }
             let attempt = decided && limit != 0 && !shared.node.standby() && (prior.is_some() || full);

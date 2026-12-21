@@ -248,9 +248,10 @@ the lease with image publication ordered behind it, and is not built.
 
 * **Predicate locks (`SIReadLock`).** Heap scans (`visit`/`scan_checked`)
   and non-btree index probes lock the whole relation; point lookups
-  (`get`/`lock_row`) lock logical `(relation, generation, slot)` tuples;
+  (`get`/`lock_row`) lock logical `(relation, generation, slot)` tuples
+  on snapshots (or the relation when executing on the physical store);
   btree `range` scans lock order-preserving encoded key ranges
-  `RangePred`. More than 64 tuple locks on a relation promote to the
+  `RangePred` on both snapshot and physical paths. More than 64 tuple locks on a relation promote to the
   relation; more than 64 ranges on an index promote to `IndexAll`.
   `pg_locks` reports active entries with `mode = 'SIReadLock'`.
 * **Conflict tracking.** Concurrent `Sxact` pairs (neither committed
@@ -274,7 +275,9 @@ the lease with image publication ordered behind it, and is not built.
   SSI (matching PostgreSQL). Tuple-level granularity avoids heap-page
   false positives on disjoint rows of the same table. On a `SERIALIZABLE`
   journal overflow on the serialized fallback path, the write set
-  promotes to `WriteSet::everything()`.
+  promotes to `WriteSet::everything()`. `SERIALIZABLE READ ONLY
+  DEFERRABLE` is accepted syntactically without safe-snapshot waiting
+  (it runs as `SERIALIZABLE READ ONLY`).
 
 ## pgbench scaling on `w17-ssi`
 

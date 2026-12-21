@@ -245,7 +245,44 @@ def main(port):
         send(a, "select v from ssi_a where k=1")
         assert drain(a) == ["40001"]
         ok(a, "rollback")
-        ok(w, "drop table ssi_a; drop table ssi_b")
+        # Serialized fallback paths (writable view, PL/pgSQL, trigger, mid-txn switch)
+        # must record physical-store SIReadLocks so write skew still raises 40001.
+        ok(w, "create view ssi_va as select k, v from ssi_a")
+        ok(w, "create function ssi_fn() returns int language plpgsql as $$ declare x int; begin select v into x from ssi_b where k=1; update ssi_a set v = x + 1 where k=1; return x; end; $$")
+        ok(w, "update ssi_a set v=10 where k=1; update ssi_b set v=20 where k=1")
+        ok(a, "begin isolation level serializable; select v from ssi_a where k=1")
+        ok(b, "begin isolation level serializable; update ssi_va set v=(select v from ssi_b where k=1)+1 where k=1; commit")
+        send(a, "update ssi_b set v=21 where k=1")
+        assert drain(a) == ["40001"]
+        ok(a, "rollback")
+        ok(w, "update ssi_a set v=10 where k=1; update ssi_b set v=20 where k=1")
+        ok(a, "begin isolation level serializable; select v from ssi_a where k=1")
+        ok(b, "begin isolation level serializable; select ssi_fn(); commit")
+        send(a, "update ssi_b set v=21 where k=1")
+        assert drain(a) == ["40001"]
+        ok(a, "rollback")
+        ok(w, "update ssi_a set v=10 where k=1; update ssi_b set v=20 where k=1")
+        ok(a, "begin isolation level serializable; select v from ssi_a where k=1")
+        ok(b, "begin isolation level serializable; select 1; update ssi_va set v=11 where k=1; select v from ssi_b where k=1; commit")
+        send(a, "update ssi_b set v=21 where k=1")
+        assert drain(a) == ["40001"]
+        ok(a, "rollback")
+        ok(w, "create function ssi_trig() returns trigger language plpgsql as $$ declare x int; begin select v into x from ssi_b where k=1; new.v := x + 1; return new; end; $$")
+        ok(w, "create trigger t_ssi_a before update on ssi_a for each row execute function ssi_trig()")
+        ok(w, "update ssi_a set v=10 where k=1; update ssi_b set v=20 where k=1")
+        ok(a, "begin isolation level serializable; select v from ssi_a where k=1")
+        ok(b, "begin isolation level serializable; update ssi_a set v=0 where k=1; commit")
+        send(a, "update ssi_b set v=21 where k=1")
+        assert drain(a) == ["40001"]
+        ok(a, "rollback")
+        # Disjoint private DELETEs on the same table resolve base RowIds and commit together.
+        ok(w, "create table ssi_del(k int primary key, v int); insert into ssi_del values (1,10),(2,20),(3,30),(4,40)")
+        ok(a, "begin isolation level serializable; select v from ssi_del where k=1; delete from ssi_del where k=2")
+        ok(b, "begin isolation level serializable; select v from ssi_del where k=3; delete from ssi_del where k=4")
+        ok(a, "commit")
+        ok(b, "commit")
+        assert ok(w, "select k from ssi_del order by k") == [["1"], ["3"]]
+        ok(w, "drop table ssi_del; drop trigger t_ssi_a on ssi_a; drop function ssi_trig(); drop function ssi_fn(); drop view ssi_va; drop table ssi_a; drop table ssi_b")
         ok(w, "drop table fifo")
         schema_pin(connect)
         barrier_retry(connect)

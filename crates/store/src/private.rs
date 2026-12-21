@@ -132,7 +132,7 @@ impl Txn {
                 Edit::Row(rel, Some(tid), _) => {
                     if synthetic(*tid) {
                         one.record_insert(*rel);
-                    } else if let Some(id) = self.snapshot.as_ref().and_then(|v| v.row_id(*rel, *tid)) {
+                    } else if let Some(id) = self.private.base.as_ref().or(self.snapshot.as_ref()).and_then(|v| v.row_id(*rel, *tid)) {
                         one.record_tuple(*rel, id);
                     } else {
                         one.record_rel_all(*rel);
@@ -335,7 +335,9 @@ impl Txn {
     pub fn write_set(&self, prior: Option<&SnapshotGuard>) -> crate::ssi::WriteSet {
         let mut out = crate::ssi::WriteSet::default();
         if self.pending() {
-            let view = self.snapshot.as_ref();
+            // Use the unmodified base snapshot so DELETEs still resolve
+            // their committed RowId instead of promoting to rel_all.
+            let view = self.private.base.as_ref().or(self.snapshot.as_ref());
             for (_, edit) in &self.private.edits {
                 match edit {
                     Edit::Row(rel, None, Some(_)) => out.record_insert(*rel),

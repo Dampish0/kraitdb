@@ -594,6 +594,35 @@ impl Manager {
         s.gc();
     }
 
+    /// Commit a read-only SERIALIZABLE transaction atomically without
+    /// entering `pending`, preserving the single-`pending` invariant for
+    /// the writer holding the installer lease.
+    pub fn commit_read_only(&self, id: u64, csn: Csn) -> Result<(), SqlError> {
+        let mut s = self.lock();
+        let doomed = match s.txns.get(&id) {
+            Some(tx) if !tx.aborted => tx.doomed,
+            _ => return Ok(()),
+        };
+        if doomed {
+            if let Some(tx) = s.txns.get_mut(&id) {
+                tx.aborted = true;
+            }
+            s.gc();
+            return Err(rw_conflict());
+        }
+        let out_first = match s.txns.get(&id) {
+            Some(tx) => s.has_committed_out(tx),
+            None => false,
+        };
+        if let Some(tx) = s.txns.get_mut(&id) {
+            tx.committed = true;
+            tx.commit_csn = Some(csn);
+            tx.out_to_committed_first = out_first;
+        }
+        s.gc();
+        Ok(())
+    }
+
     /// Abort and release a SERIALIZABLE transaction's state and locks.
     pub fn abort(&self, id: u64) {
         let mut s = self.lock();
@@ -864,6 +893,38 @@ mod tests {
         // Subsequent read or write cannot silently bypass SSI.
         assert!(s1.read_tuple(10, rid(10, 3)).err().map_or(false, |e| e.code == "40001"));
         assert!(s1.check_write(&ws_tuple(10, 3)).err().map_or(false, |e| e.code == "40001"));
+        assert!(m.tracked() == 0);
+    }
+
+    #[test]
+    fn commit_read_only_preserves_pending_invariant_and_catches_doomed() {
+        let m = Manager::default();
+        // t1 (pivot) and t2 (first writer) start at csn 1.
+        let t1 = m.begin(1, 1);
+        let t2 = m.begin(2, 1);
+        assert!(m.read_tuple(t1, 10, rid(10, 1)).is_ok());
+        assert!(m.stage_commit(t2, ws_tuple(10, 1)).is_ok());
+        m.finalize_commit(t2, 2);
+        // r1 (read-only) starts at csn 2, reads tuple 2, and commits while t1 is active.
+        let r1 = m.begin(3, 2);
+        assert!(m.read_tuple(r1, 10, rid(10, 2)).is_ok());
+        assert!(m.commit_read_only(r1, 2).is_ok());
+        // r1 stays retained until t1 (snapshot 1 < 2) finishes, so t1's write catches the anomaly.
+        let err = m.stage_commit(t1, ws_tuple(10, 2));
+        assert!(err.err().map_or(false, |e| e.code == "40001"));
+        assert!(m.tracked() == 0);
+    }
+
+    #[test]
+    fn commit_read_only_concurrent_with_pending_writer() {
+        let m = Manager::default();
+        let w = m.begin(1, 1);
+        let r = m.begin(2, 1);
+        assert!(m.read_tuple(r, 10, rid(10, 1)).is_ok());
+        // Writer enters pending while read-only commits on disjoint tuple.
+        assert!(m.stage_commit(w, ws_tuple(10, 2)).is_ok());
+        assert!(m.commit_read_only(r, 1).is_ok());
+        m.finalize_commit(w, 2);
         assert!(m.tracked() == 0);
     }
 }

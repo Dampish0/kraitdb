@@ -207,6 +207,9 @@ impl Txn {
             }
             return view.get(rel,tid);
         }
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
+        }
         let db = self.shared()?;
         let s = db.lock()?;
         match heap(&s, self.resolve(&s, rel)?)?.get(tid)? {
@@ -226,6 +229,9 @@ impl Txn {
         if let Some(view) = &self.snapshot {
             if let Some(s) = &self.ssi { s.read_relation(rel)?; }
             return view.visit(rel,visit);
+        }
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
         }
         let db = self.shared()?;
         let s = db.lock()?;
@@ -297,7 +303,28 @@ impl Txn {
             }
             return view.range(rel,lo,hi,direction,visit);
         }
-        self.tree(rel)?.1.range_isolated(lo, hi, direction, visit)
+        let (_, tree) = self.tree(rel)?;
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi {
+                let spec = tree.specification();
+                let edge = |b: btree::Bound<'_>| -> Result<Option<Vec<u8>>, SqlError> {
+                    match b {
+                        btree::Bound::Unbounded => Ok(None),
+                        btree::Bound::Included(v) | btree::Bound::Excluded(v) => {
+                            Ok(Some(btree::encode(&spec.columns, v)?))
+                        }
+                    }
+                };
+                let pred = crate::ssi::RangePred {
+                    low: edge(lo)?,
+                    lo_inc: !matches!(lo, btree::Bound::Excluded(_)),
+                    high: edge(hi)?,
+                    hi_inc: !matches!(hi, btree::Bound::Excluded(_)),
+                };
+                s.read_range(rel, pred)?;
+            }
+        }
+        tree.range_isolated(lo, hi, direction, visit)
     }
 
     /// Log the inverse before any structural or leaf change. The caller
@@ -346,6 +373,9 @@ impl Txn {
             let mut out = Vec::new();
             for (&tid,row) in rows { check()?; out.push((tid,row.clone())); }
             return Ok(out);
+        }
+        if rel != SYSTEM {
+            if let Some(s) = &self.ssi { s.read_relation(rel)?; }
         }
         let db = self.shared()?;
         let s = db.lock()?;
