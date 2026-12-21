@@ -97,7 +97,7 @@ impl Engine {
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)),
             spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,
-            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, batch: RefCell::new(None), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false,
+            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, batch: RefCell::new(None), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false,
             runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),
             stale: false, dirty: false, params: None, cancel: None,
         })

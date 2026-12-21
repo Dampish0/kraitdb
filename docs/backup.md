@@ -53,6 +53,11 @@ fill the primary disk. No archive_command, compression or expiration is
 provided. Keep every file from the segment containing the backup end
 through the last wanted target. Checksums provide no authentication.
 
+Archives, base backups and PITR cover the whole cluster: every database
+and the shared catalog. CREATE and DROP DATABASE are ordinary WAL-logged
+transactions, so a restore point between two CREATEs recovers exactly
+the first (see [databases](databases.md)).
+
 ## Take a base backup
 
 For the [native backup](replication.md) use an empty destination.

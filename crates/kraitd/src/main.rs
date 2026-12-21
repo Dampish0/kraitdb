@@ -216,7 +216,7 @@ fn main() {
             let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
             engine.session_stack();
             if !node.standby() { node.publish(engine.store()?)?; }
-            Shared::new(engine, node, replication_user)
+            Shared::new(engine, node, replication_user, sessions.clone())
         });
     let engine = match opened {
         Ok(shared) => Arc::new(shared),
@@ -309,6 +309,12 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
     stream.write_all(&wire::error_response("FATAL", code, message))
 }
 
+fn fatal_detail(stream: &mut TcpStream, code: &str, message: &str, detail: &str) -> io::Result<()> {
+    let mut out = Vec::new();
+    wire::put_error(&mut out, &wire::Notice { severity: "FATAL", code, message, detail: Some(detail), hint: None, position: None });
+    stream.write_all(&out)
+}
+
 fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<()> {
     let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
     // Send each protocol reply as soon as it is written. Without this,
@@ -393,7 +399,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                     "false" | "0" | "off" => false,
                     _ => return fatal(stream, "22023", "invalid value for parameter replication"),
                 };
-                let role=match engine.admission(user) {
+                let role=match engine.admission(user,database) {
                     Ok(r)=>r,Err(e)=>return fatal(stream,e.code,&e.message),
                 };
                 if !login::authenticate(stream, &deadline, policy, user, database, replicate,&role)? {
@@ -412,9 +418,33 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 if !role.login && !(role.external && (policy.file_user(user) || legacy && replicate)) {
                     return fatal(stream,"28000",&format!("role \"{}\" is not permitted to log in",user));
                 }
-                if !replicate && !role.connect {
-                    return fatal(stream,"42501",&format!("permission denied for database \"{}\"",database));
-                }
+                // PostgreSQL checks the database after the role: existence,
+                // datallowconn, then CONNECT. A physical walsender has none.
+                let routed = !replicate || replication == "database";
+                let target = match &role.database {
+                    Some(t) => Some(t),
+                    None if routed => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
+                    None => None,
+                };
+                let (datid, database_limit) = match target.filter(|_| routed) {
+                    Some(t) => {
+                        if !t.allow {
+                            return fatal(stream,"55000",&format!("database \"{}\" is not currently accepting connections",database));
+                        }
+                        if !role.connect {
+                            return fatal_detail(stream,"42501",&format!("permission denied for database \"{}\"",database),
+                                "User does not have CONNECT privilege.");
+                        }
+                        (t.oid, t.limit)
+                    }
+                    None => (0, -1),
+                };
+                let space = if replicate { None } else {
+                    match engine.space(datid) {
+                        Some(space) => Some(space),
+                        None => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
+                    }
+                };
                 let mut bytes = [0u8; 4];
                 std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
                 let secret = u32::from_be_bytes(bytes);
@@ -425,11 +455,13 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                     peer.ip().to_string(),peer.port());
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
                 let stopped = Arc::new(AtomicBool::new(false));
-                let row = repl::Activity { pid, database: if replicate { String::new() } else { database.to_string() },
+                let row = repl::Activity { pid, datid, database: if routed { database.to_string() } else { String::new() },
                     application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
                     backend: if replicate { "walsender" } else { "client backend" }.to_string(), ..repl::Activity::default() };
-                if !sessions.register(row, &role, secret, flag.clone(), stopped.clone(), control) {
-                    return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user));
+                match sessions.register(row, &role, database_limit, secret, flag.clone(), stopped.clone(), control) {
+                    Ok(()) => {}
+                    Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
+                    Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
                 }
                 let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
                     .and_then(|_| {
@@ -441,7 +473,8 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                             }
                             return Ok(());
                         }
-                        protocol::messages(socket, engine, flag, admin, settings, database, pid, sessions, stopped.clone())
+                        let space = space.ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
+                        protocol::messages(socket, engine, space, flag, admin, settings, database, pid, sessions, stopped.clone())
                     });
                 sessions.remove(pid);
                 if stopped.load(Ordering::Acquire) {

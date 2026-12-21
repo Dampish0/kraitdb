@@ -18,6 +18,26 @@ Depend on `//crates/store` and `//crates/types`. All fallible calls return
 | `tx.scan(rel)` | Vec<(Tid, Vec<Value>)> |
 | `tx.rollback_to(mark)`, `tx.commit()`, `tx.abort()` | () |
 | `encode_row(&[Value])`, `decode_row(&[u8])` | Vec<u8>, Vec<Value> respectively |
+| `store.in_space(id)`, `store.space()` | Store handle on database `id`, u32 |
+| `tx.catalog_put_shared(key, &[u8])`, `tx.catalog_oid()` | (), u32 |
+| `tx.copy_space(template, target)`, `tx.drop_space(id)` | () |
+| `store.space_bytes(id)` | u64 |
+
+## Databases
+
+A store handle is bound to one database (*space*); `Store::open` returns
+`postgres` (5). `in_space` gives another handle on the same files, WAL,
+buffer pool and transaction reservation. Relation ids and catalog keys
+are logical within the handle's space; the store maps each relation to a
+cluster-unique physical file through system heap tag 2, and keys catalog
+entries by space through tag 3 (space 0 is shared). `catalog_put_shared`
+writes the shared partition, and `Txn::wrote_shared` reports it so the
+server can reload other databases. `copy_space` registers a fresh
+physical relation per template relation, copies every page as a
+redo-only full image and copies the template's catalog partition;
+`drop_space` deletes them and unlinks the files after the durable
+commit. `postgres` keeps the pre-databases tags 0 and 1. See
+[databases](databases.md).
 
 ## Engine port
 

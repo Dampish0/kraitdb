@@ -83,7 +83,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             }
             if name.starts_with("#enum_") { return engine.engine.enum_function(name,b.ty,&values); }
             if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
-                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| e.or_at(b.pos));
+                // Database lookups fail at run time, which PostgreSQL reports
+                // without a position.
+                let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege");
+                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) });
             }
             crate::scalar::apply(engine.engine,name,&values,b.ty)
         }

@@ -10,6 +10,11 @@
 //! logged value, so a value handed out is never handed out again; the
 //! unused room becomes a gap. Every caller flushes WAL through the record
 //! that covers its value before the value leaves the store.
+//!
+//! Counters are keyed by physical relation: a handle resolves a logical
+//! OID within its database (docs/databases.md), so databases copied from
+//! one template never share a counter. A committed drop forgets its
+//! counter; a database copy starts from the template's live value.
 use crate::{corrupt, decode_row, encode_row, recovery, Shared, State, Store};
 use std::sync::Arc;
 use storage::Heap;
@@ -35,9 +40,10 @@ pub(crate) struct Cell {
 }
 
 /// A handle that can read and advance counters without being the
-/// physical writer. Snapshot and private transactions carry one.
+/// physical writer. Snapshot and private transactions carry one. It
+/// resolves logical OIDs within one database.
 #[derive(Clone)]
-pub struct Sequencer(Arc<Shared>);
+pub struct Sequencer(Arc<Shared>, u32);
 
 /// What a change asks the store to do: the next live state and, when the
 /// room runs out, a (value, called) row to log ahead.
@@ -51,6 +57,12 @@ fn read_only() -> SqlError {
     SqlError::new("25006", "cannot execute nextval() in a read-only transaction".to_string())
 }
 
+/// The physical relation of a logical sequence OID of `space`.
+fn resolve(s: &State, space: u32, rel: u32) -> Result<u32, SqlError> {
+    if rel == crate::SYSTEM { return Err(missing()); }
+    s.names.phys(space, rel).ok_or_else(missing)
+}
+
 fn logged(heap: &Heap) -> Result<Counter, SqlError> {
     let row = heap.get((0, 0))?.ok_or_else(corrupt)?;
     match decode_row(&row)?.as_slice() {
@@ -59,7 +71,7 @@ fn logged(heap: &Heap) -> Result<Counter, SqlError> {
     }
 }
 
-/// The live cell for `rel`, loaded from its logged row on first use.
+/// The live cell for physical relation `rel`, loaded from its logged row on first use.
 /// A heap that comes back (the rollback of a DROP, RESTART or ALTER that
 /// replaced it) still holds the row this cell logged, so the cell carries
 /// on without a gap; a different row (a new relation reusing the OID)
@@ -88,6 +100,27 @@ fn cell<'a>(s: &'a mut State, rel: u32) -> Result<&'a mut Cell, SqlError> {
     s.counters.get_mut(&rel).ok_or_else(corrupt)
 }
 
+/// A database copy gives `target` (the copy of `source`) the template's
+/// live value instead of its logged-ahead row, as PostgreSQL copies the
+/// sequence page: nothing was handed out from the copy yet.
+pub(crate) fn copy_live(db: &Shared, s: &mut State, source: u32, target: u32) -> Result<(), SqlError> {
+    let live = match (s.counters.get(&source), s.heaps.get(&source)) {
+        (Some(c), Some(h)) if Arc::ptr_eq(h, &c.heap) && c.row != (c.counter.value, c.counter.called) =>
+            (c.counter.value, c.counter.called),
+        _ => return Ok(()),
+    };
+    let heap = s.heaps.get(&target).cloned().ok_or_else(corrupt)?;
+    let row = encode_row(&[Value::Int8(live.0), Value::Bool(live.1)])?;
+    let dirty = &mut s.dirty;
+    heap.edit(Some((0, 0)), Some(&row), &mut |tid, _, op| {
+        if tid != (0, 0) { return Err(corrupt()); }
+        let last = db.wal.append(&Record::new(0, 0, recovery::page_record(target, 0, op)))?;
+        dirty.entry((target, 0)).or_insert(last);
+        Ok(last)
+    })?;
+    Ok(())
+}
+
 /// Log every live counter exactly before a clean shutdown checkpoint, as
 /// PostgreSQL's shutdown checkpoint writes its in-memory sequence pages:
 /// a clean restart then continues without a gap.
@@ -113,22 +146,22 @@ pub(crate) fn settle(db: &Shared, s: &mut State) -> Result<(), SqlError> {
 }
 
 impl Store {
-    pub fn sequencer(&self) -> Sequencer { Sequencer(self.inner.clone()) }
+    pub fn sequencer(&self) -> Sequencer { Sequencer(self.inner.clone(), self.space) }
 }
 
 impl Sequencer {
-    pub(crate) fn of(shared: Arc<Shared>) -> Sequencer { Sequencer(shared) }
+    pub(crate) fn of(shared: Arc<Shared>, space: u32) -> Sequencer { Sequencer(shared, space) }
 
     /// The live state. A standby replays the primary's logged rows, so it
     /// reports the logged value with no room, as PostgreSQL does.
     pub fn read(&self, rel: u32) -> Result<(Counter, u64), SqlError> {
         let mut s = self.0.lock()?;
+        let phys = resolve(&s, self.1, rel)?;
         if s.replica {
-            if rel == crate::SYSTEM { return Err(missing()); }
-            let heap = s.heaps.get(&rel).cloned().ok_or_else(missing)?;
+            let heap = s.heaps.get(&phys).cloned().ok_or_else(missing)?;
             return Ok((logged(&heap)?, 0));
         }
-        let c = cell(&mut s, rel)?;
+        let c = cell(&mut s, phys)?;
         Ok((c.counter, c.lsn))
     }
 
@@ -151,8 +184,9 @@ impl Sequencer {
             let s = &mut *guard;
             if s.replica { return Err(read_only()); }
             if s.settled { return Err(SqlError::new("57P01", "server is shutting down".to_string())); }
+            let phys = resolve(s, self.1, rel)?;
             let (current, heap) = {
-                let c = cell(s, rel)?;
+                let c = cell(s, phys)?;
                 (c.counter, c.heap.clone())
             };
             let (next, log) = f(current)?;
@@ -162,12 +196,12 @@ impl Sequencer {
                 let dirty = &mut s.dirty;
                 heap.edit(Some((0, 0)), Some(&row), &mut |tid, _, op| {
                     if tid != (0, 0) { return Err(corrupt()); }
-                    last = db.wal.append(&Record::new(0, 0, recovery::page_record(rel, 0, op)))?;
-                    dirty.entry((rel, 0)).or_insert(last);
+                    last = db.wal.append(&Record::new(0, 0, recovery::page_record(phys, 0, op)))?;
+                    dirty.entry((phys, 0)).or_insert(last);
                     Ok(last)
                 })?;
             }
-            let c = s.counters.get_mut(&rel).ok_or_else(corrupt)?;
+            let c = s.counters.get_mut(&phys).ok_or_else(corrupt)?;
             c.counter = next;
             if let Some(row) = log { c.row = row; }
             if last != 0 { c.lsn = last; }
@@ -183,7 +217,7 @@ impl crate::Txn {
     /// physical writer uses its own store; a snapshot transaction uses
     /// the handle it was given. Pure readers deny, as for other writes.
     pub fn sequencer(&self) -> Result<Sequencer, SqlError> {
-        if let Some(owner) = &self.owner { return Ok(Sequencer::of(owner.clone())); }
+        if let Some(owner) = &self.owner { return Ok(Sequencer::of(owner.clone(), self.space)); }
         match &self.sequencer {
             Some(s) if self.private.enabled => Ok(s.clone()),
             _ => {
@@ -195,7 +229,7 @@ impl crate::Txn {
 
     /// Reading a counter never needs write rights.
     pub fn sequence_read(&self, rel: u32) -> Result<(Counter, u64), SqlError> {
-        if let Some(owner) = &self.owner { return Sequencer::of(owner.clone()).read(rel); }
+        if let Some(owner) = &self.owner { return Sequencer::of(owner.clone(), self.space).read(rel); }
         match &self.sequencer {
             Some(s) => s.read(rel),
             None => Err(SqlError::new("25006", "sequence state is not available".to_string())),

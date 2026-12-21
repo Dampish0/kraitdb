@@ -421,3 +421,166 @@ fn sequence_counters_are_shared_and_never_reused() {
     reader.attach_sequencer(Some(db.sequencer()));
     assert!(ok(reader.sequence_read(rel)).0.value == after + 1);
 }
+
+#[test]
+fn databases_copy_isolate_and_drop() {
+    let dir = scratch("spaces");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    let spec = btree::Spec {
+        name: "idx".to_string(), unique: true,
+        columns: vec![btree::Column { ty: types::Type::Int4, desc: false, nulls_first: false }],
+    };
+    let mut tx = ok(db.begin());
+    let index = ok(tx.build_index(spec.clone(), &[(vec![Value::Int4(1)], tid)]));
+    ok(tx.catalog_put_shared(90000, b"role"));
+    assert!(tx.wrote_shared());
+    ok(tx.commit());
+    // An abandoned copy leaves nothing behind after restart.
+    let mut tx = ok(db.in_space(30000).begin());
+    ok(tx.copy_space(DEFAULT_SPACE, 30000));
+    drop(tx);
+    drop(db);
+    let db = open(&dir);
+    assert!(ok(db.space_bytes(30000)) == 0);
+    let mut tx = ok(db.in_space(20000).begin());
+    ok(tx.copy_space(DEFAULT_SPACE, 20000));
+    ok(tx.commit());
+    let copy = db.in_space(20000);
+    assert!(ok(copy.space_bytes(20000)) == ok(db.space_bytes(DEFAULT_SPACE)));
+    let mut tx = ok(copy.begin());
+    assert!(ok(tx.scan(rel)) == vec![(tid, row(1))]);
+    let mut rows = ok(tx.catalog_scan());
+    rows.sort();
+    assert!(rows == vec![(rel, b"table".to_vec()), (90000, b"role".to_vec())]);
+    ok(tx.open_index(index, spec.clone()));
+    let added = ok(tx.insert(rel, &row(2)));
+    assert!(ok(tx.index_edit(index, &[Value::Int4(2)], added, true)));
+    ok(tx.catalog_put(rel, b"copied"));
+    ok(tx.catalog_put(90000, b"renamed"));
+    assert!(tx.wrote_shared());
+    ok(tx.commit());
+    drop(copy);
+    drop(db);
+    let db = open(&dir);
+    let tx = ok(db.begin());
+    assert!(ok(tx.scan(rel)) == vec![(tid, row(1))]);
+    let mut rows = ok(tx.catalog_scan());
+    rows.sort();
+    assert!(rows == vec![(rel, b"table".to_vec()), (90000, b"renamed".to_vec())]);
+    assert!(!tx.wrote_shared());
+    drop(tx);
+    let mut tx = ok(db.in_space(20000).begin());
+    assert!(ok(tx.scan(rel)).len() == 2);
+    ok(tx.open_index(index, spec.clone()));
+    let mut keys = 0;
+    ok(tx.range(index, btree::Bound::Unbounded, btree::Bound::Unbounded, btree::Direction::Forward, |_, _| { keys += 1; Ok(true) }));
+    assert!(keys == 2);
+    ok(tx.abort());
+    // Each database's images draw on its own share and on the cluster
+    // meter; a later image built on a prior root stays enabled.
+    let cluster = Budget::new(1 << 20);
+    let (first, second) = (cluster.space(), cluster.space());
+    first.divide(2);
+    second.divide(2);
+    assert!(second.limit() == 1 << 19);
+    let mut tx = ok(db.begin());
+    let Some(home) = ok(tx.prepare_image(None,&first,1,1)) else { panic!("no image in postgres"); };
+    ok(tx.abort());
+    let mut tx = ok(db.in_space(20000).begin());
+    let Some(base) = ok(tx.prepare_image(None,&second,1,1)) else { panic!("no image in copy"); };
+    tx.statement(1,second.limit());
+    let third = ok(tx.insert(rel, &row(3)));
+    let Some(mut next) = ok(tx.prepare_image(Some(&base),&second,2,1)) else { panic!("copy image disabled"); };
+    ok(tx.commit());
+    ok(next.seal(ok(db.durable())));
+    assert!(next.row_id(rel,third).is_some() && home.row_id(rel,third).is_none());
+    assert!(cluster.live() == first.live() + second.live() && first.live() > 0 && second.live() > 0);
+    second.set_share(usize::MAX);
+    assert!(second.limit() == 1 << 20);
+    drop((home, base, next));
+    assert!(cluster.live() == 0);
+    // The cluster limit is hard: two databases whose shares each allow
+    // an image cannot together exceed it.
+    let probe = cluster.space();
+    let mut tx = ok(db.begin());
+    let Some(view) = ok(tx.prepare_image(None,&probe,1,1)) else { panic!("no probe image"); };
+    ok(tx.abort());
+    let size = probe.live();
+    drop(view);
+    let hard = Budget::new(size + size / 2);
+    let (a, b) = (hard.space(), hard.space());
+    let mut tx = ok(db.begin());
+    let kept = ok(tx.prepare_image(None,&a,1,1));
+    ok(tx.abort());
+    let mut tx = ok(db.begin());
+    let refused = ok(tx.prepare_image(None,&b,1,1));
+    ok(tx.abort());
+    assert!(size > 0 && kept.is_some() && refused.is_none() && hard.live() == size);
+    drop(kept);
+    assert!(hard.live() == 0);
+    let tiny = Budget::new(1).space();
+    let mut tx = ok(db.in_space(20000).begin());
+    assert!(ok(tx.prepare_image(None,&tiny,1,1)).is_none());
+    ok(tx.abort());
+    // A rolled-back drop restores everything; a committed one unlinks.
+    let mut tx = ok(db.begin());
+    ok(tx.drop_space(20000));
+    ok(tx.abort());
+    assert!(ok(db.space_bytes(20000)) > 0);
+    let mut tx = ok(db.begin());
+    assert!(tx.drop_space(DEFAULT_SPACE).is_err());
+    ok(tx.drop_space(20000));
+    ok(tx.commit());
+    assert!(ok(db.space_bytes(20000)) == 0);
+    let files = ok(std::fs::read_dir(format!("{}/base", dir))).count();
+    drop(db);
+    let db = open(&dir);
+    let tx = ok(db.in_space(20000).begin());
+    assert!(tx.scan(rel).is_err());
+    assert!(ok(tx.catalog_partition(20000)).is_empty());
+    assert!(ok(tx.catalog_partition(SHARED_SPACE)).len() == 1);
+    drop(tx);
+    assert!(ok(std::fs::read_dir(format!("{}/base", dir))).count() == files);
+}
+
+/// Counters belong to physical relations: a copied database starts its
+/// own counter at the template's live value, crash recovery resumes each
+/// one past its logged value, a committed DROP DATABASE forgets the
+/// copy's counters, and moving a database (the upgrade) keeps counting.
+#[test]
+fn sequence_counters_per_database() {
+    let dir = scratch("space-counters");
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.insert(rel, &[Value::Int8(1), Value::Bool(false)]));
+    ok(tx.commit());
+    for want in 1..=3 { assert!(counter_take(&db.sequencer(), rel) == want); }
+    let mut tx = ok(db.in_space(20000).begin());
+    ok(tx.copy_space(DEFAULT_SPACE, 20000));
+    ok(tx.commit());
+    let copy = db.in_space(20000);
+    assert!(counter_take(&copy.sequencer(), rel) == 4);
+    assert!(counter_take(&copy.sequencer(), rel) == 5);
+    assert!(counter_take(&db.sequencer(), rel) == 4);
+    assert!(ok(db.inner.lock()).counters.len() == 2);
+    // The copy's counter is logged through its own heap.
+    drop(copy);
+    drop(db);
+    let db = open(&dir);
+    let copied = counter_take(&db.in_space(20000).sequencer(), rel);
+    let home = counter_take(&db.sequencer(), rel);
+    assert!(copied > 5 && copied <= 5 + 33 && home > 4 && home <= 4 + 33);
+    assert!(db.in_space(30000).sequencer().read(rel).is_err());
+    let mut tx = ok(db.begin());
+    ok(tx.drop_space(20000));
+    ok(tx.commit());
+    assert!(ok(db.inner.lock()).counters.len() == 1);
+    assert!(db.in_space(20000).sequencer().read(rel).is_err());
+    let mut tx = ok(db.in_space(30000).begin());
+    ok(tx.move_space(DEFAULT_SPACE, 30000));
+    ok(tx.commit());
+    assert!(counter_take(&db.in_space(30000).sequencer(), rel) == home + 1);
+    assert!(db.sequencer().read(rel).is_err());
+}

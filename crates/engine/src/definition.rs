@@ -131,6 +131,9 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
         }
     }
     objects.link(&tables,&spaces)?;
+    let security = &mut objects.security;
+    security.database = tx.space();
+    security.owner = security.databases.get(&security.database).map_or(10,|d| d.owner);
     Ok((tables,spaces,objects))
 }
 
@@ -754,6 +757,12 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    /// A pre-databases directory's objects move to database `krait`.
+    fn open_upgraded(dir: &str) -> crate::Engine {
+        let db = crate::Engine::open(dir, store::Options::default()).unwrap();
+        crate::Engine::from_store(db.store().unwrap().in_space(crate::databases::UPGRADED), None).unwrap()
+    }
+
     #[test]
     fn version_one_catalog() {
         // t(x int4), no default or primary key.
@@ -870,7 +879,7 @@ mod tests {
         tx.commit().unwrap();
         store.close().unwrap();
         for n in [9,10] {
-            let mut db = crate::Engine::open(&dir,store::Options::default()).unwrap();
+            let mut db = open_upgraded(&dir);
             assert!(db.tables.get("t").unwrap().columns.first().unwrap().identity==Some(false));
             assert!(db.tables.get("t").unwrap().columns.first().unwrap().ty==Type::Int2);
             let select = sql::parse("select i from t where i=8").unwrap();
@@ -900,7 +909,7 @@ mod tests {
             let dir = format!("{}/upgrade-{}", root, name);
             let routines = matches!(name, "plpgsql" | "pl-v3" | "w8");
             let tree = legacy(&dir, version, indexed, numeric, routines).unwrap();
-            let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
+            let mut db = open_upgraded(&dir);
             if name=="catalog" {
                 db.execute(sql::parse("set search_path=archive").unwrap().first().unwrap()).unwrap();
             }
@@ -922,7 +931,7 @@ mod tests {
                 }
             }
             db.close().unwrap();
-            let mut db = crate::Engine::open(&dir, store::Options::default()).unwrap();
+            let mut db = open_upgraded(&dir);
             if name=="catalog" {
                 db.execute(sql::parse("set search_path=archive").unwrap().first().unwrap()).unwrap();
             }
@@ -969,10 +978,21 @@ impl Writer {
     fn oid(&mut self,id:u32) { self.0.extend_from_slice(&id.to_le_bytes()); }
 }
 
+/// Whether an encoded ACL entry (tag 142) protects a database.
+pub(super) fn database_acl(bytes:&[u8]) -> bool {
+    let mut r=Reader(bytes);
+    (|| -> Result<bool,SqlError> {
+        if r.byte()?!=142 { return Ok(false); }
+        r.byte()?; r.word()?; r.word()?;
+        Ok(r.text()?=="database")
+    })().unwrap_or(false)
+}
+
 impl Security {
     pub fn load(&mut self,id:u32,bytes:&[u8]) -> Result<bool,SqlError> {
         let mut r=Reader(bytes);
         let tag=r.byte()?;
+        if matches!(tag,DATABASE|DB_SETTING) { return self.load_database(id,tag,r).map(|_| true); }
         if !(140..=144).contains(&tag) { return Ok(false); }
         let version=r.byte()?;
         if version!=1 && !(tag==140 && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
@@ -998,7 +1018,8 @@ impl Security {
                 for _ in 0..r.short()? {
                     a.items.push(Grant { by:r.word()?,to:r.word()?,right:r.text()?,column:r.text()?,option:r.flag()? });
                 }
-                if self.acls.insert(a.object,a).is_some() { return Err(invalid()); }
+                let map=if !a.defaults && a.kind=="database" { &mut self.db_acls } else { &mut self.acls };
+                if map.insert(a.object,a).is_some() { return Err(invalid()); }
             }
             143 => {
                 let mut p=Policy { table:r.word()?,name:r.text()?,command:r.text()?,permissive:r.flag()?,
@@ -1013,9 +1034,63 @@ impl Security {
     }
 }
 
+/// Catalog tag of a database entry (shared partition). Version 1 is keyed
+/// by the database OID; version 2 stores the OID after the version byte.
+pub(super) const DATABASE: u8 = 200;
+/// Catalog tag of a per-database or per-role-in-database setting entry.
+pub(super) const DB_SETTING: u8 = 201;
+
+impl Security {
+    fn load_database(&mut self,id:u32,tag:u8,mut r:Reader) -> Result<(),SqlError> {
+        let version=r.byte()?;
+        if version!=1 && !(tag==DATABASE && version==2) { return Err(invalid()); }
+        if tag==DATABASE {
+            let oid=if version==2 { r.word()? } else { id };
+            let d=super::roles::Database { key:id,name:r.text()?,owner:r.word()?,encoding:r.text()?,collate:r.text()?,ctype:r.text()?,
+                provider:r.text()?,locale:r.text()?,template:r.flag()?,allow:r.flag()?,limit:r.word()? as i32 };
+            if d.name.is_empty() || id==0 || oid==0 || self.databases.values().any(|x| x.name==d.name || x.key==id) { return Err(invalid()); }
+            if self.databases.insert(oid,d).is_some() { return Err(invalid()); }
+        } else {
+            if id<16384 { return Err(invalid()); }
+            let mut x=super::roles::DbSetting { database:r.word()?,role:r.word()?,config:Vec::new() };
+            for _ in 0..r.short()? { let k=r.text()?; x.config.push((k,r.text()?)); }
+            if self.db_settings.insert(id,x).is_some() { return Err(invalid()); }
+        }
+        if !r.0.is_empty() { return Err(invalid()); }
+        Ok(())
+    }
+}
+
 impl Engine {
+    /// Roles, memberships, databases, database ACLs and login settings
+    /// belong to the cluster; everything else to the current database.
     fn security_record(&mut self,id:u32,w:Writer) -> Result<(),SqlError> {
-        self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?.catalog_put(id,&w.0)
+        let shared=match w.0.first() {
+            Some(140|141|200|201) => true,
+            Some(142) => database_acl(&w.0),
+            _ => false,
+        };
+        let tx=self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?;
+        if shared { tx.catalog_put_shared(id,&w.0) } else { tx.catalog_put(id,&w.0) }
+    }
+
+    pub(super) fn save_database(&mut self,id:u32) -> Result<(),SqlError> {
+        let d=self.sec().databases.get(&id).ok_or_else(invalid)?;
+        let key=if d.key==0 { id } else { d.key };
+        let mut w=Writer(vec![DATABASE,if key==id {1} else {2}]);
+        if key!=id { w.oid(id); }
+        w.text(&d.name)?; w.oid(d.owner); w.text(&d.encoding)?; w.text(&d.collate)?; w.text(&d.ctype)?;
+        w.text(&d.provider)?; w.text(&d.locale)?; w.flag(d.template); w.flag(d.allow); w.oid(d.limit as u32);
+        self.security_record(key,w)
+    }
+
+    pub(super) fn save_db_setting(&mut self,id:u32) -> Result<(),SqlError> {
+        let x=self.sec().db_settings.get(&id).ok_or_else(invalid)?;
+        let mut w=Writer(vec![DB_SETTING,1]);
+        w.oid(x.database); w.oid(x.role);
+        w.short(x.config.len())?;
+        for (k,v) in &x.config { w.text(k)?; w.text(v)?; }
+        self.security_record(id,w)
     }
 
     pub(super) fn save_role(&mut self,id:u32) -> Result<(),SqlError> {
@@ -1053,7 +1128,8 @@ impl Engine {
             w.oid(g.by); w.oid(g.to); w.text(&g.right)?; w.text(&g.column)?; w.flag(g.option);
         }
         self.security_record(a.id,w)?;
-        self.objects.security.acls.insert(a.object,a);
+        if !a.defaults && a.kind=="database" { self.objects.security.db_acls.insert(a.object,a); }
+        else { self.objects.security.acls.insert(a.object,a); }
         Ok(())
     }
 

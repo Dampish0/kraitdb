@@ -219,6 +219,9 @@ impl Hba {
                         false
                     } else if !name.quoted && name.text == "sameuser" {
                         user == database
+                    } else if !name.quoted && matches!(name.text.as_str(), "samerole" | "samegroup") {
+                        // A role is a member of itself.
+                        user == database || groups.iter().any(|g| g == database)
                     } else {
                         name.accepts(database)
                     }
@@ -254,6 +257,10 @@ mod tests {
         let rules=parse("host all +ops all scram-sha-256");
         let peer=ip("127.0.0.1");
         assert!(rules.with_groups(peer,"alice","db",false,&["ops".to_string()])==Some(Method::Scram));
+        let same = parse("host samerole all 127.0.0.1/32 trust\nhost all all 127.0.0.1/32 reject\n");
+        assert!(same.with_groups(peer,"alice","ops",false,&["ops".to_string()])==Some(Method::Trust));
+        assert!(same.with_groups(peer,"alice","alice",false,&[])==Some(Method::Trust));
+        assert!(same.with_groups(peer,"alice","other",false,&["ops".to_string()])==Some(Method::Reject));
         assert!(rules.method(peer,"+ops","db").is_none());
     }
 

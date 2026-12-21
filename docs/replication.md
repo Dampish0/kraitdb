@@ -27,6 +27,11 @@ an accompanying `sslrootcert`.
 No failed TLS attempt retries in plaintext. Configure a standby's own
 listener separately with `--tls-cert` and `--tls-key`.
 
+A standby replays every database. It follows CREATE and DROP DATABASE
+from WAL, refuses logins to dropped databases with `3D000` and accepts
+read-only sessions in all of them. Physical replication connections are
+not bound to a database; `replication=database` connections are.
+
 ## Start a pair
 
 These examples assume a protected test host with trust authentication.

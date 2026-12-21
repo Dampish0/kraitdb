@@ -62,6 +62,8 @@ fn parse_lsn(text: &str) -> Result<u64, SqlError> {
 pub struct Activity {
     pub pid: u32,
     pub role: u32,
+    /// Database OID; 0 for a physical walsender.
+    pub datid: u32,
     pub database: String,
     pub application: String,
     pub addr: String,
@@ -79,6 +81,8 @@ pub struct Activity {
 
 pub trait Sessions: Send + Sync {
     fn list(&self) -> Vec<Activity>;
+    /// The live lock table of every database, for pg_locks.
+    fn lock_tables(&self) -> Vec<(u32, std::sync::Arc<store::locks::Manager>)>;
     fn signal(&self, pid: u32, terminate: bool, timeout: u64, allow: &dyn Fn(u32, bool) -> bool)
         -> Result<bool, SqlError>;
     fn running(&self, pid: u32, text: &str);

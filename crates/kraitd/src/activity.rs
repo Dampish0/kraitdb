@@ -41,8 +41,9 @@ struct Backend {
     socket: std::net::TcpStream,
 }
 
+/// Live backends, and each database's lock table for pg_locks.
 #[derive(Default)]
-pub struct Registry(Mutex<BTreeMap<u32, Backend>>);
+pub struct Registry(Mutex<BTreeMap<u32, Backend>>, Mutex<Vec<(u32, std::sync::Weak<store::locks::Manager>)>>);
 
 fn now() -> u64 { engine::micros().unwrap_or(0).max(0) as u64 }
 
@@ -51,12 +52,19 @@ impl Registry {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn register(&self, mut row: Activity, role: &engine::Admission, secret: u32,
-        cancel: Arc<AtomicBool>, stopped: Arc<AtomicBool>, socket: std::net::TcpStream) -> bool {
+    /// Refuse a session over its role's or database's connection limit
+    /// (superusers are exempt), naming which limit was reached.
+    pub fn register(&self, mut row: Activity, role: &engine::Admission, database_limit: i32, secret: u32,
+        cancel: Arc<AtomicBool>, stopped: Arc<AtomicBool>, socket: std::net::TcpStream) -> Result<(), &'static str> {
         let mut live = self.live();
-        if live.contains_key(&row.pid) || (!role.admin && role.limit >= 0 && row.backend == "client backend"
+        let client = row.backend == "client backend";
+        if live.contains_key(&row.pid) || (!role.admin && role.limit >= 0 && client
             && live.values().filter(|b| b.row.role == role.oid && b.row.backend == "client backend").count() >= role.limit as usize) {
-            return false;
+            return Err("role");
+        }
+        if !role.admin && database_limit >= 0 && row.datid != 0
+            && live.values().filter(|b| b.row.datid == row.datid).count() >= database_limit as usize {
+            return Err("database");
         }
         row.role = role.oid;
         row.start = now();
@@ -64,7 +72,7 @@ impl Registry {
         row.state = "idle".to_string();
         row.wait = Some(("Client".to_string(), "ClientRead".to_string()));
         live.insert(row.pid, Backend { row, secret, admin: role.admin, cancel, stopped, socket });
-        true
+        Ok(())
     }
 
     pub fn remove(&self, pid: u32) { self.live().remove(&pid); }
@@ -99,8 +107,22 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// List a database's lock table in pg_locks while it is alive.
+    pub fn track_locks(&self, database: u32, manager: &Arc<store::locks::Manager>) {
+        let mut all = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(_, m)| m.strong_count() > 0);
+        all.push((database, Arc::downgrade(manager)));
+    }
+}
+
 impl Sessions for Registry {
     fn list(&self) -> Vec<Activity> { self.live().values().map(|b| b.row.clone()).collect() }
+
+    fn lock_tables(&self) -> Vec<(u32, Arc<store::locks::Manager>)> {
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .filter_map(|(d, m)| m.upgrade().map(|m| (*d, m))).collect()
+    }
 
     fn running(&self, pid: u32, text: &str) {
         if let Some(b) = self.live().get_mut(&pid) {

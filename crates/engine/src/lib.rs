@@ -11,7 +11,8 @@ mod named;
 mod temporary;
 pub use temporary::Temporary;
 mod roles;
-pub use roles::Admission;
+mod databases;
+pub use roles::{Admission, DatabaseTarget};
 mod grants;
 mod policies;
 mod functions_user;
@@ -144,6 +145,8 @@ pub struct Engine {
     sql_arguments: bool,
     plans: Plans,
     explicit: bool,
+    /// The statement is one of several in a simple Query message.
+    implicit_block: bool,
     changes: RefCell<changes::Changes>,
     timing: constraints::Timing,
     savepoints: Vec<(String, store::Mark, Settings, constraints::Timing)>,
@@ -403,7 +406,10 @@ impl Engine {
             defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), replication, reserved, admin: false, changed_catalog:false,
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
-            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, stale: false, dirty: false, params: None, cancel: None };
+            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false, stale: false, dirty: false, params: None, cancel: None };
+        // Cluster-wide entries move to the shared partition before any
+        // upgrade below rewrites a role.
+        let moved = engine.bootstrap_databases()?;
         engine.upgrade_owners()?;
         engine.upgrade_triggers()?;
         engine.upgrade_keys()?;
@@ -420,7 +426,12 @@ impl Engine {
                 for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }
             }
         }
+        // The upgraded objects belong to `krait`; `postgres` starts empty.
+        if let Some(id) = moved {
+            engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?.move_space(store::DEFAULT_SPACE, id)?;
+        }
         engine.end_batch(true)?;
+        if moved.is_some() { engine.reload()?; }
         Ok(engine)
     }
 
@@ -482,6 +493,14 @@ impl Engine {
     pub fn in_block(&self) -> bool {
         self.explicit
     }
+
+    /// Whether the open transaction changed a cluster-wide catalog row.
+    pub fn wrote_shared(&self) -> bool { self.tx().map_or(false, |t| t.wrote_shared()) }
+    /// Whether this database's own catalog partition or relations changed.
+    pub fn wrote_local(&self) -> bool { self.tx().map_or(true, |t| t.wrote_local()) }
+
+    /// The server marks statements of a multi-statement Query message.
+    pub fn set_implicit_block(&mut self, on: bool) { self.implicit_block = on; }
 
     /// Reuse a transaction across Query messages in an explicit block.
     pub fn begin_batch(&mut self) -> Result<(), SqlError> {
@@ -703,7 +722,7 @@ impl Engine {
                 if *schema {
                     let oid = self.required_schema(&n.name)?;
                     namespace::allow(oid)?;
-                    self.change_owner(oid,"schema",&n.name,role,5)?;
+                    self.change_owner(oid,"schema",&n.name,role,0)?;
                 } else if let Some(seq) = self.objects.sequences.get(&namespace::key(self.resolve_schema(n),&n.name)) {
                     self.change_owner(seq.id,"sequence",&n.name,role,seq.schema)?;
                 } else {

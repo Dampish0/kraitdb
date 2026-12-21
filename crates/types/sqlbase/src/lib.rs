@@ -36,6 +36,11 @@ impl SqlError {
         self
     }
 
+    pub fn with_hint(mut self, hint: String) -> SqlError {
+        self.hint = Some(hint);
+        self
+    }
+
     /// Gives the error a position if it has none yet.
     pub fn or_at(mut self, position: usize) -> SqlError {
         if self.position.is_none() {

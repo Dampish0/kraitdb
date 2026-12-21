@@ -50,7 +50,8 @@ pub(super) fn code(right:&str) -> &str {
 fn base_public(id:u32,kind:&str,right:&str) -> bool {
     match kind {
         "schema" => matches!(id,11|2200|13317) && right=="usage",
-        "database" => matches!(right,"temp"|"connect"),
+        // initdb revokes TEMP on the templates from PUBLIC.
+        "database" => right=="connect" || right=="temp" && !matches!(id,1|4),
         "function"|"procedure"|"routine" => right=="execute",
         "table" => id<16384 && !matches!(id,1260|12005) && right=="select",
         "type" => right=="usage",
@@ -192,12 +193,22 @@ impl Engine {
             .and_then(|t|self.sec().acls.get(&t.oid)).map_or(0,|a|a.owner)
     }
 
+    /// The stored ACL of an object; databases have their own OID space.
+    pub(super) fn stored_acl(&self,id:u32,kind:&str) -> Option<&Acl> {
+        if kind=="database" { self.sec().db_acls.get(&id) } else { self.sec().acls.get(&id) }
+    }
+
+    pub(super) fn owner_of(&self,id:u32,kind:&str) -> u32 {
+        if kind!="database" { return self.owner_id(id); }
+        self.sec().databases.get(&id).map_or(0,|d|d.owner)
+    }
+
     pub(super) fn acl(&self,id:u32,kind:&str) -> Acl {
-        self.sec().acls.get(&id).cloned().unwrap_or_else(||Acl::new(id,self.owner_id(id),kind))
+        self.stored_acl(id,kind).cloned().unwrap_or_else(||Acl::new(id,self.owner_of(id,kind),kind))
     }
 
     pub(super) fn acl_value(&self,id:u32,kind:&str,col:&str) -> Result<Value,SqlError> {
-        if id!=2200 && !self.sec().acls.contains_key(&id) { return Ok(Value::Null); }
+        if id!=2200 && self.stored_acl(id,kind).is_none() { return Ok(Value::Null); }
         let a=self.acl(id,kind);
         if col.is_empty() && !a.explicit && id!=2200 { return Ok(Value::Null); }
         let entries=a.strings(self.sec(),col);
@@ -209,16 +220,17 @@ impl Engine {
         if !rights(kind).contains(&right) { return false; }
         if self.sec().admin(who) { return true; }
         if matches!(id,1260|12005) { return false; }
-        if let Some(a)=self.sec().acls.get(&id) { return a.permits(self.sec(),who,right,col,option); }
+        if let Some(a)=self.stored_acl(id,kind) { return a.permits(self.sec(),who,right,col,option); }
         if id==temporary::TEMP && kind=="schema" {
-            return right=="usage" || right=="create" && self.allowed(who,5,"database","temp","",false);
+            return right=="usage" || right=="create" && self.allowed(who,self.sec().database,"database","temp","",false);
         }
-        if id>=16384 && self.owner_id(id)==0 { return false; }
-        !option && base_public(id,kind,right) || self.sec().has(who,self.owner_id(id),"usage")
+        let owner=self.owner_of(id,kind);
+        if id>=16384 && owner==0 { return false; }
+        !option && base_public(id,kind,right) || self.sec().has(who,owner,"usage")
     }
 
     pub(super) fn require_owner(&self,id:u32,kind:&str,name:&str) -> Result<(),SqlError> {
-        if self.sec().has(self.uid(),self.owner_id(id),"usage") { return Ok(()); }
+        if self.sec().has(self.uid(),self.owner_of(id,kind),"usage") { return Ok(()); }
         Err(denied(format!("must be owner of {} {}",kind,name)))
     }
 
@@ -341,8 +353,7 @@ impl Engine {
                 let id=match kind {
                     "database"=>{
                         let n=c.id()?;
-                        if n!=self.settings.database { return Err(SqlError::new("3D000",format!("database \"{}\" does not exist",n))); }
-                        5
+                        self.database_id(&n)?
                     }
                     "schema"=>self.required_schema(&c.id()?)?,
                     "function"|"procedure"|"routine"=>self.routine_oid(c,kind)?,
@@ -391,7 +402,8 @@ impl Engine {
                     for &right in available {
                         if p!="all" && p!=right { continue; }
                         if by!=a.owner && !a.permits(self.sec(),by,right,col,true) {
-                            return Err(denied(format!("permission denied for {} {}",kind,self.object_name(id))));
+                            let name=if kind=="database" { self.sec().databases.get(&id).map(|d|d.name.clone()).unwrap_or_default() } else { self.object_name(id) };
+                            return Err(denied(format!("permission denied for {} {}",kind,name)));
                         }
                         for n in &recipients {
                             let to=self.grantee(n)?;
@@ -419,8 +431,8 @@ impl Engine {
 }
 
 impl Engine {
-    fn object_name(&self,id:u32) -> String {
-        if id==5 { return self.settings.database.clone(); }
+    /// Not for databases, whose OIDs may coincide with others.
+    pub(super) fn object_name(&self,id:u32) -> String {
         if let Some(n)=self.spaces.get(&id) { return n.name.clone(); }
         if let Some(t)=self.objects.types.get(&id) { return t.name.clone(); }
         if let Some(f)=self.objects.functions.get(&id) {
@@ -452,12 +464,21 @@ impl Engine {
 
     pub(super) fn dependencies(&self,owner:u32) -> Vec<String> {
         let mut v=self.owned_objects(owner).into_iter().map(|(id,k)|(id,format!("owner of {} {}",k,self.object_name(id)))).collect::<Vec<_>>();
+        for a in self.sec().db_acls.values() {
+            if a.owner!=owner && a.items.iter().any(|g|g.by==owner || g.to==owner) {
+                let name=self.sec().databases.get(&a.object).map_or("",|d|d.name.as_str());
+                v.push((a.id,format!("privileges for database {}",name)));
+            }
+        }
         for a in self.sec().acls.values() {
             if a.defaults && (a.owner==owner || a.items.iter().any(|g|g.to==owner)) {
                 v.push((a.id,format!("default privileges on new {}s belonging to role {}",a.kind,self.sec().name(a.owner))));
             } else if a.owner!=owner && a.items.iter().any(|g|g.by==owner || g.to==owner) {
                 v.push((a.id,format!("privileges for {} {}",a.kind,self.object_name(a.object))));
             }
+        }
+        for (&id,d) in &self.sec().databases {
+            if d.owner==owner { v.push((id,format!("owner of database {}",d.name))); }
         }
         for (&id,p) in &self.sec().policies {
             if p.roles.contains(&owner) { v.push((id,format!("target of policy {} on table {}",p.name,self.object_name(p.table)))); }
@@ -484,7 +505,11 @@ impl Engine {
         let new=self.role_id(role)?;
         if new==self.owner_id(id) { return Ok(()); }
         if !self.sec().has(self.uid(),new,"set") { return Err(denied(format!("must be able to SET ROLE \"{}\"",role))); }
-        if !self.superuser() && !self.allowed(new,schema,if schema==5 {"database"} else {"schema"},"create","",false) {
+        // Schema 0: a schema itself, which needs CREATE on the database.
+        if !self.superuser() && schema==0 && !self.allowed(new,self.sec().database,"database","create","",false) {
+            return Err(denied(format!("permission denied for database {}",self.settings.database)));
+        }
+        if !self.superuser() && schema!=0 && !self.allowed(new,schema,"schema","create","",false) {
             return Err(denied(format!("permission denied for schema {}",self.space_name(schema))));
         }
         if kind=="sequence" && self.objects.sequences.values().any(|s|s.id==id && s.owner.is_some()) {
@@ -562,7 +587,8 @@ impl Engine {
                 } else { self.delete_function(id)?; }
             }
             if !drop { continue; }
-            for mut a in self.sec().acls.values().cloned().collect::<Vec<_>>() {
+            let shared:Vec<_>=self.sec().db_acls.values().cloned().collect();
+            for mut a in self.sec().acls.values().cloned().chain(shared).collect::<Vec<_>>() {
                 if a.defaults && a.owner==old { self.remove_acl(a.id)?; continue; }
                 let before=a.items.len();
                 a.items.retain(|g| g.to!=old && g.by!=old);

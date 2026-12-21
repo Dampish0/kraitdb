@@ -101,12 +101,23 @@ CRC32C over bytes 0-24 (29 bytes). Version 2 adds bytes 25-32, the last
 commit time in microseconds since 2000-01-01 UTC (all ones: unknown, for
 example after legacy tag 2 commits), then CRC32C over bytes 0-32 (37 bytes).
 
-Upgrade: this build reads both versions, treats a version 1 commit time
-as unknown and rewrites control as version 2 at every start, before
-accepting writes. Downgrade is not supported and fails closed: earlier
-builds reject a 37-byte control file ("wrong control file length") instead
-of opening a directory whose archive, backup or WAL state they cannot
-honour. Restore an earlier build only from a backup taken by that build.
+Version 3 has the version 2 layout and marks the multi-database format
+([databases](databases.md)): system heap rows may carry tags 2 and 3 and
+the catalog may hold tags 200 and 201. No WAL record changed; database
+membership travels in ordinary system heap page records.
+
+Upgrade: this build reads all three versions, treats a version 1 commit
+time as unknown and rewrites control as version 3 at every start, before
+accepting writes. The first start of a version 1 or 2 directory moves its
+single database to database `krait` (OID 16384, as the old build
+reported) by rewriting its system heap rows in one WAL-logged
+transaction, and creates template1, template0 and postgres beside it
+([databases](databases.md#format-version-upgrade-and-downgrade)). Downgrade is not supported and fails closed: version 2
+builds reject version 3 ("invalid control file magic or version"), and
+version 1 builds reject a 37-byte control file ("wrong control file
+length"), instead of opening a directory whose catalog, archive, backup or
+WAL state they cannot honour. Restore an earlier build only from a backup
+taken by that build.
 
 ## Recovery
 
