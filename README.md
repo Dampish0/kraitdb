@@ -73,6 +73,10 @@ bazel-bin/crates/rattled/rattled --listen 127.0.0.1:5432 --data ./rattledb-data 
     --hba rattledb_hba.conf --users rattledb_users.conf
 ```
 
+## Releases and container
+
+Prebuilt Linux x86-64 binaries are on the [releases page](https://github.com/Dampish0/rattledb/releases) with SHA-256 checksums. The [container image](docs/container.md) `ghcr.io/dampish0/rattledb` is built `FROM scratch`, runs as non-root and starts only with mounted access rules.
+
 ## Layout
 
 | Path | Contents |
