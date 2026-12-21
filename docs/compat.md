@@ -1,9 +1,9 @@
 # PostgreSQL 17 compatibility
 
 Durable Krait matches **3,854 of 3,919** PostgreSQL 17.11 statements in the
-sequential corpus. Comparison by file and statement retained all 3,851
-previous matches. The three gains are a hash index's CREATE, REINDEX and
-DROP (multiple databases changed no corpus statement).
+sequential corpus. Comparison by file and statement retained all 3,854
+previous matches; statistics and per-database extensions changed no corpus
+statement.
 
 | Area | Matched | Total | Output differences | SQLSTATE differences | Unsupported |
 |---|---:|---:|---:|---:|---:|
@@ -27,13 +27,12 @@ PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
 `amcrash` kills the server during builds and private commits.
 
 Known differences: the physical layouts, hash codes, btree_gist OIDs
-(always installed, not listed in `pg_extension`), the absent GIN pending
+(fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
 list, `0A000` for `brin`, `spgist` and non-default btree opclasses such as
 `text_pattern_ops`, and `42601` for `CREATE INDEX CONCURRENTLY`. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
-skips the row. pg_dump of a database with a btree_gist
-exclusion does not emit `CREATE EXTENSION btree_gist`.
+skips the row.
 
 ## Concurrent transactions
 
@@ -82,6 +81,10 @@ the createdb, dropdb, `psql -l`, `\l`, `\l+`, `\c`, `\conninfo`,
 [Native TLS 1.3](tls.md) is experimental and disabled by default.
 Krait supports SSLRequest, PostgreSQL 17 direct TLS with ALPN `postgresql`,
 SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
+[Statistics](statistics.md): `ANALYZE` and `VACUUM` with PostgreSQL 17 options,
+durable `pg_statistic` and `pg_stats` that match PostgreSQL exactly for tables
+that fit the sample, `pg_stat_user_tables/indexes` counters, and
+`pg_stat_statements` with normalized text. Deviations are listed there.
 `pg_stat_ssl` covers the current session. [Operations](backup.md) includes
 live `pg_stat_activity` (with row and table lock waits as `Lock` wait
 events), backend signals, physical sender and receiver

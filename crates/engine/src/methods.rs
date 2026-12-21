@@ -49,7 +49,14 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
     Some((family,family.checked_add(1)?,name,ty))
 }
 
-pub(super) fn classes() -> Vec<Class> {
+/// Every class Krait knows, btree_gist's included: stored definitions and
+/// names resolve against this (an index on a btree_gist class keeps
+/// btree_gist installed, since DROP EXTENSION refuses with 2BP01).
+pub(super) fn classes() -> Vec<Class> { available(true) }
+
+/// The classes a new index may use: the core ones, plus btree_gist's while
+/// that extension is installed in the current database.
+fn available(btree_gist: bool) -> Vec<Class> {
     let mut out = Vec::new();
     for line in opclasses::OPCLASSES.lines() {
         let f: Vec<_> = line.split('|').collect();
@@ -58,17 +65,24 @@ pub(super) fn classes() -> Vec<Class> {
                 intype:number(intype),default:*default=="t",keytype:number(keytype) });
         }
     }
-    out.extend(register_btree_gist());
+    if btree_gist { out.extend(register_btree_gist()); }
     out
 }
 
 /// The btree_gist extension's operator classes: the single place they are
-/// registered. They are always present for now; once extensions are
-/// durable catalog records (w16-stats' tag 247), callers should include
-/// them only while btree_gist is installed.
+/// registered. The installed state is the database's catalog record (tag
+/// 247), read back on every open, so the classes return after a restart
+/// or crash and travel with CREATE DATABASE ... TEMPLATE.
 pub(super) fn register_btree_gist() -> Vec<Class> {
     (0..GIST_SCALARS.len()).filter_map(gist_scalar)
         .map(|(family,oid,name,ty)| Class { oid,method:783,name,family,intype:ty,default:true,keytype:0 }).collect()
+}
+
+/// The first btree_gist class an index definition uses: what DROP
+/// EXTENSION btree_gist names as the dependency (2BP01).
+pub(super) fn btree_gist_class(access: &Access) -> Option<&'static str> {
+    let ours = register_btree_gist();
+    access.classes.iter().find_map(|oid| ours.iter().find(|c| c.oid == *oid).map(|c| c.name))
 }
 
 fn class(oid: u32) -> Option<Class> { classes().into_iter().find(|c| c.oid == oid) }
@@ -105,22 +119,23 @@ fn unsupported(method: &str, what: &str) -> SqlError {
     SqlError::new("0A000",format!("access method \"{}\" does not support {}",method,what))
 }
 
-fn default_class(am: u32, ty: Type) -> Option<Class> {
-    let all = classes();
+fn default_class(am: u32, ty: Type) -> Option<Class> { default_in(classes(),am,ty) }
+
+fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
     all.iter().find(|c| c.method == am && c.default && c.intype == ty.oid()).copied()
         .or_else(|| all.into_iter().find(|c| c.method == am && c.default && accepts(c.intype,ty)))
 }
 
-fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type) -> Result<Class,SqlError> {
+fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, btree_gist: bool) -> Result<Class,SqlError> {
     let Some(name) = name else {
-        return default_class(am,ty).ok_or_else(|| {
+        return default_in(available(btree_gist),am,ty).ok_or_else(|| {
             let mut e = SqlError::new("42704",format!(
                 "data type {} has no default operator class for access method \"{}\"",ty.name(),method));
             e.hint = Some("You must specify an operator class for the index or define a default operator class for the data type.".to_string());
             e
         });
     };
-    let named: Vec<_> = classes().into_iter().filter(|c| c.method == am && c.name == name).collect();
+    let named: Vec<_> = available(btree_gist).into_iter().filter(|c| c.method == am && c.name == name).collect();
     if named.is_empty() {
         if am == 403 { return Err(SqlError::new("0A000",format!("operator class \"{}\" is not supported",name))); }
         return Err(SqlError::new("42704",format!("operator class \"{}\" does not exist for access method \"{}\"",name,method)));
@@ -178,8 +193,9 @@ fn exclusion_operator(c: &Class, ty: Type, op: &str) -> Result<(),SqlError> {
 }
 
 /// Validate a USING clause. Plain btree yields None; every other method
-/// yields its definition. `columns` are (type, descending, nulls first).
-pub(super) fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, include: bool)
+/// yields its definition. `columns` are (type, descending, nulls first);
+/// `btree_gist` says whether that extension's classes are installed.
+pub(super) fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, include: bool, btree_gist: bool)
     -> Result<Option<Access>,SqlError> {
     let name = spec.method.as_str();
     let method = method_of(name)?;
@@ -195,7 +211,7 @@ pub(super) fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: 
     let mut classes = Vec::new();
     for (n,(ty,desc,first)) in columns.iter().enumerate() {
         let written = spec.opclasses.get(n).and_then(|c| c.as_deref());
-        let c = resolve_class(name,am,written,*ty)?;
+        let c = resolve_class(name,am,written,*ty,btree_gist)?;
         if method.is_none() && Some(c.oid) != default_class(403,*ty).map(|d| d.oid) {
             return Err(SqlError::new("0A000",format!("operator class \"{}\" is not supported",c.name)));
         }
@@ -215,34 +231,6 @@ pub(super) fn stored(access: &Access, types: &[Type]) -> bool {
         && !(access.method == Method::Hash && types.len() != 1)
         && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && accepts(c.intype,ty)))
         && check_options(access.method,&access.options).is_ok()
-}
-
-/// CREATE EXTENSION: btree_gist's classes are built in, plpgsql is installed.
-/// Interim: replaced at merge by w16-stats' extension framework, which
-/// should call [`register_btree_gist`].
-pub(super) fn extension(name: &str, skip: bool) -> Result<QueryResult,SqlError> {
-    let result = QueryResult::command("CREATE EXTENSION".to_string());
-    match name {
-        "btree_gist" => Ok(result),
-        "plpgsql" if skip => Ok(result.with_notice("NOTICE",SqlError::new("42710","extension \"plpgsql\" already exists, skipping".to_string()))),
-        "plpgsql" => Err(SqlError::new("42710","extension \"plpgsql\" already exists".to_string())),
-        _ => Err(SqlError::new("0A000",format!("extension \"{}\" is not available",name))),
-    }
-}
-
-/// DROP EXTENSION: btree_gist is built in, so dropping it changes nothing.
-/// Interim, like [`extension`].
-pub(super) fn drop_extension(names: &[String], skip: bool) -> Result<QueryResult,SqlError> {
-    let mut result = QueryResult::command("DROP EXTENSION".to_string());
-    for name in names {
-        match name.as_str() {
-            "btree_gist" => {}
-            "plpgsql" => return Err(SqlError::new("0A000","DROP EXTENSION plpgsql is not supported".to_string())),
-            _ if skip => result = result.with_notice("NOTICE",SqlError::new("00000",format!("extension \"{}\" does not exist, skipping",name))),
-            _ => return Err(SqlError::new("42704",format!("extension \"{}\" does not exist",name))),
-        }
-    }
-    Ok(result)
 }
 
 /// Access method handlers: PostgreSQL's pg_proc OIDs, for `amhandler::regproc`.
@@ -492,7 +480,9 @@ pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
 }
 
 /// Catalog rows of the access method relations, or None for others.
-pub(super) fn catalog(relation: &str) -> Option<Vec<Vec<(&'static str,Value)>>> {
+/// Rows of an access-method catalog; btree_gist's classes and families
+/// appear only while it is installed (`btree_gist`).
+pub(super) fn catalog(relation: &str, btree_gist: bool) -> Option<Vec<Vec<(&'static str,Value)>>> {
     let id = |n: u32| Value::Int8(i64::from(n));
     let text = |s: &str| Value::Text(s.to_string());
     let mut rows = Vec::new();
@@ -501,7 +491,7 @@ pub(super) fn catalog(relation: &str) -> Option<Vec<Vec<(&'static str,Value)>>> 
             (405,"hash","hashhandler","i"),(783,"gist","gisthandler","i"),(2742,"gin","ginhandler","i")] {
             rows.push(vec![("oid",id(oid)),("amname",text(name)),("amhandler",text(handler)),("amtype",text(kind))]);
         }
-        "pg_opclass" => for c in classes() {
+        "pg_opclass" => for c in available(btree_gist) {
             rows.push(vec![("oid",id(c.oid)),("opcmethod",id(c.method)),("opcname",text(c.name)),("opcnamespace",id(11)),
                 ("opcowner",id(10)),("opcfamily",id(c.family)),("opcintype",id(c.intype)),("opcdefault",Value::Bool(c.default)),
                 ("opckeytype",id(c.keytype))]);
@@ -513,7 +503,7 @@ pub(super) fn catalog(relation: &str) -> Option<Vec<Vec<(&'static str,Value)>>> 
                         ("opfnamespace",id(11)),("opfowner",id(10))]);
                 }
             }
-            for (k,_) in GIST_SCALARS.iter().enumerate() {
+            for (k,_) in GIST_SCALARS.iter().enumerate().filter(|_| btree_gist) {
                 if let Some((family,_,name,_)) = gist_scalar(k) {
                     rows.push(vec![("oid",id(family)),("opfmethod",id(783)),("opfname",text(name)),
                         ("opfnamespace",id(11)),("opfowner",id(10))]);

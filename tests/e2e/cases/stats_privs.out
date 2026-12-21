@@ -1,0 +1,233 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS sp_t;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS sp_rls;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP ROLE IF EXISTS sp_u;
+--
+(setup: output not checked)
+
+=== #4 (line 8)
+CREATE ROLE sp_u;
+--
+tag: CREATE ROLE
+
+=== #5 (line 9)
+CREATE TABLE sp_t (a int, b text, c int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 10)
+INSERT INTO sp_t SELECT g, 'secret' || (g % 3), g % 5 FROM generate_series(1, 50) g;
+--
+tag: INSERT 0 50
+
+=== #7 (line 11)
+ANALYZE sp_t;
+--
+tag: ANALYZE
+
+=== #8 (line 12)
+CREATE TABLE sp_rls (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #9 (line 13)
+INSERT INTO sp_rls SELECT g, 'r' || g FROM generate_series(1, 20) g;
+--
+tag: INSERT 0 20
+
+=== #10 (line 14)
+ANALYZE sp_rls;
+--
+tag: ANALYZE
+
+=== #11 (line 15)
+GRANT SELECT ON sp_t, sp_rls TO sp_u;
+--
+tag: GRANT
+
+=== #12 (line 16)
+SELECT count(*) FROM pg_statistic WHERE starelid = 'sp_t'::regclass;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #13 (line 17)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_t';
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #14 (line 18)
+SET ROLE sp_u;
+--
+tag: SET
+
+=== #15 (line 19)
+SELECT count(*) FROM pg_statistic WHERE starelid = 'sp_t'::regclass;
+--
+ERROR 42501 permission denied for table pg_statistic
+
+=== #16 (line 20)
+SELECT stavalues1 FROM pg_statistic;
+--
+ERROR 42501 permission denied for table pg_statistic
+
+=== #17 (line 21)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_t';
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #18 (line 22)
+SELECT attname FROM pg_stats WHERE tablename = 'sp_t' ORDER BY attname;
+--
+columns: attname (name 19)
+row: a
+row: b
+row: c
+tag: SELECT 3
+
+=== #19 (line 23)
+RESET ROLE;
+--
+tag: RESET
+
+=== #20 (line 24)
+REVOKE SELECT ON sp_t FROM sp_u;
+--
+tag: REVOKE
+
+=== #21 (line 25)
+GRANT SELECT (a, c) ON sp_t TO sp_u;
+--
+tag: GRANT
+
+=== #22 (line 26)
+SET ROLE sp_u;
+--
+tag: SET
+
+=== #23 (line 27)
+SELECT attname FROM pg_stats WHERE tablename = 'sp_t' ORDER BY attname;
+--
+columns: attname (name 19)
+row: a
+row: c
+tag: SELECT 2
+
+=== #24 (line 28)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_t' AND attname = 'b';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #25 (line 29)
+RESET ROLE;
+--
+tag: RESET
+
+=== #26 (line 30)
+REVOKE SELECT (a, c) ON sp_t FROM sp_u;
+--
+tag: REVOKE
+
+=== #27 (line 31)
+SET ROLE sp_u;
+--
+tag: SET
+
+=== #28 (line 32)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_t';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #29 (line 33)
+RESET ROLE;
+--
+tag: RESET
+
+=== #30 (line 34)
+ALTER TABLE sp_rls ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #31 (line 35)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_rls';
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #32 (line 36)
+SET ROLE sp_u;
+--
+tag: SET
+
+=== #33 (line 37)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_rls';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #34 (line 38)
+RESET ROLE;
+--
+tag: RESET
+
+=== #35 (line 39)
+ALTER TABLE sp_rls DISABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #36 (line 40)
+SET ROLE sp_u;
+--
+tag: SET
+
+=== #37 (line 41)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sp_rls';
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #38 (line 42)
+RESET ROLE;
+--
+tag: RESET
+
+=== #39 (line 43)
+DROP TABLE sp_t;
+--
+tag: DROP TABLE
+
+=== #40 (line 44)
+DROP TABLE sp_rls;
+--
+tag: DROP TABLE
+
+=== #41 (line 45)
+DROP ROLE sp_u;
+--
+tag: DROP ROLE

@@ -280,6 +280,11 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
             (t.oid,t.name.as_str(),kind,t.columns.len(),if matches!(kind,"r"|"m") { 2 } else { 0 })
         }
     };
+    // ANALYZE and VACUUM leave the row count; an index shares its table's count.
+    let (pages,tuples) = match db.objects.statistics.relations.get(&t.oid).or_else(|| db.temporary.stats.relations.get(&t.oid)) {
+        Some(s) if matches!(kind,"r"|"i"|"m") => (if kind=="i" { s.relpages.min(1) } else { s.relpages },f64::from(s.reltuples)),
+        _ => (0,-1.0),
+    };
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
         ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(db.owner_id(t.oid))),
         ("reloptions",if kind=="v" && t.view.as_ref().map_or(false,|v|v.invoker) {
@@ -288,8 +293,8 @@ fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
         ("relacl",db.acl_value(oid,"table","").unwrap_or(N)),
         ("relrowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.enabled))),
         ("relforcerowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.force))),
-        ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(0)),
-        ("reltuples",Value::Float8(-1.0)),("relallvisible",I(0)),("reltoastrelid",id(0)),
+        ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(pages)),
+        ("reltuples",Value::Float8(tuples)),("relallvisible",I(0)),("reltoastrelid",id(0)),
         ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else { "p" })),
         ("relnatts",num(n)),("relchecks",num(if index.is_some() {0} else {t.rules.iter().filter(|r| matches!(r.test,constraints::Test::Check(_))).count()})),("relispopulated",B(t.view.as_ref().map_or(true,|v| v.populated))),("relhasrules",B(t.view.is_some())),("relreplident",text(if matches!(kind,"r"|"m") {"d"} else {"n"})),
         ("relhastriggers",B(index.is_none() && oid>=16384 && has_triggers(db,t))),("relrewrite",id(0))]);
@@ -684,6 +689,7 @@ impl Engine {
         let db = &self.settings.database;
         match name {
             "pg_type" => type_rows(&mut rows),
+            "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
             "pg_proc" | "routines" | "parameters" => {
                 if name=="pg_proc" { procs(&mut rows); }
                 self.routine_rows(&mut rows)?;
@@ -701,7 +707,7 @@ impl Engine {
                     ("rngcollation",id(0)),("rngsubopc",id(opc)),
                     ("rngcanonical",id(canonical)),("rngsubdiff",id(diff))]);
             }
-            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name).unwrap_or_default() {
+            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name,self.extension_installed("btree_gist")).unwrap_or_default() {
                 rows.push(&row);
             }
             "pg_collation" => for (oid,coll) in [(100,"default"),(950,"C")] {
@@ -791,6 +797,13 @@ impl Engine {
                     rows.push(&fields);
                 }
             }
+            "pg_extension" => {
+                rows.push(&[("oid",id(13667)),("extname",text("plpgsql")),("extowner",id(10)),("extnamespace",id(11)),("extrelocatable",B(false)),("extversion",text("1.0"))]);
+                for (n,(oid,version)) in self.objects.statistics.extensions.iter() {
+                    rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(2200)),("extrelocatable",B(true)),("extversion",text(version))]);
+                }
+            }
+            "pg_stat_statements" | "pg_stat_statements_info" => self.statement_rows(&mut rows),
             "pg_stat_ssl" => {
                 let suite = &self.settings.cipher;
                 let bits = if suite.contains("AES_128") {128} else {256};
@@ -857,9 +870,9 @@ impl Engine {
             self.named_rows(&mut rows);
         }
         if name == "pg_class" {
-            for t in self.virtuals.values() { class(self,&mut rows,t,None); }
+            for t in self.virtuals.values().filter(|t| !self.extension_hidden(&t.name)) { class(self,&mut rows,t,None); }
         } else if name == "pg_attribute" {
-            for t in self.virtuals.values() {
+            for t in self.virtuals.values().filter(|t| !self.extension_hidden(&t.name)) {
                 self.check_cancel()?;
                 for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
             }
@@ -896,11 +909,17 @@ impl Engine {
                     ("hasindexes",B(!t.indexes.is_empty())),("ispopulated",B(t.view.as_ref().map_or(false,|v| v.populated)))]),
                 "pg_tables" if t.view.is_none() => rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
                     ("tableowner",text(self.sec().name(self.owner_id(t.oid)))),("rowsecurity",B(self.sec().acls.get(&t.oid).map_or(false,|a|a.enabled))),("hastriggers",B(has_triggers(self,t))),("hasindexes",B(!t.indexes.is_empty()))]),
+                "pg_stat_all_tables"|"pg_stat_user_tables"|"pg_stat_sys_tables"|"pg_statio_all_tables"|"pg_statio_user_tables"|"pg_statio_sys_tables"
+                    if t.view.as_ref().map_or(true,|v| v.materialized) => self.stat_table_row(&mut rows,t),
                 _ if table.schema == 13317 => information(self,&mut rows,t),
                 _ => {}
             }
             if matches!(name,"pg_class"|"pg_attribute"|"pg_indexes"|"pg_index"|"pg_constraint") {
                 for x in &t.indexes { indexes(self,&mut rows,t,x); }
+            } else if name.starts_with("pg_stat_") && name.ends_with("_indexes") || name.starts_with("pg_statio_") && name.ends_with("_indexes") {
+                if t.view.as_ref().map_or(true,|v| v.materialized) {
+                    for x in &t.indexes { self.stat_index_row(&mut rows,t,x); }
+                }
             }
         }
         Ok(rows.rows)
@@ -1293,5 +1312,209 @@ impl Engine {
                 ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(oid)),("typarray",id(0)),("typalign",text("i")),
                 ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
         }
+    }
+}
+
+/// `anyarray` text of a statistics slot, built like `array_out` over the element texts.
+fn slot_text(values: &[Value]) -> Value {
+    let items = values.iter().map(|v| format_text(v)).collect();
+    types::arrays::strings(items).ok().and_then(|a| format_text(&a)).map_or(N,|s| Value::Text(s))
+}
+
+fn slot_numbers(numbers: &[f32]) -> Value {
+    types::arrays::vector(Type::Float4,numbers.iter().map(|f| Value::Float4(*f)).collect()).unwrap_or(N)
+}
+
+impl Engine {
+    /// `pg_statistic` and `pg_stats` rows from the durable ANALYZE records.
+    fn statistic_rows(&self,rows: &mut Rows) -> Result<(),SqlError> {
+        let stats = rows.table.name == "pg_stats";
+        // The values are samples of other users' data: only superusers read the catalog itself.
+        if !stats && !self.superuser() { return Err(roles::denied("permission denied for table pg_statistic".to_string())); }
+        let all: Vec<(&(u32,String,bool),&std::sync::Arc<statistics::ColumnStat>)> = self.objects.statistics.columns.iter()
+            .chain(self.temporary.stats.columns.iter()).collect();
+        for ((relid,column,inherited),s) in all {
+            let Some(t) = self.tables.values().find(|t| t.oid == *relid) else { continue };
+            let Some(attnum) = t.column_index(column) else { continue };
+            if stats {
+                // PostgreSQL's view: SELECT on the column and no row security in force.
+                let readable = self.allowed(self.uid(),t.oid,"table","select","",false)
+                    || self.allowed(self.uid(),t.oid,"table","select",column,false);
+                if !readable || self.protected_as(t,self.uid()) { continue; }
+                let mut f: Vec<(&str,Value)> = vec![("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
+                    ("attname",text(column)),("inherited",B(*inherited)),("null_frac",Value::Float8(f64::from(s.nullfrac))),
+                    ("avg_width",I(s.width)),("n_distinct",Value::Float8(f64::from(s.distinct)))];
+                for slot in &s.slots {
+                    let vals = slot.values.as_ref().map_or(N,|v| slot_text(v));
+                    let nums = slot.numbers.as_ref().map_or(N,|v| slot_numbers(v));
+                    match slot.kind {
+                        1 => { f.push(("most_common_vals",vals)); f.push(("most_common_freqs",nums)); }
+                        2 => f.push(("histogram_bounds",vals)),
+                        3 => f.push(("correlation",slot.numbers.as_ref().and_then(|n| n.first()).map_or(N,|c| Value::Float8(f64::from(*c))))),
+                        4 => {
+                            f.push(("most_common_elems",vals));
+                            f.push(("most_common_elem_freqs",nums));
+                        }
+                        5 => f.push(("elem_count_histogram",nums)),
+                        _ => {}
+                    }
+                }
+                rows.push(&f);
+            } else {
+                let mut f: Vec<(String,Value)> = vec![("starelid".to_string(),id(*relid)),("staattnum".to_string(),num(attnum.saturating_add(1))),
+                    ("stainherit".to_string(),B(*inherited)),("stanullfrac".to_string(),Value::Float8(f64::from(s.nullfrac))),
+                    ("stawidth".to_string(),I(s.width)),("stadistinct".to_string(),Value::Float8(f64::from(s.distinct)))];
+                for n in 0..5usize {
+                    let k = n + 1;
+                    let slot = s.slots.get(n);
+                    f.push((format!("stakind{}",k),Value::Int2(slot.map_or(0,|s| s.kind))));
+                    f.push((format!("staop{}",k),id(slot.map_or(0,|s| s.op))));
+                    f.push((format!("stacoll{}",k),id(slot.map_or(0,|s| s.coll))));
+                    f.push((format!("stanumbers{}",k),slot.and_then(|s| s.numbers.as_ref()).map_or(N,|v| slot_numbers(v))));
+                    f.push((format!("stavalues{}",k),slot.and_then(|s| s.values.as_ref()).map_or(N,|v| slot_text(v))));
+                }
+                let borrowed: Vec<(&str,Value)> = f.iter().map(|(k,v)| (k.as_str(),v.clone())).collect();
+                rows.push(&borrowed);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn stamp(n: i64) -> Value {
+    if n == 0 { return N; }
+    types::Temporal::recv(types::TimeKind::Timestamptz, &n.to_be_bytes()).map(Value::Temporal).unwrap_or(N)
+}
+
+impl Engine {
+    /// Whether a relation belongs in the `user` (rather than `sys`) flavour of a statistics view.
+    fn stat_scope(&self,schema: u32,name: &str) -> bool {
+        let system = matches!(self.space_name(schema),"pg_catalog"|"information_schema") || self.space_name(schema).starts_with("pg_toast");
+        match name {
+            n if n.contains("_user_") => !system,
+            n if n.contains("_sys_") => system,
+            _ => true,
+        }
+    }
+
+    /// Rows of `pg_stat_statements` and `pg_stat_statements_info`.
+    fn statement_rows(&self,rows: &mut Rows) {
+        let (entries,dealloc,reset) = self.counters.statements.snapshot();
+        if rows.table.name == "pg_stat_statements_info" {
+            rows.push(&[("dealloc",Value::Int8(dealloc)),("stats_reset",stamp(if reset == 0 { self.started } else { reset }))]);
+            return;
+        }
+        let me = self.uid();
+        let see = self.superuser();
+        for ((queryid,user,database),e) in entries {
+            let shown = see || user == me;
+            let f = Value::Float8;
+            let big = Value::Int8;
+            let zero = || Value::Numeric(types::Decimal { mantissa: 0, scale: 0 });
+            let sd = if e.calls > 0 { (e.m2.max(0.0) / e.calls as f64).sqrt() } else { 0.0 };
+            rows.push(&[("userid",id(user)),("dbid",id(database)),("toplevel",B(true)),
+                ("queryid",if shown { big(queryid) } else { N }),
+                ("query",text(if shown { &e.text } else { "<insufficient privilege>" })),
+                ("plans",big(0)),("total_plan_time",f(0.0)),("min_plan_time",f(0.0)),("max_plan_time",f(0.0)),("mean_plan_time",f(0.0)),("stddev_plan_time",f(0.0)),
+                ("calls",big(e.calls)),("total_exec_time",f(e.total)),("min_exec_time",f(e.min)),("max_exec_time",f(e.max)),
+                ("mean_exec_time",f(e.mean)),("stddev_exec_time",f(sd)),("rows",big(e.rows)),
+                ("shared_blks_hit",big(0)),("shared_blks_read",big(0)),("shared_blks_dirtied",big(0)),("shared_blks_written",big(0)),
+                ("local_blks_hit",big(0)),("local_blks_read",big(0)),("local_blks_dirtied",big(0)),("local_blks_written",big(0)),
+                ("temp_blks_read",big(0)),("temp_blks_written",big(0)),
+                ("shared_blk_read_time",f(0.0)),("shared_blk_write_time",f(0.0)),("local_blk_read_time",f(0.0)),("local_blk_write_time",f(0.0)),
+                ("temp_blk_read_time",f(0.0)),("temp_blk_write_time",f(0.0)),
+                ("wal_records",big(0)),("wal_fpi",big(0)),("wal_bytes",zero()),
+                ("jit_functions",big(0)),("jit_generation_time",f(0.0)),("jit_inlining_count",big(0)),("jit_inlining_time",f(0.0)),
+                ("jit_optimization_count",big(0)),("jit_optimization_time",f(0.0)),("jit_emission_count",big(0)),("jit_emission_time",f(0.0)),
+                ("jit_deform_count",big(0)),("jit_deform_time",f(0.0)),
+                ("stats_since",stamp(e.since)),("minmax_stats_since",stamp(e.minmax_since))]);
+        }
+    }
+
+    /// One row of `pg_stat_*_tables` or `pg_statio_*_tables` from the in-memory counters.
+    fn stat_table_row(&self,rows: &mut Rows,t: &Table) {
+        let view = rows.table.name.clone();
+        if !self.stat_scope(t.schema,&view) { return; }
+        let c = self.counters.table(t.oid).unwrap_or_default();
+        let big = |n: i64| Value::Int8(n);
+        if view.contains("statio") {
+            let indexed = !t.indexes.is_empty();
+            rows.push(&[("relid",id(t.oid)),("schemaname",text(self.space_name(t.schema))),("relname",text(&t.name)),
+                ("heap_blks_read",big(0)),("heap_blks_hit",big(0)),
+                ("idx_blks_read",if indexed { big(0) } else { N }),("idx_blks_hit",if indexed { big(0) } else { N })]);
+            return;
+        }
+        let has = !t.indexes.is_empty();
+        rows.push(&[("relid",id(t.oid)),("schemaname",text(self.space_name(t.schema))),("relname",text(&t.name)),
+            ("seq_scan",big(c.seq_scan)),("last_seq_scan",stamp(c.last_seq)),("seq_tup_read",big(c.seq_tup_read)),
+            ("idx_scan",if has { big(c.idx_scan) } else { N }),("last_idx_scan",if has { stamp(c.last_idx) } else { N }),
+            ("idx_tup_fetch",if has { big(c.idx_tup_fetch) } else { N }),
+            ("n_tup_ins",big(c.ins)),("n_tup_upd",big(c.upd)),("n_tup_del",big(c.del)),("n_tup_hot_upd",big(c.hot)),
+            ("n_tup_newpage_upd",big(c.newpage)),("n_live_tup",big(c.live)),("n_dead_tup",big(c.dead)),
+            ("n_mod_since_analyze",big(c.modified)),("n_ins_since_vacuum",big(c.ins_since_vacuum)),
+            ("last_vacuum",stamp(c.last_vacuum)),("last_autovacuum",N),("last_analyze",stamp(c.last_analyze)),("last_autoanalyze",N),
+            ("vacuum_count",big(c.vacuum_count)),("autovacuum_count",big(0)),("analyze_count",big(c.analyze_count)),("autoanalyze_count",big(0))]);
+    }
+
+    /// One row of `pg_stat_*_indexes` or `pg_statio_*_indexes`.
+    fn stat_index_row(&self,rows: &mut Rows,t: &Table,x: &Index) {
+        let view = rows.table.name.clone();
+        if !self.stat_scope(t.schema,&view) { return; }
+        let c = self.counters.index(x.oid).unwrap_or_default();
+        let big = |n: i64| Value::Int8(n);
+        if view.contains("statio") {
+            rows.push(&[("relid",id(t.oid)),("indexrelid",id(x.oid)),("schemaname",text(self.space_name(t.schema))),
+                ("relname",text(&t.name)),("indexrelname",text(&x.spec.name)),("idx_blks_read",big(0)),("idx_blks_hit",big(0))]);
+            return;
+        }
+        rows.push(&[("relid",id(t.oid)),("indexrelid",id(x.oid)),("schemaname",text(self.space_name(t.schema))),
+            ("relname",text(&t.name)),("indexrelname",text(&x.spec.name)),("idx_scan",big(c.scans)),("last_idx_scan",stamp(c.last)),
+            ("idx_tup_read",big(c.tup_read)),("idx_tup_fetch",big(c.tup_fetch))]);
+    }
+
+    /// `pg_stat_get_*` for one table or index OID. An unknown OID counts as zero, as in PostgreSQL.
+    pub(super) fn stat_value(&self,name: &str,oid: u32) -> Value {
+        let table = self.counters.table(oid);
+        let index = self.counters.index(oid);
+        let is_index = index.is_some() || self.tables.values().any(|t| t.indexes.iter().any(|x| x.oid == oid));
+        let t = table.unwrap_or_default();
+        let i = index.unwrap_or_default();
+        let big = |n: i64| Value::Int8(n);
+        match name {
+            "pg_stat_get_numscans" => big(if is_index { i.scans } else { t.seq_scan }),
+            "pg_stat_get_tuples_returned" => big(if is_index { i.tup_read } else { t.seq_tup_read }),
+            "pg_stat_get_tuples_fetched" => big(if is_index { i.tup_fetch } else { t.idx_tup_fetch }),
+            "pg_stat_get_lastscan" => stamp(if is_index { i.last } else { t.last_seq.max(t.last_idx) }),
+            "pg_stat_get_tuples_inserted" => big(t.ins),
+            "pg_stat_get_tuples_updated" => big(t.upd),
+            "pg_stat_get_tuples_deleted" => big(t.del),
+            "pg_stat_get_tuples_hot_updated" => big(t.hot),
+            "pg_stat_get_tuples_newpage_updated" => big(t.newpage),
+            "pg_stat_get_live_tuples" => big(t.live),
+            "pg_stat_get_dead_tuples" => big(t.dead),
+            "pg_stat_get_mod_since_analyze" => big(t.modified),
+            "pg_stat_get_ins_since_vacuum" => big(t.ins_since_vacuum),
+            "pg_stat_get_vacuum_count" => big(t.vacuum_count),
+            "pg_stat_get_analyze_count" => big(t.analyze_count),
+            "pg_stat_get_autovacuum_count" | "pg_stat_get_autoanalyze_count" => big(0),
+            "pg_stat_get_last_vacuum_time" => stamp(t.last_vacuum),
+            "pg_stat_get_last_analyze_time" => stamp(t.last_analyze),
+            "pg_stat_get_last_autovacuum_time" | "pg_stat_get_last_autoanalyze_time" => N,
+            _ => N,
+        }
+    }
+
+    /// `pg_stat_reset()` and friends; they need superuser, as PostgreSQL's default privileges do.
+    pub(super) fn stat_reset(&self,name: &str,oid: u32) -> Result<Value,SqlError> {
+        if matches!(name,"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared") && !self.superuser() {
+            return Err(SqlError::new("42501",format!("permission denied for function {}",name)));
+        }
+        match name {
+            "pg_stat_reset" => self.counters.reset(),
+            "pg_stat_reset_single_table_counters" => self.counters.reset_one(oid),
+            "pg_stat_force_next_flush" => self.counters.force_next_flush(),
+            _ => {}
+        }
+        Ok(Value::Text(String::new()))
     }
 }

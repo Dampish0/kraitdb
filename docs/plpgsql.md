@@ -105,10 +105,10 @@ binds against the new path.
 
 ## Stack budget
 
-The server reserves 48 MiB per session thread. On entry to a function,
+The server reserves 64 MiB per session thread. On entry to a function,
 trigger or DO block, the engine compares a local variable's address with
 one in the outermost call. The byte difference includes intervening SQL
-evaluation, nested blocks and EXECUTE. At 32 MiB it returns 54001. The
+evaluation, nested blocks and EXECUTE. At 48 MiB it returns 54001. The
 remaining 16 MiB allows two of the former 8 MiB stacks for the caller,
 the work between checks and unwinding. The max_stack_depth hint describes
 a build-time limit. There is no runtime setting. Embedded engines default

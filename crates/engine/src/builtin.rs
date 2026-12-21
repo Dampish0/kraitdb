@@ -38,6 +38,14 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("obj_description",1|2) | ("col_description"|"shobj_description",2) => Text,
         ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace",1) |
         ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size"|"pg_database_size",1) => Int8,
+        ("pg_stat_get_numscans"|"pg_stat_get_tuples_returned"|"pg_stat_get_tuples_fetched"|"pg_stat_get_tuples_inserted"|"pg_stat_get_tuples_updated"|
+         "pg_stat_get_tuples_deleted"|"pg_stat_get_tuples_hot_updated"|"pg_stat_get_tuples_newpage_updated"|"pg_stat_get_live_tuples"|
+         "pg_stat_get_dead_tuples"|"pg_stat_get_mod_since_analyze"|"pg_stat_get_ins_since_vacuum"|"pg_stat_get_vacuum_count"|
+         "pg_stat_get_analyze_count"|"pg_stat_get_autovacuum_count"|"pg_stat_get_autoanalyze_count",1) => Int8,
+        ("pg_stat_get_lastscan"|"pg_stat_get_last_vacuum_time"|"pg_stat_get_last_analyze_time"|"pg_stat_get_last_autovacuum_time"|
+         "pg_stat_get_last_autoanalyze_time",1) => Timestamptz,
+        ("pg_stat_reset"|"pg_stat_clear_snapshot"|"pg_stat_force_next_flush",0) | ("pg_stat_reset_single_table_counters"|"pg_stat_reset_shared",1) => Text,
+        ("pg_stat_statements_reset",0..=4) => Timestamptz,
         ("pg_my_temp_schema",0) => Int8,
         ("ssl_is_used",0) => Bool,
         ("pg_backend_pid"|"inet_server_port",0) => Int4,
@@ -386,6 +394,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             }
             L(db.store()?.space_bytes(id)?)
         }
+        "pg_stat_statements_reset" => db.statements_reset(a)?,
+        n if n.starts_with("pg_stat_get_") => db.stat_value(n,oid),
+        "pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush" => db.stat_reset(name,oid)?,
+        "pg_stat_clear_snapshot" => S(String::new()),
         "pg_relation_size"|"pg_table_size"|"pg_total_relation_size"|"pg_indexes_size" => {
             db.size(db.reg_oid("regclass",&s).unwrap_or(0),name)?
         }

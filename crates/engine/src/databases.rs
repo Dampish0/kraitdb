@@ -409,6 +409,8 @@ impl Engine {
                 .with_detail(others(busy.len())));
         }
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.drop_space(id)?;
+        // Counters are not transactional; a reused OID must start at zero.
+        self.counters.forget_database(id);
         self.objects.security.databases.remove(&id);
         self.forget_security(if d.key == 0 { id } else { d.key })?;
         if let Some(a) = self.objects.security.db_acls.remove(&id) { self.forget_security(a.id)?; }

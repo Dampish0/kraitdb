@@ -78,6 +78,7 @@ impl Table {
     pub fn insert(&self, tx: &mut Txn, db: &Engine, row: Row, visible:&super::Visibility) -> Result<Tid, SqlError> {
         let tid = tx.insert(self.oid, &row)?;
         self.edit_indexes(tx, tid, &row, true, db,visible)?;
+        db.counters.inserted(self.oid);
         Ok(tid)
     }
 
@@ -85,6 +86,10 @@ impl Table {
         self.edit_indexes(tx, tid, old, false, db,visible)?;
         let new_tid = tx.update(self.oid, tid, row)?;
         self.edit_indexes(tx, new_tid, row, true, db,visible)?;
+        let same_page = tid.0 == new_tid.0;
+        let keys_kept = self.indexes.iter().all(|x| x.keys.iter().chain(&x.extra.include)
+            .all(|&k| k != crate::index::EXPR && old.get(k) == row.get(k)));
+        db.counters.updated(self.oid, same_page && keys_kept, same_page);
         Ok(new_tid)
     }
 
@@ -100,7 +105,9 @@ impl Table {
 
     pub fn delete(&self, tx: &mut Txn, db: &Engine, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
         self.edit_indexes(tx, tid, row, false, db,&super::Visibility::default())?;
-        tx.delete(self.oid, tid)
+        tx.delete(self.oid, tid)?;
+        db.counters.deleted(self.oid);
+        Ok(())
     }
 
     pub fn column_index(&self, name: &str) -> Option<usize> {

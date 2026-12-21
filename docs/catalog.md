@@ -49,6 +49,10 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
 | 220 | Access method envelope: hash, GIN and GiST index definitions, followed by the table version |
+| 240 | Column statistics (one pg_statistic row), version 1. See [statistics](statistics.md) |
+| 245 | Relation statistics (reltuples, relpages, analyze and vacuum times and counts), version 1 |
+| 246 | Column statistics target from `SET STATISTICS`, version 1 |
+| 247 | Installed extension (name, version), version 1 |
 | 241 | Routine, versions 1 through 3 |
 | 242 | Enabled trigger, versions 1 through 3 |
 | 243 | Disabled trigger, versions 1 through 3 |

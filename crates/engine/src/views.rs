@@ -434,9 +434,11 @@ impl Engine {
             self.remove_acl(table.oid)?;
             self.remove_triggers(table.oid,None)?;
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+            let index_ids: Vec<u32> = table.indexes.iter().map(|i| i.oid).collect();
             for index in table.indexes { tx.drop_relation(index.oid)?; }
             tx.catalog_delete(table.oid)?;
             tx.drop_relation(table.oid)?;
+            self.forget_statistics(table.oid,&index_ids)?;
         }
         Ok(())
     }

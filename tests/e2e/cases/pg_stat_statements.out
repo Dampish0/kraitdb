@@ -1,0 +1,926 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS ss_one;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP TABLE IF EXISTS ss_t;
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP TABLE IF EXISTS ss_ctas;
+--
+(setup: output not checked)
+
+=== #5 (line 11)
+-- setup
+SELECT pg_stat_statements_reset();
+--
+(setup: output not checked)
+
+=== #6 (line 12)
+CREATE TABLE ss_t (id int PRIMARY KEY, a int, b text, c numeric, d timestamp, e int[]);
+--
+tag: CREATE TABLE
+
+=== #7 (line 13)
+CREATE TABLE ss_one AS SELECT 1 AS x;
+--
+tag: SELECT 1
+
+=== #8 (line 14)
+INSERT INTO ss_t VALUES (1, 10, 'x', 1.5, '2024-01-01', '{1,2}');
+--
+tag: INSERT 0 1
+
+=== #9 (line 15)
+INSERT INTO ss_t VALUES (2, 20, 'y', 2.5, '2024-01-02', '{3}'), (3, 30, 'z', 3.5, '2024-01-03', '{4}');
+--
+tag: INSERT 0 2
+
+=== #10 (line 16)
+INSERT INTO ss_t (id, a) SELECT g, g * 2 FROM generate_series(10, 14) g;
+--
+tag: INSERT 0 5
+
+=== #11 (line 17)
+SELECT * FROM ss_t WHERE id = 1;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 1 | 10 | x | 1.5 | 2024-01-01 00:00:00 | {1,2}
+tag: SELECT 1
+
+=== #12 (line 18)
+SELECT * FROM ss_t WHERE id = 2;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+tag: SELECT 1
+
+=== #13 (line 19)
+SELECT a, b FROM ss_t WHERE a > 5 AND b = 'x' ORDER BY a LIMIT 10;
+--
+columns: a (int4 23) | b (text 25)
+row: 10 | x
+tag: SELECT 1
+
+=== #14 (line 20)
+SELECT count(*) FROM ss_t WHERE a IN (1, 2, 3);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #15 (line 21)
+SELECT count(*) FROM ss_t WHERE a IN (1, 2, 3, 4);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #16 (line 22)
+SELECT count(*) FROM ss_t WHERE a = ANY ('{1,2}');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #17 (line 23)
+SELECT 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #18 (line 24)
+SELECT 1, 'two', 3.0, NULL, true, false;
+--
+columns: ?column? (int4 23) | ?column? (text 25) | ?column? (numeric 1700) | ?column? (text 25) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | two | 3.0 | NULL | t | f
+tag: SELECT 1
+
+=== #19 (line 25)
+SELECT -5, - 5, 1 - 5, a - 1 FROM ss_t WHERE id = 1;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23) | ?column? (int4 23)
+row: -5 | -5 | -4 | 9
+tag: SELECT 1
+
+=== #20 (line 26)
+SELECT 'a' || 'b';
+--
+columns: ?column? (text 25)
+row: ab
+tag: SELECT 1
+
+=== #21 (line 27)
+SELECT E'tab\t', $$dollar$$, $tag$tagged$tag$;
+--
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25)
+row: "tab\t" | dollar | tagged
+tag: SELECT 1
+
+=== #22 (line 28)
+SELECT DATE '2024-01-01', TIMESTAMP '2024-01-01 00:00:00', INTERVAL '1 day', '5'::int, CAST('6' AS int), 7::bigint;
+--
+columns: date (date 1082) | timestamp (timestamp 1114) | interval (? 1186) | int4 (int4 23) | int4 (int4 23) | int8 (int8 20)
+row: 2024-01-01 | 2024-01-01 00:00:00 | 1 day | 5 | 6 | 7
+tag: SELECT 1
+
+=== #23 (line 29)
+SELECT 1.5e3, .5, 0x10, 1_000;
+--
+columns: ?column? (numeric 1700) | ?column? (numeric 1700) | ?column? (int4 23) | ?column? (int4 23)
+row: 1500 | 0.5 | 16 | 1000
+tag: SELECT 1
+
+=== #24 (line 30)
+SELECT a FROM ss_t WHERE a BETWEEN 5 AND 15;
+--
+columns: a (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #25 (line 31)
+SELECT a, CASE WHEN a > 10 THEN 'big' ELSE 'small' END FROM ss_t;
+--
+columns: a (int4 23) | case (text 25)
+row: 10 | small
+row: 20 | big
+row: 30 | big
+row: 20 | big
+row: 22 | big
+row: 24 | big
+row: 26 | big
+row: 28 | big
+tag: SELECT 8
+
+=== #26 (line 32)
+SELECT e[1], e[1:2] FROM ss_t;
+--
+columns: e (int4 23) | e (? 1007)
+row: 1 | {1,2}
+row: 3 | {3}
+row: 4 | {4}
+row: NULL | NULL
+row: NULL | NULL
+row: NULL | NULL
+row: NULL | NULL
+row: NULL | NULL
+tag: SELECT 8
+
+=== #27 (line 33)
+SELECT * FROM ss_t OFFSET 1 LIMIT 2;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+row: 3 | 30 | z | 3.5 | 2024-01-03 00:00:00 | {4}
+tag: SELECT 2
+
+=== #28 (line 34)
+SELECT * FROM ss_t FETCH FIRST 3 ROWS ONLY;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 1 | 10 | x | 1.5 | 2024-01-01 00:00:00 | {1,2}
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+row: 3 | 30 | z | 3.5 | 2024-01-03 00:00:00 | {4}
+tag: SELECT 3
+
+=== #29 (line 35)
+SELECT * FROM ss_t ORDER BY 1;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 1 | 10 | x | 1.5 | 2024-01-01 00:00:00 | {1,2}
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+row: 3 | 30 | z | 3.5 | 2024-01-03 00:00:00 | {4}
+row: 10 | 20 | NULL | NULL | NULL | NULL
+row: 11 | 22 | NULL | NULL | NULL | NULL
+row: 12 | 24 | NULL | NULL | NULL | NULL
+row: 13 | 26 | NULL | NULL | NULL | NULL
+row: 14 | 28 | NULL | NULL | NULL | NULL
+tag: SELECT 8
+
+=== #30 (line 36)
+SELECT a, count(*) FROM ss_t GROUP BY 1 HAVING count(*) > 0 ORDER BY 1;
+--
+columns: a (int4 23) | count (int8 20)
+row: 10 | 1
+row: 20 | 2
+row: 22 | 1
+row: 24 | 1
+row: 26 | 1
+row: 28 | 1
+row: 30 | 1
+tag: SELECT 7
+
+=== #31 (line 37)
+SELECT substr(b, 1, 1), coalesce(b, 'none'), nullif(a, 0), greatest(a, 5), round(c, 1) FROM ss_t;
+--
+columns: substr (text 25) | coalesce (text 25) | nullif (int4 23) | greatest (int4 23) | round (numeric 1700)
+row: x | x | 10 | 10 | 1.5
+row: y | y | 20 | 20 | 2.5
+row: z | z | 30 | 30 | 3.5
+row: NULL | none | 20 | 20 | NULL
+row: NULL | none | 22 | 22 | NULL
+row: NULL | none | 24 | 24 | NULL
+row: NULL | none | 26 | 26 | NULL
+row: NULL | none | 28 | 28 | NULL
+tag: SELECT 8
+
+=== #32 (line 38)
+SELECT * FROM ss_t WHERE b LIKE 'x%' OR b ~ '^y';
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 1 | 10 | x | 1.5 | 2024-01-01 00:00:00 | {1,2}
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+tag: SELECT 2
+
+=== #33 (line 39)
+SELECT * FROM ss_t WHERE d > now() - interval '1 day';
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+tag: SELECT 0
+
+=== #34 (line 40)
+SELECT * FROM ss_t WHERE a = 10 -- comment 5
+;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 1 | 10 | x | 1.5 | 2024-01-01 00:00:00 | {1,2}
+tag: SELECT 1
+
+=== #35 (line 42)
+SELECT /* c1 */ 5 /* c2 */;
+--
+columns: ?column? (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #36 (line 43)
+UPDATE ss_t SET a = 100, b = 'new' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #37 (line 44)
+UPDATE ss_t SET a = a + 1 WHERE id > 10;
+--
+tag: UPDATE 4
+
+=== #38 (line 45)
+DELETE FROM ss_t WHERE id = 14;
+--
+tag: DELETE 1
+
+=== #39 (line 46)
+INSERT INTO ss_t (id, a) VALUES (50, 5) ON CONFLICT (id) DO UPDATE SET a = 6;
+--
+tag: INSERT 0 1
+
+=== #40 (line 47)
+INSERT INTO ss_t (id, a) VALUES (50, 5) ON CONFLICT (id) DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #41 (line 48)
+WITH x AS (SELECT 1 AS n) SELECT n + 1 FROM x;
+--
+columns: ?column? (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #42 (line 49)
+SELECT * FROM (SELECT a FROM ss_t WHERE a > 3) s WHERE a < 100;
+--
+columns: a (int4 23)
+row: 20
+row: 30
+row: 20
+row: 23
+row: 25
+row: 27
+row: 5
+tag: SELECT 7
+
+=== #43 (line 50)
+SELECT EXISTS (SELECT 1 FROM ss_t WHERE a = 77);
+--
+columns: exists (bool 16)
+row: f
+tag: SELECT 1
+
+=== #44 (line 51)
+VALUES (1, 'a'), (2, 'b');
+--
+columns: column1 (int4 23) | column2 (text 25)
+row: 1 | a
+row: 2 | b
+tag: SELECT 2
+
+=== #45 (line 52)
+SELECT * FROM generate_series(1, 5);
+--
+columns: generate_series (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: SELECT 5
+
+=== #46 (line 53)
+SELECT a FROM ss_t WHERE a > 1 UNION SELECT 5 ORDER BY 1;
+--
+columns: a (int4 23)
+row: 5
+row: 20
+row: 23
+row: 25
+row: 27
+row: 30
+row: 100
+tag: SELECT 7
+
+=== #47 (line 54)
+SELECT a::text, 'x'::varchar(5), 1::numeric(5,2) FROM ss_t WHERE id = 1;
+--
+columns: a (text 25) | varchar (varchar 1043) | numeric (numeric 1700)
+row: 100 | x | 1.00
+tag: SELECT 1
+
+=== #48 (line 55)
+SELECT a FROM ss_t WHERE id = 1 FOR UPDATE;
+--
+columns: a (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #49 (line 56)
+SELECT * FROM ss_t ORDER BY a, id;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 50 | 5 | NULL | NULL | NULL | NULL
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+row: 10 | 20 | NULL | NULL | NULL | NULL
+row: 11 | 23 | NULL | NULL | NULL | NULL
+row: 12 | 25 | NULL | NULL | NULL | NULL
+row: 13 | 27 | NULL | NULL | NULL | NULL
+row: 3 | 30 | z | 3.5 | 2024-01-03 00:00:00 | {4}
+row: 1 | 100 | new | 1.5 | 2024-01-01 00:00:00 | {1,2}
+tag: SELECT 8
+
+=== #50 (line 57)
+TABLE ss_one;
+--
+columns: x (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #51 (line 58)
+SELECT count(*) FROM ss_t WHERE a > 10;
+--
+columns: count (int8 20)
+row: 7
+tag: SELECT 1
+
+=== #52 (line 59)
+SELECT count(*) FROM ss_t WHERE a > 11;
+--
+columns: count (int8 20)
+row: 7
+tag: SELECT 1
+
+=== #53 (line 60)
+SELECT upper('abc'), length('hello'), 10 % 3, 2 ^ 3, 7 / 2;
+--
+columns: upper (text 25) | length (int4 23) | ?column? (int4 23) | ?column? (float8 701) | ?column? (int4 23)
+row: ABC | 5 | 1 | 8 | 3
+tag: SELECT 1
+
+=== #54 (line 61)
+SELECT * FROM ss_t WHERE id = 1 OR id = 2 OR id = 3;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | c (numeric 1700) | d (timestamp 1114) | e (? 1007)
+row: 1 | 100 | new | 1.5 | 2024-01-01 00:00:00 | {1,2}
+row: 2 | 20 | y | 2.5 | 2024-01-02 00:00:00 | {3}
+row: 3 | 30 | z | 3.5 | 2024-01-03 00:00:00 | {4}
+tag: SELECT 3
+
+=== #55 (line 62)
+SELECT a FROM ss_t WHERE b IS NOT NULL AND a <> 0 ORDER BY a;
+--
+columns: a (int4 23)
+row: 20
+row: 30
+row: 100
+tag: SELECT 3
+
+=== #56 (line 63)
+SELECT '2024-01-01'::date + 1, 'abc' = 'abd';
+--
+columns: ?column? (date 1082) | ?column? (bool 16)
+row: 2024-01-02 | f
+tag: SELECT 1
+
+=== #57 (line 64)
+SELECT ARRAY[1, 2, 3], ROW(1, 'a');
+--
+columns: array (? 1007) | row (? 2249)
+row: {1,2,3} | "(1,a)"
+tag: SELECT 1
+
+=== #58 (line 65)
+SELECT 1 AS one, 'x' AS "q";
+--
+columns: one (int4 23) | q (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #59 (line 66)
+CREATE INDEX ss_idx ON ss_t (a) WHERE a > 5;
+--
+tag: CREATE INDEX
+
+=== #60 (line 67)
+SET statement_timeout = 0;
+--
+tag: SET
+
+=== #61 (line 68)
+SET search_path TO public, pg_catalog;
+--
+tag: SET
+
+=== #62 (line 69)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 0
+tag: SHOW
+
+=== #63 (line 70)
+RESET statement_timeout;
+--
+tag: RESET
+
+=== #64 (line 71)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #65 (line 72)
+SELECT 42;
+--
+columns: ?column? (int4 23)
+row: 42
+tag: SELECT 1
+transaction status: T
+
+=== #66 (line 73)
+COMMIT;
+--
+tag: COMMIT
+
+=== #67 (line 74)
+PREPARE ss_p AS SELECT a FROM ss_t WHERE id = $1;
+--
+tag: PREPARE
+
+=== #68 (line 75)
+EXECUTE ss_p(1);
+--
+columns: a (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #69 (line 76)
+EXECUTE ss_p(2);
+--
+columns: a (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #70 (line 77)
+DEALLOCATE ss_p;
+--
+tag: DEALLOCATE
+
+=== #71 (line 78)
+EXPLAIN (COSTS OFF) SELECT 5;
+--
+columns: "QUERY PLAN" (text 25)
+row: Result
+tag: EXPLAIN
+
+=== #72 (line 79)
+CREATE TABLE ss_ctas AS SELECT a FROM ss_t WHERE a > 5;
+--
+tag: SELECT 7
+
+=== #73 (line 80)
+ANALYZE ss_t;
+--
+tag: ANALYZE
+
+=== #74 (line 81)
+VACUUM ss_t;
+--
+tag: VACUUM
+
+=== #75 (line 82)
+TRUNCATE ss_ctas;
+--
+tag: TRUNCATE TABLE
+
+=== #76 (line 83)
+DROP TABLE ss_ctas;
+--
+tag: DROP TABLE
+
+=== #77 (line 84)
+SELECT query, calls, rows FROM pg_stat_statements WHERE query NOT LIKE '%pg_stat_statements%' ORDER BY query;
+--
+columns: query (text 25) | calls (int8 20) | rows (int8 20)
+row: ANALYZE ss_t | 1 | 0
+row: BEGIN | 1 | 0
+row: COMMIT | 1 | 0
+row: CREATE INDEX ss_idx ON ss_t (a) WHERE a > 5 | 1 | 0
+row: CREATE TABLE ss_ctas AS SELECT a FROM ss_t WHERE a > $1 | 1 | 7
+row: CREATE TABLE ss_one AS SELECT $1 AS x | 1 | 1
+row: CREATE TABLE ss_t (id int PRIMARY KEY, a int, b text, c numeric, d timestamp, e int[]) | 1 | 0
+row: DEALLOCATE $1 | 1 | 0
+row: DELETE FROM ss_t WHERE id = $1 | 1 | 1
+row: DROP TABLE ss_ctas | 1 | 0
+row: EXPLAIN (COSTS OFF) SELECT $1 | 1 | 0
+row: INSERT INTO ss_t (id, a) SELECT g, g * $1 FROM generate_series($2, $3) g | 1 | 5
+row: INSERT INTO ss_t (id, a) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING | 1 | 0
+row: INSERT INTO ss_t (id, a) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET a = $3 | 1 | 1
+row: INSERT INTO ss_t VALUES ($1, $2, $3, $4, $5, $6) | 1 | 1
+row: INSERT INTO ss_t VALUES ($1, $2, $3, $4, $5, $6), ($7, $8, $9, $10, $11, $12) | 1 | 2
+row: PREPARE ss_p AS SELECT a FROM ss_t WHERE id = $1 | 2 | 2
+row: RESET statement_timeout | 1 | 0
+row: SELECT $1 | 3 | 3
+row: "SELECT $1 AS one, $2 AS \"q\"" | 1 | 1
+row: "SELECT $1 || $2" | 1 | 1
+row: SELECT $1, $2, $3 | 1 | 1
+row: SELECT $1, $2, $3 - $4, a - $5 FROM ss_t WHERE id = $6 | 1 | 1
+row: SELECT $1, $2, $3, $4 | 1 | 1
+row: SELECT $1, $2, $3, $4, $5, $6 | 1 | 1
+row: SELECT $1::date + $2, $3 = $4 | 1 | 1
+row: SELECT * FROM (SELECT a FROM ss_t WHERE a > $1) s WHERE a < $2 | 1 | 7
+row: SELECT * FROM generate_series($1, $2) | 1 | 5
+row: SELECT * FROM ss_t FETCH FIRST $1 ROWS ONLY | 1 | 3
+row: SELECT * FROM ss_t OFFSET $1 LIMIT $2 | 1 | 2
+row: SELECT * FROM ss_t ORDER BY 1 | 1 | 8
+row: SELECT * FROM ss_t ORDER BY a, id | 1 | 8
+row: SELECT * FROM ss_t WHERE a = $1 -- comment 5 | 1 | 1
+row: SELECT * FROM ss_t WHERE b LIKE $1 OR b ~ $2 | 1 | 2
+row: SELECT * FROM ss_t WHERE d > now() - interval $1 | 1 | 0
+row: SELECT * FROM ss_t WHERE id = $1 | 2 | 2
+row: SELECT * FROM ss_t WHERE id = $1 OR id = $2 OR id = $3 | 1 | 3
+row: SELECT ARRAY[$1, $2, $3], ROW($4, $5) | 1 | 1
+row: SELECT DATE $1, TIMESTAMP $2, INTERVAL $3, $4::int, CAST($5 AS int), $6::bigint | 1 | 1
+row: SELECT EXISTS (SELECT $1 FROM ss_t WHERE a = $2) | 1 | 1
+row: SELECT a FROM ss_t WHERE a > $1 UNION SELECT $2 ORDER BY 1 | 1 | 7
+row: SELECT a FROM ss_t WHERE a BETWEEN $1 AND $2 | 1 | 1
+row: SELECT a FROM ss_t WHERE b IS NOT NULL AND a <> $1 ORDER BY a | 1 | 3
+row: SELECT a FROM ss_t WHERE id = $1 FOR UPDATE | 1 | 1
+row: SELECT a, CASE WHEN a > $1 THEN $2 ELSE $3 END FROM ss_t | 1 | 8
+row: SELECT a, b FROM ss_t WHERE a > $1 AND b = $2 ORDER BY a LIMIT $3 | 1 | 1
+row: SELECT a, count(*) FROM ss_t GROUP BY 1 HAVING count(*) > $1 ORDER BY 1 | 1 | 7
+row: SELECT a::text, $1::varchar(5), $2::numeric(5,2) FROM ss_t WHERE id = $3 | 1 | 1
+row: SELECT count(*) FROM ss_t WHERE a = ANY ($1) | 1 | 1
+row: SELECT count(*) FROM ss_t WHERE a > $1 | 2 | 2
+row: SELECT count(*) FROM ss_t WHERE a IN ($1, $2, $3) | 1 | 1
+row: SELECT count(*) FROM ss_t WHERE a IN ($1, $2, $3, $4) | 1 | 1
+row: SELECT e[$1], e[$2:$3] FROM ss_t | 1 | 8
+row: SELECT substr(b, $1, $2), coalesce(b, $3), nullif(a, $4), greatest(a, $5), round(c, $6) FROM ss_t | 1 | 8
+row: SELECT upper($1), length($2), $3 % $4, $5 ^ $6, $7 / $8 | 1 | 1
+row: SET search_path TO public, pg_catalog | 1 | 0
+row: SET statement_timeout = 0 | 1 | 0
+row: SHOW statement_timeout | 1 | 0
+row: TABLE ss_one | 1 | 1
+row: TRUNCATE ss_ctas | 1 | 0
+row: UPDATE ss_t SET a = $1, b = $2 WHERE id = $3 | 1 | 1
+row: UPDATE ss_t SET a = a + $1 WHERE id > $2 | 1 | 4
+row: VACUUM ss_t | 1 | 0
+row: VALUES ($1, $2), ($3, $4) | 1 | 2
+row: WITH x AS (SELECT $1 AS n) SELECT n + $2 FROM x | 1 | 1
+tag: SELECT 65
+
+=== #78 (line 85)
+SELECT count(*) AS statements, count(DISTINCT queryid) AS ids FROM pg_stat_statements WHERE query NOT LIKE '%pg_stat_statements%';
+--
+columns: statements (int8 20) | ids (int8 20)
+row: 65 | 65
+tag: SELECT 1
+
+=== #79 (line 86)
+SELECT toplevel, userid = (SELECT oid FROM pg_roles WHERE rolname = current_user) AS mine, total_exec_time >= 0 AS timed, min_exec_time <= max_exec_time AS ordered, mean_exec_time >= 0 AS mean_ok, stats_since <= now() AS since_ok, plans, shared_blks_hit >= 0 AS blks FROM pg_stat_statements WHERE query = 'SELECT $1' ;
+--
+columns: toplevel (bool 16) | mine (bool 16) | timed (bool 16) | ordered (bool 16) | mean_ok (bool 16) | since_ok (bool 16) | plans (int8 20) | blks (bool 16)
+row: t | t | t | t | t | t | 0 | t
+tag: SELECT 1
+
+=== #80 (line 87)
+SELECT dealloc, stats_reset IS NOT NULL AS has_reset FROM pg_stat_statements_info;
+--
+columns: dealloc (int8 20) | has_reset (bool 16)
+row: 0 | t
+tag: SELECT 1
+
+=== #81 (line 88)
+SELECT pg_stat_statements_reset(0, 0, 0) IS NOT NULL AS reset_at;
+--
+columns: reset_at (bool 16)
+row: t
+tag: SELECT 1
+
+=== #82 (line 89)
+SELECT count(*) FROM pg_stat_statements WHERE query NOT LIKE '%pg_stat_statements%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #83 (line 90)
+SHOW pg_stat_statements.max;
+--
+columns: pg_stat_statements.max (text 25)
+row: 5000
+tag: SHOW
+
+=== #84 (line 91)
+SHOW pg_stat_statements.track;
+--
+columns: pg_stat_statements.track (text 25)
+row: top
+tag: SHOW
+
+=== #85 (line 92)
+SHOW pg_stat_statements.track_utility;
+--
+columns: pg_stat_statements.track_utility (text 25)
+row: on
+tag: SHOW
+
+=== #86 (line 93)
+DROP TABLE ss_t;
+--
+tag: DROP TABLE
+
+=== #87 (line 94)
+DROP TABLE ss_one;
+--
+tag: DROP TABLE
+
+=== #88 (line 95)
+CREATE TABLE ss_u (id int);
+--
+tag: CREATE TABLE
+
+=== #89 (line 96)
+SET pg_stat_statements.track_utility = off;
+--
+tag: SET
+
+=== #90 (line 97)
+CREATE INDEX ss_u_idx ON ss_u (id);
+--
+tag: CREATE INDEX
+
+=== #91 (line 98)
+SELECT id FROM ss_u WHERE id = 3;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #92 (line 99)
+RESET pg_stat_statements.track_utility;
+--
+tag: RESET
+
+=== #93 (line 100)
+SELECT query, calls FROM pg_stat_statements WHERE query LIKE '%ss_u%' ORDER BY query;
+--
+columns: query (text 25) | calls (int8 20)
+row: CREATE TABLE ss_u (id int) | 1
+row: SELECT id FROM ss_u WHERE id = $1 | 1
+tag: SELECT 2
+
+=== #94 (line 101)
+SET pg_stat_statements.track = 'none';
+--
+tag: SET
+
+=== #95 (line 102)
+SELECT id FROM ss_u WHERE id = 4;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #96 (line 103)
+RESET pg_stat_statements.track;
+--
+tag: RESET
+
+=== #97 (line 104)
+SELECT query, calls FROM pg_stat_statements WHERE query LIKE 'SELECT id FROM ss_u%' ORDER BY query;
+--
+columns: query (text 25) | calls (int8 20)
+row: SELECT id FROM ss_u WHERE id = $1 | 1
+tag: SELECT 1
+
+=== #98 (line 105)
+SELECT pg_stat_statements_reset(0, 0, 0) IS NOT NULL;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #99 (line 106)
+SELECT count(*) FROM pg_stat_statements WHERE query LIKE '%ss_u%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #100 (line 107)
+DROP TABLE ss_u;
+--
+tag: DROP TABLE
+
+=== #101 (line 108)
+DROP EXTENSION pg_stat_statements;
+--
+tag: DROP EXTENSION
+
+=== #102 (line 109)
+SELECT count(*) FROM pg_stat_statements;
+--
+ERROR 42P01 relation "pg_stat_statements" does not exist [position 22]
+
+=== #103 (line 110)
+CREATE EXTENSION pg_stat_statements;
+--
+tag: CREATE EXTENSION
+
+=== #104 (line 111)
+CREATE EXTENSION pg_stat_statements;
+--
+ERROR 42710 extension "pg_stat_statements" already exists
+
+=== #105 (line 112)
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+--
+notice: NOTICE 42710 extension "pg_stat_statements" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #106 (line 113)
+CREATE EXTENSION no_such_extension;
+--
+ERROR 0A000 extension "no_such_extension" is not available
+
+=== #107 (line 114)
+SELECT extname, extversion FROM pg_extension WHERE extname = 'pg_stat_statements';
+--
+columns: extname (name 19) | extversion (text 25)
+row: pg_stat_statements | 1.11
+tag: SELECT 1
+
+=== #108 (line 115)
+DROP EXTENSION IF EXISTS no_such_extension;
+--
+notice: NOTICE 00000 extension "no_such_extension" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #109 (line 116)
+DROP EXTENSION no_such_extension;
+--
+ERROR 42704 extension "no_such_extension" does not exist
+
+=== #110 (line 118)
+-- setup
+DROP ROLE IF EXISTS ss_r;
+--
+(setup: output not checked)
+
+=== #111 (line 119)
+CREATE ROLE ss_r;
+--
+tag: CREATE ROLE
+
+=== #112 (line 120)
+SET ROLE ss_r;
+--
+tag: SET
+
+=== #113 (line 121)
+SET pg_stat_statements.track = 'all';
+--
+ERROR 42501 permission denied to set parameter "pg_stat_statements.track"
+
+=== #114 (line 122)
+SET pg_stat_statements.track_utility = off;
+--
+ERROR 42501 permission denied to set parameter "pg_stat_statements.track_utility"
+
+=== #115 (line 123)
+SET pg_stat_statements.save = off;
+--
+ERROR 55P02 parameter "pg_stat_statements.save" cannot be changed now
+
+=== #116 (line 124)
+SET pg_stat_statements.max = 100;
+--
+ERROR 55P02 parameter "pg_stat_statements.max" cannot be changed without restarting the server
+
+=== #117 (line 125)
+RESET ROLE;
+--
+tag: RESET
+
+=== #118 (line 126)
+DROP ROLE ss_r;
+--
+tag: DROP ROLE
+
+=== #119 (line 127)
+DROP EXTENSION pg_stat_statements, no_such_extension;
+--
+ERROR 42704 extension "no_such_extension" does not exist
+
+=== #120 (line 128)
+SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #121 (line 129)
+DROP EXTENSION IF EXISTS no_such_extension, pg_stat_statements;
+--
+notice: NOTICE 00000 extension "no_such_extension" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #122 (line 130)
+SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #123 (line 131)
+CREATE EXTENSION pg_stat_statements;
+--
+tag: CREATE EXTENSION
+
+=== #124 (line 132)
+CREATE VIEW ss_dep AS SELECT calls FROM pg_stat_statements;
+--
+tag: CREATE VIEW
+
+=== #125 (line 133)
+DROP EXTENSION pg_stat_statements;
+--
+ERROR 2BP01 cannot drop extension pg_stat_statements because other objects depend on it
+
+=== #126 (line 134)
+DROP EXTENSION pg_stat_statements RESTRICT;
+--
+ERROR 2BP01 cannot drop extension pg_stat_statements because other objects depend on it
+
+=== #127 (line 135)
+DROP VIEW ss_dep;
+--
+tag: DROP VIEW
+
+=== #128 (line 136)
+DROP EXTENSION pg_stat_statements CASCADE;
+--
+tag: DROP EXTENSION
+
+=== #129 (line 137)
+SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #130 (line 138)
+CREATE EXTENSION pg_stat_statements;
+--
+tag: CREATE EXTENSION

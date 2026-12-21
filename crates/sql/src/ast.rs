@@ -21,11 +21,6 @@ pub enum Statement {
     DropSchema(Vec<String>, bool, bool),
     RenameSchema(String, String),
     Comment(String, QualifiedName, Option<String>, Option<String>),
-    /// CREATE EXTENSION name, IF NOT EXISTS. Interim: replaced at merge by
-    /// w16-stats' extension statement.
-    Extension(String, bool),
-    /// DROP EXTENSION names, IF EXISTS. Interim, like Extension.
-    DropExtension(Vec<String>, bool),
     Select(Select),
     With(Vec<Cte>,Box<Statement>),
     Insert(Insert),
@@ -44,7 +39,9 @@ pub enum Statement {
     RollbackTo(String),
     Sequence { name: QualifiedName, alter: bool, missing_ok: bool, options: SequenceOptions },
     DropSequence(DropTable),
-    Maintenance { vacuum: bool, table: Option<QualifiedName> },
+    /// `CREATE EXTENSION` (`create`) or `DROP EXTENSION`; schema is the SCHEMA clause.
+    Extension { create: bool, names: Vec<String>, skip: bool, schema: Option<String>, cascade: bool },
+    Maintenance { vacuum: bool, table: Option<QualifiedName>, spec: Box<Maintain> },
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
     Deallocate(Option<String>),
@@ -58,8 +55,31 @@ pub enum Statement {
     Rollback,
 }
 
+/// One `name [value]` entry of a VACUUM or ANALYZE option list, as written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaintOption {
+    pub name: String,
+    pub value: Option<String>,
+    pub position: usize,
+}
+
+/// What a VACUUM or ANALYZE statement asked for. The legacy keywords and the
+/// parenthesized list are kept apart so the engine can apply PostgreSQL's
+/// option rules and error texts.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Maintain {
+    pub full: bool,
+    pub freeze: bool,
+    pub verbose: bool,
+    pub analyze: bool,
+    pub options: Vec<MaintOption>,
+    pub targets: Vec<(QualifiedName, Vec<Ident>)>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
+    /// `ALTER COLUMN c SET STATISTICS n`; -1 restores the default target.
+    Statistics(Ident, i64),
     SetSchema(String),
     Multiple(Vec<Alter>),
     AddMissing(ColumnDef),

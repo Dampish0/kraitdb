@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|serial|upserts|databases|busy|upgrade|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|analyze|dml|concurrent|writers|readers|bulk|serial|upserts|databases|busy|upgrade|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -560,6 +560,123 @@ def dml(root, n):
         with server(root), connect() as c:
             verify(c, possible)
     print(n, "DML crashes passed,", len(seen), "distinct values,", acks, "ACKs,", len(committed), "committed")
+
+
+def analyze(root, n):
+    """Kill during ANALYZE and VACUUM ANALYZE. Statistics are all-or-nothing and acked ones survive.
+
+    A second database `st_db2`, copied from krait, has the same relation OIDs
+    but its own statistics and toggles btree_gist while the server is killed:
+    the opclasses follow the durable extension record of each database."""
+    import threading
+    acked = 0
+    target = None
+    # btree_gist in st_db2: True/False once a toggle was acknowledged.
+    ext = {"state": None}
+    exclusions = [0]
+
+    def verify_ext(c, d):
+        # krait keeps btree_gist and its exclusion constraint across every kill.
+        assert query(c, "select count(*) from pg_extension where extname='btree_gist'").rows == [["1"]]
+        assert query(c, "select count(*) from pg_opclass where opcname='gist_int4_ops'").rows == [["1"]]
+        k = exclusions[0] = exclusions[0] + 1
+        query(c, f"insert into sx values ({k}, '[1,5)')")
+        error(c, f"insert into sx values ({k}, '[3,9)')", "23P01")
+        query(c, "create index st_gist on st using gist (k); drop index st_gist")
+        installed = query(d, "select count(*) from pg_extension where extname='btree_gist'").rows[0][0] == "1"
+        if ext["state"] is not None:
+            assert installed == ext["state"], (installed, ext)
+        opclasses = query(d, "select count(*) from pg_opclass where opcname='gist_int4_ops'").rows
+        assert opclasses == [["1" if installed else "0"]], (opclasses, installed)
+        if installed:
+            query(d, "create index st_gist on st using gist (k); drop index st_gist")
+        else:
+            error(d, "create index st_gist on st using gist (k)", "42704")
+        # st_db2 analyzed its own, different contents: krait's pg_stats never shows them.
+        assert query(d, "select n_distinct from pg_stats where tablename='st' and attname='k'").rows == [["-1"]]
+        return installed
+
+    def verify(c):
+        rows = query(c, "select attname, n_distinct, null_frac from pg_stats where tablename='st' order by attname").rows
+        if not acked:
+            assert len(rows) in (0, 2), rows
+            return
+        assert rows == [["id", "-1", "0"], ["k", "-0.2", "0"]], rows
+        tuples = query(c, "select reltuples from pg_class where relname='st'").rows
+        assert tuples == [["100"]], tuples
+        # Like PostgreSQL, a crash discards the cumulative counters (they restart at zero),
+        # while the statistics themselves (pg_statistic, reltuples) are durable.
+        count, stamp = query(c, "select analyze_count, last_analyze is null from pg_stat_user_tables where relname='st'").rows[0]
+        assert (count, stamp) == ("0", "t"), (count, stamp)
+        if target is not None:
+            # Twenty values, five rows each: the default target keeps all 20 as most common,
+            # target 7 keeps 7. Statistics from before the SET STATISTICS may still be there.
+            got = query(c, "select array_length(most_common_vals::text::int[], 1) from pg_stats where tablename='st' and attname='k'").rows
+            assert got in ([["7"]], [["20"]]), got
+
+    with server(root):
+        with connect() as c:
+            query(c, "create table st(id int primary key, k int); insert into st select g, g % 20 from generate_series(1, 100) g")
+            query(c, "create extension btree_gist; create table sx(k int, r int4range, exclude using gist (k with =, r with &&))")
+        with connect_to("postgres") as p:
+            query(p, "create database st_db2 template krait")
+        with connect_to("st_db2") as d:
+            assert query(d, "select count(*) from pg_extension where extname='btree_gist'").rows == [["1"]]
+            query(d, "drop table sx; update st set k = id; analyze st")
+    for step in range(n):
+        with server(root) as proc, connect() as c, connect_to("st_db2") as d:
+            verify(c)
+            installed = verify_ext(c, d)
+            toggle = "drop extension btree_gist" if installed else "create extension btree_gist"
+            toggled = {}
+
+            def flip():
+                try:
+                    with connect_to("st_db2") as e:
+                        response = e.query(toggle)
+                        toggled["ok"] = not any(r.error for r in response)
+                except Exception:
+                    toggled["ok"] = False
+            flipper = threading.Thread(target=flip)
+            flipper.start()
+            statement = "analyze st" if step % 2 else "vacuum analyze st"
+            state = {}
+
+            def run():
+                try:
+                    with connect() as d:
+                        response = d.query(statement)
+                        state["ok"] = not any(r.error for r in response)
+                except Exception:
+                    state["ok"] = False
+            worker = threading.Thread(target=run)
+            worker.start()
+            time.sleep(random.random() * .02)
+            if step % 3 == 0:
+                worker.join()
+                if state.get("ok"):
+                    acked += 1
+                if step % 6 == 0:
+                    query(c, "alter table st alter column k set statistics 7")
+                    target = 7
+            if step % 4 == 0:
+                flipper.join()
+            proc.kill()
+            assert proc.wait(30) == -signal.SIGKILL
+            worker.join()
+            flipper.join()
+            if state.get("ok") and step % 3 != 0:
+                acked += 1
+            ext["state"] = (not installed) if toggled.get("ok") else None
+    with server(root), connect() as c, connect_to("st_db2") as d:
+        verify(c)
+        verify_ext(c, d)
+        query(c, "analyze st")
+        rows = query(c, "select attname from pg_stats where tablename='st'").rows
+        assert len(rows) == 2, rows
+        got = query(c, "select array_length(most_common_vals::text::int[], 1) from pg_stats where tablename='st' and attname='k'").rows
+        assert got == [["7" if target else "20"]], (got, target)
+    print(n, "ANALYZE crashes passed,", acked, "acked analyses")
 
 
 def readers(root):
@@ -1186,6 +1303,8 @@ if __name__ == "__main__":
             restart(root)
         elif mode == "dml":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif mode == "analyze":
+            analyze(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode == "readers":
             readers(root)
         elif mode == "writers":
@@ -1211,5 +1330,5 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk, serial, upserts, "
+            raise SystemExit("use restart, crash, audit, analyze, dml, concurrent, writers, readers, bulk, serial, upserts, "
                              "databases, busy, upgrade or e2e")

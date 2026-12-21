@@ -85,6 +85,10 @@ impl Engine {
         }
         let mut table = self.ddl_table(name)?.clone();
         self.require_owner(table.oid,"table",&table.name)?;
+        if let Alter::Statistics(id,n) = action {
+            table.required_column(&id.name)?;
+            return self.set_statistics(table.oid,&id.name,*n);
+        }
         if let Alter::AddMissing(c) = action {
             if table.column_index(&c.name.name).is_some() {
                 return Ok(QueryResult::command("ALTER TABLE".to_string()).with_notice("NOTICE",
@@ -113,7 +117,12 @@ impl Engine {
         let old_key = table.key();
         let mut result = QueryResult::command("ALTER TABLE".to_string());
         match action {
-            Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::Reindex | Alter::AddMissing(_) | Alter::DropExisting(..) => return Err(no_transaction()),
+            Alter::Drop(c,_) | Alter::ColumnType(c,..) => self.column_changed(table.oid,&c.name,None)?,
+            Alter::Rename(old,new) => self.column_changed(table.oid,&old.name,Some(&new.name))?,
+            _ => {}
+        }
+        match action {
+            Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::Reindex | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) => return Err(no_transaction()),
             Alter::ColumnType(id,ty,using) => self.change_type(&mut table,id,ty,using.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {

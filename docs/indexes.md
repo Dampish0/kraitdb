@@ -39,11 +39,15 @@ the WHERE terms.
 
 The rows of opclasses, opfamilies, operators and procedures come from a
 live PostgreSQL 17 (`opclasses.rs`), with PG names and OIDs. The btree_gist
-scalar classes (`gist_int4_ops`, ...) always exist, with fixed OIDs: family
-15000+2k and class 15001+2k. `CREATE EXTENSION [IF NOT EXISTS] btree_gist` and `DROP EXTENSION
-btree_gist` are accepted and do nothing. Other extensions raise `0A000` on
-CREATE and `42704` on DROP (a NOTICE with IF EXISTS). `pg_extension` does
-not list btree_gist.
+scalar classes (`gist_int4_ops`, ...) have fixed OIDs: family 15000+2k and
+class 15001+2k. They exist in a database while `CREATE EXTENSION btree_gist`
+(version 1.7, trusted: CREATE on the database is enough) is installed
+there: the extension framework of [statistics](statistics.md#pg_stat_statements)
+stores it as catalog tag 247, so it survives restarts and crashes and is
+copied by `CREATE DATABASE ... TEMPLATE`. Without it, `pg_opclass` and
+`pg_opfamily` omit the classes and a GiST index on a scalar gives `42704`.
+`DROP EXTENSION btree_gist` refuses with `2BP01` while an index or exclusion
+constraint uses one of its classes (CASCADE over them gives `0A000`).
 
 ## Hash
 
@@ -204,7 +208,7 @@ than misreading it.
 |---|---|---|
 | Physical layout | B+tree of derived keys | hash buckets, GIN posting trees, GiST R-tree-like pages |
 | Hash codes | FNV-1a over the canonical encoding | `hashint4`, `hashtext`, ... |
-| btree_gist | always installed, fixed OIDs | OIDs assigned by CREATE EXTENSION |
+| btree_gist | fixed OIDs; 18 scalar classes | OIDs assigned by CREATE EXTENSION; 26 classes |
 | `brin`, `spgist` | `0A000` | supported |
 | GIN pending list | none; `fastupdate` ignored | buffered inserts |
 | Planner | fixed preference: btree equality/order, then hash/GIN/GiST, then btree range | cost-based |
@@ -213,4 +217,3 @@ than misreading it.
 | ALTER COLUMN TYPE under a hash/GIN/GiST index whose class rejects the new type | `0A000` | rebuilds with the new type's default class |
 | CREATE INDEX CONCURRENTLY | `42601` | supported |
 | GiST ranges with unbounded or infinite bounds | one class, scanned whole by each probe | R-tree pages |
-| pg_dump of a btree_gist exclusion | no `CREATE EXTENSION` emitted | emitted |

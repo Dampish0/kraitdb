@@ -31,6 +31,8 @@ def amfuzz(root, n):
     rng = random.Random(int(os.environ.get("KRAIT_SEED", "73129")))
     pairs = exclusions = 0
     with server(root), connect() as c:
+        # Scalar GiST keys (b with =, the btree_gist scenario) need the extension, as in PostgreSQL.
+        query(c, "create extension btree_gist")
         for i in range(n):
             scenario = amcases.SCENARIOS[i % len(amcases.SCENARIOS)]
             name, using, create, steps = amcases.workload(rng, scenario, rng.randint(20, 120))
