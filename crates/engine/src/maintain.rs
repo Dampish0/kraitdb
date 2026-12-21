@@ -3,8 +3,8 @@
 //! There is no physical reclaim to do, so VACUUM only keeps the bookkeeping
 //! PostgreSQL exposes (`last_vacuum`, `vacuum_count`, `reltuples`, ...).
 use super::*;
-use crate::analyze::{self, Params};
-use crate::statistics::{self, ColumnStat, RelationStat, Slot};
+use statistics::analyze::{self, Params};
+use statistics::{ColumnStat, RelationStat, Slot};
 use sql::Maintain;
 use std::sync::Arc;
 

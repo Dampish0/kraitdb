@@ -15,9 +15,9 @@ pub struct Temporary {
     actions: BTreeMap<u32,sql::OnCommit>,
     /// ANALYZE results and counters of this session's temporary tables. They
     /// are not durable, replicated or visible to other sessions.
-    pub(super) stats: crate::statistics::Statistics,
+    pub(super) stats: statistics::Statistics,
     pub(super) stat_ids: u32,
-    pub(super) counts: crate::counters::Book,
+    pub(super) counts: counters::Book,
 }
 
 /// The first session-private allocation is always the namespace.

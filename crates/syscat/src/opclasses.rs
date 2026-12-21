@@ -3,7 +3,7 @@
 //! types, GIN array_ops, jsonb_ops and jsonb_path_ops, and GiST range_ops
 //! and multirange_ops, with their families, operators and support procs.
 // oid | method | name | family | input type | default | key type
-pub(super) const OPCLASSES: &str = "1978|403|int4_ops|1976|23|t|0
+pub const OPCLASSES: &str = "1978|403|int4_ops|1976|23|t|0
 1979|403|int2_ops|1976|21|t|0
 3122|403|date_ops|434|1082|t|0
 3123|403|float8_ops|1970|701|t|0
@@ -60,7 +60,7 @@ pub(super) const OPCLASSES: &str = "1978|403|int4_ops|1976|23|t|0
 10091|2742|jsonb_path_ops|4037|3802|f|23
 ";
 // oid | method | name
-pub(super) const OPFAMILIES: &str = "397|403|array_ops
+pub const OPFAMILIES: &str = "397|403|array_ops
 424|403|bool_ops
 426|403|bpchar_ops
 427|405|bpchar_ops
@@ -109,7 +109,7 @@ pub(super) const OPFAMILIES: &str = "397|403|array_ops
 6158|783|multirange_ops
 ";
 // oid | family | left | right | strategy | purpose | operator | method | sort family
-pub(super) const AMOPS: &str = "10000|1976|21|21|1|s|95|403|0
+pub const AMOPS: &str = "10000|1976|21|21|1|s|95|403|0
 10001|1976|21|21|2|s|522|403|0
 10002|1976|21|21|3|s|94|403|0
 10003|1976|21|21|4|s|524|403|0
@@ -406,7 +406,7 @@ pub(super) const AMOPS: &str = "10000|1976|21|21|1|s|95|403|0
 10464|4037|3802|4072|16|s|4013|2742|0
 ";
 // oid | family | left | right | number | procedure
-pub(super) const AMPROCS: &str = "10000|397|2277|2277|1|btarraycmp
+pub const AMPROCS: &str = "10000|397|2277|2277|1|btarraycmp
 10003|424|16|16|1|btboolcmp
 10004|424|16|16|4|btequalimage
 10005|426|1042|1042|1|bpcharcmp
@@ -577,7 +577,7 @@ pub(super) const AMPROCS: &str = "10000|397|2277|2277|1|btarraycmp
 10277|4037|3802|3802|6|gin_triconsistent_jsonb_path
 ";
 // oid | name | left | right | commutator
-pub(super) const OPERATORS: &str = "15|=|23|20|416
+pub const OPERATORS: &str = "15|=|23|20|416
 37|<|23|20|419
 58|<|16|16|59
 59|>|16|16|58

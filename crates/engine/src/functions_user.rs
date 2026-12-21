@@ -61,7 +61,7 @@ pub(super) struct Catalog {
     programs: BTreeMap<u32, Arc<plpgsql::Program>>,
     legacy: Vec<u32>,
     pub triggers: BTreeMap<u32, (Trigger, String)>,
-    pub statistics: crate::statistics::Statistics,
+    pub statistics: statistics::Statistics,
 }
 
 fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }

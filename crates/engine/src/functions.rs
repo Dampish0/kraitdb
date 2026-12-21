@@ -235,7 +235,7 @@ pub(super) fn apply(func: Builtin, args: &[Value], settings: &Settings) -> Resul
         Initcap => initcap(s),
         Lpad | Rpad => pad(s, n, text(2, " "), func == Lpad)?,
         Split => split(s, text(1, ""), int(2).unwrap_or(0))?,
-        Md5 => crate::md5::digest(s),
+        Md5 => builtins::hash::md5(s.as_bytes()),
         _ => return Err(SqlError::new(codes::INTERNAL_ERROR, String::from("invalid text function"))),
     };
     Ok(Value::Text(value))

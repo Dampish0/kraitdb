@@ -144,6 +144,7 @@ fn binary(op: &str, data: &[u8], b: &str, c: &str) -> Result<String> {
 fn vectors() {
     assert!(hash::md5(b"") == "d41d8cd98f00b204e9800998ecf8427e");
     assert!(hash::md5(b"abc") == "900150983cd24fb0d6963f7d28e17f72");
+    assert!(hash::md5("a".repeat(65).as_bytes()) == "c743a45e0d2e6a95cb859adae0248435");
     assert!(bytea::hex(&hash::sha224(b"abc")) == "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7");
     assert!(bytea::hex(&hash::sha256(b"abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert!(bytea::hex(&hash::sha384(b"abc")) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");

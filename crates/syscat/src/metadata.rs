@@ -1,6 +1,6 @@
 //! PostgreSQL 17.11 catalog layouts and built-in identifiers, read from the C locale reference.
 // OID | namespace | name | kind | column:wire_oid ...
-pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnamespace:26 defaclobjtype:18 defaclacl:1034
+pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnamespace:26 defaclobjtype:18 defaclacl:1034
 1213|11|pg_tablespace|r|oid:26 spcname:19 spcowner:26 spcacl:1034 spcoptions:1009
 1214|11|pg_shdepend|r|dbid:26 classid:26 objid:26 objsubid:23 refclassid:26 refobjid:26 deptype:18
 1247|11|pg_type|r|oid:26 typname:19 typnamespace:26 typowner:26 typlen:21 typbyval:16 typtype:18 typcategory:18 typispreferred:16 typisdefined:16 typdelim:18 typrelid:26 typsubscript:24 typelem:26 typarray:26 typinput:24 typoutput:24 typreceive:24 typsend:24 typmodin:24 typmodout:24 typanalyze:24 typalign:18 typstorage:18 typnotnull:16 typbasetype:26 typtypmod:23 typndims:23 typcollation:26 typdefaultbin:194 typdefault:25 typacl:1034
@@ -116,7 +116,7 @@ pub(super) const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 de
 13592|13317|views|v|table_catalog:19 table_schema:19 table_name:19 view_definition:1043 check_option:1043 is_updatable:1043 is_insertable_into:1043 is_trigger_updatable:1043 is_trigger_deletable:1043 is_trigger_insertable_into:1043";
 
 // OID | name | SQL | kind | category | element | array | length | byval | align | storage | collation | delimiter | input | output
-pub(super) const TYPES: &str = "16|bool|boolean|b|B|0|1000|1|t|c|p|0|,|boolin|boolout
+pub const TYPES: &str = "16|bool|boolean|b|B|0|1000|1|t|c|p|0|,|boolin|boolout
 17|bytea|bytea|b|U|0|1001|-1|f|i|x|0|,|byteain|byteaout
 18|char|\"char\"|b|Z|0|1002|1|t|c|p|0|,|charin|charout
 19|name|name|b|S|18|1003|64|f|c|p|950|,|namein|nameout
@@ -445,7 +445,7 @@ pub(super) const TYPES: &str = "16|bool|boolean|b|B|0|1000|1|t|c|p|0|,|boolin|bo
 12348|_pg_wait_events|pg_wait_events[]|b|A|12349|0|-1|f|d|x|0|,|array_in|array_out";
 
 // OID | name | arguments | result | kind | volatility | strict | set | symbol
-pub(super) const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
+pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 89|version||25|f|s|t|f|pgsql_version
 1662|pg_get_triggerdef|26|25|f|s|t|f|pg_get_triggerdef
 2098|pg_get_functiondef|26|25|f|s|t|f|pg_get_functiondef
@@ -889,7 +889,7 @@ pub(super) const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 6336|timezone|1266|1266|f|s|t|f|timetz_at_local";
 
 // Composite type OID | relation name | relation OID | array OID
-pub(super) const COMPOSITES: &str = "71|pg_type|1247|210
+pub const COMPOSITES: &str = "71|pg_type|1247|210
 75|pg_attribute|1249|270
 81|pg_proc|1255|272
 83|pg_class|1259|273
