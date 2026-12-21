@@ -214,7 +214,7 @@ pub(super) fn generated(table: &str, columns: &str, suffix: &str) -> String {
 impl Engine {
     pub fn relation_exists(&self, schema: u32, name: &str) -> bool {
         let key = namespace::key(schema,name);
-        self.objects.sequences.contains_key(&key) || self.tables.contains_key(&key) || self.virtuals.contains_key(&key) ||
+        self.objects.sequences.contains_key(&key) || self.tables.contains_key(&key) || self.virtuals.get(&key).map_or(false,|t| !self.extension_hidden(&t.name)) ||
             self.tables.values().any(|t| t.schema == schema && t.indexes.iter().any(|x| x.spec.name == name))
     }
 
@@ -338,6 +338,8 @@ impl Engine {
         let mut index = Index { extra, spec, oid: 0, owner, keys };
         let entries = index.entries(table, &self.tx()?, self, &self.visibility(table,&[]),self.cancel.as_deref())?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
+        // Like PostgreSQL, building an index is one sequential scan of the table.
+        self.counters.scan_now(table.oid, crate::settings::micros().unwrap_or(0), i64::try_from(rows.len()).unwrap_or(i64::MAX));
         let cancel = self.cancel.clone();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         index.oid = if table.schema == temporary::TEMP { tx.temp.build(index.spec.clone(),&rows)? }
@@ -421,6 +423,7 @@ impl Engine {
                 table.comments.remove(&(oid,0));
                 tx.drop_relation(oid)?;
                 table.save(tx)?;
+                self.counters.forget_index(oid);
             } else if s.if_exists {
                 result = result.with_notice("NOTICE", SqlError::new("00000", format!("index \"{}\" does not exist, skipping", name)));
             } else {

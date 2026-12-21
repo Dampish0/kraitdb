@@ -336,6 +336,14 @@ def converge():
                 caught_up(p, r)
                 assert scalar(r, "last_value from history.tickets") == "10"
                 assert scalar(r, "count(*) from pg_constraint where conrelid='history.items'::regclass") == "3"
+                # Statistics and extensions are catalog rows: they replicate.
+                query(p, "create extension pg_stat_statements; alter table pad alter column v set statistics 50; analyze pad")
+                caught_up(p, r)
+                assert query(r, "select attname, n_distinct from pg_stats where tablename='pad' order by 1").rows == \
+                    query(p, "select attname, n_distinct from pg_stats where tablename='pad' order by 1").rows
+                assert scalar(r, "count(*) from pg_stats where tablename='pad'") == "2"
+                assert scalar(r, "reltuples::int from pg_class where relname='pad'") == "2000"
+                assert scalar(r, "count(*) from pg_extension where extname='pg_stat_statements'") == "1"
                 query(p, """create role standby_reader login; grant select on after_backup to standby_reader;
                     alter table after_backup enable row level security;
                     create policy filtered on after_backup to standby_reader using (i = 42);

@@ -35,6 +35,10 @@ test also drained 1,000 jobs exactly once across eight workers.
 [Native TLS 1.3](tls.md) is experimental and disabled by default.
 Krait supports SSLRequest, PostgreSQL 17 direct TLS with ALPN `postgresql`,
 SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
+[Statistics](statistics.md): `ANALYZE` and `VACUUM` with PostgreSQL 17 options,
+durable `pg_statistic` and `pg_stats` that match PostgreSQL exactly for tables
+that fit the sample, `pg_stat_user_tables/indexes` counters, and
+`pg_stat_statements` with normalized text. Deviations are listed there.
 `pg_stat_ssl` covers the current session. [Operations](backup.md) includes
 live `pg_stat_activity` (with row and table lock waits as `Lock` wait
 events), backend signals, physical sender and receiver

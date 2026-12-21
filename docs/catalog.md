@@ -46,6 +46,10 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
+| 240 | Column statistics (one pg_statistic row), version 1. See [statistics](statistics.md) |
+| 245 | Relation statistics (reltuples, relpages, analyze and vacuum times and counts), version 1 |
+| 246 | Column statistics target from `SET STATISTICS`, version 1 |
+| 247 | Installed extension (name, version), version 1 |
 | 241 | Routine, versions 1 through 3 |
 | 242 | Enabled trigger, versions 1 through 3 |
 | 243 | Disabled trigger, versions 1 through 3 |

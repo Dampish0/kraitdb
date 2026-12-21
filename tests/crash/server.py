@@ -1,6 +1,6 @@
 """Whole-server restart and SIGKILL tests. Run in the Linux build tree.
 
-TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|dml|concurrent|writers|readers|bulk|e2e] [iterations]
+TEST_TMPDIR=... python3 -B tests/crash/server.py [restart|crash|audit|analyze|dml|concurrent|writers|readers|bulk|e2e] [iterations]
 """
 
 from contextlib import contextmanager
@@ -562,6 +562,70 @@ def dml(root, n):
     print(n, "DML crashes passed,", len(seen), "distinct values,", acks, "ACKs,", len(committed), "committed")
 
 
+def analyze(root, n):
+    """Kill during ANALYZE and VACUUM ANALYZE. Statistics are all-or-nothing and acked ones survive."""
+    import threading
+    acked = 0
+    target = None
+
+    def verify(c):
+        rows = query(c, "select attname, n_distinct, null_frac from pg_stats where tablename='st' order by attname").rows
+        if not acked:
+            assert len(rows) in (0, 2), rows
+            return
+        assert rows == [["id", "-1", "0"], ["k", "-0.2", "0"]], rows
+        tuples = query(c, "select reltuples from pg_class where relname='st'").rows
+        assert tuples == [["100"]], tuples
+        # Like PostgreSQL, a crash discards the cumulative counters (they restart at zero),
+        # while the statistics themselves (pg_statistic, reltuples) are durable.
+        count, stamp = query(c, "select analyze_count, last_analyze is null from pg_stat_user_tables where relname='st'").rows[0]
+        assert (count, stamp) == ("0", "t"), (count, stamp)
+        if target is not None:
+            # Twenty values, five rows each: the default target keeps all 20 as most common,
+            # target 7 keeps 7. Statistics from before the SET STATISTICS may still be there.
+            got = query(c, "select array_length(most_common_vals::text::int[], 1) from pg_stats where tablename='st' and attname='k'").rows
+            assert got in ([["7"]], [["20"]]), got
+
+    with server(root), connect() as c:
+        query(c, "create table st(id int primary key, k int); insert into st select g, g % 20 from generate_series(1, 100) g")
+    for step in range(n):
+        with server(root) as proc, connect() as c:
+            verify(c)
+            statement = "analyze st" if step % 2 else "vacuum analyze st"
+            state = {}
+
+            def run():
+                try:
+                    with connect() as d:
+                        response = d.query(statement)
+                        state["ok"] = not any(r.error for r in response)
+                except Exception:
+                    state["ok"] = False
+            worker = threading.Thread(target=run)
+            worker.start()
+            time.sleep(random.random() * .02)
+            if step % 3 == 0:
+                worker.join()
+                if state.get("ok"):
+                    acked += 1
+                if step % 6 == 0:
+                    query(c, "alter table st alter column k set statistics 7")
+                    target = 7
+            proc.kill()
+            assert proc.wait(30) == -signal.SIGKILL
+            worker.join()
+            if state.get("ok") and step % 3 != 0:
+                acked += 1
+    with server(root), connect() as c:
+        verify(c)
+        query(c, "analyze st")
+        rows = query(c, "select attname from pg_stats where tablename='st'").rows
+        assert len(rows) == 2, rows
+        got = query(c, "select array_length(most_common_vals::text::int[], 1) from pg_stats where tablename='st' and attname='k'").rows
+        assert got == [["7" if target else "20"]], (got, target)
+    print(n, "ANALYZE crashes passed,", acked, "acked analyses")
+
+
 def readers(root):
     """Kill with two old guards, a committed transfer and an incomplete one."""
     with server(root) as proc, connect() as w, connect() as r, connect() as s:
@@ -771,6 +835,8 @@ if __name__ == "__main__":
             restart(root)
         elif mode == "dml":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        elif mode == "analyze":
+            analyze(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode == "readers":
             readers(root)
         elif mode == "writers":
@@ -786,4 +852,4 @@ if __name__ == "__main__":
                 subprocess.run([sys.executable, "-B", E2E / "run.py", "--check",
                                 "--server", f"127.0.0.1:{PORT}"], check=True)
         else:
-            raise SystemExit("use restart, crash, audit, dml, concurrent, writers, readers, bulk or e2e")
+            raise SystemExit("use restart, crash, audit, analyze, dml, concurrent, writers, readers, bulk or e2e")

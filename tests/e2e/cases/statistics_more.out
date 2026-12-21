@@ -1,0 +1,320 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS sm_n;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS sm_ty;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP TABLE IF EXISTS sm_tg;
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP MATERIALIZED VIEW IF EXISTS sm_mv;
+--
+(setup: output not checked)
+
+=== #5 (line 11)
+-- setup
+DROP TABLE IF EXISTS sm_base;
+--
+(setup: output not checked)
+
+=== #6 (line 12)
+CREATE TABLE sm_n (a int);
+--
+tag: CREATE TABLE
+
+=== #7 (line 13)
+INSERT INTO sm_n VALUES (NULL), (1), (2);
+--
+tag: INSERT 0 3
+
+=== #8 (line 14)
+ANALYZE sm_n;
+--
+tag: ANALYZE
+
+=== #9 (line 15)
+SELECT null_frac, n_distinct, most_common_vals, histogram_bounds FROM pg_stats WHERE tablename = 'sm_n';
+--
+columns: null_frac (float4 700) | n_distinct (float4 700) | most_common_vals (? 2277) | histogram_bounds (? 2277)
+row: 0.33333334 | -0.6666666 | NULL | {1,2}
+tag: SELECT 1
+
+=== #10 (line 16)
+INSERT INTO sm_n SELECT NULL FROM generate_series(1, 4);
+--
+tag: INSERT 0 4
+
+=== #11 (line 17)
+INSERT INTO sm_n SELECT g % 3 FROM generate_series(1, 6) g;
+--
+tag: INSERT 0 6
+
+=== #12 (line 18)
+ANALYZE sm_n;
+--
+tag: ANALYZE
+
+=== #13 (line 19)
+SELECT null_frac, n_distinct, most_common_vals, most_common_freqs FROM pg_stats WHERE tablename = 'sm_n';
+--
+columns: null_frac (float4 700) | n_distinct (float4 700) | most_common_vals (? 2277) | most_common_freqs (? 1021)
+row: 0.3846154 | -0.23076923 | {1,2,0} | {0.23076923,0.23076923,0.15384616}
+tag: SELECT 1
+
+=== #14 (line 20)
+CREATE TABLE sm_tg (a int);
+--
+tag: CREATE TABLE
+
+=== #15 (line 21)
+INSERT INTO sm_tg SELECT g % 20 FROM generate_series(1, 400) g;
+--
+tag: INSERT 0 400
+
+=== #16 (line 22)
+ALTER TABLE sm_tg ALTER COLUMN a SET STATISTICS 7;
+--
+tag: ALTER TABLE
+
+=== #17 (line 23)
+ANALYZE sm_tg;
+--
+tag: ANALYZE
+
+=== #18 (line 24)
+SELECT n_distinct, array_length(most_common_vals::text::int[], 1) AS mcv, array_length(most_common_freqs, 1) AS freqs, histogram_bounds IS NULL AS no_hist FROM pg_stats WHERE tablename = 'sm_tg';
+--
+columns: n_distinct (float4 700) | mcv (int4 23) | freqs (int4 23) | no_hist (bool 16)
+row: 20 | 7 | 7 | f
+tag: SELECT 1
+
+=== #19 (line 25)
+ALTER TABLE sm_tg ALTER COLUMN a SET STATISTICS -1;
+--
+tag: ALTER TABLE
+
+=== #20 (line 26)
+ANALYZE sm_tg;
+--
+tag: ANALYZE
+
+=== #21 (line 27)
+SELECT n_distinct, array_length(most_common_vals::text::int[], 1) AS mcv FROM pg_stats WHERE tablename = 'sm_tg';
+--
+columns: n_distinct (float4 700) | mcv (int4 23)
+row: 20 | 20
+tag: SELECT 1
+
+=== #22 (line 28)
+CREATE TABLE sm_ty (a int, b int);
+--
+tag: CREATE TABLE
+
+=== #23 (line 29)
+INSERT INTO sm_ty SELECT g, g % 4 FROM generate_series(1, 30) g;
+--
+tag: INSERT 0 30
+
+=== #24 (line 30)
+ANALYZE sm_ty;
+--
+tag: ANALYZE
+
+=== #25 (line 31)
+SELECT attname, n_distinct FROM pg_stats WHERE tablename = 'sm_ty' ORDER BY attname;
+--
+columns: attname (name 19) | n_distinct (float4 700)
+row: a | -1
+row: b | -0.13333334
+tag: SELECT 2
+
+=== #26 (line 32)
+ALTER TABLE sm_ty ALTER COLUMN a TYPE bigint;
+--
+tag: ALTER TABLE
+
+=== #27 (line 33)
+SELECT attname FROM pg_stats WHERE tablename = 'sm_ty' ORDER BY attname;
+--
+columns: attname (name 19)
+row: b
+tag: SELECT 1
+
+=== #28 (line 34)
+SELECT count(*) FROM pg_statistic WHERE starelid = 'sm_ty'::regclass;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #29 (line 35)
+ALTER TABLE sm_ty RENAME COLUMN b TO c;
+--
+tag: ALTER TABLE
+
+=== #30 (line 36)
+SELECT attname, n_distinct FROM pg_stats WHERE tablename = 'sm_ty' ORDER BY attname;
+--
+columns: attname (name 19) | n_distinct (float4 700)
+row: c | -0.13333334
+tag: SELECT 1
+
+=== #31 (line 37)
+ANALYZE sm_ty;
+--
+tag: ANALYZE
+
+=== #32 (line 38)
+SELECT attname, n_distinct FROM pg_stats WHERE tablename = 'sm_ty' ORDER BY attname;
+--
+columns: attname (name 19) | n_distinct (float4 700)
+row: a | -1
+row: c | -0.13333334
+tag: SELECT 2
+
+=== #33 (line 39)
+CREATE TABLE sm_base (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #34 (line 40)
+INSERT INTO sm_base SELECT g, 'x' || (g % 3) FROM generate_series(1, 25) g;
+--
+tag: INSERT 0 25
+
+=== #35 (line 41)
+CREATE MATERIALIZED VIEW sm_mv AS SELECT a, b FROM sm_base;
+--
+tag: SELECT 25
+
+=== #36 (line 42)
+ANALYZE sm_mv;
+--
+tag: ANALYZE
+
+=== #37 (line 43)
+SELECT attname, n_distinct, most_common_vals FROM pg_stats WHERE tablename = 'sm_mv' ORDER BY attname;
+--
+columns: attname (name 19) | n_distinct (float4 700) | most_common_vals (? 2277)
+row: a | -1 | NULL
+row: b | -0.12 | {x1,x0,x2}
+tag: SELECT 2
+
+=== #38 (line 44)
+SELECT relkind, reltuples FROM pg_class WHERE relname = 'sm_mv';
+--
+columns: relkind (char 18) | reltuples (float4 700)
+row: m | 25
+tag: SELECT 1
+
+=== #39 (line 45)
+SELECT analyze_count FROM pg_stat_all_tables WHERE relname = 'sm_mv';
+--
+columns: analyze_count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #40 (line 46)
+VACUUM sm_mv;
+--
+tag: VACUUM
+
+=== #41 (line 47)
+VACUUM (ANALYZE) sm_mv;
+--
+tag: VACUUM
+
+=== #42 (line 48)
+SELECT analyze_count, vacuum_count FROM pg_stat_all_tables WHERE relname = 'sm_mv';
+--
+columns: analyze_count (int8 20) | vacuum_count (int8 20)
+row: 2 | 2
+tag: SELECT 1
+
+=== #43 (line 49)
+CREATE TEMP TABLE sm_tmp (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #44 (line 50)
+INSERT INTO sm_tmp SELECT g, 'v' || (g % 4) FROM generate_series(1, 40) g;
+--
+tag: INSERT 0 40
+
+=== #45 (line 51)
+ANALYZE sm_tmp;
+--
+tag: ANALYZE
+
+=== #46 (line 52)
+SELECT attname, n_distinct FROM pg_stats WHERE tablename = 'sm_tmp' ORDER BY attname;
+--
+columns: attname (name 19) | n_distinct (float4 700)
+row: a | -1
+row: b | 4
+tag: SELECT 2
+
+=== #47 (line 53)
+SELECT reltuples FROM pg_class WHERE relname = 'sm_tmp';
+--
+columns: reltuples (float4 700)
+row: 40
+tag: SELECT 1
+
+=== #48 (line 54)
+SELECT analyze_count FROM pg_stat_all_tables WHERE relname = 'sm_tmp';
+--
+columns: analyze_count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #49 (line 55)
+DROP TABLE sm_tmp;
+--
+tag: DROP TABLE
+
+=== #50 (line 56)
+SELECT count(*) FROM pg_stats WHERE tablename = 'sm_tmp';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #51 (line 57)
+DROP MATERIALIZED VIEW sm_mv;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #52 (line 58)
+DROP TABLE sm_base;
+--
+tag: DROP TABLE
+
+=== #53 (line 59)
+DROP TABLE sm_ty;
+--
+tag: DROP TABLE
+
+=== #54 (line 60)
+DROP TABLE sm_tg;
+--
+tag: DROP TABLE
+
+=== #55 (line 61)
+DROP TABLE sm_n;
+--
+tag: DROP TABLE

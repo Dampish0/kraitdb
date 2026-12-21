@@ -1,0 +1,465 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP VIEW IF EXISTS st_v;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS st_a;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP TABLE IF EXISTS st_arr;
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP TABLE IF EXISTS st_empty;
+--
+(setup: output not checked)
+
+=== #5 (line 10)
+CREATE TABLE st_a (i int, t text, n numeric, ts timestamp, b boolean, f float8, v varchar(20), d date, bg bigint);
+--
+tag: CREATE TABLE
+
+=== #6 (line 11)
+INSERT INTO st_a SELECT g, 'row ' || (g % 7), (g % 5) * 1.25, timestamp '2024-01-01' + (g % 9) * interval '1 hour', g % 3 = 0, g / 4.0, CASE WHEN g % 4 = 0 THEN NULL ELSE 'v' || (g % 11) END, date '2024-01-01' + g % 13, g::bigint * 1000000000 FROM generate_series(1, 120) g;
+--
+tag: INSERT 0 120
+
+=== #7 (line 12)
+INSERT INTO st_a (i, t) VALUES (NULL, NULL), (NULL, 'long ' || repeat('x', 200)), (5, repeat('y', 1500));
+--
+tag: INSERT 0 3
+
+=== #8 (line 13)
+SELECT reltuples FROM pg_class WHERE relname = 'st_a';
+--
+columns: reltuples (float4 700)
+row: -1
+tag: SELECT 1
+
+=== #9 (line 14)
+ANALYZE st_a;
+--
+tag: ANALYZE
+
+=== #10 (line 15)
+SELECT reltuples FROM pg_class WHERE relname = 'st_a';
+--
+columns: reltuples (float4 700)
+row: 123
+tag: SELECT 1
+
+=== #11 (line 16)
+SELECT attname, inherited, null_frac, avg_width, n_distinct, most_common_vals, most_common_freqs, histogram_bounds, correlation FROM pg_stats WHERE tablename = 'st_a' ORDER BY attname;
+--
+columns: attname (name 19) | inherited (bool 16) | null_frac (float4 700) | avg_width (int4 23) | n_distinct (float4 700) | most_common_vals (? 2277) | most_common_freqs (? 1021) | histogram_bounds (? 2277) | correlation (float4 700)
+row: b | f | 0.024390243 | 1 | 2 | {f,t} | {0.6504065,0.32520324} | NULL | 0.5720536
+row: bg | f | 0.024390243 | 8 | -0.9756098 | NULL | NULL | {1000000000,2000000000,3000000000,4000000000,5000000000,6000000000,8000000000,9000000000,10000000000,11000000000,12000000000,14000000000,15000000000,16000000000,17000000000,18000000000,20000000000,21000000000,22000000000,23000000000,24000000000,25000000000,27000000000,28000000000,29000000000,30000000000,31000000000,33000000000,34000000000,35000000000,36000000000,37000000000,39000000000,40000000000,41000000000,42000000000,43000000000,45000000000,46000000000,47000000000,48000000000,49000000000,50000000000,52000000000,53000000000,54000000000,55000000000,56000000000,58000000000,59000000000,60000000000,61000000000,62000000000,64000000000,65000000000,66000000000,67000000000,68000000000,70000000000,71000000000,72000000000,73000000000,74000000000,75000000000,77000000000,78000000000,79000000000,80000000000,81000000000,83000000000,84000000000,85000000000,86000000000,87000000000,89000000000,90000000000,91000000000,92000000000,93000000000,95000000000,96000000000,97000000000,98000000000,99000000000,100000000000,102000000000,103000000000,104000000000,105000000000,106000000000,108000000000,109000000000,110000000000,111000000000,112000000000,114000000000,115000000000,116000000000,117000000000,118000000000,120000000000} | 1
+row: d | f | 0.024390243 | 4 | -0.10569106 | {2024-01-02,2024-01-03,2024-01-04,2024-01-01,2024-01-05,2024-01-06,2024-01-07,2024-01-08,2024-01-09,2024-01-10,2024-01-11,2024-01-12,2024-01-13} | {0.08130081,0.08130081,0.08130081,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073} | NULL | 0.090561844
+row: f | f | 0.024390243 | 8 | -0.9756098 | NULL | NULL | {0.25,0.5,0.75,1,1.25,1.5,2,2.25,2.5,2.75,3,3.5,3.75,4,4.25,4.5,5,5.25,5.5,5.75,6,6.25,6.75,7,7.25,7.5,7.75,8.25,8.5,8.75,9,9.25,9.75,10,10.25,10.5,10.75,11.25,11.5,11.75,12,12.25,12.5,13,13.25,13.5,13.75,14,14.5,14.75,15,15.25,15.5,16,16.25,16.5,16.75,17,17.5,17.75,18,18.25,18.5,18.75,19.25,19.5,19.75,20,20.25,20.75,21,21.25,21.5,21.75,22.25,22.5,22.75,23,23.25,23.75,24,24.25,24.5,24.75,25,25.5,25.75,26,26.25,26.5,27,27.25,27.5,27.75,28,28.5,28.75,29,29.25,29.5,30} | 1
+row: i | f | 0.016260162 | 4 | -0.9756098 | {5} | {0.016260162} | {1,2,3,4,6,7,9,10,11,12,13,14,16,17,18,19,20,22,23,24,25,26,27,29,30,31,32,33,35,36,37,38,39,40,42,43,44,45,46,48,49,50,51,52,53,55,56,57,58,59,61,62,63,64,65,66,68,69,70,71,72,73,75,76,77,78,79,81,82,83,84,85,86,88,89,90,91,92,94,95,96,97,98,99,101,102,103,104,105,107,108,109,110,111,112,114,115,116,117,118,120} | 0.9548164
+row: n | f | 0.024390243 | 5 | 5 | {0.00,1.25,2.50,3.75,5.00} | {0.19512194,0.19512194,0.19512194,0.19512194,0.19512194} | NULL | 0.19966665
+row: t | f | 0.008130081 | 19 | 9 | "{\"row 1\",\"row 0\",\"row 2\",\"row 3\",\"row 4\",\"row 5\",\"row 6\"}" | {0.14634146,0.13821138,0.13821138,0.13821138,0.13821138,0.13821138,0.13821138} | NULL | 0.11417829
+row: ts | f | 0.024390243 | 8 | 9 | "{\"2024-01-01 01:00:00\",\"2024-01-01 02:00:00\",\"2024-01-01 03:00:00\",\"2024-01-01 00:00:00\",\"2024-01-01 04:00:00\",\"2024-01-01 05:00:00\",\"2024-01-01 06:00:00\",\"2024-01-01 07:00:00\",\"2024-01-01 08:00:00\"}" | {0.11382114,0.11382114,0.11382114,0.10569106,0.10569106,0.10569106,0.10569106,0.10569106,0.10569106} | NULL | 0.10709077
+row: v | f | 0.2682927 | 3 | 11 | {v3,v7,v0,v1,v10,v2,v4,v5,v6,v8,v9} | {0.07317073,0.07317073,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065} | NULL | 0.15787134
+tag: SELECT 9
+
+=== #12 (line 17)
+SELECT attname, most_common_elems, most_common_elem_freqs, elem_count_histogram FROM pg_stats WHERE tablename = 'st_a' ORDER BY attname;
+--
+columns: attname (name 19) | most_common_elems (? 2277) | most_common_elem_freqs (? 1021) | elem_count_histogram (? 1021)
+row: b | NULL | NULL | NULL
+row: bg | NULL | NULL | NULL
+row: d | NULL | NULL | NULL
+row: f | NULL | NULL | NULL
+row: i | NULL | NULL | NULL
+row: n | NULL | NULL | NULL
+row: t | NULL | NULL | NULL
+row: ts | NULL | NULL | NULL
+row: v | NULL | NULL | NULL
+tag: SELECT 9
+
+=== #13 (line 18)
+SELECT staattnum, stainherit, stanullfrac, stawidth, stadistinct, stakind1, stakind2, stakind3, stakind4, stakind5, staop1, staop2, staop3, stacoll1, stacoll2, stanumbers1, stanumbers3 FROM pg_statistic WHERE starelid = 'st_a'::regclass ORDER BY staattnum;
+--
+columns: staattnum (int2 21) | stainherit (bool 16) | stanullfrac (float4 700) | stawidth (int4 23) | stadistinct (float4 700) | stakind1 (int2 21) | stakind2 (int2 21) | stakind3 (int2 21) | stakind4 (int2 21) | stakind5 (int2 21) | staop1 (oid 26) | staop2 (oid 26) | staop3 (oid 26) | stacoll1 (oid 26) | stacoll2 (oid 26) | stanumbers1 (? 1021) | stanumbers3 (? 1021)
+row: 1 | f | 0.016260162 | 4 | -0.9756098 | 1 | 2 | 3 | 0 | 0 | 96 | 97 | 97 | 0 | 0 | {0.016260162} | {0.9548164}
+row: 2 | f | 0.008130081 | 19 | 9 | 1 | 3 | 0 | 0 | 0 | 98 | 664 | 0 | 100 | 100 | {0.14634146,0.13821138,0.13821138,0.13821138,0.13821138,0.13821138,0.13821138} | NULL
+row: 3 | f | 0.024390243 | 5 | 5 | 1 | 3 | 0 | 0 | 0 | 1752 | 1754 | 0 | 0 | 0 | {0.19512194,0.19512194,0.19512194,0.19512194,0.19512194} | NULL
+row: 4 | f | 0.024390243 | 8 | 9 | 1 | 3 | 0 | 0 | 0 | 2060 | 2062 | 0 | 0 | 0 | {0.11382114,0.11382114,0.11382114,0.10569106,0.10569106,0.10569106,0.10569106,0.10569106,0.10569106} | NULL
+row: 5 | f | 0.024390243 | 1 | 2 | 1 | 3 | 0 | 0 | 0 | 91 | 58 | 0 | 0 | 0 | {0.6504065,0.32520324} | NULL
+row: 6 | f | 0.024390243 | 8 | -0.9756098 | 2 | 3 | 0 | 0 | 0 | 672 | 672 | 0 | 0 | 0 | NULL | NULL
+row: 7 | f | 0.2682927 | 3 | 11 | 1 | 3 | 0 | 0 | 0 | 98 | 664 | 0 | 100 | 100 | {0.07317073,0.07317073,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065,0.06504065} | NULL
+row: 8 | f | 0.024390243 | 4 | -0.10569106 | 1 | 3 | 0 | 0 | 0 | 1093 | 1095 | 0 | 0 | 0 | {0.08130081,0.08130081,0.08130081,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073,0.07317073} | NULL
+row: 9 | f | 0.024390243 | 8 | -0.9756098 | 2 | 3 | 0 | 0 | 0 | 412 | 412 | 0 | 0 | 0 | NULL | NULL
+tag: SELECT 9
+
+=== #14 (line 19)
+CREATE TABLE st_arr (id int, a int[], s text[], x float8[]);
+--
+tag: CREATE TABLE
+
+=== #15 (line 20)
+INSERT INTO st_arr SELECT g, ARRAY[g % 5, g % 3, 1], ARRAY['a' || (g % 4), 'b', 'c' || (g % 2)], ARRAY[g / 2.0] FROM generate_series(1, 60) g;
+--
+tag: INSERT 0 60
+
+=== #16 (line 21)
+INSERT INTO st_arr VALUES (100, NULL, NULL, NULL), (101, '{}', '{}', '{}'), (102, ARRAY[1, NULL, 2], ARRAY['a', NULL], ARRAY[1.5, 2.5, NULL]);
+--
+tag: INSERT 0 3
+
+=== #17 (line 22)
+ANALYZE st_arr;
+--
+tag: ANALYZE
+
+=== #18 (line 23)
+SELECT attname, null_frac, avg_width, n_distinct, most_common_vals, most_common_freqs, histogram_bounds, correlation, most_common_elems, most_common_elem_freqs, elem_count_histogram FROM pg_stats WHERE tablename = 'st_arr' ORDER BY attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | avg_width (int4 23) | n_distinct (float4 700) | most_common_vals (? 2277) | most_common_freqs (? 1021) | histogram_bounds (? 2277) | correlation (float4 700) | most_common_elems (? 2277) | most_common_elem_freqs (? 1021) | elem_count_histogram (? 1021)
+row: a | 0.015873017 | 32 | -0.26984128 | "{\"{0,0,1}\",\"{0,1,1}\",\"{0,2,1}\",\"{1,0,1}\",\"{1,1,1}\",\"{1,2,1}\",\"{2,0,1}\",\"{2,1,1}\",\"{2,2,1}\",\"{3,0,1}\",\"{3,1,1}\",\"{3,2,1}\",\"{4,0,1}\",\"{4,1,1}\",\"{4,2,1}\"}" | {0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207,0.06349207} | "{\"{}\",\"{1,NULL,2}\"}" | -0.002946287 | {0,1,2,3,4} | {0.4516129,0.983871,0.46774194,0.19354838,0.19354838,0.19354838,0.983871,0.016129032} | {0,0,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,2.2903225}
+row: id | 0 | 4 | -1 | NULL | NULL | {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,100,101,102} | 1 | NULL | NULL | NULL
+row: s | 0.015873017 | 44 | 6 | "{\"{a0,b,c0}\",\"{a1,b,c1}\",\"{a2,b,c0}\",\"{a3,b,c1}\"}" | {0.23809524,0.23809524,0.23809524,0.23809524} | "{\"{}\",\"{a,NULL}\"}" | 0.12064667 | {a,a0,a1,a2,a3,b,c0,c1} | {0.016129032,0.24193548,0.24193548,0.24193548,0.24193548,0.9677419,0.48387095,0.48387095,0.016129032,0.9677419,0.016129032} | {0,0,1,1,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,2.919355}
+row: x | 0.015873017 | 29 | -0.984127 | NULL | NULL | "{\"{}\",\"{0.5}\",\"{1}\",\"{1.5}\",\"{1.5,2.5,NULL}\",\"{2}\",\"{2.5}\",\"{3}\",\"{3.5}\",\"{4}\",\"{4.5}\",\"{5}\",\"{5.5}\",\"{6}\",\"{6.5}\",\"{7}\",\"{7.5}\",\"{8}\",\"{8.5}\",\"{9}\",\"{9.5}\",\"{10}\",\"{10.5}\",\"{11}\",\"{11.5}\",\"{12}\",\"{12.5}\",\"{13}\",\"{13.5}\",\"{14}\",\"{14.5}\",\"{15}\",\"{15.5}\",\"{16}\",\"{16.5}\",\"{17}\",\"{17.5}\",\"{18}\",\"{18.5}\",\"{19}\",\"{19.5}\",\"{20}\",\"{20.5}\",\"{21}\",\"{21.5}\",\"{22}\",\"{22.5}\",\"{23}\",\"{23.5}\",\"{24}\",\"{24.5}\",\"{25}\",\"{25.5}\",\"{26}\",\"{26.5}\",\"{27}\",\"{27.5}\",\"{28}\",\"{28.5}\",\"{29}\",\"{29.5}\",\"{30}\"}" | 0.8217119 | {0.5,1,1.5,2,2.5,3,3.5,4,4.5,5,5.5,6,6.5,7,7.5,8,8.5,9,9.5,10,10.5,11,11.5,12,12.5,13,13.5,14,14.5,15,15.5,16,16.5,17,17.5,18,18.5,19,19.5,20,20.5,21,21.5,22,22.5,23,23.5,24,24.5,25,25.5,26,26.5,27,27.5,28,28.5,29,29.5,30} | {0.016129032,0.016129032,0.032258064,0.016129032,0.032258064,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.016129032,0.032258064,0.016129032} | {0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1}
+tag: SELECT 4
+
+=== #19 (line 24)
+ALTER TABLE st_a ALTER COLUMN i SET STATISTICS 5;
+--
+tag: ALTER TABLE
+
+=== #20 (line 25)
+ANALYZE st_a (i);
+--
+tag: ANALYZE
+
+=== #21 (line 26)
+SELECT attname, n_distinct, most_common_vals, most_common_freqs, histogram_bounds FROM pg_stats WHERE tablename = 'st_a' AND attname = 'i';
+--
+columns: attname (name 19) | n_distinct (float4 700) | most_common_vals (? 2277) | most_common_freqs (? 1021) | histogram_bounds (? 2277)
+row: i | -0.9756098 | {5} | {0.016260162} | {1,25,49,72,96,120}
+tag: SELECT 1
+
+=== #22 (line 27)
+ALTER TABLE st_a ALTER COLUMN i SET STATISTICS 0;
+--
+tag: ALTER TABLE
+
+=== #23 (line 28)
+ANALYZE st_a;
+--
+tag: ANALYZE
+
+=== #24 (line 29)
+SELECT attname FROM pg_stats WHERE tablename = 'st_a' ORDER BY attname;
+--
+columns: attname (name 19)
+row: b
+row: bg
+row: d
+row: f
+row: i
+row: n
+row: t
+row: ts
+row: v
+tag: SELECT 9
+
+=== #25 (line 30)
+ALTER TABLE st_a ALTER COLUMN i SET STATISTICS -1;
+--
+tag: ALTER TABLE
+
+=== #26 (line 31)
+SET default_statistics_target = 3;
+--
+tag: SET
+
+=== #27 (line 32)
+ANALYZE st_a (i, t);
+--
+tag: ANALYZE
+
+=== #28 (line 33)
+SELECT attname, n_distinct, most_common_vals, histogram_bounds FROM pg_stats WHERE tablename = 'st_a' AND attname IN ('i', 't') ORDER BY attname;
+--
+columns: attname (name 19) | n_distinct (float4 700) | most_common_vals (? 2277) | histogram_bounds (? 2277)
+row: i | -0.9756098 | {5} | {1,41,80,120}
+row: t | 9 | "{\"row 1\",\"row 0\",\"row 2\"}" | "{\"long xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"row 4\",\"row 5\",\"row 6\"}"
+tag: SELECT 2
+
+=== #29 (line 34)
+RESET default_statistics_target;
+--
+tag: RESET
+
+=== #30 (line 35)
+SHOW default_statistics_target;
+--
+columns: default_statistics_target (text 25)
+row: 100
+tag: SHOW
+
+=== #31 (line 36)
+SET default_statistics_target = 0;
+--
+ERROR 22023 0 is outside the valid range for parameter "default_statistics_target" (1 .. 10000)
+
+=== #32 (line 37)
+ALTER TABLE st_a ALTER COLUMN i SET STATISTICS -2;
+--
+ERROR 22023 statistics target -2 is too low
+
+=== #33 (line 38)
+ALTER TABLE st_a ALTER COLUMN zz SET STATISTICS 5;
+--
+ERROR 42703 column "zz" of relation "st_a" does not exist
+
+=== #34 (line 39)
+ANALYZE st_a (zz);
+--
+ERROR 42703 column "zz" of relation "st_a" does not exist
+
+=== #35 (line 40)
+ANALYZE nosuch;
+--
+ERROR 42P01 relation "nosuch" does not exist
+
+=== #36 (line 41)
+CREATE TABLE st_empty (a int);
+--
+tag: CREATE TABLE
+
+=== #37 (line 42)
+ANALYZE st_empty;
+--
+tag: ANALYZE
+
+=== #38 (line 43)
+SELECT reltuples FROM pg_class WHERE relname = 'st_empty';
+--
+columns: reltuples (float4 700)
+row: 0
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT count(*) FROM pg_stats WHERE tablename = 'st_empty';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #40 (line 45)
+INSERT INTO st_empty VALUES (NULL), (NULL);
+--
+tag: INSERT 0 2
+
+=== #41 (line 46)
+ANALYZE st_empty;
+--
+tag: ANALYZE
+
+=== #42 (line 47)
+SELECT attname, null_frac, avg_width, n_distinct, most_common_vals, histogram_bounds, correlation FROM pg_stats WHERE tablename = 'st_empty';
+--
+columns: attname (name 19) | null_frac (float4 700) | avg_width (int4 23) | n_distinct (float4 700) | most_common_vals (? 2277) | histogram_bounds (? 2277) | correlation (float4 700)
+row: a | 1 | 4 | 0 | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #43 (line 48)
+CREATE VIEW st_v AS SELECT * FROM st_empty;
+--
+tag: CREATE VIEW
+
+=== #44 (line 49)
+ANALYZE st_v;
+--
+notice: WARNING 01000 skipping "st_v" --- cannot analyze non-tables or special system tables
+tag: ANALYZE
+
+=== #45 (line 50)
+VACUUM st_v;
+--
+notice: WARNING 01000 skipping "st_v" --- cannot vacuum non-tables or special system tables
+tag: VACUUM
+
+=== #46 (line 51)
+VACUUM (ANALYZE) st_a (i);
+--
+tag: VACUUM
+
+=== #47 (line 52)
+VACUUM st_a (i);
+--
+ERROR 0A000 ANALYZE option must be specified when a column list is provided
+
+=== #48 (line 53)
+VACUUM (FOO) st_a;
+--
+ERROR 42601 unrecognized VACUUM option "foo" [position 9]
+
+=== #49 (line 54)
+ANALYZE (FOO) st_a;
+--
+ERROR 42601 unrecognized ANALYZE option "foo" [position 10]
+
+=== #50 (line 55)
+VACUUM (VERBOSE off, ANALYZE on) st_empty;
+--
+tag: VACUUM
+
+=== #51 (line 56)
+VACUUM FULL FREEZE ANALYZE st_empty;
+--
+tag: VACUUM
+
+=== #52 (line 57)
+ANALYZE (VERBOSE false) st_empty;
+--
+tag: ANALYZE
+
+=== #53 (line 58)
+VACUUM (PARALLEL 2000) st_empty;
+--
+ERROR 42601 parallel workers for vacuum must be between 0 and 1024 [position 9]
+
+=== #54 (line 59)
+VACUUM (ANALYZE maybe) st_empty;
+--
+ERROR 42601 analyze requires a Boolean value
+
+=== #55 (line 60)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #56 (line 61)
+VACUUM st_empty;
+--
+ERROR 25001 VACUUM cannot run inside a transaction block
+transaction status: E
+
+=== #57 (line 62)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #58 (line 63)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #59 (line 64)
+ANALYZE st_empty;
+--
+tag: ANALYZE
+transaction status: T
+
+=== #60 (line 65)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #61 (line 66)
+ALTER TABLE st_arr DROP COLUMN s;
+--
+tag: ALTER TABLE
+
+=== #62 (line 67)
+SELECT attname FROM pg_stats WHERE tablename = 'st_arr' ORDER BY attname;
+--
+columns: attname (name 19)
+row: a
+row: id
+row: x
+tag: SELECT 3
+
+=== #63 (line 68)
+ALTER TABLE st_arr RENAME COLUMN a TO aa;
+--
+tag: ALTER TABLE
+
+=== #64 (line 69)
+SELECT attname FROM pg_stats WHERE tablename = 'st_arr' ORDER BY attname;
+--
+columns: attname (name 19)
+row: aa
+row: id
+row: x
+tag: SELECT 3
+
+=== #65 (line 70)
+DROP TABLE st_arr;
+--
+tag: DROP TABLE
+
+=== #66 (line 71)
+SELECT count(*) FROM pg_stats WHERE tablename = 'st_arr';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #67 (line 72)
+DROP TABLE IF EXISTS st_small;
+--
+notice: NOTICE 00000 table "st_small" does not exist, skipping
+tag: DROP TABLE
+
+=== #68 (line 73)
+CREATE TABLE st_small (a int[], t text[]);
+--
+tag: CREATE TABLE
+
+=== #69 (line 74)
+INSERT INTO st_small VALUES ('{1,2,3}', '{x,y}'), ('{1,2}', '{x}'), ('{1}', '{y,z,x}'), (NULL, '{}'), ('{3,3,1}', NULL);
+--
+tag: INSERT 0 5
+
+=== #70 (line 75)
+ANALYZE st_small;
+--
+tag: ANALYZE
+
+=== #71 (line 76)
+SELECT attname, null_frac, avg_width, n_distinct, most_common_vals, most_common_freqs, histogram_bounds, correlation, most_common_elems, most_common_elem_freqs, elem_count_histogram FROM pg_stats WHERE tablename = 'st_small' ORDER BY attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | avg_width (int4 23) | n_distinct (float4 700) | most_common_vals (? 2277) | most_common_freqs (? 1021) | histogram_bounds (? 2277) | correlation (float4 700) | most_common_elems (? 2277) | most_common_elem_freqs (? 1021) | elem_count_histogram (? 1021)
+row: a | 0.2 | 30 | -0.8 | NULL | NULL | "{\"{1}\",\"{1,2}\",\"{1,2,3}\",\"{3,3,1}\"}" | 0.2 | {1,2,3} | {1,0.5,0.5,0.5,1,0} | {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,2}
+row: t | 0.2 | 31 | -0.8 | NULL | NULL | "{\"{}\",\"{x}\",\"{x,y}\",\"{y,z,x}\"}" | -0.4 | {x,y,z} | {0.75,0.5,0.25,0.25,0.75,0} | {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,1.5}
+tag: SELECT 2
+
+=== #72 (line 77)
+ALTER TABLE st_small ALTER COLUMN a SET STATISTICS 3;
+--
+tag: ALTER TABLE
+
+=== #73 (line 78)
+ANALYZE st_small;
+--
+tag: ANALYZE
+
+=== #74 (line 79)
+SELECT attname, most_common_elems, most_common_elem_freqs, elem_count_histogram FROM pg_stats WHERE tablename = 'st_small' AND attname = 'a';
+--
+columns: attname (name 19) | most_common_elems (? 2277) | most_common_elem_freqs (? 1021) | elem_count_histogram (? 1021)
+row: a | {1,2,3} | {1,0.5,0.5,0.5,1,0} | {1,2,3,2}
+tag: SELECT 1
+
+=== #75 (line 80)
+DROP TABLE st_small;
+--
+tag: DROP TABLE

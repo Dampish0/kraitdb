@@ -325,7 +325,21 @@ impl<'a> Session<'a> {
     }
 
     /// Utility statements and SQL PREPARE share this path with simple Query.
+    /// Runs one statement and, while `pg_stat_statements` is installed, records
+    /// it with its time and row count. Failed statements are not recorded.
     fn run(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement,
+           source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
+        let started = if self.batch.statements_on() { Some(std::time::Instant::now()) } else { None };
+        let prepared = match stmt { Statement::Execute(id, _) => self.statements.get(id).map(|p| p.text.clone()), _ => None };
+        let result = self.run_statement(stream, out, stmt, source, params);
+        if let (Some(t), Ok(r)) = (started, &result) {
+            let text = prepared.as_deref().unwrap_or(source);
+            self.batch.record_statement(text, prepared.is_some(), &r.tag, t.elapsed().as_secs_f64() * 1000.0);
+        }
+        result
+    }
+
+    fn run_statement(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement,
            source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
         self.check(stmt)?;
         self.batch.settings.start()?;

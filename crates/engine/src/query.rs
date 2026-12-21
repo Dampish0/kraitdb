@@ -1184,7 +1184,7 @@ fn repeatable(b: &Bound) -> bool {
     match &b.kind {
         Kind::User(..) | Kind::Func(bind::Func::Replication(_),_) | Kind::Scalar(_) | Kind::ArrayQuery(_) |
         Kind::Quantified { .. } | Kind::Exists(_) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         _ => b.children().iter().all(|c| repeatable(c)),
     }
 }

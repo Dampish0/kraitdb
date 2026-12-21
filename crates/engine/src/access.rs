@@ -83,7 +83,7 @@ fn constant(b: &Bound) -> bool {
     match &b.kind {
         Kind::Const(_) | Kind::NumericLiteral(_) => true,
         Kind::Func(bind::Func::Replication(_),_) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval") => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
         Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
         _ => false,
@@ -243,7 +243,25 @@ impl<'a> Path<'a> {
         self.read(engine, table, visit)
     }
 
+    /// Counts one scan and the rows it returned for `pg_stat_*_tables`.
     fn read<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
+    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+        let index = self.index.map(|i| i.oid);
+        engine.counters.scan(table.oid, index, crate::settings::micros().unwrap_or(0));
+        let mut seen: i64 = 0;
+        let result = self.read_rows(engine, table, |tid, row| {
+            seen = seen.saturating_add(1);
+            visit(tid, row)
+        });
+        // PostgreSQL reads an unordered range through a bitmap, which counts
+        // fetched heap tuples on the table but not on the index.
+        let bitmap = self.index.is_some() && !self.ordered
+            && self.spans.iter().any(|(lo, hi)| !(lo.inclusive && hi.inclusive && lo.key == hi.key));
+        engine.counters.tuples(table.oid, index, seen, if bitmap { 0 } else { seen });
+        result
+    }
+
+    fn read_rows<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
     where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
         let tx = engine.tx()?;
         let index = match self.index {

@@ -438,10 +438,17 @@ impl<'a> Batch<'a> {
         self.db.as_mut().ok_or_else(missing)?.rollback_copy(target)
     }
 
+    /// Whether `pg_stat_statements` is installed and collecting for this session.
+    pub fn statements_on(&self) -> bool { self.db.as_ref().map_or(false, |d| d.statements_active()) }
+
+    pub fn record_statement(&self, text: &str, executing: bool, tag: &str, ms: f64) {
+        if let Some(d) = self.db.as_ref() { d.record_statement(text, executing, tag, ms); }
+    }
+
     pub fn note_statement(&mut self, stmt: &Statement, stream: &Arc<TcpStream>, text: &str, mode: Option<&str>) -> Result<(),SqlError> {
         let ddl = matches!(stmt, Statement::Truncate(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
             | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
-            | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..)
+            | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..) | Statement::Extension { .. }
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
         self.begin(stream,stmt,text,mode,ddl)?;
         self.ddl |= ddl;

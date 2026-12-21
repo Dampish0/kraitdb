@@ -1131,7 +1131,12 @@ impl<'a> Parser<'a> {
                     self.expect_kw("level")?;
                     "transaction_isolation".to_string()
                 } else if zone { self.bump(); self.bump(); String::from("timezone") }
-                    else { self.label()?.to_ascii_lowercase() };
+                    else {
+                        let mut n = self.label()?.to_ascii_lowercase();
+                        // Extension settings such as pg_stat_statements.max.
+                        while self.eat(&TokenKind::Dot) { n.push('.'); n.push_str(&self.label()?.to_ascii_lowercase()); }
+                        n
+                    };
                 let value = if word != "set" { None } else {
                     if self.is_op("=") { self.bump(); }
                     else if !zone { self.expect_kw("to")?; }
@@ -1275,17 +1280,7 @@ impl<'a> Parser<'a> {
                 if !cascade { self.eat_kw("restrict"); }
                 Ok(Statement::Truncate(names, restart, cascade))
             }
-            "vacuum" | "analyze" | "analyse" => {
-                self.bump();
-                let vacuum = word == "vacuum";
-                if vacuum && !self.eat_kw("analyze") { self.eat_kw("analyse"); }
-                let table = if self.at_eof() || self.is(&TokenKind::Semicolon) {
-                    None
-                } else {
-                    Some(self.qualified_name()?)
-                };
-                Ok(Statement::Maintenance { vacuum, table })
-            }
+            "vacuum" | "analyze" | "analyse" => self.maintenance(word == "vacuum"),
             "drop" => self.drop(),
             "explain" => {
                 self.bump();
@@ -2540,6 +2535,7 @@ impl<'a> Parser<'a> {
             return Ok(stmt);
         }
         if temporary { return self.table_statement(true); }
+        if self.is_kw("extension") { return self.extension(true); }
         match self.keyword() {
             Some("schema") => {
                 self.bump();
@@ -2683,7 +2679,9 @@ impl<'a> Parser<'a> {
             } else {
                 let set = self.eat_kw("set");
                 if !set { self.expect_kw("drop")?; }
-                if self.eat_kw("not") {
+                if set && self.eat_kw("statistics") {
+                    Alter::Statistics(id, self.signed()?)
+                } else if self.eat_kw("not") {
                     self.expect_kw("null")?;
                     Alter::NotNull(id, set)
                 } else if self.eat_kw("default") {
@@ -2715,6 +2713,58 @@ impl<'a> Parser<'a> {
         }
         let action = if actions.len()==1 { actions.pop().ok_or_else(||self.unexpected())? } else { Alter::Multiple(actions) };
         Ok(if view { Statement::AlterView(table, action) } else { Statement::Alter(table, action) })
+    }
+
+    /// `VACUUM [FULL] [FREEZE] [VERBOSE] [ANALYZE]` or `VACUUM (options)`,
+    /// and `ANALYZE [VERBOSE]` or `ANALYZE (options)`, then optional
+    /// `table [(column, ...)]` targets.
+    fn maintenance(&mut self, vacuum: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let mut spec = Maintain::default();
+        if self.eat(&TokenKind::LParen) {
+            loop {
+                let position = self.start();
+                let name = self.label()?;
+                let mut value = None;
+                if !self.is(&TokenKind::Comma) && !self.is(&TokenKind::RParen) {
+                    let negative = self.is_op("-");
+                    if negative { self.bump(); }
+                    let token = self.bump();
+                    value = Some(match token.kind {
+                        TokenKind::Word { text, .. } => text,
+                        TokenKind::Number(text) if negative => format!("-{}", text),
+                        TokenKind::Number(text) => text,
+                        TokenKind::String(text) => text,
+                        _ => return Err(self.unexpected()),
+                    });
+                }
+                spec.options.push(MaintOption { name, value, position });
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+        } else if vacuum {
+            spec.full = self.eat_kw("full");
+            spec.freeze = self.eat_kw("freeze");
+            spec.verbose = self.eat_kw("verbose");
+            spec.analyze = self.eat_kw("analyze") || self.eat_kw("analyse");
+        } else {
+            spec.verbose = self.eat_kw("verbose");
+        }
+        while !self.at_eof() && !self.is(&TokenKind::Semicolon) {
+            let name = self.qualified_name()?;
+            let mut columns = Vec::new();
+            if self.eat(&TokenKind::LParen) {
+                loop {
+                    columns.push(self.col_id()?);
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
+                self.expect(&TokenKind::RParen)?;
+            }
+            spec.targets.push((name, columns));
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        let table = spec.targets.first().map(|t| t.0.clone());
+        Ok(Statement::Maintenance { vacuum, table, spec: Box::new(spec) })
     }
 
     fn create_table(&mut self) -> Result<CreateTable, SqlError> {
@@ -2934,9 +2984,38 @@ impl<'a> Parser<'a> {
         Ok(ColumnDef { primary_mode, options, generated, constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
     }
 
+    /// `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA s] [VERSION v] [CASCADE]`
+    /// and `DROP EXTENSION [IF EXISTS] name [CASCADE | RESTRICT]`.
+    fn extension(&mut self, create: bool) -> Result<Statement, SqlError> {
+        self.bump();
+        let skip = self.eat_kw("if");
+        if skip {
+            if create { self.expect_kw("not")?; }
+            self.expect_kw("exists")?;
+        }
+        let mut names = vec![self.col_id()?.name];
+        let mut schema = None;
+        let mut cascade = false;
+        if create {
+            self.eat_kw("with");
+            loop {
+                if self.eat_kw("schema") { schema = Some(self.col_id()?.name); }
+                else if self.eat_kw("version") { self.col_id()?; }
+                else if self.eat_kw("cascade") { cascade = true; }
+                else { break; }
+            }
+        } else {
+            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?.name); }
+            cascade = self.eat_kw("cascade");
+            if !cascade { self.eat_kw("restrict"); }
+        }
+        Ok(Statement::Extension { create, names, skip, schema, cascade })
+    }
+
     fn drop(&mut self) -> Result<Statement, SqlError> {
         self.bump();
         let position = self.start();
+        if self.is_kw("extension") { return self.extension(false); }
         if self.eat_kw("schema") {
             let skip = self.eat_kw("if");
             if skip { self.expect_kw("exists")?; }

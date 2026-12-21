@@ -27,6 +27,7 @@ Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rat
 | M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | [Private writers](docs/mvcc.md) and [row locks](docs/locks.md) |
 | M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
 | Operations | [WAL archiving, point-in-time recovery, pg_basebackup and activity](docs/backup.md) | Experimental |
+| Statistics | [ANALYZE, durable `pg_statistic`/`pg_stats`, `pg_stat_*` table and index counters, `pg_stat_statements`, VACUUM options](docs/statistics.md) | Experimental |
 | M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
 | M6: proven core | Functional proofs of the core | |
 

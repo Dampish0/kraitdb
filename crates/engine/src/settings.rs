@@ -43,7 +43,7 @@ pub struct Settings {
     queried: bool,
 }
 
-const DEFAULTS: [(&str,&str);32] = [
+const DEFAULTS: [(&str,&str);38] = [
     ("DateStyle","ISO, MDY"), ("IntervalStyle","postgres"), ("TimeZone","UTC"),
     ("application_name",""), ("client_encoding","UTF8"), ("standard_conforming_strings","on"),
     ("default_transaction_read_only","off"), ("in_hot_standby","off"), ("transaction_read_only","off"),
@@ -55,6 +55,8 @@ const DEFAULTS: [(&str,&str);32] = [
     ("transaction_isolation","read committed"), ("default_transaction_isolation","read committed"),
     ("search_path","\"$user\", public"), ("statement_timeout","0"), ("extra_float_digits","1"),
     ("ssl","off"), ("ssl_min_protocol_version","TLSv1.3"), ("ssl_ciphers",""),
+    ("default_statistics_target","100"), ("shared_preload_libraries",""), ("pg_stat_statements.max","5000"),
+    ("pg_stat_statements.track","top"), ("pg_stat_statements.track_utility","on"), ("pg_stat_statements.save","on"),
 ];
 
 impl Settings {
@@ -245,6 +247,26 @@ impl Settings {
             "extra_float_digits" if matches!(raw.parse::<i32>(),Ok(-15..=3)) => raw.to_string(),
             "idle_in_transaction_session_timeout"|"transaction_timeout" if raw=="0" => raw.to_string(),
             "synchronize_seqscans"|"row_security"|"check_function_bodies" if matches!(lower.as_str(),"off"|"false"|"on"|"true") => lower,
+            "default_statistics_target" => {
+                let n = raw.trim().parse::<i64>().map_err(|_| bad())?;
+                if !(1..=10000).contains(&n) {
+                    return Err(SqlError::new("22023",format!(
+                        "{} is outside the valid range for parameter \"{}\" (1 .. 10000)",n,key)));
+                }
+                n.to_string()
+            }
+            "shared_preload_libraries" | "pg_stat_statements.max" => return Err(SqlError::new("55P02",
+                format!("parameter \"{}\" cannot be changed without restarting the server",key))),
+            "pg_stat_statements.track" | "pg_stat_statements.track_utility" if !self.is_superuser => return Err(SqlError::new("42501",
+                format!("permission denied to set parameter \"{}\"",key))),
+            "pg_stat_statements.save" => return Err(SqlError::new("55P02",
+                "parameter \"pg_stat_statements.save\" cannot be changed now".to_string())),
+            "pg_stat_statements.track" if matches!(lower.as_str(),"none"|"top"|"all") => lower,
+            "pg_stat_statements.track_utility" => match lower.as_str() {
+                "on"|"true"|"1"|"yes" => "on".to_string(),
+                "off"|"false"|"0"|"no" => "off".to_string(),
+                _ => return Err(bad()),
+            },
             "xmloption" if lower=="content" => lower,
             "password_encryption" if lower=="scram-sha-256" => lower,
             "default_table_access_method" if lower=="heap" => lower,

@@ -55,6 +55,7 @@ pub(super) struct Catalog {
     programs: BTreeMap<u32, Arc<plpgsql::Program>>,
     legacy: Vec<u32>,
     pub triggers: BTreeMap<u32, (Trigger, String)>,
+    pub statistics: crate::statistics::Statistics,
 }
 
 fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }
@@ -77,6 +78,7 @@ fn append_bindings(all:&mut Vec<u32>,ids:&[u32]) -> Result<(),SqlError> {
 impl Catalog {
     pub fn load(&mut self, oid: u32, bytes: &[u8]) -> Result<bool, SqlError> {
         if self.security.load(oid,bytes)? { return Ok(true); }
+        if self.statistics.load(oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
