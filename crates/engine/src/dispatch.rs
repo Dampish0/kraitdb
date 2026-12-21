@@ -30,7 +30,8 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite);
+        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite
+            | Statement::Discard(sql::Discard::Plans | sql::Discard::Sequences));
         self.dirty |= writes;
         let mut result = self.run(statement).and_then(|result| {
             self.check_cancel()?;
@@ -186,6 +187,7 @@ impl Engine {
             Statement::Truncate(names, restart, cascade) => self.truncate(names,*restart,*cascade),
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
             Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
+            Statement::Discard(what) => self.discard(*what),
             Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
                 Err(SqlError::new("0A000", String::from("statement needs a session"))),
             Statement::Explain(inner) => self.explain(inner),

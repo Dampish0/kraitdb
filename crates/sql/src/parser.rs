@@ -511,6 +511,18 @@ impl<'a> Parser<'a> {
                 self.eat_kw("prepare");
                 Ok(Statement::Deallocate(if self.eat_kw("all") { None } else { Some(self.col_id()?.name) }))
             }
+            "discard" => {
+                self.bump();
+                let what = match self.keyword() {
+                    Some("all") => Discard::All,
+                    Some("plans") => Discard::Plans,
+                    Some("sequences") => Discard::Sequences,
+                    Some("temp" | "temporary") => Discard::Temp,
+                    _ => return Err(self.unexpected()),
+                };
+                self.bump();
+                Ok(Statement::Discard(what))
+            }
             "select" => self.select().map(Statement::Select),
             "table" => {
                 self.bump();
@@ -604,6 +616,7 @@ impl<'a> Parser<'a> {
                     Some("select" | "with") => Statement::Select(self.select()?),
                     Some("update") => Statement::Update(self.update()?),
                     Some("delete") => Statement::Delete(self.delete()?),
+                    Some("discard") => return Err(self.unexpected()),
                     _ => return Err(unsupported("EXPLAIN statement", self.start())),
                 };
                 Ok(Statement::Explain(Box::new(inner)))

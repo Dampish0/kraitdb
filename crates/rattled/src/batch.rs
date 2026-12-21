@@ -188,7 +188,9 @@ impl<'a> Batch<'a> {
         let data = dml || matches!(stmt,Statement::Select(_) | Statement::Explain(_));
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
-            Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..));
+            Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..))
+            // A pooler's DISCARD ALL must not queue behind another writer.
+            || matches!(stmt,Statement::Discard(_)) && !ddl;
         if self.lease.is_some() {
             if !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
                 let csn = self.space.lock().csn;
@@ -305,6 +307,13 @@ impl<'a> Batch<'a> {
         self.portal_pin = None;
     }
 
+    /// Whether an earlier statement's transaction is still open.
+    pub fn pending(&self) -> bool { self.saved.is_some() }
+
+    fn has_temporary(&self) -> bool {
+        !self.local.is_empty() || self.attached && self.db.as_ref().map_or(false, Engine::has_temporary)
+    }
+
     pub fn acquire(&mut self) -> Result<&mut Engine, SqlError> {
         self.check_cancel()?;
         let db = self.db.as_mut().ok_or_else(missing)?;
@@ -351,7 +360,8 @@ impl<'a> Batch<'a> {
         let ddl = matches!(stmt, Statement::Truncate(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::AlterView(..) | Statement::Refresh(..)
             | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(_) | Statement::CreateSchema(..) | Statement::Extension { .. }
-            | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_));
+            | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_))
+            || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary();
         self.begin(stream,stmt,text,mode,ddl)?;
         self.ddl |= ddl;
         // COPY holds the stream during transfer and runs serialized.

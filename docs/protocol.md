@@ -32,6 +32,24 @@ change result type). SQL EXECUTE checks the same result contract. Transaction
 control prepared over the wire must be run through Bind and Execute.
 Plan caching and constant folding at Bind remain future work.
 
+## Session reset
+
+A pooler hands a session to its next client with `DISCARD ALL`. It returns
+the session to the login role (ending SET SESSION AUTHORIZATION and SET
+ROLE), does RESET ALL, drops every named prepared statement and portal and
+every temporary relation, and forgets `currval`, `lastval` and cached
+sequence values. It commits at once. There is no SQL LISTEN or cursor and
+there are no advisory locks, so none of those need releasing. It is refused
+with 25001 in a transaction block, a query of several statements, a
+function, and after another Execute in the same pipeline.
+
+`DISCARD SEQUENCES` and `DISCARD TEMP` (or `TEMPORARY`) do their part of
+that and are allowed in a transaction block. A rollback restores dropped
+temporary relations but not sequence values. No ownership check applies.
+`DISCARD PLANS` is accepted and does nothing, as there are no cached
+generic plans. A DISCARD from a session without temporary relations does
+not wait for the writer lock.
+
 ## Transactions
 
 A simple Query or an extended series through Sync is one implicit batch.

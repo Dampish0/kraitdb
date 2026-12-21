@@ -265,6 +265,13 @@ The [objects notes](objects.md) describe scope, limitations and benchmarks.
 The six new end-to-end files add 632 statements. All 3,962 statements and
 93 protocol transcripts matched on a fresh PostgreSQL and durable rattleDB.
 
+## DISCARD
+
+`DISCARD ALL | PLANS | SEQUENCES | TEMP` follows PostgreSQL 17, including
+tags and errors; see [session reset](protocol.md#session-reset). UNLISTEN
+and advisory locks, which ALL also releases in PostgreSQL, do not exist.
+The `session_discard` case and six protocol transcripts cover it.
+
 ## Roles and privileges
 
 See [roles](roles.md) for SQL grants, role authentication, ownership, row

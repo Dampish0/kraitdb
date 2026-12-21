@@ -45,6 +45,8 @@ pub enum Statement {
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
     Deallocate(Option<String>),
+    /// `DISCARD`: forget part of the session's state.
+    Discard(Discard),
     Copy(CopyStatement),
     Setting { command: String, name: String, value: Option<String> },
     Start(Option<bool>),
@@ -54,6 +56,10 @@ pub enum Statement {
     Commit,
     Rollback,
 }
+
+/// What `DISCARD` forgets. `TEMPORARY` is read as `Temp`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Discard { All, Plans, Sequences, Temp }
 
 /// One `name [value]` entry of a VACUUM or ANALYZE option list, as written.
 #[derive(Debug, Clone, PartialEq)]

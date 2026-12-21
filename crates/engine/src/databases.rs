@@ -194,8 +194,9 @@ impl Engine {
     }
 
     /// CREATE and DROP DATABASE commit on their own: their file
-    /// operations cannot be undone by a later rollback.
-    fn standalone(&self, what: &str) -> Result<(), SqlError> {
+    /// operations cannot be undone by a later rollback. `DISCARD ALL`
+    /// is refused in the same places.
+    pub(super) fn standalone(&self, what: &str) -> Result<(), SqlError> {
         if self.explicit || self.implicit_block { return Err(block(what)); }
         if self.stack.nested() {
             return Err(SqlError::new("25001", format!("{} cannot be executed from a function", what)));

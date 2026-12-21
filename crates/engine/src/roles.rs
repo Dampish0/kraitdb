@@ -277,6 +277,16 @@ impl Engine {
         Ok(Some(result))
     }
 
+    /// `RESET SESSION AUTHORIZATION`: back to the login role, which also
+    /// ends any `SET ROLE`.
+    pub(super) fn reset_authorization(&mut self) {
+        let [login,_,_] = self.settings.identities;
+        self.settings.identities = [login;3];
+        self.settings.session = self.settings.login.clone();
+        self.settings.user = self.settings.login.clone();
+        self.settings.is_superuser = self.sec().admin(login);
+    }
+
     fn switch(&mut self,c: &mut Cursor,verb: &str) -> Result<QueryResult,SqlError> {
         let authorization = c.eat("session") && c.eat("authorization");
         if !authorization { c.need("role")?; }

@@ -17,6 +17,18 @@ pub(super) struct Session {
     covered: u64,
 }
 
+impl Engine {
+    /// Forget `currval`, `lastval` and the unissued cached values. Like a
+    /// counter advance, this is not undone by a rollback.
+    pub(super) fn discard_sequences(&self) -> Result<(),SqlError> {
+        let mut session = self.settings.counters.lock().map_err(|_| no_transaction())?;
+        session.current.clear();
+        session.cached.clear();
+        session.last = None;
+        Ok(())
+    }
+}
+
 pub(super) type Counter = std::sync::Arc<std::sync::Mutex<(i64,bool)>>;
 
 #[derive(Clone)]

@@ -20,6 +20,11 @@ pub struct Temporary {
     pub(super) counts: counters::Book,
 }
 
+impl Temporary {
+    /// Whether the session never created a temporary object.
+    pub fn is_empty(&self) -> bool { self.space.is_none() }
+}
+
 /// The first session-private allocation is always the namespace.
 pub(super) const TEMP: u32 = u32::MAX;
 
@@ -102,6 +107,54 @@ impl Engine {
         self.temporary.stats.retain(|id| data.contains(id));
         self.counters.retain_local(|id| data.contains(id));
         self.temporary.data = data;
+        Ok(())
+    }
+
+    /// Whether the mounted session has a temporary namespace.
+    pub fn has_temporary(&self) -> bool { self.spaces.contains_key(&TEMP) }
+
+    /// `DISCARD`. There are no cached generic plans to drop, so `PLANS`
+    /// has nothing to do. `ALL` also needs the session's prepared
+    /// statements and cursors gone, which the server does.
+    pub(super) fn discard(&mut self,what: sql::Discard) -> Result<QueryResult,SqlError> {
+        let tag = match what {
+            sql::Discard::All => {
+                self.standalone("DISCARD ALL")?;
+                self.reset_authorization();
+                self.settings.run("reset","all",None)?;
+                self.discard_sequences()?;
+                self.discard_temporary()?;
+                "DISCARD ALL"
+            }
+            sql::Discard::Plans => "DISCARD PLANS",
+            sql::Discard::Sequences => { self.discard_sequences()?; "DISCARD SEQUENCES" }
+            sql::Discard::Temp => { self.discard_temporary()?; "DISCARD TEMP" }
+        };
+        Ok(QueryResult::command(tag.to_string()))
+    }
+
+    /// Drop every temporary relation, keeping the namespace. No ownership
+    /// check applies: PostgreSQL drops them whatever the current role is.
+    /// As when a session ends, a permanent column default that uses a
+    /// temporary sequence stays behind; such dependencies aren't tracked.
+    fn discard_temporary(&mut self) -> Result<(),SqlError> {
+        if !self.has_temporary() { return Ok(()); }
+        self.invalidate();
+        let tables: Vec<Table> = self.tables.values().filter(|t| t.schema == TEMP).cloned().collect();
+        for table in tables {
+            self.tables.remove(&table.key());
+            self.remove_acl(table.oid)?;
+            self.drop_owned_sequences(&table.key(),None)?;
+            self.remove_triggers(table.oid,None)?;
+            let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+            let indexes: Vec<u32> = table.indexes.iter().map(|i| i.oid).collect();
+            for &index in &indexes { tx.drop_relation(index)?; }
+            tx.catalog_delete(table.oid)?;
+            tx.drop_relation(table.oid)?;
+            self.forget_statistics(table.oid,&indexes)?;
+        }
+        let sequences: Vec<sequence::Sequence> = self.objects.sequences.values().filter(|s| s.schema == TEMP).cloned().collect();
+        for sequence in sequences { sequence.remove(self)?; }
         Ok(())
     }
 

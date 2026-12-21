@@ -265,6 +265,15 @@ def cases():
     yield 'aliased entry in outer join', simple('select * from proto_ja a, proto_jb left join (select 1 as z) s on proto_ja.x = s.z')
     yield 'joined entry needs lateral', simple('select * from proto_ja join proto_jb on true, (select proto_jb.y) s')
     yield 'scope cleanup', simple('drop table proto_ja, proto_jb')
+    # DISCARD ALL takes prepared statements and portals with it, is refused
+    # after another Execute in one pipeline, and commits at once.
+    yield 'discard drops statements', parse('select 1', 'ds'), bind(stmt='ds', portal='dp'), parse('discard all'), describe, \
+        bind(), portal, execute(), execute('dp'), sync
+    yield 'discarded statement', bind(stmt='ds'), sync
+    yield 'discard itself', parse('discard all', 'da'), bind(stmt='da'), execute(), bind(stmt='da'), sync
+    yield 'discard in pipeline', parse('select 1'), bind(), execute(), parse('discard all'), bind(), execute(), sync
+    yield 'discard then select', parse('discard all'), bind(), execute(), parse('select 1'), bind(), execute(), sync
+    yield 'discard temp in pipeline', parse('select 1'), bind(), execute(), parse('discard temp'), describe, bind(), execute(), sync
     # The startup TimeZone is the session's reset value (PGC_S_CLIENT).
     yield 'startup timezone reset', 'startup timezone'
     # Settings in the startup packet, directly or in options (PGOPTIONS).

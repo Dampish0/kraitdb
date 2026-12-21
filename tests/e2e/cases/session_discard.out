@@ -1,0 +1,579 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SEQUENCE IF EXISTS dc_s;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS dc_t;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP FUNCTION IF EXISTS dc_all();
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP FUNCTION IF EXISTS dc_plans();
+--
+(setup: output not checked)
+
+=== #5 (line 11)
+-- setup
+DROP ROLE IF EXISTS dc_user;
+--
+(setup: output not checked)
+
+=== #6 (line 12)
+CREATE SEQUENCE dc_s;
+--
+tag: CREATE SEQUENCE
+
+=== #7 (line 13)
+CREATE TABLE dc_t(i int);
+--
+tag: CREATE TABLE
+
+=== #8 (line 14)
+CREATE ROLE dc_user;
+--
+tag: CREATE ROLE
+
+=== #9 (line 17)
+SELECT nextval('dc_s');
+--
+columns: nextval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #10 (line 18)
+DISCARD SEQUENCES;
+--
+tag: DISCARD SEQUENCES
+
+=== #11 (line 19)
+SELECT currval('dc_s');
+--
+ERROR 55000 currval of sequence "dc_s" is not yet defined in this session
+
+=== #12 (line 20)
+SELECT lastval();
+--
+ERROR 55000 lastval is not yet defined in this session
+
+=== #13 (line 21)
+SELECT nextval('dc_s');
+--
+columns: nextval (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #14 (line 22)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #15 (line 23)
+DISCARD SEQUENCES;
+--
+tag: DISCARD SEQUENCES
+transaction status: T
+
+=== #16 (line 24)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #17 (line 25)
+SELECT currval('dc_s');
+--
+ERROR 55000 currval of sequence "dc_s" is not yet defined in this session
+
+=== #18 (line 28)
+CREATE TEMP TABLE dc_a(i serial PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #19 (line 29)
+CREATE TEMP TABLE dc_b(i int REFERENCES dc_a);
+--
+tag: CREATE TABLE
+
+=== #20 (line 30)
+CREATE TEMP VIEW dc_v AS SELECT * FROM dc_a;
+--
+tag: CREATE VIEW
+
+=== #21 (line 31)
+CREATE TEMP SEQUENCE dc_ts;
+--
+tag: CREATE SEQUENCE
+
+=== #22 (line 32)
+CREATE TEMP TABLE dc_c(i int) ON COMMIT DELETE ROWS;
+--
+tag: CREATE TABLE
+
+=== #23 (line 33)
+INSERT INTO dc_a(v) VALUES ('one');
+--
+tag: INSERT 0 1
+
+=== #24 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 35)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+transaction status: T
+
+=== #26 (line 36)
+SELECT count(*) FROM pg_class WHERE relpersistence='t';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #27 (line 37)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #28 (line 38)
+SELECT * FROM dc_v;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | one
+tag: SELECT 1
+
+=== #29 (line 39)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 40)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #31 (line 41)
+DISCARD TEMPORARY;
+--
+tag: DISCARD TEMP
+transaction status: T
+
+=== #32 (line 42)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #33 (line 43)
+SELECT * FROM dc_a;
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | one
+tag: SELECT 1
+transaction status: T
+
+=== #34 (line 44)
+COMMIT;
+--
+tag: COMMIT
+
+=== #35 (line 45)
+SELECT nextval('dc_ts');
+--
+columns: nextval (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #36 (line 46)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+
+=== #37 (line 47)
+SELECT count(*) FROM pg_class WHERE relpersistence='t';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #38 (line 48)
+SELECT * FROM dc_a;
+--
+ERROR 42P01 relation "dc_a" does not exist [position 15]
+
+=== #39 (line 49)
+SELECT pg_my_temp_schema() <> 0;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #40 (line 50)
+CREATE TEMP TABLE dc_a(i int);
+--
+tag: CREATE TABLE
+
+=== #41 (line 51)
+INSERT INTO dc_a VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #42 (line 52)
+SELECT * FROM dc_a;
+--
+columns: i (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #43 (line 53)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+
+=== #44 (line 56)
+CREATE TEMP TABLE dc_a(i int);
+--
+tag: CREATE TABLE
+
+=== #45 (line 57)
+SET ROLE dc_user;
+--
+tag: SET
+
+=== #46 (line 58)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+
+=== #47 (line 59)
+SELECT * FROM dc_a;
+--
+ERROR 42P01 relation "dc_a" does not exist [position 15]
+
+=== #48 (line 60)
+RESET ROLE;
+--
+tag: RESET
+
+=== #49 (line 61)
+CREATE TEMP TABLE dc_a(i int);
+--
+tag: CREATE TABLE
+
+=== #50 (line 62)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #51 (line 63)
+DISCARD TEMP;
+--
+tag: DISCARD TEMP
+transaction status: T
+
+=== #52 (line 64)
+DISCARD PLANS;
+--
+tag: DISCARD PLANS
+transaction status: T
+
+=== #53 (line 65)
+DISCARD SEQUENCES;
+--
+tag: DISCARD SEQUENCES
+transaction status: T
+
+=== #54 (line 66)
+COMMIT;
+--
+tag: COMMIT
+
+=== #55 (line 67)
+DISCARD PLANS;
+--
+tag: DISCARD PLANS
+
+=== #56 (line 70)
+CREATE TEMP TABLE dc_a(i int);
+--
+tag: CREATE TABLE
+
+=== #57 (line 71)
+PREPARE dc_p AS SELECT 1;
+--
+tag: PREPARE
+
+=== #58 (line 72)
+SELECT nextval('dc_s');
+--
+columns: nextval (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #59 (line 73)
+SET statement_timeout = '1min';
+--
+tag: SET
+
+=== #60 (line 74)
+SET extra_float_digits = 0;
+--
+tag: SET
+
+=== #61 (line 75)
+SET search_path = pg_catalog;
+--
+tag: SET
+
+=== #62 (line 76)
+SET SESSION AUTHORIZATION dc_user;
+--
+tag: SET
+
+=== #63 (line 77)
+SET default_transaction_read_only = on;
+--
+tag: SET
+
+=== #64 (line 78)
+DISCARD ALL;
+--
+tag: DISCARD ALL
+
+=== #65 (line 79)
+SELECT current_user = session_user, current_user <> 'dc_user';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #66 (line 80)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 0
+tag: SHOW
+
+=== #67 (line 81)
+SHOW extra_float_digits;
+--
+columns: extra_float_digits (text 25)
+row: 1
+tag: SHOW
+
+=== #68 (line 82)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #69 (line 83)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: off
+tag: SHOW
+
+=== #70 (line 84)
+EXECUTE dc_p;
+--
+ERROR 26000 prepared statement "dc_p" does not exist
+
+=== #71 (line 85)
+DEALLOCATE dc_p;
+--
+ERROR 26000 prepared statement "dc_p" does not exist
+
+=== #72 (line 86)
+SELECT currval('dc_s');
+--
+ERROR 55000 currval of sequence "dc_s" is not yet defined in this session
+
+=== #73 (line 87)
+SELECT * FROM dc_a;
+--
+ERROR 42P01 relation "dc_a" does not exist [position 15]
+
+=== #74 (line 88)
+SET ROLE dc_user;
+--
+tag: SET
+
+=== #75 (line 89)
+DISCARD ALL;
+--
+tag: DISCARD ALL
+
+=== #76 (line 90)
+SELECT current_user <> 'dc_user';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #77 (line 91)
+UPDATE dc_t SET i = 1;
+--
+tag: UPDATE 0
+
+=== #78 (line 94)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #79 (line 95)
+DISCARD ALL;
+--
+ERROR 25001 DISCARD ALL cannot run inside a transaction block
+transaction status: E
+
+=== #80 (line 96)
+SELECT 1;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #81 (line 97)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #82 (line 99)
+-- multi
+DISCARD ALL; SELECT 1;
+-- end
+--
+ERROR 25001 DISCARD ALL cannot run inside a transaction block
+
+=== #83 (line 102)
+-- multi
+SELECT 1; DISCARD ALL;
+-- end
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 25001 DISCARD ALL cannot run inside a transaction block
+
+=== #84 (line 105)
+-- multi
+DISCARD PLANS; DISCARD TEMP; DISCARD SEQUENCES;
+-- end
+--
+tag: DISCARD PLANS
+tag: DISCARD TEMP
+tag: DISCARD SEQUENCES
+
+=== #85 (line 107)
+DO $$ BEGIN DISCARD ALL; END $$;
+--
+ERROR 25001 DISCARD ALL cannot be executed from a function
+
+=== #86 (line 108)
+DO $$ BEGIN DISCARD PLANS; DISCARD SEQUENCES; DISCARD TEMP; END $$;
+--
+tag: DO
+
+=== #87 (line 109)
+CREATE FUNCTION dc_all() RETURNS void LANGUAGE sql AS 'DISCARD ALL';
+--
+tag: CREATE FUNCTION
+
+=== #88 (line 110)
+SELECT dc_all();
+--
+ERROR 25001 DISCARD ALL cannot be executed from a function
+
+=== #89 (line 111)
+CREATE FUNCTION dc_plans() RETURNS void LANGUAGE plpgsql AS 'begin discard plans; end';
+--
+tag: CREATE FUNCTION
+
+=== #90 (line 112)
+SELECT dc_plans();
+--
+columns: dc_plans (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #91 (line 114)
+DISCARD;
+--
+ERROR 42601 syntax error at or near ";" [position 8]
+
+=== #92 (line 115)
+DISCARD foo;
+--
+ERROR 42601 syntax error at or near "foo" [position 9]
+
+=== #93 (line 116)
+DISCARD ALL ALL;
+--
+ERROR 42601 syntax error at or near "ALL" [position 13]
+
+=== #94 (line 117)
+DISCARD PLANS, TEMP;
+--
+ERROR 42601 syntax error at or near "," [position 14]
+
+=== #95 (line 118)
+EXPLAIN DISCARD ALL;
+--
+ERROR 42601 syntax error at or near "DISCARD" [position 9]
+
+=== #96 (line 119)
+PREPARE dc_p AS DISCARD ALL;
+--
+ERROR 42601 syntax error at or near "DISCARD" [position 17]
+
+=== #97 (line 121)
+DISCARD ALL;
+--
+tag: DISCARD ALL
+
+=== #98 (line 123)
+DROP FUNCTION dc_all();
+--
+tag: DROP FUNCTION
+
+=== #99 (line 124)
+DROP FUNCTION dc_plans();
+--
+tag: DROP FUNCTION
+
+=== #100 (line 125)
+DROP SEQUENCE dc_s;
+--
+tag: DROP SEQUENCE
+
+=== #101 (line 126)
+DROP TABLE dc_t;
+--
+tag: DROP TABLE
+
+=== #102 (line 127)
+DROP ROLE dc_user;
+--
+tag: DROP ROLE

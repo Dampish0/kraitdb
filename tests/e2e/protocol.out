@@ -749,6 +749,55 @@ Z 49
 -- scope cleanup
 C 44524f50205441424c4500
 Z 49
+-- discard drops statements
+1
+2
+1
+t 0000
+n
+2
+n
+C 4449534341524420414c4c00
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "dp" does not exist'}
+Z 49
+-- discarded statement
+E {'S': 'ERROR', 'C': '26000', 'M': 'prepared statement "ds" does not exist'}
+Z 49
+-- discard itself
+1
+2
+C 4449534341524420414c4c00
+E {'S': 'ERROR', 'C': '26000', 'M': 'prepared statement "da" does not exist'}
+Z 49
+-- discard in pipeline
+1
+2
+D 00010000000131
+C 53454c454354203100
+1
+2
+E {'S': 'ERROR', 'C': '25001', 'M': 'DISCARD ALL cannot be executed within a pipeline'}
+Z 49
+-- discard then select
+1
+2
+C 4449534341524420414c4c00
+1
+2
+D 00010000000131
+C 53454c454354203100
+Z 49
+-- discard temp in pipeline
+1
+2
+D 00010000000131
+C 53454c454354203100
+1
+t 0000
+n
+2
+C 444953434152442054454d5000
+Z 49
 -- startup timezone reset
 TimeZone Europe/Stockholm
 T [('TimeZone', False, 0, 25, -1, -1, 0)]
