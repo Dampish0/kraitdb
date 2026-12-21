@@ -192,7 +192,7 @@ impl<'a> Batch<'a> {
         if self.lease.is_some() {
             if !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
                 let csn = self.space.lock().csn;
-                let id = self.space.locks.ssi.begin(self.settings.pid, csn);
+                let id = self.space.locks.ssi.begin(self.settings.pid, csn, self.settings.read_only());
                 self.sxid = Some(id);
                 self.db.as_mut().ok_or_else(missing)?.attach_ssi(Some(store::ssi::Session {
                     manager: self.space.locks.ssi.clone(),
@@ -267,10 +267,10 @@ impl<'a> Batch<'a> {
             self.pinned_effects = Some(root.effects.clone());
             if self.settings.isolation() == "serializable" && self.sxid.is_none() {
                 let csn = view.as_ref().ok_or_else(missing)?.changes().csn;
-                self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, csn));
+                self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, csn, self.settings.read_only()));
             }
         } else if !read && !control && !ddl && self.settings.isolation() == "serializable" && self.sxid.is_none() {
-            self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, root.csn));
+            self.sxid = Some(self.space.locks.ssi.begin(self.settings.pid, root.csn, self.settings.read_only()));
         }
         drop(root);
         let db = self.db.as_mut().ok_or_else(missing)?;
@@ -458,7 +458,7 @@ impl<'a> Batch<'a> {
                     let id = match self.sxid {
                         Some(id) => id,
                         None if decided => {
-                            let id = space.locks.ssi.begin(self.settings.pid, base_csn);
+                            let id = space.locks.ssi.begin(self.settings.pid, base_csn, self.settings.read_only());
                             self.sxid = Some(id);
                             id
                         }
@@ -488,10 +488,9 @@ impl<'a> Batch<'a> {
             Ok(end) => end,
             Err(e) => { for s in shared.all() { s.lock().offline = true; } return Err(e); }
         };
-        if let Some(id) = ssi_staged.take() {
-            space.locks.ssi.finalize_commit(id, csn);
-            self.sxid = None;
-        }
+        let staged = ssi_staged.take();
+        if staged.is_some() { self.sxid = None; }
+        if let Some(id) = staged.filter(|_| !decided) { space.locks.ssi.finalize_commit(id, csn); }
         if decided {
             // Durable now: a failure here disables the image, never the commit.
             if let Some(Err(e)) = image.as_mut().map(|view| view.seal(end)) {
@@ -508,6 +507,9 @@ impl<'a> Batch<'a> {
             if attempt { root.attempted(&image,csn,fresh,limit); }
             root.image = image;
             space.locks.publish(root.image.clone());
+            // Under the same lock as the new CSN: a transaction that begins
+            // now either sees this commit or finds it still tracked.
+            if let Some(id) = staged { space.locks.ssi.finalize_commit(id, csn); }
             let committed = schema.as_ref().filter(|_| wrote_shared).map(|(schema,_)| (schema.databases(), db.schema()));
             if let Some((schema,effects)) = schema {
                 db.catalog_published();

@@ -102,7 +102,7 @@ impl Engine {
             _ => "",
         })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
-            | Statement::Update(_) | Statement::Delete(_) | Statement::Call(_) | Statement::Routine(_)) {
+            | Statement::Update(_) | Statement::Delete(_) | Statement::With(..) | Statement::Copy(_) | Statement::Call(_) | Statement::Routine(_)) {
             self.settings.note_query();
         }
         match statement {

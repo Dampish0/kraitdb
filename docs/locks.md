@@ -163,5 +163,6 @@ effectful definitions. The lock table is process-local and unsharded.
 
 Run `tests/isolation/run.py` against a disposable cluster, followed by
 `tests/isolation/admission.py` on rattleDB. The latter also drains 1,000
-jobs with eight clients. The crash harness's `writers` mode kills a
+jobs with eight clients. `tests/isolation/serializable.py PORT` looks for
+anomalies among random SERIALIZABLE transactions. The crash harness's `writers` mode kills a
 server with queued updates and checks the recovered state twice.

@@ -93,7 +93,9 @@ The [isolation runner](../tests/isolation/run.py) matched all 1,996
 steps in 195 schedules recorded on PostgreSQL 17.11, including
 sequences, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
-drained 1,000 jobs exactly once across eight workers.
+drained 1,000 jobs exactly once across eight workers. The
+[serializability checker](../tests/isolation/serializable.py) found no
+dependency cycle among random concurrent SERIALIZABLE transactions.
 
 ## Databases
 

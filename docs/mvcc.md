@@ -242,42 +242,45 @@ the lease with image publication ordered behind it, and is not built.
 
 ## Serializable snapshot isolation
 
-`crates/store/src/ssi.rs` implements PostgreSQL-style SSI per database
-(`locks::Manager.ssi`). Only `SERIALIZABLE` transactions register an
-`Sxact`, keeping the same CSN snapshot cut as `REPEATABLE READ`.
+`crates/store/src/ssi.rs` implements PostgreSQL's SSI per database
+(`locks::Manager.ssi`). Only `SERIALIZABLE` transactions register, and
+they read the same CSN snapshot as `REPEATABLE READ`.
 
-* **Predicate locks (`SIReadLock`).** Heap scans (`visit`/`scan_checked`)
-  and non-btree index probes lock the whole relation; point lookups
-  (`get`/`lock_row`) lock logical `(relation, generation, slot)` tuples
-  on snapshots (or the relation when executing on the physical store);
-  btree `range` scans lock order-preserving encoded key ranges
-  `RangePred` on both snapshot and physical paths. More than 64 tuple locks on a relation promote to the
-  relation; more than 64 ranges on an index promote to `IndexAll`.
-  `pg_locks` reports active entries with `mode = 'SIReadLock'`.
-* **Conflict tracking.** Concurrent `Sxact` pairs (neither committed
-  before the other's snapshot) record `from --rw--> to` edges both when
-  a write hits an existing SIREAD lock and when a read hits a concurrent
-  committed writer's retained `WriteSet` (more than 256 tuples or keys
-  promote to relation/index-wide writes). Committed transactions retain
-  their write sets until no active `SERIALIZABLE` transaction holds an
-  older snapshot; `out_to_committed_first` preserves the pivot flag
-  even after the earlier peer is garbage-collected.
-* **Eager failure timing.** Matching PostgreSQL 17, a doomed reader
-  raises `40001` immediately on its read, and a pivot writer with both
-  a live `in_conflict` and a committed `out_conflict` raises `40001`
-  immediately on `check_write` (in `append_private`) or at
-  `stage_commit` before WAL publication. Once a transaction hits `40001`,
-  `Session::poisoned` stays set until transaction end so a `ROLLBACK TO
-  SAVEPOINT` cannot silently bypass SSI. `finalize_commit` runs under
-  the installer lease once publication succeeds; rollback, errors and
-  disconnect call `abort` and release all locks immediately.
-* **Deviations.** Non-`SERIALIZABLE` transactions do not participate in
-  SSI (matching PostgreSQL). Tuple-level granularity avoids heap-page
-  false positives on disjoint rows of the same table. On a `SERIALIZABLE`
-  journal overflow on the serialized fallback path, the write set
-  promotes to `WriteSet::everything()`. `SERIALIZABLE READ ONLY
-  DEFERRABLE` is accepted syntactically without safe-snapshot waiting
-  (it runs as `SERIALIZABLE READ ONLY`).
+* **Predicate locks (`SIReadLock`).** Heap scans and non-btree index
+  probes lock the whole relation. Point lookups lock a logical
+  `(relation, generation, slot)` tuple, btree scans a range of encoded
+  keys. More than 64 tuples of a relation, or 64 ranges of an index,
+  become one lock on all of it. `pg_locks` shows them as `SIReadLock`.
+* **Conflicts.** `reader --rw--> writer` is recorded between concurrent
+  transactions when a write hits a predicate lock and when a read covers
+  what another transaction has written. More than 256 written tuples or
+  keys count as the whole relation or index. A committed transaction
+  stays tracked until no unfinished one overlaps it.
+* **What fails.** `T1 --rw--> T2 --rw--> T3` raises `40001` only if T3
+  committed first of the three and, when T1 is read-only, before T1's
+  snapshot. The transaction that finds the structure fails, unless
+  it is a reader and the pivot T2 can still abort; then T2 fails at its
+  next step. A commit also dooms the active pivots that it would leave
+  unsafe. DETAIL and HINT are PostgreSQL's.
+* **Commit order.** `stage_commit` makes the last check before the WAL,
+  under the installer lease. The transaction counts as unfinished until
+  `finalize_commit`, which runs under the same lock that publishes the
+  new CSN: a transaction that begins then either sees the commit or
+  finds it tracked.
+* **After an error** the transaction fails at every later step, so
+  `ROLLBACK TO SAVEPOINT` cannot go on without protection. A transaction
+  that is no longer tracked fails too.
+* **Differences.** Row locks are per tuple, not per heap page, so
+  disjoint rows never conflict. A database tracks at most 10,000
+  transactions; beyond that the one with the oldest snapshot fails with
+  `40001`, where PostgreSQL summarizes old commits. When the statement
+  journal overflows or snapshots are off, a commit counts as writing
+  everything. `SERIALIZABLE READ ONLY DEFERRABLE` does not wait for a
+  safe snapshot.
+
+`tests/isolation/serializable.py PORT` runs random concurrent
+transactions and fails if their history has a dependency cycle. Under
+`REPEATABLE READ`, which allows write skew, it must find some.
 
 ## pgbench scaling on `w17-ssi`
 

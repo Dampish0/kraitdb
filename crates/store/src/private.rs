@@ -356,7 +356,8 @@ impl Txn {
             }
             return out;
         }
-        if self.journal.overflowed() {
+        // With snapshots off the journal keeps nothing.
+        if self.journal.limit == 0 || self.journal.overflowed() {
             return crate::ssi::WriteSet::everything();
         }
         for (_, edit) in &self.journal.edits {
