@@ -577,6 +577,7 @@ impl<'a> Batch<'a> {
             self.settings = saved;
             self.version = 0;
         } else { self.settings.commit(); }
+        self.settings.leave();
         if self.lease.is_some() {
             let mut root = self.space.lock();
             if let Err(e) = &result {

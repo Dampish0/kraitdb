@@ -65,7 +65,6 @@ Known differences, kept out of those files:
 | Deparsed implicit casts (`score > 0::numeric`, `qty::integer` for a domain) | shown | omitted |
 | Nested CHECK deparse `CHECK (a <> 7 AND a < 100)` | minimal parentheses | fully parenthesized |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
-| ParameterStatus after SET LOCAL TimeZone inside a transaction | sent | not sent (the value reverts at transaction end) |
 | tzdata | as built | host files under `--timezone-dir` |
 
 ## Concurrent transactions

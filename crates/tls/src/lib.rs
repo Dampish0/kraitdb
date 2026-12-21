@@ -105,6 +105,27 @@ impl Stream {
         }
     }
 
+    /// Wait for the peer's next byte without consuming it. False means
+    /// that it stayed silent for this long. Reads block as before afterwards.
+    pub fn wait(&mut self, limit: Duration) -> io::Result<bool> {
+        if self.pos < self.input.len() || self.eof || self.failed { return Ok(true); }
+        let start = Instant::try_now()?;
+        loop {
+            let left = limit.saturating_sub(Instant::try_now()?.duration_since(start)).max(Duration::from_millis(1));
+            self.raw.set_read_timeout(Some(left))?;
+            let result = self.raw.peek(&mut [0u8]);
+            self.raw.set_read_timeout(None)?;
+            match result {
+                Ok(_) => return Ok(true),
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    if Instant::try_now()?.duration_since(start) >= limit { return Ok(false); }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     pub fn verification(&self) -> Option<Verification> { self.verification }
 
     pub fn verified(&self) -> bool {

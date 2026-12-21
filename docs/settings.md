@@ -1,0 +1,68 @@
+# Settings
+
+rattleDB knows the parameters of PostgreSQL 17 that a session can set, and
+the server parameters that describe it. `SET`, `SET LOCAL`, `RESET`, `SHOW`,
+`set_config`, `current_setting`, `ALTER ROLE ... SET`, `ALTER DATABASE ... SET`
+and the startup packet all go through the same checks. `pg_settings` lists
+them with PostgreSQL's units, ranges, defaults and descriptions.
+
+```sql
+SET work_mem = '64MB';                      -- units as in PostgreSQL
+SET LOCAL statement_timeout = '5s';         -- until the transaction ends
+SELECT set_config('app.user_id', '7', true); -- custom settings have a dot
+```
+
+## What a setting does
+
+A setting is one of four kinds, given by `effect` in
+[`crates/syscat/src/settings.rs`](../crates/syscat/src/settings.rs):
+
+| Kind | Meaning | Examples |
+|---|---|---|
+| Used | Changes how the server behaves | `search_path`, `DateStyle`, `TimeZone`, `statement_timeout`, `row_security` |
+| Free | Tunes PostgreSQL's planner, memory or debugging. Valid values are stored and shown, and change nothing | `work_mem`, `enable_hashjoin`, `random_page_cost`, `jit` |
+| Fixed | Only the value that describes rattleDB is accepted. Others give `0A000`, so no session relies on a behavior it doesn't get | `standard_conforming_strings`, `session_replication_role`, `temp_tablespaces` |
+| Server | Describes the server and can't be set by a session (`55P02`) | `max_connections`, `server_version`, `wal_level` |
+
+An unknown name gives `42704`, and a value of the wrong type or outside its
+range gives `22023`, both with PostgreSQL's message and hint.
+`synchronous_commit = remote_apply` gives `0A000`.
+
+## Output styles
+
+`DateStyle` (ISO, SQL, Postgres and German, with DMY, MDY or YMD),
+`IntervalStyle` (all four), `bytea_output` and `extra_float_digits` apply to
+results, to casts to text and to values inside arrays, records and ranges.
+DateStyle's field order also decides how `01/02/2024` is read.
+
+Stored expressions don't change with the session. A date, time or interval
+literal in a default, check, generated column, index, view or policy is read
+once, when the object is created, and stored in a form no setting affects.
+
+## Timeouts
+
+| Setting | Limits | Error |
+|---|---|---|
+| `statement_timeout` | One statement | `57014`, and the session goes on |
+| `lock_timeout` | One wait for a lock | `55P03`, and the session goes on |
+| `idle_in_transaction_session_timeout` | Waiting for the client inside a transaction | FATAL `25P03` |
+| `idle_session_timeout` | Waiting for the client outside a transaction | FATAL `57P05` |
+| `transaction_timeout` | A whole transaction, busy or idle | FATAL `25P04` |
+
+Zero, the default, means no limit. A `COPY FROM STDIN` waiting for data is
+not interrupted by the last three, as in PostgreSQL.
+[`tests/clients/timeouts.py`](../tests/clients/timeouts.py) runs against
+either server.
+
+## Differences
+
+- A prepared statement reads its date and time literals again at each
+  `EXECUTE`, so a `DateStyle` changed after `PREPARE` applies to them.
+- Defaults of function arguments and `WHEN` conditions of triggers are not
+  fixed at creation. Write their dates in ISO form.
+- `EXPLAIN` and the row values in constraint errors always use ISO dates.
+- `SET client_encoding` accepts UTF-8 only.
+- `check_function_bodies` has no effect. `CREATE FUNCTION` checks only the
+  body's own syntax, and other errors appear when the function runs.
+- `extra_float_digits` set by `set_config` in a `SELECT` list applies from the
+  next statement, not to the same row.

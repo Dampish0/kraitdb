@@ -95,6 +95,8 @@ pub struct Settings {
     pub lock_timeout: u64,
     pub deadlock_timeout: u64,
     deadline: Option<i64>,
+    /// When transaction_timeout ends the running transaction.
+    ends: Option<i64>,
     standby: bool,
     queried: bool,
 }
@@ -107,6 +109,14 @@ pub(crate) const SEARCH_PATH: &str = "\"$user\", public";
 
 /// RESET ALL leaves the running transaction alone.
 const TRANSACTION: [&str;4] = ["transaction_isolation","transaction_read_only","transaction_deferrable","in_hot_standby"];
+
+pub const TRANSACTION_TIMEOUT: (&str,&str) = ("25P04","terminating connection due to transaction timeout");
+
+/// The clock's reading after so many milliseconds, or none for 0.
+fn until(limit: u64) -> Option<i64> {
+    if limit == 0 { return None; }
+    micros().ok()?.checked_add(i64::try_from(limit).ok()?.checked_mul(1000)?)
+}
 
 pub(crate) fn unrecognized(name: &str) -> SqlError {
     SqlError::new("42704", format!("unrecognized configuration parameter \"{}\"", name))
@@ -123,7 +133,7 @@ impl Settings {
         let mut resets = BTreeMap::new();
         if !application.is_empty() { resets.insert("application_name".to_string(),application.to_string()); }
         let resets = Arc::new(resets);
-        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: resets.clone(), resets, server: Arc::new(BTreeMap::new()), known: Arc::default(), outer: None, live: Arc::default(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, standby: false, queried: false }
+        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: resets.clone(), resets, server: Arc::new(BTreeMap::new()), known: Arc::default(), outer: None, live: Arc::default(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, ends: None, standby: false, queried: false }
     }
 
     /// Report a server parameter, such as `data_directory`, with this value.
@@ -160,6 +170,30 @@ impl Settings {
         self.change("in_hot_standby",if standby { "on" } else { "off" });
         let read_only = standby || self.value("default_transaction_read_only") == Some("on");
         self.change("transaction_read_only",if read_only { "on" } else { "off" });
+        self.ends = until(self.limit("transaction_timeout"));
+    }
+
+    /// No transaction is open anymore, so none can run out of time.
+    pub fn leave(&mut self) { self.ends = None; }
+
+    /// A timeout in milliseconds; 0 is off.
+    fn limit(&self, name: &str) -> u64 {
+        let Some(v) = self.values.get(name).or_else(|| self.server.get(name)) else { return 0; };
+        find(name).map_or(0,|s| value::millis(s,v))
+    }
+
+    /// How long the client may stay silent now, and the error that ends
+    /// the session after that.
+    pub fn patience(&self, open: bool) -> Result<Option<(std::time::Duration,&'static str,&'static str)>,SqlError> {
+        let (name,code,message) = if open {
+            ("idle_in_transaction_session_timeout","25P03","terminating connection due to idle-in-transaction timeout")
+        } else { ("idle_session_timeout","57P05","terminating connection due to idle-session timeout") };
+        let idle = match self.limit(name) { 0 => None, n => Some((std::time::Duration::from_millis(n),code,message)) };
+        let left = match self.ends {
+            Some(end) if open => std::time::Duration::from_micros(u64::try_from(end.saturating_sub(micros()?)).unwrap_or(0)),
+            _ => return Ok(idle),
+        };
+        Ok(match idle { Some(i) if i.0 < left => Some(i), _ => Some((left,TRANSACTION_TIMEOUT.0,TRANSACTION_TIMEOUT.1)) })
     }
 
     fn saved(&self) -> Saved {
@@ -241,6 +275,7 @@ impl Settings {
     fn set_or<'a>(&'a self, name: &str, default: &'a str) -> &'a str { self.values.get(name).map_or(default,|v| v.as_str()) }
 
     pub(crate) fn search_path(&self) -> &str { self.set_or("search_path",SEARCH_PATH) }
+    pub(crate) fn path_names(&self) -> Vec<String> { value::names(self.search_path()).unwrap_or_default() }
 
     pub fn isolation(&self) -> &str { self.set_or("transaction_isolation","read committed") }
 
@@ -356,7 +391,14 @@ impl Settings {
     }
 
     pub fn expired(&self) -> Result<bool,SqlError> {
-        match self.deadline { Some(end) => Ok(micros()? >= end), None => Ok(false) }
+        let end = match (self.deadline,self.ends) { (Some(a),Some(b)) => a.min(b), (a,b) => match a.or(b) {
+            Some(end) => end, None => return Ok(false) } };
+        Ok(micros()? >= end)
+    }
+
+    /// Whether the transaction, not just the statement, is out of time.
+    pub fn transaction_expired(&self) -> Result<bool,SqlError> {
+        match self.ends { Some(end) => Ok(micros()? >= end), None => Ok(false) }
     }
 
     pub fn clock(&self) -> Result<types::Clock,SqlError> { types::Clock::new(self.zone, micros()?) }
@@ -470,11 +512,17 @@ impl Settings {
                 }
                 self.zone = self.zone.styled(style);
             }
+            "search_path" if value::names(raw).is_none() => return Err(bad().with_detail("List syntax is invalid.".to_string())),
             "client_encoding" => {
                 if !matches!(raw.to_ascii_lowercase().as_str(),"utf8"|"utf-8"|"unicode") { return Err(bad()); }
                 value = "UTF8".to_string();
             }
             "statement_timeout" => self.timeout = i64::try_from(value::millis(s,&value)).unwrap_or(i64::MAX).saturating_mul(1000),
+            "transaction_timeout" => match value::millis(s,&value) {
+                0 => self.ends = None,
+                // A new limit counts from here; a running one goes on.
+                n => if self.ends.is_none() { self.ends = until(n); },
+            },
             "lock_timeout" => self.lock_timeout = value::millis(s,&value),
             "deadlock_timeout" => self.deadlock_timeout = value::millis(s,&value),
             "transaction_read_only" if value == "off" && self.read_only() => {

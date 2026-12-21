@@ -36,8 +36,9 @@ into a lower-level crate before making types depend on datetime.
 Construct a `Session::new(zone, now)` once per transaction, with finite UTC
 microseconds relative to **2000**, then call `session.parse(kind, text)` and
 `value.format(session.zone)`. The snapshot supplies now, today, tomorrow,
-yesterday and one-argument age. Allballs is midnight for time. ISO, MDY and
-postgres IntervalStyle are fixed. Years are Gregorian. The civil year before
+yesterday and one-argument age. Allballs is midnight for time. A `Zone` also
+carries the session's `Style`: DateStyle, IntervalStyle, `bytea_output` and
+`extra_float_digits` ([Settings](settings.md)). Years are Gregorian. The civil year before
 1 AD is 1 BC, represented internally as year zero. The first representable
 date is J0 (4714-11-24 BC). The final years are 5874897 and 294276 respectively.
 
@@ -108,7 +109,7 @@ BC/AD and AM/PM. Intervals support unit lists, ago, SQL year-month and
 day-time forms, ISO designators and basic or extended alternative durations.
 Use `parse_interval(text, qualifier)` for a field range such as DAY TO SECOND.
 Input is bounded to 128 bytes. Exotic field permutations, malformed token
-diagnostics, precision typmods and non-default styles are outside the subset.
+diagnostics and precision typmods are outside the subset.
 For ambiguous month/day overflow PostgreSQL also suggests a different datestyle.
 SqlError currently has no hint slot.
 

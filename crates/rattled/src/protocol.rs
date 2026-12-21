@@ -151,6 +151,8 @@ struct Session<'a> {
     stopped: Arc<AtomicBool>,
     batch: batch::Batch<'a>,
     skip: bool,
+    /// The client was told ReadyForQuery and has sent nothing since.
+    ready: bool,
     statements: BTreeMap<String, Arc<Prepared>>,
     portals: BTreeMap<String, Portal>,
     text: String,
@@ -602,6 +604,7 @@ impl<'a> Session<'a> {
         let mut out = socket(stream)?.batch();
         let mut reported = self.batch.settings.clone();
         loop {
+            if std::mem::take(&mut self.ready) { self.idle(stream)?; }
             let (tag, body) = frame(socket(stream)?)?;
             if self.skip && tag != b'S' && tag != b'X' { continue; }
             self.batch.cancel.store(false, Ordering::Relaxed);
@@ -618,6 +621,12 @@ impl<'a> Session<'a> {
                 Ok(()) => false,
                 Err(Failure::Sql(error)) => {
                     let mut error = error;
+                    if error.code == "57014" && self.batch.settings.transaction_expired().unwrap_or(false) {
+                        socket(stream)?.flush_batch(&mut out,false)?;
+                        let (code,message) = engine::TRANSACTION_TIMEOUT;
+                        fatal(socket(stream)?,code,message)?;
+                        return Err(Failure::End);
+                    }
                     if error.code == "57014" && self.batch.settings.expired().unwrap_or(false) {
                         error.message = "canceling statement due to statement timeout".to_string();
                     }
@@ -643,11 +652,23 @@ impl<'a> Session<'a> {
                 self.registry.idle(self.batch.settings.pid, self.batch.status, self.batch.writer_xid(),
                     self.batch.settings.application_name());
                 wire::put_ready_for_query(&mut out, self.batch.status);
+                self.ready = true;
             }
             if failed || matches!(tag, b'Q' | b'S' | b'H') || out.len() >= OUTPUT_LIMIT {
                 socket(stream)?.flush_batch(&mut out,false)?;
             }
         }
+    }
+}
+
+impl Session<'_> {
+    /// Wait for the next request under the idle and transaction timeouts.
+    /// Without one the read that follows does the waiting.
+    fn idle(&mut self, stream: &mut Arc<TcpStream>) -> Response {
+        let Some((limit,code,message)) = self.batch.settings.patience(self.batch.status != b'I')? else { return Ok(()); };
+        if socket(stream)?.wait(limit)? { return Ok(()); }
+        fatal(socket(stream)?,code,message)?;
+        Err(Failure::End)
     }
 }
 
@@ -663,7 +684,7 @@ fn command(tag: String) -> QueryResult {
 
 pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<spaces::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
     let mut session = Session { registry, stopped,
-        batch: batch::Batch::new(shared, space, cancel, admin), skip: false,
+        batch: batch::Batch::new(shared, space, cancel, admin), skip: false, ready: true,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };
     session.batch.settings = settings;
@@ -671,6 +692,7 @@ pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<
     session.batch.settings.pid = pid;
     session.batch.settings.port = stream.local_addr()?.port() as i32;
     session.batch.settings.begin(shared.node.standby());
+    session.batch.settings.leave();
     // Batch::drop aborts on Terminate, EOF and short writes, even in COPY.
     let ended = session.exchange(stream);
     session.leave(stream);
