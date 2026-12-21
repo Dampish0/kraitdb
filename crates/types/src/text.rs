@@ -178,11 +178,8 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         }
         Type::Int8 => parse_integer(input, Type::Int8).map(Value::Int8),
         Type::Timetz => {
-            let t = clock.parse(crate::TimeKind::Time,input)?;
-            let z = match input.rfind(|c| c == '+' || c == '-').and_then(|i| input.get(i..)) {
-                Some(offset) => Zone::parse_iso(offset)?,
-                None => clock.zone,
-            };
+            let (t, z) = clock.parse_timetz(input)?;
+            let z = match z { Some(z) => z, None => t.timetz_zone(clock) };
             Ok(Value::Timetz(t,z))
         }
         Type::Json => json::Json::parse(input).map(Value::Json),

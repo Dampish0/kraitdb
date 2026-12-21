@@ -128,6 +128,7 @@ impl Temporal {
         }
         if f == "epoch" { return Ok(Some(self.epoch())); }
         let (n,t) = match self.0 { T(v) => (0,v), _ => self.local(zone) };
+        let fixed = match self.0 { Tz(us) => zone.at(us), _ => zone };
         let sec = t%MINUTE;
         let result = match f {
             "hour" => int(t/HOUR),
@@ -135,9 +136,9 @@ impl Temporal {
             "second" => decimal(sec as i128,6),
             "milliseconds" => decimal(sec as i128,3),
             "microseconds" => int(sec),
-            "timezone" => int(zone.0 as i64),
-            "timezone_hour" => int(zone.0 as i64/3600),
-            "timezone_minute" => int(zone.0 as i64/60%60),
+            "timezone" => int(fixed.0 as i64),
+            "timezone_hour" => int(fixed.0 as i64/3600),
+            "timezone_minute" => int(fixed.0 as i64/60%60),
             "julian" if k == Date => int(n+JULIAN),
             "julian" => julian(n,t),
             _ => {

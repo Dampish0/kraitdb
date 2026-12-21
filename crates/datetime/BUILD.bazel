@@ -2,6 +2,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "datetime",
+    # The zone cache is a static Mutex.
+    const_eval = True,
     visibility = ["//visibility:public"],
     deps = [
         "//crates/types/sqlbase",

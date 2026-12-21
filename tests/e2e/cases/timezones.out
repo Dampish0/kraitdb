@@ -1,0 +1,676 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP TABLE IF EXISTS tz_t;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #3 (line 6)
+SHOW TIME ZONE;
+--
+columns: TimeZone (text 25)
+row: UTC
+tag: SHOW
+
+=== #4 (line 7)
+SET TIME ZONE 'america/chicago';
+--
+tag: SET
+
+=== #5 (line 8)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: America/Chicago
+tag: SHOW
+
+=== #6 (line 9)
+SELECT current_setting('TimeZone');
+--
+columns: current_setting (text 25)
+row: America/Chicago
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT '2024-03-10 01:59:59'::timestamptz, '2024-03-10 02:00'::timestamptz, '2024-03-10 02:30'::timestamptz, '2024-03-10 03:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-03-10 01:59:59-06 | 2024-03-10 03:00:00-05 | 2024-03-10 03:30:00-05 | 2024-03-10 03:00:00-05
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT '2024-11-03 00:59'::timestamptz, '2024-11-03 01:00'::timestamptz, '2024-11-03 01:30'::timestamptz, '2024-11-03 02:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-11-03 00:59:00-05 | 2024-11-03 01:00:00-06 | 2024-11-03 01:30:00-06 | 2024-11-03 02:00:00-06
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT '2024-03-10 07:59:59+00'::timestamptz, '2024-03-10 08:00:00+00'::timestamptz, '2024-11-03 06:30+00'::timestamptz, '2024-11-03 07:30+00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-03-10 01:59:59-06 | 2024-03-10 03:00:00-05 | 2024-11-03 01:30:00-05 | 2024-11-03 01:30:00-06
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT '2038-03-14 02:30'::timestamptz, '2038-11-07 01:30'::timestamptz, '2050-07-04 12:00'::timestamptz, '2100-01-01 00:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2038-03-14 03:30:00-05 | 2038-11-07 01:30:00-06 | 2050-07-04 12:00:00-05 | 2100-01-01 00:00:00-06
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT to_char('2024-07-04 12:00'::timestamptz, 'YYYY-MM-DD HH24:MI TZ tz'), to_char('2024-12-25 12:00'::timestamptz, 'TZ'), to_char('2040-07-04 12:00'::timestamptz, 'TZ');
+--
+columns: to_char (text 25) | to_char (text 25) | to_char (text 25)
+row: 2024-07-04 12:00 CDT cdt | CST | CDT
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT extract(timezone from '2024-07-04 12:00'::timestamptz), extract(timezone_hour from '2024-12-25'::timestamptz), date_part('timezone', '2045-01-01'::timestamptz);
+--
+columns: extract (numeric 1700) | extract (numeric 1700) | date_part (float8 701)
+row: -18000 | -6 | -21600
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT '2024-03-09 12:00'::timestamptz + interval '1 day', '2024-03-09 12:00'::timestamptz + interval '24 hours', '2024-11-02 12:00'::timestamptz + interval '1 day';
+--
+columns: ?column? (timestamptz 1184) | ?column? (timestamptz 1184) | ?column? (timestamptz 1184)
+row: 2024-03-10 12:00:00-05 | 2024-03-10 13:00:00-05 | 2024-11-03 12:00:00-06
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT date_trunc('day', '2024-03-10 12:00'::timestamptz), date_trunc('day', '2024-11-03 23:00'::timestamptz), date_trunc('month', '2024-03-15'::timestamptz);
+--
+columns: date_trunc (timestamptz 1184) | date_trunc (timestamptz 1184) | date_trunc (timestamptz 1184)
+row: 2024-03-10 00:00:00-06 | 2024-11-03 00:00:00-05 | 2024-03-01 00:00:00-06
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT '2024-11-04 00:00'::timestamptz - '2024-11-03 00:00'::timestamptz, '2024-03-11 00:00'::timestamptz - '2024-03-10 00:00'::timestamptz;
+--
+columns: ?column? (? 1186) | ?column? (? 1186)
+row: 1 day 01:00:00 | 23:00:00
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT '2024-03-10'::date::timestamptz, '2024-03-10 12:00+00'::timestamptz::date, '2024-11-03 06:59+00'::timestamptz::time;
+--
+columns: timestamptz (timestamptz 1184) | date (date 1082) | time (time 1083)
+row: 2024-03-10 00:00:00-06 | 2024-03-10 | 01:59:00
+tag: SELECT 1
+
+=== #17 (line 20)
+SET TIME ZONE 'Australia/Sydney';
+--
+tag: SET
+
+=== #18 (line 21)
+SELECT '2024-04-07 02:30'::timestamptz, '2024-10-06 02:30'::timestamptz, '2024-01-15 12:00'::timestamptz, '2024-07-15 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-04-07 02:30:00+10 | 2024-10-06 03:30:00+11 | 2024-01-15 12:00:00+11 | 2024-07-15 12:00:00+10
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT '2040-04-01 02:30'::timestamptz, '2040-10-07 02:30'::timestamptz, '2045-01-01 00:00'::timestamptz, to_char('2045-01-01'::timestamptz, 'TZ');
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | to_char (text 25)
+row: 2040-04-01 02:30:00+10 | 2040-10-07 03:30:00+11 | 2045-01-01 00:00:00+11 | AEDT
+tag: SELECT 1
+
+=== #20 (line 23)
+SET TIME ZONE 'Pacific/Auckland';
+--
+tag: SET
+
+=== #21 (line 24)
+SELECT '2024-04-07 02:30'::timestamptz, '2024-09-29 02:30'::timestamptz, '2039-12-25 12:00'::timestamptz, '2039-06-25 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-04-07 02:30:00+12 | 2024-09-29 03:30:00+13 | 2039-12-25 12:00:00+13 | 2039-06-25 12:00:00+12
+tag: SELECT 1
+
+=== #22 (line 25)
+SET TIME ZONE 'Europe/Stockholm';
+--
+tag: SET
+
+=== #23 (line 26)
+SELECT '2024-03-31 02:30'::timestamptz, '2024-10-27 02:30'::timestamptz, '2038-03-28 02:30'::timestamptz, '2038-10-31 02:30'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-03-31 03:30:00+02 | 2024-10-27 02:30:00+01 | 2038-03-28 03:30:00+02 | 2038-10-31 02:30:00+01
+tag: SELECT 1
+
+=== #24 (line 27)
+SET TIME ZONE 'Europe/London';
+--
+tag: SET
+
+=== #25 (line 28)
+SELECT '2024-03-31 01:30'::timestamptz, '2024-10-27 01:30'::timestamptz, to_char('2024-07-01'::timestamptz, 'TZ'), to_char('2024-01-01'::timestamptz, 'TZ');
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | to_char (text 25) | to_char (text 25)
+row: 2024-03-31 02:30:00+01 | 2024-10-27 01:30:00+00 | BST | GMT
+tag: SELECT 1
+
+=== #26 (line 29)
+SET TIME ZONE 'Asia/Kolkata';
+--
+tag: SET
+
+=== #27 (line 30)
+SELECT '2024-06-01 12:00'::timestamptz, to_char('2024-06-01 12:00'::timestamptz, 'TZ'), '2040-01-01 00:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | to_char (text 25) | timestamptz (timestamptz 1184)
+row: 2024-06-01 12:00:00+05:30 | IST | 2040-01-01 00:00:00+05:30
+tag: SELECT 1
+
+=== #28 (line 31)
+SET TIME ZONE 'America/Sao_Paulo';
+--
+tag: SET
+
+=== #29 (line 32)
+SELECT '2018-11-04 00:30'::timestamptz, '2024-01-01 12:00'::timestamptz, '2040-01-01 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2018-11-04 01:30:00-02 | 2024-01-01 12:00:00-03 | 2040-01-01 12:00:00-03
+tag: SELECT 1
+
+=== #30 (line 33)
+SET TIME ZONE 'Africa/Johannesburg';
+--
+tag: SET
+
+=== #31 (line 34)
+SELECT '2024-06-01 12:00'::timestamptz, to_char('2024-06-01 12:00'::timestamptz, 'TZ');
+--
+columns: timestamptz (timestamptz 1184) | to_char (text 25)
+row: 2024-06-01 12:00:00+02 | SAST
+tag: SELECT 1
+
+=== #32 (line 35)
+SET TIME ZONE 'Asia/Tokyo';
+--
+tag: SET
+
+=== #33 (line 36)
+SELECT '2024-06-01 12:00'::timestamptz, to_char('2024-06-01 12:00'::timestamptz, 'TZ');
+--
+columns: timestamptz (timestamptz 1184) | to_char (text 25)
+row: 2024-06-01 12:00:00+09 | JST
+tag: SELECT 1
+
+=== #34 (line 37)
+SET TIME ZONE 'UTC';
+--
+tag: SET
+
+=== #35 (line 38)
+SELECT '2024-07-01 12:00'::timestamp AT TIME ZONE 'America/New_York', '2024-07-01 12:00+00'::timestamptz AT TIME ZONE 'America/New_York';
+--
+columns: timezone (timestamptz 1184) | timezone (timestamp 1114)
+row: 2024-07-01 16:00:00+00 | 2024-07-01 08:00:00
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT '2024-03-10 02:30'::timestamp AT TIME ZONE 'America/Chicago', '2024-11-03 01:30'::timestamp AT TIME ZONE 'America/Chicago';
+--
+columns: timezone (timestamptz 1184) | timezone (timestamptz 1184)
+row: 2024-03-10 08:30:00+00 | 2024-11-03 07:30:00+00
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT '2024-01-15 12:00+00'::timestamptz AT TIME ZONE 'Australia/Sydney', '2024-07-15 12:00+00'::timestamptz AT TIME ZONE 'australia/sydney';
+--
+columns: timezone (timestamp 1114) | timezone (timestamp 1114)
+row: 2024-01-15 23:00:00 | 2024-07-15 22:00:00
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT '2040-01-15 12:00'::timestamp AT TIME ZONE 'Pacific/Auckland', '2040-07-15 12:00'::timestamp AT TIME ZONE 'Pacific/Auckland';
+--
+columns: timezone (timestamptz 1184) | timezone (timestamptz 1184)
+row: 2040-01-14 23:00:00+00 | 2040-07-15 00:00:00+00
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT timezone('Europe/London', '2024-07-01 12:00+00'::timestamptz), timezone('Europe/London', '2024-07-01 12:00'::timestamp);
+--
+columns: timezone (timestamp 1114) | timezone (timestamptz 1184)
+row: 2024-07-01 13:00:00 | 2024-07-01 11:00:00+00
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT '2024-07-01 12:00+00'::timestamptz AT TIME ZONE 'EST', '2024-07-01 12:00+00'::timestamptz AT TIME ZONE 'CEST', '2024-07-01 12:00'::timestamp AT TIME ZONE 'jst';
+--
+columns: timezone (timestamp 1114) | timezone (timestamp 1114) | timezone (timestamptz 1184)
+row: 2024-07-01 07:00:00 | 2024-07-01 14:00:00 | 2024-07-01 03:00:00+00
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT '2024-01-01 00:00+00'::timestamptz AT TIME ZONE 'MSK', '2010-07-01 00:00+00'::timestamptz AT TIME ZONE 'MSK', '2024-01-01 00:00'::timestamp AT TIME ZONE 'MSK';
+--
+columns: timezone (timestamp 1114) | timezone (timestamp 1114) | timezone (timestamptz 1184)
+row: 2024-01-01 03:00:00 | 2010-07-01 03:00:00 | 2023-12-31 21:00:00+00
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT '2024-07-01 12:00+00'::timestamptz AT TIME ZONE 'UTC+3', '2024-07-01 12:00+00'::timestamptz AT TIME ZONE '+3', '2024-07-01 12:00+00'::timestamptz AT TIME ZONE 'EST5EDT';
+--
+columns: timezone (timestamp 1114) | timezone (timestamp 1114) | timezone (timestamp 1114)
+row: 2024-07-01 09:00:00 | 2024-07-01 09:00:00 | 2024-07-01 08:00:00
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT '2024-07-01 12:00+00'::timestamptz AT TIME ZONE 'XXX3YYY,M3.2.0,M11.1.0', '2024-12-01 12:00+00'::timestamptz AT TIME ZONE 'xxx3yyy,m3.2.0,m11.1.0';
+--
+columns: timezone (timestamp 1114) | timezone (timestamp 1114)
+row: 2024-07-01 10:00:00 | 2024-12-01 09:00:00
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT '2024-07-01 12:00'::timestamp AT TIME ZONE 'Nowhere/Zone';
+--
+ERROR 22023 time zone "Nowhere/Zone" not recognized
+
+=== #45 (line 48)
+SELECT timezone('nosuch', '2024-07-01 12:00'::timestamp);
+--
+ERROR 22023 time zone "nosuch" not recognized
+
+=== #46 (line 49)
+SELECT date_trunc('day', '2024-03-10 12:00+00'::timestamptz, 'America/Chicago'), date_trunc('day', '2024-11-03 12:00+00'::timestamptz, 'America/Chicago');
+--
+columns: date_trunc (timestamptz 1184) | date_trunc (timestamptz 1184)
+row: 2024-03-10 06:00:00+00 | 2024-11-03 05:00:00+00
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT make_timestamptz(2024, 3, 10, 2, 30, 0, 'America/Chicago'), make_timestamptz(2024, 7, 1, 12, 0, 0, 'Europe/Stockholm');
+--
+columns: make_timestamptz (timestamptz 1184) | make_timestamptz (timestamptz 1184)
+row: 2024-03-10 08:30:00+00 | 2024-07-01 10:00:00+00
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT '2024-07-01 12:00 America/New_York'::timestamptz, '2024-07-01 12:00 Europe/Stockholm'::timestamptz, '2024-01-01 12:00 Australia/Sydney'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-07-01 16:00:00+00 | 2024-07-01 10:00:00+00 | 2024-01-01 01:00:00+00
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT '2024-07-01 12:00 CEST'::timestamptz, '2024-07-01 12:00 est'::timestamptz, '2024-07-01 12:00 PDT'::timestamptz, '2024-07-01 12:00 JST'::timestamptz, '2024-07-01 12:00 Zulu'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-07-01 10:00:00+00 | 2024-07-01 17:00:00+00 | 2024-07-01 19:00:00+00 | 2024-07-01 03:00:00+00 | 2024-07-01 12:00:00+00
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT '2024-03-10 02:30 America/Chicago'::timestamptz, '2024-11-03 01:30 America/Chicago'::timestamptz, '2024-11-03 01:30 CDT'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-03-10 08:30:00+00 | 2024-11-03 07:30:00+00 | 2024-11-03 06:30:00+00
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT '2024-07-01 12:00 PST8PDT'::timestamptz, 'July 1 2024 12:00 America/Sao_Paulo'::timestamptz, '2024-07-01 12:00 Etc/GMT+5'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-07-01 19:00:00+00 | 2024-07-01 15:00:00+00 | 2024-07-01 17:00:00+00
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT '2024-07-01 12:00 Mars/Olympus'::timestamptz;
+--
+ERROR 22023 time zone "mars/olympus" not recognized [position 8]
+
+=== #53 (line 56)
+SELECT '2024-07-01 12:00 Europe/Stockholm'::timestamp, '2024-07-01 Europe/Stockholm'::date;
+--
+columns: timestamp (timestamp 1114) | date (date 1082)
+row: 2024-07-01 12:00:00 | 2024-07-01
+tag: SELECT 1
+
+=== #54 (line 57)
+SET TIME ZONE 'Nowhere/Zone';
+--
+ERROR 22023 invalid value for parameter "TimeZone": "Nowhere/Zone"
+
+=== #55 (line 58)
+SET TIME ZONE 'z';
+--
+ERROR 22023 invalid value for parameter "TimeZone": "z"
+
+=== #56 (line 59)
+SET TIME ZONE 'CEST';
+--
+ERROR 22023 invalid value for parameter "TimeZone": "CEST"
+
+=== #57 (line 60)
+SET TimeZone = 'EST5EDT';
+--
+tag: SET
+
+=== #58 (line 61)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: EST5EDT
+tag: SHOW
+
+=== #59 (line 62)
+SELECT '2024-07-01 12:00'::timestamptz, '2024-12-01 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-07-01 12:00:00-04 | 2024-12-01 12:00:00-05
+tag: SELECT 1
+
+=== #60 (line 63)
+SET TIME ZONE 3;
+--
+tag: SET
+
+=== #61 (line 64)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: <+03>-03
+tag: SHOW
+
+=== #62 (line 65)
+SELECT '2024-07-01 12:00'::timestamptz, to_char('2024-07-01 12:00'::timestamptz, 'TZ');
+--
+columns: timestamptz (timestamptz 1184) | to_char (text 25)
+row: 2024-07-01 12:00:00+03 | +03
+tag: SELECT 1
+
+=== #63 (line 66)
+SET TIME ZONE '-3.5';
+--
+tag: SET
+
+=== #64 (line 67)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: <-03:30>+03:30
+tag: SHOW
+
+=== #65 (line 68)
+SELECT '2024-07-01 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 2024-07-01 12:00:00-03:30
+tag: SELECT 1
+
+=== #66 (line 69)
+SET TIME ZONE 'UTC+3';
+--
+tag: SET
+
+=== #67 (line 70)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: UTC+3
+tag: SHOW
+
+=== #68 (line 71)
+SELECT '2024-07-01 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184)
+row: 2024-07-01 12:00:00-03
+tag: SELECT 1
+
+=== #69 (line 72)
+SET TIME ZONE 'xxx3yyy,M3.2.0,M11.1.0';
+--
+tag: SET
+
+=== #70 (line 73)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: XXX3YYY,M3.2.0,M11.1.0
+tag: SHOW
+
+=== #71 (line 74)
+SELECT '2024-07-01 12:00'::timestamptz, '2024-12-01 12:00'::timestamptz;
+--
+columns: timestamptz (timestamptz 1184) | timestamptz (timestamptz 1184)
+row: 2024-07-01 12:00:00-02 | 2024-12-01 12:00:00-03
+tag: SELECT 1
+
+=== #72 (line 75)
+SET TIME ZONE 'Europe/Stockholm';
+--
+tag: SET
+
+=== #73 (line 76)
+SELECT '2024-07-01 12:00+00'::timestamptz::timetz, '2024-01-01 12:00+00'::timestamptz::timetz;
+--
+columns: timetz (? 1266) | timetz (? 1266)
+row: 14:00:00+02 | 13:00:00+01
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT '12:00 EST'::timetz, '12:00 MSK'::timetz, '12:00 UTC'::timetz, '12:00 Zulu'::timetz, '12:00+05:30'::timetz, '12:00-03'::timetz;
+--
+columns: timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266)
+row: 12:00:00-05 | 12:00:00+03 | 12:00:00+00 | 12:00:00+00 | 12:00:00+05:30 | 12:00:00-03
+tag: SELECT 1
+
+=== #75 (line 78)
+SELECT '2024-07-01 12:00 America/Chicago'::timetz, '2024-12-01 12:00 America/Chicago'::timetz, '2024-03-10 02:30 America/Chicago'::timetz, 'July 1 2024 12:00 Europe/Stockholm'::timetz;
+--
+ERROR 22007 invalid input syntax for type time with time zone: "July 1 2024 12:00 Europe/Stockholm" [position 140]
+
+=== #76 (line 79)
+SELECT '12:00 America/Chicago'::timetz;
+--
+ERROR 22007 invalid input syntax for type time with time zone: "12:00 America/Chicago" [position 8]
+
+=== #77 (line 80)
+SELECT '12:00 EST5EDT'::timetz;
+--
+ERROR 22007 invalid input syntax for type time with time zone: "12:00 EST5EDT" [position 8]
+
+=== #78 (line 81)
+SELECT '12:00 Etc/GMT+5'::timetz, '12:00 Etc/UTC'::timetz, '12:00 XXX3'::timetz, '12:00 xxx3'::timetz, '12:00 Etc/GMT-14'::timetz, '12:00 Factory'::timetz, '2024-07-01 12:00 XXX3YYY'::timetz;
+--
+columns: timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266) | timetz (? 1266)
+row: 12:00:00-05 | 12:00:00+00 | 12:00:00-03 | 12:00:00-03 | 12:00:00+14 | 12:00:00+00 | 12:00:00-02
+tag: SELECT 1
+
+=== #79 (line 82)
+SELECT '12:00 Asia/Kolkata'::timetz;
+--
+ERROR 22007 invalid input syntax for type time with time zone: "12:00 Asia/Kolkata" [position 8]
+
+=== #80 (line 83)
+SELECT '12:00 XXX3YYY'::timetz;
+--
+ERROR 22007 invalid input syntax for type time with time zone: "12:00 XXX3YYY" [position 8]
+
+=== #81 (line 84)
+CREATE TABLE tz_t (id int, t timestamptz);
+--
+tag: CREATE TABLE
+
+=== #82 (line 85)
+INSERT INTO tz_t VALUES (1, '2024-03-31 01:59:59+01'), (2, '2024-03-31 03:00:00+02'), (3, '2024-10-27 02:30:00+02'), (4, '2024-10-27 02:30:00+01'), (5, '2024-10-27 02:30');
+--
+tag: INSERT 0 5
+
+=== #83 (line 86)
+SELECT id, t, t AT TIME ZONE 'UTC', extract(epoch FROM t) FROM tz_t ORDER BY id;
+--
+columns: id (int4 23) | t (timestamptz 1184) | timezone (timestamp 1114) | extract (numeric 1700)
+row: 1 | 2024-03-31 01:59:59+01 | 2024-03-31 00:59:59 | 1711846799.000000
+row: 2 | 2024-03-31 03:00:00+02 | 2024-03-31 01:00:00 | 1711846800.000000
+row: 3 | 2024-10-27 02:30:00+02 | 2024-10-27 00:30:00 | 1729989000.000000
+row: 4 | 2024-10-27 02:30:00+01 | 2024-10-27 01:30:00 | 1729992600.000000
+row: 5 | 2024-10-27 02:30:00+01 | 2024-10-27 01:30:00 | 1729992600.000000
+tag: SELECT 5
+
+=== #84 (line 87)
+SET TIME ZONE 'America/Chicago';
+--
+tag: SET
+
+=== #85 (line 88)
+SELECT id, t, to_char(t, 'HH24:MI TZ') FROM tz_t ORDER BY id;
+--
+columns: id (int4 23) | t (timestamptz 1184) | to_char (text 25)
+row: 1 | 2024-03-30 19:59:59-05 | 19:59 CDT
+row: 2 | 2024-03-30 20:00:00-05 | 20:00 CDT
+row: 3 | 2024-10-26 19:30:00-05 | 19:30 CDT
+row: 4 | 2024-10-26 20:30:00-05 | 20:30 CDT
+row: 5 | 2024-10-26 20:30:00-05 | 20:30 CDT
+tag: SELECT 5
+
+=== #86 (line 89)
+SELECT id FROM tz_t WHERE t = '2024-10-27 01:30 UTC' ORDER BY id;
+--
+columns: id (int4 23)
+row: 4
+row: 5
+tag: SELECT 2
+
+=== #87 (line 90)
+RESET TIME ZONE;
+--
+tag: RESET
+
+=== #88 (line 91)
+SHOW TimeZone;
+--
+columns: TimeZone (text 25)
+row: UTC
+tag: SHOW
+
+=== #89 (line 92)
+SELECT to_timestamp('2024-01-01 12:00 EST', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 est', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 ESTX', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-07-01 12:00 CESTX', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 EST5EDT', 'YYYY-MM-DD HH24:MI TZ');
+--
+columns: to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184)
+row: 2024-01-01 17:00:00+00 | 2024-01-01 17:00:00+00 | 2024-01-01 17:00:00+00 | 2024-07-01 10:00:00+00 | 2024-01-01 17:00:00+00
+tag: SELECT 1
+
+=== #90 (line 93)
+SELECT to_timestamp('2024-01-01 12:00 MSK', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 UTC', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 Z', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00', 'YYYY-MM-DD HH24:MI TZ');
+--
+columns: to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184)
+row: 2024-01-01 09:00:00+00 | 2024-01-01 12:00:00+00 | 2024-01-01 12:00:00+00 | 2024-01-01 12:00:00+00
+tag: SELECT 1
+
+=== #91 (line 94)
+SELECT to_timestamp('2024-01-01 12:00 +05:30', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 -03', 'YYYY-MM-DD HH24:MI TZ'), to_timestamp('2024-01-01 12:00 5', 'YYYY-MM-DD HH24:MI TZ');
+--
+columns: to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184) | to_timestamp (timestamptz 1184)
+row: 2024-01-01 06:30:00+00 | 2024-01-01 15:00:00+00 | 2024-01-01 07:00:00+00
+tag: SELECT 1
+
+=== #92 (line 95)
+SELECT to_timestamp('2024-01-01 12:00 Europe/Stockholm', 'YYYY-MM-DD HH24:MI TZ');
+--
+ERROR 22007 invalid value "Europe/Stockholm" for "TZ"
+
+=== #93 (line 96)
+SELECT to_timestamp('2024-01-01 12:00 America/Chicago', 'YYYY-MM-DD HH24:MI TZ');
+--
+ERROR 22007 invalid value "America/Chicago" for "TZ"
+
+=== #94 (line 97)
+SELECT to_timestamp('2024-01-01 12:00 XYZ', 'YYYY-MM-DD HH24:MI TZ');
+--
+ERROR 22007 invalid value "XYZ" for "TZ"
+
+=== #95 (line 98)
+SELECT name, abbrev, utc_offset, is_dst FROM pg_timezone_names WHERE name = 'Factory';
+--
+columns: name (text 25) | abbrev (text 25) | utc_offset (? 1186) | is_dst (bool 16)
+row: Factory | -00 | 00:00:00 | f
+tag: SELECT 1
+
+=== #96 (line 99)
+SELECT count(*) FROM pg_timezone_names WHERE name LIKE 'posix/%' OR name LIKE 'right/%' OR name = 'posixrules';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #97 (line 100)
+SELECT timezone('AAA' || g, '2024-07-01 12:00+00'::timestamptz) FROM generate_series(1, 3) g ORDER BY 1;
+--
+columns: timezone (timestamp 1114)
+row: 2024-07-01 09:00:00
+row: 2024-07-01 10:00:00
+row: 2024-07-01 11:00:00
+tag: SELECT 3
+
+=== #98 (line 101)
+SELECT date_trunc('day', '2024-07-01 23:30+00'::timestamptz + g * interval '1 hour', 'Asia/Tokyo') FROM generate_series(0, 2) g ORDER BY 1;
+--
+columns: date_trunc (timestamptz 1184)
+row: 2024-07-01 15:00:00+00
+row: 2024-07-01 15:00:00+00
+row: 2024-07-01 15:00:00+00
+tag: SELECT 3
+
+=== #99 (line 102)
+SELECT name, abbrev, utc_offset, is_dst FROM pg_timezone_names WHERE name IN ('Asia/Tokyo', 'Asia/Kolkata', 'Africa/Johannesburg', 'UTC', 'Etc/GMT+5', 'Etc/GMT-14') ORDER BY name;
+--
+columns: name (text 25) | abbrev (text 25) | utc_offset (? 1186) | is_dst (bool 16)
+row: Africa/Johannesburg | SAST | 02:00:00 | f
+row: Asia/Kolkata | IST | 05:30:00 | f
+row: Asia/Tokyo | JST | 09:00:00 | f
+row: Etc/GMT+5 | -05 | -05:00:00 | f
+row: Etc/GMT-14 | +14 | 14:00:00 | f
+row: UTC | UTC | 00:00:00 | f
+tag: SELECT 6
+
+=== #100 (line 103)
+SELECT count(*) FROM pg_timezone_names WHERE name IN ('America/Chicago', 'Europe/Stockholm', 'Australia/Sydney', 'Pacific/Auckland', 'America/Sao_Paulo', 'Nowhere/Zone');
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #101 (line 104)
+SELECT * FROM pg_timezone_abbrevs WHERE abbrev IN ('EST', 'CEST', 'JST', 'UTC', 'NZDT', 'IST', 'ZULU', 'AEST', 'ACDT') ORDER BY abbrev;
+--
+columns: abbrev (text 25) | utc_offset (? 1186) | is_dst (bool 16)
+row: ACDT | 10:30:00 | t
+row: AEST | 10:00:00 | f
+row: CEST | 02:00:00 | t
+row: EST | -05:00:00 | f
+row: IST | 02:00:00 | f
+row: JST | 09:00:00 | f
+row: NZDT | 13:00:00 | t
+row: UTC | 00:00:00 | f
+row: ZULU | 00:00:00 | f
+tag: SELECT 9
+
+=== #102 (line 105)
+SELECT count(*) FROM pg_timezone_abbrevs;
+--
+columns: count (int8 20)
+row: 195
+tag: SELECT 1
+
+=== #103 (line 106)
+DROP TABLE tz_t;
+--
+tag: DROP TABLE

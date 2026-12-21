@@ -166,12 +166,14 @@ impl Admission {
         settings.session = name.to_string();
         settings.user = name.to_string();
         settings.identities = [self.oid;3];
-        // PostgreSQL precedence: role in database, role, database.
+        // PostgreSQL precedence: startup packet (applied by the caller
+        // afterwards), role in database, role, database, configuration. Each
+        // becomes the value RESET returns to.
         let none = Vec::new();
         let (general,specific) = self.database.as_ref().map_or((&none,&none),|t| (&t.general,&t.specific));
-        for (k,v) in general { settings.run("set",k,Some(v))?; }
-        for (k,v) in &self.config { settings.run("set",k,Some(v))?; }
-        for (k,v) in specific { settings.run("set",k,Some(v))?; }
+        for (k,v) in general { settings.set_default(k,v)?; }
+        for (k,v) in &self.config { settings.set_default(k,v)?; }
+        for (k,v) in specific { settings.set_default(k,v)?; }
         Ok(())
     }
 }

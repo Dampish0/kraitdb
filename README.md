@@ -42,7 +42,7 @@ See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md)
 
 See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, [hash, GIN and GiST indexes](docs/indexes.md), savepoints, upserts, deferrable constraints and exclusion constraints. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
 
-PostgreSQL 17.11 and durable Krait passed all 8,591 [end-to-end statements](tests/e2e) in 98 files and 123 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,854 of 3,919 statements, retaining all 3,854 prior matches. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 182 schedules.
+PostgreSQL 17.11 and durable Krait passed all 8,953 [end-to-end statements](tests/e2e) in 103 files and 133 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,870 of 3,919 statements. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 182 schedules.
 
 Rattle links the executable only after checking the proofs of the whole program, including the standard library.
 

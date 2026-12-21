@@ -784,6 +784,10 @@ impl<'a> Binder<'a> {
                 if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
             }
         }
+        let (schema, table) = match table {
+            Some(t) => { let (s, t) = qualifier(self.engine, t, name, at)?; (s, Some(t)) }
+            None => (None, None),
+        };
         let scope = match self.scope {
             Some(scope) => scope,
             None => {
@@ -809,7 +813,7 @@ impl<'a> Binder<'a> {
                 return Ok(Bound::new(Kind::Call("cast_oid".to_string(),vec![v]),Type::Int8,at));
             }
         }
-        match scope.find(table, name, at)? {
+        match scope.find_in(schema, table, name, at)? {
             Some(index) => self.column_at(index, at),
             None => Err(SqlError::at(
                 codes::UNDEFINED_COLUMN,
@@ -1642,6 +1646,28 @@ impl<'a> Binder<'a> {
             }
             _ => Err(not_exist_function(name, &[arg], at)),
         }
+    }
+}
+
+/// How PostgreSQL's transformColumnRef reads a NUL-joined qualifier: `table`,
+/// `schema.table`, or `database.schema.table` naming the current database.
+/// The schema is `Some(None)` when no such schema exists.
+pub(crate) fn qualifier<'a>(engine: Option<&crate::Engine>, table: &'a str, last: &str, at: usize)
+    -> Result<(Option<Option<u32>>, &'a str), SqlError> {
+    let parts: Vec<&'a str> = table.split('\0').collect();
+    let list = || format!("{}.{}", parts.join("."), last);
+    match parts.as_slice() {
+        [t] => Ok((None, *t)),
+        [s, t] => Ok((Some(engine.and_then(|db| db.space_id(s))), *t)),
+        [d, s, t] => {
+            if engine.map_or(true, |db| db.settings.database.as_str() != *d) {
+                return Err(SqlError::at(codes::FEATURE_NOT_SUPPORTED,
+                    format!("cross-database references are not implemented: {}", list()), at));
+            }
+            Ok((Some(engine.and_then(|db| db.space_id(s))), *t))
+        }
+        _ => Err(SqlError::at(codes::SYNTAX_ERROR,
+            format!("improper qualified name (too many dotted names): {}", list()), at)),
     }
 }
 

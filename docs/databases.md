@@ -159,7 +159,10 @@ does), `SET`/`RESET` (validated like `SET`; applied at login),
 pg_default` and `REFRESH COLLATION VERSION` (always "version has not
 changed"). `ALTER ROLE r IN DATABASE d SET ...` stores a role-in-database
 setting. Login applies database, then role, then role-in-database
-settings, so the most specific wins.
+settings, then a startup-packet TimeZone, so the most specific wins
+(PostgreSQL's startup > role in database > role > database > default).
+Each becomes the session's reset value: `RESET x`, `RESET ALL` and `SET x
+TO DEFAULT` return to it (`tests/e2e/cases/settings_precedence.sql`).
 
 ## Login
 
@@ -184,10 +187,13 @@ report the real database. `current_database()`, `pg_database_size()`
 pg_read_all_stats), `has_database_privilege()` and
 `shobj_description(oid,'pg_database')` work as in PostgreSQL.
 Out-of-range OID arguments give `22003 OID out of range`.
-`db.schema.table` naming the current database resolves; any other
+`db.schema.table` and the column forms `db.schema.table.column` and
+`db.schema.table.*` naming the current database resolve; any other
 database gives `0A000 cross-database references are not implemented`,
 after the earlier statements of the same simple Query have run, as in
-PostgreSQL. DROP ROLE counts what the role owns or may use in every
+PostgreSQL. The parser rejects a relation name (quoted in the message);
+the binder rejects a column reference (unquoted), each with PostgreSQL's
+position (`tests/e2e/cases/qualified_databases.sql`). DROP ROLE counts what the role owns or may use in every
 database (`2BP01`, DETAIL "N objects in database d").
 
 ## Server structure

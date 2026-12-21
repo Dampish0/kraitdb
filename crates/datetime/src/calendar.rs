@@ -85,7 +85,7 @@ impl Temporal {
         let us = match self.0 {
             D(n) => return (n as i64, 0),
             Ts(t) | T(t) => t as i128,
-            Tz(t) => t as i128 + zone.micros() as i128,
+            Tz(t) => t as i128 + zone.at(t).micros() as i128,
             I(_, d, t) => return (d as i64, t),
         };
         (us.div_euclid(DAY as i128) as i64, us.rem_euclid(DAY as i128) as i64)
@@ -109,7 +109,7 @@ impl Temporal {
         if self.kind() != Date {
             out.push(' ');
             out.push_str(&clock_text(t as i128));
-            if self.kind() == Timestamptz { out.push_str(&zone.text()); }
+            if let Tz(us) = self.0 { out.push_str(&zone.at(us).text()); }
         }
         if y <= 0 { out.push_str(" BC"); }
         out

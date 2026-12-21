@@ -436,7 +436,11 @@ impl Table {
         while let Some(e) = pending.pop() {
             if let ExprKind::Column { table,name } = &mut e.kind {
                 if relation {
-                    if table.as_deref()==Some(old) { *table = Some(new.to_string()); }
+                    if let Some(t) = table.as_mut() {
+                        // A qualified reference keeps its schema and database parts.
+                        let (head,last) = t.rsplit_once('\0').map_or(("",t.as_str()),|(h,l)|(h,l));
+                        if last==old { *t = if head.is_empty() { new.to_string() } else { format!("{}\0{}",head,new) }; }
+                    }
                 } else if name==old { *name = new.to_string(); }
             }
             views::children(e,&mut pending,&mut Vec::new());

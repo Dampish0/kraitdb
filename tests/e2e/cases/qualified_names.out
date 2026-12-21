@@ -1,0 +1,677 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference Krait must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS qn_t, qn_t2, qn_u, qn_c, qn_g, qn_g2 CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+-- setup
+DROP SCHEMA IF EXISTS qn_s CASCADE;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+-- setup
+DROP SCHEMA IF EXISTS qn_s2 CASCADE;
+--
+(setup: output not checked)
+
+=== #4 (line 8)
+-- setup
+DROP TYPE IF EXISTS qn_pair CASCADE;
+--
+(setup: output not checked)
+
+=== #5 (line 9)
+CREATE SCHEMA qn_s;
+--
+tag: CREATE SCHEMA
+
+=== #6 (line 10)
+CREATE TABLE qn_t (a int, c int);
+--
+tag: CREATE TABLE
+
+=== #7 (line 11)
+CREATE TABLE qn_s.qn_t (a int, b int);
+--
+tag: CREATE TABLE
+
+=== #8 (line 12)
+CREATE TABLE qn_u (id int, t_a int);
+--
+tag: CREATE TABLE
+
+=== #9 (line 13)
+CREATE TYPE qn_pair AS (f int, g text);
+--
+tag: CREATE TYPE
+
+=== #10 (line 14)
+CREATE TABLE qn_c (id int, p qn_pair);
+--
+tag: CREATE TABLE
+
+=== #11 (line 15)
+INSERT INTO qn_t VALUES (1, 10), (2, 20);
+--
+tag: INSERT 0 2
+
+=== #12 (line 16)
+INSERT INTO qn_s.qn_t VALUES (1, 100), (3, 300);
+--
+tag: INSERT 0 2
+
+=== #13 (line 17)
+INSERT INTO qn_u VALUES (1, 1), (2, 2), (3, 9);
+--
+tag: INSERT 0 3
+
+=== #14 (line 18)
+INSERT INTO qn_c VALUES (1, (5, 'x')), (2, (6, 'y'));
+--
+tag: INSERT 0 2
+
+=== #15 (line 19)
+SELECT public.qn_t.a, public.qn_t.c FROM qn_t ORDER BY public.qn_t.a;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 10
+row: 2 | 20
+tag: SELECT 2
+
+=== #16 (line 20)
+SELECT krait.public.qn_t.a FROM qn_t ORDER BY 1;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #17 (line 21)
+SELECT public.qn_t.* FROM qn_t ORDER BY a;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 10
+row: 2 | 20
+tag: SELECT 2
+
+=== #18 (line 22)
+SELECT krait.public.qn_t.* FROM qn_t ORDER BY a;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 10
+row: 2 | 20
+tag: SELECT 2
+
+=== #19 (line 23)
+SELECT qn_s.qn_t.b FROM qn_s.qn_t ORDER BY qn_s.qn_t.b;
+--
+columns: b (int4 23)
+row: 100
+row: 300
+tag: SELECT 2
+
+=== #20 (line 24)
+SELECT qn_t.b FROM qn_s.qn_t ORDER BY 1;
+--
+columns: b (int4 23)
+row: 100
+row: 300
+tag: SELECT 2
+
+=== #21 (line 25)
+SELECT public.qn_t.a FROM public.qn_t WHERE public.qn_t.c > 10;
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #22 (line 26)
+SELECT public.qn_t.a, count(*) FROM qn_t GROUP BY public.qn_t.a ORDER BY public.qn_t.a;
+--
+columns: a (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+tag: SELECT 2
+
+=== #23 (line 27)
+SELECT public.qn_t.a, qn_s.qn_t.b FROM public.qn_t JOIN qn_s.qn_t ON public.qn_t.a = qn_s.qn_t.a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 100
+tag: SELECT 1
+
+=== #24 (line 28)
+SELECT * FROM public.qn_t, qn_s.qn_t ORDER BY 1, 3;
+--
+columns: a (int4 23) | c (int4 23) | a (int4 23) | b (int4 23)
+row: 1 | 10 | 1 | 100
+row: 1 | 10 | 3 | 300
+row: 2 | 20 | 1 | 100
+row: 2 | 20 | 3 | 300
+tag: SELECT 4
+
+=== #25 (line 29)
+SELECT qn_t.a FROM public.qn_t, qn_s.qn_t;
+--
+ERROR 42P09 table reference "qn_t" is ambiguous [position 8]
+
+=== #26 (line 30)
+SELECT public.qn_t.a FROM qn_t WHERE EXISTS (SELECT 1 FROM qn_u WHERE public.qn_u.t_a = public.qn_t.a AND public.qn_u.id = 2);
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #27 (line 31)
+SELECT (SELECT max(public.qn_u.id) FROM qn_u WHERE public.qn_u.t_a = public.qn_t.a) FROM qn_t ORDER BY 1;
+--
+columns: max (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #28 (line 32)
+SELECT x.v FROM qn_t, LATERAL (SELECT public.qn_t.c AS v) x ORDER BY 1;
+--
+columns: v (int4 23)
+row: 10
+row: 20
+tag: SELECT 2
+
+=== #29 (line 33)
+UPDATE qn_t SET c = public.qn_t.c + 1 WHERE public.qn_t.a = 1 RETURNING public.qn_t.a, public.qn_t.c;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 11
+tag: UPDATE 1
+
+=== #30 (line 34)
+UPDATE qn_t SET c = qn_u.id FROM qn_u WHERE public.qn_u.t_a = public.qn_t.a AND public.qn_u.id = 2 RETURNING public.qn_t.*;
+--
+columns: a (int4 23) | c (int4 23)
+row: 2 | 2
+tag: UPDATE 1
+
+=== #31 (line 35)
+DELETE FROM qn_u WHERE public.qn_u.id = 3 RETURNING public.qn_u.id;
+--
+columns: id (int4 23)
+row: 3
+tag: DELETE 1
+
+=== #32 (line 36)
+INSERT INTO qn_u VALUES (4, 4) RETURNING public.qn_u.id;
+--
+columns: id (int4 23)
+row: 4
+tag: INSERT 0 1
+
+=== #33 (line 37)
+SELECT pg_catalog.pg_class.relname FROM pg_catalog.pg_class JOIN pg_catalog.pg_namespace ON pg_catalog.pg_namespace.oid = pg_catalog.pg_class.relnamespace WHERE pg_catalog.pg_class.relname IN ('qn_t', 'qn_u', 'qn_none') AND pg_catalog.pg_class.relkind = ANY (ARRAY['r', 'p', 'f', 'v', 'm']) AND pg_catalog.pg_table_is_visible(pg_catalog.pg_class.oid) AND pg_catalog.pg_namespace.nspname != 'pg_catalog' ORDER BY 1;
+--
+columns: relname (name 19)
+row: qn_t
+row: qn_u
+tag: SELECT 2
+
+=== #34 (line 38)
+SELECT (qn_c.p).f, (public.qn_c.p).g FROM qn_c ORDER BY 1;
+--
+columns: f (int4 23) | g (text 25)
+row: 5 | x
+row: 6 | y
+tag: SELECT 2
+
+=== #35 (line 39)
+SELECT (p).f FROM qn_c ORDER BY 1;
+--
+columns: f (int4 23)
+row: 5
+row: 6
+tag: SELECT 2
+
+=== #36 (line 40)
+SELECT qn_c.p.f FROM qn_c;
+--
+ERROR 42P01 missing FROM-clause entry for table "p" [position 8]
+
+=== #37 (line 41)
+SELECT p.f FROM qn_c;
+--
+ERROR 42P01 missing FROM-clause entry for table "p" [position 8]
+
+=== #38 (line 42)
+SELECT public.qn_c.p.f FROM qn_c;
+--
+ERROR 0A000 cross-database references are not implemented: public.qn_c.p.f [position 8]
+
+=== #39 (line 43)
+SELECT qn_t.a FROM qn_t x;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #40 (line 44)
+SELECT public.qn_t.a FROM qn_t x;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #41 (line 45)
+SELECT qn_s.qn_t.a FROM qn_t;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #42 (line 46)
+SELECT nosuch.qn_t.a FROM qn_t;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #43 (line 47)
+SELECT nosuch.qn_t.a FROM qn_u;
+--
+ERROR 42P01 missing FROM-clause entry for table "qn_t" [position 8]
+
+=== #44 (line 48)
+SELECT public.qn_t.zz FROM qn_t;
+--
+ERROR 42703 column qn_t.zz does not exist [position 8]
+
+=== #45 (line 49)
+SELECT other.public.qn_t.a FROM qn_t;
+--
+ERROR 0A000 cross-database references are not implemented: other.public.qn_t.a [position 8]
+
+=== #46 (line 50)
+SELECT a.b.c.d.e FROM qn_t;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d.e [position 8]
+
+=== #47 (line 51)
+SELECT a.b.c.d.* FROM qn_t;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d.* [position 8]
+
+=== #48 (line 52)
+SELECT other.public.qn_t.* FROM qn_t;
+--
+ERROR 0A000 cross-database references are not implemented: other.public.qn_t.* [position 8]
+
+=== #49 (line 53)
+SELECT public.qn_t.* FROM qn_t x;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #50 (line 54)
+SELECT qn_s.qn_u.* FROM qn_u;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_u" [position 8]
+
+=== #51 (line 55)
+SELECT pg_catalog.lower('ABC'), pg_catalog.upper('abc'), pg_catalog.length('abcd');
+--
+columns: lower (text 25) | upper (text 25) | length (int4 23)
+row: abc | ABC | 4
+tag: SELECT 1
+
+=== #52 (line 56)
+SELECT 1 OPERATOR(pg_catalog.=) 1, 2 OPERATOR(pg_catalog.+) 3, 'a' OPERATOR(pg_catalog.||) 'b';
+--
+columns: ?column? (bool 16) | ?column? (int4 23) | ?column? (text 25)
+row: t | 5 | ab
+tag: SELECT 1
+
+=== #53 (line 57)
+SELECT CAST('7' AS pg_catalog.int4), '8'::pg_catalog.int8, CAST('t' AS pg_catalog.bool), '1.5'::pg_catalog.numeric(4,2);
+--
+columns: int4 (int4 23) | int8 (int8 20) | bool (bool 16) | numeric (numeric 1700)
+row: 7 | 8 | t | 1.50
+tag: SELECT 1
+
+=== #54 (line 58)
+SELECT 'qn_t'::pg_catalog.regclass, 'public.qn_t'::regclass::pg_catalog.oid > 0;
+--
+columns: regclass (? 2205) | ?column? (bool 16)
+row: qn_t | t
+tag: SELECT 1
+
+=== #55 (line 59)
+SELECT 'x'::pg_catalog.text, 'y'::pg_catalog.varchar(3), '2024-01-02'::pg_catalog.date;
+--
+columns: text (text 25) | varchar (varchar 1043) | date (date 1082)
+row: x | y | 2024-01-02
+tag: SELECT 1
+
+=== #56 (line 60)
+SELECT public.qn_t.a FROM qn_t WHERE EXISTS (SELECT 1 FROM qn_s.qn_t WHERE public.qn_t.a = qn_s.qn_t.a) ORDER BY 1;
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #57 (line 61)
+SELECT qn_t.a FROM qn_t WHERE EXISTS (SELECT 1 FROM qn_s.qn_t WHERE qn_t.b = 300) ORDER BY 1;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #58 (line 62)
+SELECT public.qn_t.a, sum(public.qn_t.c) FROM qn_t GROUP BY 1 HAVING sum(public.qn_t.c) > 0 ORDER BY public.qn_t.a DESC;
+--
+columns: a (int4 23) | sum (int8 20)
+row: 2 | 2
+row: 1 | 11
+tag: SELECT 2
+
+=== #59 (line 63)
+SELECT public.qn_t.a FROM qn_t JOIN qn_u USING (id);
+--
+ERROR 42703 column "id" specified in USING clause does not exist in left table
+
+=== #60 (line 64)
+SELECT public.qn_t.a, qn_u.id FROM qn_t JOIN qn_u ON qn_u.t_a = public.qn_t.a ORDER BY 2;
+--
+columns: a (int4 23) | id (int4 23)
+row: 1 | 1
+row: 2 | 2
+tag: SELECT 2
+
+=== #61 (line 65)
+SELECT public.qn_t.a FROM (SELECT * FROM qn_t) qn_t;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #62 (line 66)
+SELECT krait.public.qn_t.a FROM qn_t AS qn_t ORDER BY 1;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_t" [position 8]
+
+=== #63 (line 67)
+SELECT x.a FROM qn_t AS x WHERE x.a OPERATOR(pg_catalog.<) 2 AND x.a OPERATOR(>=) 1;
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #64 (line 68)
+SELECT 3 OPERATOR(pg_catalog.*) 4 OPERATOR(pg_catalog.+) 1, 7 OPERATOR(pg_catalog.%) 4, 2 OPERATOR(pg_catalog.<>) 3;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (bool 16)
+row: 13 | 3 | t
+tag: SELECT 1
+
+=== #65 (line 69)
+SELECT c.relname FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace WHERE c.relkind OPERATOR(pg_catalog.=) ANY (array['r', 'S', 'v', 'm', 'f', 'p']) AND c.relname OPERATOR(pg_catalog.~) '^(qn_t)$' COLLATE pg_catalog.default AND pg_catalog.pg_table_is_visible(c.oid) ORDER BY 1;
+--
+columns: relname (name 19)
+row: qn_t
+tag: SELECT 1
+
+=== #66 (line 70)
+SELECT 2 OPERATOR(pg_catalog.<) ALL (ARRAY[3, 4]), 2 OPERATOR(pg_catalog.<>) SOME (ARRAY[2, 2]), 1 OPERATOR(pg_catalog.=) ANY (SELECT a FROM qn_t);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #67 (line 71)
+CREATE VIEW qn_v AS SELECT public.qn_t.a, public.qn_t.c FROM qn_t WHERE public.qn_t.a > 0;
+--
+tag: CREATE VIEW
+
+=== #68 (line 72)
+SELECT * FROM qn_v ORDER BY a;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 11
+row: 2 | 2
+tag: SELECT 2
+
+=== #69 (line 73)
+ALTER TABLE qn_t RENAME TO qn_t2;
+--
+tag: ALTER TABLE
+
+=== #70 (line 74)
+SELECT * FROM qn_v ORDER BY a;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 11
+row: 2 | 2
+tag: SELECT 2
+
+=== #71 (line 75)
+ALTER TABLE qn_t2 RENAME TO qn_t;
+--
+tag: ALTER TABLE
+
+=== #72 (line 76)
+SELECT * FROM qn_v ORDER BY a;
+--
+columns: a (int4 23) | c (int4 23)
+row: 1 | 11
+row: 2 | 2
+tag: SELECT 2
+
+=== #73 (line 77)
+DROP VIEW qn_v;
+--
+tag: DROP VIEW
+
+=== #74 (line 78)
+CREATE TABLE qn_g (id int PRIMARY KEY, x int);
+--
+tag: CREATE TABLE
+
+=== #75 (line 79)
+CREATE TABLE qn_s.qn_g (id int PRIMARY KEY, x int);
+--
+tag: CREATE TABLE
+
+=== #76 (line 80)
+INSERT INTO qn_g VALUES (1, 10);
+--
+tag: INSERT 0 1
+
+=== #77 (line 81)
+INSERT INTO qn_s.qn_g VALUES (1, 20);
+--
+tag: INSERT 0 1
+
+=== #78 (line 82)
+SELECT public.qn_g.x FROM public.qn_g, qn_s.qn_g GROUP BY qn_s.qn_g.id;
+--
+ERROR 42803 column "qn_g.x" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #79 (line 83)
+SELECT qn_s.qn_g.x FROM public.qn_g, qn_s.qn_g GROUP BY public.qn_g.id;
+--
+ERROR 42803 column "qn_g.x" must appear in the GROUP BY clause or be used in an aggregate function [position 8]
+
+=== #80 (line 84)
+SELECT qn_s.qn_g.x, count(*) FROM public.qn_g, qn_s.qn_g GROUP BY qn_s.qn_g.id;
+--
+columns: x (int4 23) | count (int8 20)
+row: 20 | 1
+tag: SELECT 1
+
+=== #81 (line 85)
+SELECT public.qn_g.x, qn_s.qn_g.x FROM public.qn_g, qn_s.qn_g GROUP BY qn_s.qn_g.id, public.qn_g.id;
+--
+columns: x (int4 23) | x (int4 23)
+row: 10 | 20
+tag: SELECT 1
+
+=== #82 (line 86)
+CREATE VIEW qn_w AS SELECT public.qn_g.x AS a, qn_s.qn_g.x AS b FROM public.qn_g, qn_s.qn_g;
+--
+tag: CREATE VIEW
+
+=== #83 (line 87)
+CREATE VIEW qn_w2 AS SELECT public.qn_g.x AS a, qn_s.qn_g.x AS b, qn_s.qn_g.* FROM qn_g, qn_s.qn_g;
+--
+tag: CREATE VIEW
+
+=== #84 (line 88)
+ALTER TABLE public.qn_g RENAME TO qn_g2;
+--
+tag: ALTER TABLE
+
+=== #85 (line 89)
+SELECT * FROM qn_w;
+--
+columns: a (int4 23) | b (int4 23)
+row: 10 | 20
+tag: SELECT 1
+
+=== #86 (line 90)
+SELECT * FROM qn_w2;
+--
+columns: a (int4 23) | b (int4 23) | id (int4 23) | x (int4 23)
+row: 10 | 20 | 1 | 20
+tag: SELECT 1
+
+=== #87 (line 91)
+ALTER TABLE qn_s.qn_g RENAME TO qn_g3;
+--
+tag: ALTER TABLE
+
+=== #88 (line 92)
+SELECT * FROM qn_w;
+--
+columns: a (int4 23) | b (int4 23)
+row: 10 | 20
+tag: SELECT 1
+
+=== #89 (line 93)
+CREATE SCHEMA qn_s2;
+--
+tag: CREATE SCHEMA
+
+=== #90 (line 94)
+ALTER TABLE qn_s.qn_g3 SET SCHEMA qn_s2;
+--
+tag: ALTER TABLE
+
+=== #91 (line 95)
+SELECT * FROM qn_w;
+--
+columns: a (int4 23) | b (int4 23)
+row: 10 | 20
+tag: SELECT 1
+
+=== #92 (line 96)
+SELECT * FROM qn_w2;
+--
+columns: a (int4 23) | b (int4 23) | id (int4 23) | x (int4 23)
+row: 10 | 20 | 1 | 20
+tag: SELECT 1
+
+=== #93 (line 97)
+ALTER TABLE qn_s2.qn_g3 SET SCHEMA qn_s;
+--
+tag: ALTER TABLE
+
+=== #94 (line 98)
+ALTER TABLE qn_s.qn_g3 RENAME TO qn_g;
+--
+tag: ALTER TABLE
+
+=== #95 (line 99)
+ALTER TABLE qn_g2 RENAME TO qn_g;
+--
+tag: ALTER TABLE
+
+=== #96 (line 100)
+SELECT * FROM qn_w;
+--
+columns: a (int4 23) | b (int4 23)
+row: 10 | 20
+tag: SELECT 1
+
+=== #97 (line 101)
+SELECT * FROM qn_w2;
+--
+columns: a (int4 23) | b (int4 23) | id (int4 23) | x (int4 23)
+row: 10 | 20 | 1 | 20
+tag: SELECT 1
+
+=== #98 (line 102)
+DROP VIEW qn_w, qn_w2;
+--
+tag: DROP VIEW
+
+=== #99 (line 103)
+SELECT * FROM qn_g a, (SELECT qn_g.x) s;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_g" [position 31]
+
+=== #100 (line 104)
+SELECT * FROM qn_g a, qn_u LEFT JOIN (SELECT 1 AS z) s ON qn_g.x = s.z;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_g" [position 59]
+
+=== #101 (line 105)
+SELECT * FROM qn_g, qn_u LEFT JOIN (SELECT 1 AS z) s ON qn_g.x = s.z;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_g" [position 57]
+
+=== #102 (line 106)
+SELECT * FROM qn_g JOIN qn_u ON true, (SELECT qn_u.id) s;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_u" [position 47]
+
+=== #103 (line 107)
+SELECT (SELECT qn_g.x FROM qn_u) FROM qn_g AS a;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "qn_g" [position 16]
+
+=== #104 (line 108)
+DROP TABLE qn_g, qn_s.qn_g;
+--
+tag: DROP TABLE
+
+=== #105 (line 109)
+DROP SCHEMA qn_s2;
+--
+tag: DROP SCHEMA
+
+=== #106 (line 110)
+CREATE SEQUENCE qn_s.qn_seq;
+--
+tag: CREATE SEQUENCE
+
+=== #107 (line 111)
+SELECT nextval('qn_s.qn_seq'), pg_catalog.nextval('qn_s.qn_seq'::pg_catalog.regclass), currval('qn_s.qn_seq');
+--
+columns: nextval (int8 20) | nextval (int8 20) | currval (int8 20)
+row: 1 | 2 | 2
+tag: SELECT 1
+
+=== #108 (line 112)
+SELECT qn_s.qn_seq.last_value FROM qn_s.qn_seq;
+--
+columns: last_value (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #109 (line 113)
+DROP TABLE qn_t, qn_u, qn_c, qn_s.qn_t;
+--
+tag: DROP TABLE
+
+=== #110 (line 114)
+DROP TYPE qn_pair;
+--
+tag: DROP TYPE
+
+=== #111 (line 115)
+DROP SCHEMA qn_s CASCADE;
+--
+notice: NOTICE 00000 drop cascades to sequence qn_s.qn_seq
+tag: DROP SCHEMA

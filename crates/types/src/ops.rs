@@ -377,7 +377,7 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
         (Value::Number(d), Type::Float8) => d.to_f64().map(Value::Float8),
         (Value::Timetz(t,_), Type::Time) => Ok(Value::Temporal(*t)),
         (Value::Temporal(t), Type::Timetz) => Ok(t.cast(crate::TimeKind::Time,clock.zone)?
-            .map(|v| Value::Timetz(v,clock.zone)).unwrap_or(Value::Null)),
+            .map(|v| Value::Timetz(v,t.timetz_zone(clock))).unwrap_or(Value::Null)),
         (Value::Temporal(t), _) => Ok(t.cast(to.temporal().ok_or_else(|| cannot_cast(from, to))?, clock.zone)?
             .map(Value::Temporal).unwrap_or(Value::Null)),
         (Value::Json(j), Type::Jsonb) => json::Jsonb::parse(j.as_str()).map(Value::Jsonb),
@@ -423,6 +423,13 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_stays_small() {
+        // A timetz carries its Zone inline; POSIX rules held by value must not grow every Value.
+        let size = std::mem::size_of::<Value>();
+        assert!(size <= 80, "size_of::<Value>() = {}", size);
+    }
 
     #[test]
     fn checks_integer_overflow() {

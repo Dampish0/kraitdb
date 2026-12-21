@@ -52,7 +52,7 @@ fn usage() -> ! {
     eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
     eprintln!("       [--wal-archive DIR] [--restore-from DIR --recovery-target latest|lsn=X/Y|time=STAMP|name=LABEL|xid=N]");
-    eprintln!("       [--recovery-inclusive on|off] [--recovery-action pause|promote|shutdown]");
+    eprintln!("       [--recovery-inclusive on|off] [--recovery-action pause|promote|shutdown] [--timezone-dir DIR]");
     eprintln!("       kraitd basebackup --from HOST:PORT --data DIR");
     eprintln!("       kraitd --make-verifier USER");
     std::process::exit(2);
@@ -102,6 +102,7 @@ fn main() {
     let mut ssl = None;
     let mut proxy = None;
     let mut ciphers = tls::CIPHERS.to_string();
+    let mut zones = None;
     while let Some(flag) = args.next() {
         let value = match args.next() {
             Some(value) => value,
@@ -139,6 +140,7 @@ fn main() {
                 None => usage(),
             },
             "--listen" if listen.is_none() => listen = Some(value),
+            "--timezone-dir" if zones.is_none() && !value.is_empty() => zones = Some(value),
             "--hba" if hba.is_none() => hba = Some(value),
             "--users" if users.is_none() => users = Some(value),
             "--authentication-timeout" if timeout.is_none() => match value.parse::<u64>() {
@@ -160,6 +162,7 @@ fn main() {
         }
     }
     let dir = match data { Some(dir) => dir, None => usage() };
+    if let Some(zones) = zones { types::set_zone_directory(&zones); }
     if restore.is_none() && (target.is_some() || inclusive.is_some() || action.is_some())
         || restore.is_some() && (standby.is_some() || archive.is_some())
         || archive.is_some() && standby.is_some() || backup && (restore.is_some() || archive.is_some()) { usage(); }
@@ -454,6 +457,10 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
                     peer.ip().to_string(),peer.port());
                 if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
+                // A TimeZone startup option overrides the role's setting, as in PostgreSQL.
+                if let Some((_, zone)) = params.iter().find(|(name, _)| name.eq_ignore_ascii_case("timezone")) {
+                    if let Err(e) = settings.set_time_zone(zone) { return fatal(stream,e.code,&e.message); }
+                }
                 let stopped = Arc::new(AtomicBool::new(false));
                 let row = repl::Activity { pid, datid, database: if routed { database.to_string() } else { String::new() },
                     application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
@@ -463,7 +470,7 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                     Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
                     Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
                 }
-                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin)
+                let result = welcome(stream, pid, secret, user, application, engine.node.standby(),admin,&settings.time_zone())
                     .and_then(|_| {
                         if replicate {
                             let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
@@ -488,13 +495,14 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
     }
 }
 
-fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool) -> io::Result<()> {
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, application: &str, standby: bool, admin: bool, zone: &str) -> io::Result<()> {
     let mut out = Vec::new();
     wire::put_authentication_ok(&mut out);
     for (name, value) in session::parameter_status(user, application) {
         let setting = match name {
             "in_hot_standby" if standby => "on",
             "is_superuser" if !admin => "off",
+            "TimeZone" => zone,
             _ => value,
         };
         wire::put_parameter_status(&mut out, name, setting);

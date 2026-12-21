@@ -839,6 +839,19 @@ impl Engine {
                     ("application_name",self.settings.values.get("application_name").cloned().map(Value::Text).unwrap_or(N))]);
                 }
             }
+            "pg_timezone_names" | "pg_timezone_abbrevs" => {
+                let now = if self.tx_start == 0 { settings::micros()? } else { self.tx_start };
+                let offset = |o: i32| datetime::make_interval(0,0,0,0,0,0,f64::from(o)).map(Value::Temporal);
+                if name == "pg_timezone_names" {
+                    for (zone,abbrev,o,dst) in types::zone_names(now) {
+                        rows.push(&[("name",text(&zone)),("abbrev",text(&abbrev)),("utc_offset",offset(o)?),("is_dst",B(dst))]);
+                    }
+                } else {
+                    for (abbrev,o,dst) in types::zone_abbrevs(now) {
+                        rows.push(&[("abbrev",text(&abbrev)),("utc_offset",offset(o)?),("is_dst",B(dst))]);
+                    }
+                }
+            }
             "pg_settings" => for (k,v) in self.settings.values.iter() {
                 rows.push(&[("name",text(k)),("setting",text(v)),("context",text("user")),("vartype",text("string"))]);
             }
@@ -1148,6 +1161,47 @@ fn action(a:&sql::Action) -> (&'static str,&'static str) {
     }
 }
 
+/// Domain CHECK constraints have no stored OID. Give each one in a range
+/// that allocated OIDs do not reach (they count up from 16384): the top
+/// bit set, the domain OID and the check's position. The mapping is
+/// one-to-one; a domain OID of 2^23 or more, or a 256th check, gets none.
+pub(super) fn domain_check_oid(domain: u32, index: usize) -> Option<u32> {
+    let index = u32::try_from(index).ok().filter(|i| *i < 256)?;
+    if domain >= 1 << 23 { return None; }
+    Some(0x8000_0000 | domain << 8 | index)
+}
+
+/// The domain OID and check position behind `domain_check_oid`.
+pub(super) fn domain_check_of(oid: u32) -> Option<(u32, usize)> {
+    if oid & 0x8000_0000 == 0 { return None; }
+    Some((oid >> 8 & 0x7f_ffff, (oid & 0xff) as usize))
+}
+
+/// A domain CHECK as pg_get_constraintdef shows it: the domain value is the
+/// keyword VALUE, and parentheses follow the table CHECK rule below.
+pub(super) fn domain_check(check: &sql::Expr, pretty: bool) -> Option<String> {
+    const MARK: &str = "\u{1}";
+    let mut e = check.clone();
+    let mut pending = vec![&mut e];
+    let mut steps = 0usize;
+    while let Some(x) = pending.pop() {
+        steps = steps.checked_add(1)?;
+        if steps > 100_000 { return None; }
+        if matches!(&x.kind, ExprKind::Column { .. }) {
+            if let ExprKind::Column { table: None, name } = &mut x.kind {
+                if name.as_str() == "value" { *name = MARK.to_string(); }
+            }
+            continue;
+        }
+        let mut subqueries = Vec::new();
+        views::children(x, &mut pending, &mut subqueries);
+    }
+    let clause = expression(&e)?.replace(&quote(MARK), "VALUE");
+    Some(if pretty && matches!(e.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
+        format!("CHECK {}",clause)
+    } else { format!("CHECK ({})",clause) })
+}
+
 pub(super) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<String> {
     let mut out = match &r.test {
         constraints::Test::Check(expr) => {
@@ -1292,7 +1346,7 @@ impl Engine {
                     }
                     if name == "pg_constraint" {
                         for (i,(key,e)) in d.checks.iter().enumerate() {
-                            rows.push(&[("oid",id(oid.wrapping_mul(65536).wrapping_add(i as u32))),("conname",text(key)),
+                            rows.push(&[("oid",id(domain_check_oid(oid,i).unwrap_or(0))),("conname",text(key)),
                                 ("connamespace",id(t.schema)),("contype",text("c")),("convalidated",B(true)),("conrelid",id(0)),
                                 ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(e).map_or(N,Value::Text))]);
                         }

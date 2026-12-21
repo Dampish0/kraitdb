@@ -721,6 +721,70 @@ C 5245564f4b4500
 C 44524f5020524f4c4500
 S 69735f737570657275736572006f6e00
 Z 49
+-- scope setup
+C 435245415445205441424c4500
+C 435245415445205441424c4500
+Z 49
+-- entry in outer join
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_ja"', 'D': 'There is an entry for table "proto_ja", but it cannot be referenced from this part of the query.', 'P': '65'}
+Z 49
+-- entry by alias
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_ja"', 'P': '8', 'H': 'Perhaps you meant to reference the table alias "a".'}
+Z 49
+-- entry by alias outer
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_ja"', 'P': '16', 'H': 'Perhaps you meant to reference the table alias "a".'}
+Z 49
+-- entry needs lateral
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_ja"', 'D': 'There is an entry for table "proto_ja", but it cannot be referenced from this part of the query.', 'P': '33', 'H': 'To reference that table, you must mark this subquery with LATERAL.'}
+Z 49
+-- aliased entry needs lateral
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_ja"', 'D': 'There is an entry for table "a", but it cannot be referenced from this part of the query.', 'P': '35', 'H': 'To reference that table, you must mark this subquery with LATERAL.'}
+Z 49
+-- aliased entry in outer join
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_ja"', 'D': 'There is an entry for table "a", but it cannot be referenced from this part of the query.', 'P': '67'}
+Z 49
+-- joined entry needs lateral
+E {'S': 'ERROR', 'C': '42P01', 'M': 'invalid reference to FROM-clause entry for table "proto_jb"', 'D': 'There is an entry for table "proto_jb", but it cannot be referenced from this part of the query.', 'P': '55', 'H': 'To reference that table, you must mark this subquery with LATERAL.'}
+Z 49
+-- scope cleanup
+C 44524f50205441424c4500
+Z 49
+-- startup timezone reset
+TimeZone Europe/Stockholm
+T [('TimeZone', False, 0, 25, -1, -1, 0)]
+D 0001000000104575726f70652f53746f636b686f6c6d
+C 53484f5700
+Z 49
+C 53455400
+S 54696d655a6f6e6500417369612f546f6b796f00
+Z 49
+C 524553455400
+S 54696d655a6f6e65004575726f70652f53746f636b686f6c6d00
+Z 49
+T [('TimeZone', False, 0, 25, -1, -1, 0)]
+D 0001000000104575726f70652f53746f636b686f6c6d
+C 53484f5700
+Z 49
+C 53455400
+S 54696d655a6f6e6500417369612f546f6b796f00
+Z 49
+C 524553455400
+S 54696d655a6f6e65004575726f70652f53746f636b686f6c6d00
+Z 49
+T [('TimeZone', False, 0, 25, -1, -1, 0)]
+D 0001000000104575726f70652f53746f636b686f6c6d
+C 53484f5700
+Z 49
+C 53455400
+S 54696d655a6f6e6500417369612f546f6b796f00
+Z 49
+C 53455400
+S 54696d655a6f6e65004575726f70652f53746f636b686f6c6d00
+Z 49
+T [('TimeZone', False, 0, 25, -1, -1, 0)]
+D 0001000000104575726f70652f53746f636b686f6c6d
+C 53484f5700
+Z 49
 -- atomic
 T [('count', False, 0, 20, 8, -1, 0)]
 D 0001000000023130
