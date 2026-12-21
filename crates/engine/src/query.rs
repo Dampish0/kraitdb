@@ -214,6 +214,7 @@ impl Group {
 /// expression has the same value throughout the group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Plan {
+    marks: Vec<join::RowMark>,
     inputs: Vec<join::Input>,
     ctes: Vec<(usize, Plan)>,
     recursive: Option<Recursive>,
@@ -389,6 +390,115 @@ impl Plan {
         self.execute(&nested,row)
     }
 
+    fn qualify(&self,e:&Execution,outer:&[Value],parts:&[(store::Tid,Row)]) -> Result<Option<Row>,SqlError> {
+        let mut row = Vec::new();
+        let mut source = parts.iter();
+        for input in &self.inputs {
+            let Some(joined) = input.rejoin(e,outer,&mut source)? else { return Ok(None); };
+            row.extend(joined);
+        }
+        row.extend_from_slice(outer);
+        if let Some(f) = &self.filter {
+            if !is_true(&eval(e,f,&row,&[])?) { return Ok(None); }
+        }
+        Ok(Some(row))
+    }
+
+    /// Lock after sorting but before OFFSET/LIMIT. Preserve the identity
+    /// of each side of an inner join, even with duplicate projected rows.
+    fn locking(&self,e:&Execution,outer:&[Value],mut offset:usize,limit:usize) -> Result<Vec<Row>,SqlError> {
+        let db = e.engine;
+        if db.settings.read_only() {
+            return Err(SqlError::new("25006","cannot execute SELECT FOR UPDATE in a read-only transaction".to_string()));
+        }
+        // Candidates come from the ordinary join strategy, with WHERE
+        // bounds driving the first relation's access path. Only rows that
+        // survive sorting, OFFSET and LIMIT are locked below.
+        let mut filters = Vec::new();
+        for mark in &self.marks {
+            let t = db.input_table(mark.oid)?;
+            let mode = if mark.mode == 0 { locks::ACCESS } else { locks::ROW_SHARE };
+            db.tx()?.relation(t.oid,mode,locks::WAIT,&t.name)?;
+            let select = db.row_filter_as(t,"select",false,mark.who)?;
+            let update = if mark.mode != 0 { db.row_filter_as(t,"update",false,mark.who)? } else { None };
+            filters.push((t,select,update));
+        }
+        let keep = |n:usize,row:&Row| -> Result<bool,SqlError> {
+            let (_,select,update) = filters.get(n).ok_or_else(scalar::bad)?;
+            for f in select.iter().chain(update.iter()) { if !f.passes(db,row)? { return Ok(false); } }
+            Ok(true)
+        };
+        let load = |n:usize| -> Result<Vec<(store::Tid,Row)>,SqlError> {
+            let (t,_,_) = filters.get(n).ok_or_else(scalar::bad)?;
+            let path = match n {
+                0 if self.marks.len() == 1 => self.path(e,t),
+                0 => access::Path::choose(e,t,self.filter.as_ref(),&[]),
+                _ => access::Path::default(),
+            };
+            let mut rows = Vec::new();
+            path.scan(db,t,true,|tid,row| {
+                db.check_cancel()?;
+                if keep(n,&row)? { e.charge(&row)?; rows.push((tid,row)); }
+                Ok(true)
+            })?;
+            Ok(rows)
+        };
+        let mut candidates: Vec<Vec<(store::Tid,Row)>> = vec![Vec::new()];
+        let mut first = 0usize;
+        for input in &self.inputs {
+            let part = input.tracked(e,outer,first,&load,&keep)?;
+            first = first.checked_add(input.sources()).ok_or_else(scalar::bad)?;
+            let mut next = Vec::new();
+            for prefix in &candidates {
+                for (parts,_) in &part {
+                    db.check_cancel()?;
+                    let mut joined = prefix.clone();
+                    joined.extend(parts.iter().cloned());
+                    next.push(joined);
+                }
+            }
+            candidates = next;
+        }
+        let mut ordered = Vec::new();
+        for parts in candidates {
+            let Some(row) = self.qualify(e,outer,&parts)? else { continue; };
+            let mut keys = Vec::new();
+            for k in &self.sort { keys.push(eval(e,&k.bound,&row,&[])?); }
+            ordered.push((parts,row,keys));
+        }
+        if !self.sort.is_empty() { ordered.sort_by(|a,b|compare_keys(&a.2,&b.2,&self.sort)); }
+        let mut output = Vec::new();
+        'candidate: for (mut parts,mut row,_) in ordered {
+            db.check_cancel()?;
+            let mut changed = false;
+            for (mark,(tid,values)) in self.marks.iter().zip(parts.iter_mut()) {
+                if mark.mode == 0 { continue; }
+                let t = db.input_table(mark.oid)?;
+                let Some((_,replacement)) = db.tx()?.lock_row(t.oid,*tid,mark.mode,mark.how,&t.name)?
+                    else { continue 'candidate; };
+                if let Some(new) = replacement {
+                    for op in ["select","update"] {
+                        if let Some(f) = db.row_filter_as(t,op,false,mark.who)? {
+                            if !f.passes(db,&new)? { continue 'candidate; }
+                        }
+                    }
+                    *values = new;
+                    changed = true;
+                }
+            }
+            if changed {
+                let Some(fresh) = self.qualify(e,outer,&parts)? else { continue; };
+                row = fresh;
+            }
+            if offset != 0 { offset -= 1; continue; }
+            let mut values = Vec::new();
+            for t in &self.targets { values.push(eval(e,&t.bound,&row,&[])?); }
+            output.push(values);
+            if output.len() >= limit { break; }
+        }
+        Ok(output)
+    }
+
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut nested;
         let engine = if self.ctes.is_empty() && engine.missing.is_empty() {
@@ -404,9 +514,11 @@ impl Plan {
         if let Some(rec) = &self.recursive {
             return rec.execute(self.set.as_ref().ok_or_else(scalar::bad)?,engine,outer,usize::MAX);
         }
+        for input in &self.inputs { input.access(engine.engine)?; }
         let offset = eval_limit(engine, &self.offset, "OFFSET")?.unwrap_or(0);
         let limit = eval_limit(engine, &self.limit, "LIMIT")?.unwrap_or(usize::MAX);
         if limit == 0 { return Ok(Vec::new()); }
+        if !self.marks.is_empty() { return self.locking(engine,outer,offset,limit); }
         let grouped = !self.sets.is_empty();
         let mut groups = BTreeMap::new();
         let mut pending = Vec::new();
@@ -839,7 +951,21 @@ impl Engine {
         if let ([input],Some(f)) = (inputs.as_mut_slice(),filter.as_ref()) {
             if let Some(p) = input.projection() { p.push_filter(f); }
         }
-        Ok(Plan { group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
+        let mut marks = Vec::new();
+        if !s.locks.is_empty() {
+            if distinct.is_some() || !sets.is_empty() || !windows.is_empty() || !srfs.is_empty() || set.is_some() || s.with_ties {
+                return Err(SqlError::new("0A000","row locking requires individual result rows".to_string()));
+            }
+            for c in &s.locks {
+                for id in &c.targets {
+                    if !namespace.names.contains_key(&id.name) {
+                        return Err(SqlError::at("42P01",format!("relation \"{}\" in FOR UPDATE clause not found in FROM clause",id.name),id.position));
+                    }
+                }
+            }
+            for (input,item) in inputs.iter().zip(&s.from) { input.marks(self,item,&s.locks,&mut marks)?; }
+        }
+        Ok(Plan { marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {

@@ -156,6 +156,8 @@ struct Portal {
 }
 
 struct Session<'a> {
+    registry: &'a Registry,
+    stopped: Arc<AtomicBool>,
     batch: batch::Batch<'a>,
     skip: bool,
     statements: BTreeMap<String, Arc<Prepared>>,
@@ -241,9 +243,9 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
 }
 
 impl<'a> Session<'a> {
-    fn finish(&mut self, commit: bool, out: &mut Vec<u8>) -> Result<(), SqlError> {
+    fn finish(&mut self, stream:&Arc<TcpStream>, commit: bool, out: &mut Vec<u8>) -> Result<(), SqlError> {
         self.portals.clear();
-        self.batch.finish(commit)?;
+        self.batch.finish(commit,Some(stream))?;
         if std::mem::take(&mut self.batch.canceled_wait) {
             let warning = SqlError::new("01000", "canceling wait for synchronous replication due to user request".to_string())
                 .with_detail("The transaction has already committed locally, but might not have been replicated to the standby.".to_string());
@@ -323,7 +325,7 @@ impl<'a> Session<'a> {
     }
 
     /// Utility statements and SQL PREPARE share this path with simple Query.
-    fn run(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, stmt: &Statement,
+    fn run(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement,
            source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
         self.check(stmt)?;
         self.batch.settings.start()?;
@@ -335,7 +337,7 @@ impl<'a> Session<'a> {
                 }
                 let commit = self.batch.status != b'E' && matches!(stmt, Statement::Commit);
                 self.batch.status = b'I';
-                self.finish(commit, out)?;
+                self.finish(stream,commit, out)?;
                 if commit { "COMMIT" } else { "ROLLBACK" }
             }
             Statement::Prepare(name, types, inner) => {
@@ -379,7 +381,7 @@ impl<'a> Session<'a> {
                     return Err(SqlError::new("25006", "cannot execute COPY FROM in a read-only transaction".to_string()).into());
                 }
                 let mut context = None;
-                let result = copy::run(stream, out, &mut self.batch, spec, &mut context);
+                let result = copy::run(socket(stream)?, out, &mut self.batch, spec, &mut context);
                 self.context = context;
                 let count = result?;
                 return Ok(command(format!("COPY {}", count)));
@@ -398,7 +400,7 @@ impl<'a> Session<'a> {
     /// a procedural handler caught the denial: the outcome is discarded
     /// and the statement reruns once under the installer lease. Results
     /// are materialized first, so nothing from the first run was sent.
-    fn execute(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, stmt: &Statement, text: &str,
+    fn execute(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement, text: &str,
                mode: Option<&str>, args: Option<&[sql::Expr]>, params: Option<(&[u32], Vec<Value>)>)
         -> Result<(QueryResult, bool), Failure> {
         let mut retried = false;
@@ -411,6 +413,7 @@ impl<'a> Session<'a> {
                 (Some((oids, values)), None) => db.execute_params(stmt, oids, values.clone()),
                 (None, _) => db.execute(stmt),
             };
+            db.clear_probe();
             if result.is_err() && !retried && db.snapshot_denied() {
                 drop(db.error_notices());
                 retried = true;
@@ -425,7 +428,7 @@ impl<'a> Session<'a> {
         }
     }
 
-    fn emit(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, result: &QueryResult, formats: &[i16],
+    fn emit(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, result: &QueryResult, formats: &[i16],
             next: &mut usize, limit: i32, simple: bool, last: bool) -> Response {
         if *next == 0 {
             for notice in &result.notices {
@@ -438,12 +441,12 @@ impl<'a> Session<'a> {
         for values in result.rows.iter().skip(*next).take(max) {
             self.batch.check_cancel()?;
             row(out, result, next.saturating_add(count), values, formats)?;
-            flush_large(stream, out)?;
+            flush_large(socket(stream)?, out)?;
             count = count.saturating_add(1);
         }
         // The last simple-query tag waits for commit. Delivery failures
         // before that point must still roll back earlier writes.
-        if simple && last && self.batch.status == b'I' { self.finish(true, out)?; }
+        if simple && last && self.batch.status == b'I' { self.finish(stream,true, out)?; }
         *next = next.saturating_add(count);
         if count == max {
             wire::put_empty(out, b's');
@@ -455,15 +458,16 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    fn dispatch(&mut self, stream: &mut TcpStream, out: &mut Vec<u8>, msg: Frontend) -> Response {
+    fn dispatch(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, msg: Frontend) -> Response {
         match msg {
             Frontend::Query(text) => {
                 self.statements.remove("");
                 self.portals.remove("");
+                self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
                 let statements = statements(&self.text)?;
                 if statements.is_empty() {
-                    if self.batch.status == b'I' { self.finish(true, out)?; }
+                    if self.batch.status == b'I' { self.finish(stream,true, out)?; }
                     wire::put_empty_query_response(out);
                 }
                 // Classify each statement by its own text. If the lexical
@@ -480,6 +484,7 @@ impl<'a> Session<'a> {
                 }
             }
             Frontend::Parse(name, text, types) => {
+                self.registry.running(self.batch.settings.pid, &text);
                 self.text = text;
                 if name.is_empty() { self.statements.remove(""); }
                 let mut stmts = statements(&self.text)?;
@@ -507,6 +512,7 @@ impl<'a> Session<'a> {
             Frontend::Execute(name, limit) => {
                 let mut p = self.portals.remove(&name).ok_or_else(|| no_portal(&name))?;
                 let prepared = &p.prepared;
+                self.registry.running(self.batch.settings.pid, &prepared.text);
                 self.text = prepared.text.clone();
                 let mut keep = true;
                 if let Some(stmt) = &prepared.statement {
@@ -537,25 +543,26 @@ impl<'a> Session<'a> {
             }
             Frontend::Sync => {
                 self.skip = false;
-                if self.batch.status == b'I' { self.finish(true, out)?; }
+                if self.batch.status == b'I' { self.finish(stream,true, out)?; }
             }
             Frontend::Flush | Frontend::CopyDone | Frontend::CopyFail(_) | Frontend::CopyData(_) => {}
             Frontend::Terminate => return Err(Failure::End),
             Frontend::Unknown(tag) => {
-                fatal(stream, "08P01", &format!("invalid frontend message type {}", tag))?;
+                fatal(socket(stream)?, "08P01", &format!("invalid frontend message type {}", tag))?;
                 return Err(Failure::End);
             }
         }
         Ok(())
     }
 
-    fn exchange(&mut self, stream: &mut TcpStream) -> Response {
-        let mut out = stream.batch();
+    fn exchange(&mut self, stream: &mut Arc<TcpStream>) -> Response {
+        let mut out = socket(stream)?.batch();
         let mut reported = self.batch.settings.clone();
         loop {
-            let (tag, body) = frame(stream)?;
+            let (tag, body) = frame(socket(stream)?)?;
             if self.skip && tag != b'S' && tag != b'X' { continue; }
             self.batch.cancel.store(false, Ordering::Relaxed);
+            if self.stopped.load(Ordering::Acquire) { return Err(Failure::End); }
             self.context = None;
             let decoded = wire::decode(tag, &body);
             drop(body);
@@ -563,6 +570,7 @@ impl<'a> Session<'a> {
                 Ok(msg) => self.dispatch(stream, &mut out, msg),
                 Err(e) => Err(e.into()),
             };
+            if self.stopped.load(Ordering::Acquire) { return Err(Failure::End); }
             let failed = match result {
                 Ok(()) => false,
                 Err(Failure::Sql(error)) => {
@@ -571,7 +579,7 @@ impl<'a> Session<'a> {
                         error.message = "canceling statement due to statement timeout".to_string();
                     }
                     let mut error = if self.batch.recoverable() { error } else {
-                        self.finish(false, &mut out).err().unwrap_or(error)
+                        self.finish(stream,false, &mut out).err().unwrap_or(error)
                     };
                     if let Some((detail,context)) = error.detail.as_deref().and_then(|d| d.split_once("\nCONTEXT:  ")) {
                         self.context = Some(context.to_string());
@@ -589,21 +597,29 @@ impl<'a> Session<'a> {
             }
             reported = self.batch.settings.clone();
             if tag == b'Q' || tag == b'S' {
+                self.registry.idle(self.batch.settings.pid, self.batch.status, self.batch.writer_xid(),
+                    self.batch.settings.application_name());
                 wire::put_ready_for_query(&mut out, self.batch.status);
             }
             if failed || matches!(tag, b'Q' | b'S' | b'H') || out.len() >= OUTPUT_LIMIT {
-                stream.flush_batch(&mut out,false)?;
+                socket(stream)?.flush_batch(&mut out,false)?;
             }
         }
     }
+}
+
+// Only a running statement shares the socket for a non-consuming
+// disconnect probe. The protocol is its sole owner again before I/O.
+fn socket(stream:&mut Arc<TcpStream>) -> Result<&mut TcpStream,Failure> {
+    Arc::get_mut(stream).ok_or_else(||Failure::Connection(io::Error::from(io::ErrorKind::Other)))
 }
 
 fn command(tag: String) -> QueryResult {
     QueryResult { tag, typed_rows: Vec::new(), rows: Vec::new(), columns: None, notices: Vec::new() }
 }
 
-pub(super) fn messages(stream: &mut TcpStream, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32) -> io::Result<()> {
-    let mut session = Session {
+pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
+    let mut session = Session { registry, stopped,
         batch: batch::Batch::new(shared, cancel, admin), skip: false,
         portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
     };

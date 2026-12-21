@@ -1,0 +1,150 @@
+# Transaction locks
+
+On a snapshot-enabled primary, plain DML executes against a
+[private image](mvcc.md) (see "What runs privately" below). A
+transaction can hold locks while idle
+between messages. COMMIT retains them until the local decision is
+durable and published. Synchronous replication waits come afterward.
+ROLLBACK and disconnect release them without installing private edits.
+
+## SQL
+
+```sql
+BEGIN;
+SET lock_timeout = '500ms';
+SELECT id FROM jobs ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+-- Process the returned job and delete it in this transaction.
+COMMIT;
+```
+
+All four strengths accept OF with a list of table names or aliases,
+NOWAIT or SKIP LOCKED. Use a separate clause for each strength.
+The following table shows which requests must wait for another owner.
+
+| Requested | KEY SHARE | SHARE | NO KEY UPDATE | UPDATE |
+|---|---|---|---|---|
+| KEY SHARE | | | | wait |
+| SHARE | | | wait | wait |
+| NO KEY UPDATE | | wait | wait | wait |
+| UPDATE | wait | wait | wait | wait |
+
+DELETE and updates targeting columns of eligible unique keys take
+UPDATE. Other updates take NO KEY UPDATE. Foreign key probes take
+KEY SHARE on a matching parent. Unique index keys are reserved in
+encoded order for each changed row, including released keys. NULLs
+participate only for NULLS NOT DISTINCT. Once a reservation is granted,
+the check uses the latest committed owner plus the transaction's
+own edits. Deferred constraints are validated before claiming the
+installer so conflicting parents can still commit or roll back. A
+duplicate raises `23505`. Missing parents and referenced
+deletes raise `23503`.
+
+LOCK TABLE supports PostgreSQL's eight table modes and NOWAIT in
+explicit transactions. The default is ACCESS EXCLUSIVE. Ordinary
+scans request ACCESS SHARE, locking scans ROW SHARE and modifications
+ROW EXCLUSIVE. Schema changes take a coarse database-wide barrier.
+Serialized operations exclude private writers before claiming the
+physical installer. SERIALIZABLE takes this path. There is no SSI.
+
+## What runs privately
+
+Private execution covers plain INSERT, UPDATE and DELETE (including
+RETURNING and FROM/USING sources), SELECT with a locking clause, LOCK
+TABLE, and foreign key and unique checks on those statements. Every
+other write runs on the serialized path, holding exclusive writer
+admission through transaction end. That includes ON CONFLICT upserts,
+any statement that fires a trigger, writes through views, referential
+actions (CASCADE, SET NULL, SET DEFAULT), `nextval` and serial or
+identity defaults, TRUNCATE, COPY FROM, DO, CALL, effectful
+functions, row security policies that call them, SERIALIZABLE
+transactions and DDL. The classifier errs toward serializing.
+
+A READ COMMITTED write set may use a quarter of `KRAIT_SNAPSHOT_BYTES`.
+All private sets share one pool of that budget, separate from the
+published image's meter, so a large writer cannot disable the reader
+image. The size counts COW leaves plus an estimate for the edit
+journal and replay log. A statement that would exceed the allowance is
+rolled back to its start and run again on the serialized path. Earlier
+private edits and savepoints carry over, so the client sees no error.
+REPEATABLE READ sets are charged to the pool but not capped, because
+switching paths from a stale cut would raise `40001`. A switch must
+wait for other private writers to finish; if one of them waits on a
+row the switching transaction holds, the deadlock detector raises
+`40P01` in one of them.
+
+## Execution
+
+* READ COMMITTED chooses candidates on a statement cut. After a
+  conflicting commit the executor follows the logical row ID, discards
+  deleted candidates and checks policies and predicates again. UPDATE
+  evaluates assignments against the replacement and original FROM
+  source. A locking query uses the ordinary join strategy: WHERE bounds
+  choose the first relation's index path and an equality to a later
+  relation's indexed column probes that index. Other joined relations
+  use a nested loop. The executor retains each input TID, recomputes ON
+  and USING with the updated lock targets and locks only sorted
+  candidates that it returns, before counting OFFSET or LIMIT. Skipped
+  rows do not count toward either.
+* A transaction that already holds a row lock can request a stronger
+  mode. The stronger grant is added beside the weaker one and waits for
+  conflicting owners, so a NO KEY UPDATE followed by DELETE or a key
+  change blocks a foreign key probe, as in PostgreSQL. A weaker request
+  that the held mode covers returns immediately.
+* REPEATABLE READ raises `40001` for conflicting updates, including
+  changes that preserve the tuple bytes. A moved tuple keeps its ID.
+  Delete followed by insertion never revives a deleted ID.
+* A savepoint remembers the private change count and a position in the
+  lock grant history. Rolling back removes later grants, including
+  upgrades, and restores the earlier modes. A switch to serialized
+  execution retains coarse admission through transaction end.
+
+## Waiting and observability
+
+One mutex protects the queues and wait graph. Each waiting session
+has one outstanding request. Incompatible predecessors block a new
+request except when a conversion already blocks that predecessor.
+Each queued request has a condition variable. Releasing a lock
+wakes eligible waiters on that resource. Timed waits release the mutex. Cancellation and
+socket checks run outside it. NOWAIT and lock_timeout raise `55P03`.
+Cancellation and statement_timeout raise `57014`. Zero disables
+lock_timeout. Negative timeouts and a zero deadlock_timeout raise
+`22023` as in PostgreSQL. The commit-time wait for the installer also
+honours cancellation and disconnect. After deadlock_timeout (default one second), a waiter
+walks current blocker edges under the mutex. A cycle returning to the
+waiter raises `40P01` and removes that request before waking peers.
+
+pg_locks exposes relation, tuple and unique-key grants and requests,
+with pid, mode and granted. This is a diagnostic subset. Tuple page
+uses the logical slot when representable. Unique-key rows identify
+the index. Internal schema and writer admission are omitted. These
+rows do not reproduce PostgreSQL's physical tuple or XID fields.
+Lock waiters have wait_event_type = 'Lock' in pg_stat_activity, with
+wait_event `tuple` for rows, `transactionid` for unique keys and
+`relation` for tables; PostgreSQL usually reports a lone row waiter as
+`transactionid`. A private write set gets its transaction ID when it is
+installed at commit, so its backend_xid is NULL until then; serialized
+writers report theirs at once. Monitoring queries on pg_stat_activity
+and pg_cancel_backend/pg_terminate_backend skip the schema lock, so an
+operator can stop a session that queued DDL is waiting behind.
+
+## Limits
+
+Locking SELECT materializes the joined candidates before locking.
+Joins without an index probe are nested loops. Outer joins, derived
+sources, grouped queries, windows, DISTINCT, set operations and WITH
+TIES in locking queries can raise `0A000`. A read-only transaction
+cannot lock rows (`25006`). Some key assignments take a stronger
+mode than needed. Serialized statements (listed above) exclude every
+private writer for the rest of their transaction. A READ COMMITTED
+refresh after a concurrent commit restages all earlier private edits
+on the new image, so a long RC transaction that refreshes often costs
+O(N²) in its edit count. Unique and foreign key checks against a
+newer root reuse one overlay per root and stage only new edits. A switch
+from a stale RR cut to the physical transaction can raise `40001`
+on unrelated changes. The classifier remains conservative around
+effectful definitions. The lock table is process-local and unsharded.
+
+Run `tests/isolation/run.py` against a disposable cluster, followed by
+`tests/isolation/admission.py` on Krait. The latter also drains 1,000
+jobs with eight clients. The crash harness's `writers` mode kills a
+server with queued updates and checks the recovered state twice.

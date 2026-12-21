@@ -15,7 +15,7 @@ pub enum Statement {
     Temporary(CreateTable, OnCommit),
     TableAs(CreateTable, Option<OnCommit>, Vec<Ident>, Box<Select>, bool),
     Call(Expr),
-    LockShare(Vec<QualifiedName>),
+    LockTable(Vec<QualifiedName>,u8,bool),
     Owner(QualifiedName, bool, String),
     CreateSchema(String, bool, Option<String>),
     DropSchema(Vec<String>, bool, bool),
@@ -368,8 +368,18 @@ pub struct Cte {
     pub query: Box<Select>,
 }
 
+/// Strength increases from KEY SHARE through UPDATE.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowLock {
+    pub strength: u8,
+    pub targets: Vec<Ident>,
+    pub nowait: bool,
+    pub skip: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Select {
+    pub locks: Vec<RowLock>,
     pub with_ties: bool,
     pub ctes: Vec<Cte>,
     pub set: Option<Box<Compound>>,

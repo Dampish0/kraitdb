@@ -12,7 +12,7 @@ fn start(args: &[&str], current: u32) -> Result<(Option<String>, u64, u32), SqlE
     let mut slot = None;
     if fields.peek().map_or(false, |s| s.eq_ignore_ascii_case("slot")) {
         fields.next();
-        let name = *fields.next().ok_or_else(bad)?;
+        let name = fields.next().ok_or_else(bad)?.trim_matches('"');
         if !slot_name(name) { return Err(bad()); }
         slot = Some(name.to_string());
     }
@@ -51,6 +51,7 @@ fn status(node: &Node, pid: u32, sock: &mut TcpStream) -> Result<bool, SqlError>
         let mut s = node.lock()?;
         let p = s.peers.get_mut(&pid).ok_or_else(bad)?;
         if write > p.sent || flush < p.flush || apply < p.apply { return Err(bad()); }
+        p.reply = now();
         p.write = write;
         p.flush = flush;
         p.apply = apply;
@@ -88,7 +89,7 @@ fn stream(node: &Node, sock: &mut TcpStream, pid: u32, app: &str, args: &[&str])
     }
     if at > s.end { return Err(error("requested WAL position is ahead of primary")); }
     if at < s.end && File::open(segment(&node.dir, at)).is_err() { return Err(removed(at)); }
-    s.peers.insert(pid, Peer { application: app.replace('\t', " ").replace('\n', " "), addr,
+    s.peers.insert(pid, Peer { reply: 0, application: app.replace('\t', " ").replace('\n', " "), addr,
         slot, sent: at, write: 0, flush: 0, apply: 0, keep: at });
     drop(s);
     send(sock, b'W', &[0,0,0])?;
@@ -122,11 +123,17 @@ fn command(node: &Node, host: &dyn Host, sock: &mut TcpStream, pid: u32, app: &s
     let (first, args) = words.split_first().ok_or_else(bad)?;
     let cmd = first.to_ascii_uppercase();
     let s = node.lock()?;
-    if s.meta.received.is_some() { return Err(error("cascading replication is not supported")); }
+    let standby = s.meta.received.is_some();
     let h = s.meta.history.clone();
     let end = s.end;
     drop(s);
     match cmd.as_str() {
+        "SHOW" if args.first().map_or(false, |s| s.eq_ignore_ascii_case("data_directory_mode")) =>
+            result(sock, "SHOW", &[("data_directory_mode",25)], &[Some(b"0700")]),
+        "SHOW" if args.first().map_or(false, |s| s.eq_ignore_ascii_case("wal_segment_size")) =>
+            result(sock, "SHOW", &[("wal_segment_size",25)], &[Some(b"1MB")]),
+        "SET" if text.to_ascii_lowercase().contains("statement_timeout") ||
+            text.to_ascii_lowercase().contains("search_path") => send(sock, b'C', b"SET\0"),
         "IDENTIFY_SYSTEM" if args.is_empty() => result(sock, &cmd,
             &[("systemid",25), ("timeline",23), ("xlogpos",25), ("dbname",25)],
             &[Some(h.id.to_string().as_bytes()), Some(h.timeline().to_string().as_bytes()),
@@ -138,26 +145,67 @@ fn command(node: &Node, host: &dyn Host, sock: &mut TcpStream, pid: u32, app: &s
             for byte in h.text(tli)?.bytes() { hex.push_str(&format!("{:02x}", byte)); }
             result(sock, &cmd, &[("filename",25), ("content",17)], &[Some(file.as_bytes()), Some(hex.as_bytes())])
         }
-        "CREATE_REPLICATION_SLOT" if args.len() == 2 && args.get(1).map_or(false, |v| v.eq_ignore_ascii_case("physical")) => {
-            let name = *args.first().ok_or_else(bad)?;
-            let pos = node.slot(name, true)?;
+        "CREATE_REPLICATION_SLOT" if args.iter().any(|v| v.eq_ignore_ascii_case("physical")) => {
+            let name = args.first().ok_or_else(bad)?.trim_matches('"');
+            if !slot_name(name) { return Err(bad()); }
+            let pos = if args.get(1).map_or(false, |v| v.eq_ignore_ascii_case("temporary")) {
+                let mut s = node.lock()?;
+                if s.meta.slots.contains_key(name) || s.temporary.values().any(|v| v == name) {
+                    return Err(error("replication slot already exists"));
+                }
+                s.temporary.insert(pid, name.to_string());
+                end
+            } else { node.slot(name, true)? };
             result(sock, &cmd, &[("slot_name",25), ("consistent_point",25), ("snapshot_name",25), ("output_plugin",25)],
                 &[Some(name.as_bytes()), Some(lsn(pos).as_bytes()), None, None])
         }
         "DROP_REPLICATION_SLOT" if args.len() == 1 => {
-            node.slot(args.first().ok_or_else(bad)?, false)?;
+            node.slot(args.first().ok_or_else(bad)?.trim_matches('"'), false)?;
             send(sock, b'C', b"DROP_REPLICATION_SLOT\0")
         }
         "START_REPLICATION" => {
-            stream(node, sock, pid, app, args)?;
+            // PostgreSQL clients never send PHYSICAL. Only a request for
+            // exactly the pending -X stream range claims it; every other
+            // request (pg_receivewal, walreceiver) is an ordinary sender.
+            let physical = args.iter().any(|a| a.eq_ignore_ascii_case("physical"));
+            let claimed = match start(args, h.timeline()) {
+                Ok((slot, at, tli)) if !physical => standard::claim(node, pid, at, tli)?.map(|id| (id, slot, at)),
+                _ => None,
+            };
+            if let Some((id, slot, at)) = claimed {
+                standard::stream(node, sock, pid, id, slot, at)?;
+            } else {
+                if standby { return Err(error("cascading replication is not supported")); }
+                stream(node, sock, pid, app, args)?;
+            }
             send(sock, b'C', b"START_REPLICATION\0")
         }
-        "BASE_BACKUP" => backup::send_backup(host, node, pid, sock),
+        "BASE_BACKUP" if !args.is_empty() => {
+            let res = standard::backup(host, node, pid, sock, text);
+            if res.is_err() {
+                // A failed backup's WAL range is never streamed.
+                let mut s = node.lock()?;
+                if s.transfer.as_ref().map_or(false, |t| t.pid == pid) { s.transfer = None; }
+            }
+            res
+        }
+        "BASE_BACKUP" if !standby => backup::send_backup(host, node, pid, sock),
         _ => Err(SqlError::new("42601", "invalid replication command".to_string())),
     }
 }
 
 pub fn serve(node: &Node, host: &dyn Host, sock: &mut TcpStream, pid: u32, app: &str, db: Option<&str>)
+    -> Result<(), SqlError> {
+    let res = serve_inner(node, host, sock, pid, app, db);
+    let mut s = node.lock()?;
+    s.temporary.remove(&pid);
+    // A streaming backup ends with either of its connections.
+    if s.transfer.as_ref().map_or(false, |t| t.pid == pid || t.claimed == Some(pid)) { s.transfer = None; }
+    drop(s);
+    res
+}
+
+fn serve_inner(node: &Node, host: &dyn Host, sock: &mut TcpStream, pid: u32, app: &str, db: Option<&str>)
     -> Result<(), SqlError> {
     sock.set_write_timeout(Some(Duration::from_secs(30))).map_err(io)?;
     loop {
@@ -167,12 +215,16 @@ pub fn serve(node: &Node, host: &dyn Host, sock: &mut TcpStream, pid: u32, app: 
             Ok(wire::Frontend::Query(text)) => text,
             _ => return Err(bad()),
         };
+        node.sessions.running(pid, &text);
         let res = command(node, host, sock, pid, app, db, &text);
         let mut s = node.lock()?;
         s.peers.remove(&pid);
         s.backups.remove(&pid);
         drop(s);
-        res?;
+        if let Err(e) = res {
+            eprintln!("replication command {} failed: {}", text.split_whitespace().next().unwrap_or(""), e.message);
+            return Err(e);
+        }
         send(sock, b'Z', b"I")?;
     }
 }

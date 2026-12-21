@@ -187,7 +187,10 @@ impl Engine {
     fn matches_key(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
         -> Result<Vec<(Tid,Row)>,SqlError> {
         let key = slots(t,columns)?;
-        let tx = self.tx()?;
+        let current = self.tx()?;
+        current.relation(t.oid,locks::ROW_SHARE,locks::WAIT,&t.name)?;
+        let latest = current.constraint_view(t.oid)?;
+        let tx = latest.as_ref().unwrap_or(&current);
         let mut rows = Vec::new();
         if let Some(ix) = t.indexes.iter().find(|x| prefix(x,&key) && (!parent || x.spec.unique && x.keys.len() == key.len())) {
             let mut probe = Vec::new();
@@ -198,11 +201,24 @@ impl Engine {
                 let Some(v) = access::compatible(v.clone(),ty) else { return Ok(rows); };
                 probe.push(v);
             }
-            tx.range(ix.oid,btree::Bound::Included(&probe),btree::Bound::Included(&probe),btree::Direction::Forward,|_,tid| {
+            let probed = tx.range(ix.oid,btree::Bound::Included(&probe),btree::Bound::Included(&probe),btree::Direction::Forward,|_,tid| {
                 self.check_cancel()?;
+                if parent {
+                    let Some((id,replacement)) = tx.lock_row(t.oid,tid,locks::KEY_SHARE,locks::WAIT,&t.name)?
+                        else { return Ok(true); };
+                    if let Some(row) = replacement {
+                        if !same(&project(t,columns,&row)?,values)? { return Ok(true); }
+                        rows.push((id,row));
+                        return Ok(false);
+                    }
+                }
                 rows.push((tid,tx.get(t.oid,tid)?.ok_or_else(no_transaction)?));
                 Ok(!parent)
-            })?;
+            });
+            // A probe on the latest view that had to leave private
+            // execution denies the transaction itself, so it reruns.
+            if latest.as_ref().map_or(false,Txn::denied) { current.deny(); }
+            probed?;
         } else {
             if parent { return Err(SqlError::new("42830","missing referenced index".to_string())); }
             tx.visit(t.oid,|tid,row| {
@@ -503,7 +519,17 @@ impl Engine {
         Ok(result)
     }
 
-    /// The single writer sees the final state after a swap or repair. A
+    /// Validate under logical locks before claiming the installer. A
+    /// successful check retains the row and key grants until publication.
+    pub fn validate_private(&mut self,client:locks::Client) -> Result<(),SqlError> {
+        if self.timing.pending.is_empty() { return Ok(()); }
+        self.participate(client,false)?;
+        let result = self.recheck(true);
+        self.clear_probe();
+        result
+    }
+
+    /// The transaction sees the final state after a swap or repair. A
     /// constraint dropped before the check no longer appears in the catalog.
     pub(super) fn recheck(&mut self,commit:bool) -> Result<(),SqlError> {
         if self.timing.pending.is_empty() { return Ok(()); }

@@ -71,47 +71,118 @@ row: 0
 tag: SHOW
 
 === #13 (line 15)
+SET statement_timeout = -1;
+--
+ERROR 22023 -1 ms is outside the valid range for parameter "statement_timeout" (0 ms .. 2147483647 ms)
+
+=== #14 (line 16)
+SET lock_timeout = -1;
+--
+ERROR 22023 -1 ms is outside the valid range for parameter "lock_timeout" (0 ms .. 2147483647 ms)
+
+=== #15 (line 17)
+SET lock_timeout = '-1s';
+--
+ERROR 22023 -1000 ms is outside the valid range for parameter "lock_timeout" (0 ms .. 2147483647 ms)
+
+=== #16 (line 18)
+SET lock_timeout = '3000000s';
+--
+ERROR 22023 invalid value for parameter "lock_timeout": "3000000s"
+
+=== #17 (line 19)
+SET lock_timeout = '250ms';
+--
+tag: SET
+
+=== #18 (line 20)
+SHOW lock_timeout;
+--
+columns: lock_timeout (text 25)
+row: 250ms
+tag: SHOW
+
+=== #19 (line 21)
+RESET lock_timeout;
+--
+tag: RESET
+
+=== #20 (line 22)
+SET deadlock_timeout = 0;
+--
+ERROR 22023 0 ms is outside the valid range for parameter "deadlock_timeout" (1 ms .. 2147483647 ms)
+
+=== #21 (line 23)
+SET deadlock_timeout = '-2s';
+--
+ERROR 22023 -2000 ms is outside the valid range for parameter "deadlock_timeout" (1 ms .. 2147483647 ms)
+
+=== #22 (line 24)
+SET deadlock_timeout = '2s';
+--
+tag: SET
+
+=== #23 (line 25)
+SHOW deadlock_timeout;
+--
+columns: deadlock_timeout (text 25)
+row: 2s
+tag: SHOW
+
+=== #24 (line 26)
+RESET deadlock_timeout;
+--
+tag: RESET
+
+=== #25 (line 27)
+SHOW deadlock_timeout;
+--
+columns: deadlock_timeout (text 25)
+row: 1s
+tag: SHOW
+
+=== #26 (line 28)
 SET search_path TO public;
 --
 tag: SET
 
-=== #14 (line 16)
+=== #27 (line 29)
 SHOW search_path;
 --
 columns: search_path (text 25)
 row: public
 tag: SHOW
 
-=== #15 (line 17)
+=== #28 (line 30)
 SET application_name='types';
 --
 tag: SET
 
-=== #16 (line 18)
+=== #29 (line 31)
 SHOW application_name;
 --
 columns: application_name (text 25)
 row: types
 tag: SHOW
 
-=== #17 (line 19)
+=== #30 (line 32)
 UPDATE m_setting SET d=d+1;
 --
 tag: UPDATE 1
 
-=== #18 (line 20)
+=== #31 (line 33)
 SELECT d FROM m_setting ORDER BY d;
 --
 columns: d (date 1082)
 row: 2024-05-02
 tag: SELECT 1
 
-=== #19 (line 21)
+=== #32 (line 34)
 SHOW unknown_setting;
 --
 ERROR 42704 unrecognized configuration parameter "unknown_setting"
 
-=== #20 (line 22)
+=== #33 (line 35)
 DROP TABLE m_setting;
 --
 tag: DROP TABLE

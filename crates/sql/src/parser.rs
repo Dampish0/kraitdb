@@ -1200,7 +1200,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let name = self.qualified_name()?;
                 Ok(Statement::Select(Select {
-                    with_ties:false, ctes: Vec::new(),
+                    locks:Vec::new(), with_ties:false, ctes: Vec::new(),
                     set: None,
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
@@ -1224,11 +1224,20 @@ impl<'a> Parser<'a> {
                 self.eat_kw("table");
                 let mut names = vec![self.qualified_name()?];
                 while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
-                self.expect_kw("in")?;
-                self.expect_kw("access")?;
-                self.expect_kw("share")?;
-                self.expect_kw("mode")?;
-                Ok(Statement::LockShare(names))
+                let mode = if self.eat_kw("in") {
+                    let m = if self.eat_kw("access") {
+                        if self.eat_kw("share") { 0 } else { self.expect_kw("exclusive")?; 7 }
+                    } else if self.eat_kw("row") {
+                        if self.eat_kw("share") { 1 } else { self.expect_kw("exclusive")?; 2 }
+                    } else if self.eat_kw("share") {
+                        if self.eat_kw("update") { self.expect_kw("exclusive")?; 3 }
+                        else if self.eat_kw("row") { self.expect_kw("exclusive")?; 5 }
+                        else { 4 }
+                    } else { self.expect_kw("exclusive")?; 6 };
+                    self.expect_kw("mode")?;
+                    m
+                } else { 7 };
+                Ok(Statement::LockTable(names,mode,self.eat_kw("nowait")))
             }
             "comment" => {
                 self.bump();
@@ -1938,12 +1947,23 @@ impl<'a> Parser<'a> {
                     query.with_ties = true;
                 } else { self.expect_kw("only")?; }
                 limit = Some(Some(count));
+            } else if self.eat_kw("for") {
+                let strength = if self.eat_kw("key") { self.expect_kw("share")?; 0 }
+                    else if self.eat_kw("share") { 1 }
+                    else if self.eat_kw("no") { self.expect_kw("key")?; self.expect_kw("update")?; 2 }
+                    else { self.expect_kw("update")?; 3 };
+                let mut targets = Vec::new();
+                if self.eat_kw("of") {
+                    targets.push(self.col_id()?);
+                    while self.eat(&TokenKind::Comma) { targets.push(self.col_id()?); }
+                }
+                let nowait = self.eat_kw("nowait");
+                let skip = !nowait && self.eat_kw("skip");
+                if skip { self.expect_kw("locked")?; }
+                query.locks.push(RowLock { strength,targets,nowait,skip });
             } else {
                 break;
             }
-        }
-        if self.is_kw("for") {
-            return Err(unsupported("row locking clauses", self.start()));
         }
         if !order_by.is_empty() { query.order_by = order_by; }
         if let Some(l) = limit { query.limit = l; }

@@ -26,8 +26,10 @@ enum Ddl {
 /// Statement boundary. The anchor rejects a stale mark from a discarded branch.
 #[derive(Clone, Copy)]
 pub struct Mark {
+    pub(crate) intents: usize,
+    pub(crate) locks: usize,
     changes: (usize,usize,bool),
-    temporary: usize,
+    pub(crate) temporary: usize,
     xid: u64,
     depth: usize,
     anchor: Option<u64>,
@@ -36,6 +38,8 @@ pub struct Mark {
 /// Explicitly commit or abort. Abandoning a writer leaves recovery in
 /// charge of its undo chain and prevents any further work on this handle.
 pub struct Txn {
+    pub locks: Option<crate::locks::Client>,
+    pub(crate) private: crate::private::Writes,
     pub temp: crate::Temporary,
     pub(crate) snapshot: Option<crate::SnapshotGuard>,
     sequence_root: Option<crate::SnapshotGuard>,
@@ -94,14 +98,14 @@ fn find(s: &State, tag: u8, key: u32) -> Result<Option<Tid>, SqlError> {
 
 impl Txn {
     pub(super) fn new(owner: Arc<Shared>, xid: u64) -> Txn {
-        Txn { temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
+        Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
             sequence_root: None, journal: crate::snapshot::Journal::default(), xid, last: 0, steps: Vec::new(), failed: false,
             denied: std::cell::Cell::new(false) }
     }
 
     /// Readers deliberately have no capability to access the live store.
     pub fn reader(root: crate::SnapshotGuard) -> Txn {
-        Txn { temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
+        Txn { locks: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
             sequence_root: None, journal: crate::snapshot::Journal::default(), xid: 0, last: 0, steps: Vec::new(), failed: false,
             denied: std::cell::Cell::new(false) }
     }
@@ -116,6 +120,8 @@ impl Txn {
     }
 
     pub fn read_view(&self) -> bool { self.snapshot.is_some() }
+    pub fn private_writer(&self) -> bool { self.private.enabled }
+    pub fn pending(&self) -> bool { !self.private.edits.is_empty() }
 
     /// Record that a reader attempted a write. Only a writer clears it,
     /// by replacing this handle.
@@ -130,8 +136,7 @@ impl Txn {
 
     pub fn repin(&mut self, root: crate::SnapshotGuard) -> Result<(),SqlError> {
         if self.snapshot.is_none() { return Err(invalid()); }
-        self.snapshot = Some(root);
-        Ok(())
+        self.rebase(root)
     }
 
     fn shared(&self) -> Result<Arc<Shared>, SqlError> {
@@ -172,6 +177,7 @@ impl Txn {
     /// The TID may be reused after deletion.
     pub fn insert(&mut self, rel: u32, row: &[Value]) -> Result<Tid, SqlError> {
         if self.temp.contains(rel) { return self.temp.edit(rel,None,Some(row.to_vec())); }
+        if self.private.enabled { return self.stage(rel,None,Some(row)); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, None, Some(&encode_row(row)?))
@@ -199,6 +205,7 @@ impl Txn {
     /// Always keep the returned TID. A growing tuple may move.
     pub fn update(&mut self, rel: u32, tid: Tid, row: &[Value]) -> Result<Tid, SqlError> {
         if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),Some(row.to_vec())); }
+        if self.private.enabled { return self.stage(rel,Some(tid),Some(row)); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, Some(tid), Some(&encode_row(row)?))
@@ -207,6 +214,7 @@ impl Txn {
     /// A missing tuple gives 02000.
     pub fn delete(&mut self, rel: u32, tid: Tid) -> Result<(), SqlError> {
         if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),None).map(|_| ()); }
+        if self.private.enabled { return self.stage(rel,Some(tid),None).map(|_|()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         self.edit(&db, &mut s, user(rel)?, Some(tid), None)?;
@@ -446,7 +454,7 @@ impl Txn {
 
     /// Capture a statement start without touching disk.
     pub fn mark(&self) -> Mark {
-        Mark { changes: self.journal.mark(), temporary: self.temp.mark(),xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
+        Mark { intents:self.private.edits.len(), locks:self.locks.as_ref().map_or(0,|l|l.manager.mark(l.pid)), changes: self.journal.mark(), temporary: self.temp.mark(),xid: self.xid, depth: self.steps.len(), anchor: self.steps.last().map(|s| s.start) }
     }
 
     fn rollback(&mut self, db: &Shared, s: &mut State, depth: usize) -> Result<(), SqlError> {
@@ -489,7 +497,11 @@ impl Txn {
 
     /// Undo through the statement boundary, retaining earlier changes.
     pub fn rollback_to(&mut self, mark: Mark) -> Result<(), SqlError> {
-        if self.snapshot.is_some() { return self.temp.rollback(mark.temporary); }
+        if self.snapshot.is_some() {
+            if let Some(l) = &self.locks { l.manager.rewind(l.pid,mark.locks); }
+            self.rewind_private(mark.intents)?;
+            return self.temp.rollback(mark.temporary);
+        }
         let db = self.shared()?;
         let anchor = mark.depth.checked_sub(1).and_then(|i| self.steps.get(i)).map(|s| s.start);
         if self.xid != mark.xid || mark.depth > self.steps.len() || anchor != mark.anchor {
@@ -514,12 +526,13 @@ impl Txn {
     /// A drop forces synchronous commit even for an async writer. Cleanup
     /// failures after the decision are retried by startup, never SQL errors.
     pub fn commit(&mut self) -> Result<(), SqlError> {
+        if self.pending() { return Err(invalid()); }
         if self.snapshot.take().is_some() { return Ok(()); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let sync = db.options.synchronous_commit || self.steps.iter().any(|st| matches!(st.ddl, Some(Ddl::Dropped(_))));
         if self.last != 0 {
-            let end = db.wal.commit(self.xid, self.last, false)?;
+            let end = db.wal.append(&Record::new(self.xid, self.last, Kind::CommitAt(crate::replication::timestamp()?)))?;
             if sync {
                 if let Err(e) = db.wal.flush_to(end) {
                     // A device can fail fsync after persisting Commit. Never

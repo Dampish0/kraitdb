@@ -74,6 +74,15 @@ impl Engine {
     fn queue(&mut self, table:&Table, op:&'static str, cols:&[String],
         projection:Option<query::Plan>, who:u32, selected:BTreeSet<usize>, ri:bool) -> Result<Events,SqlError> {
         let reads=!selected.is_empty();
+        {
+            let tx = self.tx()?;
+            if tx.private_writer() && (table.view.is_some() || self.objects.triggers.values().any(|(t,_)|
+                t.enabled && t.table_oid == table.oid) || ri) {
+                tx.deny();
+                return Err(no_transaction());
+            }
+            tx.relation(table.oid,locks::ROW_EXCLUSIVE,locks::WAIT,&table.name)?;
+        }
         let mut triggers: Vec<_> = self.objects.triggers.values().filter(|(t,_)|
             t.enabled && t.table_oid == table.oid && t.events.iter().any(|e| e == op) &&
             (op != "UPDATE" || t.columns.is_empty() || t.columns.iter().any(|c| cols.contains(c))))
@@ -298,6 +307,12 @@ impl Events {
         if !self.before(db,&None,&mut candidate)? { return Ok(None); }
         if let Some(c) = conflict {
             let excluded = candidate.as_ref().ok_or_else(no_transaction)?;
+            let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
+            {
+                let tx = db.tx()?;
+                table.reserve_keys(&tx,db,None,Some(excluded))?;
+            }
+            db.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
             let found = c.find(db,&db.tx()?,excluded)?;
             if let Some(id) = found {
                 let Some(u) = update else { return Ok(None); };
@@ -307,7 +322,15 @@ impl Events {
                     return Err(e);
                 }
                 let oid = db.tables.get(&self.table).ok_or_else(no_transaction)?.oid;
-                let old = db.tx()?.get(oid,id)?.ok_or_else(no_transaction)?;
+                let Some((id,newer)) = db.tx()?.lock_row(oid,id,locks::UPDATE,locks::WAIT,&self.table)?
+                    else { return Err(locks::stale()); };
+                let old = match newer {
+                    Some(row) => {
+                        db.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
+                        row
+                    }
+                    None => db.tx()?.get(oid,id)?.ok_or_else(no_transaction)?,
+                };
                 let mut input = Vec::new();
                 for row in [&old,excluded] {
                     if let Some((_,mapping))=view {
@@ -355,6 +378,7 @@ impl Events {
         } else {
             let (table,mut slot) = db.writer(&self.table)?;
             let tx = slot.as_mut().ok_or_else(no_transaction)?;
+            table.reserve_keys(tx,db,old.as_deref(),new.as_deref())?;
             match (tid,&old,&new) {
             (None,None,Some(row)) => (row,Some(table.insert(tx,db,row.clone(),visible).map_err(|e| db.unique_schema(schema,e))?)),
             (Some(id),Some(prev),Some(row)) => (row,Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?)),

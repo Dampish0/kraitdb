@@ -1,8 +1,8 @@
 # Generated keys and data changes
 
-Krait uses a single writer reservation for a transaction. Other clients can
-prepare statements against committed definitions while they wait. A long
-transaction, including one awaiting ROLLBACK TO, can block writers.
+Krait stages ordinary DML privately and installs a transaction at a time.
+Conflicting writers wait on [transaction locks](locks.md). Clients can
+prepare statements against committed definitions while they wait.
 
 ## Sequences
 
@@ -156,7 +156,7 @@ See [query execution](query.md#ctes-and-from) for data-modifying CTEs.
 SAVEPOINT records a store mark, settings and constraint state. The newest matching name
 wins. RELEASE removes that mark and all newer marks. ROLLBACK TO undoes
 newer work, restores settings, reloads catalog and index definitions and
-retains the target mark. Failed blocks with a savepoint retain the writer
+retains the target mark. Failed blocks with a savepoint retain the outer transaction
 so ROLLBACK TO can recover them. Existing compensation records cover
 heap, index, registry and catalog undo before the final commit.
 

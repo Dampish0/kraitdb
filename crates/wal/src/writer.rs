@@ -13,6 +13,24 @@ struct State {
     writing: bool,
     failed: Option<SqlError>,
     calls: u64,
+    // Timestamp of the last commit record through end (None: unknown or
+    // a legacy commit). Archive recovery bounds time targets with it.
+    last_commit: Option<u64>,
+    // pending holds exactly one transaction decision and nothing else.
+    lone: bool,
+}
+
+/// A commit decision of either version, recognised by kind, not size.
+fn decision(kind: &Kind) -> bool {
+    matches!(kind, Kind::Commit | Kind::CommitAt(_) | Kind::Abort)
+}
+
+fn commit_time(kind: &Kind, prior: Option<u64>) -> Option<u64> {
+    match kind {
+        Kind::CommitAt(t) => Some(*t),
+        Kind::Commit => None,
+        _ => prior,
+    }
 }
 
 fn lock_error() -> SqlError {
@@ -46,22 +64,25 @@ impl Wal {
         let control = Control::read(dir)?;
         let from = control.map_or(0, |c| c.checkpoint_lsn);
         let mut reader = Reader::with_segment_size(dir, from, size)?;
+        // A new cluster has committed nothing before its first record.
+        let mut last = control.map_or(Some(0), |c| c.commit_time);
         if let Some(c) = control {
             match reader.next_record()? {
                 Some((_, Record { kind: Kind::Checkpoint { redo_lsn, .. }, .. })) if redo_lsn == c.redo_lsn => {}
                 _ => return Err(corrupt("missing WAL checkpoint")),
             }
         }
-        while reader.next_record()?.is_some() {}
-        Wal::resume(segments, reader.position())
+        while let Some((_, rec)) = reader.next_record()? { last = commit_time(&rec.kind, last); }
+        Wal::resume(segments, reader.position(), last)
     }
 
-    pub(crate) fn resume(segments: Segments, end: Lsn) -> Result<Wal, SqlError> {
+    pub(crate) fn resume(segments: Segments, end: Lsn, last_commit: Option<u64>) -> Result<Wal, SqlError> {
         segments.repair(end)?;
         Ok(Wal {
             segments,
             state: Mutex::new(State {
                 pending: Vec::new(), end, flushed: end, writing: false, failed: None, calls: 0,
+                last_commit, lone: false,
             }),
             changed: Condvar::new(),
         })
@@ -92,12 +113,29 @@ impl Wal {
         Ok(self.lock()?.calls)
     }
 
+    /// Commit timestamp of the last commit record appended or found at
+    /// open, including records not yet flushed. None means unknown.
+    pub fn last_commit(&self) -> Result<Option<u64>, SqlError> {
+        Ok(self.lock()?.last_commit)
+    }
+
+    /// Whether the next flush leader gives a lone decision its batching window.
+    pub(crate) fn lone_decision(&self) -> Result<bool, SqlError> {
+        Ok(self.lock()?.lone)
+    }
+
     /// Return the exclusive end. Backpressure flushes older records if necessary.
     pub fn append(&self, rec: &Record) -> Result<Lsn, SqlError> {
         self.append_frame(rec, None)
     }
 
     pub(crate) fn append_frame(&self, rec: &Record, expected: Option<Lsn>) -> Result<Lsn, SqlError> {
+        Ok(self.append_noting(rec, expected)?.0)
+    }
+
+    /// Also returns the last commit time through this record, sampled
+    /// atomically with the append (for the checkpoint's control file).
+    pub(crate) fn append_noting(&self, rec: &Record, expected: Option<Lsn>) -> Result<(Lsn, Option<u64>), SqlError> {
         let bytes = rec.encode()?;
         loop {
             let mut state = self.lock()?;
@@ -114,9 +152,11 @@ impl Wal {
                 continue;
             }
             state.pending.try_reserve(bytes.len()).map_err(|_| no_memory())?;
+            state.lone = state.pending.is_empty() && decision(&rec.kind);
             state.pending.extend_from_slice(&bytes);
             state.end = end;
-            return Ok(end);
+            state.last_commit = commit_time(&rec.kind, state.last_commit);
+            return Ok((end, state.last_commit));
         }
     }
 
@@ -144,8 +184,8 @@ impl Wal {
                 continue;
             }
             state.writing = true;
-            // Give a lone commit a short opportunity to collect other committers.
-            if state.pending.len() == crate::record::HEADER {
+            // Give a lone decision a short opportunity to collect other committers.
+            if state.lone {
                 drop(state);
                 std::thread::sleep(Duration::from_micros(75));
                 state = self.lock()?;
@@ -153,6 +193,7 @@ impl Wal {
             let start = state.flushed;
             let target = state.end;
             let batch = std::mem::take(&mut state.pending);
+            state.lone = false;
             drop(state);
             let mut calls = 0;
             let result = self.segments.write(start, &batch, &mut calls);
