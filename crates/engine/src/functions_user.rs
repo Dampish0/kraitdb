@@ -312,6 +312,7 @@ impl Engine {
                 // modify() binds the joined sources for its physical scan.
                 let from=match &stmt { Statement::Update(s)=>Some(&s.from),Statement::Delete(s)=>Some(&s.from),_=>None };
                 if let Some(from)=from { join::bind_from(&db,&Scope::default(),from,None)?; }
+                if let Statement::Merge(s)=&stmt { join::bind_from(&db,&Scope::default(),&s.from,None)?; }
                 let ids=db.end_bindings(saved,Ok(()))?.1;
                 append_bindings(&mut bindings,&ids)?;
                 f.body_bindings.push(ids);
@@ -723,6 +724,20 @@ impl Engine {
                 self.routine_relation(&mut s.table.name)?;
                 exprs.extend(s.assignments.iter_mut().map(|a|&mut a.value));
                 exprs.extend(s.filter.iter_mut());
+                joined=Some(&mut s.from);
+                returning=Some(&mut s.returning);
+            }
+            Statement::Merge(s)=>{
+                self.routine_relation(&mut s.table.name)?;
+                exprs.push(&mut s.on);
+                for clause in &mut s.clauses {
+                    exprs.extend(clause.condition.iter_mut());
+                    match &mut clause.action {
+                        sql::MergeAction::Update(list)=>exprs.extend(list.iter_mut().map(|a|&mut a.value)),
+                        sql::MergeAction::Insert { values: Some(values),.. }=>exprs.extend(values.iter_mut()),
+                        _=>{}
+                    }
+                }
                 joined=Some(&mut s.from);
                 returning=Some(&mut s.returning);
             }

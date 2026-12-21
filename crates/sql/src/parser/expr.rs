@@ -679,6 +679,13 @@ impl<'a> Parser<'a> {
                     self.bump();
                     return self.function_call(text, position);
                 }
+                // PostgreSQL's grammar gives it no argument list.
+                "merge_action" if self.peek_n(1).kind == TokenKind::LParen => {
+                    self.bump();
+                    self.bump();
+                    self.expect(&TokenKind::RParen)?;
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false }, position);
+                }
                 "double" | "character" | "char" | "timestamp" | "time" | "national" | "bit" | "interval" => {
                     if let Some(e) = self.typed_literal()? {
                         return Ok(e);

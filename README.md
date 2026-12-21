@@ -88,7 +88,7 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 
-**Not supported yet:** `MERGE`, SQL-level cursors (`DECLARE`), table partitioning, `CREATE INDEX CONCURRENTLY`, BRIN and SP-GiST indexes, and `CREATE RULE`. The [compatibility report](docs/compat.md) lists the known differences.
+**Not supported yet:** SQL-level cursors (`DECLARE`), table partitioning, `CREATE INDEX CONCURRENTLY`, BRIN and SP-GiST indexes, and `CREATE RULE`. The [compatibility report](docs/compat.md) lists the known differences.
 
 ## Architecture
 

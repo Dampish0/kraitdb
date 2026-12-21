@@ -31,33 +31,7 @@ impl Engine {
 
     pub(crate) fn bind_insert(&self, s: &Insert) -> Result<InsertPlan, SqlError> {
         let table = self.writable(&s.table)?;
-        // The columns given values, in the order the values come.
-        let mut targets: Vec<usize> = Vec::new();
-        match &s.columns {
-            Some(columns) => {
-                for ident in columns {
-                    let index = match table.column_index(&ident.name) {
-                        Some(i) => i,
-                        None => {
-                            return Err(SqlError::at(
-                                codes::UNDEFINED_COLUMN,
-                                format!("column \"{}\" of relation \"{}\" does not exist", ident.name, table.name),
-                                ident.position,
-                            ))
-                        }
-                    };
-                    if targets.contains(&index) {
-                        return Err(SqlError::at(
-                            codes::DUPLICATE_COLUMN,
-                            format!("column \"{}\" specified more than once", ident.name),
-                            ident.position,
-                        ));
-                    }
-                    targets.push(index);
-                }
-            }
-            None => targets.extend(0..table.columns.len()),
-        }
+        let targets = self.insert_targets(table, s.columns.as_deref())?;
 
         let n=match &s.source {
             InsertSource::Values(rows)=>rows.first().map_or(0,|r|r.len()),
@@ -118,62 +92,99 @@ impl Engine {
                             position,
                         ));
                     }
-                    let mut binder = Binder::query(self, None, "VALUES");
-                    let mut exprs: Vec<Option<Bound>> = Vec::new();
-                    for e in values {
-                        if matches!(e.kind, ExprKind::Default) {
-                            exprs.push(None);
-                        } else {
-                            exprs.push(Some(binder.bind(e)?));
-                        }
-                    }
-                    if let Some(extra) = values.get(targets.len()) {
-                        return Err(SqlError::at(
-                            codes::SYNTAX_ERROR,
-                            String::from("INSERT has more expressions than target columns"),
-                            leftmost(extra),
-                        ));
-                    }
-                    if let Some(columns) = &s.columns {
-                        if let Some(ident) = columns.get(values.len()) {
-                            return Err(SqlError::at(
-                                codes::SYNTAX_ERROR,
-                                String::from("INSERT has more target columns than expressions"),
-                                ident.position,
-                            ));
-                        }
-                    }
-                    let mut given: Vec<Option<Bound>> = vec![None; table.columns.len()];
-                    for (expr, &index) in exprs.into_iter().zip(targets.iter()) {
-                        let column = match table.columns.get(index) {
-                            Some(c) => c,
-                            None => continue,
-                        };
-                        let b = match expr {
-                            Some(_) if self.override_identity(column, s.overriding)? => bind_default(column)?,
-                            Some(b) => binder.assign(b, column)?,
-                            None => self.column_default(column)?,
-                        };
-                        if let Some(slot) = given.get_mut(index) {
-                            *slot = Some(b);
-                        }
-                    }
-                    let mut row = Vec::new();
-                    for (index, slot) in given.into_iter().enumerate() {
-                        match slot {
-                            Some(b) => row.push(b),
-                            None => match table.columns.get(index) {
-                                Some(column) => row.push(self.column_default(column)?),
-                                None => {}
-                            },
-                        }
-                    }
+                    let row = self.insert_row_bounds(table, None, "VALUES", values, &targets,
+                        s.columns.as_deref(), s.overriding)?;
                     bound_rows.push(row);
                 }
             }
         }
 
         Ok(InsertPlan::Values(bound_rows))
+    }
+
+    /// The columns given values, in the order the values come.
+    pub(crate) fn insert_targets(&self, table: &Table, columns: Option<&[sql::Ident]>) -> Result<Vec<usize>,SqlError> {
+        let Some(columns) = columns else { return Ok((0..table.columns.len()).collect()); };
+        let mut targets: Vec<usize> = Vec::new();
+        for ident in columns {
+            let index = match table.column_index(&ident.name) {
+                Some(i) => i,
+                None => {
+                    return Err(SqlError::at(
+                        codes::UNDEFINED_COLUMN,
+                        format!("column \"{}\" of relation \"{}\" does not exist", ident.name, table.name),
+                        ident.position,
+                    ))
+                }
+            };
+            if targets.contains(&index) {
+                return Err(SqlError::at(
+                    codes::DUPLICATE_COLUMN,
+                    format!("column \"{}\" specified more than once", ident.name),
+                    ident.position,
+                ));
+            }
+            targets.push(index);
+        }
+        Ok(targets)
+    }
+
+    /// Bind one VALUES row to the whole tuple, filling defaults. `scope` is
+    /// the source that MERGE's INSERT action may refer to.
+    pub(crate) fn insert_row_bounds(&self, table: &Table, scope: Option<&Scope>, clause: &'static str,
+        values: &[sql::Expr], targets: &[usize], columns: Option<&[sql::Ident]>, overriding: Option<bool>)
+        -> Result<Vec<Bound>,SqlError> {
+        let mut binder = Binder::query(self, scope, clause);
+        let mut exprs: Vec<Option<Bound>> = Vec::new();
+        for e in values {
+            if matches!(e.kind, ExprKind::Default) {
+                exprs.push(None);
+            } else {
+                exprs.push(Some(binder.bind(e)?));
+            }
+        }
+        if let Some(extra) = values.get(targets.len()) {
+            return Err(SqlError::at(
+                codes::SYNTAX_ERROR,
+                String::from("INSERT has more expressions than target columns"),
+                leftmost(extra),
+            ));
+        }
+        if let Some(columns) = columns {
+            if let Some(ident) = columns.get(values.len()) {
+                return Err(SqlError::at(
+                    codes::SYNTAX_ERROR,
+                    String::from("INSERT has more target columns than expressions"),
+                    ident.position,
+                ));
+            }
+        }
+        let mut given: Vec<Option<Bound>> = vec![None; table.columns.len()];
+        for (expr, &index) in exprs.into_iter().zip(targets.iter()) {
+            let column = match table.columns.get(index) {
+                Some(c) => c,
+                None => continue,
+            };
+            let b = match expr {
+                Some(_) if self.override_identity(column, overriding)? => bind_default(column)?,
+                Some(b) => binder.assign(b, column)?,
+                None => self.column_default(column)?,
+            };
+            if let Some(slot) = given.get_mut(index) {
+                *slot = Some(b);
+            }
+        }
+        let mut row = Vec::new();
+        for (index, slot) in given.into_iter().enumerate() {
+            match slot {
+                Some(b) => row.push(b),
+                None => match table.columns.get(index) {
+                    Some(column) => row.push(self.column_default(column)?),
+                    None => {}
+                },
+            }
+        }
+        Ok(row)
     }
 
     /// Materialize the source first, including when reading the target itself.
@@ -301,6 +312,27 @@ impl Engine {
         self.modify(&s.table,&s.from,filter,Some(assignments),&columns,&s.returning)
     }
 
+    /// The new tuple of an UPDATE: `old` with each SET value, read from `input`.
+    pub(crate) fn assigned(&self, values: &[(usize,Bound)], old: &Row, input: &[Value]) -> Result<Row,SqlError> {
+        let execution = Execution::new(self);
+        let mut row = old.clone();
+        for (i,b) in values {
+            // Only the array base sees earlier assignments. Subscripts
+            // and values still read the old tuple and joined source.
+            let slot = row.get_mut(*i).ok_or_else(no_transaction)?;
+            if let Kind::Call(name,args) = &b.kind {
+                if name.starts_with("#ext#set") {
+                    let mut parts = vec![slot.clone()];
+                    for a in args.iter().skip(1) { parts.push(eval(&execution,a,input,&[])?); }
+                    *slot = scalar::apply(self,name,&parts,b.ty)?;
+                    continue;
+                }
+            }
+            *slot = eval(&execution,b,input,&[])?;
+        }
+        Ok(row)
+    }
+
     /// Materialize both inputs before edits. The first matching source row
     /// supplies SET and RETURNING, and each target TID is visited once.
     pub(crate) fn modify(&mut self, target: &sql::TableRef, from: &[sql::FromItem], filter: &Option<Bound>,
@@ -350,24 +382,10 @@ impl Engine {
                         }
                     }
                 }
-                let new = if let Some(values) = assignments {
-                    let mut row = old.clone();
-                    for (i,b) in values {
-                        // Only the array base sees earlier assignments. Subscripts
-                        // and values still read the old tuple and joined source.
-                        let slot = row.get_mut(*i).ok_or_else(no_transaction)?;
-                        if let Kind::Call(name,args) = &b.kind {
-                            if name.starts_with("#ext#set") {
-                                let mut parts = vec![slot.clone()];
-                                for a in args.iter().skip(1) { parts.push(eval(&execution,a,&input,&[])?); }
-                                *slot = scalar::apply(self,name,&parts,b.ty)?;
-                                continue;
-                            }
-                        }
-                        *slot = eval(&execution,b,&input,&[])?;
-                    }
-                    Some(row)
-                } else { None };
+                let new = match assignments {
+                    Some(values) => Some(self.assigned(values,&old,&input)?),
+                    None => None,
+                };
                 pending.push((tid,old,new,source.clone()));
                 break;
             }

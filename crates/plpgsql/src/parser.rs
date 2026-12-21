@@ -288,7 +288,8 @@ impl Cursor<'_> {
         let perform = self.eat("perform");
         if self.word(0) == "execute" { return Ok(Op::Sql(self.dynamic(";")?, ret, false)); }
         let start = self.i;
-        if self.eat("insert") { self.eat("into"); }
+        // The INTO of these commands is not the variable list.
+        if self.eat("insert") || self.eat("merge") { self.eat("into"); }
         self.until(&["into",";"]);
         let mut q = Query { text: self.part(start, self.i), ..Query::default() };
         if self.eat("into") {

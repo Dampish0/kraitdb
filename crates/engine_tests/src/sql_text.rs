@@ -340,6 +340,25 @@ fn indexed_join_and_target_plans() {
 }
 
 #[test]
+fn merge_plans_and_index_probe() {
+    let mut e = database("merge_plans");
+    assert!(run(&mut e, "CREATE TABLE a(i int,j int); CREATE TABLE b(i int PRIMARY KEY,j int);
+        INSERT INTO a VALUES (1,10),(NULL,0),(4,40); INSERT INTO b VALUES(1,8),(2,9)").is_ok());
+    let plan = rows(&mut e, "EXPLAIN MERGE INTO b USING a ON b.i=a.i WHEN MATCHED THEN DELETE");
+    assert!(plan.first() == Some(&vec![s("Merge on b")]));
+    assert!(plan.contains(&vec![s("        ->  Index Scan using b_pkey on b")]));
+    let plan = rows(&mut e, "EXPLAIN MERGE INTO b USING a ON b.i=a.i
+        WHEN NOT MATCHED THEN INSERT VALUES (a.i,a.j) WHEN NOT MATCHED BY SOURCE THEN DELETE");
+    assert!(plan.contains(&vec![s("  ->  Nested Loop Full Join")]));
+    // EXPLAIN wrote nothing; the probe finds the row an index holds.
+    assert!(rows(&mut e, "SELECT i,j FROM b ORDER BY i") == vec![vec![s("1"),s("8")], vec![s("2"),s("9")]]);
+    assert!(run(&mut e, "MERGE INTO b USING a ON a.i=b.i WHEN MATCHED THEN UPDATE SET j=a.j
+        WHEN NOT MATCHED AND a.i IS NOT NULL THEN INSERT VALUES (a.i,a.j)").is_ok());
+    assert!(rows(&mut e, "SELECT i,j FROM b ORDER BY i")
+        == vec![vec![s("1"),s("10")], vec![s("2"),s("9")], vec![s("4"),s("40")]]);
+}
+
+#[test]
 fn math_functions() {
     let mut e = database("math_functions");
     assert!(rows(&mut e, "SELECT round(2.5),round(2.5::float8),trunc(-129.9,-1),ceil(-1.5),floor(-1.1),sign(-1.0)")

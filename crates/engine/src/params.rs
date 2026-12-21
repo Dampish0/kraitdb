@@ -207,6 +207,7 @@ impl Engine {
                 self.bind_conflict(s)?;
                 return Ok(self.returning(&conflict::target(s), &[], &s.returning)?.map(|p| self.result_columns(&p)));
             }
+            Statement::Merge(s) => return self.merge_columns(s),
             Statement::Delete(s) => {
                 self.bind_delete(s)?;
                 return Ok(self.returning(&s.table, &s.from, &s.returning)?.map(|p| self.result_columns(&p)));

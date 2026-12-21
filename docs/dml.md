@@ -126,6 +126,35 @@ source using the SELECT join executor. Each target row uses the first
 match in execution order. Make the match unique for deterministic results.
 A bare star includes joined inputs. Use target_alias.* for only the target.
 
+## MERGE
+
+`MERGE INTO target USING source ON condition` takes MATCHED, NOT MATCHED
+[BY TARGET] and NOT MATCHED BY SOURCE clauses with UPDATE, DELETE, INSERT
+or DO NOTHING, and RETURNING with `merge_action()`. It works in WITH, as a
+data-changing CTE, in PL/pgSQL, in prepared statements and in EXPLAIN.
+Each action kind is an ordinary INSERT, UPDATE or DELETE queue, so
+constraints, triggers, row security, privileges and auto-updatable or
+INSTEAD OF views behave as for those statements. All rows are decided,
+and existing target rows locked, before any is written.
+
+The source drives a nested loop. An ON equality between the first key
+column of a plain index and a source column probes that index, unless a
+NOT MATCHED BY SOURCE clause needs every target row. There are no other
+join strategies, so EXPLAIN shows nested loops where PostgreSQL may hash.
+
+Differences from PostgreSQL:
+
+- MERGE runs on the serialized writer path, so it waits for any other
+  open writer, not only one of its rows, and READ COMMITTED takes its
+  snapshot afterwards. No update is lost. A row with the same key that
+  was inserted and committed meanwhile is therefore matched, where
+  PostgreSQL raises `23505`. Under REPEATABLE READ such an insert raises
+  `40001` rather than `23505`.
+- Row security on a view's base table filters rows silently; it does not
+  raise the USING-expression error.
+- System columns cannot be used in WHEN conditions, and ON must be
+  boolean.
+
 ## Constraints
 
 CHECK fails only on false. NOT NULL, CHECK and unique indexes see the

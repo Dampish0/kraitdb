@@ -79,7 +79,9 @@ LOCK TABLE run privately; triggers, referential actions, COPY,
 effectful routines and DDL serialize writers (the
 [full list](locks.md#what-runs-privately)). Upserts wait for
 in-progress conflicting writers and raise `21000` and RR `40001` as
-PostgreSQL does. nextval is cluster-wide and never reissues a value
+PostgreSQL does. [MERGE](dml.md#merge) serializes writers; its
+snapshot follows the wait, which changes the outcome only for keys
+committed meanwhile. nextval is cluster-wide and never reissues a value
 after rollback or crash. Transactions get their ID at the first write
 (txid_current, backend_xid); pg_current_xact_id returns bigint, not
 xid8. pg_locks and Lock wait events follow PostgreSQL's
@@ -89,9 +91,9 @@ concurrently with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolatio
 raising `40001` on write skew, phantom write skew, read-only anomalies
 and 3-transaction rw-cycles while reporting `SIReadLock` in `pg_locks`.
 
-The [isolation runner](../tests/isolation/run.py) matched all 1,996
-steps in 195 schedules recorded on PostgreSQL 17.11, including
-sequences, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
+The [isolation runner](../tests/isolation/run.py) matched all 2,366
+steps in 232 schedules recorded on PostgreSQL 17.11, including
+sequences, MERGE against concurrent writers, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
 drained 1,000 jobs exactly once across eight workers. The
 [serializability checker](../tests/isolation/serializable.py) found no

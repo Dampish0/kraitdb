@@ -26,6 +26,7 @@ pub enum Statement {
     Insert(Insert),
     Update(Update),
     Delete(Delete),
+    Merge(Merge),
     Explain(Box<Statement>),
     CreateIndex(CreateIndex),
     SetConstraints(Vec<Ident>, bool),
@@ -471,6 +472,38 @@ pub struct Delete {
     pub returning: Vec<SelectItem>,
     pub table: TableRef,
     pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merge {
+    /// The target; a column list is never present.
+    pub table: TableRef,
+    /// The data source, always exactly one FROM item (a list so that it
+    /// walks like `UPDATE ... FROM`).
+    pub from: Vec<FromItem>,
+    pub on: Expr,
+    /// `WHEN` clauses in the order written; the first that applies wins.
+    pub clauses: Vec<MergeWhen>,
+    pub returning: Vec<SelectItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MergeMatch { Matched, NotMatchedByTarget, NotMatchedBySource }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeWhen {
+    pub matched: MergeMatch,
+    pub condition: Option<Expr>,
+    pub action: MergeAction,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MergeAction {
+    Update(Vec<Assignment>),
+    Delete,
+    /// `values` is `None` for `DEFAULT VALUES`.
+    Insert { columns: Option<Vec<Ident>>, overriding: Option<bool>, values: Option<Vec<Expr>> },
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq)]

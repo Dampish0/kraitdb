@@ -54,6 +54,7 @@ mod window;
 mod stats;
 mod alter;
 mod maintain;
+mod merge;
 mod statements;
 mod functions;
 mod scalar;

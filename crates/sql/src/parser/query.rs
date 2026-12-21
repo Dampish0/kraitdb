@@ -381,7 +381,7 @@ impl<'a> Parser<'a> {
                     else if self.eat_kw("materialized") { Some(true) } else { None };
                 self.expect(&TokenKind::LParen)?;
                 let mut change = None;
-                let query = if matches!(self.keyword(),Some("insert"|"update"|"delete")) {
+                let query = if matches!(self.keyword(),Some("insert"|"update"|"delete"|"merge")) {
                     if !top { return Err(SqlError::at("0A000","WITH clause containing a data-modifying statement must be at the top level".to_string(),name.position)); }
                     change = Some(Box::new(self.statement()?));
                     self.expect(&TokenKind::RParen)?;
