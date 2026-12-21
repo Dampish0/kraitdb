@@ -1,99 +1,180 @@
-# rattleDB
+<p align="center">
+  <img src="docs/assets/rattledb-logo.png" alt="rattleDB logo: a banded snake coiled around a database" width="180">
+</p>
 
-A relational database, compatible with PostgreSQL, written from scratch in [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language with formal verification.
+<h1 align="center">rattleDB</h1>
+
+<p align="center">
+  A PostgreSQL-compatible database server, written from scratch in
+  <a href="https://github.com/anthropics/rattle">Rattle</a> and proved memory safe.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Dampish0/rattledb/releases"><img src="https://img.shields.io/github/v/release/Dampish0/rattledb?include_prereleases&amp;label=release&amp;color=0fb9a6" alt="Latest release"></a>
+  <a href="docs/compat.md"><img src="https://img.shields.io/badge/PostgreSQL_17_corpus-3%2C882_%2F_3%2C919-0fb9a6" alt="PostgreSQL 17 corpus: 3,882 of 3,919 statements match"></a>
+  <img src="https://img.shields.io/badge/platform-Linux_x86--64-1f2937" alt="Platform: Linux x86-64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-1f2937" alt="License: Apache 2.0"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#compatibility">Compatibility</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
+
+---
+
+rattleDB speaks the PostgreSQL wire protocol and SQL dialect, so you can connect with `psql` and use `pg_dump`, `pgbench` and `pg_basebackup` as they are. It shares no code with PostgreSQL. The parser, storage engine, write-ahead log, replication and TLS are all new, and the build links the server only after the whole program, standard library included, is proved memory safe.
 
 > [!WARNING]
-> rattleDB now persists tables and recovers committed transactions from WAL. It is experimental. Keep backups and avoid production data.
+> **rattleDB is alpha software.** Use it for evaluation and testing, and don't store data you can't afford to lose. On-disk formats may still change between releases, and native TLS has not had an independent security review.
 
-## Goals
+## Quick start
 
-- **Speaks PostgreSQL.** The wire protocol v3, PostgreSQL's SQL dialect, type OIDs, error codes and enough of `pg_catalog` that `psql`, libpq, JDBC, psycopg, asyncpg, pgx and ORMs work unmodified, for a documented subset.
-- **Built to be fast.** The M4 target is a thread-per-core reactor, vectorized execution and group commit; today sessions run one thread per connection with row-at-a-time execution. The yardstick is `pgbench` and analytic queries, compared against PostgreSQL and pgrust on the same machine.
-- **Concurrent reads.** [Statement and transaction snapshots](docs/mvcc.md) share immutable data while one installer updates the physical store.
-- **Available.** Fast crash recovery, streaming replication to hot standbys, and later automatic failover.
-- **Proved where it matters.** Every crate is proved memory safe. Protocol decoders and storage codecs are proved panic-free, and MVCC visibility and B+tree invariants get functional proofs.
+Download the server and the client from the [latest release](https://github.com/Dampish0/rattledb/releases). Both are static binaries for x86-64 Linux and also run in WSL 2.
 
-rattleDB isn't affiliated with or endorsed by the PostgreSQL Global Development Group or Anthropic. It shares no code with PostgreSQL.
+```sh
+base=https://github.com/Dampish0/rattledb/releases/download/v0.1.0-alpha
+curl -fLO "$base/rattled" -fLO "$base/rdb" -fLO "$base/SHA256SUMS"
+sha256sum -c SHA256SUMS
+chmod +x rattled rdb
 
-Read [the design](docs/DESIGN.md) for the architecture, the constraints that Rattle imposes, and the milestones.
+./rattled --listen 127.0.0.1:5432 --data ./rattledb-data
+```
 
-## Status
+Then connect from another terminal, with `psql` or the bundled client:
 
-| Milestone | Scope | State |
+```sh
+psql -h 127.0.0.1 -U postgres
+./rdb 127.0.0.1:5432 -c "SELECT version()"
+```
+
+The server creates a new cluster in an empty or missing data directory and recovers an existing one. Stop it with Ctrl+C, and it writes a checkpoint before it exits.
+
+> [!IMPORTANT]
+> Without `--hba`, the server trusts every connection, and anyone who can reach it is a superuser. Keep it on loopback until you have set up [passwords and access rules](docs/auth.md).
+
+To run it in Docker, follow the [container guide](docs/container.md). The image is built `FROM scratch`, runs as a non-root user and starts only with access rules in place.
+
+## Features
+
+| Area | What works today |
+|---|---|
+| **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts and [more](docs/query.md) |
+| **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [several databases per cluster](docs/databases.md) |
+| **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md), [network addresses](docs/net.md) |
+| **Indexes** | [B-tree, hash, GIN and GiST](docs/indexes.md), with partial, expression and exclusion support |
+| **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers |
+| **Transactions** | [MVCC with true `SERIALIZABLE`](docs/mvcc.md), [row locks](docs/locks.md), savepoints and deadlock detection |
+| **Durability** | [Write-ahead log](docs/wal.md) with crash recovery, [archiving and point-in-time recovery](docs/backup.md) |
+| **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
+| **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
+| **Observability** | [`ANALYZE`, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
+
+This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.
+
+## Compatibility
+
+PostgreSQL 17.11 is the reference. Expected results are recorded from a real PostgreSQL server and replayed against rattleDB.
+
+| Suite | Result on `main` |
+|---|---|
+| [Compatibility corpus](docs/compat.md) | 3,882 of 3,919 statements match |
+| [End-to-end SQL](tests/e2e) | 9,055 of 9,055 statements pass, including documented deviations |
+| Wire protocol | 140 of 140 transcripts pass |
+| [Isolation](tests/isolation) | 195 of 195 concurrent schedules match |
+
+The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
+
+**Not supported yet:** `MERGE`, SQL-level cursors (`DECLARE`), table partitioning, `CREATE INDEX CONCURRENTLY`, BRIN and SP-GiST indexes, and `CREATE RULE`. The [compatibility report](docs/compat.md) lists the known differences.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    C["Clients<br/>psql, drivers, pg_dump"] -->|PostgreSQL protocol v3| S
+    subgraph R["rattled"]
+        S["Sessions<br/>authentication, TLS, protocol"] --> P["Parser"]
+        P --> E["Engine<br/>catalog, planner, executor"]
+        E --> T["Transactions<br/>MVCC snapshots, row locks, SSI"]
+        T --> A["Heap tables and indexes"]
+        T --> W["Write-ahead log"]
+        A --> B["Buffer pool"]
+    end
+    B --> D[("Data files")]
+    W --> L[("WAL segments")]
+    L -->|streaming replication| H["Hot standbys"]
+```
+
+Today each connection has its own thread and queries run one row at a time. The performance milestone replaces both. The [design document](docs/DESIGN.md) covers the architecture, the constraints that Rattle imposes and the open questions.
+
+### What the proofs cover
+
+Rattle is Anthropic's Rust-like language with formal verification. Every rattleDB release build is proved free of undefined behavior, such as out-of-bounds access, use-after-free and data races.
+
+The proofs don't yet show that queries return correct results or that recovery never loses a commit. Tests against PostgreSQL and repeated crash runs check those today, and functional proofs of the core are a [later milestone](#roadmap).
+
+## Roadmap
+
+| Milestone | Scope | Status |
 |---|---|---|
-| M0: skeleton | Bazel module, pinned toolchain, `rattled` accepts connections | ✅ |
-| M1: talks like PostgreSQL | `psql` connects and runs basic queries on in-memory tables | ✅ |
-| M2: durable | Pages, buffer pool, WAL, [crash recovery](docs/milestones/M2.md) | ✅ |
-| M3: concurrent | MVCC, indexes, extended protocol, `pgbench` runs | ✅ [Private writers](docs/mvcc.md), [SSI](docs/mvcc.md#serializable-snapshot-isolation), upserts, [sequences](docs/dml.md#sequences), early transaction IDs, [row locks](docs/locks.md) and [hash, GIN and GiST](docs/indexes.md) |
-| M4: fast | Reactor, vectorized execution, beats PostgreSQL on `pgbench` | |
-| Operations | [WAL archiving, point-in-time recovery, pg_basebackup and activity](docs/backup.md) | Experimental |
-| Databases | [Several databases per cluster: CREATE/ALTER/DROP DATABASE, templates, login routing, CONNECT privilege](docs/databases.md) | Experimental |
-| Statistics | [ANALYZE, durable `pg_statistic`/`pg_stats`, `pg_stat_*` table and index counters, `pg_stat_statements`, VACUUM options](docs/statistics.md) | Experimental |
-| M5: available | [Physical replication, hot standby, synchronous commit and promotion](docs/replication.md) | [Passed](docs/milestones/M5.md) |
-| M6: proven core | Functional proofs of the core | |
+| **M0** Skeleton | Pinned toolchain and a proved server that accepts connections | ✅ Done |
+| **M1** Talks like PostgreSQL | `psql` connects and runs queries | ✅ Done |
+| **M2** Durable | Pages, buffer pool, WAL and [crash recovery](docs/milestones/M2.md) | ✅ Done |
+| **M3** Concurrent | MVCC, indexes, extended protocol, `pgbench` runs unmodified | ✅ Done |
+| **M5** Available | Replication, hot standby and [promotion](docs/milestones/M5.md) | ✅ Done |
+| **Stabilization** | ORM test suites, remaining compatibility gaps, long soak runs | 🚧 In progress |
+| **M4** Fast | Group commit, epoll reactor, vectorized execution, cost-based planner | Next |
+| **M6** Proven core | Functional proofs of page formats, visibility and B+tree invariants | Planned |
 
-Clients use [simple and extended queries, prepared statements, COPY and cancellation](docs/protocol.md) with [configurable authentication](docs/auth.md). Plaintext is the default. [Experimental native TLS 1.3](docs/tls.md) supports SQL and physical replication. See [TLS proxy setup](docs/tls-proxy.md) for termination and PROXY v2. [M2](docs/milestones/M2.md) adds durable DDL and DML, transaction blocks and recovery. Eligible reads proceed during an open transaction. Disjoint writers execute concurrently, including under `SERIALIZABLE` with predicate-locking SSI.
+M5 was finished ahead of M4: correctness and stability come before performance work. No tuning has been done yet, so there are no benchmark results to publish.
 
-See [M1](docs/milestones/M1.md), [the SQL extensions](docs/milestones/M3-sql.md), [indexes](docs/milestones/M3-index.md), [numeric, temporal, JSON and regex support](docs/milestones/M3-types.md) and [schemas and catalogs](docs/catalog.md) for the SQL subset. The type system also supports [arrays](docs/array.md), [scalar builtins](docs/builtins.md), [ranges](docs/range.md) and [network addresses](docs/net.md).
+## Building from source
 
-See [data changes and constraints](docs/dml.md) for generated keys, stored generated columns, expression and partial indexes, [hash, GIN and GiST indexes](docs/indexes.md), savepoints, upserts, deferrable constraints and exclusion constraints. [Query execution](docs/query.md) covers grouping sets, ordered and window aggregates, FETCH WITH TIES, recursive and data-changing CTEs, LATERAL and lockstep set-returning functions. [PL/pgSQL](docs/plpgsql.md) supports routines and triggers.
-
-PostgreSQL 17.11 and durable rattleDB passed all 8,953 [end-to-end statements](tests/e2e) in 103 files and 133 wire transcripts, including documented deviations checked by SQLSTATE. The [211 integration statements](tests/e2e/cases/merge_full.sql) cover privileges, writes and query-backed objects. The separate [compatibility corpus](docs/compat.md) matched 3,882 of 3,919 statements. The [isolation runner](tests/isolation/run.py) matched PostgreSQL on 195 schedules.
-
-Rattle links the executable only after checking the proofs of the whole program, including the standard library.
-
-See [objects](docs/objects.md) and [roles, privileges and row security](docs/roles.md) for views, named types and access control. Extended table records use tag 160 alongside the existing v6 layout. See [catalog formats](docs/catalog.md) for upgrade compatibility.
-
-## Building
-
-You need x86-64 Linux with AVX2 (WSL 2 works), git, gcc, Bazelisk installed as `bazel`, and the pinned Rattle compiler. See [TOOLCHAIN.md](TOOLCHAIN.md).
+You need x86-64 Linux with AVX2 (WSL 2 works), git, gcc, [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`, and the pinned Rattle compiler. [TOOLCHAIN.md](TOOLCHAIN.md) explains how to get the compiler.
 
 ```sh
 mkdir -p ~/src && cd ~/src
 git clone https://github.com/Dampish0/rattledb
 cd rattledb
 tools/setup-toolchain.sh /path/to/rattle   # checks the compiler's SHA-256
-bazel build //crates/...                    # compiles and proves
+bazel build //crates/...                   # compiles and proves
 bazel test //crates/...
 ```
 
-The first build checks the standard library's proofs, which takes several minutes. Then run the proved server:
+The first build also proves the standard library, which takes several minutes. The server is then at `bazel-bin/crates/rattled/rattled`.
 
-```sh
-bazel-bin/crates/rattled/rattled --listen 127.0.0.1:5432 --data ./rattledb-data
-psql -h 127.0.0.1 -U postgres -c "SELECT version()"
-```
-
-Use a missing or empty data directory for a new cluster. Restart with the same path to recover. The default pool has 256 pages of 8 KiB each. Set `--buffers N` to change it. SIGINT and SIGTERM abort an open block and checkpoint before exit.
-
-**Without `--hba`, anyone who can reach the server can claim the bootstrap superuser.** The server prints a warning in this mode. Keep the example on loopback. For password authentication, [create a SCRAM verifier and access rules](docs/auth.md), then configure SQL logins or supply a users file.
-
-```sh
-bazel-bin/crates/rattled/rattled --listen 127.0.0.1:5432 --data ./rattledb-data \
-    --hba rattledb_hba.conf --users rattledb_users.conf
-```
-
-## Releases and container
-
-Prebuilt Linux x86-64 binaries are on the [releases page](https://github.com/Dampish0/rattledb/releases) with SHA-256 checksums. The [container image](docs/container.md) `ghcr.io/dampish0/rattledb` is built `FROM scratch`, runs as non-root and starts only with mounted access rules.
-
-## Layout
+<details>
+<summary><b>Repository layout</b></summary>
 
 | Path | Contents |
 |---|---|
-| `crates/wire` | The PostgreSQL protocol's messages |
-| `crates/types` | SQL types and values: text input and output, casts, comparison, checked arithmetic |
-| `crates/sql` | The lexer, the parser and the syntax tree |
-| `crates/engine` | The catalog, binding and type resolution, evaluation, and statement execution |
-| `crates/syscat`, `crates/statistics` | PostgreSQL's fixed catalog contents and operator classes; planner statistics and activity counters |
-| `crates/store`, `crates/storage`, `crates/wal` | Transactions, heaps, buffer pool, WAL and recovery |
-| `crates/repl` | WAL streaming, online backup, retention, timelines and synchronous commit |
-| `crates/rattled` | The server |
-| `tests/e2e` | End-to-end tests whose expected output is recorded from PostgreSQL 17 |
-| `docs/DESIGN.md` | Architecture, constraints, milestones, open questions |
-| `docs/milestones/` | Each milestone's plan and progress log |
-| `tools/setup-toolchain.sh` | Pins and checks the Rattle toolchain |
+| `crates/rattled`, `crates/rdb` | The server and the command-line client |
+| `crates/wire`, `crates/auth`, `crates/tls`, `crates/crypto` | Wire protocol, access rules, SCRAM, TLS 1.3 and its primitives |
+| `crates/sql`, `crates/plpgsql` | Parsers for SQL and PL/pgSQL |
+| `crates/engine` | Catalog, name and type resolution, planning and execution |
+| `crates/syscat`, `crates/statistics` | System catalog contents, planner statistics and activity counters |
+| `crates/types`, `crates/builtins` and the type crates | Values, casts and functions, with one crate per type family |
+| `crates/store`, `crates/storage`, `crates/wal` | Transactions, heap pages, buffer pool, log and recovery |
+| `crates/btree`, `crates/am` | B-tree and the other index methods |
+| `crates/repl` | Streaming replication, base backup and promotion |
+| `tests/` | End-to-end, isolation, crash, replication, TLS and client suites |
+| `docs/` | Design, feature guides and milestone reports |
+
+</details>
+
+## Documentation
+
+| Topic | Guides |
+|---|---|
+| **Operate** | [Authentication](docs/auth.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
+| **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
+| **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) |
 
 ## License
 
-[Apache License 2.0](LICENSE).
+rattleDB is licensed under the [Apache License 2.0](LICENSE).
+
+It isn't affiliated with or endorsed by the PostgreSQL Global Development Group or Anthropic.
