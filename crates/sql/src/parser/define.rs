@@ -304,8 +304,7 @@ impl<'a> Parser<'a> {
         };
         let action = if temporary { Some(self.on_commit()?) } else { None };
         self.expect_kw("as")?;
-        let table = CreateTable { unlogged: false, primary_mode:None,name,if_not_exists,constraints:Vec::new(),columns: Vec::new(),unique: Vec::new(),
-            key_name: None,primary_key: None,fillfactor: None };
+        let table = CreateTable { name, if_not_exists, ..CreateTable::default() };
         let query = Box::new(self.select()?);
         Ok(Statement::TableAs(table,action,columns,query,self.with_data()?))
     }
@@ -491,34 +490,27 @@ impl<'a> Parser<'a> {
             false
         };
         let name = self.qualified_name()?;
-        match self.keyword() {
-            Some("of") | Some("partition") => return Err(unsupported("typed and partition tables", self.start())),
-            _ => {}
-        }
+        if self.is_kw("partition") { return self.partition_of(name, if_not_exists); }
+        if self.is_kw("of") { return Err(unsupported("typed tables", self.start())); }
+        let mut table = CreateTable { name, if_not_exists, ..CreateTable::default() };
         self.expect(&TokenKind::LParen)?;
-        let mut columns = Vec::new();
-        let mut primary_key: Option<Vec<Ident>> = None;
-        let mut primary_mode = None;
-        let mut key_name = None;
-        let mut constraints = Vec::new();
-        let mut unique = Vec::new();
-        if !self.eat(&TokenKind::RParen) {
-            loop {
-                self.table_element(&name, &mut columns, &mut primary_key, &mut key_name, &mut primary_mode, &mut unique, &mut constraints)?;
-                if self.eat(&TokenKind::Comma) {
-                    continue;
-                }
-                self.expect(&TokenKind::RParen)?;
-                break;
-            }
-        }
-        let fillfactor = self.fillfactor()?;
+        if !self.eat(&TokenKind::RParen) { self.table_elements(&mut table)?; }
+        table.partition = self.partition_by()?;
+        table.fillfactor = self.fillfactor()?;
         if let Some(w) = self.keyword() {
-            if matches!(w, "inherits" | "partition" | "using" | "with" | "without" | "tablespace") {
+            if matches!(w, "inherits" | "using" | "with" | "without" | "tablespace") {
                 return Err(unsupported("CREATE TABLE options", self.start()));
             }
         }
-        Ok(CreateTable { unlogged: false, primary_mode, constraints, name, if_not_exists, columns, primary_key, key_name, unique, fillfactor })
+        Ok(table)
+    }
+
+    /// The columns and constraints of a table, up to the closing parenthesis.
+    pub(super) fn table_elements(&mut self, t: &mut CreateTable) -> Result<(), SqlError> {
+        loop {
+            self.table_element(&t.name, &mut t.columns, &mut t.primary_key, &mut t.key_name, &mut t.primary_mode, &mut t.unique, &mut t.constraints)?;
+            if !self.eat(&TokenKind::Comma) { return self.expect(&TokenKind::RParen).map(|_| ()); }
+        }
     }
 
     pub(super) fn fillfactor(&mut self) -> Result<Option<i64>,SqlError> {
@@ -606,7 +598,10 @@ impl<'a> Parser<'a> {
     /// A column definition. `pk_taken` says an earlier element already declared the primary key.
     pub(super) fn column_def(&mut self, table: &QualifiedName, pk_taken: bool) -> Result<ColumnDef, SqlError> {
         let name = self.col_id()?;
-        let type_name = self.type_name()?;
+        let type_name = if self.untyped {
+            if self.eat_kw("with") { self.expect_kw("options")?; }
+            TypeName { dimensions: 0, name: String::new(), modifiers: Vec::new(), position: name.position }
+        } else { self.type_name()? };
         let mut not_null = false;
         let mut identity = None;
         let mut constraints = Vec::new();

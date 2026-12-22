@@ -152,6 +152,38 @@ pub enum Alter {
     Drop(Ident, bool),
     RenameRelation(Ident),
     Rename(Ident, Ident),
+    /// The action, written with `ONLY`: partitions are left alone.
+    Only(Box<Alter>),
+    /// `ATTACH PARTITION p bound`.
+    Attach(QualifiedName, PartitionBound),
+    /// `DETACH PARTITION p [CONCURRENTLY | FINALIZE]`.
+    Detach(QualifiedName),
+    /// `ALTER INDEX i ATTACH PARTITION p`.
+    AttachIndex(QualifiedName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Strategy { Range, List, Hash }
+
+/// `PARTITION BY strategy (keys)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartitionBy {
+    pub strategy: Strategy,
+    pub keys: Vec<Expr>,
+    pub position: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RangeEnd { Min, Max, Value(Expr) }
+
+/// What `FOR VALUES` or `DEFAULT` says of a partition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartitionBound {
+    Default,
+    List(Vec<Expr>),
+    Range(Vec<RangeEnd>, Vec<RangeEnd>),
+    /// Modulus and remainder.
+    Hash(i64, i64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -210,7 +242,7 @@ pub struct Ident {
 }
 
 /// A possibly schema-qualified name, such as `t` or `public.t`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct QualifiedName {
     pub schema: Option<String>,
     pub name: String,
@@ -281,7 +313,7 @@ pub struct ColumnDef {
     pub default: Option<Expr>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CreateTable {
     pub unlogged: bool,
     pub primary_mode: Option<bool>,
@@ -294,6 +326,9 @@ pub struct CreateTable {
     pub primary_key: Option<Vec<Ident>>,
     pub key_name: Option<String>,
     pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
+    pub partition: Option<Box<PartitionBy>>,
+    /// `PARTITION OF`: the columns then have no types.
+    pub parent: Option<Box<(QualifiedName, PartitionBound)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -324,6 +359,8 @@ pub struct Access {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateIndex {
+    /// `ON ONLY`: not for the partitions.
+    pub only: bool,
     pub concurrently: bool,
     pub include: Vec<Ident>,
     pub predicate: Option<Expr>,
@@ -411,6 +448,8 @@ pub struct TableRef {
     /// The names of the relation's first columns when a stored definition was
     /// written, if they have changed. It doesn't see the columns after them.
     pub known: Vec<String>,
+    /// Written with `ONLY`: not its partitions.
+    pub only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

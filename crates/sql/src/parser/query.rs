@@ -67,15 +67,16 @@ impl<'a> Parser<'a> {
         if rows { self.bump(); self.bump(); self.expect(&TokenKind::LParen)?; }
         let position = self.start();
         let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
-        if self.is_kw("only") {
-            return Err(unsupported("ONLY", self.start()));
-        }
+        let only = derived.is_none() && self.eat_kw("only");
+        let enclosed = only && self.eat(&TokenKind::LParen);
         let name = if derived.is_some() {
             QualifiedName { schema: None, name: String::new(), position }
         } else {
             self.qualified_name()?
         };
-        let function = if !dml && derived.is_none() && self.is(&TokenKind::LParen) {
+        if enclosed { self.expect(&TokenKind::RParen)?; }
+        if derived.is_none() && !only && self.is_op("*") { self.bump(); }
+        let function = if !dml && !only && derived.is_none() && self.is(&TokenKind::LParen) {
             let call = self.function_call(match &name.schema {
                 Some(s) if s != "pg_catalog" => format!("{}\0{}",s,name.name),
                 _ => name.name.clone(),
@@ -118,7 +119,7 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new() })
+        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only })
     }
 
     /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.

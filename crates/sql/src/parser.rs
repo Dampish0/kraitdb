@@ -8,6 +8,7 @@
 
 mod cursor;
 mod notify;
+mod partition;
 mod ddl;
 mod define;
 mod dml;
@@ -92,6 +93,8 @@ struct Parser<'a> {
     branches: usize,
     /// [`TableRef::system_columns`] of the statement being parsed.
     system_columns: u8,
+    /// The columns of `PARTITION OF` are written without types.
+    untyped: bool,
 }
 
 struct IntoTarget {
@@ -492,8 +495,7 @@ impl<'a> Parser<'a> {
         }
         let Some(target) = self.into.take() else { return Ok(statement) };
         let Statement::Select(query) = statement else { return Err(into_refused(target.name.position)) };
-        let table = CreateTable { unlogged: target.unlogged, primary_mode: None, name: target.name, if_not_exists: false,
-            constraints: Vec::new(), columns: Vec::new(), unique: Vec::new(), key_name: None, primary_key: None, fillfactor: None };
+        let table = CreateTable { unlogged: target.unlogged, name: target.name, ..CreateTable::default() };
         let action = if target.temporary { Some(OnCommit::Preserve) } else { None };
         Ok(Statement::TableAs(table, action, Vec::new(), Box::new(query), true))
     }
@@ -624,7 +626,7 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new() },
+                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only: false },
                         joins: Vec::new(),
                     }],
                     filter: None,
@@ -799,7 +801,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0 };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -823,7 +825,7 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0 };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)
