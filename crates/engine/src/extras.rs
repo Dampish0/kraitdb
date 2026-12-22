@@ -50,6 +50,14 @@ pub fn operator(op: &str,x: Type,y: Type) -> Option<Signature> {
             _ => return None,
         });
     }
+    if a.is_bits() || b.is_bits() {
+        return Some(match op {
+            "||" if a.is_bits() && b.is_bits() => same(Varbit,Varbit),
+            "&" | "|" | "#" if a.is_bits() && b.is_bits() => same(Bit,Bit),
+            "<<" | ">>" if x.is_bits() && matches!(y,Int4 | Int2 | Unknown) => (vec![Bit,Int4],Bit),
+            _ => return None,
+        });
+    }
     Some(match op {
         "||" if a == Bytea && b == Bytea => same(Bytea,Bytea),
         "&" | "|" if matches!(a,Macaddr | Macaddr8) && a == b => same(a,a),
@@ -93,6 +101,14 @@ pub fn signature(name: &str,args: &[Bound]) -> Option<Signature> {
         ("macaddr8_set7bit",1) => (vec![Macaddr8],Macaddr8),
         ("trunc",1) if matches!(t,Macaddr | Macaddr8) => (vec![t],t),
         ("gen_random_uuid",0) => (vec![],Uuid),
+        ("length" | "bit_length" | "octet_length" | "bit_count",1) if t.is_bits() =>
+            (vec![Bit],if name == "bit_count" { Int8 } else { Int4 }),
+        ("bit_count",1) if t == Bytea => (vec![Bytea],Int8),
+        ("substring" | "substr",2 | 3) if t.is_bits() => optional(vec![Bit,Int4,Int4],Bit),
+        ("position",2) if t.is_bits() => (vec![Bit,Bit],Int4),
+        ("overlay",3 | 4) if t.is_bits() => optional(vec![Bit,Bit,Int4,Int4],Bit),
+        ("get_bit",2) if t.is_bits() => (vec![Bit,Int4],Int4),
+        ("set_bit",3) if t.is_bits() => (vec![Bit,Int4,Int4],Bit),
         ("length" | "bit_length" | "octet_length",1) if t == Bytea => (vec![Bytea],Int4),
         ("encode" | "convert_from",2) => (vec![Bytea,Text],Text),
         ("decode" | "convert_to",2) => (vec![Text,Text],Bytea),
@@ -139,6 +155,7 @@ pub fn bits(op: &str,x: &Value,y: &Value) -> Res<Value> {
         Int2(n) => Int2(numbers::bitwise(16,op,*n as i64,rhs)? as i16),
         Int4(n) => Int4(numbers::bitwise(32,op,*n as i64,rhs)? as i32),
         Int8(n) => Int8(numbers::bitwise(64,op,*n,rhs)?),
+        Bit(a) => match y { Bit(b) => Bit(a.combine(op,b)?), _ => return Err(bad()) },
         _ => return Err(bad()),
     })
 }
@@ -228,8 +245,35 @@ pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
         ("translate",[Text(s),Text(x),Text(y)]) => Text(text::translate(s,x,y)?),
         ("parse_ident",[Text(s),..]) => types::arrays::vector(Type::Text,
             text::parse_ident(s,a.get(1) != Some(&Bool(false)))?.into_iter().map(Text).collect())?,
-        _ => network(name,a)?,
+        ("bit_count",[Bytea(x)]) => Int8(x.iter().map(|b| i64::from(b.count_ones())).sum()),
+        _ => match bit_strings(name,a)? { Some(v) => v, None => network(name,a)? },
     })
+}
+
+/// The operators and functions of `bit` and `bit varying`.
+fn bit_strings(name: &str,a: &[Value]) -> Res<Option<Value>> {
+    use Value::{Bit,Varbit,Int4,Int8};
+    Ok(Some(match (name,a) {
+        ("int_bit",[Int4(v),Int4(n)]) => Bit(types::Bits::from_int(i64::from(*v),*n as usize)?),
+        ("int_bit",[Int8(v),Int4(n)]) => Bit(types::Bits::from_int(*v,*n as usize)?),
+        ("||",[Bit(x) | Varbit(x),Bit(y) | Varbit(y)]) => Varbit(x.concat(y)?),
+        ("&" | "|" | "#",[Bit(x),Bit(y)]) => Bit(x.combine(name,y)?),
+        ("~",[Bit(x)]) => Bit(x.not()),
+        ("<<",[Bit(x),Int4(n)]) => Bit(x.shift(i64::from(*n))?),
+        (">>",[Bit(x),Int4(n)]) => Bit(x.shift(-i64::from(*n))?),
+        ("length",[Bit(x)]) => Int4(x.len() as i32),
+        ("octet_length",[Bit(x)]) => Int4(x.bytes().len() as i32),
+        ("bit_length",[Bit(x)]) => Int4(x.len() as i32),
+        ("bit_count",[Bit(x)]) => Int8(x.count()),
+        ("substring" | "substr",[Bit(x),Int4(n)]) => Bit(x.substring(*n,None)?),
+        ("substring" | "substr",[Bit(x),Int4(n),Int4(c)]) => Bit(x.substring(*n,Some(*c))?),
+        ("position",[Bit(x),Bit(y)]) => Int4(x.position(y)),
+        ("overlay",[Bit(x),Bit(y),Int4(n)]) => Bit(x.overlay(y,*n,None)?),
+        ("overlay",[Bit(x),Bit(y),Int4(n),Int4(c)]) => Bit(x.overlay(y,*n,Some(*c))?),
+        ("get_bit",[Bit(x),Int4(n)]) => Int4(x.get(*n)?),
+        ("set_bit",[Bit(x),Int4(n),Int4(v)]) => Bit(x.set(*n,*v)?),
+        _ => return Ok(None),
+    }))
 }
 
 fn network(name: &str,a: &[Value]) -> Res<Value> {

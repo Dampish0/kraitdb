@@ -1,7 +1,7 @@
 //! CREATE EXTENSION and DROP EXTENSION (catalog record 247), and what a session
 //! records into the statement table of `pg_stat_statements`.
 use super::*;
-use statistics::statements::{hash, normalize, rows_of, AVAILABLE, NAME};
+use statistics::statements::{hash, normalize, rows_of, available, NAME};
 use std::sync::Arc;
 
 fn hinted(mut e: SqlError, hint: &str) -> SqlError {
@@ -15,7 +15,8 @@ impl Engine {
     /// The installed extensions that add index operator classes.
     pub(super) fn class_extensions(&self) -> crate::methods::Installed {
         crate::methods::Installed { btree_gist: self.extension_installed("btree_gist"),
-            citext: self.extension_installed("citext"), trgm: self.extension_installed("pg_trgm") }
+            citext: self.extension_installed("citext"), trgm: self.extension_installed("pg_trgm"),
+            hstore: self.extension_installed("hstore") }
     }
 
     /// Whether the statement table is collecting.
@@ -60,7 +61,7 @@ impl Engine {
                 }
                 return Err(SqlError::new("42710", format!("extension \"{}\" already exists", name)));
             }
-            let Some(&(_, version, trusted, _)) = AVAILABLE.iter().find(|a| a.0 == name) else {
+            let Some(&(_, version, trusted, _)) = available().iter().find(|a| a.0 == name) else {
                 return Err(hinted(SqlError::new("0A000", format!("extension \"{}\" is not available", name))
                     .with_detail(format!("Could not open extension control file \"/usr/share/postgresql/17/extension/{}.control\": No such file or directory.", name)),
                     "The extension must first be installed on the system where PostgreSQL is running."));
@@ -81,7 +82,7 @@ impl Engine {
             let bytes = statistics::encode_extension(name, version)?;
             self.tx_mut()?.catalog_put(id, &bytes)?;
             Arc::make_mut(&mut self.objects.statistics.extensions).insert(name.to_string(), (id, version.to_string()));
-            if let Some(&(.., about)) = AVAILABLE.iter().find(|a| a.0 == name) {
+            if let Some(&(.., about)) = available().iter().find(|a| a.0 == name) {
                 self.set_comment((comments::EXTENSION, id, 0), about)?;
             }
         } else {

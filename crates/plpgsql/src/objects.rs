@@ -6,6 +6,7 @@ use aggregates::{AggregateDef, AggregateRef};
 use ddl::{Alteration, Argument};
 use operators::{OperatorChange, OperatorDef, OperatorRef};
 use casts::CastDef;
+use collations::CollationCommand;
 use parser::Cursor;
 
 /// What `COMMENT ON` names. Relation names keep the schema before a NUL.
@@ -28,6 +29,7 @@ pub enum Target {
     Aggregate(String, Vec<Argument>),
     Operator(OperatorRef),
     Cast(Box<(Argument, Argument)>),
+    Collation(String),
     /// A kind that isn't stored here.
     Unsupported(String),
 }
@@ -45,6 +47,7 @@ pub enum ObjectCommand {
     CreateCast(Box<CastDef>),
     /// Whether `IF EXISTS` was written, and the source and target types.
     DropCast(bool, Box<(Argument, Argument)>),
+    Collation(CollationCommand),
 }
 
 impl Cursor<'_> {
@@ -86,6 +89,7 @@ impl Cursor<'_> {
                 Target::Unsupported("OPERATOR CLASS".to_string())
             }
             "cast" => Target::Cast(Box::new(self.cast_types()?)),
+            "collation" => Target::Collation(self.object()?),
             "trigger" | "policy" => {
                 let name = self.id()?;
                 self.need("on")?;
@@ -98,7 +102,7 @@ impl Cursor<'_> {
                 let domain = self.eat("domain");
                 Target::Constraint(name, self.object()?, domain)
             }
-            "access" | "collation" | "conversion" | "foreign" | "language" | "large" | "publication" | "rule"
+            "access" | "conversion" | "foreign" | "language" | "large" | "publication" | "rule"
             | "server" | "statistics" | "subscription" | "tablespace" | "text" | "transform" | "event"
             | "procedural" => {
                 self.until(&["is"]);
@@ -128,6 +132,11 @@ impl Cursor<'_> {
             let types = self.cast_types()?;
             if !self.eat("cascade") { self.eat("restrict"); }
             return Ok(Some(ObjectCommand::DropCast(missing, Box::new(types))));
+        }
+        if self.word(skip) == "collation" && matches!(self.word(0), "create" | "drop" | "alter") {
+            let verb = self.word(0).to_string();
+            for _ in 0..=skip { self.bump(); }
+            return Ok(Some(ObjectCommand::Collation(self.collation_command(&verb)?)));
         }
         let operator = self.word(skip) == "operator";
         if !operator && self.word(skip) != "aggregate" { return Ok(None); }

@@ -53,6 +53,8 @@ pub fn stored_width(ty: Type, v: &Value) -> usize {
         Value::Null => 0,
         Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => varlena(s.len()),
         Value::Bytea(b) => varlena(b.len()),
+        Value::Hstore(h) => varlena(h.size().saturating_add(h.len().saturating_mul(8)).saturating_add(4)),
+        Value::Bit(b) | Value::Varbit(b) => varlena(b.bytes().len().saturating_add(4)),
         Value::Number(n) => if n.is_finite() { varlena(2 + 2 * n.digit_count()) } else { varlena(2) },
         Value::Json(j) => varlena(j.as_str().len()),
         Value::Jsonb(_) | Value::JsonPath(_) | Value::Range(..) | Value::Record(..) =>

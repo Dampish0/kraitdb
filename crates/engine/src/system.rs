@@ -53,7 +53,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
-                columns.push(ColumnDef { generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
+                columns.push(ColumnDef { collation:0, generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
         let table = Table { unlogged:false, generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "rattledb".to_string(),key_name: None,
@@ -186,10 +186,7 @@ impl Engine {
             "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name,self.class_extensions()).unwrap_or_default() {
                 rows.push(&row);
             }
-            "pg_collation" => for (oid,coll) in [(100,"default"),(950,"C")] {
-                rows.push(&[("oid",id(oid)),("collname",text(coll)),("collnamespace",id(11)),("collowner",id(10)),
-                    ("collprovider",text(if oid==100 {"d"} else {"c"})),("collisdeterministic",B(true)),("collencoding",I(-1))]);
-            }
+            "pg_collation" => self.collation_rows(&mut rows),
             "pg_roles"|"pg_authid"|"pg_shadow"|"pg_user"|"pg_db_role_setting" => {
                 let secret=matches!(name,"pg_authid"|"pg_shadow");
                 if secret && !self.superuser() { return Err(roles::denied(format!("permission denied for table {}",name))); }
@@ -451,7 +448,7 @@ impl Engine {
                     }
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
-                            attribute(self,rows,oid,i,&ColumnDef { generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
+                            attribute(self,rows,oid,i,&ColumnDef { collation:0, generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
                                 dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,false);
                         }
                     }
@@ -490,7 +487,7 @@ impl Engine {
                 ("typacl",self.acl_value(oid,"type","").unwrap_or(N)),("typlen",I(len)),("typbyval",B(len==4)),("typtype",text(kind)),("typcategory",text(category)),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(if kind=="c" { oid } else { 0 })),("typelem",id(0)),
                 ("typarray",id(oid.saturating_add(1))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
-                ("typcollation",id(0)),("typbasetype",id(base)),("typnotnull",B(required)),("typdefault",default),
+                ("typcollation",id(self.type_collation(&t.kind))),("typbasetype",id(base)),("typnotnull",B(required)),("typdefault",default),
                 ("typtypmod",I(-1)),("typndims",I(0))]);
             rows.push(&[("oid",id(oid.saturating_add(1))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
                 ("typowner",id(self.owner_id(oid))),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),

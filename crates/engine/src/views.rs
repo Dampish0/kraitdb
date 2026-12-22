@@ -285,8 +285,9 @@ pub(super) fn columns(plan: &query::Plan, names: &[sql::Ident]) -> Result<Vec<Co
         let name = names.get(i).map_or_else(|| t.name.clone(),|n| n.name.clone());
         if !seen.insert(name.clone()) { return Err(SqlError::new("42701",format!("column \"{}\" specified more than once",name))); }
         let ty = t.bound.ty;
-        out.push(ColumnDef { generated:None, identity:None,small:false,domain:0,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
-            max_length: usize::try_from(t.bound.typmod).ok().and_then(|n| n.checked_sub(4)),default: None });
+        out.push(ColumnDef { collation:0, generated:None, identity:None,small:false,domain:0,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
+            max_length: usize::try_from(t.bound.typmod).ok()
+                .and_then(|n| if t.bound.ty.element().unwrap_or(t.bound.ty).is_bits() { Some(n) } else { n.checked_sub(4) }),default: None });
     }
     Ok(out)
 }

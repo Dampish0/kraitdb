@@ -374,8 +374,10 @@ impl<'a> Parser<'a> {
                 expr = self.node(ExprKind::Function { name:format!("#field{}",field),args:vec![expr],star:false,distinct:false },at)?;
             } else if self.is_kw("collate") {
                 let at = self.bump().start;
-                if self.eat_kw("pg_catalog") { self.expect(&TokenKind::Dot)?; }
-                if !matches!(self.label()?.as_str(),"default"|"C"|"POSIX") { return Err(unsupported("COLLATE", at)); }
+                let name = self.collation_name()?;
+                let name = self.node(ExprKind::String(name.name), name.position)?;
+                expr = self.node(ExprKind::Function { name: "#collate".to_string(),
+                    args: vec![expr, name], star: false, distinct: false }, at)?;
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
                 let position = self.bump().start;
                 self.bump();
@@ -627,6 +629,7 @@ impl<'a> Parser<'a> {
                 return Ok(None);
             }
         };
+        let mut type_name = type_name;
         let string = match self.peek().kind.clone() {
             TokenKind::String(s) => s,
             _ => {
@@ -634,6 +637,10 @@ impl<'a> Parser<'a> {
                 return Ok(None);
             }
         };
+        // `bit '101'` has no length, unlike `'101'::bit`.
+        if type_name.name == "bit" && self.tokens.get(self.pos.saturating_sub(1)).is_some_and(|t| t.kind != TokenKind::RParen) {
+            type_name.modifiers.clear();
+        }
         let string_position = self.bump().start;
         let operand = self.node(ExprKind::String(string), string_position)?;
         self.node(ExprKind::Cast { operand: Box::new(operand), type_name }, position).map(Some)
@@ -650,6 +657,21 @@ impl<'a> Parser<'a> {
             TokenKind::String(s) => {
                 self.bump();
                 return self.node(ExprKind::String(s), position);
+            }
+            TokenKind::Word { ref text, quoted: false } if text == "collation" && self.is_kw_n(1, "for") => {
+                self.bump();
+                self.bump();
+                self.expect(&TokenKind::LParen)?;
+                let operand = self.expr()?;
+                self.expect(&TokenKind::RParen)?;
+                return self.node(ExprKind::Function { name: "#collation_for".to_string(),
+                    args: vec![operand], star: false, distinct: false }, position);
+            }
+            TokenKind::BitString(s) => {
+                self.bump();
+                let operand = self.node(ExprKind::String(s), position)?;
+                let type_name = crate::TypeName { dimensions: 0, name: String::from("bit"), modifiers: Vec::new(), position };
+                return self.node(ExprKind::Cast { operand: Box::new(operand), type_name }, position);
             }
             TokenKind::Param(n) => {
                 self.bump();

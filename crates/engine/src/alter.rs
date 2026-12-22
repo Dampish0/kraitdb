@@ -172,7 +172,7 @@ impl Engine {
         match action {
             Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) |
                 Alter::Only(_) | Alter::Attach(..) | Alter::Detach(..) | Alter::AttachIndex(_) => return Err(no_transaction()),
-            Alter::ColumnType(id,ty,using) => self.change_type(&mut table,id,ty,using.as_ref())?,
+            Alter::ColumnType(id,ty,using,collation) => self.change_type(&mut table,id,ty,using.as_ref(),collation.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {
                     return Err(SqlError::new("42710",format!("constraint \"{}\" for relation \"{}\" already exists",new.name,table.name)));
@@ -495,7 +495,8 @@ impl Table {
 impl Engine {
     /// Evaluate USING against the old descriptor. Build trees from final
     /// tuples so a permutation of unique keys has no transient conflicts.
-    fn change_type(&mut self,t:&mut Table,id:&sql::Ident,ty:&sql::TypeName,using:Option<&sql::Expr>) -> Result<(),SqlError> {
+    fn change_type(&mut self,t:&mut Table,id:&sql::Ident,ty:&sql::TypeName,using:Option<&sql::Expr>,
+        collation:Option<&sql::Ident>) -> Result<(),SqlError> {
         let i = t.required_column(&id.name)?;
         if let Some(name) = t.dependent(i) {
             return Err(SqlError::new("0A000","cannot alter type of a column used by a generated column".to_string())
@@ -507,6 +508,10 @@ impl Engine {
         let value = match using {
             Some(e) => self.settled(t,e,"transform expression")?.1,
             None => Bound::new(Kind::Column(i),c.ty,id.position),
+        };
+        c.collation = match collation {
+            Some(n) => self.column_collation(Some(&n.name),target)?,
+            None => self.domain_collation(domain)?,
         };
         c.ty = target;
         c.max_length = max;

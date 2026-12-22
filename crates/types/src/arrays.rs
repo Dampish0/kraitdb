@@ -19,6 +19,8 @@ impl array::Element for Value {
         match self {
             Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => s.len(),
             Value::Bytea(b) => b.len(),
+            Value::Bit(b) | Value::Varbit(b) => b.bytes().len(),
+            Value::Hstore(h) => h.size(),
             Value::Number(_) | Value::Json(_) | Value::Jsonb(_) | Value::JsonPath(_) | Value::Range(..) =>
                 self.output().len(),
             _ => 0,
@@ -59,4 +61,26 @@ pub fn map(a: &Array<Value>, target: Type, f: impl Fn(&Value) -> array::Result<V
 pub fn output(a: &Array<Value>, zone: Zone) -> String {
     let values = a.unnest().map(|x| x.as_ref().and_then(|v| format_in(v,zone))).collect();
     Array::<String>::new(a.shape().to_vec(),values).map(|a| a.output()).unwrap_or_default()
+}
+
+/// `hstore(text[])`: keys and values in turn, or a row for each pair.
+pub fn hstore_from_array(a: &array::Array<Value>) -> Result<crate::Hstore,SqlError> {
+    match a.shape() {
+        [] => return Ok(crate::Hstore::default()),
+        [(n,_)] if n % 2 != 0 => return Err(SqlError::new("2202E","array must have even number of elements".to_string())),
+        [_] => {}
+        [_,(2,_)] => {}
+        [_,_] => return Err(SqlError::new("2202E","array must have two columns".to_string())),
+        _ => return Err(SqlError::new("2202E","wrong number of array subscripts".to_string())),
+    }
+    let mut pairs = Vec::new();
+    let mut key = None;
+    for item in a.unnest() {
+        let text = item.as_ref().and_then(format_text);
+        match key.take() {
+            None => key = Some(text.ok_or_else(|| SqlError::new("22004","null value not allowed for hstore key".to_string()))?),
+            Some(k) => pairs.push((k,text)),
+        }
+    }
+    Ok(crate::Hstore::new(pairs))
 }

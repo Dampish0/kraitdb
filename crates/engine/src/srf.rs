@@ -20,7 +20,7 @@ pub fn supported(name: &str) -> bool {
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
         "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" | "pg_partition_tree")
-        || crate::search::supported(name)
+        || crate::search::supported(name) || crate::hstore_ext::SETS.contains(&name)
 }
 
 /// The value a FROM item of functions has where its name stands for it.
@@ -143,6 +143,10 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("jsonb_object_keys" | "json_object_keys",1) => (vec![json],vec![(alias,Text)]),
         ("jsonb_array_elements" | "jsonb_array_elements_text" | "json_array_elements" | "json_array_elements_text",1) =>
             (vec![json],vec![("value",result)]),
+        ("skeys" | "svals",1) if b.engine.map_or(true,|db| db.extension_installed("hstore")) =>
+            (vec![Hstore],vec![(alias,Text)]),
+        ("each",1) if b.engine.map_or(true,|db| db.extension_installed("hstore")) =>
+            (vec![Hstore],vec![("key",Text),("value",Text)]),
         ("jsonb_path_query",2..=4) =>
             (vec![Jsonb,JsonPath,Jsonb,Bool],vec![(alias,Jsonb)]),
         ("generate_series",3) if first.temporal().is_some() || values.get(2).map(|a| a.ty) == Some(Interval) => {
@@ -256,6 +260,7 @@ impl Function {
                 let (k,v) = value.split_once('=')?;
                 Some(vec![Text(k.to_string()),Text(v.to_string())])
             }).collect(),
+            (_,[Hstore(h)]) => crate::hstore_ext::rows(name,h),
             ("json_each",[Json(j)]) => j.each()?.into_iter().map(|(k,v)| vec![Text(k),Json(v)]).collect(),
             ("jsonb_each",[Jsonb(j)]) => j.each()?.iter().map(|(k,v)| vec![Text(k.clone()),Jsonb(v.clone())]).collect(),
             ("json_each_text",[Json(j)]) => j.each_text()?.into_iter().map(|(k,v)| vec![Text(k),text(v)]).collect(),

@@ -9,7 +9,7 @@ const LONGEST: usize = 512;
 mod search;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector }
+pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector, HstoreOps }
 
 /// Which rows a qualifying operator can match, before recheck.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,10 +74,39 @@ pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
             Ok(e)
         }
         (Class::TrgmOps, Value::Text(s)) => Ok(trigrams(trgm::set(s))),
+        (Class::HstoreOps, Value::Hstore(h)) => Ok(hstore(h)),
         (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
         (Class::TsVector, Value::TsVector(v)) => Ok(search::entries(v)),
         _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
     }
+}
+
+/// An entry for each key, and for each value or NULL.
+fn hstore(h: &types::Hstore) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for (key, value) in h.pairs() {
+        out.push(tagged(b'K', key));
+        out.push(match value { Some(v) => tagged(b'V', v), None => tagged(b'N', "") });
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn tagged(tag: u8, text: &str) -> Vec<u8> {
+    let mut e = vec![tag];
+    e.extend_from_slice(text.as_bytes());
+    bounded(e)
+}
+
+/// The key entries of a `text[]` operand.
+fn keys_of(v: &Value) -> Res<Vec<Vec<u8>>> {
+    let Value::Array(_, a) = v else { return Err(SqlError::new("42804", "expected text[]".to_string())); };
+    let mut out: Vec<_> = a.unnest().flatten()
+        .filter_map(|x| match x { Value::Text(s) => Some(tagged(b'K', s)), _ => None }).collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 fn trigrams(set: impl IntoIterator<Item = trgm::Trigram>) -> Vec<Vec<u8>> {
@@ -146,6 +175,10 @@ pub fn query(class: Class, op: &str, q: &Value) -> Res<Option<Need>> {
         (Class::JsonbOps, "?", Value::Text(s)) => Need::All(vec![types::Jsonb::gin_key(s)]),
         (Class::JsonbOps, "?|", _) => Need::Any(texts(q)?),
         (Class::JsonbOps, "?&", _) => all(texts(q)?),
+        (Class::HstoreOps, "@>", Value::Hstore(h)) => all(hstore(h)),
+        (Class::HstoreOps, "?", Value::Text(s)) => Need::All(vec![tagged(b'K', s)]),
+        (Class::HstoreOps, "?|", _) => Need::Any(keys_of(q)?),
+        (Class::HstoreOps, "?&", _) => all(keys_of(q)?),
         (Class::TsVector, "@@", Value::TsQuery(q)) => Need::Clauses(search::need(q)),
         _ => return Ok(None),
     }))

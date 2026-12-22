@@ -65,6 +65,7 @@ mod aggregate_call;
 mod operators;
 mod operator_call;
 mod casts;
+mod collations;
 mod eval;
 mod query;
 mod window;
@@ -83,6 +84,7 @@ mod scalar;
 mod search;
 mod search_triggers;
 mod extensions;
+mod hstore_ext;
 mod extras;
 mod arrays;
 mod settings;
@@ -359,6 +361,8 @@ fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlE
             *x = x.coerce(p,s)?;
         }
         Value::Bpchar(s) => *value = types::bpchar(s, n, false)?,
+        Value::Bit(s) => *s = types::fit_bits(s, n, false, false)?,
+        Value::Varbit(s) => *s = types::fit_bits(s, n, true, false)?,
         Value::Text(s) if s.chars().count() > n => {
             if !s.chars().skip(n).all(|c| c == ' ') {
                 return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION,

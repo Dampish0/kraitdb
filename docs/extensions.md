@@ -10,6 +10,7 @@ visible. Any other name gives `0A000 extension "x" is not available`.
 | `btree_gist` ([indexes](indexes.md)) | 1.7 | yes |
 | `citext` | 1.6 | yes |
 | `fuzzystrmatch` | 1.2 | yes |
+| `hstore` | 1.8 | yes |
 | `pg_stat_statements` ([statistics](statistics.md#pg_stat_statements)) | 1.11 | no (superuser) |
 | `pg_trgm` | 1.6 | yes |
 | `pgcrypto` | 1.3 | yes |
@@ -59,6 +60,20 @@ extension is installed. Values are stored as written. `=`, ordering,
 `regexp_replace` and `regexp_split_to_array` ignore case, folding as `lower()`
 does (ASCII letters). Other text functions take the value as `text` and return
 `text`. A comparison with a `text` or `varchar` value is case-sensitive.
+
+## hstore
+
+A type of its own (OID 15502, array 15503), in the database only while the
+extension is installed. Text and binary input and output, `->`, `=>`, `||`,
+`-`, `?`, `?&`, `?|`, `@>`, `<@`, `#=`, `%%`, `%#`, subscripts `h['k']` to
+read and assign, `hstore`, `akeys`, `avals`, `skeys`, `svals`, `each`,
+`slice`, `delete`, `defined`, `exist`, `populate_record`,
+`hstore_to_array`, `hstore_to_matrix`, `hstore_to_json[b][_loose]`, casts to
+`json` and `jsonb` and from `text[]`, `=` with btree and hash indexes,
+`DISTINCT` and `GROUP BY`, and GIN `gin_hstore_ops`. Rows store it with tag
+41. `tests/e2e/cases/ext_hstore.sql` records PostgreSQL 17's answers.
+
+A GiST index with `gist_hstore_ops` gives `0A000`.
 
 ## unaccent
 

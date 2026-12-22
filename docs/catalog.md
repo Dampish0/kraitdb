@@ -161,7 +161,11 @@ including those in the catalog branch's v4.
 
 A table record of version 5 or later may end, after its comments, with a second
 trailer: version byte 1, a flags byte (1 unlogged, 2 clustered) and, when
-clustered, the u16 position of that index in the index list. It is written only
+clustered, the u16 position of that index in the index list. Flag 4 adds the
+partitioning, and flag 64 the collations written with `COLLATE`, after it: a
+u16 count of (u16 column position, u32 collation OID) pairs, then a u16 count
+of (u32 index OID, u16 key position, u32 collation OID) triples. It is written
+only
 when a flag is set. Older servers refuse such a record with `XX001`.
 
 Table rows carry the writer for `xmin`. Row format 2 is byte 2, the u32
@@ -333,3 +337,10 @@ Full restores check three sequence values and a cascading delete.
 Of 34 commands, 33 match, including `\d directory`. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
 and reports 16 kB for directory, goods and shipments. rattleDB has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.
+
+## Collations
+
+Tag 151 is a user collation: version byte 1, u32 schema OID, i32 encoding,
+then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
+u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
+servers do not open a database that holds one.

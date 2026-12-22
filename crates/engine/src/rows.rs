@@ -83,6 +83,7 @@ impl Engine {
         let next = depth.saturating_add(1);
         match v {
             Value::Null => out.push_str("null"),
+            Value::Hstore(h) => out.push_str(&h.json(false)),
             Value::Record(oid, fields, names) => {
                 let declared = if *oid == 2249 { None } else { self.row_fields(*oid) };
                 out.push('{');

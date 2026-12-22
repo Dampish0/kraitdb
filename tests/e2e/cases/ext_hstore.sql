@@ -1,0 +1,125 @@
+-- The hstore extension: values, operators, functions, indexes.
+DROP TABLE IF EXISTS hs, hs_rows, hs_row;
+DROP TYPE IF EXISTS hs_pair;
+DROP EXTENSION IF EXISTS hstore CASCADE;
+SELECT 'a=>1'::hstore;
+CREATE EXTENSION hstore;
+CREATE EXTENSION IF NOT EXISTS hstore;
+SELECT typname, typtype, typcategory, typlen FROM pg_type WHERE typname IN ('hstore','_hstore') ORDER BY typname;
+SELECT t.typarray = a.oid AS linked, a.typelem = t.oid AS back FROM pg_type t, pg_type a WHERE t.typname = 'hstore' AND a.typname = '_hstore';
+SELECT extname, extversion FROM pg_extension WHERE extname = 'hstore';
+
+-- input and output
+SELECT ROW(q.*)::text FROM (SELECT 'b=>2, a=>1'::hstore) q;
+SELECT ROW(q.*)::text FROM (SELECT ''::hstore) q;
+SELECT ROW(q.*)::text FROM (SELECT '  "key with space" => "va\"l\\ue" , k=>NULL, l=>"NULL", m => null  '::hstore) q;
+SELECT ROW(q.*)::text FROM (SELECT 'a=>1, a=>2'::hstore) q;
+SELECT ROW(q.*)::text FROM (SELECT 'bb=>1, a=>2, aaa=>3, c=>4'::hstore) q;
+SELECT ROW(q.*)::text FROM (SELECT E'a\\=b=>c\\,d'::hstore) q;
+SELECT ROW(q.*)::text FROM (SELECT 'a=>b,'::hstore) q;
+SELECT 'a'::hstore;
+SELECT 'a=b'::hstore;
+SELECT 'a=>'::hstore;
+SELECT 'a=>1 b=>2'::hstore;
+SELECT '=>1'::hstore;
+SELECT '"a'::hstore;
+SELECT 'a=>"1'::hstore;
+SELECT 'a=>1,, b=>2'::hstore;
+SELECT 'a\'::hstore;
+SELECT ROW(q.*)::text FROM (SELECT pg_typeof(ARRAY['a=>1'::hstore, 'b=>NULL']), ARRAY['a=>1'::hstore, 'b=>NULL', NULL]) q;
+SELECT ROW(q.*)::text FROM (SELECT '{"a=>1","b=>2, c=>3"}'::hstore[]) q;
+
+-- operators
+SELECT 'a=>1,b=>2'::hstore -> 'a', 'a=>1,b=>2'::hstore -> 'z', 'a=>NULL'::hstore -> 'a';
+SELECT 'a=>1,b=>2'::hstore -> ARRAY['b','z','a'];
+SELECT ROW(q.*)::text FROM (SELECT 'a=>1,b=>2'::hstore || 'b=>3,c=>4') q;
+SELECT 'a=>1'::hstore ? 'a', 'a=>1'::hstore ? 'b';
+SELECT 'a=>1,b=>2'::hstore ?& ARRAY['a','b'], 'a=>1'::hstore ?& ARRAY['a','b'], 'a=>1'::hstore ?| ARRAY['b','a'], 'a=>1'::hstore ?| ARRAY[]::text[];
+SELECT 'a=>1,b=>2'::hstore @> 'b=>2', 'a=>1'::hstore @> 'a=>2', 'a=>NULL'::hstore @> 'a=>NULL', 'a=>1'::hstore <@ 'a=>1,b=>2';
+SELECT ROW(q.*)::text FROM (SELECT 'a=>1,b=>2'::hstore - 'a'::text, 'a=>1,b=>2,c=>3'::hstore - ARRAY['a','c'], 'a=>1,b=>2'::hstore - 'a=>1,b=>3'::hstore) q;
+SELECT 'a=>1,b=>2'::hstore - 'a';
+SELECT %% 'b=>2,a=>NULL'::hstore, %# 'b=>2,a=>NULL'::hstore, %% ''::hstore, %# ''::hstore;
+SELECT 'a=>1'::hstore = 'a=>1', 'a=>1'::hstore <> 'a=>2', 'a=>1,b=>2'::hstore = 'b=>2,a=>1';
+SELECT 'a=>1'::hstore #<# 'a=>2', 'aa=>1'::hstore #># 'b=>1', ''::hstore #<=# 'a=>1', 'a=>1'::hstore #>=# 'a=>NULL';
+SELECT 'a=>1'::hstore < 'a=>2';
+SELECT ('a=>1'::hstore)['a'], ('a=>1'::hstore)['b'];
+SELECT ('a=>1'::hstore)['a']['b'];
+SELECT ('a=>1'::hstore)[1:2];
+
+-- functions
+SELECT ROW(q.*)::text FROM (SELECT hstore('k', 'v'), hstore('k', NULL), hstore(NULL, 'v')) q;
+SELECT ROW(q.*)::text FROM (SELECT hstore(ARRAY['b','a'], ARRAY['2',NULL]), hstore(ARRAY['a'], NULL), hstore(NULL::text[], ARRAY['1'])) q;
+SELECT ROW(q.*)::text FROM (SELECT hstore(ARRAY['a','1','b','2']), hstore('{{c,3},{d,4}}'::text[]), '{a,1}'::text[]::hstore) q;
+SELECT hstore(ARRAY['a']);
+SELECT hstore(ARRAY['a','b'], ARRAY['1']);
+SELECT hstore(ARRAY[NULL], ARRAY['1']);
+SELECT ROW(q.*)::text FROM (SELECT hstore(ROW(1,'x',true,NULL))) q;
+SELECT akeys('bb=>1,a=>NULL'), avals('bb=>1,a=>NULL'), akeys(''), avals('');
+SELECT skeys('bb=>1,a=>NULL');
+SELECT svals('bb=>1,a=>NULL');
+SELECT * FROM each('bb=>1,a=>NULL');
+SELECT key, value FROM each('a=>1') AS e;
+SELECT hstore_to_json('a=>1, b=>t, c=>NULL, d=>"x\"y"'), hstore_to_jsonb('a=>1, c=>NULL');
+SELECT hstore_to_json_loose('a=>1, b=>t, c=>NULL, d=>01, e=>-1.5e3, f=>1., g=>"2 "');
+SELECT hstore_to_jsonb_loose('a=>1, b=>x');
+SELECT 'a=>1'::hstore::json, 'a=>1,b=>NULL'::hstore::jsonb;
+SELECT to_json('a=>1'::hstore), to_jsonb(ARRAY['a=>1'::hstore]), row_to_json(ROW('a=>1'::hstore));
+SELECT ROW(q.*)::text FROM (SELECT slice('a=>1,b=>2,c=>3', ARRAY['c','a','z']), slice_array('a=>1,b=>2', ARRAY['b','z'])) q;
+SELECT ROW(q.*)::text FROM (SELECT delete('a=>1,b=>2', 'a'), delete('a=>1,b=>2', ARRAY['b']), delete('a=>1,b=>2', 'a=>1'::hstore)) q;
+SELECT exist('a=>NULL', 'a'), defined('a=>NULL', 'a'), defined('a=>1', 'a'), exists_any('a=>1', ARRAY['a']), exists_all('a=>1', ARRAY['a','b']);
+SELECT exist(NULL, 'a'), 'a=>1'::hstore -> NULL::text, akeys(NULL);
+
+-- records
+CREATE TYPE hs_pair AS (n int, t text, d date);
+SELECT ROW(q.*)::text FROM (SELECT populate_record(ROW(1,'x','2020-01-01')::hs_pair, 'n=>2, d=>2024-02-03, zz=>1')) q;
+SELECT ROW(q.*)::text FROM (SELECT ROW(1,'x','2020-01-01')::hs_pair #= 't=>NULL') q;
+SELECT ROW(q.*)::text FROM (SELECT populate_record(NULL::hs_pair, 'n=>5')) q;
+SELECT (NULL::hs_pair #= 't=>y').*;
+SELECT populate_record(NULL::hs_pair, 'n=>x');
+SELECT ROW(q.*)::text FROM (SELECT hstore(ROW(1,'x','2020-01-01')::hs_pair)) q;
+
+-- storage, constraints, indexes
+CREATE TABLE hs (id serial PRIMARY KEY, h hstore DEFAULT '', u hstore UNIQUE, a hstore[]);
+INSERT INTO hs (h, u, a) VALUES ('color=>red, size=>L', 'k=>1', ARRAY['x=>1'::hstore]), ('color=>blue', 'k=>2', NULL), (NULL, NULL, '{}');
+INSERT INTO hs (u) VALUES ('k=>1');
+SELECT ROW(q.*)::text FROM (SELECT * FROM hs ORDER BY id) q;
+SELECT id FROM hs WHERE h @> 'color=>red';
+SELECT id FROM hs WHERE h ? 'size';
+SELECT id, h['color'] FROM hs WHERE h->'color' = 'blue';
+SELECT h->'color' AS c, count(*) FROM hs GROUP BY 1 ORDER BY 1;
+SELECT ROW(q.*)::text FROM (SELECT DISTINCT u FROM hs ORDER BY u) q;
+SELECT ROW(q.*)::text FROM (SELECT h FROM hs ORDER BY h) q;
+UPDATE hs SET h['size'] = 'XL' WHERE id = 1;
+UPDATE hs SET h['a'] = NULL, h['b'] = 'c' WHERE id = 3;
+SELECT ROW(q.*)::text FROM (SELECT id, h FROM hs ORDER BY id) q;
+CREATE INDEX hs_gin ON hs USING gin (h);
+CREATE INDEX hs_gin2 ON hs USING gin (u gin_hstore_ops);
+CREATE INDEX hs_btree ON hs (h);
+CREATE INDEX hs_hash ON hs USING hash (h);
+CREATE INDEX hs_expr ON hs ((h->'color'));
+SET enable_seqscan = off;
+SELECT id FROM hs WHERE h @> 'color=>red' ORDER BY id;
+SELECT id FROM hs WHERE h ? 'color' ORDER BY id;
+SELECT id FROM hs WHERE h ?| ARRAY['size','b'] ORDER BY id;
+SELECT id FROM hs WHERE h ?& ARRAY['size','color'] ORDER BY id;
+SELECT id FROM hs WHERE h @> '' ORDER BY id;
+SELECT id FROM hs WHERE h->'color' = 'red';
+RESET enable_seqscan;
+SELECT pg_get_indexdef('hs_gin'::regclass), pg_get_indexdef('hs_gin2'::regclass);
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_name = 'hs' ORDER BY ordinal_position;
+SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'hs'::regclass AND attnum > 0 ORDER BY attnum;
+SELECT 'hstore'::regtype, 'hstore[]'::regtype;
+CREATE VIEW hs_view AS SELECT id, h -> 'color' AS color, h || 'seen=>1' AS more FROM hs;
+SELECT ROW(q.*)::text FROM (SELECT * FROM hs_view ORDER BY id) q;
+DROP EXTENSION hstore;
+DROP VIEW hs_view;
+CREATE TABLE hs_rows (h hstore);
+INSERT INTO hs_rows VALUES ('a=>1, b=>"x y"'), (NULL);
+SELECT ROW(q.*)::text FROM (SELECT * FROM hs_rows) q;
+PREPARE hsq(hstore, text) AS SELECT $1 -> $2;
+EXECUTE hsq('z=>9', 'z');
+DO $$ DECLARE v hstore := 'a=>1'; r record; BEGIN v := v || hstore('b', '2'); FOR r IN SELECT * FROM each(v) LOOP RAISE NOTICE '% %', r.key, r.value; END LOOP; END $$;
+DROP TABLE hs, hs_rows;
+DROP TYPE hs_pair;
+DROP EXTENSION hstore;
+SELECT 'a=>1'::hstore;

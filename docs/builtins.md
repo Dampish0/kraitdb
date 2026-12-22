@@ -145,3 +145,19 @@ sqrt and div. Keep existing int4/int8 arithmetic. The shared input parser covers
 Optional erf and erfc are omitted because std lacks them. The diagnostic comparison covers primary messages
 and SQLSTATE. Run `python crates/builtins/record.py` against rattledb-ref-lib to rebuild the embedded fixtures.
 The recorded set has 5,245 cases (913 errors). Digest vectors and random round-trips run separately.
+
+## Bit strings
+
+`bit(n)` and `bit varying(n)` (`varbit`), with `B'...'` and `X'...'`
+literals. Text and binary input and output, length modifiers, casts to and
+from `int4`, `int8` and text, `||`, `&`, `|`, `#`, `~`, `<<`, `>>`,
+comparisons, btree keys and indexes, arrays, `length`, `bit_length`,
+`octet_length`, `get_bit`, `set_bit`, `bit_count`, `substring`, `overlay`,
+`position` and the `bit_and`, `bit_or` and `bit_xor` aggregates behave as in
+PostgreSQL 17 (`tests/e2e/cases/bit_strings.sql`).
+
+Rows store them with tags 39 (`bit`) and 40 (`varbit`). Older servers cannot
+read such rows.
+
+Differences: an assignment type mismatch has no `HINT`, and the `CONTEXT` of
+a failed PL/pgSQL assignment lacks its `PL/pgSQL assignment` line.

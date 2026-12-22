@@ -66,6 +66,8 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
     for (col, value) in columns.iter().zip(values.iter()) {
         let room = match value {
             Value::Text(s) => s.len().saturating_mul(2).saturating_add(3),
+            Value::Hstore(h) => h.size().saturating_mul(2).saturating_add(h.len().saturating_mul(8)).saturating_add(12),
+            Value::Bit(b) | Value::Varbit(b) => b.bytes().len().saturating_mul(2).saturating_add(7),
             _ => 52,
         };
         out.try_reserve(room).map_err(|_| SqlError::new("53200", "out of memory".to_string()))?;
@@ -117,6 +119,12 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
             (Type::Inet,Value::Inet(v)) | (Type::Cidr,Value::Cidr(v)) => out.extend_from_slice(&v.key()),
             (Type::Macaddr,Value::Macaddr(v)) => out.extend_from_slice(&v.key()),
             (Type::Macaddr8,Value::Macaddr8(v)) => out.extend_from_slice(&v.key()),
+            // PostgreSQL's order: the bytes, then the shorter string first.
+            (Type::Bit | Type::Varbit,Value::Bit(b) | Value::Varbit(b)) => {
+                bytes_key(&mut out,b.bytes());
+                out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            }
+            (Type::Hstore,Value::Hstore(h)) => out.extend_from_slice(&h.sort_key()),
             (Type::Tid,Value::Tid(block,line)) => {
                 out.extend_from_slice(&block.to_be_bytes());
                 out.extend_from_slice(&line.to_be_bytes());

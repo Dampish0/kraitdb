@@ -64,7 +64,10 @@ Known differences, kept out of those files:
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
 | `RETURNS SETOF record` with a column definition list | accepted | refused |
 | Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
-| `COMMENT ON` a language, collation or large object | accepted | 0A000 |
+| `COMMENT ON` a language or large object | accepted | 0A000 |
+| Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
+| Conflicting implicit collations, and explicit ones across `CASE`, `UNION` or function arguments | 42P22, 42P21 | accepted |
+| `gist_hstore_ops` | GiST index | 0A000 |
 | Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
 | Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
 | `CREATE OPERATOR CLASS`, `OPERATOR FAMILY` | accepted | 0A000 |
@@ -610,7 +613,6 @@ Examples link to the exact SQL. Errors omit severity and position unless relevan
 | 2 | Bounded decimal arithmetic | L | Django DecimalField | [`SELECT 1e-20 * (1e-15);`](../tests/regress/sql/types/numeric.sql#L87) | `0A000 numeric values with more than 38 digits are not supported yet` |
 | 1 | Qualified OPERATOR syntax | S | psql describe | [`SELECT c.oid::regclass::text, â€¦ WHERE c.relname OPERATOR(pg_catalog.~) '^(rg_psql)$' â€¦`](../tests/regress/sql/clients/psql.sql#L36) | `42601 syntax error at or near "OPERATOR"` |
 | 1 | FETCH WITH TIES | M | SQLAlchemy pagination | [`SELECT id FROM rg_limit ORDER BY id FETCH FIRST 3 ROWS WITH TIES;`](../tests/regress/sql/queries/limit.sql#L57) | `0A000 FETCH ... WITH TIES is not supported yet` |
-| 1 | COLLATE | M | Django Collate | [`SELECT id,g,n,s FROM rg_select ORDER BY s COLLATE "C",id;`](../tests/regress/sql/queries/select.sql#L67) | `0A000 COLLATE is not supported yet` |
 | 1 | Tuple assignment | M | SQLAlchemy updates | [`UPDATE rg_update SET (g,n)=(n,g);`](../tests/regress/sql/queries/update.sql#L59) | `0A000 multiple-column assignment is not supported yet` |
 | 1 | Recursive CTEs | L | SQLAlchemy hierarchies | [`WITH RECURSIVE a(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM a WHERE i<5) SELECT * FROM a ORDER BY i;`](../tests/regress/sql/queries/with.sql#L48) | `0A000 WITH RECURSIVE is not supported yet` |
 | 1 | Data-changing CTEs | L | SQLAlchemy bulk DML | [`WITH changed AS (DELETE FROM rg_with WHERE id=2 RETURNING *) SELECT * FROM changed ORDER BY id;`](../tests/regress/sql/queries/with.sql#L49) | `0A000 non-SELECT subqueries is not supported yet` |

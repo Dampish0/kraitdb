@@ -21,6 +21,8 @@ pub(crate) struct ColumnDef {
     /// Character count or packed numeric precision and scale, before VARHDRSZ.
     pub max_length: Option<usize>,
     pub not_null: bool,
+    /// The pg_collation OID written for it, or 0 for none.
+    pub collation: u32,
     /// The `DEFAULT` expression, bound again each time it's used.
     pub default: Option<Expr>,
 }
@@ -28,10 +30,7 @@ pub(crate) struct ColumnDef {
 impl ColumnDef {
     /// The type modifier PostgreSQL reports in a `RowDescription`: `n + 4` for `varchar(n)`.
     pub fn typmod(&self) -> i32 {
-        match self.max_length {
-            Some(n) => i32::try_from(n).ok().and_then(|n| n.checked_add(4)).unwrap_or(-1),
-            None => -1,
-        }
+        crate::bind::typmod_of(self.ty, self.max_length)
     }
 
     /// The type as PostgreSQL's messages spell it: `character varying(3)`.
@@ -171,6 +170,17 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
         Value::Number(d) => { out.push(5); out.extend_from_slice(&d.key()); }
         Value::Temporal(t) => { out.push(7); out.extend_from_slice(&t.key()); }
         Value::Jsonb(j) => { out.push(8); out.extend_from_slice(&j.key()); }
+        Value::Bit(b) | Value::Varbit(b) => {
+            out.push(16);
+            out.extend_from_slice(&(b.len() as u64).to_be_bytes());
+            out.extend_from_slice(b.bytes());
+        }
+        Value::Hstore(h) => {
+            let bytes = h.send();
+            out.push(17);
+            out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+            out.extend_from_slice(&bytes);
+        }
         Value::Xid(x) => { out.push(14); out.extend_from_slice(&x.to_be_bytes()); }
         Value::Tid(block,line) => { out.push(15); out.extend_from_slice(&block.to_be_bytes()); out.extend_from_slice(&line.to_be_bytes()); }
         Value::Int2(n) => encode_key_part(&Value::Int4(*n as i32),out),

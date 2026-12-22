@@ -70,6 +70,9 @@ const UNLOGGED: u8 = 1;
 const CLUSTERED: u8 = 2;
 /// A partitioned table or a partition.
 const PARTITIONED: u8 = 4;
+/// Columns or index keys have a `COLLATE`: (column, collation) pairs, then
+/// (index OID, key, collation) triples.
+const COLLATED: u8 = 64;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -282,12 +285,21 @@ impl Table {
             w.text(comment)?;
         }
         let clustered = self.indexes.iter().position(|x| x.extra.clustered);
+        let columns: Vec<_> = self.columns.iter().enumerate().filter(|(_,c)| c.collation != 0).collect();
+        let keys: Vec<_> = self.indexes.iter().flat_map(|x| x.extra.collations.iter().map(move |(&k,&c)| (x.oid,k,c))).collect();
         let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 } |
-            if self.part.key.is_some() || self.part.parent.is_some() { PARTITIONED } else { 0 };
+            if self.part.key.is_some() || self.part.parent.is_some() { PARTITIONED } else { 0 } |
+            if columns.is_empty() && keys.is_empty() { 0 } else { COLLATED };
         if flags != 0 {
             w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
             if let Some(position) = clustered { w.short(position)?; }
             if flags & PARTITIONED != 0 { w.part(self)?; }
+            if flags & COLLATED != 0 {
+                w.short(columns.len())?;
+                for (n,c) in columns { w.short(n)?; w.oid(c.collation); }
+                w.short(keys.len())?;
+                for (index,key,c) in keys { w.oid(index); w.short(key)?; w.oid(c); }
+            }
         }
         tx.catalog_put(self.oid, &w.0)
     }
@@ -619,6 +631,7 @@ impl<'a> Reader<'a> {
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
+                n if ty.element().unwrap_or(ty).is_bits() && n >= 1 && n as usize <= types::MAX_BITS => Some(n as usize),
                 n if n >= 4 && ty.element().unwrap_or(ty) == Type::Numeric => {
                     let raw = (n - 4) as usize;
                     let (p, s) = crate::bind::precision(raw);
@@ -644,7 +657,7 @@ impl<'a> Reader<'a> {
             };
             let generated = if extended && self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
             if generated.is_some() && (identity.is_some() || default.is_some()) { return Err(invalid()); }
-            let c = ColumnDef { generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
+            let c = ColumnDef { collation: 0, generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -796,13 +809,26 @@ impl<'a> Reader<'a> {
         if version >= 5 && !self.0.is_empty() {
             if self.byte()? != TRAILER_VERSION { return Err(invalid()); }
             let flags = self.byte()?;
-            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED) != 0 { return Err(invalid()); }
+            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED | COLLATED) != 0 { return Err(invalid()); }
             unlogged = flags & UNLOGGED != 0;
             if flags & CLUSTERED != 0 {
                 let position = self.short()?;
                 indexes.get_mut(position).ok_or_else(invalid)?.extra.clustered = true;
             }
             if flags & PARTITIONED != 0 { base.part = self.part(&base,&mut indexes)?; }
+            if flags & COLLATED != 0 {
+                for _ in 0..self.short()? {
+                    let n = self.short()?;
+                    base.columns.get_mut(n).ok_or_else(invalid)?.collation = self.word()?;
+                }
+                for _ in 0..self.short()? {
+                    let oid = self.word()?;
+                    let key = self.short()?;
+                    let collation = self.word()?;
+                    let x = indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?;
+                    x.extra.collations.insert(key,collation);
+                }
+            }
         }
         if !self.0.is_empty() || (base.primary_key.is_empty() && base.key_name.is_some()) { return Err(invalid()); }
         Ok((Table { unlogged, rules, schema, owner, comments, indexes, ..base },old_keys))

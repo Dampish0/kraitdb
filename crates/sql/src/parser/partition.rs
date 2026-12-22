@@ -20,7 +20,7 @@ impl<'a> Parser<'a> {
         let mut keys = Vec::new();
         loop {
             let at = self.start();
-            keys.push((self.index_key()?,at));
+            keys.push((self.index_key()?.uncollated(),at));
             let at = self.start();
             if self.opclass()?.is_some() { return Err(unsupported("operator classes in a partition key", at)); }
             if !self.eat(&TokenKind::Comma) { break; }

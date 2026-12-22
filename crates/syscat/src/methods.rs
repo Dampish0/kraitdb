@@ -45,17 +45,23 @@ const CITEXT_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
     [(15503,403,"citext_ops",15502,15500,true),(15505,405,"citext_ops",15504,15500,true)];
 const TRGM_CLASSES: [(u32,u32,&str,u32,u32,bool);1] = [(15511,2742,"gin_trgm_ops",15510,25,false)];
 
+const HSTORE_CLASSES: [(u32,u32,&str,u32,u32,bool);3] = [(15513,403,"btree_hstore_ops",15512,15502,true),
+    (15515,405,"hash_hstore_ops",15514,15502,true),(15517,2742,"gin_hstore_ops",15516,15502,true)];
+
 /// Which extensions with operator classes the current database has.
 #[derive(Clone, Copy)]
 pub struct Installed {
     pub btree_gist: bool,
     pub citext: bool,
     pub trgm: bool,
+    pub hstore: bool,
 }
 
 fn listed(list: &'static [(u32,u32,&'static str,u32,u32,bool)]) -> impl Iterator<Item=Class> {
     list.iter().map(|&(oid,method,name,family,intype,default)|
-        Class { oid,method,name,family,intype,default,keytype: if method == 2742 { 23 } else { 0 } })
+        Class { oid,method,name,family,intype,default,
+            // Trigrams are int4 entries, hstore's keys and values text.
+            keytype: if method != 2742 { 0 } else if intype == 25 { 23 } else { 25 } })
 }
 
 fn number(s: &str) -> u32 { s.parse().unwrap_or(0) }
@@ -69,7 +75,7 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
 /// Every class rattleDB knows, the extensions' included: stored definitions
 /// and names resolve against this (an index on an extension's class keeps
 /// it installed, since DROP EXTENSION refuses with 2BP01).
-pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true }) }
+pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true }) }
 
 /// The classes a new index may use: the core ones, plus those of the
 /// extensions installed in the current database.
@@ -85,6 +91,7 @@ fn available(installed: Installed) -> Vec<Class> {
     if installed.btree_gist { out.extend(register_btree_gist()); }
     if installed.citext { out.extend(listed(&CITEXT_CLASSES)); }
     if installed.trgm { out.extend(listed(&TRGM_CLASSES)); }
+    if installed.hstore { out.extend(listed(&HSTORE_CLASSES)); }
     out
 }
 
@@ -103,6 +110,7 @@ pub fn extension_class(ext: &str, access: &Access) -> Option<(&'static str, &'st
     match ext {
         "btree_gist" => btree_gist_class(access).map(|c| (c, "gist")),
         "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
+        "hstore" => listed(&HSTORE_CLASSES).find(|c| c.method == 2742 && access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
         _ => None,
     }
 }
@@ -281,6 +289,7 @@ pub fn handler_name(oid: u32) -> Option<&'static str> {
 pub fn gin_class(oid: u32) -> Option<am::gin::Class> {
     match oid { 10064 => Some(am::gin::Class::ArrayOps), 10090 => Some(am::gin::Class::JsonbOps),
         10091 => Some(am::gin::Class::JsonbPathOps), 15511 => Some(am::gin::Class::TrgmOps),
+        15517 => Some(am::gin::Class::HstoreOps),
         10073 => Some(am::gin::Class::TsVector), _ => None }
 }
 
@@ -355,7 +364,8 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
             }
             let citext = installed.citext.then(|| listed(&CITEXT_CLASSES)).into_iter().flatten();
             let trgm = installed.trgm.then(|| listed(&TRGM_CLASSES)).into_iter().flatten();
-            for c in citext.chain(trgm) {
+            let hstore = installed.hstore.then(|| listed(&HSTORE_CLASSES)).into_iter().flatten();
+            for c in citext.chain(trgm).chain(hstore) {
                 rows.push(vec![("oid",id(c.family)),("opfmethod",id(c.method)),("opfname",text(c.name)),
                     ("opfnamespace",id(11)),("opfowner",id(10))]);
             }

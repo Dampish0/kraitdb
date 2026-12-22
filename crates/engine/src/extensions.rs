@@ -5,7 +5,7 @@ use super::*;
 use builtins::{aes, crypt, dmetaphone, fuzzy, hash, trgm, unaccent};
 use builtins::uuid::{Entropy, Urandom, Uuid};
 use sql::ExprKind;
-use types::Type::{self, Bytea, Citext, Int4, Text, Uuid as Id};
+use types::Type::{self, Bool, Bytea, Citext, Hstore, Int4, Json, Jsonb, Text, Uuid as Id};
 
 /// One function of an extension. Its place in `ROUTINES` is its OID, so
 /// new entries go at the end.
@@ -34,6 +34,7 @@ const CITEXT: &str = "citext";
 const UNACCENT: &str = "unaccent";
 const FUZZY: &str = "fuzzystrmatch";
 const TRGM: &str = "pg_trgm";
+const HSTORE: &str = "hstore";
 
 /// pg_trgm's operators: the similarity tests, then the distances. Each
 /// depends on a threshold setting or is a distance.
@@ -44,7 +45,7 @@ pub(crate) const OIDS: std::ops::Range<u32> = 15500..15600;
 
 /// Built per use: a constant table of names would need constant evaluation
 /// in this crate.
-pub(crate) fn routines() -> [Routine; 44] {[
+pub(crate) fn routines() -> [Routine; 68] {[
     r!(UUID, "uuid_generate_v1", &[], Id, "v"),
     r!(UUID, "uuid_generate_v1mc", &[], Id, "v"),
     r!(UUID, "uuid_generate_v3", &[Id, Text], Id, "i"),
@@ -91,6 +92,30 @@ pub(crate) fn routines() -> [Routine; 44] {[
     r!(TRGM, "similarity", &[Text, Text], Type::Float4, "i"),
     r!(TRGM, "strict_word_similarity", &[Text, Text], Type::Float4, "i"),
     r!(TRGM, "word_similarity", &[Text, Text], Type::Float4, "i"),
+    r!(HSTORE, "hstore", &[Type::Array(25)], Hstore, "i"),
+    r!(HSTORE, "hstore", &[Type::Array(25), Type::Array(25)], Hstore, "i"),
+    r!(HSTORE, "hstore", &[Text, Text], Hstore, "i"),
+    r!(HSTORE, "fetchval", &[Hstore, Text], Text, "i"),
+    r!(HSTORE, "slice", &[Hstore, Type::Array(25)], Hstore, "i"),
+    r!(HSTORE, "slice_array", &[Hstore, Type::Array(25)], Type::Array(25), "i"),
+    r!(HSTORE, "exist", &[Hstore, Text], Bool, "i"),
+    r!(HSTORE, "defined", &[Hstore, Text], Bool, "i"),
+    r!(HSTORE, "exists_any", &[Hstore, Type::Array(25)], Bool, "i"),
+    r!(HSTORE, "exists_all", &[Hstore, Type::Array(25)], Bool, "i"),
+    r!(HSTORE, "delete", &[Hstore, Text], Hstore, "i"),
+    r!(HSTORE, "delete", &[Hstore, Type::Array(25)], Hstore, "i"),
+    r!(HSTORE, "delete", &[Hstore, Hstore], Hstore, "i"),
+    r!(HSTORE, "hs_concat", &[Hstore, Hstore], Hstore, "i"),
+    r!(HSTORE, "hs_contains", &[Hstore, Hstore], Bool, "i"),
+    r!(HSTORE, "hs_contained", &[Hstore, Hstore], Bool, "i"),
+    r!(HSTORE, "akeys", &[Hstore], Type::Array(25), "i"),
+    r!(HSTORE, "avals", &[Hstore], Type::Array(25), "i"),
+    r!(HSTORE, "hstore_to_array", &[Hstore], Type::Array(25), "i"),
+    r!(HSTORE, "hstore_to_matrix", &[Hstore], Type::Array(25), "i"),
+    r!(HSTORE, "hstore_to_json", &[Hstore], Json, "i"),
+    r!(HSTORE, "hstore_to_jsonb", &[Hstore], Jsonb, "i"),
+    r!(HSTORE, "hstore_to_json_loose", &[Hstore], Json, "i"),
+    r!(HSTORE, "hstore_to_jsonb_loose", &[Hstore], Jsonb, "i"),
 ]}
 
 /// pgcrypto's OpenPGP functions, which exist only to say so.
@@ -110,7 +135,7 @@ pub(crate) fn volatile(call: &str) -> bool {
 /// Whether a bound call may answer differently in another session.
 pub(crate) fn mutable(call: &str) -> bool {
     // pg_trgm's tests read a threshold setting.
-    symbol(call).is_some() || call.strip_prefix(PREFIX).and_then(routine).map_or(false, |f| f.volatility != "i")
+    call.strip_prefix(PREFIX).is_some_and(|n| OPERATORS.contains(&n)) || call.strip_prefix(PREFIX).and_then(routine).map_or(false, |f| f.volatility != "i")
 }
 
 fn accepts(from: Type, to: Type) -> Option<u32> {
@@ -125,6 +150,9 @@ fn accepts(from: Type, to: Type) -> Option<u32> {
 /// function takes these arguments. A stored expression that is rebound
 /// without a session was checked when it was written.
 pub(crate) fn call(binder: &mut Binder, name: &str, args: &mut Vec<Bound>, at: usize) -> Result<Option<Bound>, SqlError> {
+    if binder.engine.map_or(true, |db| db.extension_installed(HSTORE)) {
+        if let Some(found) = crate::hstore_ext::record_call(binder, name, args, at)? { return Ok(Some(found)); }
+    }
     let installed = |ext: &str| binder.engine.map_or(true, |db| db.extension_installed(ext));
     if PGP.contains(&name) && installed(CRYPTO) {
         return Err(SqlError::at("0A000", format!("function {} is not supported: rattleDB has no OpenPGP", name), at));
@@ -319,7 +347,7 @@ pub(crate) fn operator(binder: &mut Binder, symbol: &str, l: &Bound, r: &Bound, 
 /// The operator a bound call's name stands for, if it is one of pg_trgm's.
 pub(crate) fn symbol(call: &str) -> Option<&'static str> {
     let name = call.strip_prefix(PREFIX)?;
-    OPERATORS.into_iter().find(|&o| o == name)
+    OPERATORS.into_iter().chain(crate::hstore_ext::OPERATORS).find(|&o| o == name)
 }
 
 fn threshold(db: &Engine, name: &str) -> f64 {
@@ -349,6 +377,7 @@ fn trigram_operator(db: &Engine, symbol: &str, a: &str, b: &str) -> Result<Value
 /// Runs a bound extension function. All of them are strict.
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlError> {
     use Value::{Bytea as B, Int4 as I, Null, Text as T};
+    if let Some(done) = crate::hstore_ext::apply(db, name, a) { return done; }
     if a.iter().any(Value::is_null) { return Ok(Null); }
     let cancel = || db.check_cancel();
     Ok(match (name, a) {
@@ -436,7 +465,8 @@ fn signature(f: &Routine) -> String {
 
 /// The type an extension adds, with arrays of it.
 fn provides(ext: &str, ty: Type) -> bool {
-    ext == "citext" && ty.element().unwrap_or(ty).oid() == 15500
+    let oid = ty.element().unwrap_or(ty).oid();
+    ext == "citext" && oid == 15500 || ext == HSTORE && oid == 15502
 }
 
 /// The first thing from `ext` that a stored expression uses.
@@ -451,8 +481,8 @@ fn used(ext: &str, e: &sql::Expr) -> Option<String> {
                     .max_by_key(|f| f.args.len() == args.len());
                 if let Some(f) = found { return Some(signature(&f)); }
             }
-            ExprKind::Cast { type_name, .. } if ext == "citext" && type_name.name.trim_end_matches("[]") == ext =>
-                return Some("type citext".to_string()),
+            ExprKind::Cast { type_name, .. } if (ext == "citext" || ext == HSTORE) && type_name.name.trim_end_matches("[]") == ext =>
+                return Some(format!("type {}", ext)),
             ExprKind::Binary { op, left, right } if ext == TRGM => {
                 // `%` is also modulo: only beside a string literal is it surely ours.
                 let literal = matches!(left.kind, ExprKind::String(_)) || matches!(right.kind, ExprKind::String(_));
@@ -482,7 +512,7 @@ fn mentioned(ext: &str, text: &str) -> Option<String> {
         }
         match &t.kind {
             TokenKind::Word { text: w, .. } => {
-                if ext == "citext" && w == ext { return Some("type citext".to_string()); }
+                if (ext == "citext" || ext == HSTORE) && w == ext { return Some(format!("type {}", ext)); }
                 previous = Some(w);
             }
             TokenKind::LParen => {
@@ -508,12 +538,15 @@ impl Engine {
                 let found = if ext == statistics::statements::NAME {
                     view.source.to_ascii_lowercase().contains(ext).then(|| format!("view {}", ext))
                 } else { mentioned(ext, &view.source) };
+                let found = found.or_else(|| t.columns.iter().any(|c| provides(ext, c.ty)).then(|| format!("type {}", ext)));
                 if let Some(what) = found { out.push((t.oid, format!("{} {} depends on {}", t.kind(), t.name, what))); }
                 if !view.materialized { continue; }
             }
-            for c in &t.columns {
+            // PostgreSQL reports a table's columns last first.
+            for c in t.columns.iter().rev() {
                 if provides(ext, c.ty) {
-                    out.push((t.oid, format!("column {} of table {} depends on type {}", c.name, t.name, ext)));
+                    let array = if c.ty.element().is_some() { "[]" } else { "" };
+                    out.push((t.oid, format!("column {} of table {} depends on type {}{}", c.name, t.name, ext, array)));
                 }
                 if let Some(what) = c.default.as_ref().and_then(|e| used(ext, e)) {
                     out.push((t.oid, format!("default value for column {} of table {} depends on {}", c.name, t.name, what)));
@@ -530,6 +563,10 @@ impl Engine {
                 }
             }
             for x in &t.indexes {
+                // An index on the extension's own columns goes with them.
+                if !x.keys.is_empty() && x.keys.iter().all(|&k| t.columns.get(k).is_some_and(|c| provides(ext, c.ty))) {
+                    continue;
+                }
                 let what = match x.extra.access.as_deref().and_then(|a| methods::extension_class(ext, a)) {
                     Some((class, method)) => Some(format!("operator class {} for access method {}", class, method)),
                     None => x.extra.expressions.values().chain(&x.extra.predicate).find_map(|(e, _)| used(ext, e)),
@@ -572,7 +609,7 @@ impl Engine {
         use Value::{Bool as B, Null as N};
         let versions = rows.table.name == "pg_available_extension_versions";
         let plpgsql = ("plpgsql", "1.0", true, "PL/pgSQL procedural language");
-        for (name, version, trusted, comment) in statistics::statements::AVAILABLE.into_iter().chain([plpgsql]) {
+        for (name, version, trusted, comment) in statistics::statements::available().into_iter().chain([plpgsql]) {
             let installed = name == "plpgsql" || self.extension_installed(name);
             let text = |s: &str| Value::Text(s.to_string());
             if versions {
@@ -627,20 +664,26 @@ impl Engine {
     /// pg_type rows of installed extensions' types, which live in `public`.
     pub(super) fn extension_type_rows(&self, rows: &mut system::Rows) {
         use Value::{Bool as B, Null as N};
-        if !self.extension_installed("citext") { return; }
-        let (ty, array) = (Type::Citext.oid(), Type::Citext.array().oid());
+        for (ext, base) in [("citext", Type::Citext), (HSTORE, Type::Hstore)] {
+        if !self.extension_installed(ext) { continue; }
+        let (ty, array) = (base.oid(), base.array().oid());
+        let name = |suffix: &str| format!("{}{}", ext, suffix);
+        let (input, output, plural, category, collation) = if base == Type::Citext {
+            (name("in"), name("out"), "_citext", "S", 100)
+        } else { (name("_in"), name("_out"), "_hstore", "U", 0) };
         let text = |s: &str| Value::Text(s.to_string());
         let id = |n: u32| Value::Int8(i64::from(n));
         for (oid, name, category, element, array, len, input, output) in [
-            (ty, "citext", "S", 0, array, -1, "citextin", "citextout"),
-            (array, "_citext", "A", ty, 0, -1, "array_in", "array_out")] {
+            (ty, ext, category, 0, array, -1, input.as_str(), output.as_str()),
+            (array, plural, "A", ty, 0, -1, "array_in", "array_out")] {
             rows.push(&[("oid", id(oid)), ("typname", text(name)), ("typnamespace", id(2200)), ("typowner", id(10)),
                 ("typlen", Value::Int4(len)), ("typbyval", B(false)), ("typtype", text("b")),
                 ("typcategory", text(category)), ("typisdefined", B(true)), ("typdelim", text(",")),
                 ("typrelid", id(0)), ("typelem", id(element)), ("typarray", id(array)), ("typalign", text("i")),
-                ("typstorage", text("x")), ("typcollation", id(100)), ("typinput", text(input)),
+                ("typstorage", text("x")), ("typcollation", id(collation)), ("typinput", text(input)),
                 ("typoutput", text(output)), ("typbasetype", id(0)), ("typtypmod", Value::Int4(-1)),
                 ("typndims", Value::Int4(0)), ("typdefault", N)]);
+        }
         }
     }
 }

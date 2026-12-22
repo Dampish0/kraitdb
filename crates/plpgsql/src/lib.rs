@@ -8,6 +8,8 @@ mod objects;
 mod aggregates;
 mod operators;
 mod casts;
+mod collations;
+pub use collations::{CollationChange, CollationCommand};
 pub use casts::{CastDef, CastMethod};
 mod errors;
 pub use options::{Options, Config, Setting};

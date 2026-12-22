@@ -113,6 +113,18 @@ fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(s.as_bytes());
             }
+            Value::Bit(b) | Value::Varbit(b) => {
+                let bytes = b.send();
+                out.push(if matches!(v, Value::Bit(_)) { 39 } else { 40 });
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+            Value::Hstore(h) => {
+                let bytes = h.send();
+                out.push(41);
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
             // New tags share a length prefix. Tag 7 remains the legacy decimal.
             other => {
                 let tag = match types::type_of(other) {
@@ -254,8 +266,14 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                     types::receive(ty, b).map_err(|_| corrupt())?
                 }
             }
-            tag @ (37 | 38) => {
-                let ty = if tag == 37 { types::Type::TsVector } else { types::Type::TsQuery };
+            tag @ 37..=41 => {
+                let ty = match tag {
+                    41 => types::Type::Hstore,
+                    37 => types::Type::TsVector,
+                    38 => types::Type::TsQuery,
+                    39 => types::Type::Bit,
+                    _ => types::Type::Varbit,
+                };
                 let n = input.word()? as usize;
                 types::receive(ty, input.take(n)?).map_err(|_| corrupt())?
             }

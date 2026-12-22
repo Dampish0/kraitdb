@@ -11,6 +11,8 @@ pub fn format_text(value: &Value) -> Option<String> {
 pub fn format_json(value: &Value, zone: Zone) -> Option<String> {
     match value {
         Value::Temporal(t) => Some(t.xsd(zone)),
+        // Its cast to json, which to_json takes.
+        Value::Hstore(h) => Some(h.json(false)),
         _ => format_in(value,zone),
     }
 }
@@ -72,6 +74,8 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Cidr(v) => Some(v.format(net::Kind::Cidr)),
         Value::Macaddr(v) => Some(v.format()),
         Value::Macaddr8(v) => Some(v.format()),
+        Value::Bit(v) | Value::Varbit(v) => Some(v.format()),
+        Value::Hstore(v) => Some(v.format()),
         Value::Xid(v) => Some(v.to_string()),
         Value::Tid(block,line) => Some(format!("({},{})",block,line)),
         Value::Range(t,v) => Some(v.format(t.multi(),zone)),
@@ -247,6 +251,9 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         Type::Cidr => net::Inet::parse(net::Kind::Cidr,input).map(Value::Cidr),
         Type::Macaddr => net::MacAddr::parse(input).map(Value::Macaddr),
         Type::Macaddr8 => net::MacAddr8::parse(input).map(Value::Macaddr8),
+        Type::Bit => crate::Bits::parse(input).map(Value::Bit),
+        Type::Varbit => crate::Bits::parse(input).map(Value::Varbit),
+        Type::Hstore => crate::Hstore::parse(input).map(Value::Hstore),
         _ if ty.family().is_some() => crate::spans::parse(ty,input,clock),
         Type::Numeric => Numeric::parse(input).map(Value::Number),
         Type::Date | Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval =>
