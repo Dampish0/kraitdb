@@ -391,6 +391,48 @@ impl Engine {
         Ok(())
     }
 
+    /// Drop the foreign keys that need a key which `CASCADE` drops.
+    pub(super) fn drop_referencing(&mut self, t: &mut Table, index: &str, result: &mut QueryResult) -> Result<(),SqlError> {
+        let Some(keys) = t.indexes.iter().find(|x| x.spec.name == index).map(|x| x.keys.clone()) else { return Ok(()); };
+        for (child,rule,f) in self.incoming(&t.key()) {
+            let mut target = slots(t,&f.keys)?;
+            target.sort_unstable();
+            let mut own = keys.clone();
+            own.sort_unstable();
+            if target != own { continue; }
+            if child == t.key() { t.rules.retain(|r| r.name != rule); }
+            let mut c = self.tables.get(&child).ok_or_else(no_transaction)?.clone();
+            if !c.rules.iter().any(|r| r.name == rule) { continue; }
+            c.rules.retain(|r| r.name != rule);
+            let label = self.reg_name(2205,c.oid);
+            let mut notice = QueryResult::command(String::new());
+            std::mem::swap(result,&mut notice);
+            *result = notice.with_notice("NOTICE",SqlError::new("00000",format!("drop cascades to constraint {} on table {}",rule,label)));
+            self.keep_table(c)?;
+        }
+        Ok(())
+    }
+
+    /// Refuse to take a partition's rows out of a table they are referenced in.
+    pub(super) fn guard_referenced(&self, parent: &Table, child: &Table) -> Result<(),SqlError> {
+        for t in std::iter::once(parent).chain(self.above(parent)) {
+            for (from,rule,f) in self.incoming(&t.key()) {
+                let from = self.tables.get(&from).ok_or_else(no_transaction)?;
+                if from.rules.iter().any(|r| r.name == rule && self.handed_down(from,r)) { continue; }
+                for leaf in self.leaves(child) {
+                    for (_,row) in leaf.scan(&*self.tx()?,self.cancel.as_deref())? {
+                        let key = project(leaf,&f.keys,&row)?;
+                        if key.iter().any(Value::is_null) || self.matches_key(from,&f.columns,&key,false)?.is_empty() { continue; }
+                        return Err(SqlError::new("23503",format!("removing partition \"{}\" violates foreign key constraint \"{}\"",child.name,rule))
+                            .with_constraint(self.space_name(from.schema),&from.name,&rule)
+                            .with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,&key),from.name)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn guard_index(&self, schema:u32, name: &str) -> Result<(),SqlError> {
         for t in self.tables.values() {
             if let Some(x) = t.indexes.iter().find(|x| t.schema == schema && x.spec.name == name && x.spec.unique) {

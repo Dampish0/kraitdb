@@ -2,7 +2,8 @@
 //! preserve literal spelling and defer evaluation (including errors) to use.
 //! All lengths are checked before reading. Never allocate from a stored count.
 
-use super::{alter, ColumnDef, SqlError, Table, Type, MAX_COLUMNS};
+use super::{alter, ColumnDef, Row, SqlError, Table, Type, Value, MAX_COLUMNS};
+use crate::partitions::{End, Key, KeyPart, Part, Span};
 use sql::{BinaryOp, Expr, ExprKind, TypeName, UnaryOp, WhenClause};
 use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
@@ -67,6 +68,8 @@ const INDEX_VERSION: u8 = 1;
 const TRAILER_VERSION: u8 = 1;
 const UNLOGGED: u8 = 1;
 const CLUSTERED: u8 = 2;
+/// A partitioned table or a partition.
+const PARTITIONED: u8 = 4;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -279,10 +282,12 @@ impl Table {
             w.text(comment)?;
         }
         let clustered = self.indexes.iter().position(|x| x.extra.clustered);
-        let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 };
+        let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 } |
+            if self.part.key.is_some() || self.part.parent.is_some() { PARTITIONED } else { 0 };
         if flags != 0 {
             w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
             if let Some(position) = clustered { w.short(position)?; }
+            if flags & PARTITIONED != 0 { w.part(self)?; }
         }
         tx.catalog_put(self.oid, &w.0)
     }
@@ -291,6 +296,49 @@ impl Table {
 struct Writer(Vec<u8>);
 
 impl Writer {
+    /// The partition key, the bound, and which index each index belongs to.
+    fn part(&mut self, t: &Table) -> Result<(), SqlError> {
+        self.flag(t.part.key.is_some());
+        if let Some(key) = &t.part.key {
+            self.0.push(match key.strategy { sql::Strategy::Range => 0, sql::Strategy::List => 1, sql::Strategy::Hash => 2 });
+            self.short(key.parts.len())?;
+            for p in &key.parts {
+                self.short(p.slot)?;
+                if let Some((e,_)) = &p.expr { self.expr(e,sql::MAX_HEIGHT)?; }
+            }
+        }
+        self.flag(t.part.parent.is_some());
+        if let Some((oid,span)) = &t.part.parent {
+            self.oid(*oid);
+            match span {
+                Span::Default => self.0.push(0),
+                Span::List(values) => { self.0.push(1); self.row(values)?; }
+                Span::Range(from,to) => {
+                    self.0.push(2);
+                    for ends in [from,to] {
+                        self.short(ends.len())?;
+                        let mut values = Vec::new();
+                        for e in ends {
+                            self.0.push(match e { End::Min => 0, End::At(_) => 1, End::Max => 2 });
+                            if let End::At(v) = e { values.push(v.clone()); }
+                        }
+                        self.row(&values)?;
+                    }
+                }
+                Span::Hash(modulus,remainder) => { self.0.push(3); self.oid(*modulus); self.oid(*remainder); }
+            }
+        }
+        for x in &t.indexes { self.text(x.extra.parent.as_deref().unwrap_or(""))?; }
+        Ok(())
+    }
+
+    fn row(&mut self, values: &[Value]) -> Result<(), SqlError> {
+        let bytes = store::encode_row(values)?;
+        self.oid(u32::try_from(bytes.len()).map_err(|_| large())?);
+        self.0.extend_from_slice(&bytes);
+        Ok(())
+    }
+
     fn action(&mut self, action: &Action) -> Result<(), SqlError> {
         self.0.push(match action {
             Action::NoAction => 0, Action::Restrict => 1, Action::Cascade => 2,
@@ -609,7 +657,7 @@ impl<'a> Reader<'a> {
             primary_key.push(i);
         }
         let mut base = Table { unlogged:false, view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
-            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new() };
+            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new(),part:Default::default() };
         base.bind_generated().map_err(|_|invalid())?;
         let mut indexes = Vec::new();
         let mut primary = false;
@@ -748,15 +796,71 @@ impl<'a> Reader<'a> {
         if version >= 5 && !self.0.is_empty() {
             if self.byte()? != TRAILER_VERSION { return Err(invalid()); }
             let flags = self.byte()?;
-            if flags & !(UNLOGGED | CLUSTERED) != 0 { return Err(invalid()); }
+            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED) != 0 { return Err(invalid()); }
             unlogged = flags & UNLOGGED != 0;
             if flags & CLUSTERED != 0 {
                 let position = self.short()?;
                 indexes.get_mut(position).ok_or_else(invalid)?.extra.clustered = true;
             }
+            if flags & PARTITIONED != 0 { base.part = self.part(&base,&mut indexes)?; }
         }
         if !self.0.is_empty() || (base.primary_key.is_empty() && base.key_name.is_some()) { return Err(invalid()); }
         Ok((Table { unlogged, rules, schema, owner, comments, indexes, ..base },old_keys))
+    }
+
+    fn part(&mut self, t: &Table, indexes: &mut [Index]) -> Result<Part, SqlError> {
+        let mut part = Part::default();
+        if self.flag()? {
+            let strategy = match self.byte()? {
+                0 => sql::Strategy::Range, 1 => sql::Strategy::List, 2 => sql::Strategy::Hash, _ => return Err(invalid()),
+            };
+            let width = self.short()?;
+            if width == 0 || width > 32 || strategy == sql::Strategy::List && width != 1 { return Err(invalid()); }
+            let mut parts = Vec::new();
+            for _ in 0..width {
+                let slot = self.short()?;
+                parts.push(if slot == crate::index::EXPR {
+                    let e = self.expr(sql::MAX_HEIGHT)?;
+                    let b = t.stored(&e,"partition key expression",None,None).map_err(|_| invalid())?;
+                    let ty = b.ty;
+                    KeyPart { slot,expr:Some((e,b)),ty }
+                } else { KeyPart { slot,expr:None,ty:t.columns.get(slot).ok_or_else(invalid)?.ty } });
+            }
+            part.key = Some(Key { strategy,parts });
+        }
+        if self.flag()? {
+            let parent = self.word()?;
+            let span = match self.byte()? {
+                0 => Span::Default,
+                1 => Span::List(self.row()?),
+                2 => Span::Range(self.ends()?,self.ends()?),
+                3 => Span::Hash(self.word()?,self.word()?),
+                _ => return Err(invalid()),
+            };
+            part.parent = Some((parent,span));
+        }
+        for x in indexes {
+            let name = self.text()?;
+            if !name.is_empty() { x.extra.parent = Some(name); }
+        }
+        Ok(part)
+    }
+
+    fn ends(&mut self) -> Result<Vec<End>, SqlError> {
+        let mut kinds = Vec::new();
+        for _ in 0..self.short()? { kinds.push(self.byte()?); }
+        let mut values = self.row()?.into_iter();
+        let mut ends = Vec::new();
+        for kind in kinds {
+            ends.push(match kind { 0 => End::Min, 1 => End::At(values.next().ok_or_else(invalid)?), 2 => End::Max, _ => return Err(invalid()) });
+        }
+        if values.next().is_some() { return Err(invalid()); }
+        Ok(ends)
+    }
+
+    fn row(&mut self) -> Result<Row, SqlError> {
+        let len = self.word()? as usize;
+        store::decode_row(self.take(len)?)
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {

@@ -179,7 +179,14 @@ impl<'a> Parser<'a> {
                 } else { Alter::Add(self.column_def(&table, false)?) }
             }
         } else if self.eat_kw("drop") {
-            if self.eat_kw("constraint") { Alter::DropConstraint(self.col_id()?) }
+            if self.eat_kw("constraint") {
+                let missing = self.eat_kw("if");
+                if missing { self.expect_kw("exists")?; }
+                let name = self.col_id()?;
+                let cascade = self.eat_kw("cascade");
+                if !cascade { self.eat_kw("restrict"); }
+                Alter::DropConstraint(name,missing,cascade)
+            }
             else {
                 self.eat_kw("column");
                 let skip = self.eat_kw("if");

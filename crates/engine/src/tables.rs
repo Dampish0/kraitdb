@@ -15,12 +15,19 @@ impl Engine {
         }
 
         if let Some(n) = s.fillfactor {
+            if s.partition.is_some() {
+                let mut e = SqlError::new("42809","cannot specify storage parameters for a partitioned table".to_string());
+                e.hint = Some("Specify storage parameters for its leaf partitions instead.".to_string());
+                return Err(e);
+            }
             if n < 10 || n > 100 {
                 return Err(SqlError::new(codes::INVALID_PARAMETER_VALUE,
                     format!("value {} out of bounds for option \"fillfactor\"", n))
                     .with_detail(String::from("Valid values are between \"10\" and \"100\".")));
             }
         }
+
+        if let Some(of) = &s.parent { return self.create_partition(s,of,schema); }
 
         // The primary key, from a column constraint or a table constraint.
         let mut primary_key: Vec<usize> = Vec::new();
@@ -83,15 +90,22 @@ impl Engine {
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { unlogged: s.unlogged, generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        let mut table = Table { unlogged: s.unlogged, generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new(), part: Default::default() };
         self.settle_generated(&mut table)?;
         table.bind_generated()?;
         for (_,b) in &table.generated {
             if constraints::references(b).is_empty() { eval(&Execution::new(self),b,&[],&[])?; }
         }
+        if let Some(by) = &s.partition { table.part.key = Some(self.bind_key(&table,by)?); }
         if !table.primary_key.is_empty() {
             self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
         }
+        self.finish_table(table,s)
+    }
+
+    /// Add what comes after the primary key, and save the new table.
+    pub(crate) fn finish_table(&mut self, mut table: Table, s: &CreateTable) -> Result<QueryResult, SqlError> {
+        let (oid,schema) = (table.oid,table.schema);
         for c in &s.columns {
             if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()],&c.options)?; }
         }
@@ -111,6 +125,9 @@ impl Engine {
 
     pub(crate) fn drop_relations(&mut self, s: &DropTable, kind: &str) -> Result<QueryResult, SqlError> {
         let mut result = QueryResult::command(format!("DROP {}",kind.to_ascii_uppercase()));
+        let single = s.names.len() == 1;
+        // The partitions of a table go with it.
+        let s = &DropTable { names: self.with_partitions(&s.names,|_| false), ..s.clone() };
         // What a dropped table owns goes too; report what else depends on
         // those sequences, then on views, then on foreign keys.
         let mut gone = sequence::Gone::default();
@@ -120,9 +137,9 @@ impl Engine {
             let Some(t) = self.tables.get(&namespace::key(self.resolve_schema(name),&name.name)) else { continue; };
             gone.objects.insert(t.oid);
             owned.extend(self.owned_sequences(&t.key(),None).iter().map(|q| q.id));
-            root = Some(format!("{} {}",t.kind(),namespace::display_name(name)));
+            if root.is_none() { root = Some(format!("{} {}",t.kind(),namespace::display_name(name))); }
         }
-        if gone.objects.len() != 1 { root = None; }
+        if !single { root = None; }
         // Foreign keys and views are reported together, in creation order.
         let mut others = views::Cascade::default();
         self.drop_dependencies(s, &mut others)?;

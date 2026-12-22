@@ -32,7 +32,15 @@ impl Engine {
         self.writable(name).map_err(|mut e| { e.position = None; e })
     }
 
-    pub(super) fn truncate(&mut self, names: &[QualifiedName], restart: bool, cascade: bool) -> Result<QueryResult, SqlError> {
+    pub(super) fn truncate(&mut self, names: &[QualifiedName], restart: bool, cascade: bool, only: &[bool]) -> Result<QueryResult, SqlError> {
+        for (name,only) in names.iter().zip(only) {
+            if *only && self.ddl_table(name)?.part.key.is_some() {
+                let mut e = SqlError::new("42809","cannot truncate only a partitioned table".to_string());
+                e.hint = Some("Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly.".to_string());
+                return Err(e);
+            }
+        }
+        let names = &self.with_partitions(names,|n| only.get(n) == Some(&true));
         let expanded = self.truncate_tables(names,cascade)?;
         let result = QueryResult::command(String::from("TRUNCATE TABLE"));
         for child in expanded.iter().skip(names.len()) {
@@ -104,7 +112,7 @@ impl Engine {
 
     /// `owner` is false for the columns a cascading drop removes, which needs
     /// no right on their table.
-    pub(super) fn alter_as(&mut self, name: &QualifiedName, action: &Alter, owner: bool) -> Result<QueryResult, SqlError> {
+    pub(super) fn alter_one(&mut self, name: &QualifiedName, action: &Alter, owner: bool) -> Result<QueryResult, SqlError> {
         if let Alter::Multiple(actions) = action {
             if actions.iter().filter(|a| matches!(a,Alter::Persistence(_))).count() > 1 {
                 return Err(SqlError::new("0A000","cannot change persistence setting twice".to_string()));
@@ -162,7 +170,8 @@ impl Engine {
             _ => {}
         }
         match action {
-            Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) => return Err(no_transaction()),
+            Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) |
+                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(_) | Alter::AttachIndex(_) => return Err(no_transaction()),
             Alter::ColumnType(id,ty,using) => self.change_type(&mut table,id,ty,using.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {
@@ -260,10 +269,14 @@ impl Engine {
                 self.primary(&mut table,*mode)?;
             }
             Alter::Unique { name, columns, options } => self.unique(&mut table, name.clone(), columns, options)?,
-            Alter::DropConstraint(id) => {
+            Alter::DropConstraint(id,missing,cascade) => {
                 if let Some(i) = table.rules.iter().position(|r| r.name == id.name) {
                     table.rules.remove(i);
+                } else if *missing && !table.indexes.iter().any(|x| x.owner != index::Owner::None && x.spec.name == id.name) {
+                    return Ok(result.with_notice("NOTICE",SqlError::new("00000",format!(
+                        "constraint \"{}\" of relation \"{}\" does not exist, skipping",id.name,table.name))));
                 } else {
+                    if *cascade { self.drop_referencing(&mut table,&id.name,&mut result)?; }
                     self.guard_index(table.schema,&id.name)?;
                     table.drop_constraint(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &id.name)?;
                 }
@@ -276,21 +289,7 @@ impl Engine {
                 }
                 let column = self.make_column(table.schema,&table.name,c)?;
                 validate_default(&column)?;
-                let default = self.column_default(&column)?;
-                table.columns.push(column);
-                self.settle_generated(&mut table)?;
-                table.bind_generated().map_err(|mut e| { e.position = None; e })?;
-                let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
-                for (tid, mut row) in rows {
-                    self.check_cancel()?;
-                    let value = eval(&Execution::new(self), &default, &[], &[])?;
-                    if c.generated.is_none() && value.is_null() && c.not_null { return Err(table.contains_null(&c.name.name)); }
-                    row.push(value);
-                    table.generate(self,&mut row)?;
-                    let row = check_row(&table, row,&self.visibility(&table,&[]))?;
-                    let row = table.keyed(self,&row)?;
-                    table.rewrite(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self, tid, &row)?;
-                }
+                self.append_column(&mut table,column,c.not_null)?;
                 if c.primary_key {
                     table.add_key(c.key_name.clone(), &[c.name.clone()], c.name.position)?;
                     self.primary(&mut table,c.primary_mode)?;
@@ -406,6 +405,9 @@ impl Engine {
                     else if num > index.saturating_add(1) { table.comments.insert((oid,num.saturating_sub(1)),v); }
                 }
                 if index < table.columns.len() { table.columns.remove(index); }
+                for p in table.part.key.iter_mut().flat_map(|k| &mut k.parts) {
+                    if p.slot != index::EXPR && p.slot > index { p.slot = p.slot.saturating_sub(1); }
+                }
                 table.rebind()?;
                 let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
                 for (tid, mut row) in rows {
@@ -424,12 +426,36 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Add a column and give the rows that are there its default.
+    pub(super) fn append_column(&self, table: &mut Table, column: ColumnDef, required: bool) -> Result<(), SqlError> {
+        let name = column.name.clone();
+        let plain = column.generated.is_none();
+        let default = self.column_default(&column)?;
+        table.columns.push(column);
+        self.settle_generated(table)?;
+        table.bind_generated().map_err(|mut e| { e.position = None; e })?;
+        let rows = table.scan(&self.tx()?, self.cancel.as_deref())?;
+        for (tid, mut row) in rows {
+            self.check_cancel()?;
+            let value = eval(&Execution::new(self), &default, &[], &[])?;
+            if plain && value.is_null() && required { return Err(table.contains_null(&name)); }
+            row.push(value);
+            table.generate(self,&mut row)?;
+            let row = check_row(table, row,&self.visibility(table,&[]))?;
+            let row = table.keyed(self,&row)?;
+            table.rewrite(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self, tid, &row)?;
+        }
+        Ok(())
+    }
+}
+
 fn rename(names: &mut [String], old: &str, new: &str) {
     for n in names.iter_mut().filter(|n| *n == old) { *n = new.to_string(); }
 }
 
 impl Table {
-    fn check_new_name(&self, name: &str) -> Result<(), SqlError> {
+    pub(super) fn check_new_name(&self, name: &str) -> Result<(), SqlError> {
         crate::system_columns::reserved(name)?;
         if self.column_index(name).is_some() {
             return Err(SqlError::new(codes::DUPLICATE_COLUMN,
@@ -447,7 +473,7 @@ impl Table {
         SqlError::new(codes::NOT_NULL_VIOLATION, format!("column \"{}\" of relation \"{}\" contains null values", name, self.name))
     }
 
-    fn add_key(&mut self, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
+    pub(super) fn add_key(&mut self, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
         if !self.primary_key.is_empty() {
             return Err(SqlError::new(codes::INVALID_TABLE_DEFINITION,
                 format!("multiple primary keys for table \"{}\" are not allowed", self.name)));
@@ -507,12 +533,12 @@ impl Engine {
 }
 
 impl Table {
-    fn dependent(&self,i:usize) -> Option<String> {
+    pub(super) fn dependent(&self,i:usize) -> Option<String> {
         self.generated.iter().find(|(_,b)|constraints::references(b).contains(&i))
             .and_then(|(n,_)|self.columns.get(*n)).map(|c|c.name.clone())
     }
 
-    fn rename_stored(&mut self,old:&str,new:&str,relation:bool) {
+    pub(super) fn rename_stored(&mut self,old:&str,new:&str,relation:bool) {
         let mut pending:Vec<_> = self.columns.iter_mut().filter_map(|c|c.generated.as_mut()).collect();
         for x in &mut self.indexes {
             pending.extend(x.extra.expressions.values_mut().chain(x.extra.predicate.iter_mut()).map(|(e,_)|e));
@@ -520,6 +546,7 @@ impl Table {
         for r in &mut self.rules {
             if let constraints::Test::Check(e) = &mut r.test { pending.push(e); }
         }
+        for p in self.part.key.iter_mut().flat_map(|k| &mut k.parts) { pending.extend(p.expr.as_mut().map(|(e,_)| e)); }
         while let Some(e) = pending.pop() {
             if let ExprKind::Column { table,name } = &mut e.kind {
                 if relation {
@@ -534,8 +561,13 @@ impl Table {
         }
     }
 
-    fn rebind(&mut self) -> Result<(),SqlError> {
+    pub(super) fn rebind(&mut self) -> Result<(),SqlError> {
         self.bind_generated()?;
+        let mut key = self.part.key.take();
+        for (e,b) in key.iter_mut().flat_map(|k| &mut k.parts).filter_map(|p| p.expr.as_mut()) {
+            *b = self.stored(e,"partition key expression",None,None)?;
+        }
+        self.part.key = key;
         let mut indexes = std::mem::take(&mut self.indexes);
         for x in &mut indexes {
             if let Some((e,b)) = &mut x.extra.predicate { *b = self.stored(e,"index predicate",None,None)?; }

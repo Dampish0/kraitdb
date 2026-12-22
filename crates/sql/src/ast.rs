@@ -37,7 +37,8 @@ pub enum Statement {
     CreateTable(CreateTable),
     DropTable(DropTable),
     Alter(QualifiedName, Alter),
-    Truncate(Vec<QualifiedName>, bool, bool),
+    /// The tables, RESTART IDENTITY, CASCADE, and which tables have ONLY.
+    Truncate(Vec<QualifiedName>, bool, bool, Vec<bool>),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -142,7 +143,8 @@ pub enum Alter {
     Cluster(Option<Ident>),
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
-    DropConstraint(Ident),
+    /// Whether it may be missing, and whether what depends on it goes too.
+    DropConstraint(Ident, bool, bool),
     Constraint(Constraint, bool),
     Validate(Ident),
     Default(Ident, Option<Expr>),

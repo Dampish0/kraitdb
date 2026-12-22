@@ -689,13 +689,22 @@ impl<'a> Parser<'a> {
             "truncate" => {
                 self.bump();
                 self.eat_kw("table");
-                let mut names = vec![self.qualified_name()?];
-                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                let mut names = Vec::new();
+                let mut only = Vec::new();
+                loop {
+                    let alone = self.eat_kw("only");
+                    let paren = alone && self.eat(&TokenKind::LParen);
+                    names.push(self.qualified_name()?);
+                    if paren { self.expect(&TokenKind::RParen)?; }
+                    if !alone && self.is_op("*") { self.bump(); }
+                    only.push(alone);
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
                 let restart = self.eat_kw("restart");
                 if restart || self.eat_kw("continue") { self.expect_kw("identity")?; }
                 let cascade = self.eat_kw("cascade");
                 if !cascade { self.eat_kw("restrict"); }
-                Ok(Statement::Truncate(names, restart, cascade))
+                Ok(Statement::Truncate(names, restart, cascade, only))
             }
             "vacuum" | "analyze" | "analyse" => self.maintenance(word == "vacuum"),
             "drop" => self.drop(),

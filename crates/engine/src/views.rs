@@ -433,7 +433,7 @@ impl Engine {
             let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
             self.initial_acl(oid,"table",schema,self.uid())?;
             Table { unlogged:false, generated:Vec::new(), rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
-                key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new() }
+                key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new(), part: Default::default() }
         };
         table.columns = cols;
         self.defining_view.set(true);

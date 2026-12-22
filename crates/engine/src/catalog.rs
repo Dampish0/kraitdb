@@ -67,6 +67,7 @@ pub(crate) struct Table {
     /// The columns of the primary key, in key order; empty if the table has none.
     pub primary_key: Vec<usize>,
     pub indexes: Vec<Index>,
+    pub part: crate::partitions::Part,
 }
 
 impl Table {

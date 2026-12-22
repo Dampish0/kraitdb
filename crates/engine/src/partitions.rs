@@ -202,7 +202,7 @@ impl Node {
     /// The error for a row that no partition holds.
     pub fn homeless(&self, db: &Engine, t: &Table, row: &[Value], shown: bool) -> Result<SqlError,SqlError> {
         let e = SqlError::new("23514",format!("no partition of relation \"{}\" found for row",t.name))
-            .with_table(db.space_name(t.schema),&t.name);
+            .with_constraint(db.space_name(t.schema),&t.name,"");
         if !shown { return Ok(e); }
         let values: Vec<_> = self.key.values(db,row)?.iter().map(|v| db.settings.format(v).unwrap_or_else(|| "null".to_string())).collect();
         Ok(e.with_detail(format!("Partition key of the failing row contains ({}) = ({}).",key_columns(db,t,&self.key).join(", "),values.join(", "))))
@@ -480,7 +480,7 @@ impl Engine {
     /// The error for a row that is not the partition's.
     pub(super) fn outside(&self, t: &Table, row: &[Value], visible: &Visibility) -> SqlError {
         visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates partition constraint",t.name))
-            .with_table(self.space_name(t.schema),&t.name),t,row)
+            .with_constraint(self.space_name(t.schema),&t.name,""),t,row)
     }
 
     pub(super) fn bind_key(&self, t: &Table, by: &PartitionBy) -> Result<Key,SqlError> {
@@ -666,7 +666,7 @@ impl Engine {
                 if node.find(self,&row)?.is_some() {
                     return Err(SqlError::new("23514",format!(
                         "updated partition constraint for default partition \"{}\" would be violated by some row",default.name))
-                        .with_table(self.space_name(default.schema),&default.name));
+                        .with_constraint(self.space_name(default.schema),&default.name,""));
                 }
             }
         }
