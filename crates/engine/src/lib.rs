@@ -14,6 +14,8 @@ mod tables;
 mod visibility;
 mod conflict;
 mod changes;
+mod transition;
+mod current_of;
 mod sequence;
 mod constraints;
 mod definition;
@@ -203,6 +205,8 @@ pub struct Engine {
     implicit_block: bool,
     changes: RefCell<changes::Changes>,
     images: RefCell<changes::Images>,
+    /// The transition tables of the trigger function that this engine runs.
+    transitions: transition::Relations,
     timing: constraints::Timing,
     savepoints: Vec<(String, store::Mark, Settings, constraints::Timing, (u64, signals::Mark))>,
     /// Rebuild the derived catalog before another statement after undo.

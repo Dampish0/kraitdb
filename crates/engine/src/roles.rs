@@ -82,7 +82,7 @@ impl Default for Security {
         let mut roles = BTreeMap::new();
         roles.insert(10,Role { name:"rattledb".to_string(),admin:true,login:true,createdb:true,
             createrole:true,inherit:true,replication:true,bypass:true,limit:-1,..Role::default() });
-        for (oid, name) in [(3375, "pg_read_all_stats"), (4200, "pg_signal_backend")] {
+        for (oid, name) in [(3375, "pg_read_all_stats"), (4200, "pg_signal_backend"), (CHECKPOINT, "pg_checkpoint")] {
             roles.insert(oid, Role { name: name.to_string(), inherit: true, limit: -1, ..Role::default() });
         }
         roles.insert(6171,Role { name:"pg_database_owner".to_string(),inherit:true,limit:-1,..Role::default() });
@@ -90,6 +90,8 @@ impl Default for Security {
             databases:BTreeMap::new(),db_settings:BTreeMap::new(),database:store::DEFAULT_SPACE,owner:10 }
     }
 }
+
+pub(super) const CHECKPOINT: u32 = 4544;
 
 pub(super) fn denied(message: String) -> SqlError { SqlError::new("42501",message) }
 pub(super) fn missing(name: &str) -> SqlError { SqlError::new("42704",format!("role \"{}\" does not exist",name)) }

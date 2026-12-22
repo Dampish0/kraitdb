@@ -25,7 +25,10 @@ pub(super) struct Events {
     instead: bool,
     op: &'static str,
     triggers: Vec<(Trigger,Option<Bound>)>,
-    after: Vec<(u32,Vec<Var>)>,
+    after: Vec<(u32,Vec<Var>,Option<transition::Wants>)>,
+    /// Whether transition tables need the old and the new rows.
+    keep: (bool,bool),
+    captured: transition::Captured,
     foreign: bool,
     edits: Vec<Edit>,
     /// The table that the statement names, whose policies apply.
@@ -131,10 +134,11 @@ impl Engine {
             Some(self.route(table.clone(),op,cols,selected)?)
         } else { None };
         let router = self.router(table)?.map(Arc::new);
+        let keep = transition::kept(&triggers);
         let e = Events { named:table.oid, cols:cols.to_vec(), router, under:false, handed, leaves:BTreeMap::new(),
-            touched:BTreeSet::new(), conflict:None, at:None, who, foreign, edits:Vec::new(), visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), projection, memo: query::SharedMemo::default(), result, count: 0 };
+            touched:BTreeSet::new(), conflict:None, at:None, who, foreign, edits:Vec::new(), visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), keep, captured:Default::default(), projection, memo: query::SharedMemo::default(), result, count: 0 };
         self.take_images()?;
-        e.statement(self,true)?;
+        e.statement(self,true,&e.captured)?;
         Ok(e)
     }
 
@@ -188,7 +192,7 @@ impl Engine {
         let table = self.trigger_table(oid)?;
         let (triggers,handed) = self.firing(table,op,&root.cols,false)?;
         let moved = op == "DELETE" && root.op != op;
-        Ok(Events { table:table.key(),route:None,instead:false,op,triggers,after:Vec::new(),
+        Ok(Events { table:table.key(),route:None,instead:false,op,triggers,after:Vec::new(),keep:root.keep,captured:Default::default(),
             // A row that moves is an update for the keys that refer to it.
             foreign:!moved && self.checked_keys(table,op),
             edits:Vec::new(),named:root.named,cols:root.cols.clone(),router:root.router.clone(),under:true,handed,
@@ -301,11 +305,13 @@ impl Events {
         match &self.route { Some(r) => r.shown(db,row), None => Ok(Some(row)) }
     }
 
-    fn statement(&self, db: &mut Engine, before: bool) -> Result<(),SqlError> {
+    /// Fire the statement triggers, whose transition tables are in `captured`.
+    fn statement(&self, db: &mut Engine, before: bool, captured: &transition::Captured) -> Result<(),SqlError> {
         for (t,condition) in &self.triggers {
             if t.row || t.before != before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,self.op,None,None)? {
-                db.invoke(t.function_oid,Vec::new(),Vec::new(),vars)?;
+                let relations = transition::Wants::of(t,self.op).map(|w| w.relations(captured)).unwrap_or_default();
+                db.invoke_with(t.function_oid,Vec::new(),Vec::new(),vars,relations)?;
             }
         }
         Ok(())
@@ -415,6 +421,8 @@ impl Events {
         let count = std::mem::take(&mut leaf.count);
         if leaf.op != "DELETE" || self.op == "DELETE" { self.count = self.count.saturating_add(count); }
         self.after.append(&mut leaf.after);
+        if self.op == "UPDATE" { leaf.captured.moved(); }
+        self.captured.append(&mut leaf.captured);
         self.edits.append(&mut leaf.edits);
         self.result.rows.append(&mut leaf.result.rows);
         self.result.typed_rows.append(&mut leaf.result.typed_rows);
@@ -656,14 +664,20 @@ impl Events {
             (new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?,live)
         };
         self.count = self.count.saturating_add(1);
-        let (triggers,op,foreign) = match update {
-            Some(u) => (&u.triggers,u.op,u.foreign),
-            None => (&self.triggers,self.op,self.foreign),
+        let (triggers,op,foreign,keep) = match update {
+            Some(u) => (&u.triggers,u.op,u.foreign,u.keep),
+            None => (&self.triggers,self.op,self.foreign,self.keep),
         };
+        if keep.0 || keep.1 {
+            let width = db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.len();
+            let cut = |row: &Option<Row>, wanted: bool| row.as_ref().filter(|_| wanted)
+                .map(|r| r.iter().take(width).cloned().collect::<Row>());
+            self.captured.push(op,cut(&old,keep.0),cut(&new,keep.1));
+        }
         for (t,condition) in triggers {
             if !t.row || t.before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,op,old.as_ref(),new.as_ref())? {
-                self.after.push((t.function_oid,vars));
+                self.after.push((t.function_oid,vars,transition::Wants::of(t,op)));
             }
         }
         if let Some(p) = &self.projection {
@@ -697,27 +711,30 @@ impl Events {
         }
         db.foreign_changes(&std::mem::take(&mut self.edits))?;
         db.recheck(false)?;
-        for (function,vars) in std::mem::take(&mut self.after) {
-            db.invoke(function,Vec::new(),Vec::new(),vars)?;
+        let mut made: BTreeMap<transition::Wants,transition::Relations> = BTreeMap::new();
+        for (function,vars,wants) in std::mem::take(&mut self.after) {
+            let relations = wants.map(|w| made.entry(w.clone()).or_insert_with(|| w.relations(&self.captured)).clone())
+                .unwrap_or_default();
+            db.invoke_with(function,Vec::new(),Vec::new(),vars,relations)?;
         }
         Ok(())
     }
 
     pub fn fire(&mut self, db: &mut Engine) -> Result<(),SqlError> {
         self.fire_rows(db)?;
-        self.statement(db,false)
+        self.statement(db,false,&self.captured)
     }
 
     pub fn finish_insert(mut self, db: &mut Engine, update: Option<Events>) -> Result<QueryResult,SqlError> {
         if let Some(route)=&mut self.route {
             route.base.fire_rows(db)?;
-            if let Some(change)=update.as_ref().and_then(|u|u.route.as_ref()) { change.base.statement(db,false)?; }
-            route.base.statement(db,false)?;
+            if let Some(change)=update.as_ref().and_then(|u|u.route.as_ref()) { change.base.statement(db,false,&route.base.captured)?; }
+            route.base.statement(db,false,&route.base.captured)?;
             self.route=None;
         }
         self.fire_rows(db)?;
-        if let Some(u) = update { u.statement(db,false)?; }
-        self.statement(db,false)?;
+        if let Some(u) = update { u.statement(db,false,&self.captured)?; }
+        self.statement(db,false,&self.captured)?;
         self.result.tag = format!("INSERT 0 {}",self.count);
         Ok(self.result)
     }
@@ -726,6 +743,7 @@ impl Events {
     /// here, so one statement has one ordered AFTER ROW and RI queue.
     pub fn absorb(&mut self, other: &mut Events) {
         self.after.append(&mut other.after);
+        self.captured.append(&mut other.captured);
         self.edits.append(&mut other.edits);
         self.touched.append(&mut other.touched);
         self.result.rows.append(&mut other.result.rows);
@@ -742,12 +760,14 @@ impl Events {
         if let Some(route) = &mut first.route { route.base.fire_rows(db)?; }
         for (i,action) in actions.iter().enumerate().rev() {
             let action = if i == main { Some(&first) } else { action.as_ref() };
-            if let Some(route) = action.and_then(|a|a.route.as_ref()) { route.base.statement(db,false)?; }
+            if let (Some(route),Some(main)) = (action.and_then(|a|a.route.as_ref()),first.route.as_ref()) {
+                route.base.statement(db,false,&main.base.captured)?;
+            }
         }
         first.route = None;
         first.fire_rows(db)?;
         for (i,action) in actions.iter().enumerate().rev() {
-            if let Some(a) = if i == main { Some(&first) } else { action.as_ref() } { a.statement(db,false)?; }
+            if let Some(a) = if i == main { Some(&first) } else { action.as_ref() } { a.statement(db,false,&first.captured)?; }
         }
         first.result.tag = format!("MERGE {}",first.count);
         Ok(first.result)

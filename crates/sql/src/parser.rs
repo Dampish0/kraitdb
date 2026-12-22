@@ -62,7 +62,7 @@ fn is_bare_label_excluded(w: &str) -> bool {
 fn is_unsupported_statement(w: &str) -> bool {
     matches!(
         w,
-        "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "cluster" | "comment" | "copy"
+        "alter" | "analyze" | "analyse" | "call" | "cluster" | "comment" | "copy"
             | "deallocate" | "discard" | "do" | "execute" | "explain" | "grant" | "import"
             | "load" | "lock" | "prepare" | "reassign" | "refresh"
             | "reindex" | "release" | "reset" | "revoke" | "savepoint" | "security" | "set" | "show" | "truncate"
@@ -109,6 +109,14 @@ fn into_refused(position: usize) -> SqlError {
 }
 
 impl<'a> Parser<'a> {
+    /// `AND [NO] CHAIN` after COMMIT or ROLLBACK; true to chain.
+    fn chain(&mut self) -> Result<bool, SqlError> {
+        if !self.eat_kw("and") { return Ok(false); }
+        let no = self.eat_kw("no");
+        self.expect_kw("chain")?;
+        Ok(!no)
+    }
+
     // ---- Token helpers ----
 
     fn peek(&self) -> &Token {
@@ -739,10 +747,11 @@ impl<'a> Parser<'a> {
                 if !self.eat_kw("work") {
                     self.eat_kw("transaction");
                 }
-                if self.is_kw("and") {
-                    return Err(unsupported("COMMIT AND CHAIN", self.start()));
-                }
-                Ok(Statement::Commit)
+                Ok(if self.chain()? { Statement::Chain(true) } else { Statement::Commit })
+            }
+            "checkpoint" => {
+                self.bump();
+                Ok(Statement::Checkpoint)
             }
             "savepoint" => {
                 self.bump();
@@ -762,10 +771,7 @@ impl<'a> Parser<'a> {
                     self.eat_kw("savepoint");
                     return Ok(Statement::RollbackTo(self.col_id()?.name));
                 }
-                if self.is_kw("and") {
-                    return Err(unsupported("ROLLBACK AND CHAIN", self.start()));
-                }
-                Ok(Statement::Rollback)
+                Ok(if self.chain()? { Statement::Chain(false) } else { Statement::Rollback })
             }
             "values" => self.select().map(Statement::Select),
             "with" => {

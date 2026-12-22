@@ -106,6 +106,15 @@ fn isolation(stmt: &Statement, text: &str) -> Result<Option<&'static str>,SqlErr
     Ok(None)
 }
 
+/// Whether `BEGIN` or `START TRANSACTION` says `DEFERRABLE`.
+fn deferrable(stmt: &Statement, text: &str) -> Result<bool,SqlError> {
+    if !matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
+        Statement::BeginReadWrite) { return Ok(false); }
+    let terms = words(text)?;
+    Ok(terms.iter().enumerate().any(|(i,t)| t == "deferrable"
+        && i.checked_sub(1).and_then(|p| terms.get(p)).map_or(true,|p| p != "not")))
+}
+
 /// Like PostgreSQL, which rejects a cross-database name only when it
 /// reaches that statement, a simple Query runs the statements before
 /// it and then fails. Returns those statements, their texts and the error.
@@ -163,6 +172,8 @@ struct Session<'a> {
     ready: bool,
     statements: BTreeMap<String, Arc<Prepared>>,
     portals: BTreeMap<String, Portal>,
+    /// The characteristics that the block has from the one that it chained.
+    chained: Option<(String,bool,bool)>,
     text: String,
     context: Option<String>,
 }
@@ -283,7 +294,7 @@ impl<'a> Session<'a> {
     }
 
     fn check(&self, stmt: &Statement) -> Result<(), SqlError> {
-        if self.batch.status == b'E' && !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)) {
+        if self.batch.status == b'E' && !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::RollbackTo(_)) {
             return Err(SqlError::new("25P02", String::from("current transaction is aborted, commands ignored until end of transaction block")));
         }
         Ok(())
@@ -374,6 +385,27 @@ impl<'a> Session<'a> {
                 self.finish(stream,commit, out)?;
                 if commit { "COMMIT" } else { "ROLLBACK" }
             }
+            Statement::Chain(commit) => {
+                if self.batch.status == b'I' {
+                    let what = if *commit { "COMMIT" } else { "ROLLBACK" };
+                    return Err(SqlError::new("25P01", format!("{} AND CHAIN can only be used in transaction blocks", what)).into());
+                }
+                let commit = *commit && self.batch.status != b'E';
+                // A failure has undone what BEGIN and SET chose, but not
+                // what the block inherited from the one that it chained.
+                let characteristics = if self.batch.status != b'E' { self.batch.settings.characteristics() } else {
+                    self.chained.clone().unwrap_or_else(|| self.batch.settings.default_characteristics())
+                };
+                let (mode, read_only, deferrable) = characteristics;
+                self.batch.status = b'I';
+                self.finish(stream,commit, out)?;
+                let begin = if read_only { Statement::BeginReadOnly } else { Statement::BeginReadWrite };
+                let (_,block) = self.execute(stream, out, &begin, "begin", Some(&mode), None, None)?;
+                if block { self.batch.status = b'T'; }
+                if deferrable { self.defer()?; }
+                self.chained = Some((mode,read_only,deferrable));
+                if commit { "COMMIT" } else { "ROLLBACK" }
+            }
             Statement::Prepare(name, types, inner) => {
                 let oids = self.batch.parameter_oids(types)?;
                 self.prepare(name.clone(), Some((**inner).clone()), &oids)?;
@@ -407,7 +439,7 @@ impl<'a> Session<'a> {
                         .with_detail(format!("Expected {} parameters but got {}.", oids.len(), args.len())).into());
                 }
                 let inner = p.statement.as_ref().ok_or_else(|| absent(id))?;
-                if matches!(inner, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback) {
+                if matches!(inner, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback | Statement::Chain(_)) {
                     return Err(SqlError::new("0A000", String::from("cannot EXECUTE transaction control")).into());
                 }
                 // Include argument expressions in the effect check, but
@@ -433,11 +465,24 @@ impl<'a> Session<'a> {
             _ => {
                 let mode = isolation(stmt,source)?;
                 let (result,block) = self.execute(stream, out, stmt, source, mode, None, params)?;
-                if block { self.batch.status = b'T'; }
+                if block {
+                    self.batch.status = b'T';
+                    if matches!(stmt, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite) {
+                        self.chained = None;
+                    }
+                    if deferrable(stmt,source)? { self.defer()?; }
+                }
                 return Ok(result);
             }
         };
         Ok(command(String::from(tag)))
+    }
+
+    /// Make the transaction that has just begun deferrable.
+    fn defer(&mut self) -> Result<(), SqlError> {
+        self.batch.settings.set_deferrable();
+        self.batch.acquire()?.settings.set_deferrable();
+        Ok(())
     }
 
     /// A snapshot reader that reached a write is never answered, even if
@@ -596,7 +641,7 @@ impl<'a> Session<'a> {
                         self.emit(stream, out, result, &p.formats, &mut p.next, limit, false, false)?;
                         if limit == 0 || p.next >= result.rows.len() { p.pin = None; }
                     }
-                    keep = !matches!(stmt, Statement::Commit | Statement::Rollback);
+                    keep = !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::Chain(_));
                 } else {
                     wire::put_empty_query_response(out);
                 }
@@ -759,7 +804,7 @@ fn command(tag: String) -> QueryResult {
 pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<spaces::Space>, cancel: Arc<AtomicBool>, admin: bool, settings: engine::Settings, database: &str, pid: u32, registry: &Registry, stopped: Arc<AtomicBool>) -> io::Result<()> {
     let mut session = Session { registry, stopped,
         batch: batch::Batch::new(shared, space, cancel, admin), skip: false, ready: true,
-        portals: BTreeMap::new(), statements: BTreeMap::new(), text: String::new(), context: None,
+        portals: BTreeMap::new(), statements: BTreeMap::new(), chained: None, text: String::new(), context: None,
     };
     session.batch.settings = settings;
     session.batch.settings.database = database.to_string();

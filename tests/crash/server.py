@@ -289,6 +289,13 @@ def objects(root):
                    insert into split values (1,'x',1),(11,'A',2),(99,'z',null);
                    insert into refers values (11,'A'),(1,'x');
                    update split set id = 12, k = 'a' where id = 99""")
+        # A trigger with transition tables.
+        query(c, """create table moving(i int); create table counted(n bigint);
+                   create function count_new() returns trigger language plpgsql as $$
+                       begin insert into counted select count(*) from fresh; return null; end $$;
+                   create trigger moving_new after insert on moving referencing new table as fresh
+                       for each statement execute function count_new();
+                   insert into moving values (1),(2)""")
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
@@ -351,6 +358,8 @@ def objects(root):
         assert query(c, "select id from articles where to_tsvector('simple', body) @@ 'dog | barked' order by id").rows \
             == [["2"]]
         query(c, "reset enable_seqscan")
+        query(c, "insert into moving values (3),(4),(5)")
+        assert query(c, "select n from counted order by n").rows == [["2"], ["3"]]
         assert query(c, "select uuid_nil()::text").rows == [["00000000-0000-0000-0000-000000000000"]]
         assert query(c, "select extname from pg_extension where extname <> 'plpgsql' order by 1").rows == [["citext"], ["uuid-ossp"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]

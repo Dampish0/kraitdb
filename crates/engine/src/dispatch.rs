@@ -35,7 +35,7 @@ impl Engine {
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
         let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite
-            | Statement::Fetch { .. } | Statement::CloseCursor(_)
+            | Statement::Fetch { .. } | Statement::CloseCursor(_) | Statement::Checkpoint
             | Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..)
             | Statement::Discard(sql::Discard::Plans | sql::Discard::Sequences));
         self.dirty |= writes;
@@ -185,8 +185,8 @@ impl Engine {
             Statement::Comment(src) => self.utility(src),
             Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
-            Statement::Update(s) => self.update(s),
-            Statement::Delete(s) => self.delete(s),
+            Statement::Update(s) => self.update_current(s),
+            Statement::Delete(s) => self.delete_current(s),
             Statement::Merge(s) => self.merge(s),
             Statement::Alter(name, action) => self.alter(name, action),
             Statement::With(ctes,body) => self.with_changes(ctes,body),
@@ -234,9 +234,23 @@ impl Engine {
                 self.explicit = true;
                 Ok(result)
             }
-            Statement::Commit | Statement::Rollback | Statement::Existing(_) => Err(no_transaction()),
+            Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Existing(_) => Err(no_transaction()),
+            Statement::Checkpoint => self.checkpoint(),
         }?;
         if settles { self.settle_comments(anchors)?; }
         Ok(result)
+    }
+}
+
+impl Engine {
+    /// `CHECKPOINT`: what the store does by itself as the log grows. It is
+    /// fuzzy, so writers go on while it flushes.
+    fn checkpoint(&mut self) -> Result<QueryResult,SqlError> {
+        if !self.sec().has(self.uid(),roles::CHECKPOINT,"usage") {
+            return Err(roles::denied("permission denied to execute CHECKPOINT command".to_string())
+                .with_detail("Only roles with privileges of the \"pg_checkpoint\" role may execute this command.".to_string()));
+        }
+        if let Some(store) = &self.store { store.checkpoint()?; }
+        Ok(QueryResult::command("CHECKPOINT".to_string()))
     }
 }
