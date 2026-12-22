@@ -58,7 +58,7 @@ impl Engine {
     /// The parent of a partition.
     pub(super) fn parent(&self, t: &Table) -> Option<&Table> {
         let (oid,_) = t.part.parent.as_ref()?;
-        self.tables.values().find(|p| p.oid == *oid)
+        self.tables.of(*oid)
     }
 
     /// Whether a partition has this rule from its parent.

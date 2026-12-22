@@ -232,7 +232,7 @@ impl Engine {
             return d.checks.keys().enumerate().find(|(_, name)| hash(name) == sub)
                 .and_then(|(i, name)| system::domain_check_oid(owner, i).map(|oid| (oid, name.clone())));
         }
-        let table = self.tables.values().find(|t| t.oid == owner)?;
+        let table = self.tables.of(owner)?;
         table.rules.iter().map(|r| (r.oid, &r.name))
             .chain(table.indexes.iter().filter(|x| x.owner != index::Owner::None).map(|x| (x.oid, &x.spec.name)))
             .chain(self.objects.triggers.values().map(|(t, _)| t).filter(|t| t.constraint && t.table_oid == owner)
@@ -405,7 +405,7 @@ impl Engine {
             let (class, owner, _) = target;
             let moved = if class == CONSTRAINT {
                 if self.constraint(owner, target.2).is_some() { continue; }
-                let Some(table) = self.tables.values().find(|t| t.oid == owner) else { continue; };
+                let Some(table) = self.tables.of(owner) else { continue; };
                 let renamed = table.rules.iter().map(|r| (r.oid, &r.name))
                     .chain(table.indexes.iter().map(|x| (x.oid, &x.spec.name)))
                     .chain(self.objects.triggers.values().filter(|(t, _)| t.constraint)
@@ -435,10 +435,14 @@ impl Engine {
     pub(super) fn description(&self, class: Option<u32>, oid: u32, sub: u32) -> Option<String> {
         if class.map_or(true, |c| c == RELATION) {
             let column = usize::try_from(sub).unwrap_or(usize::MAX);
-            if let Some(text) = self.tables.values().find_map(|t| t.comments.get(&(oid, column))) { return Some(text.clone()); }
+            if let Some(text) = self.tables.holder(oid).and_then(|t| t.comments.get(&(oid, column))) { return Some(text.clone()); }
         }
         if sub == 0 && class.map_or(true, |c| c == NAMESPACE) {
             if let Some(s) = self.spaces.get(&oid).filter(|s| !s.comment.is_empty()) { return Some(s.comment.clone()); }
+        }
+        // Only these have comments under another key or built-in ones.
+        if let Some(c) = class.filter(|c| !matches!(*c, CONSTRAINT | DATABASE | EXTENSION | lo_catalog::CLASS | 3600..=3764)) {
+            return self.objects.comments.get(&(c, oid, sub)).map(|c| c.1.clone()).filter(|text| text != "\0");
         }
         self.description_rows().into_iter()
             .find(|row| row.0 == oid && row.2 == sub && class.map_or(!shared(row.1), |c| c == row.1))

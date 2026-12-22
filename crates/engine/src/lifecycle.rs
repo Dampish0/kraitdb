@@ -20,7 +20,7 @@ impl Engine {
         let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
             defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
-            tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
+            tables: tables.into(), spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
             locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),images:RefCell::default(),transitions:Default::default(),event: None,timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false, stale: false, dirty: false, params: None, cancel: None };
         engine.counters.set_database(engine.store()?.space());
         // Cluster-wide entries move to the shared partition before any
@@ -64,7 +64,7 @@ impl Engine {
         self.stale = true;
         let tx = self.store()?.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        self.tables = tables;
+        self.tables = tables.into();
         self.spaces = spaces;
         self.objects = objects;
         self.restore_counters();
@@ -93,7 +93,7 @@ impl Engine {
             return Ok(());
         }
         let (tables, spaces, objects) = definition::load(&self.tx()?, self.cancel.as_deref())?;
-        self.tables = tables;
+        self.tables = tables.into();
         self.spaces = spaces;
         self.objects = objects;
         self.restore_counters();

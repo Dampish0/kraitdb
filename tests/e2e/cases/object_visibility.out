@@ -1,0 +1,228 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT pg_collation_is_visible(100), pg_collation_is_visible(950), pg_collation_is_visible(0), pg_collation_is_visible(NULL);
+--
+columns: pg_collation_is_visible (bool 16) | pg_collation_is_visible (bool 16) | pg_collation_is_visible (bool 16) | pg_collation_is_visible (bool 16)
+row: t | t | NULL | NULL
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT pg_operator_is_visible(96), pg_operator_is_visible(0), pg_operator_is_visible(NULL);
+--
+columns: pg_operator_is_visible (bool 16) | pg_operator_is_visible (bool 16) | pg_operator_is_visible (bool 16)
+row: t | NULL | NULL
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT pg_opclass_is_visible(1978), pg_opclass_is_visible(0), pg_opfamily_is_visible(1976), pg_opfamily_is_visible(1);
+--
+columns: pg_opclass_is_visible (bool 16) | pg_opclass_is_visible (bool 16) | pg_opfamily_is_visible (bool 16) | pg_opfamily_is_visible (bool 16)
+row: t | NULL | t | NULL
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT pg_conversion_is_visible(0), pg_conversion_is_visible(NULL);
+--
+columns: pg_conversion_is_visible (bool 16) | pg_conversion_is_visible (bool 16)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT pg_collation_is_visible();
+--
+ERROR 42883 function pg_collation_is_visible() does not exist [position 8]
+
+=== #6 (line 7)
+CREATE SCHEMA vis;
+--
+tag: CREATE SCHEMA
+
+=== #7 (line 8)
+CREATE COLLATION vis.vis_a (locale = 'C');
+--
+tag: CREATE COLLATION
+
+=== #8 (line 9)
+CREATE COLLATION vis.vis_b (locale = 'C');
+--
+tag: CREATE COLLATION
+
+=== #9 (line 10)
+CREATE COLLATION vis_b (locale = 'C');
+--
+tag: CREATE COLLATION
+
+=== #10 (line 11)
+CREATE COLLATION "C" (locale = 'C');
+--
+tag: CREATE COLLATION
+
+=== #11 (line 12)
+CREATE OPERATOR vis.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+--
+tag: CREATE OPERATOR
+
+=== #12 (line 13)
+CREATE OPERATOR === (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+--
+tag: CREATE OPERATOR
+
+=== #13 (line 14)
+CREATE OPERATOR === (LEFTARG = text, RIGHTARG = text, FUNCTION = texteq);
+--
+tag: CREATE OPERATOR
+
+=== #14 (line 15)
+CREATE OPERATOR public.= (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+--
+tag: CREATE OPERATOR
+
+=== #15 (line 16)
+SELECT collnamespace::regnamespace::text AS s, collname, pg_collation_is_visible(oid) FROM pg_collation WHERE oid >= 16384 ORDER BY 1, 2;
+--
+columns: s (text 25) | collname (name 19) | pg_collation_is_visible (bool 16)
+row: public | C | f
+row: public | vis_b | t
+row: vis | vis_a | f
+row: vis | vis_b | f
+tag: SELECT 4
+
+=== #16 (line 17)
+SELECT oprnamespace::regnamespace::text AS s, oprname, oprleft::regtype, pg_operator_is_visible(oid) FROM pg_operator WHERE oid >= 16384 ORDER BY 1, 2, 3;
+--
+columns: s (text 25) | oprname (name 19) | oprleft (? 2206) | pg_operator_is_visible (bool 16)
+row: public | = | integer | f
+row: public | === | integer | t
+row: public | === | text | t
+row: vis | === | integer | f
+tag: SELECT 4
+
+=== #17 (line 18)
+SET search_path = vis, public;
+--
+tag: SET
+
+=== #18 (line 19)
+SELECT collnamespace::regnamespace::text AS s, collname, pg_collation_is_visible(oid) FROM pg_collation WHERE oid >= 16384 ORDER BY 1, 2;
+--
+columns: s (text 25) | collname (name 19) | pg_collation_is_visible (bool 16)
+row: public | C | f
+row: public | vis_b | f
+row: vis | vis_a | t
+row: vis | vis_b | t
+tag: SELECT 4
+
+=== #19 (line 20)
+SELECT oprnamespace::regnamespace::text AS s, oprname, oprleft::regtype, pg_operator_is_visible(oid) FROM pg_operator WHERE oid >= 16384 ORDER BY 1, 2, 3;
+--
+columns: s (text 25) | oprname (name 19) | oprleft (? 2206) | pg_operator_is_visible (bool 16)
+row: public | = | integer | f
+row: public | === | integer | f
+row: public | === | text | t
+row: vis | === | integer | t
+tag: SELECT 4
+
+=== #20 (line 22)
+SET search_path = public, pg_catalog;
+--
+tag: SET
+
+=== #21 (line 23)
+SELECT collnamespace::regnamespace::text AS s, collname, pg_collation_is_visible(oid) FROM pg_collation WHERE oid >= 16384 OR collname = 'C' ORDER BY 1, 2;
+--
+columns: s (text 25) | collname (name 19) | pg_collation_is_visible (bool 16)
+row: pg_catalog | C | f
+row: public | C | t
+row: public | vis_b | t
+row: vis | vis_a | f
+row: vis | vis_b | f
+tag: SELECT 5
+
+=== #22 (line 24)
+CREATE TABLE vis.t (a text COLLATE "C", b text COLLATE pg_catalog."C", c text COLLATE vis.vis_b, d text COLLATE vis_b);
+--
+tag: CREATE TABLE
+
+=== #23 (line 25)
+CREATE INDEX vis_i ON vis.t (a, b, (c || 'x') COLLATE pg_catalog."C");
+--
+tag: CREATE INDEX
+
+=== #24 (line 26)
+SELECT a.attname, c.collname, c.collnamespace::regnamespace FROM pg_attribute a JOIN pg_collation c ON c.oid = a.attcollation WHERE a.attrelid = 'vis.t'::regclass AND a.attnum > 0 ORDER BY a.attnum;
+--
+columns: attname (name 19) | collname (name 19) | collnamespace (? 4089)
+row: a | C | public
+row: b | C | pg_catalog
+row: c | vis_b | vis
+row: d | vis_b | public
+tag: SELECT 4
+
+=== #25 (line 27)
+SELECT pg_get_indexdef('vis.vis_i'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: "CREATE INDEX vis_i ON vis.t USING btree (a, b, ((c || 'x'::text)) COLLATE pg_catalog.\"C\")"
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT pg_collation_for('a' COLLATE "C"), pg_collation_for('a' COLLATE pg_catalog."C");
+--
+columns: pg_collation_for (text 25) | pg_collation_for (text 25)
+row: "\"C\"" | "pg_catalog.\"C\""
+tag: SELECT 1
+
+=== #27 (line 29)
+RESET search_path;
+--
+tag: RESET
+
+=== #28 (line 30)
+SELECT pg_get_indexdef('vis.vis_i'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: "CREATE INDEX vis_i ON vis.t USING btree (a, b, ((c || 'x'::text)) COLLATE \"C\")"
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT pg_collation_for('a' COLLATE "C"), pg_collation_for('a' COLLATE public."C");
+--
+columns: pg_collation_for (text 25) | pg_collation_for (text 25)
+row: "\"C\"" | "public.\"C\""
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT c.relname, pg_collation_is_visible(a.attcollation) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE a.attrelid = 'vis.t'::regclass AND a.attname IN ('a', 'c') ORDER BY 2;
+--
+columns: relname (name 19) | pg_collation_is_visible (bool 16)
+row: t | f
+row: t | f
+tag: SELECT 2
+
+=== #31 (line 33)
+DROP SCHEMA vis CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA
+
+=== #32 (line 34)
+DROP COLLATION vis_b, public."C";
+--
+tag: DROP COLLATION
+
+=== #33 (line 35)
+DROP OPERATOR public.= (int, int);
+--
+tag: DROP OPERATOR
+
+=== #34 (line 36)
+DROP OPERATOR === (int, int);
+--
+tag: DROP OPERATOR
+
+=== #35 (line 37)
+DROP OPERATOR === (text, text);
+--
+tag: DROP OPERATOR

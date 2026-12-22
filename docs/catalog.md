@@ -24,6 +24,10 @@ WHERE c.oid='inventory.part'::regclass ORDER BY a.attnum;
 
 The opaque catalog heap and WAL carry all changes. The first byte identifies the record.
 
+An index in memory finds a record by its database and key, so a schema change costs the same with
+ten tables or ten thousand. The first change after a start builds it, a rollback discards it, and
+nothing of it is stored.
+
 | Byte | Contents |
 |---|---|
 | 1 | Original table, no index list |

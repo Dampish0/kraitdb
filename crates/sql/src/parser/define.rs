@@ -545,10 +545,19 @@ impl<'a> Parser<'a> {
         if self.eat(&TokenKind::LParen) {
             let e = self.expr()?;
             self.expect(&TokenKind::RParen)?;
-            Ok(e)
+            if self.is_kw("collate") { self.collated(e) } else { Ok(e) }
         } else {
             self.unary()
         }
+    }
+
+    /// `expr COLLATE name`, at the keyword.
+    pub(super) fn collated(&mut self, expr: Expr) -> Result<Expr,SqlError> {
+        let at = self.bump().start;
+        let name = self.collation_name()?;
+        let name = self.node(ExprKind::String(name.name), name.position)?;
+        self.node(ExprKind::Function { name: "#collate".to_string(),
+            args: vec![expr, name], star: false, distinct: false,builtin:false }, at)
     }
 
     pub(super) fn create_table(&mut self) -> Result<CreateTable, SqlError> {

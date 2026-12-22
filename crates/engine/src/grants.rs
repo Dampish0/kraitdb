@@ -192,7 +192,7 @@ impl Engine {
         if let Some(a)=self.sec().acls.get(&id) { return a.owner; }
         if id==2200 { return 6171; }
         if id<16384 { return 10; } // built-in objects
-        self.tables.values().find(|t|t.indexes.iter().any(|x|x.oid==id))
+        self.tables.holder(id).filter(|t|t.oid!=id)
             .and_then(|t|self.sec().acls.get(&t.oid)).map_or(0,|a|a.owner)
     }
 
@@ -546,7 +546,7 @@ impl Engine {
     }
 
     fn transfer(&mut self,id:u32,kind:&str,new:u32) -> Result<(),SqlError> {
-        if let Some(t)=self.tables.values().find(|t|t.oid==id) {
+        if let Some(t)=self.tables.of(id) {
             for seq in self.owned_sequences(&t.key(),None) {
                 self.transfer_acl(seq.id,"sequence",new)?;
             }
@@ -604,7 +604,7 @@ impl Engine {
                 if !drop { self.transfer(id,&kind,new)?; continue; }
                 if kind=="schema" { self.drop_schema(&[self.space_name(id).to_string()],false,cascade)?; }
                 else if kind=="table" {
-                    let Some(t)=self.tables.values().find(|t|t.oid==id) else { continue; };
+                    let Some(t)=self.tables.of(id) else { continue; };
                     let kind=t.kind();
                     let n=QualifiedName { name:t.name.clone(),schema:Some(self.space_name(t.schema).to_string()),position:0 };
                     self.drop_relations(&DropTable { names:vec![n],if_exists:false,cascade },kind)?;

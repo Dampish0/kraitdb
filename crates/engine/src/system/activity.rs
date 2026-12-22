@@ -166,7 +166,7 @@ impl Engine {
         let all: Vec<(&(u32,String,bool),&std::sync::Arc<statistics::ColumnStat>)> = self.objects.statistics.columns.iter()
             .chain(self.temporary.stats.columns.iter()).collect();
         for ((relid,column,inherited),s) in all {
-            let Some(t) = self.tables.values().find(|t| t.oid == *relid) else { continue };
+            let Some(t) = self.tables.of(*relid) else { continue };
             let Some(attnum) = t.column_index(column) else { continue };
             if stats {
                 // PostgreSQL's view: SELECT on the column and no row security in force.

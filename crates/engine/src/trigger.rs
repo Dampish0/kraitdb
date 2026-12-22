@@ -113,7 +113,7 @@ impl Engine {
     }
 
     pub(super) fn trigger_table(&self, oid: u32) -> Result<&Table,SqlError> {
-        self.tables.values().find(|t| t.oid == oid).ok_or_else(no_transaction)
+        self.tables.of(oid).ok_or_else(no_transaction)
     }
 
     pub(super) fn returning(&self, target: &sql::TableRef, from: &[sql::FromItem], items: &[SelectItem]) -> Result<Option<query::Plan>,SqlError> {

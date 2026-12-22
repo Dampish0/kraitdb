@@ -491,9 +491,8 @@ impl Engine {
     pub(super) fn partitions(&self, t: &Table) -> Vec<&Table> {
         let Some(key) = &t.part.key else { return Vec::new(); };
         let mut found: Vec<((u8,Vec<Edge>,u64),&Table)> = Vec::new();
-        for c in self.tables.values() {
-            let Some((parent,span)) = &c.part.parent else { continue; };
-            if *parent != t.oid { continue; }
+        for c in self.tables.parts_of(t.oid) {
+            let Some((_,span)) = &c.part.parent else { continue; };
             let rank = match shape(key,span) {
                 Ok(Shape::Range(from,_)) => (0,from,0),
                 Ok(Shape::Hash(m,r)) => (0,vec![],m.saturating_mul(1 << 32).saturating_add(r)),
@@ -529,7 +528,7 @@ impl Engine {
     pub(super) fn above(&self, t: &Table) -> Vec<&Table> {
         let mut all: Vec<&Table> = Vec::new();
         let mut next = t.part.parent.as_ref().map(|p| p.0);
-        while let Some(parent) = next.and_then(|oid| self.tables.values().find(|t| t.oid == oid)) {
+        while let Some(parent) = next.and_then(|oid| self.tables.of(oid)) {
             next = parent.part.parent.as_ref().map(|p| p.0);
             all.push(parent);
         }
@@ -550,7 +549,7 @@ impl Engine {
 
     /// Whether a relation is partitioned; `None` when there is none.
     fn divided(&self, oid: u32) -> Option<bool> {
-        self.tables.values().find(|t| t.oid == oid || t.indexes.iter().any(|x| x.oid == oid)).map(|t| t.part.key.is_some())
+        self.tables.holder(oid).map(|t| t.part.key.is_some())
     }
 
     /// What `pg_partition_ancestors` lists: `oid` first, the root last.

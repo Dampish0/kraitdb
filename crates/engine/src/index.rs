@@ -342,7 +342,7 @@ impl Engine {
         let records = self.tx()?.catalog_scan()?;
         for (oid,bytes) in records {
             if !crate::definition::legacy_keys(oid,&bytes)? { continue; }
-            let mut table = self.tables.values().find(|t| t.oid == oid).cloned().ok_or_else(invalid)?;
+            let mut table = self.tables.of(oid).cloned().ok_or_else(invalid)?;
             let small:Vec<_> = table.columns.iter().enumerate().filter(|(_,c)| c.small).map(|(i,_)| i).collect();
             let mut changed = !small.is_empty();
             if changed {

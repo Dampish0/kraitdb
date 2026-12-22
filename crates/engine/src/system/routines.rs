@@ -156,7 +156,7 @@ impl Engine {
         let oid = if domain != 0 { domain } else if matches!(elem,Type::Named(n) if n != 2249) { elem.oid() } else { return None; };
         let (schema,name) = match self.objects.types.get(&oid) {
             Some(t) => (t.schema,t.name.clone()),
-            None => { let t = self.tables.values().find(|t| t.oid == oid)?; (t.schema,t.name.clone()) }
+            None => { let t = self.tables.of(oid)?; (t.schema,t.name.clone()) }
         };
         let name = if ty.element().is_some() { format!("_{}",name) } else { name };
         Some((self.space_name(schema).to_string(),name))

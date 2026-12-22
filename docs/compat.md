@@ -139,6 +139,8 @@ Known differences, kept out of those files:
 | `FOR UPDATE` on a table with `TABLESAMPLE` | locks the sampled rows | error `0A000` |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
 | `pg_depend` for a user operator in a view | the operator | its function |
+| `pg_operator_is_visible` of a built-in operator that no index can use | true | NULL, as `pg_operator` doesn't list it |
+| `pg_conversion_is_visible` | true for the built-in conversions | NULL, as `pg_conversion` is empty |
 | `pg_attribute.attcollation` of a column of a view or of `CREATE TABLE AS`, and its `pg_depend` row | the collation of the expression | the default |
 | `CREATE TABLE x AS` a query of `pg_class` | the query doesn't see `x` | it does; a materialized view's query doesn't, where PostgreSQL's does |
 | `pg_rewrite.ev_action` | the query as a node tree | `<>` |

@@ -87,7 +87,9 @@ collations that sort that way and keeps their names: `default`, `C`,
 `POSIX`, `ucs_basic`, `pg_c_utf8` and `C.utf8`, in expressions, columns,
 `ALTER COLUMN TYPE`, domains, index keys, `ORDER BY` and partition keys.
 `pg_collation`, `attcollation`, `indcollation`, `typcollation`,
-`pg_get_indexdef`, `information_schema` and `collation for (x)` report them.
+`pg_get_indexdef`, `information_schema` and `collation for (x)` report them,
+with the schema where the search path finds another collation of that name
+first. `pg_collation_is_visible` answers the same question.
 
 `CREATE COLLATION` takes `FROM` another one, `locale`, or `lc_collate` and
 `lc_ctype`, naming `C`, `POSIX` or `C.UTF-8`, with provider `libc` or

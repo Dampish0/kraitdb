@@ -64,6 +64,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("has_column_privilege",3|4) | ("pg_has_role"|"has_type_privilege"|"has_function_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
         ("pg_column_is_updatable",3) | ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
         ("pg_ts_config_is_visible"|"pg_ts_dict_is_visible"|"pg_ts_parser_is_visible"|"pg_ts_template_is_visible",1) => Bool,
+        (name,1) if object_visibility::known(name) => Bool,
         _ => return None,
     })
 }
@@ -171,12 +172,12 @@ fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
 
 impl Engine {
     fn relation(&self,oid: u32) -> Option<(u32,&str)> {
-        if let Some(s) = self.objects.sequences.values().find(|s| s.id == oid) { return Some((s.schema,&s.name)); }
-        for t in self.tables.values().chain(self.virtuals.values()) {
-            if t.oid == oid { return Some((t.schema,&t.name)); }
-            if let Some(x) = t.indexes.iter().find(|x| x.oid == oid) { return Some((t.schema,&x.spec.name)); }
+        if let Some(t) = self.tables.holder(oid) {
+            let index = t.indexes.iter().find(|x| x.oid == oid && t.oid != oid);
+            return Some((t.schema,index.map_or(&t.name,|x| &x.spec.name)));
         }
-        None
+        if let Some(s) = self.objects.sequences.values().find(|s| s.id == oid) { return Some((s.schema,&s.name)); }
+        self.virtuals.values().find(|t| t.oid == oid).map(|t| (t.schema,t.name.as_str()))
     }
 
     /// Only literal reg* inputs are early bound. Explicit text and
@@ -278,7 +279,7 @@ impl Engine {
 
     pub(super) fn type_label(&self,oid: u32) -> Option<String> {
         if oid >= 16384 {
-            if let Some(t) = self.tables.values().find(|t| t.oid == oid) {
+            if let Some(t) = self.tables.of(oid) {
                 return Some(if self.visible(oid) { quote(&t.name) }
                     else { format!("{}.{}",quote(self.space_name(t.schema)),quote(&t.name)) });
             }
@@ -458,6 +459,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_ts_dict_is_visible" => if fts::Dictionary::ALL.iter().any(|d| d.oid() == oid) { B(true) } else { N },
         "pg_ts_parser_is_visible" => if oid == 3722 { B(true) } else { N },
         "pg_ts_template_is_visible" => if matches!(oid,3727|13260) { B(true) } else { N },
+        name if object_visibility::known(name) => db.object_visible(name,oid),
         "pg_relation_is_publishable" => B(db.tables.values().any(|t| t.oid == oid)),
         "format_type" => S(db.type_label(oid).or_else(|| format_type(oid,a.get(1).and_then(number))).unwrap_or_else(|| "???".to_string())),
         "pg_get_expr" => match (v,a.get(1).and_then(number),a.get(2)) {
@@ -465,9 +467,9 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             _ => v.clone(),
         },
         "pg_partition_root" => db.lineage(oid).last().map_or(N,|&o| L(i64::from(o))),
-        "pg_get_partkeydef" => db.tables.values().find(|t| t.oid == oid)
+        "pg_get_partkeydef" => db.tables.of(oid)
             .and_then(|t| t.part.key.as_ref().map(|k| partitions::key_text(db,t,k))).map_or(N,S),
-        "pg_get_partition_constraintdef" => db.tables.values().find(|t| t.oid == oid)
+        "pg_get_partition_constraintdef" => db.tables.of(oid)
             .and_then(|t| db.partition_check(t)).map_or(N,S),
         "pg_get_indexdef"|"pg_get_constraintdef" => {
             for t in db.tables.values() {

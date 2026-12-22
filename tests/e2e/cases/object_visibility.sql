@@ -1,0 +1,37 @@
+-- pg_*_is_visible of collations, operators, operator classes and families
+SELECT pg_collation_is_visible(100), pg_collation_is_visible(950), pg_collation_is_visible(0), pg_collation_is_visible(NULL);
+SELECT pg_operator_is_visible(96), pg_operator_is_visible(0), pg_operator_is_visible(NULL);
+SELECT pg_opclass_is_visible(1978), pg_opclass_is_visible(0), pg_opfamily_is_visible(1976), pg_opfamily_is_visible(1);
+SELECT pg_conversion_is_visible(0), pg_conversion_is_visible(NULL);
+SELECT pg_collation_is_visible();
+CREATE SCHEMA vis;
+CREATE COLLATION vis.vis_a (locale = 'C');
+CREATE COLLATION vis.vis_b (locale = 'C');
+CREATE COLLATION vis_b (locale = 'C');
+CREATE COLLATION "C" (locale = 'C');
+CREATE OPERATOR vis.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+CREATE OPERATOR === (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+CREATE OPERATOR === (LEFTARG = text, RIGHTARG = text, FUNCTION = texteq);
+CREATE OPERATOR public.= (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq);
+SELECT collnamespace::regnamespace::text AS s, collname, pg_collation_is_visible(oid) FROM pg_collation WHERE oid >= 16384 ORDER BY 1, 2;
+SELECT oprnamespace::regnamespace::text AS s, oprname, oprleft::regtype, pg_operator_is_visible(oid) FROM pg_operator WHERE oid >= 16384 ORDER BY 1, 2, 3;
+SET search_path = vis, public;
+SELECT collnamespace::regnamespace::text AS s, collname, pg_collation_is_visible(oid) FROM pg_collation WHERE oid >= 16384 ORDER BY 1, 2;
+SELECT oprnamespace::regnamespace::text AS s, oprname, oprleft::regtype, pg_operator_is_visible(oid) FROM pg_operator WHERE oid >= 16384 ORDER BY 1, 2, 3;
+-- pg_catalog named after public
+SET search_path = public, pg_catalog;
+SELECT collnamespace::regnamespace::text AS s, collname, pg_collation_is_visible(oid) FROM pg_collation WHERE oid >= 16384 OR collname = 'C' ORDER BY 1, 2;
+CREATE TABLE vis.t (a text COLLATE "C", b text COLLATE pg_catalog."C", c text COLLATE vis.vis_b, d text COLLATE vis_b);
+CREATE INDEX vis_i ON vis.t (a, b, (c || 'x') COLLATE pg_catalog."C");
+SELECT a.attname, c.collname, c.collnamespace::regnamespace FROM pg_attribute a JOIN pg_collation c ON c.oid = a.attcollation WHERE a.attrelid = 'vis.t'::regclass AND a.attnum > 0 ORDER BY a.attnum;
+SELECT pg_get_indexdef('vis.vis_i'::regclass);
+SELECT pg_collation_for('a' COLLATE "C"), pg_collation_for('a' COLLATE pg_catalog."C");
+RESET search_path;
+SELECT pg_get_indexdef('vis.vis_i'::regclass);
+SELECT pg_collation_for('a' COLLATE "C"), pg_collation_for('a' COLLATE public."C");
+SELECT c.relname, pg_collation_is_visible(a.attcollation) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE a.attrelid = 'vis.t'::regclass AND a.attname IN ('a', 'c') ORDER BY 2;
+DROP SCHEMA vis CASCADE;
+DROP COLLATION vis_b, public."C";
+DROP OPERATOR public.= (int, int);
+DROP OPERATOR === (int, int);
+DROP OPERATOR === (text, text);

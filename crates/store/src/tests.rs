@@ -634,3 +634,47 @@ fn sequence_counters_per_database() {
     assert!(counter_take(&db.in_space(30000).sequencer(), rel) == home + 1);
     assert!(db.sequencer().read(rel).is_err());
 }
+
+/// The index over the system heap follows every way the heap changes.
+#[test]
+fn catalog_index_follows_undo() {
+    let dir = scratch("entries");
+    let db = open(&dir);
+    let get = |tx: &Txn, key: u32| ok(tx.catalog_scan()).into_iter().find(|e| e.0 == key).map(|e| e.1);
+    let mut tx = ok(db.begin());
+    for key in 1..=200 { ok(tx.catalog_put(key, format!("first {}", key).as_bytes())); }
+    ok(tx.commit());
+    let mut tx = ok(db.begin());
+    // Longer values move rows to other places; the undo moves them back.
+    let long = vec![b'x'; 3000];
+    for key in 1..=20 { ok(tx.catalog_put(key, &long)); }
+    ok(tx.catalog_delete(30));
+    let mark = tx.mark();
+    for key in 1..=20 { ok(tx.catalog_put(key, b"later")); }
+    ok(tx.catalog_put(30, b"again"));
+    let rel = ok(tx.create_relation());
+    ok(tx.rollback_to(mark));
+    assert!(tx.drop_relation(rel).is_err());
+    assert!(get(&tx, 30).is_none());
+    for key in 1..=10 { ok(tx.catalog_delete(key)); }
+    ok(tx.catalog_put(30, b"kept"));
+    assert!(ok(tx.catalog_scan()).len() == 190);
+    ok(tx.abort());
+    let mut tx = ok(db.begin());
+    assert!(ok(tx.catalog_scan()).len() == 200);
+    for key in 1..=200 {
+        assert!(get(&tx, key) == Some(format!("first {}", key).into_bytes()));
+        ok(tx.catalog_put(key, b"second"));
+    }
+    ok(tx.catalog_delete(200));
+    ok(tx.commit());
+    drop(db);
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    ok(tx.catalog_put(200, b"third"));
+    ok(tx.catalog_put(1, b"third"));
+    let all = ok(tx.catalog_scan());
+    assert!(all.len() == 200);
+    assert!(all.iter().filter(|e| e.1 == b"third").count() == 2);
+    ok(tx.commit());
+}

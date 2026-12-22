@@ -848,7 +848,7 @@ impl<'a> Binder<'a> {
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
             ExprKind::Function { name, args, .. } if name == "#collate" => self.collate(args, at),
-            ExprKind::Function { name, args, .. } if name == "#collation_for" => self.collation_for(args, pos),
+            ExprKind::Function { name, args, .. } if name == "#collation_for" || name == "pg_collation_for" && args.len() == 1 => self.collation_for(args, pos),
             ExprKind::Function { name, args, builtin, .. } if !*builtin && now_precision(name, args).is_some() => {
                 let (ty, n) = now_precision(name, args).unwrap_or((Type::Timestamptz, 6));
                 let b = self.function(name, &[], false, false, false, at, pos, &sql::Options::default())?;
@@ -1089,7 +1089,7 @@ impl<'a> Binder<'a> {
         if let Some(db) = self.engine { db.reached(scope.columns.len().saturating_sub(index))?; }
         if let (Some(db),Some((oid,n)))=(self.engine,column.origin) {
             if !db.defining_view.get() && !db.sec().admin(db.relation_role()) && oid>=16384 {
-                if let Some(t)=db.tables.values().find(|t|t.oid==oid) {
+                if let Some(t)=db.tables.of(oid) {
                     db.table_right(t,"select",&[usize::try_from(n).unwrap_or(0).saturating_sub(1)])?;
                 }
             }

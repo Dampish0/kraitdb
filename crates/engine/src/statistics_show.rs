@@ -29,7 +29,7 @@ impl Engine {
     pub(super) fn analyze_extended(&mut self, table: u32) -> Result<(), SqlError> {
         for key in self.statistics_on(table) {
             let Some(mut s) = self.objects.extended.get(&key).cloned() else { continue; };
-            let Some(t) = self.tables.values().find(|t| t.oid == table).cloned() else { return Ok(()); };
+            let Some(t) = self.tables.of(table).cloned() else { return Ok(()); };
             if s.target == 0 { continue; }
             let mut bound = Vec::new();
             for item in &s.items {
@@ -121,7 +121,7 @@ impl Engine {
         let mut all: Vec<_> = self.objects.extended.values().collect();
         all.sort_by_key(|s| s.oid);
         for s in all {
-            let Some(table) = self.tables.values().find(|t| t.oid == s.table) else { continue; };
+            let Some(table) = self.tables.of(s.table) else { continue; };
             let numbers = s.numbers(table);
             let keys = numbers.iter().filter(|n| **n > 0).map(i64::to_string).collect::<Vec<_>>().join(" ");
             let letters: Vec<String> = s.letters().into_iter().map(str::to_string).collect();

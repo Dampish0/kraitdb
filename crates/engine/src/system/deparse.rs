@@ -167,7 +167,7 @@ pub(crate) fn settled(db: &Engine, place: Place, e: &sql::Expr, facts: &literals
 /// `text` as `pg_get_expr` prints it when asked to be pretty. The catalogs
 /// hold text, so find the relation's expression that reads that way.
 pub(crate) fn prettier(db: &Engine, relation: u32, text: &str) -> Option<String> {
-    let t = db.tables.values().find(|t| t.oid == relation)?;
+    let t = db.tables.of(relation)?;
     let found = |place: Place, e: &sql::Expr| stored(db,place,e,false).filter(|s| s.0 == text)
         .and_then(|_| stored(db,place,e,true)).map(|s| s.0);
     for (n,c) in t.columns.iter().enumerate() {

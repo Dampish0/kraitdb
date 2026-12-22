@@ -289,7 +289,7 @@ impl Engine {
 
     pub(super) fn incoming(&self, name: &str) -> Vec<(String,String,Foreign)> {
         let mut result = Vec::new();
-        for table in self.tables.values() {
+        for table in self.tables.referring(name) {
             for rule in &table.rules {
                 if let Test::Foreign(f) = &rule.test {
                     if f.parent == name { result.push((table.key(),rule.name.clone(),f.clone())); }
@@ -559,7 +559,7 @@ impl Engine {
         let mut found: Vec<(u32,String)> = Vec::new();
         let mut pending = vec![(table,rule.to_string())];
         while let Some((id,name)) = pending.pop() {
-            let Some(t) = self.tables.values().find(|t| t.oid == id) else { continue; };
+            let Some(t) = self.tables.of(id) else { continue; };
             let Some(r) = t.rules.iter().find(|r| r.name == name) else { continue; };
             for c in self.partitions(t) {
                 for x in c.rules.iter().filter(|x| attach::inherits(r,x)) {

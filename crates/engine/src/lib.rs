@@ -25,6 +25,7 @@ mod random;
 mod parameters;
 mod tables;
 mod visibility;
+mod object_visibility;
 mod conflict;
 mod changes;
 mod transition;
@@ -37,6 +38,7 @@ mod views;
 mod literals;
 mod named;
 mod rows;
+mod table_map;
 mod temporary;
 pub use temporary::Temporary;
 pub use procedures::Turn;
@@ -221,7 +223,7 @@ pub struct Engine {
     spaces: namespace::Spaces,
     virtuals: std::sync::Arc<BTreeMap<String,Table>>,
     started: i64,
-    tables: BTreeMap<String, Table>,
+    tables: table_map::Tables,
     store: Option<Store>,
     replication: Option<std::sync::Arc<repl::Node>>,
     admin: bool,

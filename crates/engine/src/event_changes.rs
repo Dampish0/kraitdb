@@ -239,7 +239,7 @@ impl Engine {
         if tag == "CREATE TABLE" {
             for (key, o) in &made {
                 if o.kind != "table" { continue; }
-                let foreign = self.tables.values().find(|t| t.oid == key.1)
+                let foreign = self.tables.of(key.1)
                     .map_or(false, |t| t.rules.iter().any(|r| matches!(r.test, constraints::Test::Foreign(_))));
                 if foreign { commands.push(row(key, o, "ALTER TABLE".to_string())); }
             }

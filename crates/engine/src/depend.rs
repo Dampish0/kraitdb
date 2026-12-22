@@ -196,7 +196,7 @@ impl Edges<'_> {
         let words = views::words(source);
         for (n, &oid) in dependencies.iter().enumerate() {
             if oid < 16384 { continue; }
-            let Some(t) = db.tables.values().find(|t| t.oid == oid) else {
+            let Some(t) = db.tables.of(oid) else {
                 self.add(from, (RELATION, oid, 0), NORMAL);
                 continue;
             };
@@ -292,7 +292,7 @@ impl Edges<'_> {
     /// Triggers, policies and statistics objects: they belong to a table.
     fn attached(&mut self) -> Result<(), SqlError> {
         let db = self.db;
-        let table = |oid: u32| db.tables.values().find(|t| t.oid == oid);
+        let table = |oid: u32| db.tables.of(oid);
         for (&oid, (tr, _)) in &db.objects.triggers {
             let trigger = (TRIGGER, oid, 0);
             self.add(trigger, (RELATION, tr.table_oid, 0), AUTO);

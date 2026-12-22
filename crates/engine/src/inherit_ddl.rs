@@ -77,7 +77,7 @@ impl Table {
 impl Engine {
     /// The tables that `t` inherits from directly.
     pub(super) fn parents(&self, t: &Table) -> Vec<&Table> {
-        t.part.inherits.iter().filter_map(|oid| self.tables.values().find(|p| p.oid == *oid)).collect()
+        t.part.inherits.iter().filter_map(|oid| self.tables.of(*oid)).collect()
     }
 
     /// How many parents of `t` have the column, and whether it is also its own.

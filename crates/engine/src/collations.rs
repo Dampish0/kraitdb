@@ -144,7 +144,8 @@ impl Engine {
         match schema {
             Some("pg_catalog") => builtin(),
             Some(s) => user(self.required_schema(s)?),
-            None => builtin().or_else(|| self.path_ids(false).into_iter().find_map(user)),
+            None => self.path_ids(true).into_iter().filter(|&s| s != temporary::TEMP)
+                .find_map(|s| if s == 11 { builtin() } else { user(s) }),
         }.ok_or_else(|| missing(name))
     }
 
@@ -175,10 +176,24 @@ impl Engine {
     /// A collation as SQL names it, with its schema if it can't be found
     /// without.
     pub(super) fn collation_label(&self, oid: u32) -> String {
-        if let Some(c) = builtins().iter().find(|c| c.1 == oid) { return system::quote(c.0); }
-        let Some(c) = self.objects.collations.get(&oid) else { return String::new(); };
-        if self.path_ids(false).contains(&c.schema) { system::quote(&c.name) }
-        else { format!("{}.{}", system::quote(self.space_name(c.schema)), system::quote(&c.name)) }
+        let (schema, name) = match builtins().into_iter().find(|c| c.1 == oid) {
+            Some(c) => ("pg_catalog", c.0.to_string()),
+            None => match self.objects.collations.get(&oid) {
+                Some(c) => (self.space_name(c.schema), c.name.clone()),
+                None => return String::new(),
+            }
+        };
+        if self.collation_visible(oid) == Some(true) { system::quote(&name) }
+        else { format!("{}.{}", system::quote(schema), system::quote(&name)) }
+    }
+
+    /// Whether a collation's bare name means it, or None if there is none.
+    pub(super) fn collation_visible(&self, oid: u32) -> Option<bool> {
+        let name = match builtins().into_iter().find(|c| c.1 == oid) {
+            Some(c) => c.0.to_string(),
+            None => self.objects.collations.get(&oid)?.name.clone(),
+        };
+        Some(self.collation_oid(&name).ok() == Some(oid))
     }
 
     /// information_schema's name for a column's collation and the schema of
@@ -294,13 +309,13 @@ impl Engine {
         if !columns.is_empty() {
             let mut found = views::Cascade::default();
             for (table, column, oid) in &columns {
-                let t = self.tables.values().find(|t| t.oid == *table).map_or("", |t| t.name.as_str());
+                let t = self.tables.of(*table).map_or("", |t| t.name.as_str());
                 found.add(format!("column {} of table {}", column, t), &format!("collation {}", self.collation_label(*oid)));
             }
             let what = gone.first().filter(|_| gone.len() == 1).map(|&o| format!("collation {}", self.collation_label(o)));
             found.finish(cascade, what.as_deref(), &mut result)?;
             for (table, column, _) in columns {
-                let Some(t) = self.tables.values().find(|t| t.oid == table) else { continue; };
+                let Some(t) = self.tables.of(table) else { continue; };
                 let n = sql::QualifiedName { name: t.name.clone(), schema: Some(self.space_name(t.schema).to_string()), position: 0 };
                 self.alter(&n, &sql::Alter::Drop(sql::Ident { name: column, position: 0 }, true))?;
             }
@@ -378,7 +393,7 @@ impl Binder<'_> {
                     (Kind::Column(i), Some(scope)) => scope.columns.get(*i).and_then(|s| s.origin),
                     _ => None,
                 };
-                let column = origin.and_then(|(table, number)| engine.tables.values().find(|t| t.oid == table)?
+                let column = origin.and_then(|(table, number)| engine.tables.of(table)?
                     .columns.get(usize::try_from(number).ok()?.checked_sub(1)?));
                 Some(column.map(|c| c.collation).filter(|&c| c != 0).unwrap_or(DEFAULT))
             }

@@ -154,6 +154,8 @@ impl Txn {
     pub(crate) fn edit(&mut self, db: &Shared, s: &mut State, rel: u32, logical: u32, target: Option<Tid>, row: Option<&[u8]>)
         -> Result<Tid, SqlError> {
         let mut previous = None;
+        // A failed edit leaves these forgotten.
+        let entries = if rel == SYSTEM { s.entries.take() } else { None };
         let result = heap(s, rel)?.edit(target, row, &mut |tid, page, op| {
             if previous != Some(tid) {
                 let before = recovery::Before::capture(rel, tid, page)?;
@@ -174,6 +176,10 @@ impl Txn {
             self.failed = true;
         }
         let tid = result?.0;
+        if let Some(mut entries) = entries {
+            entries.follow(target, tid, row)?;
+            s.entries = Some(entries);
+        }
         if rel != SYSTEM && self.journal.limit != 0 {
             self.journal.push(crate::Edit::Row(logical,target,row.map(|v| (tid,v.to_vec()))));
         }
@@ -471,6 +477,7 @@ impl Txn {
             let mut heap = None;
             match &step.before {
                 Undo::Heap(b) => {
+                    if b.rel == SYSTEM { s.entries = None; }
                     let pin = db.pool.pin_write(b.rel, b.tid.0)?;
                     let op = b.inverse(pin.page()?)?;
                     let redo = recovery::page_record(b.rel, b.tid.0, &op);

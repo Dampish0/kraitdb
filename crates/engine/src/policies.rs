@@ -187,7 +187,7 @@ impl Engine {
     /// The policies on `table` that use its column `column`, by OID.
     pub(super) fn column_policies(&self,table:u32,column:&str) -> Result<Vec<(u32,String)>,SqlError> {
         let mut found=Vec::new();
-        let Some(t)=self.tables.values().find(|t|t.oid==table) else { return Ok(found); };
+        let Some(t)=self.tables.of(table) else { return Ok(found); };
         for (&id,p) in &self.sec().policies {
             let mut hit=false;
             for c in p.clauses() {
@@ -433,7 +433,7 @@ impl Engine {
         let mut work:Vec<_>=inputs.into_iter().map(|id|(id,who)).collect();
         while let Some((id,who))=work.pop() {
             if !done.insert((id,who)) && !active.contains(&id) { continue; }
-            let Some(t)=self.tables.values().find(|t|t.oid==id) else { continue; };
+            let Some(t)=self.tables.of(id) else { continue; };
             if let Some(v)=t.view.as_ref().filter(|v|!v.materialized) {
                 let who=self.view_principal(id,v)?;
                 work.extend(v.dependencies.iter().map(|&d|(d,who)));

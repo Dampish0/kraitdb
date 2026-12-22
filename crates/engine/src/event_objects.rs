@@ -364,7 +364,7 @@ impl Engine {
             all.insert((TRIGGER, oid, String::new()), o);
         }
         for (&oid, p) in &self.sec().policies {
-            let Some(table) = self.tables.values().find(|t| t.oid == p.table) else { continue; };
+            let Some(table) = self.tables.of(p.table) else { continue; };
             let schema = space(table.schema);
             let mut o = plain("policy", Some(&schema), None, format!("{} on {}", quote(&p.name), dotted(&schema, &table.name)),
                 vec![schema.clone(), table.name.clone(), p.name.clone()]);

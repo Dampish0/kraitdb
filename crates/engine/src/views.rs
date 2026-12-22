@@ -448,7 +448,7 @@ impl Engine {
             while let Some(id) = work.pop() {
                 if id == t.oid { return Err(SqlError::new("42P17",format!("infinite recursion detected in rules for relation \"{}\"",name))); }
                 if seen.insert(id) {
-                    if let Some(d) = self.tables.values().find(|x| x.oid == id).and_then(|x| x.view.as_ref()) {
+                    if let Some(d) = self.tables.of(id).and_then(|x| x.view.as_ref()) {
                         work.extend(d.dependencies.iter().copied());
                     }
                 }
@@ -574,7 +574,7 @@ impl Engine {
         let mut work = vec![(id,label)];
         let mut seen = BTreeSet::new();
         let mut found = Vec::new();
-        let column = col.and_then(|c| self.tables.values().find(|t| t.oid == id).map(|t| (t,c)));
+        let column = col.and_then(|c| self.tables.of(id).map(|t| (t,c)));
         while let Some((from,parent)) = work.pop() {
             let mut children = Vec::new();
             for x in self.tables.values() {
@@ -618,7 +618,7 @@ impl Engine {
 
     /// Remove one view's catalog entry and storage, if it's still there.
     pub(super) fn drop_view(&mut self, oid: u32) -> Result<(),SqlError> {
-        let Some(key) = self.tables.values().find(|t| t.oid == oid).map(Table::key) else { return Ok(()); };
+        let Some(key) = self.tables.of(oid).map(Table::key) else { return Ok(()); };
         let table = self.tables.remove(&key).ok_or_else(invalid)?;
         self.remove_acl(table.oid)?;
         self.remove_triggers(table.oid,None)?;
@@ -734,7 +734,7 @@ impl Engine {
     /// The events that a relation takes, as bits of 1 << CmdType, and which
     /// of its columns UPDATE can write, or None for all.
     pub(super) fn updatable_oid(&self, oid: u32, triggers: bool) -> (i32,Option<BTreeSet<usize>>) {
-        match self.tables.values().find(|t| t.oid == oid) {
+        match self.tables.of(oid) {
             Some(t) if t.view.is_some() => {
                 let (events,columns) = self.updatable(t,triggers,16);
                 (events,Some(columns))
@@ -992,7 +992,7 @@ impl Engine {
     pub(super) fn view_uses(&self, id: u32, v: &Definition, t: &Table, column: &str) -> bool {
         let Some(facts) = self.view_reads(id,v) else { return v.uses(t,column); };
         // `t` may be on its way to a new definition; the view has the old one.
-        let stored = self.tables.values().find(|x| x.oid == t.oid).unwrap_or(t);
+        let stored = self.tables.of(t.oid).unwrap_or(t);
         stored.column_index(column).map_or(false,|i| facts.reads().contains(&(t.oid,column_number(i))))
     }
 

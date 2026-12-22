@@ -60,7 +60,7 @@ impl Engine {
         while let Some(oid)=work.pop() {
             if written.contains(&oid) { continue; }
             written.push(oid);
-            if let Some(t)=self.tables.values().find(|t|t.oid==oid) {
+            if let Some(t)=self.tables.of(oid) {
                 written.extend(self.family(t));
                 if let Some(v)=&t.view { work.extend(v.dependencies.iter().copied()); }
             }

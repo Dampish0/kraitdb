@@ -454,7 +454,7 @@ impl Engine {
             }
         }
         for (&id,p) in &self.sec().policies {
-            let Some(t) = self.tables.values().find(|t| t.oid == p.table) else { continue; };
+            let Some(t) = self.tables.of(p.table) else { continue; };
             if gone.objects.contains(&t.oid) { continue; }
             let mut hit = false;
             for c in p.clauses() {
@@ -623,7 +623,7 @@ impl Engine {
                     self.remove_policy(id)?;
                 }
                 Dependent::Column { table,column } => {
-                    let Some(t) = self.tables.values().find(|t| t.oid == table) else { continue; };
+                    let Some(t) = self.tables.of(table) else { continue; };
                     if t.column_index(&column).is_none() { continue; }
                     let name = QualifiedName { name: t.name.clone(),schema: Some(self.space_name(t.schema).to_string()),position: 0 };
                     let drop = sql::Alter::Drop(sql::Ident { name: column,position: 0 },true);
@@ -651,7 +651,7 @@ impl Engine {
                 Dependent::View { oid } => self.drop_view(oid)?,
                 Dependent::Function { id } => functions.push(id),
                 Dependent::Index { table,oid } => {
-                    let Some(mut t) = self.tables.values().find(|t| t.oid == table).cloned() else { continue; };
+                    let Some(mut t) = self.tables.of(table).cloned() else { continue; };
                     t.indexes.retain(|x| x.oid != oid);
                     t.comments.remove(&(oid,0));
                     let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
@@ -678,7 +678,7 @@ impl Engine {
     }
 
     fn edit_table(&mut self, oid: u32, edit: impl FnOnce(&mut Table)) -> Result<(),SqlError> {
-        let Some(mut t) = self.tables.values().find(|t| t.oid == oid).cloned() else { return Ok(()); };
+        let Some(mut t) = self.tables.of(oid).cloned() else { return Ok(()); };
         edit(&mut t);
         t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(t.key(),t);

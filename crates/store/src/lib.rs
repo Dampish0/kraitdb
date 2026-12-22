@@ -6,6 +6,7 @@ mod recovery;
 mod replication;
 mod txn;
 mod spaces;
+mod entries;
 pub mod locks;
 pub mod ssi;
 mod private;
@@ -103,6 +104,8 @@ struct State {
     /// Set when the clean-shutdown checkpoint settles the counters: no
     /// counter may move after its exact value was written.
     settled: bool,
+    /// Where the system heap's rows are, once something asked.
+    entries: Option<entries::Entries>,
 }
 
 struct Shared {
@@ -283,7 +286,7 @@ impl Store {
         pool.set_redo_lsn(report.end_lsn);
         let (heaps, names) = registry(&pool, &mut present, next_rel)?;
         let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, names, next_rel, next_xid: report.next_xid, active: None,
-            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new(), counters: BTreeMap::new(), settled: false };
+            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new(), counters: BTreeMap::new(), settled: false, entries: None };
         let store = Store { inner: Arc::new(Shared {
             dir: dir.to_string(), options, managed, pool, wal, state: Mutex::new(state),
             available: Condvar::new(), checkpointer: Mutex::new(()), created: control.is_none(),

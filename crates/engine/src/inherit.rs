@@ -141,7 +141,7 @@ impl Engine {
         let mut all = t.part.inherits.clone();
         let mut at = 0usize;
         while let Some(oid) = all.get(at).copied() {
-            if let Some(p) = self.tables.values().find(|p| p.oid == oid) {
+            if let Some(p) = self.tables.of(oid) {
                 for up in &p.part.inherits { if !all.contains(up) { all.push(*up); } }
             }
             at = at.saturating_add(1);

@@ -379,11 +379,7 @@ impl<'a> Parser<'a> {
                 let field = if self.is_op("*") { self.bump(); "*".to_string() } else { self.label()? };
                 expr = self.node(ExprKind::Function { name:format!("#field{}",field),args:vec![expr],star:false,distinct:false,builtin:false },at)?;
             } else if self.is_kw("collate") {
-                let at = self.bump().start;
-                let name = self.collation_name()?;
-                let name = self.node(ExprKind::String(name.name), name.position)?;
-                expr = self.node(ExprKind::Function { name: "#collate".to_string(),
-                    args: vec![expr, name], star: false, distinct: false,builtin:false }, at)?;
+                expr = self.collated(expr)?;
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
                 let position = self.bump().start;
                 self.bump();

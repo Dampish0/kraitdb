@@ -3,6 +3,7 @@
 //! and move. `txn.rs` keeps only the hooks (`Ddl` undo, `resolve`).
 //! See docs/databases.md.
 use crate::txn::{heap, missing};
+use crate::entries::{self, Name};
 use crate::{codec::Input, corrupt, recovery, Shared, State, Tid, Txn, SYSTEM, SHARED_SPACE, DEFAULT_SPACE};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -151,28 +152,6 @@ fn catalog_row(space: u32, key: u32, value: &[u8]) -> Vec<u8> {
     row
 }
 
-fn find_by<F: FnMut(&Entry<'_>) -> bool>(s: &State, mut pick: F) -> Result<Option<Tid>, SqlError> {
-    let mut found = None;
-    heap(s, SYSTEM)?.scan(|tid, row| {
-        if pick(&entry(row)?) {
-            if found.is_some() {
-                return Err(corrupt());
-            }
-            found = Some(tid);
-        }
-        Ok(())
-    })?;
-    Ok(found)
-}
-
-fn find_relation(s: &State, rel: u32) -> Result<Option<Tid>, SqlError> {
-    find_by(s, |e| matches!(e, Entry::Relation { phys, .. } if *phys == rel))
-}
-
-fn find_catalog(s: &State, partition: u32, id: u32) -> Result<Option<Tid>, SqlError> {
-    find_by(s, |e| matches!(e, Entry::Catalog { space, key, .. } if *space == partition && *key == id))
-}
-
 impl Txn {
     /// The database this writer belongs to.
     pub fn space(&self) -> u32 { self.space }
@@ -230,7 +209,7 @@ impl Txn {
     }
 
     fn unregister(&mut self, db: &Shared, s: &mut State, phys: u32) -> Result<(), SqlError> {
-        let tid = find_relation(s, phys)?.ok_or_else(missing)?;
+        let tid = entries::find(s, Name::Relation(phys))?.ok_or_else(missing)?;
         let (space, logical) = s.names.of(phys).ok_or_else(missing)?;
         self.edit(db, s, SYSTEM, SYSTEM, Some(tid), None)?;
         self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Dropped(phys, space, logical));
@@ -247,9 +226,9 @@ impl Txn {
         if self.temp.contains(key) { return self.temp.define(key,value); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        let (partition, old) = match find_catalog(&s, self.space, key)? {
+        let (partition, old) = match entries::find(&mut s, Name::Catalog(self.space, key))? {
             Some(tid) => (self.space, Some(tid)),
-            None => match find_catalog(&s, SHARED_SPACE, key)? {
+            None => match entries::find(&mut s, Name::Catalog(SHARED_SPACE, key))? {
                 Some(tid) => (SHARED_SPACE, Some(tid)),
                 None => (self.space, None),
             },
@@ -268,8 +247,8 @@ impl Txn {
     pub fn catalog_put_shared(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
         let db = self.shared()?;
         let mut s = db.lock()?;
-        if find_catalog(&s, self.space, key)?.is_some() { return Err(corrupt()); }
-        let old = find_catalog(&s, SHARED_SPACE, key)?;
+        if entries::find(&mut s, Name::Catalog(self.space, key))?.is_some() { return Err(corrupt()); }
+        let old = entries::find(&mut s, Name::Catalog(SHARED_SPACE, key))?;
         self.put_row(&db, &mut s, SHARED_SPACE, key, old, value)
     }
 
@@ -279,7 +258,7 @@ impl Txn {
         let db = self.shared()?;
         let mut s = db.lock()?;
         for partition in [self.space, SHARED_SPACE] {
-            if let Some(tid) = find_catalog(&s, partition, key)? {
+            if let Some(tid) = entries::find(&mut s, Name::Catalog(partition, key))? {
                 self.touched(partition);
                 self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?;
                 break;
