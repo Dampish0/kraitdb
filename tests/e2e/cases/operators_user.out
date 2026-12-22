@@ -1,0 +1,591 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+drop schema if exists w18_op cascade;
+--
+notice: NOTICE 00000 schema "w18_op" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 4)
+drop schema if exists w18_op2 cascade;
+--
+notice: NOTICE 00000 schema "w18_op2" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #3 (line 5)
+create schema w18_op;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 6)
+set search_path = w18_op;
+--
+tag: SET
+
+=== #5 (line 7)
+create type money2 as (a int, b int);
+--
+tag: CREATE TYPE
+
+=== #6 (line 8)
+create function madd(money2, money2) returns money2 language sql immutable as 'select row(($1).a + ($2).a, ($1).b + ($2).b)::w18_op.money2';
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 9)
+create function meq(money2, money2) returns bool language sql immutable strict as 'select ($1).a = ($2).a';
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+create function mne(money2, money2) returns bool language sql immutable strict as 'select ($1).a <> ($2).a';
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 11)
+create function mneg(money2) returns money2 language sql immutable strict as 'select row(-($1).a, -($1).b)::w18_op.money2';
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 12)
+create function addmod(int, int) returns int language sql immutable strict as 'select ($1 + $2) % 10';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 13)
+create function fact(int) returns int language sql immutable strict as 'select case when $1 < 2 then 1 else $1 * ($1 - 1) end';
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 14)
+create function near(int, int) returns bool language sql immutable as 'select abs($1 - $2) <= 1';
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 15)
+create function pre(text, text) returns bool language sql immutable strict as 'select left($1, length($2)) = $2';
+--
+tag: CREATE FUNCTION
+
+=== #14 (line 16)
+create operator + (leftarg = money2, rightarg = money2, function = madd, commutator = +);
+--
+tag: CREATE OPERATOR
+
+=== #15 (line 17)
+create operator = (leftarg = money2, rightarg = money2, procedure = meq, commutator = =, negator = <>, restrict = eqsel, join = eqjoinsel, hashes, merges);
+--
+tag: CREATE OPERATOR
+
+=== #16 (line 18)
+create operator <> (leftarg = money2, rightarg = money2, function = mne, commutator = <>, negator = =);
+--
+tag: CREATE OPERATOR
+
+=== #17 (line 19)
+create operator - (rightarg = money2, function = mneg);
+--
+tag: CREATE OPERATOR
+
+=== #18 (line 20)
+create operator +% (leftarg = int, rightarg = int, function = addmod);
+--
+tag: CREATE OPERATOR
+
+=== #19 (line 21)
+create operator !! (rightarg = int, function = fact);
+--
+tag: CREATE OPERATOR
+
+=== #20 (line 22)
+create operator ~~~ (leftarg = int, rightarg = int, function = near, commutator = operator(w18_op.~~~));
+--
+tag: CREATE OPERATOR
+
+=== #21 (line 23)
+create operator ^@@ (leftarg = text, rightarg = text, function = pre);
+--
+tag: CREATE OPERATOR
+
+=== #22 (line 24)
+create operator === (leftarg = int, rightarg = int, function = int4eq);
+--
+tag: CREATE OPERATOR
+
+=== #23 (line 25)
+create operator ||| (leftarg = text, rightarg = text, function = textcat);
+--
+tag: CREATE OPERATOR
+
+=== #24 (line 26)
+create operator @+@ (leftarg = int, rightarg = int, function = int4pl, foo = 1);
+--
+notice: WARNING 42601 operator attribute "foo" not recognized
+tag: CREATE OPERATOR
+
+=== #25 (line 27)
+select (row(1,2)::money2 + row(3,4)::money2)::text as s, (- row(1,2)::money2)::text as n;
+--
+columns: s (text 25) | n (text 25)
+row: "(4,6)" | "(-1,-2)"
+tag: SELECT 1
+
+=== #26 (line 28)
+select row(1,2)::money2 = row(1,9)::money2 as e, row(1,2)::money2 <> row(1,9)::money2 as ne;
+--
+columns: e (bool 16) | ne (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #27 (line 29)
+select 7 +% 8 as a, 7+%8 as b, !! 5 as f, 3 ~~~ 4 as n, 'abcdef' ^@@ 'abc' as p, 1 === 1 as q, 'a' ||| 'b' as c, 2 @+@ 3 as d;
+--
+columns: a (int4 23) | b (int4 23) | f (int4 23) | n (bool 16) | p (bool 16) | q (bool 16) | c (text 25) | d (int4 23)
+row: 5 | 5 | 20 | t | t | t | ab | 5
+tag: SELECT 1
+
+=== #28 (line 30)
+select 1 + 2 as still_builtin, -(3) as neg, 'a' = 'a' as eq;
+--
+columns: still_builtin (int4 23) | neg (int4 23) | eq (bool 16)
+row: 3 | -3 | t
+tag: SELECT 1
+
+=== #29 (line 31)
+select 2 + 3 * 4 +% 5 as precedence, 1 +% 2 = 3 as cmp;
+--
+columns: precedence (int4 23) | cmp (bool 16)
+row: 9 | t
+tag: SELECT 1
+
+=== #30 (line 32)
+select null +% 1 as n1, null::int ~~~ 1 as n2;
+--
+columns: n1 (int4 23) | n2 (bool 16)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #31 (line 33)
+select 7 operator(w18_op.+%) 8 as q, operator(w18_op.!!) 4 as r;
+--
+columns: q (int4 23) | r (int4 23)
+row: 5 | 12
+tag: SELECT 1
+
+=== #32 (line 34)
+select '7' +% 8 as unknown_left, 7 +% '8' as unknown_right;
+--
+columns: unknown_left (int4 23) | unknown_right (int4 23)
+row: 5 | 5
+tag: SELECT 1
+
+=== #33 (line 35)
+select 7::smallint +% 8 as widened;
+--
+columns: widened (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #34 (line 36)
+select 7::bigint +% 8;
+--
+ERROR 42883 operator does not exist: bigint +% integer [position 18]
+
+=== #35 (line 37)
+select 'x' +% 'y';
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 8]
+
+=== #36 (line 38)
+select 1 <=> 2;
+--
+ERROR 42883 operator does not exist: integer <=> integer [position 10]
+
+=== #37 (line 39)
+select 1 operator(w18_op.<=>) 2;
+--
+ERROR 42883 operator does not exist: integer w18_op.<=> integer [position 10]
+
+=== #38 (line 40)
+select !! 'a'::text;
+--
+ERROR 42883 operator does not exist: !! text [position 8]
+
+=== #39 (line 41)
+select 5 === any(array[1,5]) as a, 5 === all(array[5,5]) as b, 5 === any(array[]::int[]) as c, 5 === any(array[null,1]::int[]) as d, 5 === any(null::int[]) as e;
+--
+columns: a (bool 16) | b (bool 16) | c (bool 16) | d (bool 16) | e (bool 16)
+row: t | t | f | NULL | NULL
+tag: SELECT 1
+
+=== #40 (line 42)
+select 5 ~~~ any(select g from generate_series(1,3) g) as a, 2 ~~~ all(select g from generate_series(1,3) g) as b;
+--
+columns: a (bool 16) | b (bool 16)
+row: f | t
+tag: SELECT 1
+
+=== #41 (line 43)
+create table t (id int primary key, x int check (x ~~~ x), y int default (7 +% 6), z text check (z ^@@ 'a'), m money2, check (m = m));
+--
+tag: CREATE TABLE
+
+=== #42 (line 44)
+insert into t values (1, 1, default, 'abc', row(1,1));
+--
+tag: INSERT 0 1
+
+=== #43 (line 45)
+insert into t (id, x, z, m) values (2, 2, 'b', row(1,1));
+--
+ERROR 23514 new row for relation "t" violates check constraint "t_z_check"
+
+=== #44 (line 46)
+select id, x, y, z, (m + m)::text as mm from t order by id;
+--
+columns: id (int4 23) | x (int4 23) | y (int4 23) | z (text 25) | mm (text 25)
+row: 1 | 1 | 3 | abc | "(2,2)"
+tag: SELECT 1
+
+=== #45 (line 47)
+create view v as select x +% 5 as a, m + m as b, !! x as c from t where x ~~~ 1;
+--
+tag: CREATE VIEW
+
+=== #46 (line 48)
+select a, b::text, c from v;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23)
+row: 6 | "(2,2)" | 1
+tag: SELECT 1
+
+=== #47 (line 49)
+create index ti on t (x) where x === 1;
+--
+tag: CREATE INDEX
+
+=== #48 (line 50)
+select id from t where x === 1;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #49 (line 51)
+select x, count(*) from t group by x having x ~~~ 1 order by x +% 1;
+--
+columns: x (int4 23) | count (int8 20)
+row: 1 | 1
+tag: SELECT 1
+
+=== #50 (line 52)
+create operator +% (leftarg = int, rightarg = int, function = addmod);
+--
+ERROR 42723 operator +% already exists
+
+=== #51 (line 53)
+create operator ** (leftarg = int, rightarg = int);
+--
+ERROR 42P13 operator function must be specified
+
+=== #52 (line 54)
+create operator ** (function = addmod);
+--
+ERROR 42P13 operator argument types must be specified
+
+=== #53 (line 55)
+create operator ** (leftarg = int, function = fact);
+--
+ERROR 42P13 operator right argument type must be specified
+
+=== #54 (line 56)
+create operator ** (leftarg = int, rightarg = int, function = nofn);
+--
+ERROR 42883 function nofn(integer, integer) does not exist
+
+=== #55 (line 57)
+create operator ** (leftarg = int, rightarg = nope, function = addmod);
+--
+ERROR 42704 type "nope" does not exist
+
+=== #56 (line 58)
+create operator ** (rightarg = int, function = fact, commutator = **);
+--
+ERROR 42P13 only binary operators can have commutators
+
+=== #57 (line 59)
+create operator ** (leftarg = int, rightarg = int, function = addmod, negator = ##);
+--
+ERROR 42P13 only boolean operators can have negators
+
+=== #58 (line 60)
+create operator ** (leftarg = int, rightarg = int, function = addmod, hashes);
+--
+ERROR 42P13 only boolean operators can hash
+
+=== #59 (line 61)
+create operator ** (leftarg = int, rightarg = int, function = near, negator = **);
+--
+ERROR 42P13 operator cannot be its own negator
+
+=== #60 (line 62)
+comment on operator +% (int, int) is 'add modulo';
+--
+tag: COMMENT
+
+=== #61 (line 63)
+comment on operator !! (none, int) is 'factorial';
+--
+tag: COMMENT
+
+=== #62 (line 64)
+select oprname, oprkind, oprleft::regtype, oprright::regtype, oprresult::regtype, oprcode, oprcanhash, oprcanmerge, obj_description(oid, 'pg_operator') from pg_operator where oprnamespace = 'w18_op'::regnamespace order by oprname, oprkind;
+--
+columns: oprname (name 19) | oprkind (char 18) | oprleft (? 2206) | oprright (? 2206) | oprresult (? 2206) | oprcode (? 24) | oprcanhash (bool 16) | oprcanmerge (bool 16) | obj_description (text 25)
+row: !! | l | - | integer | integer | fact | f | f | factorial
+row: + | b | money2 | money2 | money2 | madd | f | f | NULL
+row: +% | b | integer | integer | integer | addmod | f | f | add modulo
+row: - | l | - | money2 | money2 | mneg | f | f | NULL
+row: <> | b | money2 | money2 | boolean | mne | f | f | NULL
+row: = | b | money2 | money2 | boolean | meq | t | t | NULL
+row: === | b | integer | integer | boolean | int4eq | f | f | NULL
+row: @+@ | b | integer | integer | integer | int4pl | f | f | NULL
+row: ^@@ | b | text | text | boolean | pre | f | f | NULL
+row: "|||" | b | text | text | text | textcat | f | f | NULL
+row: ~~~ | b | integer | integer | boolean | near | f | f | NULL
+tag: SELECT 11
+
+=== #63 (line 65)
+select o.oprname, c.oprname as com, n.oprname as neg from pg_operator o left join pg_operator c on c.oid = o.oprcom left join pg_operator n on n.oid = o.oprnegate where o.oprnamespace = 'w18_op'::regnamespace order by 1, o.oprkind;
+--
+columns: oprname (name 19) | com (name 19) | neg (name 19)
+row: !! | NULL | NULL
+row: + | + | NULL
+row: +% | NULL | NULL
+row: - | NULL | NULL
+row: <> | <> | =
+row: = | = | <>
+row: === | NULL | NULL
+row: @+@ | NULL | NULL
+row: ^@@ | NULL | NULL
+row: "|||" | NULL | NULL
+row: ~~~ | ~~~ | NULL
+tag: SELECT 11
+
+=== #64 (line 66)
+select oprcode::regprocedure, oid::regoperator from pg_operator where oprnamespace = 'w18_op'::regnamespace order by 1, 2;
+--
+columns: oprcode (? 2202) | oid (? 2204)
+row: int4eq(integer,integer) | ===(integer,integer)
+row: int4pl(integer,integer) | @+@(integer,integer)
+row: textcat(text,text) | "|||(text,text)"
+row: madd(money2,money2) | +(money2,money2)
+row: meq(money2,money2) | =(money2,money2)
+row: mne(money2,money2) | <>(money2,money2)
+row: mneg(money2) | -(NONE,money2)
+row: addmod(integer,integer) | +%(integer,integer)
+row: fact(integer) | !!(NONE,integer)
+row: near(integer,integer) | ~~~(integer,integer)
+row: pre(text,text) | ^@@(text,text)
+tag: SELECT 11
+
+=== #65 (line 67)
+drop operator <=> (int, int);
+--
+ERROR 42883 operator does not exist: integer <=> integer
+
+=== #66 (line 68)
+drop operator if exists <=> (int, int);
+--
+notice: NOTICE 00000 operator <=> does not exist, skipping
+tag: DROP OPERATOR
+
+=== #67 (line 69)
+drop operator if exists +% (int, nope);
+--
+notice: NOTICE 00000 type "nope" does not exist, skipping
+tag: DROP OPERATOR
+
+=== #68 (line 70)
+drop function addmod(int, int);
+--
+ERROR 2BP01 cannot drop function addmod(integer,integer) because other objects depend on it
+
+=== #69 (line 71)
+drop type money2;
+--
+ERROR 2BP01 cannot drop type money2 because other objects depend on it
+
+=== #70 (line 72)
+drop operator +% (int, int);
+--
+ERROR 2BP01 cannot drop operator +%(integer,integer) because other objects depend on it
+
+=== #71 (line 73)
+select 1 +% 2;
+--
+columns: ?column? (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #72 (line 74)
+select y from t where id = 1;
+--
+columns: y (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #73 (line 75)
+drop function fact(int) cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP FUNCTION
+
+=== #74 (line 76)
+select !! 3;
+--
+ERROR 42883 operator does not exist: !! integer [position 8]
+
+=== #75 (line 77)
+drop role if exists w18_op_r;
+--
+notice: NOTICE 00000 role "w18_op_r" does not exist, skipping
+tag: DROP ROLE
+
+=== #76 (line 78)
+create role w18_op_r;
+--
+tag: CREATE ROLE
+
+=== #77 (line 79)
+grant usage on schema w18_op to w18_op_r;
+--
+tag: GRANT
+
+=== #78 (line 80)
+set role w18_op_r;
+--
+tag: SET
+
+=== #79 (line 81)
+set search_path = w18_op;
+--
+tag: SET
+
+=== #80 (line 82)
+select 1 === 2 as ok;
+--
+columns: ok (bool 16)
+row: f
+tag: SELECT 1
+
+=== #81 (line 83)
+drop operator === (int, int);
+--
+ERROR 42501 must be owner of operator ===
+
+=== #82 (line 84)
+alter operator === (int, int) owner to w18_op_r;
+--
+ERROR 42501 must be owner of operator ===
+
+=== #83 (line 85)
+reset role;
+--
+tag: RESET
+
+=== #84 (line 86)
+alter operator === (int, int) owner to w18_op_r;
+--
+tag: ALTER OPERATOR
+
+=== #85 (line 87)
+select oprname, pg_get_userbyid(oprowner) = 'w18_op_r' from pg_operator where oprname = '===' and oprnamespace = 'w18_op'::regnamespace;
+--
+columns: oprname (name 19) | ?column? (bool 16)
+row: === | t
+tag: SELECT 1
+
+=== #86 (line 88)
+alter operator === (int, int) set (restrict = eqsel);
+--
+tag: ALTER OPERATOR
+
+=== #87 (line 89)
+create schema w18_op2;
+--
+tag: CREATE SCHEMA
+
+=== #88 (line 90)
+alter operator === (int, int) set schema w18_op2;
+--
+tag: ALTER OPERATOR
+
+=== #89 (line 91)
+select 1 === 2;
+--
+ERROR 42883 operator does not exist: integer === integer [position 10]
+
+=== #90 (line 92)
+select 1 operator(w18_op2.===) 2 as moved;
+--
+columns: moved (bool 16)
+row: f
+tag: SELECT 1
+
+=== #91 (line 94)
+set search_path = w18_op;
+--
+tag: SET
+
+=== #92 (line 95)
+create table log(n int);
+--
+tag: CREATE TABLE
+
+=== #93 (line 96)
+create function noisy(int) returns int language sql as 'insert into w18_op.log values ($1); select $1';
+--
+tag: CREATE FUNCTION
+
+=== #94 (line 97)
+create operator %%% (rightarg = int, function = noisy);
+--
+tag: CREATE OPERATOR
+
+=== #95 (line 98)
+select %%% 5 as n;
+--
+columns: n (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #96 (line 99)
+select n from log;
+--
+columns: n (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #97 (line 100)
+drop index w18_op.ti;
+--
+tag: DROP INDEX
+
+=== #98 (line 101)
+drop schema w18_op2 cascade;
+--
+notice: NOTICE 00000 drop cascades to operator w18_op2.===(integer,integer)
+tag: DROP SCHEMA
+
+=== #99 (line 102)
+drop schema w18_op cascade;
+--
+notice: NOTICE 00000 drop cascades to 21 other objects
+tag: DROP SCHEMA
+
+=== #100 (line 103)
+drop role w18_op_r;
+--
+tag: DROP ROLE

@@ -6,11 +6,12 @@ pub(super) mod relations;
 mod routines;
 mod search;
 
-/// The comment on a built-in text search object, and the name of one of their functions.
-pub(super) fn text_search_comment(oid: u32) -> Option<&'static str> {
-    search::comment(oid)
+/// The comments on the built-in text search objects, as object, class, sub-object and text.
+pub(super) fn text_search_comments() -> Vec<(u32, u32, u32, String)> {
+    search::comments()
 }
 
+/// The name of a function behind a text search parser or template.
 pub(super) fn text_search_function(oid: u32) -> Option<&'static str> {
     search::function_name(oid)
 }
@@ -24,9 +25,9 @@ use routines::*;
 use activity::*;
 use Value::{Int4 as I, Bool as B, Null as N};
 
-fn text(s: &str) -> Value { Value::Text(s.to_string()) }
-fn id(n: u32) -> Value { Value::Int8(i64::from(n)) }
-fn num(n: usize) -> Value { I(i32::try_from(n).unwrap_or(0)) }
+pub(super) fn text(s: &str) -> Value { Value::Text(s.to_string()) }
+pub(super) fn id(n: u32) -> Value { Value::Int8(i64::from(n)) }
+pub(super) fn num(n: usize) -> Value { I(i32::try_from(n).unwrap_or(0)) }
 // pg_dump compares a database's public ACL to its initial privileges.
 // PostgreSQL 17 grants the database owner CREATE and everyone USAGE.
 const PUBLIC_ACL: &str = "{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner}";
@@ -165,6 +166,10 @@ impl Engine {
                 if name=="pg_proc" { procs(&mut rows); self.extension_routine_rows(&mut rows)?; }
                 self.routine_rows(&mut rows)?;
             }
+            "pg_aggregate" => self.aggregate_rows(&mut rows)?,
+            "pg_operator" => self.operator_rows(&mut rows)?,
+            "pg_cast" => self.cast_rows(&mut rows)?,
+            "pg_depend" => self.cast_depends(&mut rows),
             "pg_trigger" | "triggers" => self.trigger_rows(&mut rows)?,
             "pg_language" => for (oid,lang) in [(12,"internal"),(13,"c"),(14,"sql"),(13671,"plpgsql")] {
                 rows.push(&[("oid",id(oid)),("lanname",text(lang)),("lanowner",id(10)),
@@ -362,14 +367,7 @@ impl Engine {
             }
             _ => {}
         }
-        if name == "pg_description" {
-            search::comments(&mut rows);
-            for (&oid,s) in &self.spaces {
-                if !s.comment.is_empty() {
-                    rows.push(&[("objoid",id(oid)),("classoid",id(2615)),("objsubid",I(0)),("description",text(&s.comment))]);
-                }
-            }
-        }
+        if matches!(name,"pg_description"|"pg_shdescription") { self.comment_rows(&mut rows); }
         if matches!(name,"pg_type"|"pg_enum"|"domains"|"pg_class"|"pg_attribute"|"pg_constraint") {
             self.named_rows(&mut rows);
         }

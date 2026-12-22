@@ -20,11 +20,6 @@ const COMMENTS: [(u32, u32, &str); 7] = [
     (3722, 3601, "default word parser"),
 ];
 
-/// What `obj_description` says of a text search object.
-pub(super) fn comment(oid: u32) -> Option<&'static str> {
-    COMMENTS.iter().find(|c| c.0 == oid).map(|c| c.2)
-}
-
 /// The names of the functions behind the parser and the templates.
 pub(super) fn function_name(oid: u32) -> Option<&'static str> {
     Some(match oid {
@@ -41,10 +36,9 @@ pub(super) fn function_name(oid: u32) -> Option<&'static str> {
     })
 }
 
-pub(super) fn comments(rows: &mut Rows) {
-    for (object, catalog, comment) in COMMENTS {
-        rows.push(&[("objoid", id(object)), ("classoid", id(catalog)), ("objsubid", I(0)), ("description", text(comment))]);
-    }
+/// The object, class, sub-object and text of the comment on each.
+pub(super) fn comments() -> Vec<(u32, u32, u32, String)> {
+    COMMENTS.iter().map(|c| (c.0, c.1, 0, c.2.to_string())).collect()
 }
 
 pub(super) fn rows(name: &str, rows: &mut Rows) {

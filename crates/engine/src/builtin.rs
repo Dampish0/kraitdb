@@ -10,6 +10,7 @@ pub(super) fn cast_alias(name: &str) -> Option<(Type,u32)> {
         "oid[]" => (Type::Array(20),1028),
         "oid" => (Type::Int8,26), "regclass" => (Type::Int8,2205),
         "regtype" => (Type::Int8,2206), "regproc" => (Type::Int8,24),
+        "regprocedure" => (Type::Int8,2202), "regoperator" => (Type::Int8,2204),
         "regrole" => (Type::Int8,4096), "regnamespace" => (Type::Int8,4089), "name" => (Type::Text,19),
         _ => return None,
     })
@@ -262,6 +263,9 @@ impl Engine {
             2205 => self.relation(oid).map(|(schema,name)| if self.visible(oid) { quote(name) }
                 else { format!("{}.{}",quote(self.space_name(schema)),quote(name)) }),
             2206 => self.type_label(oid).or_else(|| format_type(oid,None)),
+            2202 => self.procedure_name(oid),
+            2204 => self.objects.operators.contains_key(&oid)
+                .then(|| self.operator_label(oid).replacen("operator ","",1)),
             4096 => self.sec().roles.get(&oid).map(|r|quote(&r.name)),
             4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
             24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
@@ -272,6 +276,16 @@ impl Engine {
             _ => None,
         };
         name.unwrap_or_else(|| oid.to_string())
+    }
+
+    /// A function with its argument types, as `regprocedure` prints it.
+    fn procedure_name(&self,oid: u32) -> Option<String> {
+        if let Some(f) = self.objects.functions.get(&oid) {
+            return Some(self.signature(&self.reg_name(24,oid),&f.args));
+        }
+        let (name,args,..) = aggregates::builtin_line(oid)?;
+        let types: Vec<String> = args.iter().map(|&t| self.reg_name(2206,t)).collect();
+        Some(format!("{}({})",quote(name),types.join(",")))
     }
 
     fn size(&self,oid: u32,kind: &str) -> Result<Value,SqlError> {
@@ -355,6 +369,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             B(events & 20 == 20 && at.map_or(false,|i| columns.map_or(true,|c| c.contains(&i))))
         }
         "pg_get_triggerdef" => db.trigger_definition(oid,a.get(1)==Some(&B(true))).map_or(N,S),
+        "pg_get_functiondef" if db.objects.aggregates.contains_key(&oid) => return Err(SqlError::new("42809",
+            format!("\"{}\" is an aggregate function",db.objects.functions.get(&oid).map_or("",|f| f.name.as_str())))),
         "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments"
             if db.objects.functions.contains_key(&oid) || crate::extensions::OIDS.contains(&oid) =>
             db.function_definition(oid,name).map_or(N,S),
@@ -433,24 +449,19 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             }
             N
         }
-        "obj_description"|"col_description" => {
-            if name == "obj_description" && a.get(1).and_then(format_text).as_deref()==Some("pg_namespace") {
-                db.spaces.get(&oid).filter(|s| !s.comment.is_empty()).map_or(N,|s| S(s.comment.clone()))
-            } else if name == "obj_description" && a.get(1).and_then(format_text).is_some_and(|c| c.starts_with("pg_ts_")) {
-                system::text_search_comment(oid).map_or(N,|c| S(c.to_string()))
-            } else {
-                let col = if name=="col_description" { a.get(1).and_then(number).unwrap_or(-1) as usize } else { 0 };
-                db.tables.values().find_map(|t| t.comments.get(&(oid,col)).cloned()).map_or(N,S)
-            }
+        "obj_description"|"col_description"|"shobj_description" => {
+            let sub = if name=="col_description" { a.get(1).and_then(number).unwrap_or(-1) as u32 } else { 0 };
+            let class = match a.get(1).and_then(format_text).as_deref() {
+                _ if name=="col_description" => Some(comments::RELATION),
+                Some(catalog) => Some(metadata::LAYOUT.lines().find_map(|line| {
+                    let mut f = line.split('|');
+                    let oid = f.next()?.parse().ok()?;
+                    (f.nth(1) == Some(catalog)).then_some(oid)
+                }).unwrap_or(0)),
+                None => None,
+            };
+            db.description(class, oid, sub).map_or(N,S)
         }
-        // initdb's comments on the built-in databases; COMMENT ON DATABASE
-        // is not supported, so no other shared object has one.
-        "shobj_description" => match (oid, a.get(1).and_then(format_text).as_deref()) {
-            (1, Some("pg_database")) => S("default template for new databases".to_string()),
-            (4, Some("pg_database")) => S("unmodifiable empty database".to_string()),
-            (5, Some("pg_database")) => S("default administrative connection database".to_string()),
-            _ => N,
-        },
         "has_schema_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_database_privilege"|"has_column_privilege"|
         "has_type_privilege"|"has_function_privilege"|"pg_has_role" => privilege(db,name,a)?,
         "pg_size_pretty" => S(pretty(number(v).unwrap_or(0))),

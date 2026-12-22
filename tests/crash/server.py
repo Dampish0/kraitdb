@@ -225,6 +225,18 @@ def objects(root):
                    create table names(n citext);
                    create unique index names_n on names(n);
                    insert into names values ('Alice')""")
+        # A comment, and an aggregate, an operator and a cast of the user's.
+        query(c, """create schema own;
+                   create type own.pair as (a int, b int);
+                   create function own.add(int, int) returns int language sql immutable as 'select $1 + $2';
+                   create function own.first(own.pair) returns int language sql immutable as 'select ($1).a';
+                   create aggregate own.total(int) (sfunc = own.add, stype = int, initcond = '0');
+                   create operator own.+% (leftarg = int, rightarg = int, function = own.add);
+                   create cast (own.pair as int) with function own.first(own.pair) as assignment;
+                   create table own.kept(i int check (i operator(own.+%) 1 > 0));
+                   comment on table own.kept is 'still here';
+                   comment on aggregate own.total(int) is 'sum';
+                   insert into own.kept values (1), (2)""")
         stamp = query(c, "select xmin::text, ctid::text from loose").rows
         # A stored search vector with a GIN index over it, and one over an expression.
         query(c, """create table articles(id int primary key, body text,
@@ -308,6 +320,11 @@ def objects(root):
         error(c, "select ty.pick('low',0,null)", "23514")
         error(c, "select 'high'::ty.calm", "23514")
         assert query(c, "select pg_get_function_arguments('ty.wrap'::regproc)").rows == [["v ty2.outer_t"]]
+        assert query(c, "select own.total(i), sum(i operator(own.+%) 1), row(7,0)::own.pair::int from own.kept").rows \
+            == [["3","5","7"]]
+        assert query(c, """select obj_description('own.kept'::regclass), obj_description(oid, 'pg_proc')
+            from pg_proc where proname = 'total'""").rows == [["still here","sum"]]
+        error(c, "insert into own.kept values (-1)", "23514")
         error(c, "insert into names values ('ALICE')", "23505")
         assert query(c, "select tableoid::regclass::text,id,k,r from split order by id").rows == [
             ["split_low","1","x","1"],["split_mid_a","11","A","2"],["split_mid_a","12","a",None],["split_new","30","new","1"]]

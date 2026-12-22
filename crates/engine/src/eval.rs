@@ -94,6 +94,20 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             crate::scalar::apply(engine.engine,name,&values,b.ty)
         }
         Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
+        Kind::Quantify { left, array, test, all } => {
+            let left = eval(engine, left, row, aggregates)?;
+            let Value::Array(_, items) = eval(engine, array, row, aggregates)? else { return Ok(Value::Null); };
+            let mut unknown = false;
+            for item in items.unnest() {
+                engine.engine.check_cancel()?;
+                match eval(engine, test, &[left.clone(), item.clone().unwrap_or(Value::Null)], &[])? {
+                    Value::Bool(found) if found != *all => return Ok(Value::Bool(found)),
+                    Value::Null => unknown = true,
+                    _ => {}
+                }
+            }
+            Ok(if unknown { Value::Null } else { Value::Bool(*all) })
+        }
         Kind::Param(n) => engine.engine.parameter_value(*n, b.pos),
         Kind::Stable(_,v) | Kind::Const(v) => Ok(v.clone()),
         Kind::NumericLiteral(text) => Numeric::parse(text).map(Value::Number),
@@ -429,7 +443,7 @@ impl AggState {
             Some(arg) => eval(engine, arg, row, finished)?,
             None => Value::Null,
         };
-        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::JsonArray(_) | AggFunc::JsonObject(_) | AggFunc::Ordered("rank"|"dense_rank"|"percent_rank"|"cume_dist")) {
+        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::User | AggFunc::JsonArray(_) | AggFunc::JsonObject(_) | AggFunc::Ordered("rank"|"dense_rank"|"percent_rank"|"cume_dist")) {
             return Ok(());
         }
         let sep = match &spec.separator {
@@ -456,6 +470,10 @@ impl AggState {
     fn add(&mut self, engine: &crate::Execution, spec: &AggSpec, value: Value, sep: Value) -> Result<(),SqlError> {
         let zone = engine.engine.settings.zone;
         match &mut self.value {
+            Accumulator::User(state) => {
+                let (Some(state),Some(call)) = (state.as_mut(),spec.user.as_ref()) else { return Err(crate::scalar::bad()); };
+                return state.step(engine,call,value);
+            }
             Accumulator::Collect(_,a,nested) => {
                 if *nested {
                     return a.push_array(match &value { Value::Array(_,v) => Some(v.as_ref()), _ => None });
@@ -513,6 +531,14 @@ impl AggState {
         }))
     }
 
+    /// A running prefix, a user aggregate's included.
+    pub fn peek(&self, engine: &crate::Execution, spec: &AggSpec) -> Result<Option<Value>,SqlError> {
+        match (&self.value,&spec.user) {
+            (Accumulator::User(Some(state)),Some(call)) => state.result(engine,call).map(Some),
+            _ => self.current(),
+        }
+    }
+
     pub fn finish(mut self, engine: &crate::Execution, spec: &AggSpec, row: &[Value]) -> Result<Value, SqlError> {
         if !spec.order.is_empty() {
             let mut items = std::mem::take(&mut self.ordered);
@@ -522,6 +548,9 @@ impl AggState {
                 return crate::stats::ordered(op,&items,v,&spec.order);
             }
             for (_,v,sep) in items { self.add(engine,spec,v,sep)?; }
+        }
+        if let (Accumulator::User(Some(state)),Some(call)) = (&self.value,&spec.user) {
+            return state.result(engine,call);
         }
         let value = self.value.finish()?;
         if self.count == 0 { return Ok(value); }
@@ -546,11 +575,13 @@ enum Accumulator {
     Object(json::ObjectAgg,bool),
     SumFloat(Option<f64>),
     Extreme(Value),
+    User(Option<crate::aggregate_call::State>),
 }
 
 impl Accumulator {
     pub fn new(spec: &AggSpec) -> Accumulator {
         match spec.func {
+            AggFunc::User => Accumulator::User(spec.user.as_ref().map(|c| crate::aggregate_call::State::new(c))),
             AggFunc::Collect => Accumulator::Collect(spec.ty,array::ArrayAgg::new(),
                 spec.arg.as_ref().map_or(false,|a| a.ty.element().is_some())),
             AggFunc::Ranges(name) => Accumulator::Ranges(spec.ty,name,Vec::new()),
@@ -661,6 +692,8 @@ impl Accumulator {
                     }
                 }
             }
+            // `AggState` runs these, with the engine.
+            Accumulator::User(_) => return Err(crate::scalar::bad()),
             Accumulator::Extreme(best) => {
                 let greatest = func == AggFunc::Max || func == AggFunc::BoolOr;
                 let better = match compare(&value, best)? {
@@ -695,6 +728,7 @@ impl Accumulator {
             Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
             Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
             Accumulator::Extreme(v) => v,
+            Accumulator::User(_) => return Err(crate::scalar::bad()),
         })
     }
 }

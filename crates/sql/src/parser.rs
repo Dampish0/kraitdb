@@ -565,8 +565,8 @@ impl<'a> Parser<'a> {
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
-                Some("function" | "procedure" | "routine" | "trigger")) => self.utility(),
-            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine")) => self.utility(),
+                Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast")) => self.utility(),
+            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
             "prepare" => {
@@ -663,29 +663,10 @@ impl<'a> Parser<'a> {
                 } else { 7 };
                 Ok(Statement::LockTable(names,mode,self.eat_kw("nowait")))
             }
-            "comment" => {
-                self.bump();
-                self.expect_kw("on")?;
-                let kind = self.label()?;
-                let mut name = QualifiedName { schema: None, name: self.col_id()?.name, position };
-                let mut column = None;
-                if self.eat(&TokenKind::Dot) {
-                    let second = self.label()?;
-                    if kind == "column" && !self.is(&TokenKind::Dot) {
-                        column = Some(second);
-                    } else {
-                        name.schema = Some(name.name);
-                        name.name = second;
-                        if kind == "column" { self.expect(&TokenKind::Dot)?; column = Some(self.label()?); }
-                    }
-                }
-                if kind == "column" && column.is_none() { return Err(self.unexpected()); }
-                self.expect_kw("is")?;
-                let value = if self.eat_kw("null") { None }
-                    else if let TokenKind::String(s) = self.peek().kind.clone() { self.bump(); Some(s) }
-                    else { return Err(self.unexpected()); };
-                Ok(Statement::Comment(kind,name,column,value))
-            }
+            "comment" => Ok(match self.utility()? {
+                Statement::Routine(text) => Statement::Comment(text),
+                other => other,
+            }),
             "create" => self.create(),
             "alter" => self.alter(),
             "truncate" => {

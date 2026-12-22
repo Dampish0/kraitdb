@@ -160,9 +160,15 @@ impl Schema {
     pub fn effects(&self) -> Effects {
         let db = &self.0;
         let mut nodes: Vec<(String,BTreeSet<String>,bool)> = Vec::new();
-        for f in db.objects.functions.values() {
+        for (oid,f) in db.objects.functions.iter() {
             let mut all = BTreeSet::new();
             let mut direct = false;
+            // An aggregate does what its support functions do.
+            if let Some(a) = db.objects.aggregates.get(oid) {
+                all.extend(a.support.iter().filter_map(|id| db.objects.functions.get(id)).map(|f| unqualified(&f.name)));
+                nodes.push((unqualified(&f.name),all,direct));
+                continue;
+            }
             for text in std::iter::once(&f.body).chain(f.args.iter().map(|a| &a.default)) {
                 match words(text) {
                     Some(w) => all.extend(w),
@@ -215,7 +221,11 @@ impl Schema {
             Some(w) => c.calls.iter().filter_map(|id| db.objects.functions.get(id)).any(|f| names.contains(&unqualified(&f.name))) || w.iter().any(|x| effect_word(x) || names.contains(x) || names.contains(&db.called_name(x))),
             None => true,
         };
-        let global = db.objects.security.policies.values().any(|p| p.clauses().into_iter().any(policy));
+        // An operator or a cast runs its function without naming it, so an
+        // effectful one taints every statement.
+        let run = db.objects.operators.values().map(|o| o.function).chain(db.objects.casts.values().map(|c| c.function));
+        let hidden = run.filter_map(|id| db.objects.functions.get(&id)).any(|f| names.contains(&unqualified(&f.name)));
+        let global = hidden || db.objects.security.policies.values().any(|p| p.clauses().into_iter().any(policy));
         let mut written = BTreeSet::new();
         for t in db.tables.values() {
             let domains = t.columns.iter().filter_map(|c| db.objects.types.get(&c.domain)).any(|d| names.contains(&unqualified(&d.name)));

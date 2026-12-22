@@ -68,7 +68,12 @@ impl Engine {
         let f = self.objects.functions.get(&id).cloned().ok_or_else(functions_user::invalid)?;
         let kind = if f.procedure { "procedure" } else { "function" };
         let tag = QueryResult::command(format!("ALTER {}", kind_name(procedure).to_ascii_uppercase()));
-        self.require_owner(id, kind, &name)?;
+        if self.objects.aggregates.contains_key(&id) {
+            if matches!(action, Alteration::Options(_)) {
+                return Err(SqlError::new("42809", format!("\"{}\" is an aggregate function", name)));
+            }
+            self.own_aggregate(id, &name)?;
+        } else { self.require_owner(id, kind, &name)?; }
         match action {
             Alteration::Owner(owner) => self.change_owner(id, kind, &f.name, &owner, f.schema)?,
             Alteration::Rename(new) => {
@@ -122,6 +127,7 @@ impl Engine {
     /// Store `g` in place of the routine `id`: the old statement with its
     /// option clauses, and its name if that changed, written anew.
     fn rewrite_routine(&mut self, id: u32, mut g: Routine, moved: bool) -> Result<(), SqlError> {
+        if self.objects.aggregates.contains_key(&id) { return self.move_aggregate(id, g); }
         let Ok(Utility::Create(old)) = parse_utility(&g.source) else { return Err(functions_user::invalid()); };
         let mut edits: BTreeMap<usize, (usize, String)> = old.options.spans.iter()
             .map(|&(start, end)| (start, (end, String::new()))).collect();

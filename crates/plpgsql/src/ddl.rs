@@ -2,10 +2,12 @@
 //! stored definitions during recovery and freshly submitted DDL.
 use super::*;
 use options::Options;
+use objects::ObjectCommand;
 use parser::Cursor;
 use sql::lexer::TokenKind as K;
 
 pub enum Utility {
+    Object(ObjectCommand),
     Create(Routine),
     /// `DROP FUNCTION` (`Some(false)`), `PROCEDURE` (`Some(true)`) or
     /// `ROUTINE`: IF EXISTS, each name with its argument list, CASCADE.
@@ -205,7 +207,7 @@ impl Cursor<'_> {
 
     /// One type of a signature. A user type keeps its text for the engine to
     /// resolve, unless it's pinned already.
-    fn ty(&mut self) -> Result<(Type, Declared)> {
+    pub(super) fn ty(&mut self) -> Result<(Type, Declared)> {
         // Find the end of the type, then let SQL resolve spellings,
         // float precision and array dimensions exactly as for locals.
         let start = self.i;
@@ -439,7 +441,9 @@ impl Cursor<'_> {
 
 pub fn parse_utility(src: &str) -> Result<Utility> {
     let mut p = Cursor::new(src)?;
-    let result = if p.eat("do") {
+    let result = if let Some(command) = p.object_command()? {
+        Utility::Object(command)
+    } else if p.eat("do") {
         let mut lang = "plpgsql".to_string();
         if p.eat("language") { lang = p.id()?; }
         let body = p.string()?;

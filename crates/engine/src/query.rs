@@ -756,7 +756,7 @@ impl Plan {
                 let calls = !engine.engine.objects.functions.is_empty() && (
                     self.srfs.iter().any(|(_,f)| f.can_call()) || self.targets.iter().any(|t| t.bound.can_call()) || self.sort.iter().any(|k| k.bound.can_call())
                     || self.filter.as_ref().map_or(false, Bound::can_call) || self.group.iter().any(Bound::can_call)
-                    || self.aggregates.iter().any(|a| a.arg.as_ref().map_or(false, Bound::can_call)
+                    || self.aggregates.iter().any(|a| a.user.is_some() || a.arg.as_ref().map_or(false, Bound::can_call)
                         || a.separator.as_ref().map_or(false, Bound::can_call)
                         || a.filter.as_ref().map_or(false, Bound::can_call)
                         || a.order.iter().any(|k| k.bound.can_call())));
@@ -1209,7 +1209,7 @@ impl Engine {
             for ((col,v),formatted) in columns.iter().zip(r).zip(&mut out) {
                 if matches!(col.type_oid,22|30) { *formatted = system::vector_text(v); }
                 if let Value::Int8(n) = v {
-                    if matches!(col.type_oid,24|2205|2206|4089|4096) {
+                    if matches!(col.type_oid,24|2202|2204|2205|2206|4089|4096) {
                         *formatted = Some(self.reg_name(col.type_oid,*n as u32));
                     }
                 }

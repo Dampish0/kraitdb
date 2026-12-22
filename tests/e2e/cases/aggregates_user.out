@@ -1,0 +1,812 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop schema if exists w18_agg cascade;
+--
+notice: NOTICE 00000 schema "w18_agg" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 3)
+create schema w18_agg;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+set search_path = w18_agg;
+--
+tag: SET
+
+=== #4 (line 5)
+create aggregate a1(int) (sfunc = int4pl, stype = int);
+--
+tag: CREATE AGGREGATE
+
+=== #5 (line 6)
+create aggregate a1(int) (sfunc = int4pl, stype = int);
+--
+ERROR 42723 function "a1" already exists with same argument types
+
+=== #6 (line 7)
+create or replace aggregate a1(int) (sfunc = int4mul, stype = int, initcond = '1');
+--
+tag: CREATE AGGREGATE
+
+=== #7 (line 8)
+create aggregate b1(int) (stype = int);
+--
+ERROR 42P13 aggregate sfunc must be specified
+
+=== #8 (line 9)
+create aggregate b1(int) (sfunc = int4pl);
+--
+ERROR 42P13 aggregate stype must be specified
+
+=== #9 (line 10)
+create aggregate b1(int) (sfunc = nope, stype = int);
+--
+ERROR 42883 function nope(integer, integer) does not exist
+
+=== #10 (line 11)
+create aggregate b1(text) (sfunc = int4pl, stype = int);
+--
+ERROR 42883 function int4pl(integer, text) does not exist
+
+=== #11 (line 12)
+create aggregate b1(int) (sfunc = int4pl, stype = int, finalfunc = nope);
+--
+ERROR 42883 function nope(integer) does not exist
+
+=== #12 (line 13)
+create aggregate b1(int) (sfunc = int4pl, stype = int, initcond = 'x');
+--
+ERROR 22P02 invalid input syntax for type integer: "x"
+
+=== #13 (line 14)
+create aggregate b1(int) (sfunc = int4pl, stype = int, foo = 1);
+--
+notice: WARNING 42601 aggregate attribute "foo" not recognized
+tag: CREATE AGGREGATE
+
+=== #14 (line 15)
+drop aggregate b1(int);
+--
+tag: DROP AGGREGATE
+
+=== #15 (line 16)
+create aggregate b1(int) (sfunc = int4pl, stype = int, finalfunc_modify = nope);
+--
+ERROR 42601 parameter "finalfunc_modify" must be READ_ONLY, SHAREABLE, or READ_WRITE
+
+=== #16 (line 17)
+create aggregate b1(int) (sfunc = int4pl, stype = int, parallel = nope);
+--
+ERROR 42601 parameter "parallel" must be SAFE, RESTRICTED, or UNSAFE
+
+=== #17 (line 18)
+create aggregate b1(int) (sfunc = int4pl, stype = int, msfunc = int4pl);
+--
+ERROR 42P13 aggregate msfunc must not be specified without mstype
+
+=== #18 (line 19)
+create aggregate b1(int) (sfunc = int4pl, stype = int, mstype = int);
+--
+ERROR 42P13 aggregate msfunc must be specified when mstype is specified
+
+=== #19 (line 20)
+create aggregate b1(int) (sfunc = int4pl, stype = int, minvfunc = int4mi);
+--
+ERROR 42P13 aggregate minvfunc must not be specified without mstype
+
+=== #20 (line 21)
+create aggregate b1(int) (sfunc = int4pl, stype = int, msfunc = int4pl, mstype = int);
+--
+ERROR 42P13 aggregate minvfunc must be specified when mstype is specified
+
+=== #21 (line 22)
+create aggregate b1(int) (sfunc = int4pl, stype = int, combinefunc = int4pl, sortop = >);
+--
+tag: CREATE AGGREGATE
+
+=== #22 (line 23)
+create aggregate b2(anyelement) (sfunc = array_append, stype = int[]);
+--
+ERROR 42883 function array_append(integer[], anyelement) does not exist
+
+=== #23 (line 24)
+create aggregate b2(int) (sfunc = array_append, stype = anyarray);
+--
+ERROR 42P13 cannot determine transition data type
+
+=== #24 (line 25)
+create aggregate old1 (basetype = int, sfunc = int4pl, stype = int, initcond='0');
+--
+tag: CREATE AGGREGATE
+
+=== #25 (line 26)
+create aggregate old2 (basetype = 'ANY', sfunc = int8inc, stype = int8, initcond='0');
+--
+tag: CREATE AGGREGATE
+
+=== #26 (line 27)
+create aggregate star(*) (sfunc = int8inc, stype = int8, initcond='0');
+--
+tag: CREATE AGGREGATE
+
+=== #27 (line 28)
+create function sf(int, int, int) returns int language sql immutable as 'select coalesce($1,0)+$2*$3';
+--
+tag: CREATE FUNCTION
+
+=== #28 (line 29)
+create function ff(int) returns text language sql strict as $$ select 'r=' || $1 $$;
+--
+tag: CREATE FUNCTION
+
+=== #29 (line 30)
+create aggregate two(int, int) (sfunc = sf, stype = int, finalfunc = ff);
+--
+tag: CREATE AGGREGATE
+
+=== #30 (line 31)
+create function sfv(int, variadic int[]) returns int language sql as 'select $1 + cardinality($2)';
+--
+tag: CREATE FUNCTION
+
+=== #31 (line 32)
+create aggregate va(variadic int[]) (sfunc = sfv, stype = int, initcond='0');
+--
+tag: CREATE AGGREGATE
+
+=== #32 (line 33)
+create aggregate poly(anyelement) (sfunc = array_append, stype = anyarray, initcond = '{}');
+--
+ERROR 42883 function array_append(anyarray, anyelement) does not exist
+
+=== #33 (line 34)
+create aggregate polycat(anycompatiblearray) (sfunc = array_cat, stype = anycompatiblearray);
+--
+tag: CREATE AGGREGATE
+
+=== #34 (line 35)
+select a1(x), two(x,x), va(x,x), poly(x), star(*), old1(x), old2(x) from generate_series(1,4) x;
+--
+ERROR 42883 function poly(integer) does not exist [position 34]
+
+=== #35 (line 36)
+select a1(x), two(x,x), va(x,x), poly(x), star(*) from generate_series(1,0) x;
+--
+ERROR 42883 function poly(integer) does not exist [position 34]
+
+=== #36 (line 37)
+select va(variadic array[x,x]) from generate_series(1,2) x;
+--
+columns: va (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #37 (line 38)
+select polycat(array[x]), poly('a'::text) from generate_series(1,2) x;
+--
+ERROR 42883 function poly(text) does not exist [position 27]
+
+=== #38 (line 39)
+select a1(distinct x % 2 order by x % 2 desc) filter (where x > 0) from generate_series(1,4) x;
+--
+columns: a1 (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #39 (line 40)
+select a1() from generate_series(1,4) x;
+--
+ERROR 42883 function a1() does not exist [position 8]
+
+=== #40 (line 41)
+select a1(*) from generate_series(1,4) x;
+--
+ERROR 42883 function a1() does not exist [position 8]
+
+=== #41 (line 42)
+select star() from generate_series(1,4) x;
+--
+ERROR 42809 star(*) must be used to call a parameterless aggregate function [position 8]
+
+=== #42 (line 43)
+select a1('a'::text);
+--
+ERROR 42883 function a1(text) does not exist [position 8]
+
+=== #43 (line 44)
+select two(x) from generate_series(1,4) x;
+--
+ERROR 42883 function two(integer) does not exist [position 8]
+
+=== #44 (line 45)
+select a1(x) within group (order by x) from generate_series(1,4) x;
+--
+ERROR 42883 function a1(integer, integer) does not exist [position 8]
+
+=== #45 (line 46)
+select a1(a1(x)) from generate_series(1,4) x;
+--
+ERROR 42803 aggregate function calls cannot be nested [position 11]
+
+=== #46 (line 47)
+select 1 from generate_series(1,4) x where a1(x) > 0;
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 44]
+
+=== #47 (line 48)
+select ff(1) filter (where true);
+--
+ERROR 42809 FILTER specified, but ff is not an aggregate function [position 8]
+
+=== #48 (line 49)
+drop function sf(int,int,int);
+--
+ERROR 2BP01 cannot drop function sf(integer,integer,integer) because other objects depend on it
+
+=== #49 (line 50)
+drop function two(int,int);
+--
+ERROR 42809 "two" is an aggregate function
+
+=== #50 (line 51)
+drop aggregate sf(int,int,int);
+--
+ERROR 42809 function sf(integer, integer, integer) is not an aggregate
+
+=== #51 (line 52)
+drop aggregate nope(int);
+--
+ERROR 42883 aggregate nope(integer) does not exist
+
+=== #52 (line 53)
+drop aggregate if exists nope(int);
+--
+notice: NOTICE 00000 aggregate nope(pg_catalog.int4) does not exist, skipping
+tag: DROP AGGREGATE
+
+=== #53 (line 54)
+drop aggregate if exists a1(nope);
+--
+notice: NOTICE 00000 type "nope" does not exist, skipping
+tag: DROP AGGREGATE
+
+=== #54 (line 55)
+alter function two(int,int) rename to three;
+--
+tag: ALTER FUNCTION
+
+=== #55 (line 56)
+alter aggregate two(int,int) rename to three;
+--
+ERROR 42883 aggregate two(integer, integer) does not exist
+
+=== #56 (line 57)
+alter aggregate three(int,int) rename to two;
+--
+tag: ALTER AGGREGATE
+
+=== #57 (line 58)
+alter aggregate sf(int,int,int) rename to x;
+--
+ERROR 42809 function sf(integer, integer, integer) is not an aggregate
+
+=== #58 (line 59)
+comment on aggregate two(int,int) is 'c2';
+--
+tag: COMMENT
+
+=== #59 (line 60)
+comment on aggregate sf(int,int,int) is 'c2';
+--
+ERROR 42809 function sf(integer, integer, integer) is not an aggregate
+
+=== #60 (line 61)
+comment on aggregate nope(int) is 'c2';
+--
+ERROR 42883 aggregate nope(integer) does not exist
+
+=== #61 (line 62)
+comment on function two(int,int) is 'c3';
+--
+tag: COMMENT
+
+=== #62 (line 63)
+comment on aggregate star(*) is 'cs';
+--
+tag: COMMENT
+
+=== #63 (line 64)
+select obj_description(oid, 'pg_proc') from pg_proc where proname = 'two' and pronamespace = 'w18_agg'::regnamespace;
+--
+columns: obj_description (text 25)
+row: c3
+tag: SELECT 1
+
+=== #64 (line 65)
+select proname, prokind, pronargs, prorettype::regtype, prosrc, provolatile, proisstrict, proparallel, prolang from pg_proc where pronamespace = 'w18_agg'::regnamespace and prokind='a' order by proname;
+--
+columns: proname (name 19) | prokind (char 18) | pronargs (int2 21) | prorettype (? 2206) | prosrc (text 25) | provolatile (char 18) | proisstrict (bool 16) | proparallel (char 18) | prolang (oid 26)
+row: a1 | a | 1 | integer | aggregate_dummy | i | f | u | 12
+row: b1 | a | 1 | integer | aggregate_dummy | i | f | u | 12
+row: old1 | a | 1 | integer | aggregate_dummy | i | f | u | 12
+row: old2 | a | 0 | bigint | aggregate_dummy | i | f | u | 12
+row: polycat | a | 1 | anycompatiblearray | aggregate_dummy | i | f | u | 12
+row: star | a | 0 | bigint | aggregate_dummy | i | f | u | 12
+row: two | a | 2 | text | aggregate_dummy | i | f | u | 12
+row: va | a | 1 | integer | aggregate_dummy | i | f | u | 12
+tag: SELECT 8
+
+=== #65 (line 66)
+select proname, aggkind, aggnumdirectargs, aggtransfn, aggfinalfn, aggcombinefn, aggmtransfn, aggtranstype::regtype, aggmtranstype::regtype, agginitval, aggfinalextra, aggfinalmodify, aggmfinalmodify from pg_aggregate join pg_proc p on p.oid = aggfnoid where p.oid >= 16384 order by 1;
+--
+columns: proname (name 19) | aggkind (char 18) | aggnumdirectargs (int2 21) | aggtransfn (? 24) | aggfinalfn (? 24) | aggcombinefn (? 24) | aggmtransfn (? 24) | aggtranstype (? 2206) | aggmtranstype (? 2206) | agginitval (text 25) | aggfinalextra (bool 16) | aggfinalmodify (char 18) | aggmfinalmodify (char 18)
+row: a1 | n | 0 | int4mul | - | - | - | integer | - | 1 | f | r | r
+row: b1 | n | 0 | int4pl | - | int4pl | - | integer | - | NULL | f | r | r
+row: old1 | n | 0 | int4pl | - | - | - | integer | - | 0 | f | r | r
+row: old2 | n | 0 | int8inc | - | - | - | bigint | - | 0 | f | r | r
+row: polycat | n | 0 | array_cat | - | - | - | anycompatiblearray | - | NULL | f | r | r
+row: star | n | 0 | int8inc | - | - | - | bigint | - | 0 | f | r | r
+row: two | n | 0 | sf | ff | - | - | integer | - | NULL | f | r | r
+row: va | n | 0 | sfv | - | - | - | integer | - | 0 | f | r | r
+tag: SELECT 8
+
+=== #66 (line 67)
+select pg_get_function_arguments(oid), pg_get_function_identity_arguments(oid), pg_get_function_result(oid) from pg_proc where pronamespace = 'w18_agg'::regnamespace and prokind='a' order by proname;
+--
+columns: pg_get_function_arguments (text 25) | pg_get_function_identity_arguments (text 25) | pg_get_function_result (text 25)
+row: integer | integer | integer
+row: integer | integer | integer
+row: integer | integer | integer
+row: "" | "" | bigint
+row: anycompatiblearray | anycompatiblearray | anycompatiblearray
+row: "" | "" | bigint
+row: integer, integer | integer, integer | text
+row: VARIADIC integer[] | VARIADIC integer[] | integer
+tag: SELECT 8
+
+=== #67 (line 68)
+create aggregate dep(int) (sfunc = sf2, stype = int);
+--
+ERROR 42883 function sf2(integer, integer) does not exist
+
+=== #68 (line 69)
+create function sf2(int,int) returns int language sql as 'select $1';
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 70)
+create aggregate dep(int) (sfunc = sf2, stype = int, initcond = '0');
+--
+tag: CREATE AGGREGATE
+
+=== #70 (line 71)
+drop function sf2(int,int);
+--
+ERROR 2BP01 cannot drop function sf2(integer,integer) because other objects depend on it
+
+=== #71 (line 72)
+drop function sf2(int,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to function dep(integer)
+tag: DROP FUNCTION
+
+=== #72 (line 73)
+create role w18_agg_r;
+--
+tag: CREATE ROLE
+
+=== #73 (line 74)
+grant usage on schema w18_agg to w18_agg_r;
+--
+tag: GRANT
+
+=== #74 (line 75)
+revoke execute on function two(int,int) from public;
+--
+tag: REVOKE
+
+=== #75 (line 76)
+set role w18_agg_r;
+--
+tag: SET
+
+=== #76 (line 77)
+select two(1,1);
+--
+ERROR 42501 permission denied for aggregate two
+
+=== #77 (line 78)
+drop aggregate two(int,int);
+--
+ERROR 42501 must be owner of aggregate two
+
+=== #78 (line 79)
+reset role;
+--
+tag: RESET
+
+=== #79 (line 80)
+grant execute on function two(int,int) to w18_agg_r;
+--
+tag: GRANT
+
+=== #80 (line 81)
+set role w18_agg_r;
+--
+tag: SET
+
+=== #81 (line 82)
+select two(1,1);
+--
+columns: two (text 25)
+row: r=1
+tag: SELECT 1
+
+=== #82 (line 83)
+reset role;
+--
+tag: RESET
+
+=== #83 (line 84)
+drop schema w18_agg cascade;
+--
+notice: NOTICE 00000 drop cascades to 11 other objects
+tag: DROP SCHEMA
+
+=== #84 (line 85)
+drop role w18_agg_r;
+--
+tag: DROP ROLE
+
+=== #85 (line 88)
+drop schema if exists w18_agg cascade;
+--
+notice: NOTICE 00000 schema "w18_agg" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #86 (line 89)
+create schema w18_agg;
+--
+tag: CREATE SCHEMA
+
+=== #87 (line 90)
+set search_path = w18_agg;
+--
+tag: SET
+
+=== #88 (line 91)
+create function st(int,int) returns int language sql strict as 'select $1*10+$2';
+--
+tag: CREATE FUNCTION
+
+=== #89 (line 92)
+create aggregate s1(int) (sfunc = st, stype = int);
+--
+tag: CREATE AGGREGATE
+
+=== #90 (line 93)
+create aggregate s2(int) (sfunc = st, stype = int, initcond='0');
+--
+tag: CREATE AGGREGATE
+
+=== #91 (line 94)
+create function st2(text,int) returns text language sql strict as 'select $1||$2';
+--
+tag: CREATE FUNCTION
+
+=== #92 (line 95)
+create aggregate s3(int) (sfunc = st2, stype = text);
+--
+ERROR 42P13 must not omit initial value when transition function is strict and transition type is not compatible with input type
+
+=== #93 (line 96)
+create function ns(int,int) returns int language sql as 'select coalesce($1,-1)*10+coalesce($2,9)';
+--
+tag: CREATE FUNCTION
+
+=== #94 (line 97)
+create aggregate s4(int) (sfunc = ns, stype = int);
+--
+tag: CREATE AGGREGATE
+
+=== #95 (line 98)
+select s1(v), s2(v), s4(v) from (values (null::int),(1),(null),(2)) t(v);
+--
+columns: s1 (int4 23) | s2 (int4 23) | s4 (int4 23)
+row: 12 | 12 | -808
+tag: SELECT 1
+
+=== #96 (line 99)
+select s1(v), s2(v), s4(v) from (values (1),(2),(3)) t(v) where false;
+--
+columns: s1 (int4 23) | s2 (int4 23) | s4 (int4 23)
+row: NULL | 0 | NULL
+tag: SELECT 1
+
+=== #97 (line 100)
+select g, s1(v) from (values (1,1),(1,2),(2,null),(3,5)) t(g,v) group by g having s2(v) > 0 order by g;
+--
+columns: g (int4 23) | s1 (int4 23)
+row: 1 | 12
+row: 3 | 5
+tag: SELECT 2
+
+=== #98 (line 101)
+create function bad(int,int) returns bigint language sql as 'select 1::bigint';
+--
+tag: CREATE FUNCTION
+
+=== #99 (line 102)
+create aggregate s5(int) (sfunc = bad, stype = int);
+--
+ERROR 42804 return type of transition function bad is not integer
+
+=== #100 (line 103)
+create function fe(int,int) returns text language sql as 'select $1::text||coalesce($2::text,$$n$$)';
+--
+tag: CREATE FUNCTION
+
+=== #101 (line 104)
+create aggregate s6(int) (sfunc = ns, stype = int, finalfunc = fe, finalfunc_extra);
+--
+tag: CREATE AGGREGATE
+
+=== #102 (line 105)
+select s6(v) from (values (1),(2)) t(v);
+--
+columns: s6 (text 25)
+row: -88n
+tag: SELECT 1
+
+=== #103 (line 106)
+create aggregate s7(int) (sfunc = ns, stype = int, finalfunc = fe);
+--
+ERROR 42883 function fe(integer) does not exist
+
+=== #104 (line 107)
+create aggregate o1 (sfunc = int4pl, stype = int);
+--
+ERROR 42P13 aggregate input type must be specified
+
+=== #105 (line 108)
+create aggregate o2 (basetype = int, sfunc = int4pl);
+--
+ERROR 42P13 aggregate stype must be specified
+
+=== #106 (line 109)
+create aggregate o3 (int) (basetype = int, sfunc = int4pl, stype = int);
+--
+ERROR 42P13 basetype is redundant with aggregate input type specification
+
+=== #107 (line 110)
+create aggregate o4 (sfunc1 = int4pl, basetype = int, stype1 = int, initcond1 = '5');
+--
+tag: CREATE AGGREGATE
+
+=== #108 (line 111)
+select o4(1);
+--
+columns: o4 (int4 23)
+row: 6
+tag: SELECT 1
+
+=== #109 (line 112)
+create function f1(int) returns int language sql as 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #110 (line 113)
+create or replace aggregate f1(int) (sfunc = st, stype = int);
+--
+ERROR 42809 cannot change routine kind
+
+=== #111 (line 114)
+create or replace function s1(int) returns int language sql as 'select 1';
+--
+ERROR 42809 cannot change routine kind
+
+=== #112 (line 115)
+create or replace aggregate s1(int) (sfunc = st2, stype = text, initcond='');
+--
+ERROR 42P13 cannot change return type of existing function
+
+=== #113 (line 116)
+create or replace procedure s1(int) language sql as 'select 1';
+--
+ERROR 42809 cannot change routine kind
+
+=== #114 (line 117)
+create aggregate so(int) (sfunc = int4larger, stype = int, sortop = >);
+--
+tag: CREATE AGGREGATE
+
+=== #115 (line 118)
+create aggregate fl(float8) (sfunc = float8_accum, stype = float8[], finalfunc = float8_avg, initcond = '{0,0,0}', combinefunc = float8_combine);
+--
+tag: CREATE AGGREGATE
+
+=== #116 (line 119)
+create aggregate av(int) (sfunc = int4_avg_accum, stype = int8[], finalfunc = int8_avg, initcond = '{0,0}');
+--
+tag: CREATE AGGREGATE
+
+=== #117 (line 120)
+create aggregate na(numeric) (sfunc = numeric_add, stype = numeric);
+--
+tag: CREATE AGGREGATE
+
+=== #118 (line 121)
+create aggregate ca(anycompatible) (sfunc = array_append, stype = anycompatiblearray, initcond='{}');
+--
+tag: CREATE AGGREGATE
+
+=== #119 (line 122)
+create aggregate cp(anycompatible) (sfunc = array_append, stype = anycompatiblearray);
+--
+tag: CREATE AGGREGATE
+
+=== #120 (line 123)
+create aggregate tc(text) (sfunc = textcat, stype = text, initcond='');
+--
+tag: CREATE AGGREGATE
+
+=== #121 (line 124)
+create aggregate ct(int) (sfunc = int8inc_any, stype = int8, initcond='0');
+--
+tag: CREATE AGGREGATE
+
+=== #122 (line 125)
+create aggregate mx(anyelement) (sfunc = boolor_statefunc, stype = bool);
+--
+ERROR 42883 function boolor_statefunc(boolean, anyelement) does not exist
+
+=== #123 (line 126)
+create aggregate jc(jsonb) (sfunc = jsonb_concat, stype = jsonb, initcond = '{}');
+--
+tag: CREATE AGGREGATE
+
+=== #124 (line 127)
+create aggregate mm(int) (sfunc = int4smaller, stype = int, msfunc = int4pl, minvfunc = int4mi, mstype = int);
+--
+tag: CREATE AGGREGATE
+
+=== #125 (line 128)
+select so(x), fl(x), av(x), na(x), ca(x), cp(x), tc(x::text), ct(x), jc(jsonb_build_object('k'||x, x)), mm(x) from generate_series(1,3) x;
+--
+columns: so (int4 23) | fl (float8 701) | av (numeric 1700) | na (numeric 1700) | ca (? 1007) | cp (? 1007) | tc (text 25) | ct (int8 20) | jc (? 3802) | mm (int4 23)
+row: 3 | 2 | 2.0000000000000000 | 6 | {1,2,3} | {1,2,3} | 123 | 3 | "{\"k1\": 1, \"k2\": 2, \"k3\": 3}" | 1
+tag: SELECT 1
+
+=== #126 (line 129)
+select fl(x), av(x), na(x), ca(x), cp(x), tc(x::text), ct(x) from generate_series(1,0) x;
+--
+columns: fl (float8 701) | av (numeric 1700) | na (numeric 1700) | ca (? 1007) | cp (? 1007) | tc (text 25) | ct (int8 20)
+row: NULL | NULL | NULL | {} | NULL | "" | 0
+tag: SELECT 1
+
+=== #127 (line 130)
+select ca(x), ca(x::numeric) from generate_series(1,2) x;
+--
+columns: ca (? 1007) | ca (? 1231)
+row: {1,2} | {1,2}
+tag: SELECT 1
+
+=== #128 (line 131)
+select tc(x::text order by x desc), tc(distinct (x%3)::text), tc(distinct (x%3)::text order by (x%3)::text desc) from generate_series(1,7) x;
+--
+columns: tc (text 25) | tc (text 25) | tc (text 25)
+row: 7654321 | 012 | 210
+tag: SELECT 1
+
+=== #129 (line 132)
+create function two2(text, int, int) returns text language sql as 'select $1||$2||$3';
+--
+tag: CREATE FUNCTION
+
+=== #130 (line 133)
+create aggregate m2(int,int) (sfunc = two2, stype = text, initcond='');
+--
+tag: CREATE AGGREGATE
+
+=== #131 (line 134)
+select m2(x, x+1 order by x desc), m2(distinct x%2, 0) from generate_series(1,3) x;
+--
+columns: m2 (text 25) | m2 (text 25)
+row: 342312 | 0010
+tag: SELECT 1
+
+=== #132 (line 135)
+select m2(x, x+1) filter (where x > 1) from generate_series(1,3) x;
+--
+columns: m2 (text 25)
+row: 2334
+tag: SELECT 1
+
+=== #133 (line 136)
+select (select s2(o.x) from (values(1)) q), count(*) from generate_series(1,3) o(x);
+--
+columns: s2 (int4 23) | count (int8 20)
+row: 123 | 3
+tag: SELECT 1
+
+=== #134 (line 137)
+create view v1 as select s2(x) as a, tc(x::text order by x) filter (where x>0) as b from generate_series(1,3) x;
+--
+tag: CREATE VIEW
+
+=== #135 (line 138)
+select * from v1;
+--
+columns: a (int4 23) | b (text 25)
+row: 123 | 123
+tag: SELECT 1
+
+=== #136 (line 139)
+drop aggregate s2(int);
+--
+ERROR 2BP01 cannot drop function s2(integer) because other objects depend on it
+
+=== #137 (line 140)
+drop aggregate s2(int) cascade;
+--
+notice: NOTICE 00000 drop cascades to view v1
+tag: DROP AGGREGATE
+
+=== #138 (line 141)
+alter aggregate so(int) owner to nobody;
+--
+ERROR 42704 role "nobody" does not exist
+
+=== #139 (line 142)
+create schema w18_agg2;
+--
+tag: CREATE SCHEMA
+
+=== #140 (line 143)
+alter aggregate so(int) set schema w18_agg2;
+--
+tag: ALTER AGGREGATE
+
+=== #141 (line 144)
+select w18_agg2.so(1);
+--
+columns: so (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #142 (line 145)
+alter aggregate tc(text) rename to mm;
+--
+tag: ALTER AGGREGATE
+
+=== #143 (line 146)
+alter aggregate tc(text) rename to tc2;
+--
+ERROR 42883 aggregate tc(text) does not exist
+
+=== #144 (line 147)
+select tc2('a');
+--
+ERROR 42883 function tc2(unknown) does not exist [position 8]
+
+=== #145 (line 148)
+drop function ns(int,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP FUNCTION
+
+=== #146 (line 149)
+drop schema w18_agg2 cascade;
+--
+notice: NOTICE 00000 drop cascades to function w18_agg2.so(integer)
+tag: DROP SCHEMA
+
+=== #147 (line 150)
+drop schema w18_agg cascade;
+--
+notice: NOTICE 00000 drop cascades to 18 other objects
+tag: DROP SCHEMA

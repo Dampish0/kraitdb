@@ -20,7 +20,8 @@ pub enum Statement {
     CreateSchema(String, bool, Option<String>),
     DropSchema(Vec<String>, bool, bool),
     RenameSchema(String, String),
-    Comment(String, QualifiedName, Option<String>, Option<String>),
+    /// `COMMENT ON`, as written.
+    Comment(String),
     Select(Select),
     With(Vec<Cte>,Box<Statement>),
     Insert(Insert),
