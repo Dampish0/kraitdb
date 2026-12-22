@@ -19,7 +19,8 @@ pub fn supported(name: &str) -> bool {
     matches!(name, "pg_partition_ancestors" | "regexp_matches" | "regexp_split_to_table" | "jsonb_path_query" |
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
-        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" | "pg_partition_tree")
+        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" | "pg_partition_tree"
+        | "pg_event_trigger_ddl_commands" | "pg_event_trigger_dropped_objects")
         || crate::search::supported(name) || crate::hstore_ext::SETS.contains(&name)
 }
 
@@ -132,6 +133,12 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
             (vec![first,Int4,Bool],vec![(alias,Int4)]),
         ("string_to_table",2 | 3) => (vec![Text;n],vec![(alias,Text)]),
         ("pg_listening_channels",0) => (vec![],vec![(alias,Text)]),
+        ("pg_event_trigger_ddl_commands",0) => (vec![],vec![("classid",Int8),("objid",Int8),("objsubid",Int4),
+            ("command_tag",Text),("object_type",Text),("schema_name",Text),("object_identity",Text),("in_extension",Bool),
+            ("command",Text)]),
+        ("pg_event_trigger_dropped_objects",0) => (vec![],vec![("classid",Int8),("objid",Int8),("objsubid",Int4),
+            ("original",Bool),("normal",Bool),("is_temporary",Bool),("object_type",Text),("schema_name",Text),
+            ("object_name",Text),("object_identity",Text),("address_names",Array(25)),("address_args",Array(25))]),
         ("pg_partition_ancestors",1) => (vec![Int8],vec![("relid",Int8)]),
         ("pg_partition_tree",1) => (vec![Int8],vec![("relid",Int8),("parentrelid",Int8),("isleaf",Bool),("level",Int4)]),
         ("aclexplode",1) => (vec![Array(25)],vec![("grantor",Int8),("grantee",Int8),("privilege_type",Text),("is_grantable",Bool)]),
@@ -247,6 +254,8 @@ impl Function {
             ("pg_partition_ancestors",[Int8(n)]) => db.lineage(u32::try_from(*n).unwrap_or(0)).into_iter().map(|o| vec![Int8(i64::from(o))]).collect(),
             ("pg_partition_tree",[Int8(n)]) => db.offspring(u32::try_from(*n).unwrap_or(0)).into_iter().map(|(o,parent,leaf,level)|
                 vec![Int8(i64::from(o)),parent.map_or(Null,|p| Int8(i64::from(p))),Bool(leaf),Int4(level)]).collect(),
+            ("pg_event_trigger_ddl_commands",_) => db.event_command_rows()?,
+            ("pg_event_trigger_dropped_objects",_) => db.event_dropped_rows()?,
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => series(db,&args)?,
             ("unnest",[TsVector(_)]) => crate::search::rows(db,name,&args)?,

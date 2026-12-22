@@ -19,6 +19,7 @@ impl<'a> Parser<'a> {
         if temporary { return self.table_statement(true); }
         if self.is_kw("unlogged") { return self.unlogged(position); }
         if self.is_kw("extension") { return self.extension(true); }
+        if self.eat_kw("statistics") { return self.create_statistics(); }
         match self.keyword() {
             Some("schema") => {
                 self.bump();
@@ -100,6 +101,7 @@ impl<'a> Parser<'a> {
     /// `skip` becomes true for `IF EXISTS`.
     fn alter_statement(&mut self, skip: &mut bool) -> Result<Statement, SqlError> {
         let at = self.bump().start;
+        if self.eat_kw("statistics") { return self.alter_statistics(); }
         if self.eat_kw("schema") {
             let name = self.col_id()?.name;
             if self.eat_kw("owner") {
@@ -378,6 +380,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let position = self.start();
         if self.is_kw("extension") { return self.extension(false); }
+        if self.eat_kw("statistics") { return self.drop_statistics(); }
         if self.eat_kw("schema") {
             let skip = self.eat_kw("if");
             if skip { self.expect_kw("exists")?; }

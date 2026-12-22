@@ -187,6 +187,11 @@ impl Engine {
                 .map(|(&oid,_)| oid).collect();
             for &oid in &collations { labels.push((oid,format!("collation {}",self.collation_label(oid)),Vec::new())); }
             for &oid in &types { labels.push((oid,format!("type {}",self.reg_name(2206,oid)),vec![oid])); }
+            // Statistics on a table elsewhere; the others go with their tables.
+            let extended: Vec<(String,u32,String)> = self.objects.extended.iter()
+                .filter(|(_,s)| s.schema == id && !members.iter().any(|t| t.oid == s.table))
+                .map(|(k,s)| (k.clone(),s.oid,format!("statistics object {}",self.statistics_label(s)))).collect();
+            for (_,oid,label) in &extended { labels.push((*oid,label.clone(),Vec::new())); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             if !labels.is_empty() {
                 let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
@@ -215,6 +220,7 @@ impl Engine {
             for oid in collations { self.delete_collation(oid)?; }
             for oid in functions { self.delete_function(oid)?; }
             for oid in types { self.delete_type(oid)?; }
+            for (key,..) in extended { self.delete_statistics(&key)?; }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if id == 2200 {
                 // A tombstone distinguishes DROP public from a pre-v4 directory.

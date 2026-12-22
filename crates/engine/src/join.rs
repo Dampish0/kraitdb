@@ -356,6 +356,8 @@ enum Source {
     // what its rows carry of the system columns, and whether ONLY keeps
     // the rows of its partitions out.
     Table(u32,u32,u8,bool),
+    /// A table with `TABLESAMPLE`, and what the plan calls it.
+    Sample(Box<sample::Sample>,String),
     Derived(Box<query::Plan>),
 }
 
@@ -392,6 +394,12 @@ impl Source {
             scope.add(name, r, columns)?;
             return Ok((scope, if r.lateral { Source::Lateral(Box::new(plan)) } else { Source::Derived(Box::new(plan)) }));
         }
+        let not_sampled = || Err(SqlError::at("0A000",
+            "TABLESAMPLE clause can only be applied to tables and materialized views".to_string(), r.name.position));
+        if r.sample.is_some() && r.name.schema.is_none() && (hidden.ctes.contains_key(&r.name.name)
+            || engine.changes.try_borrow().map_err(|_|no_transaction())?.results.contains_key(&r.name.name)) {
+            return not_sampled();
+        }
         if r.name.schema.is_none() {
             if let Some((id, slots)) = hidden.ctes.get(&r.name.name) {
                 let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
@@ -419,6 +427,7 @@ impl Source {
         let space = engine.resolve_schema(&r.name);
         let key = namespace::key(space,&r.name.name);
         if let Some(seq) = engine.objects.sequences.get(&key) {
+            if r.sample.is_some() { return not_sampled(); }
             if !engine.defining_view.get() && !engine.allowed(engine.relation_role(),seq.id,"sequence","select","",false) {
                 return Err(roles::denied(format!("permission denied for sequence {}",seq.name)));
             }
@@ -433,6 +442,19 @@ impl Source {
         let t = engine.lookup(&r.name)?;
         let scope = Scope::table(t,r)?;
         let system = if system_columns::carried(t,r.system_columns) { r.system_columns } else { 0 };
+        if let Some(clause) = &r.sample {
+            if t.view.as_ref().map_or(false, |v| !v.materialized) { return not_sampled(); }
+            let who = if engine.defining_view.get() { engine.uid() } else {
+                engine.table_right(t,"select",&[])?;
+                if t.view.as_ref().map_or(false, |v| !v.populated) {
+                    return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name)));
+                }
+                engine.relation_role()
+            };
+            let sample = engine.bind_sample(hidden,r,t,clause,who,system)?;
+            let name = r.alias.clone().unwrap_or_else(|| t.name.clone());
+            return Ok((scope,Source::Sample(Box::new(sample),name)));
+        }
         if engine.defining_view.get() {
             return Ok((scope,Source::Table(t.oid,engine.uid(),system,r.only)));
         }
@@ -524,6 +546,7 @@ impl Source {
                 }
                 Ok(rows)
             }
+            Source::Sample(sample,_) => engine.engine.sample_rows(engine,sample,outer),
             // Without LATERAL it still sees the queries around this one.
             Source::Derived(plan) => plan.execute(engine, if plan.alone() { &[] } else { outer }),
         }
@@ -832,10 +855,15 @@ impl Input {
 
     pub fn access(&self,db:&Engine) -> Result<(),SqlError> {
         for src in std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right)) {
-            if let Source::Table(id,_,_,only) = src {
+            let read = match src {
+                Source::Table(id,_,_,only) => Some((id,*only)),
+                Source::Sample(s,_) => Some((&s.table,s.only)),
+                _ => None,
+            };
+            if let Some((id,only)) = read {
                 if *id >= 16384 {
                     let table = db.input_table(*id)?;
-                    for t in if *only { vec![table] } else { db.tree(table) } { db.tx()?.relation(t.oid,locks::ACCESS,locks::WAIT,&t.name)?; }
+                    for t in if only { vec![table] } else { db.tree(table) } { db.tx()?.relation(t.oid,locks::ACCESS,locks::WAIT,&t.name)?; }
                 }
             }
         }
@@ -998,6 +1026,7 @@ impl Input {
                     explain::scan(engine,lines,depth,table,&path,None,only);
                     return Ok(());
                 }
+                Source::Sample(sample,alias) => return engine.explain_sample(lines,depth,sample,alias),
                 Source::Function(_) => "Function Scan",
                 Source::Sequence(_) => "Sequence Scan",
                 Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan",
@@ -1035,6 +1064,15 @@ impl Input {
             }
             depth = depth.saturating_sub(6);
         }
+        Ok(())
+    }
+
+    /// The filter under a `Sample Scan`, which has no index path to show it.
+    pub fn explain_filter(&self, engine: &Engine, lines: &mut Vec<String>, depth: usize, filter: Option<&Bound>)
+        -> Result<(), SqlError> {
+        let (Source::Sample(sample,_),true,Some(filter)) = (&self.first,self.steps.is_empty(),filter) else { return Ok(()); };
+        let table = engine.input_table(sample.table)?;
+        lines.push(format!("{}  Filter: {}"," ".repeat(depth),explain::expression(engine,table,filter,sql::MAX_HEIGHT)));
         Ok(())
     }
 

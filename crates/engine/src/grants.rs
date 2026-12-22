@@ -444,6 +444,7 @@ impl Engine {
         if let Some(f)=self.objects.functions.get(&id) {
             return self.signature(&self.reg_name(24,id),&f.args);
         }
+        if let Some(s)=self.objects.extended.values().find(|s|s.oid==id) { return self.statistics_label(s); }
         self.reg_name(2205,id)
     }
 
@@ -460,6 +461,9 @@ impl Engine {
         }
         for &id in self.objects.types.keys() {
             if self.owner_id(id)==owner { v.push((id,"type".to_string())); }
+        }
+        for s in self.objects.extended.values() {
+            if s.owner==owner { v.push((s.oid,"statistics object".to_string())); }
         }
         for (&id,_) in &self.spaces {
             if !matches!(id,11|99|13317) && self.owner_id(id)==owner { v.push((id,"schema".to_string())); }

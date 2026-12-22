@@ -15,6 +15,7 @@ mod dml;
 mod expr;
 mod json;
 mod query;
+mod statistics;
 
 use crate::ast::*;
 use crate::lexer::{tokenize, Token, TokenKind};
@@ -507,7 +508,7 @@ impl<'a> Parser<'a> {
         }
         let Some(target) = self.into.take() else { return Ok(statement) };
         let Statement::Select(query) = statement else { return Err(into_refused(target.name.position)) };
-        let table = CreateTable { unlogged: target.unlogged, name: target.name, ..CreateTable::default() };
+        let table = CreateTable { unlogged: target.unlogged, name: target.name, into: true, ..CreateTable::default() };
         let action = if target.temporary { Some(OnCommit::Preserve) } else { None };
         Ok(Statement::TableAs(table, action, Vec::new(), Box::new(query), true))
     }
@@ -578,6 +579,7 @@ impl<'a> Parser<'a> {
             "do" => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
                 Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast" | "collation")) => self.utility(),
+            "create" | "alter" | "drop" if self.is_kw_n(1,"event") && self.is_kw_n(2,"trigger") => self.utility(),
             "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
@@ -640,7 +642,7 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only: false },
+                        first: TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only: false },
                         joins: Vec::new(),
                     }],
                     filter: None,

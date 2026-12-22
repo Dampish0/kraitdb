@@ -50,6 +50,8 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 147 | User operator, version 1 |
 | 148 | User cast, version 1 |
 | 149 | Comment, version 1 |
+| 150 | Event trigger, version 1. See [PL/pgSQL](plpgsql.md) |
+| 152 | Extended statistics object with what ANALYZE counted, version 1 |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
@@ -351,3 +353,13 @@ Tag 151 is a user collation: version byte 1, u32 schema OID, i32 encoding,
 then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
 u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
 servers do not open a database that holds one.
+
+## Extended statistics
+
+`CREATE STATISTICS` over columns and expressions of one table or
+materialized view, with ALTER (RENAME, OWNER, SET SCHEMA, SET STATISTICS),
+DROP and COMMENT, shows in `pg_statistic_ext`, `pg_statistic_ext_data`,
+`pg_stats_ext`, `pg_get_statisticsobjdef` and psql's `\d` and `\dX`. A
+dropped column or table takes its objects along. ANALYZE fills
+`n_distinct` from a sample of up to 30000 rows. Functional dependencies and
+MCV lists aren't built, and the planner uses none of it.

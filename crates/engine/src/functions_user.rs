@@ -72,9 +72,33 @@ pub(super) struct Catalog {
     pub(super) operators: BTreeMap<u32, Arc<operators::Operator>>,
     pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
     pub(super) collations: BTreeMap<u32, collations::Collation>,
+    pub(super) events: event_triggers::EventTriggers,
+    pub(super) extended: statistics_objects::StatisticsObjects,
 }
 
 pub(super) fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }
+
+/// What `RETURNS event_trigger` asks of a function. `body_at` is where its
+/// body is in the statement, to point at what is wrong.
+fn check_event_function(f: &Routine, body_at: Option<usize>) -> Result<(), SqlError> {
+    use sql::lexer::TokenKind;
+    let definition = |message: &str| Err(SqlError::new("42P13", message.to_string()));
+    if f.language == "sql" { return definition("SQL functions cannot return type event_trigger"); }
+    if !inputs(&f.args).is_empty() { return definition("event trigger functions cannot have declared arguments"); }
+    // It returns nothing, so no `RETURN` in it may name a value.
+    let tokens = sql::lexer::tokenize(&f.body).unwrap_or_default();
+    let mut rest = tokens.iter();
+    while let Some(token) = rest.next() {
+        if !matches!(&token.kind, TokenKind::Word { text, quoted: false } if text == "return") { continue; }
+        let Some(value) = rest.clone().next() else { continue; };
+        if matches!(&value.kind, TokenKind::Semicolon | TokenKind::Eof)
+            || matches!(&value.kind, TokenKind::Word { text, .. } if matches!(text.as_str(), "next" | "query")) { continue; }
+        let mut error = SqlError::new("42804", "RETURN cannot have a parameter in function returning void".to_string());
+        error.position = body_at.and_then(|at| at.checked_add(value.start));
+        return Err(error);
+    }
+    Ok(())
+}
 
 fn read_bindings<'a>(parts:&mut impl Iterator<Item=&'a u32>) -> Result<Vec<u32>,SqlError> {
     let count=*parts.next().ok_or_else(invalid)?;
@@ -100,6 +124,8 @@ impl Catalog {
         if operators::load(self,oid,bytes)? { return Ok(true); }
         if casts::load(self,oid,bytes)? { return Ok(true); }
         if collations::load(self,oid,bytes)? { return Ok(true); }
+        if event_triggers::load(&mut self.events,oid,bytes)? { return Ok(true); }
+        if statistics_objects::load(&mut self.extended,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
@@ -325,7 +351,7 @@ impl Engine {
                 return Err(SqlError::new("42809", "cannot change routine kind".to_string())
                     .with_detail(format!("\"{}\" is an aggregate function.", f.name)));
             }
-            if other.procedure != f.procedure || other.outputs != f.outputs || other.set != f.set || other.trigger != f.trigger
+            if other.procedure != f.procedure || other.outputs != f.outputs || other.set != f.set || other.trigger != f.trigger || other.event != f.event
                 || other.results.iter().map(|d| (d.domain,d.poly)).ne(f.results.iter().map(|d| (d.domain,d.poly))) {
                 return Err(SqlError::new("42P13", "cannot change return type of existing function".to_string()));
             }
@@ -338,6 +364,7 @@ impl Engine {
             id = Some(oid);
         }
         if f.trigger && !args.is_empty() { return Err(SqlError::new("42P13", "trigger functions cannot have declared arguments".to_string())); }
+        if f.event { check_event_function(&f,src.find(&f.body))?; }
         for arg in &mut f.args {
             if !arg.default.is_empty() { arg.bindings=self.argument_default(&arg.default,None)?.1; }
         }
@@ -493,6 +520,8 @@ impl Engine {
         let deps: Vec<_> = self.objects.triggers.values().filter(|(t,_)| t.function_oid == id)
             .map(|(t,_)| (t.table_oid,t.name.clone())).collect();
         for (table,name) in deps { self.remove_triggers(table,Some(&name))?; }
+        let events: Vec<_> = self.objects.events.iter().filter(|(_,t)| t.function == id).map(|(n,_)| n.clone()).collect();
+        for name in events { self.delete_event_trigger(&name)?; }
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
         self.remove_acl(id)?;
         self.objects.functions.remove(&id);
@@ -920,7 +949,7 @@ impl Engine {
         let (id, args) = match &b.kind { Kind::User(id,args) => (*id,args), _ => return Err(invalid()) };
         let f = self.objects.functions.get(&id).ok_or_else(invalid)?;
         self.require(id,if f.procedure {"procedure"} else {"function"},&f.name,"execute")?;
-        if f.trigger { return Err(SqlError::new("0A000","trigger functions can only be called as triggers".to_string())); }
+        if f.trigger || f.event { return Err(SqlError::new("0A000","trigger functions can only be called as triggers".to_string())); }
         let mut vals = Vec::new();
         for arg in args { vals.push(eval(exec,arg,row,aggs)?); }
         let types = args.iter().map(|a| a.ty).collect();
@@ -953,6 +982,7 @@ impl Engine {
         child.cancel = self.cancel.clone();
         child.stack = stack;
         child.transitions = transitions;
+        child.event = self.event.clone();
         child.runtime = self.runtime.clone();
         child.plans = self.plans.clone();
         child.temporary.cursors = self.temporary.cursors.clone();

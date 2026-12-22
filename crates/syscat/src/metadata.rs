@@ -59,6 +59,8 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 12391|2200|pg_stat_statements_info|v|dealloc:20 stats_reset:1184
 12081|11|pg_available_extensions|v|name:19 default_version:25 installed_version:25 comment:25
 12085|11|pg_available_extension_versions|v|name:19 version:25 installed:16 superuser:16 trusted:16 relocatable:16 schema:19 requires:1003 comment:25
+3429|11|pg_statistic_ext_data|r|stxoid:26 stxdinherit:16 stxdndistinct:3361 stxddependencies:3402 stxdmcv:5017 stxdexpr:10028
+12058|11|pg_stats_ext|v|schemaname:19 tablename:19 statistics_schemaname:19 statistics_name:19 statistics_owner:19 attnames:1003 exprs:1009 kinds:1002 inherited:16 n_distinct:3361 dependencies:3402 most_common_vals:1009 most_common_val_nulls:1000 most_common_freqs:1022 most_common_base_freqs:1022
 3381|11|pg_statistic_ext|r|oid:26 stxrelid:26 stxname:19 stxnamespace:26 stxowner:26 stxkeys:22 stxstattarget:21 stxkind:1002 stxexprs:194
 3394|11|pg_init_privs|r|objoid:26 classoid:26 objsubid:23 privtype:18 initprivs:1034
 3456|11|pg_collation|r|oid:26 collname:19 collnamespace:26 collowner:26 collprovider:18 collisdeterministic:16 collencoding:23 collcollate:25 collctype:25 colllocale:25 collicurules:25 collversion:25

@@ -60,7 +60,7 @@ impl Table {
     pub fn stored(&self,e:&sql::Expr,clause:&'static str,column:Option<&ColumnDef>,db:literals::Session)
         -> Result<Bound,SqlError> {
         let name = QualifiedName { name:self.name.clone(),schema:None,position:0 };
-        let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new(), system_columns:0, known: Vec::new(), only: false };
+        let r = sql::TableRef { sample: None, column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new(), system_columns:0, known: Vec::new(), only: false };
         let scope = Scope::table(self,&r)?;
         let mut binder = Binder::new(Some(&scope),clause);
         binder.engine = db;
@@ -68,7 +68,7 @@ impl Table {
         if let Some(c) = column { b = binder.assign(b,c)?; }
         let mut stack = vec![&b];
         while let Some(node) = stack.pop() {
-            if clause!="transform expression" && mutable(node,db) { return Err(volatility_error(clause)); }
+            if !matches!(clause,"transform expression"|"statistics expressions") && mutable(node,db) { return Err(volatility_error(clause)); }
             if column.is_some() {
                 if let Kind::Column(i) | Kind::WireColumn(i,_) = node.kind {
                     let source = self.columns.get(i).ok_or_else(no_transaction)?;

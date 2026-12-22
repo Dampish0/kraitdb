@@ -162,6 +162,7 @@ impl Engine {
             "pg_ts_config" | "pg_ts_config_map" | "pg_ts_dict" | "pg_ts_parser" | "pg_ts_template" =>
                 search::rows(name,&mut rows),
             "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
+            "pg_statistic_ext" | "pg_statistic_ext_data" | "pg_stats_ext" => self.statistic_ext_rows(name,&mut rows),
             "pg_proc" | "routines" | "parameters" => {
                 if name=="pg_proc" { procs(&mut rows); self.extension_routine_rows(&mut rows)?; }
                 self.routine_rows(&mut rows)?;
@@ -169,7 +170,8 @@ impl Engine {
             "pg_aggregate" => self.aggregate_rows(&mut rows)?,
             "pg_operator" => self.operator_rows(&mut rows)?,
             "pg_cast" => self.cast_rows(&mut rows)?,
-            "pg_depend" => self.cast_depends(&mut rows),
+            "pg_depend" => { self.cast_depends(&mut rows); self.event_trigger_depends(&mut rows); }
+            "pg_event_trigger" => self.event_trigger_rows(&mut rows),
             "pg_trigger" | "triggers" => self.trigger_rows(&mut rows)?,
             "pg_language" => for (oid,lang) in [(12,"internal"),(13,"c"),(14,"sql"),(13671,"plpgsql")] {
                 rows.push(&[("oid",id(oid)),("lanname",text(lang)),("lanowner",id(10)),

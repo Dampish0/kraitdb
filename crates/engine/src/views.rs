@@ -1009,6 +1009,13 @@ impl Engine {
             let schema = if self.visible(b.oid) { String::new() } else { format!("{}.",quote(self.space_name(b.schema))) };
             from = format!("\n   FROM {}{}",schema,quote(&b.name));
             if let Some(alias) = &f.first.alias { from.push_str(&format!(" {}",quote(alias))); }
+            if let Some(sample) = &f.first.sample {
+                let args = sample.args.iter().map(|e| expression(self,e)).collect::<Option<Vec<_>>>()?.join(", ");
+                from.push_str(&format!(" TABLESAMPLE {} ({})",quote(&sample.method.name),args));
+                if let Some(seed) = &sample.repeatable {
+                    from.push_str(&format!(" REPEATABLE ({})",expression(self,seed)?));
+                }
+            }
         }
         if let Some(b) = base {
             let known = s.from.first().map(|f| f.first.known.clone()).unwrap_or_default();

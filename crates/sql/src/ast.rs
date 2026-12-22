@@ -31,6 +31,7 @@ pub enum Statement {
     Delete(Delete),
     Merge(Merge),
     Explain(Box<Statement>),
+    Statistics(Box<StatisticsStmt>),
     CreateIndex(CreateIndex),
     SetConstraints(Vec<Ident>, bool),
     /// The flag is `CONCURRENTLY`.
@@ -387,6 +388,8 @@ pub struct ColumnDef {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CreateTable {
     pub unlogged: bool,
+    /// Written as `SELECT .. INTO`.
+    pub into: bool,
     pub primary_mode: Option<bool>,
     pub constraints: Vec<Constraint>,
     pub name: QualifiedName,
@@ -523,6 +526,16 @@ pub struct TableRef {
     pub known: Vec<String>,
     /// Written with `ONLY`: not its partitions.
     pub only: bool,
+    /// `TABLESAMPLE`: only a part of the table's rows.
+    pub sample: Option<Box<Sample>>,
+}
+
+/// `TABLESAMPLE method (args) [REPEATABLE (seed)]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub method: QualifiedName,
+    pub args: Vec<Expr>,
+    pub repeatable: Option<Expr>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -921,4 +934,22 @@ pub struct CopyStatement {
 pub enum CopySource {
     Table(QualifiedName, Option<Vec<Ident>>),
     Query(Box<Select>),
+}
+
+/// The statements on extended statistics objects.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatisticsStmt {
+    /// The items are columns and expressions; `from` must name one relation.
+    Create { name: Option<QualifiedName>, if_not_exists: bool, kinds: Vec<String>, items: Vec<Expr>, from: Vec<QualifiedName> },
+    Alter { name: QualifiedName, if_exists: bool, change: StatisticsChange },
+    Drop { names: Vec<QualifiedName>, if_exists: bool, cascade: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatisticsChange {
+    Rename(String),
+    Owner(String),
+    Schema(String),
+    /// `None` is DEFAULT.
+    Target(Option<i64>),
 }

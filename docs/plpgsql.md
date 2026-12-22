@@ -239,6 +239,26 @@ TG_TABLE_NAME, TG_TABLE_SCHEMA, TG_NARGS and zero-based TG_ARGV subscripts.
 Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER.
 DROP TABLE removes the table's triggers.
 
+## Event triggers
+
+`CREATE EVENT TRIGGER` takes `ddl_command_start`, `ddl_command_end`,
+`sql_drop` and `table_rewrite`, with `WHEN TAG IN (...)`. A superuser makes
+them, and their functions are PL/pgSQL with `RETURNS event_trigger`, which
+see `TG_EVENT` and `TG_TAG`. They fire in name order inside the statement's
+transaction, so an error undoes the statement. ALTER (DISABLE, ENABLE
+[REPLICA | ALWAYS], OWNER TO, RENAME TO), DROP, COMMENT and
+`SET event_triggers = off` work as in PostgreSQL.
+
+`pg_event_trigger_ddl_commands()`, `pg_event_trigger_dropped_objects()`,
+`pg_event_trigger_table_rewrite_oid()` and `..._reason()` report what the
+statement did. It is worked out by comparing an inventory of the database's
+objects before and after (`event_objects.rs`, `event_changes.rs`), so a DDL
+statement costs time in proportion to the number of objects while the
+database has an event trigger. Without one it costs a look at an empty map.
+
+The record has catalog tag 150, the name, event, function, owner, state
+and tags.
+
 ## Limits
 
 * LEAKPROOF, PARALLEL, COST and ROWS are recorded and have no effect on
@@ -247,7 +267,7 @@ DROP TABLE removes the table's triggers.
   named notation for built-in functions, and the field
   names of a multi-OUT row that has passed through a subquery (42809).
 * Procedure transaction control returns 0A000. No constraint triggers and no
-  event triggers.
+  `login` event triggers.
 * A record variable's pg_typeof is `record`. `VALUES (NEW.*)` expands, with
   the fields' names where PostgreSQL has `column1`, and `t.f` doesn't call
   `f(t)`. No lateral table functions or full

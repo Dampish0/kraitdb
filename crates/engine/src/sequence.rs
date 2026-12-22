@@ -526,6 +526,11 @@ impl Engine {
             add(id,Dependent::Trigger { table: t.table_oid,name: t.name.clone() },
                 format!("trigger {} on table {}",t.name,self.reg_name(2205,t.table_oid)),on);
         }
+        for (name,t) in &self.objects.events {
+            if wanted(t.function) {
+                add(t.oid,Dependent::EventTrigger { name: name.clone() },format!("event trigger {}",name),on);
+            }
+        }
         found.sort_by_key(|(at,_)| *at);
         Ok(found.into_iter().map(|(_,f)| f).collect())
     }
@@ -642,6 +647,7 @@ impl Engine {
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
                 Dependent::Operator { id } => self.delete_operator(id)?,
                 Dependent::Cast { id } => self.delete_cast(id)?,
+                Dependent::EventTrigger { name } => self.delete_event_trigger(&name)?,
             }
         }
         // Nothing uses them by now.
@@ -884,6 +890,7 @@ pub(super) enum Dependent {
     Trigger { table: u32, name: String },
     Operator { id: u32 },
     Cast { id: u32 },
+    EventTrigger { name: String },
 }
 
 /// One dependent, with the two halves of its detail line.

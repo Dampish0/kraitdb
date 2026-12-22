@@ -2,11 +2,17 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod dispatch;
+mod event_changes;
+mod event_objects;
+mod event_triggers;
 mod json_deparse;
 mod json_eval;
 mod json_sql;
 mod json_table;
 mod dml;
+mod sample;
+mod statistics_objects;
+mod statistics_show;
 mod lifecycle;
 mod like;
 mod parameters;
@@ -209,6 +215,8 @@ pub struct Engine {
     images: RefCell<changes::Images>,
     /// The transition tables of the trigger function that this engine runs.
     transitions: transition::Relations,
+    /// What the event trigger functions may ask about, while one runs.
+    event: Option<std::sync::Arc<event_triggers::Context>>,
     timing: constraints::Timing,
     savepoints: Vec<(String, store::Mark, Settings, constraints::Timing, (u64, signals::Mark))>,
     /// Rebuild the derived catalog before another statement after undo.

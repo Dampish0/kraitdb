@@ -470,6 +470,7 @@ impl Plan {
         } else {
             if self.inputs.len() > 1 { explain::node(lines, depth, "Nested Loop"); depth += 6; }
             for input in &self.inputs { input.explain(engine, lines, depth)?; }
+            if let [input] = self.inputs.as_slice() { input.explain_filter(engine, lines, depth, self.filter.as_ref())?; }
         }
         Ok(())
     }
