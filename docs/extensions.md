@@ -105,5 +105,10 @@ sequentially.
 - `string_agg(c, ',' ORDER BY c)` over a citext column orders the values
   ignoring case; PostgreSQL orders them as the `text` it converted them to.
 - A domain or composite type may name `citext` without the extension.
+- A view or function that uses `%` between two columns or parameters does
+  not hold back `DROP EXTENSION pg_trgm`: without a string literal beside it,
+  it cannot be told from modulo.
+- `SELECT set_limit(x), show_limit()` shows the threshold from before the call.
+- `'a' <-> 'b'`, with both sides untyped, is `42883`, not `42725`.
 - `ALTER EXTENSION` and `pg_depend` rows for members are absent, and `\dx+`
   lists nothing.
