@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use types::SqlError;
 use store::{SnapshotGuard, Csn, Budget, locks::{self,Client,Resource}};
 
+#[path = "prepared.rs"]
+mod prepared;
+
 struct Probe(Arc<TcpStream>,engine::Settings,Arc<AtomicBool>);
 
 impl locks::Check for Probe {
@@ -71,6 +74,7 @@ pub struct Batch<'a> {
     /// The client is gone and the session is cleaning up after itself.
     leaving: bool,
     pub cancel: Arc<AtomicBool>,
+    two_phase: prepared::State,
 }
 
 impl<'a> Batch<'a> {
@@ -82,7 +86,7 @@ impl<'a> Batch<'a> {
             ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false, entry: 0, joined: true,
             vacuum: false, capture_portal: false, implicit_block: false,
             portal_pin: None, charge: 0, attached: false, command: 0,
-            was_standby: false, invalid: false, leaving: false, cancel,
+            was_standby: false, invalid: false, leaving: false, cancel, two_phase: Default::default(),
         }
     }
 
@@ -463,7 +467,12 @@ impl<'a> Batch<'a> {
     fn decide(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(u64,u64),SqlError> {
         let client = stream.map(|s| self.client(s));
         let serializable = self.settings.isolation() == "serializable";
-        let mut ssi_staged = None;
+        if let Some(gid) = self.two_phase.preparing.take().filter(|_| commit) {
+            return self.decide_prepare(&gid, stream);
+        }
+        // COMMIT PREPARED: conflicts were checked when it was prepared.
+        let resolving = self.two_phase.resolving.take();
+        let mut ssi_staged = resolving.flatten();
         let db = self.db.as_mut().ok_or_else(missing)?;
         if commit && self.lease.is_none() && db.pending() {
             if self.ssi_poisoned.load(Ordering::Relaxed) {
@@ -540,7 +549,7 @@ impl<'a> Batch<'a> {
                 (csn >= root.retry && space.budget.live().saturating_add(root.want) <= limit));
             let base_csn = root.csn;
             drop(root);
-            if commit && serializable && ssi_staged.is_none() {
+            if commit && serializable && ssi_staged.is_none() && resolving.is_none() {
                 if self.ssi_poisoned.load(Ordering::Relaxed) {
                     return Err(store::ssi::rw_conflict());
                 }
@@ -572,6 +581,7 @@ impl<'a> Batch<'a> {
             Err(e) => { db.end_batch(false)?; return Err(e); }
         };
         db.end_batch(commit)?;
+        self.two_phase.resolved = commit && resolving.is_some();
         self.local = db.detach();
         self.attached = false;
         let end = match shared.node.publish(&shared.store) {
@@ -660,6 +670,16 @@ impl<'a> Batch<'a> {
         if let Some(channels) = channels { self.space.hub.subscribe(self.settings.pid, channels); }
         if !raised.is_empty() { self.space.hub.publish(self.settings.pid, &raised); }
         self.abort_ssi();
+        self.two_phase.preparing = None;
+        self.two_phase.resolving = None;
+        // `pg_promote()` in this statement: prepared transactions get their
+        // locks while writer admission is still ours.
+        if self.was_standby && !self.standby() {
+            if let Err(e) = self.shared.restore_prepared() {
+                eprintln!("rattled: prepared transactions not locked: {} {}", e.code, e.message);
+                self.space.lock().offline = true;
+            }
+        }
         self.ddl = false;
         self.vacuum = false;
         self.space.locks.end(self.settings.pid);

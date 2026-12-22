@@ -127,6 +127,18 @@ row the switching transaction holds, the deadlock detector raises
   upgrades, and restores the earlier modes. A switch to serialized
   execution retains coarse admission through transaction end.
 
+## Prepared transactions
+
+A [prepared transaction](mvcc.md#two-phase-commit) has no session. PREPARE
+hands its locks to a stand-in owner, a number from 3000000000 up that no
+backend process ID can equal, so ending the session leaves them. They are
+waited for like any others, with `lock_timeout`, cancellation and
+deadlock detection, and `pg_locks` shows them with a null `pid`. Because
+row IDs are process-local, the record names a locked row by relation and
+TID, and the manager follows the row on each published image. A KEY SHARE
+row lock, which lets others move the row, is also kept by a unique key of
+the row. Session-level advisory locks stay with the session.
+
 ## Waiting and observability
 
 One mutex protects the queues and wait graph. Each waiting session

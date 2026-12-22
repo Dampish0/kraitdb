@@ -257,7 +257,7 @@ impl Engine {
                 self.explicit = true;
                 Ok(result)
             }
-            Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Existing(_) => Err(no_transaction()),
+            Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::TwoPhase(..) | Statement::Existing(_) => Err(no_transaction()),
             Statement::Checkpoint => self.checkpoint(),
         }?;
         if settles { self.settle_comments(anchors)?; }

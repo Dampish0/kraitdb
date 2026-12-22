@@ -49,7 +49,7 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn usage() -> ! {
-    eprintln!("usage: rattled --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS]");
+    eprintln!("usage: rattled --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS] [--max-prepared-transactions N]");
     eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
     eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
@@ -96,6 +96,7 @@ fn main() {
     let mut data = None;
     let mut frames = None;
     let mut listen = None;
+    let mut prepared = None;
     let mut hba = None;
     let mut users = None;
     let mut timeout = None;
@@ -142,6 +143,10 @@ fn main() {
                 None => usage(),
             },
             "--listen" if listen.is_none() => listen = Some(value),
+            "--max-prepared-transactions" if prepared.is_none() => match value.parse::<u32>() {
+                Ok(n) if n <= 262143 => prepared = Some(n),
+                _ => usage(),
+            },
             "--timezone-dir" if zones.is_none() && !value.is_empty() => zones = Some(value),
             "--hba" if hba.is_none() => hba = Some(value),
             "--users" if users.is_none() => users = Some(value),
@@ -288,6 +293,7 @@ fn main() {
         ("port", port.to_string())];
     // Pages of 8 kB, shown in the largest whole unit.
     if let Some(n) = frames { server.push(("shared_buffers", n.to_string())); }
+    if let Some(n) = prepared { server.push(("max_prepared_transactions", n.to_string())); }
     let server = Arc::new(server);
 
     let mut next_pid = 1u32;

@@ -52,6 +52,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 149 | Comment, version 1 |
 | 150 | Event trigger, version 1. See [PL/pgSQL](plpgsql.md) |
 | 152 | Extended statistics object with what ANALYZE counted, version 1 |
+| 154 | Prepared transaction, version 1, in the partition `u32::MAX` that no database uses. See below |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
@@ -369,3 +370,19 @@ DROP and COMMENT, shows in `pg_statistic_ext`, `pg_statistic_ext_data`,
 dropped column or table takes its objects along. ANALYZE fills
 `n_distinct` from a sample of up to 30000 rows. Functional dependencies and
 MCV lists aren't built, and the planner uses none of it.
+
+## Prepared transactions (tag 154)
+
+One record per [prepared transaction](mvcc.md#two-phase-commit), cut into
+rows of at most 4000 bytes of data: tag 154, version 1, a `u32` that
+identifies the record (the same in each of its rows), the `u32` index of
+the row, the `u32` number of rows, and the data. The data, joined in index
+order, holds the gid, owner OID, database OID, prepared-at time
+(PostgreSQL microseconds), 64-bit transaction ID, whether the transaction
+was on the serialized path, the logical log (row inserts, updates and
+deletes by TID, and index entry additions and removals, each with its
+command ID) and the locks with their modes. The exact bytes are those of
+`encode` and `decode` in
+[`crates/store/src/prepared_codec.rs`](../crates/store/src/prepared_codec.rs). No
+catalog load reads this partition, so an older build opens the directory
+and ignores the records, without their locks.

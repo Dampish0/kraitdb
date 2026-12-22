@@ -1,7 +1,20 @@
 //! The syntax tree that the parser produces. Positions are byte offsets into the query text.
 
+/// The statements of two-phase commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TwoPhase {
+    /// PREPARE TRANSACTION
+    Prepare,
+    /// COMMIT PREPARED
+    Commit,
+    /// ROLLBACK PREPARED
+    Rollback,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    /// Two-phase commit, with the global transaction identifier.
+    TwoPhase(TwoPhase, String),
     /// Routine and trigger utilities keep their source for the durable catalog.
     Routine(String),
     TypeDdl(QualifiedName,TypeAction,String),

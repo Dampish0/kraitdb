@@ -251,6 +251,9 @@ impl Cursors {
     /// Drop what was opened after `mark`.
     pub(super) fn rewind(&self, mark: u64) { self.lock().open.retain(|_, c| c.made <= mark); }
 
+    /// Whether the transaction in progress declared a cursor WITH HOLD.
+    pub(super) fn holding_current(&self) -> bool { self.lock().open.values().any(|c| c.hold && c.current) }
+
     /// The transaction is over.
     pub(super) fn end(&self, commit: bool) {
         self.lock().open.retain(|_, c| {

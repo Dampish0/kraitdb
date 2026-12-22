@@ -270,12 +270,16 @@ impl<'a> Session<'a> {
     fn finish(&mut self, stream:&Arc<TcpStream>, commit: bool, out: &mut Vec<u8>) -> Result<(), SqlError> {
         self.portals.clear();
         self.batch.finish(commit,Some(stream))?;
+        self.replication_warning(out);
+        Ok(())
+    }
+
+    fn replication_warning(&mut self, out: &mut Vec<u8>) {
         if std::mem::take(&mut self.batch.canceled_wait) {
             let warning = SqlError::new("01000", "canceling wait for synchronous replication due to user request".to_string())
                 .with_detail("The transaction has already committed locally, but might not have been replicated to the standby.".to_string());
             wire::put_notice(out, &diagnostic("WARNING", &warning, ""));
         }
-        Ok(())
     }
 
     /// Rebind SELECT against the current catalog for fresh origins and
@@ -294,7 +298,7 @@ impl<'a> Session<'a> {
     }
 
     fn check(&self, stmt: &Statement) -> Result<(), SqlError> {
-        if self.batch.status == b'E' && !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::RollbackTo(_)) {
+        if self.batch.status == b'E' && !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::RollbackTo(_) | Statement::TwoPhase(sql::TwoPhase::Prepare, _)) {
             return Err(SqlError::new("25P02", String::from("current transaction is aborted, commands ignored until end of transaction block")));
         }
         Ok(())
@@ -391,6 +395,42 @@ impl<'a> Session<'a> {
                 self.batch.status = b'I';
                 self.finish(stream,commit, out)?;
                 if commit { "COMMIT" } else { "ROLLBACK" }
+            }
+            Statement::TwoPhase(sql::TwoPhase::Prepare, gid) => {
+                // PostgreSQL also prepares the implicit block of a query
+                // string with several statements, after a warning.
+                let implicit = self.batch.status == b'I' && self.batch.implicit_block;
+                if implicit {
+                    let warning = SqlError::new("25P01", String::from("there is no transaction in progress"));
+                    wire::put_notice(out, &diagnostic("WARNING", &warning, ""));
+                }
+                if implicit || self.batch.status == b'T' {
+                    self.batch.status = b'I';
+                    self.portals.clear();
+                    self.batch.prepare_transaction(gid, stream)?;
+                    self.replication_warning(out);
+                    "PREPARE TRANSACTION"
+                } else {
+                    // A failed block rolls back; no block at all only warns.
+                    let commit = self.batch.status != b'E';
+                    if commit {
+                        let warning = SqlError::new("25P01", String::from("there is no transaction in progress"));
+                        wire::put_notice(out, &diagnostic("WARNING", &warning, ""));
+                    }
+                    self.batch.status = b'I';
+                    self.finish(stream,commit, out)?;
+                    "ROLLBACK"
+                }
+            }
+            Statement::TwoPhase(what, gid) => {
+                let commit = *what == sql::TwoPhase::Commit;
+                let tag = if commit { "COMMIT PREPARED" } else { "ROLLBACK PREPARED" };
+                if self.batch.status != b'I' || self.batch.implicit_block || self.batch.pending() {
+                    return Err(SqlError::new("25001", format!("{} cannot run inside a transaction block", tag)).into());
+                }
+                self.batch.finish_prepared(gid, commit, stream)?;
+                self.replication_warning(out);
+                tag
             }
             Statement::Chain(commit) => {
                 if self.batch.status == b'I' {
@@ -648,7 +688,7 @@ impl<'a> Session<'a> {
                         self.emit(stream, out, result, &p.formats, &mut p.next, limit, false, false)?;
                         if limit == 0 || p.next >= result.rows.len() { p.pin = None; }
                     }
-                    keep = !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::Chain(_));
+                    keep = !matches!(stmt, Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::TwoPhase(sql::TwoPhase::Prepare, _));
                 } else {
                     wire::put_empty_query_response(out);
                 }
