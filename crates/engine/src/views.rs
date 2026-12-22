@@ -433,7 +433,7 @@ impl Engine {
             let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
             self.initial_acl(oid,"table",schema,self.uid())?;
             Table { unlogged:false, generated:Vec::new(), rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
-                key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new() }
+                key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new(), part: Default::default() }
         };
         table.columns = cols;
         self.defining_view.set(true);
@@ -860,14 +860,25 @@ impl Projection {
 }
 
 impl Route {
-    pub fn rows(&self, db: &Engine) -> Result<Vec<(Option<store::Tid>,Row)>,SqlError> {
+    pub fn rows(&self, db: &Engine) -> Result<Vec<(Option<partitions::Spot>,Row)>,SqlError> {
         let mut rows = Vec::new();
-        let stored = db.trigger_table(self.oid)?.scan(&db.tx()?,db.cancel.as_deref())?;
-        'scan: for (tid,row) in stored {
-            for f in &self.policies { if !f.passes(db,&row)? { continue 'scan; } }
-            if let Some(r) = self.projection.project(db,row,false)? { rows.push((Some(tid),r)); }
+        for part in self.stored(db)? {
+            for (tid,row) in part.scan(&db.tx()?,db.cancel.as_deref())? {
+                if let Some(r) = self.shown(db,row)? { rows.push((Some((part.oid,tid)),r)); }
+            }
         }
         Ok(rows)
+    }
+
+    /// The tables that store the view's rows: one, or its partitions.
+    pub fn stored<'a>(&self, db: &'a Engine) -> Result<Vec<&'a Table>,SqlError> {
+        Ok(db.leaves(db.trigger_table(self.oid)?))
+    }
+
+    /// The view's row for a stored one, unless the view leaves it out.
+    pub fn shown(&self, db: &Engine, row: Row) -> Result<Option<Row>,SqlError> {
+        for f in &self.policies { if !f.passes(db,&row)? { return Ok(None); } }
+        self.projection.project(db,row,false)
     }
 
     /// Only omitted columns consume defaults. An omitted projected
@@ -884,8 +895,8 @@ impl Route {
         Ok(row)
     }
 
-    pub fn apply(&mut self, db: &mut Engine, tid: Option<store::Tid>, new: Option<&mut Row>) -> Result<bool,SqlError> {
-        let old = match tid { Some(id) => db.tx()?.get(self.oid,id)?, None => None };
+    pub fn apply(&mut self, db: &mut Engine, tid: Option<partitions::Spot>, new: Option<&mut Row>) -> Result<bool,SqlError> {
+        let old = match tid { Some((oid,id)) => db.tx()?.get(oid,id)?, None => None };
         let mut replacement = None;
         if let Some(values) = new.as_ref() {
             let mut row = match &old {

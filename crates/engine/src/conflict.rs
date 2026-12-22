@@ -3,12 +3,15 @@
 use super::*;
 
 pub(super) fn target(s: &Insert) -> sql::TableRef {
-    sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None,system_columns:s.system_columns, known: Vec::new() }
+    sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None,system_columns:s.system_columns, known: Vec::new(), only: false }
 }
 
+#[derive(Clone)]
 pub(super) struct Conflict {
     pub selected: BTreeSet<usize>,
     indexes: Vec<index::Index>,
+    /// No target: every unique index decides, also those a partition has of its own.
+    every: bool,
     pub assignments: Vec<(usize,Bound)>,
     pub filter: Option<Bound>,
 }
@@ -82,11 +85,18 @@ impl Engine {
             b.read_columns(scope.columns.len(),&mut reads);
         }
         for i in reads { keys.insert(if i<width { i } else { i.saturating_sub(width) }); }
-        Ok(Some(Conflict { selected:keys,indexes,filter,assignments }))
+        Ok(Some(Conflict { every:c.constraint.is_none() && c.columns.is_empty(),selected:keys,indexes,filter,assignments }))
     }
 }
 
 impl Conflict {
+    /// The same clause for a partition `leaf` of `table`.
+    pub fn within(&self,db:&Engine,table:&Table,leaf:&Table) -> Conflict {
+        let indexes=if self.every { leaf.indexes.iter().filter(|x|x.unique() && x.extra.options.mode.is_none()).cloned().collect() }
+            else { self.indexes.iter().filter_map(|x|db.descended(table,&x.spec.name,leaf).cloned()).collect() };
+        Conflict { indexes,..self.clone() }
+    }
+
     /// The row's key in each arbiter, made before the transaction is borrowed.
     pub fn keys(&self,db:&Engine,row:&[Value]) -> Result<Vec<Option<Row>>,SqlError> {
         self.indexes.iter().map(|x|x.key(db,row)).collect()

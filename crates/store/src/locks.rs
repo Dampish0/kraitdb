@@ -351,7 +351,10 @@ impl Client {
                 let q = state.queues.get(&r).ok_or_else(corrupt)?;
                 let others = q.blockers(self.pid,mode);
                 if others.is_empty() { return Ok(true); }
-                if elapsed >= Duration::from_millis(self.deadlock) && state.cycle(self.pid) {
+                // Two writers that both need the serialized path can only
+                // wait for each other: say so at once.
+                let soon = r == Resource::Writers && elapsed < Duration::from_millis(50);
+                if (soon || elapsed >= Duration::from_millis(self.deadlock)) && state.cycle(self.pid) {
                     return Err(SqlError::new("40P01","deadlock detected".to_string()).with_detail(
                         format!("Process {} waits for {} on {} {}; blocked by process {}.",
                             self.pid,name(mode),if advisory {"advisory lock"} else {"relation"},table,

@@ -1,0 +1,551 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+CREATE SCHEMA prow;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+SET search_path = prow;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE m (id int, k text, v numeric(6,2) DEFAULT 1.5, CHECK (id > 0)) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE m1 PARTITION OF m FOR VALUES FROM (1) TO (10);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE m2 PARTITION OF m FOR VALUES FROM (10) TO (20) PARTITION BY LIST (k);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE TABLE m2a PARTITION OF m2 FOR VALUES IN ('a', 'b');
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+CREATE TABLE m2n PARTITION OF m2 FOR VALUES IN (NULL);
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+CREATE TABLE m3 PARTITION OF m FOR VALUES FROM (20) TO (MAXVALUE);
+--
+tag: CREATE TABLE
+
+=== #9 (line 10)
+INSERT INTO m VALUES (1, 'a', 1.5), (2, 'b', 2), (11, 'a', 3), (12, NULL, 4), (25, 'z', 5) RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m1 | 1 | a | 1.50
+row: m1 | 2 | b | 2.00
+row: m2a | 11 | a | 3.00
+row: m2n | 12 | NULL | 4.00
+row: m3 | 25 | z | 5.00
+tag: INSERT 0 5
+
+=== #10 (line 11)
+INSERT INTO m VALUES (13, 'q');
+--
+ERROR 23514 no partition of relation "m2" found for row
+
+=== #11 (line 12)
+INSERT INTO m VALUES (0, 'q');
+--
+ERROR 23514 no partition of relation "m" found for row
+
+=== #12 (line 13)
+INSERT INTO m VALUES (-5, 'q');
+--
+ERROR 23514 no partition of relation "m" found for row
+
+=== #13 (line 14)
+INSERT INTO m VALUES (NULL, 'q');
+--
+ERROR 23514 no partition of relation "m" found for row
+
+=== #14 (line 15)
+INSERT INTO m1 VALUES (11, 'q');
+--
+ERROR 23514 new row for relation "m1" violates partition constraint
+
+=== #15 (line 16)
+INSERT INTO m2a VALUES (1, 'a');
+--
+ERROR 23514 new row for relation "m2a" violates partition constraint
+
+=== #16 (line 17)
+INSERT INTO m2a VALUES (11, 'z');
+--
+ERROR 23514 new row for relation "m2a" violates partition constraint
+
+=== #17 (line 18)
+INSERT INTO m2 VALUES (11, 'z');
+--
+ERROR 23514 no partition of relation "m2" found for row
+
+=== #18 (line 19)
+INSERT INTO m2 VALUES (1, 'a');
+--
+ERROR 23514 new row for relation "m2" violates partition constraint
+
+=== #19 (line 20)
+SELECT tableoid::regclass, * FROM m ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m1 | 1 | a | 1.50
+row: m1 | 2 | b | 2.00
+row: m2a | 11 | a | 3.00
+row: m2n | 12 | NULL | 4.00
+row: m3 | 25 | z | 5.00
+tag: SELECT 5
+
+=== #20 (line 21)
+SELECT tableoid::regclass, * FROM ONLY m;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+tag: SELECT 0
+
+=== #21 (line 22)
+SELECT count(*) FROM m2;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #22 (line 23)
+SELECT * FROM m WHERE id = 2;
+--
+columns: id (int4 23) | k (text 25) | v (numeric 1700)
+row: 2 | b | 2.00
+tag: SELECT 1
+
+=== #23 (line 24)
+SELECT * FROM m WHERE id > 10 ORDER BY id;
+--
+columns: id (int4 23) | k (text 25) | v (numeric 1700)
+row: 11 | a | 3.00
+row: 12 | NULL | 4.00
+row: 25 | z | 5.00
+tag: SELECT 3
+
+=== #24 (line 25)
+SELECT * FROM m WHERE id > 10 AND k = 'a';
+--
+columns: id (int4 23) | k (text 25) | v (numeric 1700)
+row: 11 | a | 3.00
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT * FROM m WHERE id < 0;
+--
+columns: id (int4 23) | k (text 25) | v (numeric 1700)
+tag: SELECT 0
+
+=== #26 (line 27)
+SELECT id FROM m ORDER BY id DESC LIMIT 2;
+--
+columns: id (int4 23)
+row: 25
+row: 12
+tag: SELECT 2
+
+=== #27 (line 28)
+SELECT a.id, b.id, b.tableoid::regclass FROM m a JOIN m b ON b.id = a.id + 10 ORDER BY 1;
+--
+columns: id (int4 23) | id (int4 23) | tableoid (? 2205)
+row: 1 | 11 | m2a
+row: 2 | 12 | m2n
+tag: SELECT 2
+
+=== #28 (line 29)
+SELECT x.id, m.k FROM (VALUES (1), (11), (25), (99)) x(id) LEFT JOIN m ON m.id = x.id ORDER BY 1;
+--
+columns: id (int4 23) | k (text 25)
+row: 1 | a
+row: 11 | a
+row: 25 | z
+row: 99 | NULL
+tag: SELECT 4
+
+=== #29 (line 30)
+UPDATE m SET v = v + 1 RETURNING id, v;
+--
+columns: id (int4 23) | v (numeric 1700)
+row: 1 | 2.50
+row: 2 | 3.00
+row: 11 | 4.00
+row: 12 | 5.00
+row: 25 | 6.00
+tag: UPDATE 5
+
+=== #30 (line 31)
+UPDATE m SET id = 15 WHERE id = 1 RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m2a | 15 | a | 2.50
+tag: UPDATE 1
+
+=== #31 (line 32)
+UPDATE m SET id = 13, k = 'q' WHERE id = 2;
+--
+ERROR 23514 no partition of relation "m2" found for row
+
+=== #32 (line 33)
+UPDATE m SET id = -1 WHERE id = 2;
+--
+ERROR 23514 no partition of relation "m" found for row
+
+=== #33 (line 34)
+UPDATE m1 SET id = 12 WHERE id = 2;
+--
+ERROR 23514 new row for relation "m1" violates partition constraint
+
+=== #34 (line 35)
+UPDATE m2 SET k = NULL WHERE id = 15 RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m2n | 15 | NULL | 2.50
+tag: UPDATE 1
+
+=== #35 (line 36)
+UPDATE m2 SET id = 3 WHERE id = 15;
+--
+ERROR 23514 new row for relation "m2" violates partition constraint
+
+=== #36 (line 37)
+UPDATE ONLY m SET v = 0;
+--
+tag: UPDATE 0
+
+=== #37 (line 38)
+DELETE FROM ONLY m;
+--
+tag: DELETE 0
+
+=== #38 (line 39)
+UPDATE m SET id = m.id + 10 FROM (VALUES (2), (11)) x(i) WHERE m.id = x.i RETURNING m.tableoid::regclass, m.*;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m2a | 12 | b | 3.00
+row: m3 | 21 | a | 4.00
+tag: UPDATE 2
+
+=== #39 (line 40)
+DELETE FROM m WHERE id > 20 RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m3 | 25 | z | 6.00
+row: m3 | 21 | a | 4.00
+tag: DELETE 2
+
+=== #40 (line 41)
+SELECT tableoid::regclass, * FROM m ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m2a | 12 | b | 3.00
+row: m2n | 12 | NULL | 5.00
+row: m2n | 15 | NULL | 2.50
+tag: SELECT 3
+
+=== #41 (line 42)
+WITH d AS (DELETE FROM m WHERE id = 12 RETURNING *) INSERT INTO m SELECT id - 10, 'moved', v FROM d RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | id (int4 23) | k (text 25) | v (numeric 1700)
+row: m1 | 2 | moved | 3.00
+row: m1 | 2 | moved | 5.00
+tag: INSERT 0 2
+
+=== #42 (line 43)
+WITH i AS (INSERT INTO m VALUES (5, 'cte') RETURNING id) SELECT (SELECT count(*) FROM m), id FROM i;
+--
+columns: count (int8 20) | id (int4 23)
+row: 3 | 5
+tag: SELECT 1
+
+=== #43 (line 44)
+SELECT id FROM m WHERE id < 10 ORDER BY id FOR UPDATE;
+--
+columns: id (int4 23)
+row: 2
+row: 2
+row: 5
+tag: SELECT 3
+
+=== #44 (line 45)
+CREATE UNIQUE INDEX mu ON m (id);
+--
+ERROR 23505 could not create unique index "m1_id_idx" [DETAIL: Key (id)=(2) is duplicated.]
+
+=== #45 (line 46)
+CREATE UNIQUE INDEX mu ON m (id, k);
+--
+ERROR 23505 could not create unique index "m1_id_k_idx" [DETAIL: Key (id, k)=(2, moved) is duplicated.]
+
+=== #46 (line 47)
+CREATE TABLE u (id int PRIMARY KEY, v text, n int DEFAULT 0) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #47 (line 48)
+CREATE TABLE u1 PARTITION OF u FOR VALUES FROM (1) TO (10);
+--
+tag: CREATE TABLE
+
+=== #48 (line 49)
+CREATE TABLE u2 PARTITION OF u FOR VALUES FROM (10) TO (20);
+--
+tag: CREATE TABLE
+
+=== #49 (line 50)
+INSERT INTO u VALUES (1, 'one'), (11, 'eleven');
+--
+tag: INSERT 0 2
+
+=== #50 (line 51)
+INSERT INTO u VALUES (1, 'dup');
+--
+ERROR 23505 duplicate key value violates unique constraint "u1_pkey" [DETAIL: Key (id)=(1) already exists.]
+
+=== #51 (line 52)
+INSERT INTO u VALUES (NULL, 'dup');
+--
+ERROR 23514 no partition of relation "u" found for row
+
+=== #52 (line 53)
+INSERT INTO u VALUES (1, 'dup'), (2, 'two') ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 1
+
+=== #53 (line 54)
+INSERT INTO u VALUES (1, 'dup'), (12, 'twelve') ON CONFLICT (id) DO UPDATE SET v = excluded.v, n = u.n + 1 RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25) | n (int4 23)
+row: u1 | 1 | dup | 1
+row: u2 | 12 | twelve | 0
+tag: INSERT 0 2
+
+=== #54 (line 55)
+INSERT INTO u VALUES (1, 'dup') ON CONFLICT (id) DO UPDATE SET id = 15;
+--
+ERROR 0A000 invalid ON UPDATE specification
+
+=== #55 (line 56)
+INSERT INTO u VALUES (3, 'x'), (3, 'y') ON CONFLICT (id) DO UPDATE SET v = 'z';
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+
+=== #56 (line 57)
+INSERT INTO u VALUES (1, 'c') ON CONFLICT ON CONSTRAINT u_pkey DO UPDATE SET v = 'by name';
+--
+tag: INSERT 0 1
+
+=== #57 (line 58)
+INSERT INTO u VALUES (1, 'c') ON CONFLICT ON CONSTRAINT u1_pkey DO NOTHING;
+--
+ERROR 42704 constraint "u1_pkey" for table "u" does not exist
+
+=== #58 (line 59)
+SELECT * FROM u ORDER BY id;
+--
+columns: id (int4 23) | v (text 25) | n (int4 23)
+row: 1 | by name | 1
+row: 2 | two | 0
+row: 11 | eleven | 0
+row: 12 | twelve | 0
+tag: SELECT 4
+
+=== #59 (line 60)
+MERGE INTO u USING (VALUES (1, 'm1'), (11, 'gone'), (14, 'new')) s(id, v) ON u.id = s.id WHEN MATCHED AND s.v = 'gone' THEN DELETE WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.v) RETURNING merge_action(), u.*;
+--
+columns: merge_action (text 25) | id (int4 23) | v (text 25) | n (int4 23)
+row: UPDATE | 1 | m1 | 1
+row: DELETE | 11 | eleven | 0
+row: INSERT | 14 | new | 0
+tag: MERGE 3
+
+=== #60 (line 61)
+MERGE INTO u USING (VALUES (1)) s(id) ON u.id = s.id WHEN MATCHED THEN UPDATE SET id = 16 WHEN NOT MATCHED BY SOURCE THEN UPDATE SET n = 100;
+--
+tag: MERGE 4
+
+=== #61 (line 62)
+SELECT tableoid::regclass, * FROM u ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25) | n (int4 23)
+row: u1 | 2 | two | 100
+row: u2 | 12 | twelve | 100
+row: u2 | 14 | new | 100
+row: u2 | 16 | m1 | 1
+tag: SELECT 4
+
+=== #62 (line 63)
+CREATE VIEW uv AS SELECT id, v FROM u WHERE id <> 14 WITH CHECK OPTION;
+--
+tag: CREATE VIEW
+
+=== #63 (line 64)
+INSERT INTO uv VALUES (4, 'view'), (17, 'view') RETURNING *;
+--
+columns: id (int4 23) | v (text 25)
+row: 4 | view
+row: 17 | view
+tag: INSERT 0 2
+
+=== #64 (line 65)
+INSERT INTO uv VALUES (14, 'view');
+--
+ERROR 23505 duplicate key value violates unique constraint "u2_pkey" [DETAIL: Key (id)=(14) already exists.]
+
+=== #65 (line 66)
+UPDATE uv SET id = 5 WHERE id = 17 RETURNING *;
+--
+columns: id (int4 23) | v (text 25)
+row: 5 | view
+tag: UPDATE 1
+
+=== #66 (line 67)
+DELETE FROM uv WHERE id = 4;
+--
+tag: DELETE 1
+
+=== #67 (line 68)
+SELECT tableoid::regclass, * FROM u ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25) | n (int4 23)
+row: u1 | 2 | two | 100
+row: u1 | 5 | view | 0
+row: u2 | 12 | twelve | 100
+row: u2 | 14 | new | 100
+row: u2 | 16 | m1 | 1
+tag: SELECT 5
+
+=== #68 (line 69)
+CREATE TABLE s (id serial, t text, b boolean) PARTITION BY LIST (b);
+--
+tag: CREATE TABLE
+
+=== #69 (line 70)
+CREATE TABLE st PARTITION OF s FOR VALUES IN (true);
+--
+tag: CREATE TABLE
+
+=== #70 (line 71)
+CREATE TABLE sf PARTITION OF s FOR VALUES IN (false);
+--
+tag: CREATE TABLE
+
+=== #71 (line 72)
+INSERT INTO s (t, b) VALUES ('x', true), ('y', false), ('z', true);
+--
+tag: INSERT 0 3
+
+=== #72 (line 73)
+INSERT INTO st (t, b) VALUES ('direct', true);
+--
+tag: INSERT 0 1
+
+=== #73 (line 74)
+SELECT tableoid::regclass, * FROM s ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | t (text 25) | b (bool 16)
+row: st | 1 | x | t
+row: sf | 2 | y | f
+row: st | 3 | z | t
+row: st | 4 | direct | t
+tag: SELECT 4
+
+=== #74 (line 75)
+CREATE TABLE e (t text, n int) PARTITION BY RANGE (lower(t), n);
+--
+tag: CREATE TABLE
+
+=== #75 (line 76)
+CREATE TABLE e1 PARTITION OF e FOR VALUES FROM ('a', MINVALUE) TO ('m', 5);
+--
+tag: CREATE TABLE
+
+=== #76 (line 77)
+CREATE TABLE e2 PARTITION OF e FOR VALUES FROM ('m', 5) TO (MAXVALUE, MAXVALUE);
+--
+tag: CREATE TABLE
+
+=== #77 (line 78)
+INSERT INTO e VALUES ('B', 1), ('M', 4), ('M', 5), ('Z', 0) RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | t (text 25) | n (int4 23)
+row: e1 | B | 1
+row: e1 | M | 4
+row: e2 | M | 5
+row: e2 | Z | 0
+tag: INSERT 0 4
+
+=== #78 (line 79)
+INSERT INTO e VALUES ('0', 1);
+--
+ERROR 23514 no partition of relation "e" found for row
+
+=== #79 (line 80)
+CREATE TABLE hh (a int, b text) PARTITION BY HASH (a, b);
+--
+tag: CREATE TABLE
+
+=== #80 (line 81)
+CREATE TABLE hh0 PARTITION OF hh FOR VALUES WITH (MODULUS 3, REMAINDER 0);
+--
+tag: CREATE TABLE
+
+=== #81 (line 82)
+CREATE TABLE hh1 PARTITION OF hh FOR VALUES WITH (MODULUS 3, REMAINDER 1);
+--
+tag: CREATE TABLE
+
+=== #82 (line 83)
+CREATE TABLE hh2 PARTITION OF hh FOR VALUES WITH (MODULUS 3, REMAINDER 2);
+--
+tag: CREATE TABLE
+
+=== #83 (line 84)
+INSERT INTO hh SELECT i, 'v' || i FROM generate_series(1, 12) i;
+--
+tag: INSERT 0 12
+
+=== #84 (line 85)
+SELECT tableoid::regclass, * FROM hh ORDER BY a;
+--
+columns: tableoid (? 2205) | a (int4 23) | b (text 25)
+row: hh0 | 1 | v1
+row: hh1 | 2 | v2
+row: hh1 | 3 | v3
+row: hh1 | 4 | v4
+row: hh0 | 5 | v5
+row: hh2 | 6 | v6
+row: hh0 | 7 | v7
+row: hh0 | 8 | v8
+row: hh2 | 9 | v9
+row: hh2 | 10 | v10
+row: hh2 | 11 | v11
+row: hh2 | 12 | v12
+tag: SELECT 12
+
+=== #85 (line 86)
+SELECT * FROM hh WHERE a = 5 AND b = 'v5';
+--
+columns: a (int4 23) | b (text 25)
+row: 5 | v5
+tag: SELECT 1
+
+=== #86 (line 88)
+-- setup
+DROP SCHEMA prow CASCADE;
+--
+(setup: output not checked)

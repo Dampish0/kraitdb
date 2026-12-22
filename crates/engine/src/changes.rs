@@ -54,12 +54,15 @@ impl Engine {
 
     /// Bind expressions that are evaluated while `table` is being written.
     pub(super) fn between_writes<T>(&self,table:&Table,bind:impl FnOnce() -> Result<T,SqlError>) -> Result<T,SqlError> {
-        let mut written=vec![table.oid];
+        let mut written=self.family(table);
         let mut work:Vec<u32>=table.view.iter().flat_map(|v|v.dependencies.iter().copied()).collect();
         while let Some(oid)=work.pop() {
             if written.contains(&oid) { continue; }
             written.push(oid);
-            if let Some(v)=self.tables.values().find(|t|t.oid==oid).and_then(|t|t.view.as_ref()) { work.extend(v.dependencies.iter().copied()); }
+            if let Some(t)=self.tables.values().find(|t|t.oid==oid) {
+                written.extend(self.family(t));
+                if let Some(v)=&t.view { work.extend(v.dependencies.iter().copied()); }
+            }
         }
         let before={
             let mut images=self.images.try_borrow_mut().map_err(|_|no_transaction())?;
@@ -86,9 +89,11 @@ impl Engine {
             if image.rows()?.is_some() { continue; }
             let table=self.input_table(oid)?;
             let mut rows=Vec::new();
-            for (tid,mut row) in table.scan(&*self.tx()?,self.cancel.as_deref())? {
-                system_columns::extend(&*self.tx()?,table,system,tid,&mut row)?;
-                rows.push(row);
+            for part in self.leaves(table) {
+                for (tid,mut row) in part.scan(&*self.tx()?,self.cancel.as_deref())? {
+                    system_columns::extend(&*self.tx()?,part,system,tid,&mut row)?;
+                    rows.push(row);
+                }
             }
             *image.0.lock().map_err(|_|no_transaction())?=Some(Arc::new(rows));
         }
@@ -148,11 +153,13 @@ impl Engine {
                         Statement::Merge(s)=>&s.table.name,
                         _=>return Err(no_transaction()),
                     };
-                    let t = self.writable(name)?;
-                    let oid = t.oid;
-                    if !self.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&oid) {
-                        let rows = t.scan(&self.tx()?,self.cancel.as_deref())?;
-                        self.changes.get_mut().prior.insert(oid,rows.into_iter().map(|(_,r)|r).collect());
+                    for oid in self.family(self.writable(name)?) {
+                        if self.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&oid) { continue; }
+                        let mut rows = Vec::new();
+                        for part in self.leaves(self.trigger_table(oid)?) {
+                            rows.extend(part.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(_,r)|r));
+                        }
+                        self.changes.get_mut().prior.insert(oid,rows);
                     }
                     let result = self.run(stmt)?;
                     self.publish_change(c,result.columns,result.typed_rows)?;

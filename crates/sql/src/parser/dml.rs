@@ -326,11 +326,10 @@ impl<'a> Parser<'a> {
     }
 
     /// `MERGE INTO [ONLY] target USING source ON condition WHEN ... [RETURNING]`.
-    /// rattleDB has no inheritance, so ONLY and `*` change nothing.
     pub(super) fn merge(&mut self) -> Result<Merge, SqlError> {
         self.bump();
         self.expect_kw("into")?;
-        self.eat_kw("only");
+        let only = self.eat_kw("only");
         let at = self.start();
         let name = self.qualified_name()?;
         if self.is_op("*") { self.bump(); }
@@ -338,9 +337,8 @@ impl<'a> Parser<'a> {
             else if matches!(self.peek().kind, TokenKind::Word { .. }) && !self.is_kw("using") { Some(self.col_id()?.name) }
             else { None };
         let table = TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, derived: None,
-            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new() };
+            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only };
         self.expect_kw("using")?;
-        self.eat_kw("only");
         let from = vec![self.from_item()?];
         self.expect_kw("on")?;
         let on = self.expr()?;

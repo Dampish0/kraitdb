@@ -28,6 +28,8 @@ pub(super) struct Extra {
     pub clustered: bool,
     /// Hash, GIN or GiST definition; None for btree.
     pub access: Option<std::sync::Arc<methods::Access>>,
+    /// The index of the partitioned table that this one is a part of, by name.
+    pub parent: Option<String>,
 }
 
 fn invalid() -> SqlError {
@@ -271,6 +273,31 @@ impl Table {
     }
 }
 
+impl Engine {
+    /// Each partition's index knows only its own keys, so a unique key of a
+    /// partitioned table must tell the partitions apart.
+    fn guard_unique(&self, table: &Table, order: &[(usize,bool,bool)], unique: bool, owner: Owner, extra: &Extra) -> Result<(),SqlError> {
+        let Some(key) = &table.part.key else { return Ok(()); };
+        if extra.options.exclude {
+            return Err(SqlError::new("0A000","exclusion constraints are not supported on partitioned tables".to_string()));
+        }
+        if !unique { return Ok(()); }
+        let word = if owner == Owner::Primary { "PRIMARY KEY" } else { "UNIQUE" };
+        for p in &key.parts {
+            if p.expr.is_some() {
+                return Err(SqlError::new("0A000",format!("unsupported {} constraint with partition key definition",word))
+                    .with_detail(format!("{} constraints cannot be used when partition keys include expressions.",word)));
+            }
+            if !order.iter().any(|o| o.0 == p.slot) {
+                let column = table.columns.get(p.slot).map_or("",|c| c.name.as_str());
+                return Err(SqlError::new("0A000","unique constraint on partitioned table must include all partitioning columns".to_string())
+                    .with_detail(format!("{} constraint on table \"{}\" lacks column \"{}\" which is part of the partition key.",word,table.name,column)));
+            }
+        }
+        Ok(())
+    }
+}
+
 fn fillfactor(n: i64) -> Result<i64,SqlError> {
     if (10..=100).contains(&n) { return Ok(n); }
     Err(SqlError::new("22023",format!("value {} out of bounds for option \"fillfactor\"",n))
@@ -388,8 +415,9 @@ impl Engine {
         self.build(table, name, keys, true, Owner::Unique,extra)
     }
 
-    fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
+    pub(super) fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
         unique: bool, owner: Owner, extra:Extra) -> Result<(), SqlError> {
+        self.guard_unique(table,&order,unique,owner,&extra)?;
         if order.len().saturating_add(extra.include.len()) > 32 { return Err(SqlError::new("54011", "cannot use more than 32 columns in an index".to_string())); }
         let mut keys = Vec::new();
         let mut columns = Vec::new();
@@ -459,6 +487,9 @@ impl Engine {
             return Err(SqlError::new("42809",format!("cannot create index on relation \"{}\"",table.name))
                 .with_detail("This operation is not supported for views.".to_string()));
         }
+        if s.concurrently && table.part.key.is_some() {
+            return Err(SqlError::new("0A000",format!("cannot create index on partitioned table \"{}\" concurrently",table.name)));
+        }
         let result = QueryResult::command("CREATE INDEX".to_string());
         if let Some(name) = &s.name {
             if s.if_not_exists && self.relation_exists(table.schema,name) {
@@ -500,8 +531,9 @@ impl Engine {
             extra.include.push(i);
         }
         self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None,extra)?;
-        table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-        self.tables.insert(table.key(), table);
+        let key = table.key();
+        self.keep_table(table)?;
+        if !s.only { self.spread(&key)?; }
         Ok(result)
     }
 
@@ -515,6 +547,20 @@ impl Engine {
                 return Err(SqlError::new("42809", format!("\"{}\" is not an index", name)));
             }
             self.guard_index(schema,name)?;
+            let mut parts = Vec::new();
+            if let Some((t,x)) = self.tables.values().filter(|t| t.schema == schema).find_map(|t| t.indexes.iter().find(|x| &x.spec.name == name).map(|x| (t,x))) {
+                if let Some(parent) = &x.extra.parent {
+                    let mut e = SqlError::new("2BP01",format!("cannot drop index {} because index {} requires it",name,parent));
+                    e.hint = Some(format!("You can drop index {} instead.",parent));
+                    return Err(e);
+                }
+                if x.owner == Owner::None {
+                    let mut work = vec![(t.clone(),name.clone())];
+                    while let Some((t,n)) = work.pop() {
+                        for (child,n) in self.attached(&t,&n) { parts.push((child.key(),n.clone())); work.push((child,n)); }
+                    }
+                }
+            }
             if let Some(t)=self.tables.values().find(|t|t.schema==schema && t.indexes.iter().any(|x|&x.spec.name==name)) {
                 self.require_owner(t.oid,"index",name)?;
             }
@@ -534,6 +580,15 @@ impl Engine {
                 tx.drop_relation(oid)?;
                 table.save(tx)?;
                 self.counters.forget_index(oid);
+                for (key,n) in parts {
+                    let mut t = self.tables.get(&key).ok_or_else(invalid)?.clone();
+                    let Some(i) = t.indexes.iter().position(|x| x.spec.name == n) else { continue; };
+                    let oid = t.indexes.remove(i).oid;
+                    t.comments.remove(&(oid,0));
+                    self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.drop_relation(oid)?;
+                    self.counters.forget_index(oid);
+                    self.keep_table(t)?;
+                }
             } else if s.if_exists {
                 result = result.with_notice("NOTICE", SqlError::new("00000", format!("index \"{}\" does not exist, skipping", name)));
             } else {
@@ -571,9 +626,14 @@ impl Engine {
             let x = t.indexes.get_mut(n).ok_or_else(invalid)?;
             x.spec.name = id.name.clone();
             if x.owner==Owner::Primary { t.key_name = Some(id.name.clone()); }
+            self.relink(t.oid,&name.name,&id.name)?;
             "ALTER INDEX"
         } else {
             self.rebuild(&mut t,n)?;
+            for (child,index) in self.attached(&t,&name.name) {
+                let name = QualifiedName { name:index,schema:Some(self.space_name(child.schema).to_string()),position:0 };
+                self.alter_index(&name,None)?;
+            }
             "REINDEX"
         };
         t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;

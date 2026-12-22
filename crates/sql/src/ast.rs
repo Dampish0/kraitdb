@@ -37,7 +37,8 @@ pub enum Statement {
     CreateTable(CreateTable),
     DropTable(DropTable),
     Alter(QualifiedName, Alter),
-    Truncate(Vec<QualifiedName>, bool, bool),
+    /// The tables, RESTART IDENTITY, CASCADE, and which tables have ONLY.
+    Truncate(Vec<QualifiedName>, bool, bool, Vec<bool>),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -142,7 +143,8 @@ pub enum Alter {
     Cluster(Option<Ident>),
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
-    DropConstraint(Ident),
+    /// Whether it may be missing, and whether what depends on it goes too.
+    DropConstraint(Ident, bool, bool),
     Constraint(Constraint, bool),
     Validate(Ident),
     Default(Ident, Option<Expr>),
@@ -152,6 +154,55 @@ pub enum Alter {
     Drop(Ident, bool),
     RenameRelation(Ident),
     Rename(Ident, Ident),
+    /// The action, written with `ONLY`: partitions are left alone.
+    Only(Box<Alter>),
+    /// `ATTACH PARTITION p bound`.
+    Attach(QualifiedName, PartitionBound),
+    /// `DETACH PARTITION p [CONCURRENTLY | FINALIZE]`.
+    /// The flag is `CONCURRENTLY`.
+    Detach(QualifiedName,bool),
+    /// `ALTER INDEX i ATTACH PARTITION p`.
+    AttachIndex(QualifiedName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Strategy { Range, List, Hash }
+
+/// `PARTITION BY strategy (keys)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartitionBy {
+    pub strategy: Strategy,
+    /// Each key, and where it starts.
+    pub keys: Vec<(Expr,usize)>,
+    pub position: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RangeEnd { Min(usize), Max(usize), Value(Expr) }
+
+impl RangeEnd {
+    pub fn position(&self) -> usize {
+        match self { RangeEnd::Min(at) | RangeEnd::Max(at) => *at, RangeEnd::Value(e) => e.position }
+    }
+}
+
+/// What `FOR VALUES` or `DEFAULT` says of a partition, and where its first
+/// word (`IN`, `FROM`, `WITH` or `DEFAULT`) is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartitionBound {
+    Default(usize),
+    List(Vec<Expr>, usize),
+    Range(Vec<RangeEnd>, Vec<RangeEnd>, usize),
+    /// Modulus and remainder.
+    Hash(i64, i64, usize),
+}
+
+impl PartitionBound {
+    pub fn position(&self) -> usize {
+        match self {
+            PartitionBound::Default(at) | PartitionBound::List(_, at) | PartitionBound::Range(_, _, at) | PartitionBound::Hash(_, _, at) => *at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -210,7 +261,7 @@ pub struct Ident {
 }
 
 /// A possibly schema-qualified name, such as `t` or `public.t`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct QualifiedName {
     pub schema: Option<String>,
     pub name: String,
@@ -281,7 +332,7 @@ pub struct ColumnDef {
     pub default: Option<Expr>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CreateTable {
     pub unlogged: bool,
     pub primary_mode: Option<bool>,
@@ -294,6 +345,9 @@ pub struct CreateTable {
     pub primary_key: Option<Vec<Ident>>,
     pub key_name: Option<String>,
     pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
+    pub partition: Option<Box<PartitionBy>>,
+    /// `PARTITION OF`: the columns then have no types.
+    pub parent: Option<Box<(QualifiedName, PartitionBound)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -324,6 +378,8 @@ pub struct Access {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateIndex {
+    /// `ON ONLY`: not for the partitions.
+    pub only: bool,
     pub concurrently: bool,
     pub include: Vec<Ident>,
     pub predicate: Option<Expr>,
@@ -411,6 +467,8 @@ pub struct TableRef {
     /// The names of the relation's first columns when a stored definition was
     /// written, if they have changed. It doesn't see the columns after them.
     pub known: Vec<String>,
+    /// Written with `ONLY`: not its partitions.
+    pub only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

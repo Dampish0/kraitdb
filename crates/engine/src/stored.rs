@@ -12,6 +12,7 @@ pub(super) fn volatility_error(clause:&str) -> SqlError {
     let message = match clause {
         "index expression" => "functions in index expression must be marked IMMUTABLE",
         "index predicate" => "functions in index predicate must be marked IMMUTABLE",
+        "partition key expression" => "functions in partition key expression must be marked IMMUTABLE",
         _ => "generation expression is not immutable",
     };
     SqlError::new("42P17",message.to_string())
@@ -59,7 +60,7 @@ impl Table {
     pub fn stored(&self,e:&sql::Expr,clause:&'static str,column:Option<&ColumnDef>,db:literals::Session)
         -> Result<Bound,SqlError> {
         let name = QualifiedName { name:self.name.clone(),schema:None,position:0 };
-        let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new(), system_columns:0, known: Vec::new() };
+        let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new(), system_columns:0, known: Vec::new(), only: false };
         let scope = Scope::table(self,&r)?;
         let mut binder = Binder::new(Some(&scope),clause);
         binder.engine = db;

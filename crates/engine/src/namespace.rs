@@ -183,8 +183,10 @@ impl Engine {
                 let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
                 let on = format!("schema {}",system::quote(name));
                 let mut found = views::Cascade::default();
-                for (_,label,ids) in labels {
-                    found.add(label,&on);
+                // A partition goes with its table.
+                let under: Vec<u32> = members.iter().filter(|t| t.part.parent.as_ref().map_or(false,|p| gone.objects.contains(&p.0))).map(|t| t.oid).collect();
+                for (oid,label,ids) in labels {
+                    if !under.contains(&oid) { found.add(label,&on); }
                     for f in self.dependents_of(&ids,&gone)? { found.add(f.label,&f.on); }
                 }
                 found.finish(cascade,Some(&format!("schema {}",name)),&mut result)?;

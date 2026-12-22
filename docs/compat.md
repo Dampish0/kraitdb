@@ -154,7 +154,7 @@ queries and three from Unicode escape strings.
 
 The largest remaining groups include session settings (20) and
 `timestamptz` (10). DDL gaps include
-unlogged and partitioned tables and prepared statement
+unlogged tables and prepared statement
 diagnostics. Thirteen differences involve SQLSTATE 23505. rattleDB retains
 key DETAIL even where the older transcript omitted it.
 

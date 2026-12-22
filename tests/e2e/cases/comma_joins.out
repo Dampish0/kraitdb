@@ -1,0 +1,226 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+CREATE SCHEMA commaj;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+-- setup
+SET search_path = commaj;
+--
+(setup: output not checked)
+
+=== #3 (line 5)
+CREATE TABLE a (id int, x int, t text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+CREATE TABLE b (id bigint, aid int, v varchar(9));
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+CREATE TABLE c (bid int, w numeric);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+INSERT INTO a SELECT i, i % 7, 't' || i FROM generate_series(1, 300) i;
+--
+tag: INSERT 0 300
+
+=== #7 (line 9)
+INSERT INTO b SELECT i, i % 50, 'v' || (i % 9) FROM generate_series(1, 400) i;
+--
+tag: INSERT 0 400
+
+=== #8 (line 10)
+INSERT INTO c SELECT i % 60, i * 1.50 FROM generate_series(1, 200) i;
+--
+tag: INSERT 0 200
+
+=== #9 (line 11)
+INSERT INTO a VALUES (NULL, NULL, NULL);
+--
+tag: INSERT 0 1
+
+=== #10 (line 12)
+INSERT INTO b VALUES (NULL, NULL, NULL);
+--
+tag: INSERT 0 1
+
+=== #11 (line 13)
+SELECT count(*), sum(a.id), sum(b.id) FROM a, b WHERE a.id = b.aid;
+--
+columns: count (int8 20) | sum (int8 20) | sum (numeric 1700)
+row: 392 | 9800 | 78400
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT count(*) FROM a, b, c WHERE a.id = b.aid AND b.id = c.bid AND a.x < 3;
+--
+columns: count (int8 20)
+row: 86
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT count(*) FROM a, b, c WHERE a.id = b.aid AND c.bid = a.x AND b.v = 'v3';
+--
+columns: count (int8 20)
+row: 170
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT a.id, b.id, c.w FROM a, b, c WHERE a.id = b.aid AND b.id = c.bid AND a.x = 2 ORDER BY 1, 2, 3 LIMIT 8;
+--
+columns: id (int4 23) | id (int8 20) | w (numeric 1700)
+row: 2 | 2 | 3.00
+row: 2 | 2 | 93.00
+row: 2 | 2 | 183.00
+row: 2 | 2 | 273.00
+row: 2 | 52 | 78.00
+row: 2 | 52 | 168.00
+row: 2 | 52 | 258.00
+row: 9 | 9 | 13.50
+tag: SELECT 8
+
+=== #15 (line 17)
+SELECT count(*) FROM a, b WHERE a.id = b.aid OR a.id = 5;
+--
+columns: count (int8 20)
+row: 785
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT count(*) FROM a LEFT JOIN b ON a.id = b.aid AND b.v = 'v1', c WHERE c.bid = a.id;
+--
+columns: count (int8 20)
+row: 197
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT count(*) FROM a LEFT JOIN b ON a.id = b.aid, c WHERE b.id IS NULL AND c.bid = a.x;
+--
+columns: count (int8 20)
+row: 969
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT count(*) FROM a FULL JOIN b ON a.id = b.aid;
+--
+columns: count (int8 20)
+row: 653
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT count(*) FROM a RIGHT JOIN b ON a.id = b.aid;
+--
+columns: count (int8 20)
+row: 401
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT count(*) FROM a, LATERAL (SELECT * FROM b WHERE b.aid = a.id) q, c WHERE c.bid = q.id;
+--
+columns: count (int8 20)
+row: 194
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT count(*) FROM a, generate_series(1, a.x) g WHERE g = a.id;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT count(*) FROM a WHERE EXISTS (SELECT 1 FROM b, c WHERE b.aid = a.id AND c.bid = b.id);
+--
+columns: count (int8 20)
+row: 49
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT a.id, (SELECT sum(c.w) FROM b, c WHERE b.aid = a.id AND c.bid = b.id) FROM a WHERE a.id < 6 ORDER BY 1;
+--
+columns: id (int4 23) | sum (numeric 1700)
+row: 1 | 1045.50
+row: 2 | 1056.00
+row: 3 | 1066.50
+row: 4 | 1077.00
+row: 5 | 1087.50
+tag: SELECT 5
+
+=== #24 (line 26)
+SELECT count(*) FROM a, b b1, b b2 WHERE a.id = b1.aid AND b1.id = b2.aid;
+--
+columns: count (int8 20)
+row: 392
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT count(*) FROM (SELECT 1 AS k, NULL::int AS n UNION ALL SELECT 2, 3) s, (VALUES (1, 3), (2, 3), (NULL, NULL)) v(k, n) WHERE s.n = v.n;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT count(*) FROM a, b, c, a a2, b b2 WHERE a.id = 3 AND b.id = 4 AND c.bid = 5 AND a2.id = a.id AND b2.id = b.id;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #27 (line 29)
+UPDATE a SET x = 100 FROM b, c WHERE a.id = b.aid AND b.id = c.bid AND c.w > 100;
+--
+tag: UPDATE 49
+
+=== #28 (line 30)
+SELECT sum(x), count(*) FROM a;
+--
+columns: sum (int8 20) | count (int8 20)
+row: 5656 | 301
+tag: SELECT 1
+
+=== #29 (line 31)
+DELETE FROM a USING b WHERE a.id = b.aid AND b.v = 'v2';
+--
+tag: DELETE 44
+
+=== #30 (line 32)
+SELECT count(*) FROM a;
+--
+columns: count (int8 20)
+row: 257
+tag: SELECT 1
+
+=== #31 (line 33)
+CREATE INDEX ON b (aid);
+--
+tag: CREATE INDEX
+
+=== #32 (line 34)
+SELECT count(*), sum(b.id) FROM a, b WHERE a.id = b.aid;
+--
+columns: count (int8 20) | sum (numeric 1700)
+row: 40 | 8000
+tag: SELECT 1
+
+=== #33 (line 35)
+SELECT i.relname, t.relname, m.amname FROM pg_index x, pg_class i, pg_class t, pg_am m WHERE x.indexrelid = i.oid AND x.indrelid = t.oid AND i.relam = m.oid AND t.relname = 'b' AND t.relnamespace = 'commaj'::regnamespace;
+--
+columns: relname (name 19) | relname (name 19) | amname (name 19)
+row: b_aid_idx | b | btree
+tag: SELECT 1
+
+=== #34 (line 37)
+-- setup
+DROP SCHEMA commaj CASCADE;
+--
+(setup: output not checked)

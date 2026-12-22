@@ -451,9 +451,9 @@ impl Plan {
             depth += 6;
         }
         let base = self.base(engine)?;
-        let path = base.map(|t| self.path(&Execution::new(engine), t)).unwrap_or_default();
+        let path = match base { Some((t,only)) => self.path(&Execution::new(engine),t,only)?, None => access::Path::default() };
         if !self.sort.is_empty() && !path.ordered {
-            if let Some(table) = base { explain::sort(engine, lines, depth, table, &self.sort); }
+            if let Some((table,_)) = base { explain::sort(engine, lines, depth, table, &self.sort); }
             else { explain::node(lines, depth, "Sort"); }
             depth += 6;
         }
@@ -463,8 +463,8 @@ impl Plan {
             explain::node(lines, depth, if self.group.is_empty() { "Aggregate" } else { "HashAggregate" });
             depth += 6;
         }
-        if let Some(table) = base {
-            explain::scan(engine, lines, depth, table, &path, self.filter.as_ref());
+        if let Some((table,only)) = base {
+            explain::scan(engine, lines, depth, table, &path, self.filter.as_ref(), only);
         } else if self.inputs.is_empty() {
             explain::node(lines, depth, if self.set.is_some() { "SetOp" } else { "Result" });
         } else {
@@ -475,16 +475,16 @@ impl Plan {
     }
 
     /// Only a plain base relation can pass its ordering through projection.
-    fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
+    fn base<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table,bool)>, SqlError> {
         match self.inputs.as_slice() {
             [input] => input.base(engine),
             _ => Ok(None),
         }
     }
 
-    fn path<'a>(&self, engine: &Execution, table: &'a Table) -> access::Path<'a> {
+    fn path<'a>(&self, engine: &Execution<'a>, table: &'a Table, only: bool) -> Result<access::Path<'a>, SqlError> {
         let ordered = self.limit.is_some() && self.sets.is_empty() && self.windows.is_empty() && self.srfs.is_empty();
-        access::Path::choose(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] })
+        access::Path::over(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] }, only)
     }
 
     /// Whether it reads nothing of the queries around it.
@@ -523,7 +523,7 @@ impl Plan {
         self.execute(&nested,row).map(Arc::new)
     }
 
-    fn qualify(&self,e:&Execution,outer:&[Value],parts:&[(store::Tid,Row)]) -> Result<Option<Row>,SqlError> {
+    fn qualify(&self,e:&Execution,outer:&[Value],parts:&[(partitions::Spot,Row)]) -> Result<Option<Row>,SqlError> {
         let mut row = Vec::new();
         let mut source = parts.iter();
         for input in &self.inputs {
@@ -551,7 +551,7 @@ impl Plan {
         for mark in &self.marks {
             let t = db.input_table(mark.oid)?;
             let mode = if mark.mode == 0 { locks::ACCESS } else { locks::ROW_SHARE };
-            db.tx()?.relation(t.oid,mode,locks::WAIT,&t.name)?;
+            for t in if mark.only { vec![t] } else { db.tree(t) } { db.tx()?.relation(t.oid,mode,locks::WAIT,&t.name)?; }
             let select = db.row_filter_as(t,"select",false,mark.who)?;
             let update = if mark.mode != 0 { db.row_filter_as(t,"update",false,mark.who)? } else { None };
             filters.push((t,select,update));
@@ -561,27 +561,28 @@ impl Plan {
             for f in select.iter().chain(update.iter()) { if !f.passes(db,row)? { return Ok(false); } }
             Ok(true)
         };
-        let load = |n:usize| -> Result<Vec<(store::Tid,Row)>,SqlError> {
+        let load = |n:usize| -> Result<Vec<(partitions::Spot,Row)>,SqlError> {
             let (t,_,_) = filters.get(n).ok_or_else(scalar::bad)?;
+            let only = self.marks.get(n).map_or(false,|m| m.only);
             let path = match n {
-                0 if self.marks.len() == 1 => self.path(e,t),
-                0 => access::Path::choose(e,t,self.filter.as_ref(),&[]),
-                _ => access::Path::default(),
+                0 if self.marks.len() == 1 => self.path(e,t,only)?,
+                0 => access::Path::over(e,t,self.filter.as_ref(),&[],only)?,
+                _ => access::Path::over(e,t,None,&[],only)?,
             };
             let mut rows = Vec::new();
             let system = self.marks.get(n).map_or(0,|m| m.system);
-            path.scan(db,t,true,|tid,mut row| {
+            path.scan(db,t,true,|part,tid,mut row| {
                 db.check_cancel()?;
                 if keep(n,&row)? {
-                    system_columns::extend(&db.tx()?,t,system,tid,&mut row)?;
+                    system_columns::extend(&db.tx()?,part,system,tid,&mut row)?;
                     e.charge(&row)?;
-                    rows.push((tid,row));
+                    rows.push(((part.oid,tid),row));
                 }
                 Ok(true)
             })?;
             Ok(rows)
         };
-        let mut candidates: Vec<Vec<(store::Tid,Row)>> = vec![Vec::new()];
+        let mut candidates: Vec<Vec<(partitions::Spot,Row)>> = vec![Vec::new()];
         let mut first = 0usize;
         for input in &self.inputs {
             let part = input.tracked(e,outer,first,&load,&keep)?;
@@ -609,10 +610,11 @@ impl Plan {
         'candidate: for (mut parts,mut row,_) in ordered {
             db.check_cancel()?;
             let mut changed = false;
-            for (mark,(tid,values)) in self.marks.iter().zip(parts.iter_mut()) {
+            for (mark,((home,tid),values)) in self.marks.iter().zip(parts.iter_mut()) {
                 if mark.mode == 0 { continue; }
                 let t = db.input_table(mark.oid)?;
-                let Some((id,replacement)) = db.tx()?.lock_row(t.oid,*tid,mark.mode,mark.how,&t.name)?
+                let part = if *home == t.oid { t } else { db.input_table(*home)? };
+                let Some((id,replacement)) = db.tx()?.lock_row(part.oid,*tid,mark.mode,mark.how,&part.name)?
                     else { continue 'candidate; };
                 if let Some(mut new) = replacement {
                     for op in ["select","update"] {
@@ -620,7 +622,7 @@ impl Plan {
                             if !f.passes(db,&new)? { continue 'candidate; }
                         }
                     }
-                    system_columns::extend(&db.tx()?,t,mark.system,id,&mut new)?;
+                    system_columns::extend(&db.tx()?,part,mark.system,id,&mut new)?;
                     *values = new;
                     changed = true;
                 }
@@ -674,7 +676,7 @@ impl Plan {
         }
         let mut output = Vec::new();
         let base = self.base(engine.engine)?;
-        let path = base.map(|t| self.path(engine, t)).unwrap_or_default();
+        let path = match base { Some((t,only)) => self.path(engine,t,only)?, None => access::Path::default() };
         let sort = !self.sort.is_empty() && !path.ordered;
         let early = !self.with_ties && !grouped && self.windows.is_empty() && !sort && self.distinct.is_none();
         // Volatile targets such as nextval must see the final order and
@@ -744,11 +746,11 @@ impl Plan {
             }
             Ok(!early || output.len() < offset.saturating_add(limit))
         };
-        if let Some(table) = base {
+        if let Some((table,_)) = base {
             let system = self.inputs.first().map_or(0,join::Input::system_columns);
             if table.oid < 16384 {
                 let mut rows = engine.engine.system_rows(table)?;
-                if system != 0 { system_columns::computed(&mut rows); }
+                if system != 0 { system_columns::computed(table,&mut rows); }
                 for row in rows { if !consume(row)? { break; } }
             } else {
                 let calls = !engine.engine.objects.functions.is_empty() && (
@@ -761,9 +763,9 @@ impl Plan {
                 let who=self.inputs.first().and_then(|i|i.principal()).ok_or_else(no_transaction)?;
                 let policy=engine.engine.row_filter_as(table,"select",false,who)?;
                 let calls = calls || policy.as_ref().map_or(false,|f| f.can_call());
-                path.scan(engine.engine, table, calls, |tid, mut row| {
+                path.scan(engine.engine, table, calls, |part, tid, mut row| {
                     if let Some(f)=&policy { if !f.passes(engine.engine,&row)? { return Ok(true); } }
-                    if system != 0 { system_columns::extend(&engine.engine.tx()?,table,system,tid,&mut row)?; }
+                    if system != 0 { system_columns::extend(&engine.engine.tx()?,part,system,tid,&mut row)?; }
                     consume(row)
                 })?;
             }
@@ -778,7 +780,7 @@ impl Plan {
                         let rec = plan.recursive.as_ref().ok_or_else(scalar::bad)?;
                         rec.execute(plan.set.as_ref().ok_or_else(scalar::bad)?,engine,base,offset.saturating_add(limit))?
                     }
-                    _ => join::scan(engine, &self.inputs, outer)?,
+                    _ => join::scan(engine, &self.inputs, outer, self.filter.as_ref(), 0)?,
                 },
             };
             for row in source { if !consume(row)? { break; } }

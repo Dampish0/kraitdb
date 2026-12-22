@@ -184,7 +184,7 @@ impl Engine {
             Statement::RollbackTo(name) => self.savepoint(name,"ROLLBACK TO SAVEPOINT"),
             Statement::Sequence { name, alter, missing_ok, options } => self.sequence(name,*alter,*missing_ok,options),
             Statement::DropSequence(s) => self.drop_sequence(s),
-            Statement::Truncate(names, restart, cascade) => self.truncate(names,*restart,*cascade),
+            Statement::Truncate(names, restart, cascade, only) => self.truncate(names,*restart,*cascade,only),
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
             Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
             Statement::Discard(what) => self.discard(*what),

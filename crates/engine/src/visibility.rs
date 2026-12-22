@@ -5,7 +5,7 @@ use super::*;
 /// Only caller-visible columns may appear in an error. For a failing
 /// row PostgreSQL also includes columns targeted by this write. A unique
 /// key, in contrast, must be readable in its entirety.
-#[derive(Default)]
+#[derive(Default,Clone)]
 pub(crate) struct Visibility {
     pub(crate) all: bool,
     pub(crate) readable: BTreeSet<usize>,

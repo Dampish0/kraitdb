@@ -386,9 +386,8 @@ impl Engine {
         let table = self.lookup(&target.name)?;
         let execution = Execution::new(self);
         let (_,inputs) = join::bind_from(self,&Scope::default(),from,None)?;
-        let sources = join::scan(&execution,&inputs,&[])?;
         let mut pending = Vec::new();
-        let plan = access::Path::choose(&execution,table,filter.as_ref(),&[]);
+        let plan = access::Path::over(&execution,table,filter.as_ref(),&[],target.only)?;
         let calls = filter.as_ref().map_or(false, Bound::can_call) ||
             assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
         let policy = self.row_filter(table,op,false)?;
@@ -396,25 +395,36 @@ impl Engine {
         let calls = calls || policy.iter().chain(&read).any(|f| f.can_call());
         let system = if system_columns::carried(table,target.system_columns) { target.system_columns } else { 0 };
         // The target's row as the statement's expressions read it.
-        let read_row = |old: &Row, tid: Option<store::Tid>| -> Result<Row,SqlError> {
+        let read_row = |old: &Row, part: &Table, tid: Option<store::Tid>| -> Result<Row,SqlError> {
             let mut input = old.clone();
             if system != 0 {
                 match tid {
-                    Some(id) => system_columns::extend(&self.tx()?,table,system,id,&mut input)?,
+                    Some(id) => system_columns::extend(&self.tx()?,part,system,id,&mut input)?,
                     None => system_columns::absent(&mut input),
                 }
             }
             Ok(input)
         };
-        let key_change = assignments.map_or(true,|values|table.indexes.iter().any(|ix|
-            ix.unique() && ix.eligible() && values.iter().any(|(i,_)|ix.keys.contains(i))));
+        let mut blank = vec![Value::Null; table.columns.len()];
+        if system != 0 { system_columns::absent(&mut blank); }
+        let ahead = blank.len();
+        let mut sources = join::scan(&execution,&inputs,&[],filter.as_ref(),ahead)?;
+        for source in &mut sources { source.drain(..ahead.min(source.len())); }
+        let width = sources.first().map_or(0,Vec::len);
+        let lookup = join::Lookup::new(&execution,filter.as_ref(),&[],ahead,width,&sources)?;
+        let tables = if table.part.key.is_some() { self.leaves(table) } else { vec![table] };
+        // A row of a view is locked as the row of the table below it.
+        let below: BTreeMap<u32,&Table> = events.stored(self)?.into_iter().map(|t| (t.oid,t)).collect();
+        let key_change = assignments.map_or(true,|values|tables.iter().chain(below.values()).flat_map(|t|&t.indexes).any(|ix|
+            ix.unique() && ix.eligible() && values.iter().any(|(i,_)|events.beneath(*i).map_or(false,|i| ix.keys.contains(&i)))));
         let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
-        let mut collect = |tid,old:Row| -> Result<bool,SqlError> {
+        let mut collect = |part:&Table,home:u32,tid:Option<store::Tid>,old:Row| -> Result<bool,SqlError> {
             for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
             self.check_cancel()?;
-            for source in &sources {
+            let target = read_row(&old,part,tid)?;
+            for source in lookup.of(&execution,&target)?.iter().filter_map(|&n| sources.get(n)) {
                 self.check_cancel()?;
-                let mut input = read_row(&old,tid)?;
+                let mut input = target.clone();
                 input.extend(source.iter().cloned());
                 if let Some(f) = filter {
                     if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
@@ -424,13 +434,15 @@ impl Engine {
                 let mut old = old.clone();
                 let mut tid = tid;
                 if let Some(t) = tid {
-                    let Some((id,replacement)) = self.tx()?.lock_row(table.oid,t,mode,locks::WAIT,&table.name)?
+                    let held = below.get(&home).copied().unwrap_or(part);
+                    let Some((id,replacement)) = self.tx()?.lock_row(held.oid,t,mode,locks::WAIT,&held.name)?
                         else { return Ok(true); };
                     tid = Some(id);
                     if let Some(row) = replacement {
+                        let Some(row) = events.shown(self,row)? else { return Ok(true); };
                         old = row;
                         for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
-                        input = read_row(&old,tid)?;
+                        input = read_row(&old,part,tid)?;
                         input.extend(source.iter().cloned());
                         if let Some(f) = filter {
                             if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
@@ -441,15 +453,18 @@ impl Engine {
                     Some(values) => Some(self.assigned(&execution,values,&old,&input)?),
                     None => None,
                 };
-                pending.push((tid,old,new,source.clone()));
+                pending.push((tid.map(|id| (home,id)),old,new,source.clone()));
                 break;
             }
             Ok(true)
         };
         if table.view.is_some() {
-            for (tid,row) in events.view_rows(self)? { collect(tid,row)?; }
+            for (spot,row) in events.view_rows(self)? {
+                let Some((home,tid)) = spot else { collect(table,0,None,row)?; continue; };
+                collect(table,home,Some(tid),row)?;
+            }
         } else {
-            plan.scan(self,table,calls,|tid,row| collect(Some(tid),row))?;
+            plan.scan(self,table,calls,|part,tid,row| collect(part,part.oid,Some(tid),row))?;
         }
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
         for (tid,old,new,source) in pending {

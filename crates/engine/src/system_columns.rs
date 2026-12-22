@@ -1,4 +1,4 @@
-//! The system columns `ctid`, `xmin`, `cmin`, `xmax` and `cmax`: hidden
+//! The system columns `ctid`, `xmin`, `cmin`, `xmax`, `cmax` and `tableoid`: hidden
 //! slots after a table's own columns. A statement whose text names none of
 //! them gets no slots, so it pays nothing for them.
 
@@ -6,9 +6,9 @@ use super::*;
 use join::{Scope,Slot};
 
 /// Names, types and the wire type where it differs, in attribute order -1, -2, ...
-const COLUMNS: [(&str, Type, Option<u32>); 5] = [
+const COLUMNS: [(&str, Type, Option<u32>); 6] = [
     ("ctid",Type::Tid,None),("xmin",Type::Xid,None),("cmin",Type::Xid,Some(29)),
-    ("xmax",Type::Xid,None),("cmax",Type::Xid,Some(29))];
+    ("xmax",Type::Xid,None),("cmax",Type::Xid,Some(29)),("tableoid",Type::Int8,Some(26))];
 
 pub(crate) fn is_name(name: &str) -> bool { COLUMNS.iter().any(|c| c.0 == name) }
 
@@ -26,7 +26,7 @@ pub(crate) fn carried(table: &Table, uses: u8) -> bool {
 }
 
 pub(crate) fn slots(table: u32, alias: &str) -> Vec<Slot> {
-    COLUMNS.iter().zip([-1i16,-2,-3,-4,-5]).map(move |(&(name,ty,wire),number)| Slot {
+    COLUMNS.iter().zip([-1i16,-2,-3,-4,-5,-6]).map(move |(&(name,ty,wire),number)| Slot {
         wire, name: name.to_string(), table: alias.to_string(), ty, typmod: -1, origin: Some((table,number)),
     }).collect()
 }
@@ -59,17 +59,17 @@ pub(crate) fn find(scope: &Scope, table: Option<&str>, name: &str, at: usize) ->
 /// PostgreSQL counts line pointers from one.
 fn address(tid: store::Tid) -> Value { Value::Tid(tid.0,tid.1.saturating_add(1)) }
 
-fn push(row: &mut Row, address: Value, xmin: u32, xmax: u32) {
-    row.extend([address,Value::Xid(xmin),Value::Xid(0),Value::Xid(xmax),Value::Xid(0)]);
+fn push(row: &mut Row, table: &Table, address: Value, xmin: u32, xmax: u32) {
+    row.extend([address,Value::Xid(xmin),Value::Xid(0),Value::Xid(xmax),Value::Xid(0),Value::Int8(i64::from(table.oid))]);
 }
 
 /// The slots of a row that has no stored identity, such as a transition row.
 pub(crate) fn absent(row: &mut Row) { row.extend(std::iter::repeat(Value::Null).take(COLUMNS.len())); }
 
 /// Catalog rows are computed: they are numbered as they come and count as frozen.
-pub(crate) fn computed(rows: &mut [Row]) {
+pub(crate) fn computed(table: &Table, rows: &mut [Row]) {
     for (n,row) in rows.iter_mut().enumerate() {
-        push(row,address((0,u16::try_from(n).unwrap_or(u16::MAX))),2,0);
+        push(row,table,address((0,u16::try_from(n).unwrap_or(u16::MAX))),2,0);
     }
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn computed(rows: &mut [Row]) {
 pub(crate) fn extend(tx: &store::Txn, table: &Table, uses: u8, tid: store::Tid, row: &mut Row) -> Result<(),SqlError> {
     if !carried(table,uses) { return Ok(()); }
     if uses > 1 { tx.locator(table.oid,tid)?; }
-    push(row,address(tid),tx.stamp(table.oid,tid)?,0);
+    push(row,table,address(tid),tx.stamp(table.oid,tid)?,0);
     Ok(())
 }
 
@@ -89,6 +89,6 @@ pub(crate) fn written(tx: &store::Txn, table: &Table, uses: u8, tid: store::Tid,
     if uses > 1 { tx.locator(table.oid,tid)?; }
     let xid = tx.row_xid()?;
     let xmax = if deleted.is_some() || replaced { xid } else { 0 };
-    push(row,address(tid),deleted.unwrap_or(xid),xmax);
+    push(row,table,address(tid),deleted.unwrap_or(xid),xmax);
     Ok(())
 }

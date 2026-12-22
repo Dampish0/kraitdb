@@ -42,9 +42,17 @@ create table iso_hash(k int, exclude using hash (k with =));
 create table iso_late(r int4range, exclude using gist (r with &&) deferrable initially deferred);
 create table iso_a(k int primary key, v int);
 create table iso_b(k int primary key, v int);
-create table iso_c(k int primary key, v int)
+create table iso_c(k int primary key, v int);
+create view iso_view as select k, v as amount from iso_a where v < 100;
+create table iso_part(k int primary key, v int) partition by range (k);
+create table iso_part1 partition of iso_part for values from (0) to (10);
+create table iso_part2 partition of iso_part for values from (10) to (20);
+create view iso_over as select k, v from iso_part where v < 100;
+create table iso_trig(k int primary key, v int);
+create function iso_bump() returns trigger language plpgsql as $$ begin new.v := new.v + 1; return new; end $$;
+create trigger iso_bump before update on iso_trig for each row execute function iso_bump()
 """
-CLEAN = ("drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
+CLEAN = ("drop view iso_view; drop view iso_over; drop table iso_part; drop table iso_trig; drop function iso_bump(); drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
          "drop table iso_pair; drop sequence iso_counter; drop role iso_reader; drop sequence iso_seq; "
          "drop table iso_serial; drop table iso_ident; drop table iso_room; drop table iso_hash; drop table iso_late; "
          "drop table iso_a; drop table iso_b; drop table iso_c")
@@ -52,6 +60,7 @@ RESET = ("delete from iso_room; delete from iso_hash; delete from iso_late; inse
          "delete from iso_defer; delete from iso_child; delete from iso_pair; "
          "insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden'); "
          "delete from iso_a; delete from iso_b; delete from iso_c; "
+         "delete from iso_part; delete from iso_trig; insert into iso_part values (1,40),(11,40); insert into iso_trig values (1,40); "
          "insert into iso_a values (1,40); insert into iso_b values (1,60); insert into iso_c values (1,50)")
 VISIBLE = "select k,v from iso_pair where k<10 order by k"
 BALANCE = "select sum(v) from iso_pair where k<10"
@@ -229,6 +238,7 @@ def schedules():
     yield from counters()
     yield from upserts()
     yield from merges()
+    yield from layers()
     yield from cursors()
     yield from xids()
     yield from waits()
@@ -427,6 +437,29 @@ def merges():
             yield f"merge/{label}/first/{decision}", [("r", level), ("s", level), ("s", PAIR), ("r", add),
                 ("s", "@wait update iso_pair set v=v+100 where k=1"), ("r", decision), ("s", "@drain"),
                 ("s", PAIR), ("s", "commit"), ("w", PAIR)]
+
+
+def layers():
+    """Writes through a view, to a partitioned table and to a table with a
+    trigger wait for the row below, and then see its newest version."""
+    for name, column, table in (("iso_view", "amount", "iso_a"), ("iso_over", "v", "iso_part"),
+                                ("iso_part", "v", "iso_part"), ("iso_trig", "v", "iso_trig")):
+        look = f"select k,v from {table} order by k"
+        add = f"update {name} set {column}={column}+1 where k=1 returning {column}"
+        seconds = [("update", add), ("filter", f"delete from {name} where {column}=40 returning k"),
+                   ("delete", f"delete from {name} where k=1"),
+                   ("join", f"update {name} set {column}={name}.{column}+b.v from iso_b b where {name}.k=b.k returning {name}.{column}"),
+                   ("merge", f"merge into {name} t using (values(1,2)) s(k,v) on t.k=s.k when matched then update set {column}=t.{column}+s.v")]
+        firsts = [("update", add), ("away", f"update {table} set v=500 where k=1"), ("delete", f"delete from {table} where k=1")]
+        for label, level in (("rc", "begin"), ("rr", RR)):
+            for decision in ("commit", "rollback"):
+                for kind, first in firsts:
+                    for what, second in seconds:
+                        if kind != "update" and what not in ("update", "merge"):
+                            continue
+                        yield f"layer/{name}/{label}/{kind}/{what}/{decision}", [("r", level), ("s", level), ("s", look),
+                            ("r", first), ("s", "@wait " + second), ("r", decision), ("s", "@drain"),
+                            ("s", "commit"), ("w", look)]
 
 
 def xids():

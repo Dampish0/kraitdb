@@ -1,4 +1,4 @@
-//! FROM namespaces and nested-loop joins. Physical slots for qualified names
+//! FROM namespaces and joins, by lookup of equal values or else as nested loops. Physical slots for qualified names
 //! survive USING. A separate list describes unqualified references and star order.
 
 use super::*;
@@ -351,8 +351,9 @@ enum Source {
     Lateral(Box<query::Plan>),
     Cte(usize),
     // Pin both the input and the principal selected at its rewrite layer,
-    // and what its rows carry of the system columns.
-    Table(u32,u32,u8),
+    // what its rows carry of the system columns, and whether ONLY keeps
+    // the rows of its partitions out.
+    Table(u32,u32,u8,bool),
     Derived(Box<query::Plan>),
 }
 
@@ -430,18 +431,22 @@ impl Source {
         let scope = Scope::table(t,r)?;
         let system = if system_columns::carried(t,r.system_columns) { r.system_columns } else { 0 };
         if engine.defining_view.get() {
-            return Ok((scope,Source::Table(t.oid,engine.uid(),system)));
+            return Ok((scope,Source::Table(t.oid,engine.uid(),system,r.only)));
         }
         engine.table_right(t,"select",&[])?;
         if let Some(v) = &t.view {
             if !v.materialized { return Ok((scope,Source::Derived(Box::new(engine.expand(t.oid,v)?)))); }
             if !v.populated { return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name))); }
         }
-        if engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&t.oid) {
+        // A partitioned table has no rows of its own.
+        let empty = r.only && t.part.key.is_some();
+        if !empty && engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&t.oid) {
             return Ok((scope,Source::Prior(t.oid,engine.relation_role(),system)));
         }
-        if let Some(image) = engine.image(t.oid,system)? { return Ok((scope,Source::Before(t.oid,engine.relation_role(),system,image))); }
-        Ok((scope,Source::Table(t.oid,engine.relation_role(),system)))
+        if let Some(image) = if empty { None } else { engine.image(t.oid,system)? } {
+            return Ok((scope,Source::Before(t.oid,engine.relation_role(),system,image)));
+        }
+        Ok((scope,Source::Table(t.oid,engine.relation_role(),system,r.only)))
     }
 
     fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
@@ -477,7 +482,7 @@ impl Source {
             Source::Lateral(plan) => plan.execute(engine,outer),
             Source::Cte(id) => engine.cte(*id),
             Source::Before(id,who,system,image) => {
-                let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system).rows(engine,outer); };
+                let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system,false).rows(engine,outer); };
                 let db = engine.engine;
                 let table = db.input_table(*id)?;
                 let filter = db.row_filter_as(table,"select",false,*who)?;
@@ -493,29 +498,62 @@ impl Source {
                 }
                 Ok(rows)
             }
-            Source::Table(id,who,system) => {
+            Source::Table(id,who,system,only) => {
                 let mut rows = Vec::new();
                 let db = engine.engine;
                 let table = db.input_table(*id)?;
                 if table.oid < 16384 {
                     let mut rows = db.system_rows(table)?;
-                    if *system != 0 { system_columns::computed(&mut rows); }
+                    if *system != 0 { system_columns::computed(table,&mut rows); }
                     return Ok(rows);
                 }
                 let filter=db.row_filter_as(table,"select",false,*who)?;
-                let stored = table.scan(&db.tx()?, db.cancel.as_deref())?;
-                for (tid, mut row) in stored {
-                    db.check_cancel()?;
-                    if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
-                    system_columns::extend(&db.tx()?,table,*system,tid,&mut row)?;
-                    engine.charge(&row)?;
-                    rows.push(row);
+                for part in if *only { vec![table] } else { db.leaves(table) } {
+                    let stored = part.scan(&db.tx()?, db.cancel.as_deref())?;
+                    for (tid, mut row) in stored {
+                        db.check_cancel()?;
+                        if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
+                        system_columns::extend(&db.tx()?,part,*system,tid,&mut row)?;
+                        engine.charge(&row)?;
+                        rows.push(row);
+                    }
                 }
                 Ok(rows)
             }
             // Without LATERAL it still sees the queries around this one.
             Source::Derived(plan) => plan.execute(engine, if plan.alone() { &[] } else { outer }),
         }
+    }
+}
+
+/// Index lookups of the right side's rows, by a value of the left's.
+struct Probe<'a> {
+    table: &'a Table,
+    parts: Vec<(&'a Table,&'a index::Index)>,
+    /// The right side's column, and its type.
+    column: usize,
+    ty: Type,
+    /// The left side's.
+    slot: usize,
+    system: u8,
+}
+
+impl Probe<'_> {
+    fn find(&self, db: &Engine, tx: &store::Txn, left: &[Value], mut found: impl FnMut(partitions::Spot,Row) -> Result<(),SqlError>)
+        -> Result<(),SqlError> {
+        let Some(v) = left.get(self.slot).filter(|v| !v.is_null()).and_then(|v| access::compatible(v.clone(),self.ty)) else { return Ok(()); };
+        let values = [v];
+        let key = btree::Bound::Included(&values);
+        for (table,index) in &self.parts {
+            tx.range(index.oid,key,key,btree::Direction::Forward,|_,tid| {
+                db.check_cancel()?;
+                let mut row = access::fetch(tx,table,tid)?;
+                system_columns::extend(tx,table,self.system,tid,&mut row)?;
+                found((table.oid,tid),row)?;
+                Ok(true)
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -536,7 +574,7 @@ struct Step {
 enum Side { Left, Right }
 
 fn sides(b: &Bound,width: usize) -> u8 {
-    if let Kind::Column(i) = b.kind { return if i < width { 1 } else { 2 }; }
+    if let Kind::Column(i) | Kind::WireColumn(i,_) = b.kind { return if i < width { 1 } else { 2 }; }
     b.children().iter().fold(0,|mask,c| mask | sides(c,width))
 }
 
@@ -639,11 +677,11 @@ impl Step {
 
     /// A direct equality can drive the right relation. Keep the full
     /// join predicate for residuals, NULLs and USING projections.
-    fn probe<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table, &'a index::Index, usize, u8)>, SqlError> {
+    fn probe<'a>(&self, engine: &'a Engine) -> Result<Option<Probe<'a>>, SqlError> {
         if self.on.as_ref().map_or(false, Bound::can_call) && !engine.objects.functions.is_empty() { return Ok(None); }
         if !matches!(self.kind, JoinKind::Left | JoinKind::Inner) { return Ok(None); }
-        let (table,who,system) = match &self.right {
-            Source::Table(id,who,system) => (engine.input_table(*id)?,*who,*system),
+        let (table,who,system,only) = match &self.right {
+            Source::Table(id,who,system,only) => (engine.input_table(*id)?,*who,*system,*only),
             _ => return Ok(None),
         };
         if engine.protected_as(table,who) { return Ok(None); }
@@ -656,8 +694,8 @@ impl Step {
                 let left = x.min(y);
                 if left >= self.left_width { continue; }
                 if let Some(i) = x.max(y).checked_sub(self.left_width) {
-                    if let Some(index) = table.indexes.iter().find(|idx| idx.extra.predicate.is_none() && idx.extra.access.is_none() && idx.keys.first() == Some(&i)) {
-                        return Ok(Some((table, index, left, system)));
+                    if let (Some(parts),Some(c)) = (access::led(engine,table,i,only),table.columns.get(i)) {
+                        return Ok(Some(Probe { table, parts, column: i, ty: c.ty, slot: left, system }));
                     }
                 }
             }
@@ -677,29 +715,21 @@ impl Step {
             }
             return Ok(joined);
         }
-        let (table, index, slot, system) = match self.probe(engine.engine)? {
+        let probe = match self.probe(engine.engine)? {
             Some(p) => p,
             None => return self.execute(engine, outer, left, &self.right.rows(engine,outer)?),
         };
         let tx = engine.engine.tx()?;
-        let col = index.spec.columns.first().ok_or_else(no_transaction)?;
         let mut output = Vec::new();
         for row in left {
             engine.engine.check_cancel()?;
             let start = output.len();
-            if let Some(v) = row.get(slot).filter(|v| !v.is_null()).and_then(|v| access::compatible(v.clone(), col.ty)) {
-                let values = [v];
-                let key = btree::Bound::Included(&values);
-                tx.range(index.oid, key, key, btree::Direction::Forward, |_, tid| {
-                    engine.engine.check_cancel()?;
-                    let mut joined = row.clone();
-                    let mut right = access::fetch(&tx, table, tid)?;
-                    system_columns::extend(&tx,table,system,tid,&mut right)?;
-                    joined.extend(right);
-                    if let Some(r) = self.combine(engine, outer, joined, None)? { engine.charge(&r)?; output.push(r); }
-                    Ok(true)
-                })?;
-            }
+            probe.find(engine.engine, &tx, row, |_, right| {
+                let mut joined = row.clone();
+                joined.extend(right);
+                if let Some(r) = self.combine(engine, outer, joined, None)? { engine.charge(&r)?; output.push(r); }
+                Ok(())
+            })?;
             if self.kind == JoinKind::Left && output.len() == start {
                 let mut padded = row.clone();
                 padded.extend(std::iter::repeat(Value::Null).take(self.right_width));
@@ -733,9 +763,12 @@ impl Step {
     fn execute(&self, engine: &Execution, outer: &[Value], left: &[Row], right: &[Row]) -> Result<Vec<Row>, SqlError> {
         let mut output = Vec::new();
         let mut matched = vec![false; right.len()];
+        let lookup = Lookup::new(engine,self.on.as_ref(),&self.pairs,self.left_width,self.right_width,right)?;
         for a in left {
+            engine.engine.check_cancel()?;
             let mut found = false;
-            for (b, hit) in right.iter().zip(matched.iter_mut()) {
+            for &n in lookup.of(engine,a)? {
+                let (Some(b),Some(hit)) = (right.get(n),matched.get_mut(n)) else { continue; };
                 engine.engine.check_cancel()?;
                 let mut row = a.clone();
                 row.extend_from_slice(b);
@@ -767,6 +800,7 @@ impl Step {
 
 #[derive(Debug,Clone,PartialEq)]
 pub(super) struct RowMark {
+    pub only: bool,
     pub system: u8,
     pub oid:u32,
     pub who:u32,
@@ -779,6 +813,8 @@ pub(super) struct RowMark {
 pub(super) struct Input {
     first: Source,
     steps: Vec<Step>,
+    /// How many columns its rows have.
+    width: usize,
 }
 
 impl Input {
@@ -792,10 +828,10 @@ impl Input {
 
     pub fn access(&self,db:&Engine) -> Result<(),SqlError> {
         for src in std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right)) {
-            if let Source::Table(id,..) = src {
+            if let Source::Table(id,_,_,only) = src {
                 if *id >= 16384 {
-                    let t = db.input_table(*id)?;
-                    db.tx()?.relation(*id,locks::ACCESS,locks::WAIT,&t.name)?;
+                    let table = db.input_table(*id)?;
+                    for t in if *only { vec![table] } else { db.tree(table) } { db.tx()?.relation(t.oid,locks::ACCESS,locks::WAIT,&t.name)?; }
                 }
             }
         }
@@ -804,7 +840,7 @@ impl Input {
 
     /// Rebuild one inner join from its original inputs with any updated
     /// lock targets substituted. USING projections are recomputed too.
-    pub fn rejoin<'a>(&self,engine:&Execution,outer:&[Value],parts:&mut impl Iterator<Item=&'a (store::Tid,Row)>)
+    pub fn rejoin<'a>(&self,engine:&Execution,outer:&[Value],parts:&mut impl Iterator<Item=&'a (partitions::Spot,Row)>)
         -> Result<Option<Row>,SqlError> {
         let mut row = parts.next().ok_or_else(no_transaction)?.1.clone();
         for step in &self.steps {
@@ -821,31 +857,23 @@ impl Input {
     /// filtered candidates of source `n` in FROM order, `keep` filters a
     /// probed row the same way.
     pub fn tracked(&self,e:&Execution,outer:&[Value],first:usize,
-        load:&dyn Fn(usize)->Result<Vec<(store::Tid,Row)>,SqlError>,
+        load:&dyn Fn(usize)->Result<Vec<(partitions::Spot,Row)>,SqlError>,
         keep:&dyn Fn(usize,&Row)->Result<bool,SqlError>)
-        -> Result<Vec<(Vec<(store::Tid,Row)>,Row)>,SqlError> {
+        -> Result<Vec<(Vec<(partitions::Spot,Row)>,Row)>,SqlError> {
         let db = e.engine;
-        let mut part: Vec<(Vec<(store::Tid,Row)>,Row)> = load(first)?.into_iter()
+        let mut part: Vec<(Vec<(partitions::Spot,Row)>,Row)> = load(first)?.into_iter()
             .map(|(tid,row)| (vec![(tid,row.clone())],row)).collect();
         let mut at = first;
         for step in &self.steps {
             at = at.checked_add(1).ok_or_else(no_transaction)?;
             let mut next = Vec::new();
             match step.probe(db)? {
-                Some((table,index,slot,system)) => {
+                Some(probe) => {
                     let tx = db.tx()?;
-                    let col = index.spec.columns.first().ok_or_else(no_transaction)?;
                     for (parts,row) in &part {
                         db.check_cancel()?;
-                        let Some(v) = row.get(slot).filter(|v| !v.is_null())
-                            .and_then(|v| access::compatible(v.clone(), col.ty)) else { continue; };
-                        let values = [v];
-                        let key = btree::Bound::Included(&values);
-                        tx.range(index.oid,key,key,btree::Direction::Forward,|_,tid| {
-                            db.check_cancel()?;
-                            let mut right = access::fetch(&tx,table,tid)?;
-                            if !keep(at,&right)? { return Ok(true); }
-                            system_columns::extend(&tx,table,system,tid,&mut right)?;
+                        probe.find(db,&tx,row,|tid,right| {
+                            if !keep(at,&right)? { return Ok(()); }
                             let mut joined = row.clone();
                             joined.extend_from_slice(&right);
                             if let Some(r) = step.combine(e,outer,joined,None)? {
@@ -854,7 +882,7 @@ impl Input {
                                 p.push((tid,right));
                                 next.push((p,r));
                             }
-                            Ok(true)
+                            Ok(())
                         })?;
                     }
                 }
@@ -891,7 +919,7 @@ impl Input {
             return Err(SqlError::new("0A000","row locking is not supported on outer joins".to_string()));
         }
         for (src,r) in sources.zip(refs) {
-            let Source::Table(oid,who,system) = src else {
+            let Source::Table(oid,who,system,only) = src else {
                 return Err(SqlError::new("0A000","row locking requires a base table".to_string()));
             };
             let t = db.input_table(*oid)?;
@@ -907,7 +935,7 @@ impl Input {
                 if c.nowait { how = locks::NOWAIT; }
                 else if c.skip && how == locks::WAIT { how = locks::SKIP; }
             }
-            out.push(RowMark { oid:*oid,who:*who,mode,how,system:*system });
+            out.push(RowMark { oid:*oid,who:*who,mode,how,system:*system,only:*only });
         }
         Ok(())
     }
@@ -927,16 +955,16 @@ impl Input {
     /// this input, so no additional SELECT or view expansion is needed.
     pub fn target(table:&Table,who:u32,system:u8) -> Self {
         let system = if system_columns::carried(table,system) { system } else { 0 };
-        Self { first:Source::Table(table.oid,who,system), steps:Vec::new() }
+        Self { first:Source::Table(table.oid,who,system,false), steps:Vec::new(),width:0 }
     }
 
     /// What the first source's rows carry of the system columns.
     pub fn system_columns(&self) -> u8 {
-        match &self.first { Source::Table(_,_,system) => *system, _ => 0 }
+        match &self.first { Source::Table(_,_,system,_) => *system, _ => 0 }
     }
 
     pub fn principal(&self) -> Option<u32> {
-        match &self.first { Source::Table(_,who,_) => Some(*who), _ => None }
+        match &self.first { Source::Table(_,who,..) => Some(*who), _ => None }
     }
 
     pub fn projection(&mut self) -> Option<&mut query::Plan> {
@@ -945,9 +973,10 @@ impl Input {
         }
         None
     }
-    pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<&'a Table>, SqlError> {
+    /// The one table this reads, and whether without its partitions.
+    pub fn base<'a>(&self, engine: &'a Engine) -> Result<Option<(&'a Table,bool)>, SqlError> {
         if self.steps.is_empty() {
-            if let Source::Table(id,..) = &self.first { return Ok(Some(engine.input_table(*id)?)); }
+            if let Source::Table(id,_,_,only) = &self.first { return Ok(Some((engine.input_table(*id)?,*only))); }
         }
         Ok(None)
     }
@@ -956,12 +985,22 @@ impl Input {
         if self.steps.is_empty() && depth == 0 {
             if let Source::Derived(p) = &self.first { return p.explain(engine,lines); }
         }
-        let label = |source: &Source| match source {
-            Source::Table(id,..) | Source::Before(id,..) => format!("Seq Scan on {}", engine.input_table(*id).map_or("",|t|t.name.as_str())),
-            Source::Function(_) => "Function Scan".to_string(),
-            Source::Sequence(_) => "Sequence Scan".to_string(),
-            Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan".to_string(),
-            Source::Lateral(_) | Source::Derived(_) => "Subquery Scan".to_string(),
+        let show = |lines: &mut Vec<String>, depth: usize, source: &Source| -> Result<(),SqlError> {
+            let label = match source {
+                Source::Table(id,..) | Source::Before(id,..) => {
+                    let only = matches!(source,Source::Table(_,_,_,true));
+                    let table = engine.input_table(*id)?;
+                    let path = access::Path::over(&Execution::new(engine),table,None,&[],only)?;
+                    explain::scan(engine,lines,depth,table,&path,None,only);
+                    return Ok(());
+                }
+                Source::Function(_) => "Function Scan",
+                Source::Sequence(_) => "Sequence Scan",
+                Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan",
+                Source::Lateral(_) | Source::Derived(_) => "Subquery Scan",
+            };
+            explain::node(lines,depth,label);
+            Ok(())
         };
         for step in self.steps.iter().rev() {
             let kind = match step.kind {
@@ -971,19 +1010,23 @@ impl Input {
             explain::node(lines, depth, kind);
             depth = depth.saturating_add(6);
         }
-        explain::node(lines, depth, &label(&self.first));
+        show(lines, depth, &self.first)?;
         for step in &self.steps {
-            if let Some((table, idx, slot, _)) = step.probe(engine)? {
-                explain::node(lines, depth, &format!("Index Scan using {} on {}", idx.spec.name, table.name));
-                if let Source::Table(id,..) = &self.first {
-                    let first=engine.input_table(*id)?;
-                    if let (Some(a), Some(b)) = (first.columns.get(slot),
-                        idx.keys.first().and_then(|&i| table.columns.get(i))) {
-                        lines.push(format!("{}  Index Cond: ({} = {}.{})", " ".repeat(depth), b.name, first.name, a.name));
+            if let Some(p) = step.probe(engine)? {
+                let many = p.parts.len() > 1;
+                if many { explain::node(lines, depth, "Append"); }
+                let depth = if many { depth.saturating_add(6) } else { depth };
+                for (n,(table,idx)) in p.parts.iter().enumerate() {
+                    explain::node(lines, depth, &format!("Index Scan using {} on {}", idx.spec.name, explain::part(p.table,table,n,many)));
+                    if let Source::Table(id,..) = &self.first {
+                        let first=engine.input_table(*id)?;
+                        if let (Some(a), Some(b)) = (first.columns.get(p.slot),table.columns.get(p.column)) {
+                            lines.push(format!("{}  Index Cond: ({} = {}.{})", " ".repeat(depth), b.name, first.name, a.name));
+                        }
                     }
                 }
             } else {
-                explain::node(lines, depth, &label(&step.right));
+                show(lines, depth, &step.right)?;
             }
             depth = depth.saturating_sub(6);
         }
@@ -1021,20 +1064,133 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
             let (rhs, right) = Source::bind(engine, &join.table, &context)?;
             steps.push(Step::bind(engine, &mut local, outer, rhs, right, join)?);
         }
+        let width = local.columns.len();
         scope.append(local)?;
-        inputs.push(Input { first, steps });
+        inputs.push(Input { first, steps, width });
     }
     Ok((scope, inputs))
 }
 
-pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Result<Vec<Row>, SqlError> {
-    let mut rows = vec![Vec::new()];
+/// Finds the rows of the right side that can match a row of the left one,
+/// by the values that a condition says must be equal.
+pub(super) struct Lookup<'a> {
+    /// What must be equal, of the left and of the right side.
+    keys: Vec<(&'a Bound,&'a Bound)>,
+    places: BTreeMap<Vec<u8>,Vec<usize>>,
+    /// Every row, when no such values are known.
+    every: Vec<usize>,
+}
+
+impl<'a> Lookup<'a> {
+    /// `on` and `pairs` read `left` columns followed by those of `rows`.
+    pub fn new(engine: &Execution, on: Option<&'a Bound>, pairs: &'a [(Bound,Bound,bool)], left: usize, width: usize, rows: &[Row]) -> Result<Lookup<'a>,SqlError> {
+        let mut lookup = Lookup { keys:Vec::new(),places:BTreeMap::new(),every:Vec::new() };
+        // Looking a few rows up costs more than comparing them.
+        if rows.len() > 4 && !on.map_or(false,Bound::can_call) { lookup.keys = Self::equal(on,pairs,left,left.saturating_add(width)); }
+        if lookup.keys.is_empty() {
+            lookup.every = (0..rows.len()).collect();
+            return Ok(lookup);
+        }
+        for (n,b) in rows.iter().enumerate() {
+            engine.engine.check_cancel()?;
+            let mut row = vec![Value::Null; left];
+            row.extend_from_slice(b);
+            if let Some(key) = Self::key(engine,lookup.keys.iter().map(|k| k.1),&row)? { lookup.places.entry(key).or_default().push(n); }
+        }
+        Ok(lookup)
+    }
+
+    fn equal(on: Option<&'a Bound>, pairs: &'a [(Bound,Bound,bool)], left: usize, end: usize) -> Vec<(&'a Bound,&'a Bound)> {
+        let mut all: Vec<(&'a Bound,&'a Bound)> = pairs.iter().map(|(a,b,_)| (a,b)).collect();
+        for term in access::terms(on) {
+            if let Kind::Cmp(bind::CmpOp::Eq,a,b) = &term.kind { all.push((&**a,&**b)); }
+        }
+        all.into_iter().filter(|(a,b)| a.ty == b.ty && quiet(a) && quiet(b)).filter_map(|(a,b)| {
+            let (x,y) = (span(a)?,span(b)?);
+            if x.1 < left && y.0 >= left && y.1 < end { return Some((a,b)); }
+            if y.1 < left && x.0 >= left && x.1 < end { return Some((b,a)); }
+            None
+        }).collect()
+    }
+
+    /// `None` when a part is NULL, which equals nothing.
+    fn key<'b>(engine: &Execution, parts: impl Iterator<Item=&'b Bound>, row: &[Value]) -> Result<Option<Vec<u8>>,SqlError> {
+        let mut key = Vec::new();
+        for b in parts {
+            let v = eval(engine,b,row,&[])?;
+            if v.is_null() { return Ok(None); }
+            catalog::encode_key_part(&v,&mut key);
+        }
+        Ok(Some(key))
+    }
+
+    /// The places of the rows that `row` of the left side has to be compared with.
+    pub fn of(&self, engine: &Execution, row: &[Value]) -> Result<&[usize],SqlError> {
+        if self.keys.is_empty() { return Ok(self.every.as_slice()); }
+        let key = Self::key(engine,self.keys.iter().map(|k| k.0),row)?;
+        Ok(key.and_then(|k| self.places.get(&k)).map_or(&[][..],Vec::as_slice))
+    }
+}
+
+/// Whether `b` can be evaluated early, on rows the statement would otherwise
+/// have dropped: it always gives the same value, and it cannot fail.
+fn quiet(b: &Bound) -> bool {
+    let fits = match &b.kind {
+        Kind::Const(_) | Kind::Param(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Cmp(..) | Kind::Distinct { .. }
+        | Kind::And(..) | Kind::Or(..) | Kind::Not(_) | Kind::IsNull { .. } | Kind::IsBool { .. } | Kind::InList { .. } => true,
+        Kind::Stable(..) => return true,
+        Kind::Cast { operand, .. } => matches!((operand.ty,b.ty),
+            (Type::Int2,Type::Int4 | Type::Int8) | (Type::Int4,Type::Int8) | (Type::Varchar | Type::Bpchar,Type::Text)),
+        _ => false,
+    };
+    fits && b.children().into_iter().all(quiet)
+}
+
+/// The first and the last column that `b` reads itself.
+fn span(b: &Bound) -> Option<(usize,usize)> {
+    if let Kind::Column(i) | Kind::WireColumn(i,_) = b.kind { return Some((i,i)); }
+    b.children().into_iter().filter_map(span).reduce(|x,y| (x.0.min(y.0),x.1.max(y.1)))
+}
+
+/// The rows for which every term is true, each read as if it followed
+/// `skip` other columns.
+fn passing(engine: &Execution, rows: Vec<Row>, skip: usize, terms: &[&Bound]) -> Result<Vec<Row>,SqlError> {
+    if terms.is_empty() { return Ok(rows); }
+    let mut kept = Vec::new();
+    for row in rows {
+        engine.engine.check_cancel()?;
+        let shifted = if skip == 0 { None } else {
+            let mut r = vec![Value::Null; skip];
+            r.extend_from_slice(&row);
+            Some(r)
+        };
+        let mut pass = true;
+        for t in terms {
+            if !is_true(&eval(engine,t,shifted.as_ref().unwrap_or(&row),&[])?) { pass = false; break; }
+        }
+        if pass { kept.push(row); }
+    }
+    Ok(kept)
+}
+
+/// The rows of `inputs` side by side, after `ahead` columns that the caller
+/// has not filled in yet. Parts of `filter` leave rows out as soon as their
+/// columns are there; the caller still has to apply all of it.
+pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value], filter: Option<&Bound>, ahead: usize) -> Result<Vec<Row>, SqlError> {
+    let total = inputs.iter().fold(ahead,|n,i| n.saturating_add(i.width));
+    let mut terms: Vec<(&Bound,usize,usize)> = access::terms(filter).into_iter().filter(|t| quiet(t))
+        .filter_map(|t| span(t).map(|(a,b)| (t,a,b))).filter(|t| t.1 >= ahead && t.2 < total).collect();
+    let mut rows = vec![vec![Value::Null; ahead]];
+    let mut left = ahead;
     for (i, input) in inputs.iter().enumerate() {
+        let width = left.saturating_add(input.width);
+        let ready: Vec<_> = terms.iter().filter(|t| t.2 < width).copied().collect();
+        terms.retain(|t| t.2 >= width);
         // Functions on the right of a comma can reference earlier inputs.
         if input.first.lateral() && (i > 0 || !outer.is_empty()) {
             let mut product = Vec::new();
             for a in &rows {
-                let mut context = a.clone();
+                let mut context = a.get(ahead..).unwrap_or_default().to_vec();
                 context.extend_from_slice(outer);
                 let mut part = input.first.rows(engine,&context)?;
                 for step in &input.steps {
@@ -1047,28 +1203,39 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
                     product.push(row);
                 }
             }
-            rows = product;
+            let all: Vec<_> = ready.iter().map(|t| t.0).collect();
+            rows = passing(engine,product,0,&all)?;
+            left = width;
             continue;
+        }
+        let conjunction = |own: bool| ready.iter().filter(|t| own || t.1 < left).map(|t| t.0.clone())
+            .reduce(|a,b| Bound::new(Kind::And(Box::new(a),Box::new(b)),Type::Bool,0));
+        let mut step = Step { kind:JoinKind::Inner,right:Source::Cte(0),left_width:left,right_width:input.width,
+            on:None,pairs:Vec::new(),marks:Vec::new() };
+        if i > 0 && input.steps.is_empty() {
+            if let Source::Table(id,who,system,only) = &input.first {
+                step.right = Source::Table(*id,*who,*system,*only);
+                step.on = conjunction(true);
+                if step.probe(engine.engine)?.is_some() {
+                    rows = step.join(engine,outer,&rows)?;
+                    left = width;
+                    continue;
+                }
+            }
         }
         let mut part = input.first.rows(engine,outer)?;
         for step in &input.steps {
             part = step.join(engine, outer, &part)?;
         }
-        if i == 0 {
+        let own: Vec<_> = ready.iter().filter(|t| t.1 >= left).map(|t| t.0).collect();
+        part = passing(engine,part,left,&own)?;
+        if left == 0 {
             rows = part;
         } else {
-            let mut product = Vec::new();
-            for a in &rows {
-                for b in &part {
-                    engine.engine.check_cancel()?;
-                    let mut row = a.clone();
-                    row.extend_from_slice(b);
-                    engine.charge(&row)?;
-                    product.push(row);
-                }
-            }
-            rows = product;
+            step.on = conjunction(false);
+            rows = step.execute(engine,outer,&rows,&part)?;
         }
+        left = width;
     }
     Ok(rows)
 }

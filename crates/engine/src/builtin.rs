@@ -22,6 +22,7 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "current_schema"|"current_catalog"|"pg_encoding_to_char"|"cast_name" => (19,64),
         "current_schemas" => (1003,-1),
         "pg_my_temp_schema" => (26,4),
+        "pg_partition_root" => (2205,4),
         _ => (cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1,4),
     })
 }
@@ -35,8 +36,9 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_get_triggerdef",1|2) | ("catalog_byte",2) | ("set_config",3) => Text,
         ("pg_get_ruledef",1|2) | ("pg_get_viewdef",1|2) | ("current_setting",1|2) | ("format_type",2) | ("pg_get_indexdef",1|3) |
         ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char"|"pg_tablespace_location",1) |
+        ("pg_get_partkeydef"|"pg_get_partition_constraintdef",1) |
         ("obj_description",1|2) | ("col_description"|"shobj_description",2) => Text,
-        ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace",1) |
+        ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace"|"pg_partition_root",1) |
         ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size"|"pg_database_size",1) => Int8,
         ("pg_stat_get_numscans"|"pg_stat_get_tuples_returned"|"pg_stat_get_tuples_fetched"|"pg_stat_get_tuples_inserted"|"pg_stat_get_tuples_updated"|
          "pg_stat_get_tuples_deleted"|"pg_stat_get_tuples_hot_updated"|"pg_stat_get_tuples_newpage_updated"|"pg_stat_get_live_tuples"|
@@ -54,6 +56,19 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_column_is_updatable",3) | ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
         _ => return None,
     })
+}
+
+/// Arguments of type `regclass`, which text converts to. A literal's name is
+/// looked up now, so that the error has its position.
+pub(super) fn relation_args(db: Option<&Engine>,args: Vec<Bound>) -> Result<Vec<Bound>,SqlError> {
+    let mut out = Vec::new();
+    for b in args {
+        if b.ty != Type::Unknown && !b.ty.is_text() || matches!(b.kind,Kind::Const(N)) { out.push(b); continue; }
+        if let (Some(db),Kind::Const(S(name))) = (db,&b.kind) { db.literal_oid("regclass",name,b.pos)?; }
+        let pos = b.pos;
+        out.push(Bound::new(Kind::Call("cast_regclass".to_string(),vec![b]),Type::Int8,pos));
+    }
+    Ok(out)
 }
 
 fn number(v: &Value) -> Option<i64> {
@@ -373,6 +388,11 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_relation_is_publishable" => B(db.tables.values().any(|t| t.oid == oid)),
         "format_type" => S(db.type_label(oid).or_else(|| format_type(oid,a.get(1).and_then(number))).unwrap_or_else(|| "???".to_string())),
         "pg_get_expr" => v.clone(),
+        "pg_partition_root" => db.lineage(oid).last().map_or(N,|&o| L(i64::from(o))),
+        "pg_get_partkeydef" => db.tables.values().find(|t| t.oid == oid)
+            .and_then(|t| t.part.key.as_ref().map(|k| partitions::key_text(db,t,k))).map_or(N,S),
+        "pg_get_partition_constraintdef" => db.tables.values().find(|t| t.oid == oid)
+            .and_then(|t| db.partition_check(t)).map_or(N,S),
         "pg_get_indexdef"|"pg_get_constraintdef" => {
             for t in db.tables.values() {
                 if name=="pg_get_constraintdef" {

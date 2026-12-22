@@ -831,7 +831,9 @@ impl<'a> Binder<'a> {
                     found = Some(oid);
                 }
             }
-            if let Some(oid) = found {
+            // A partitioned table's rows each know their partition.
+            let varies = |oid| self.engine.map_or(false,|db| db.tables.values().any(|t| t.oid == oid && t.part.key.is_some()));
+            if let Some(oid) = found.filter(|&oid| !varies(oid)) {
                 let v = Bound::new(Kind::Const(Value::Int8(i64::from(oid))),Type::Int8,at);
                 return Ok(Bound::new(Kind::Call("cast_oid".to_string(),vec![v]),Type::Int8,at));
             }
@@ -1366,7 +1368,7 @@ impl<'a> Binder<'a> {
             return self.pinned_call(&pin,args,at);
         }
         if name=="random" && args.is_empty() && matches!(self.clause,
-            "column generation expression"|"index expression"|"index predicate") {
+            "column generation expression"|"index expression"|"index predicate"|"partition key expression") {
             return Err(crate::stored::volatility_error(self.clause));
         }
         if name == "merge_action" && args.is_empty() && !star {
@@ -1631,6 +1633,7 @@ impl<'a> Binder<'a> {
             return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);
         }
         if let Some(ty) = crate::builtin::signature(name,bound.len()) {
+            if name == "pg_partition_root" { bound = crate::builtin::relation_args(self.engine,bound)?; }
             return Ok(Bound::new(Kind::Call(name.to_string(),bound),ty,pos));
         }
         match (name, bound.len()) {

@@ -37,6 +37,7 @@ impl<'a> Parser<'a> {
                 if if_not_exists { self.expect_kw("not")?; self.expect_kw("exists")?; }
                 let name = if self.is_kw("on") && !if_not_exists { None } else { Some(self.col_id()?.name) };
                 self.expect_kw("on")?;
+                let only = self.eat_kw("only");
                 let table = self.qualified_name()?;
                 let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
                 self.expect(&TokenKind::LParen)?;
@@ -63,7 +64,7 @@ impl<'a> Parser<'a> {
                 let predicate = self.where_clause()?;
                 let access = if method == "btree" && opclasses.iter().all(Option::is_none) { None }
                     else { Some(Box::new(Access { method, opclasses, options, ..Access::default() })) };
-                Ok(Statement::CreateIndex(CreateIndex { concurrently, name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
+                Ok(Statement::CreateIndex(CreateIndex { only, concurrently, name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
             }
             Some("table") => self.table_statement(false),
             Some("temp") | Some("temporary") | Some("global") | Some("local") => {
@@ -105,6 +106,10 @@ impl<'a> Parser<'a> {
         if self.is_kw("sequence") { return self.sequence(true); }
         if self.eat_kw("index") {
             let name = self.qualified_name()?;
+            if self.eat_kw("attach") {
+                self.expect_kw("partition")?;
+                return Ok(Statement::Alter(name,Alter::AttachIndex(self.qualified_name()?)));
+            }
             self.expect_kw("rename")?;
             self.expect_kw("to")?;
             return Ok(Statement::Alter(name,Alter::RenameIndex(self.col_id()?)));
@@ -113,8 +118,10 @@ impl<'a> Parser<'a> {
         let view = self.eat_kw("view");
         if materialized && !view { return Err(self.unexpected()); }
         if !view && !self.eat_kw("table") { return Err(unsupported("ALTER", at)); }
-        self.eat_kw("only");
+        if self.eat_kw("if") { self.expect_kw("exists")?; return Err(unsupported("ALTER TABLE IF EXISTS", at)); }
+        let only = self.eat_kw("only");
         let table = self.qualified_name()?;
+        if !only && self.is_op("*") { self.bump(); }
         if self.eat_kw("owner") {
             self.expect_kw("to")?;
             if view { return Ok(Statement::ViewOwner(table,materialized,self.label()?)); }
@@ -172,7 +179,14 @@ impl<'a> Parser<'a> {
                 } else { Alter::Add(self.column_def(&table, false)?) }
             }
         } else if self.eat_kw("drop") {
-            if self.eat_kw("constraint") { Alter::DropConstraint(self.col_id()?) }
+            if self.eat_kw("constraint") {
+                let missing = self.eat_kw("if");
+                if missing { self.expect_kw("exists")?; }
+                let name = self.col_id()?;
+                let cascade = self.eat_kw("cascade");
+                if !cascade { self.eat_kw("restrict"); }
+                Alter::DropConstraint(name,missing,cascade)
+            }
             else {
                 self.eat_kw("column");
                 let skip = self.eat_kw("if");
@@ -182,6 +196,15 @@ impl<'a> Parser<'a> {
                 if !cascade { self.eat_kw("restrict"); }
                 if skip { Alter::DropExisting(col,cascade) } else { Alter::Drop(col,cascade) }
             }
+        } else if self.eat_kw("attach") {
+            self.expect_kw("partition")?;
+            Alter::Attach(self.qualified_name()?, self.partition_bound()?)
+        } else if self.eat_kw("detach") {
+            self.expect_kw("partition")?;
+            let name = self.qualified_name()?;
+            let concurrently = self.eat_kw("concurrently");
+            if !concurrently { self.eat_kw("finalize"); }
+            Alter::Detach(name,concurrently)
         } else if self.eat_kw("validate") {
             self.expect_kw("constraint")?;
             Alter::Validate(self.col_id()?)
@@ -235,6 +258,7 @@ impl<'a> Parser<'a> {
         if view || !self.eat(&TokenKind::Comma) { break; }
         }
         let action = if actions.len()==1 { actions.pop().ok_or_else(||self.unexpected())? } else { Alter::Multiple(actions) };
+        let action = if only && !view { Alter::Only(Box::new(action)) } else { action };
         Ok(if view { Statement::AlterView(table, action) } else { Statement::Alter(table, action) })
     }
 

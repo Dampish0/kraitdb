@@ -15,19 +15,22 @@ pub(crate) fn row_type(relation: u32) -> u32 {
 /// PostgreSQL implements both sides of an FK with internal triggers.
 /// psql and pg_dump use this flag to decide whether to query constraints.
 pub(crate) fn has_triggers(db:&Engine,t:&Table) -> bool {
-    db.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid) ||
+    // A partition has a copy of the row triggers above it.
+    let above: Vec<u32> = db.above(t).into_iter().map(|t| t.oid).collect();
+    db.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid || tr.row && above.contains(&tr.table_oid)) ||
         t.rules.iter().any(|r| matches!(r.test,constraints::Test::Foreign(_))) ||
-        !db.incoming(&t.key()).is_empty()
+        std::iter::once(t).chain(db.above(t)).any(|t| !db.incoming(&t.key()).is_empty())
 }
 
 pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>) {
     let (oid,name,kind,n,am) = match index {
-        Some(x) => (x.oid,x.spec.name.as_str(),"i",x.keys.len().saturating_add(x.extra.include.len()),
+        Some(x) => (x.oid,x.spec.name.as_str(),if t.part.key.is_some() {"I"} else {"i"},x.keys.len().saturating_add(x.extra.include.len()),
             x.extra.access.as_ref().map_or(403,|a| a.method.oid())),
         None => {
             let kind = match &t.view {
                 Some(v) if v.materialized => "m",
                 Some(_) => "v",
+                None if t.part.key.is_some() => "p",
                 None => layout(t.oid).map_or("r",|v| v.0),
             };
             (t.oid,t.name.as_str(),kind,t.columns.len(),if matches!(kind,"r"|"m") { 2 } else { 0 })
@@ -38,7 +41,10 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
         Some(s) if matches!(kind,"r"|"i"|"m") => (if kind=="i" { s.relpages.min(1) } else { s.relpages },f64::from(s.reltuples)),
         _ => (0,-1.0),
     };
+    let parent = index.map_or(t.part.parent.is_some(),|x| x.extra.parent.is_some());
+    let bound = match (&t.part.parent,index) { (Some((_,span)),None) => text(&partitions::span_text(db,span)), _ => N };
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
+        ("relispartition",B(parent)),("relpartbound",bound),("relhassubclass",B(t.part.key.is_some() && !db.partitions(t).is_empty())),
         ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(db.owner_id(t.oid))),
         ("reloptions",if kind=="v" && t.view.as_ref().map_or(false,|v|v.invoker) {
             types::arrays::strings(vec![Some("security_invoker=true".to_string())]).unwrap_or(N)
@@ -49,11 +55,11 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
         ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(pages)),
         ("reltuples",Value::Float8(tuples)),("relallvisible",I(0)),("reltoastrelid",id(0)),
         ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else if t.unlogged { "u" } else { "p" })),
-        ("relnatts",num(n)),("relchecks",num(if index.is_some() {0} else {t.rules.iter().filter(|r| matches!(r.test,constraints::Test::Check(_))).count()})),("relispopulated",B(t.view.as_ref().map_or(true,|v| v.populated))),("relhasrules",B(t.view.is_some())),("relreplident",text(if matches!(kind,"r"|"m") {"d"} else {"n"})),
+        ("relnatts",num(n)),("relchecks",num(if index.is_some() {0} else {t.rules.iter().filter(|r| matches!(r.test,constraints::Test::Check(_))).count()})),("relispopulated",B(t.view.as_ref().map_or(true,|v| v.populated))),("relhasrules",B(t.view.is_some())),("relreplident",text(if matches!(kind,"r"|"m"|"p") {"d"} else {"n"})),
         ("relhastriggers",B(index.is_none() && oid>=16384 && has_triggers(db,t))),("relrewrite",id(0))]);
 }
 
-pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool) {
+pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool,inherited: bool) {
     let at = n.saturating_add(1);
     let (ty,len) = wire(oid,column_number(n)).unwrap_or((if c.domain == 0 { c.ty.oid() } else {
             // A column of an array of a domain has the domain's array type.
@@ -66,7 +72,7 @@ pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &Column
         ("attlen",I(i32::from(len))),("attcacheoff",I(-1)),("atttypmod",I(c.typmod())),("attndims",I(i32::from(c.dimensions))),
         ("attbyval",B(matches!(len,1|2|4|8))),("attalign",text(align)),("attstorage",text(storage)),
         ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && (c.default.is_some() || c.generated.is_some()) && c.identity.is_none())),
-        ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text(if !index && c.generated.is_some() {"s"} else {""})),("attislocal",B(true)),("attinhcount",I(0)),
+        ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text(if !index && c.generated.is_some() {"s"} else {""})),("attislocal",B(!inherited)),("attinhcount",I(i32::from(inherited))),
         ("attcollation",id(if c.ty.is_text() { 100 } else { 0 }))]);
 }
 
@@ -92,11 +98,11 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
     match rows.table.name.as_str() {
         "pg_class" => class(db,rows,t,Some(x)),
         "pg_attribute" => for (n,&k) in x.keys.iter().chain(&x.extra.include).enumerate() {
-            if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true); }
+            if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true,false); }
             else if let Some((e,b)) = x.extra.expressions.get(&n) {
                 let name = match &e.kind { ExprKind::Function { name,.. }=>name.clone(),_=>"expr".to_string() };
                 attribute(db,rows,x.oid,n,&ColumnDef {generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
-                    dimensions:0,max_length:None,not_null:false,default:None},true);
+                    dimensions:0,max_length:None,not_null:false,default:None},true,false);
             }
         }
         "pg_indexes" => rows.push(&[("schemaname",text(db.space_name(t.schema))),("tablename",text(&t.name)),
@@ -115,7 +121,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
                 ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(db,e)).map_or(N,Value::Text)),
                 ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisclustered",B(x.extra.clustered)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
-                ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
+                ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(db.index_whole(t,x))),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
                 ("indclass",vector(Type::Int8,&classes.join(" "))),
                 ("indcollation",vector(Type::Int8,&collations.join(" ")))]);
@@ -124,9 +130,9 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("connamespace",id(t.schema)),("contype",text(if opts.exclude {"x"} else if x.owner==Owner::Primary { "p" } else { "u" })),
             ("condeferrable",B(opts.mode.is_some())),("condeferred",B(opts.mode==Some(true))),
             ("convalidated",B(true)),("conrelid",id(t.oid)),("contypid",id(0)),("conindid",id(x.oid)),
-            ("conparentid",id(0)),("confrelid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),
+            ("conparentid",id(db.up(x.oid).unwrap_or(0))),("confrelid",id(0)),("conislocal",B(x.extra.parent.is_none())),("coninhcount",I(i32::from(x.extra.parent.is_some()))),
             ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
-            ("connoinherit",B(true)),("conkey",text(&format!("{{{}}}",keys.join(",")))),
+            ("connoinherit",B(x.extra.parent.is_none())),("conkey",text(&format!("{{{}}}",keys.join(",")))),
             ("conexclop",if opts.exclude { text(&methods::exclusion_operators(t,x)) } else { N })]),
         _ => {}
     }
@@ -333,9 +339,11 @@ pub(crate) fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlEr
             ("condeferrable",B(mode.is_some())),("condeferred",B(mode==Some(true))),
             ("is_deferrable",yn(mode.is_some())),("initially_deferred",yn(mode==Some(true))),("enforced",yn(true))]);
         if view=="table_constraints" { rows.push(&fields); continue; }
+        let above = db.parent(t).and_then(|p| db.model(p,r)).map(|p| p.oid);
         fields.extend([("oid",id(r.oid)),("conname",text(&r.name)),("connamespace",id(t.schema)),
             ("contype",text(if fk {"f"} else {"c"})),("convalidated",B(r.valid)),("conrelid",id(t.oid)),
-            ("contypid",id(0)),("conparentid",id(0)),("conislocal",B(true)),("coninhcount",I(0)),("connoinherit",B(fk))]);
+            ("contypid",id(0)),("conparentid",id(above.filter(|_| fk).unwrap_or(0))),("conislocal",B(above.is_none())),("coninhcount",I(i32::from(above.is_some()))),
+            ("connoinherit",B(fk && above.is_none() && t.part.key.is_none()))]);
         match &r.test {
             constraints::Test::Check(expr) => {
                 if !matches!(view,"pg_constraint"|"check_constraints") { continue; }
