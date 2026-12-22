@@ -64,6 +64,24 @@ pub const WAIT:u8 = 0;
 pub const NOWAIT:u8 = 1;
 pub const SKIP:u8 = 2;
 
+/// Lock owners from here up stand in for prepared transactions, which no
+/// session owns. Backends' process IDs stay below.
+pub const STAND_IN: u32 = 3_000_000_000;
+pub const STAND_IN_SPAN: u32 = 1_000_000_000;
+
+/// Whether a lock owner is a prepared transaction.
+pub fn stands_in(owner: u32) -> bool { owner >= STAND_IN }
+
+/// A row lock of a prepared transaction by the row's address, so that it can
+/// be taken again when the published image gives the row a new identity.
+#[derive(Clone)]
+pub struct Pinned {
+    pub rel: u32,
+    pub tid: Tid,
+    pub key: Option<(u32,Vec<u8>)>,
+    pub mode: u8,
+}
+
 pub trait Check: Send + Sync {
     fn check(&self) -> Result<(),SqlError>;
 }
@@ -103,6 +121,7 @@ struct State {
     waiting: BTreeMap<u32,(Resource,u8,Arc<Condvar>)>,
     /// Transaction IDs of sessions that have one, for pg_locks.
     xids: BTreeMap<u32,u64>,
+    pinned: BTreeMap<u32,Vec<Pinned>>,
 }
 
 impl State {
@@ -154,6 +173,27 @@ impl State {
         }
     }
 
+    /// Grant without asking, once: the grant was compatible when it was made.
+    fn grant(&mut self,owner:u32,r:&Resource,mode:u8) {
+        if !self.queues.get(r).map_or(false,|q|q.held.contains(&(owner,mode))) {
+            self.hold(owner,r,mode,false);
+        }
+    }
+
+    /// Lock the pinned rows under the identities `image` gives them.
+    fn repin(&mut self,image:&SnapshotGuard) {
+        let mut grants = Vec::new();
+        for (&owner,rows) in &self.pinned {
+            for row in rows {
+                let moved = row.key.as_ref().and_then(|(index,key)|image.key_tid(*index,key));
+                if let Some(id) = image.row_id(row.rel,moved.unwrap_or(row.tid)) {
+                    grants.push((owner,Resource::Row(row.rel,id.generation,id.slot),row.mode));
+                }
+            }
+        }
+        for (owner,r,mode) in grants { self.grant(owner,&r,mode); }
+    }
+
     fn remove(&mut self,r:&Resource,pid:u32,held:Option<u8>) {
         if let Some(q) = self.queues.get_mut(r) {
             match held {
@@ -185,6 +225,11 @@ impl Manager {
     }
 
     pub fn publish(&self,image:Option<SnapshotGuard>) {
+        // Before anyone can see the new identities.
+        if let Some(image) = &image {
+            let mut state = self.lock();
+            if !state.pinned.is_empty() { state.repin(image); }
+        }
         *self.image.lock().unwrap_or_else(|e|e.into_inner()) = image;
     }
 
@@ -200,10 +245,53 @@ impl Manager {
     /// Record `pid`'s transaction ID until `end`.
     pub fn own(&self,pid:u32,xid:u64) { self.lock().xids.insert(pid,xid); }
 
+    /// The transaction-level grants of `pid`.
+    pub fn held(&self,pid:u32) -> Vec<(Resource,u8)> {
+        self.lock().history.get(&pid).map_or_else(Vec::new,|log|
+            log.iter().filter(|(r,_)|*r != Resource::Table(0)).cloned().collect())
+    }
+
+    /// Whether `pid` holds an advisory lock on one object both for its
+    /// session and for its transaction.
+    pub fn doubly_held(&self,pid:u32) -> bool {
+        let state = self.lock();
+        let (Some(session),Some(xact)) = (state.session.get(&pid),state.xact.get(&pid)) else { return false };
+        xact.iter().any(|(r,_)|session.keys().any(|(s,_)|s == r))
+    }
+
+    /// Give the transaction locks of `pid` to the stand-in `owner`. Its
+    /// session locks stay.
+    pub fn hand_over(&self,pid:u32,owner:u32) {
+        let mut state = self.lock();
+        let log = state.history.remove(&pid).unwrap_or_default();
+        for (r,m) in &log {
+            if let Some(q) = state.queues.get_mut(r) {
+                for held in &mut q.held { if *held == (pid,*m) { held.0 = owner; } }
+            }
+        }
+        state.history.insert(owner,log);
+        if let Some(set) = state.xact.remove(&pid) { state.xact.insert(owner,set); }
+        if let Some(xid) = state.xids.remove(&pid) { state.xids.insert(owner,xid); }
+    }
+
+    /// The locks of a prepared transaction: `locks` are granted if `owner`
+    /// does not hold them yet, and `rows` follow the published image.
+    pub fn stand_in(&self,owner:u32,xid:u64,locks:Vec<(Resource,u8)>,rows:Vec<Pinned>) -> Result<(),SqlError> {
+        let image = self.latest()?;
+        let mut state = self.lock();
+        for (r,mode) in locks { state.grant(owner,&r,mode); }
+        state.xids.insert(owner,xid);
+        state.pinned.insert(owner,rows);
+        if let Some(image) = image { state.repin(&image); }
+        Ok(())
+    }
+
     /// Release everything `pid` holds at the end of its transaction.
     pub fn end(&self,pid:u32) {
         self.rewind(pid,0);
-        self.lock().xids.remove(&pid);
+        let mut state = self.lock();
+        state.xids.remove(&pid);
+        state.pinned.remove(&pid);
     }
 
     /// Sessions with a transaction ID, as pg_locks reports them.

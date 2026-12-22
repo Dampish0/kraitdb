@@ -61,6 +61,7 @@ use syscat::metadata;
 mod bind;
 mod params;
 mod snapshot;
+mod prepared;
 mod copy;
 pub use params::{parameter_type, Description, Schema};
 pub use snapshot::Effects;

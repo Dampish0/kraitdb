@@ -31,6 +31,8 @@ pub struct Temporary {
     next: u32,
     objects: BTreeMap<u32,Relation>,
     undo: Vec<Undo>,
+    /// The transaction in progress used a temporary relation.
+    used: std::cell::Cell<bool>,
 }
 
 /// Temporary OIDs are at least this, above every durable one.
@@ -44,6 +46,11 @@ fn exhausted() -> SqlError { SqlError::new("54000","temporary relation limit exc
 
 impl Temporary {
     pub fn contains(&self, id: u32) -> bool { self.objects.contains_key(&id) }
+    pub(super) fn touch(&self) { self.used.set(true); }
+    /// The transaction is over.
+    pub fn untouch(&self) { self.used.set(false); }
+    /// Whether the transaction in progress used a temporary relation.
+    pub fn touched(&self) -> bool { self.used.get() || !self.undo.is_empty() }
     pub(super) fn mark(&self) -> usize { self.undo.len() }
     pub fn commit(&mut self) { self.undo.clear(); }
     pub fn create(&mut self) -> Result<u32,SqlError> {

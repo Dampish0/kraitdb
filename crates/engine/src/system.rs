@@ -289,6 +289,12 @@ impl Engine {
             }
             "pg_available_extensions" | "pg_available_extension_versions" => self.available_extension_rows(&mut rows),
             "pg_stat_statements" | "pg_stat_statements_info" => self.statement_rows(&mut rows),
+            "pg_prepared_xacts" => for p in self.store()?.prepared() {
+                let owner = self.sec().roles.get(&p.owner).map_or(N,|r| text(&r.name));
+                let database = self.sec().databases.get(&p.database).map_or(N,|d| text(&d.name));
+                rows.push(&[("transaction",i64::try_from(p.xid).map_or(N,Value::Int8)),("gid",text(&p.gid)),
+                    ("prepared",stamp(p.at)),("owner",owner),("database",database)]);
+            }
             "pg_stat_ssl" => {
                 let suite = &self.settings.cipher;
                 let bits = if suite.contains("AES_128") {128} else {256};
@@ -306,7 +312,7 @@ impl Engine {
                         ("classid",l.advisory.map_or(N,|a| id(a.0))),("objid",l.advisory.map_or(N,|a| id(a.1))),
                         ("objsubid",l.advisory.map_or(N,|a| I(i32::from(a.2)))),
                         ("relation",l.rel.map(id).unwrap_or(N)),("page",l.slot.map(I).unwrap_or(N)),
-                        ("transactionid",xid),("pid",I(l.pid as i32)),("mode",text(locks::name(l.mode))),
+                        ("transactionid",xid),("pid",if locks::stands_in(l.pid) { N } else { I(l.pid as i32) }),("mode",text(locks::name(l.mode))),
                         ("granted",B(l.granted)),("fastpath",B(false))]);
                 }
             }

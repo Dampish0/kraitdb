@@ -13,7 +13,10 @@ use crate::snapshot::Meter;
 use locks::{Client,Resource};
 use types::Value;
 
-enum Change {
+/// One logical edit: `Row(relation, address, is an insert, new values)` and
+/// `Pair(relation, index, address, key, is an addition)`.
+#[derive(Clone)]
+pub enum Change {
     Row(u32,Tid,bool,Option<Vec<Value>>),
     Pair(u32,u32,Tid,Vec<Value>,bool),
 }
@@ -23,7 +26,7 @@ pub(crate) struct Writes {
     pub enabled: bool,
     base: Option<SnapshotGuard>,
     pub edits: Vec<(CommandId,Edit)>,
-    log: Vec<Change>,
+    pub(crate) log: Vec<Change>,
     /// Estimated bytes of each `edits`/`log` pair, charged to `meter`.
     sizes: Vec<usize>,
     bytes: usize,
@@ -205,6 +208,8 @@ impl Txn {
         if let Some(l) = &self.locks {
             if !self.temp.contains(oid) {
                 l.acquire(Resource::Table(oid),mode,how,name)?;
+            } else {
+                self.temp.touch();
             }
         }
         Ok(())
@@ -406,22 +411,29 @@ impl Txn {
             }
             let Some(change) = self.private.log.get(n) else { break; };
             writer.journal.command = self.private.edits.get(n).ok_or_else(corrupt)?.0;
-            match change {
-                Change::Row(rel,t,insert,row) => {
-                    let tid = moved.get(&(*rel,*t)).copied().unwrap_or(*t);
-                    if let Some(values) = row {
-                        let physical = if *insert { writer.insert(*rel,values)? }
-                            else { writer.update(*rel,tid,values)? };
-                        moved.insert((*rel,*t),physical);
-                    } else { writer.delete(*rel,tid)?; }
-                }
-                Change::Pair(heap,index,t,key,add) => {
-                    let tid = moved.get(&(*heap,*t)).copied().unwrap_or(*t);
-                    if !writer.index_edit(*index,key,tid,*add)? { return Err(corrupt()); }
-                }
-            }
+            writer.apply_change(&mut moved,change)?;
         }
         if marks.next().is_some() { return Err(corrupt()); }
+        Ok(())
+    }
+
+    /// Apply one logical edit to this physical writer. `moved` holds the
+    /// rows that are no longer at the address the log names them by.
+    pub(crate) fn apply_change(&mut self,moved:&mut BTreeMap<(u32,Tid),Tid>,change:&Change) -> Result<(),SqlError> {
+        match change {
+            Change::Row(rel,t,insert,row) => {
+                let tid = moved.get(&(*rel,*t)).copied().unwrap_or(*t);
+                if let Some(values) = row {
+                    let physical = if *insert { self.insert(*rel,values)? }
+                        else { self.update(*rel,tid,values)? };
+                    moved.insert((*rel,*t),physical);
+                } else { self.delete(*rel,tid)?; }
+            }
+            Change::Pair(heap,index,t,key,add) => {
+                let tid = moved.get(&(*heap,*t)).copied().unwrap_or(*t);
+                if !self.index_edit(*index,key,tid,*add)? { return Err(corrupt()); }
+            }
+        }
         Ok(())
     }
 }

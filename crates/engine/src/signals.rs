@@ -55,6 +55,13 @@ pub struct Mark {
     journal: usize,
 }
 
+impl Signals {
+    /// Whether the transaction has LISTEN, UNLISTEN or NOTIFY to carry out.
+    pub(super) fn pending_actions(&self) -> bool {
+        !self.0.lock().unwrap_or_else(|e| e.into_inner()).actions.is_empty()
+    }
+}
+
 /// The advisory lock functions that take a key.
 pub(super) fn locking(name: &str) -> bool {
     matches!(name, "pg_advisory_lock" | "pg_advisory_lock_shared" | "pg_try_advisory_lock"
