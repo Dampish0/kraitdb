@@ -834,7 +834,7 @@ impl<'a> Reader<'a> {
 
 // Security records share the catalog framing, but have no table-version
 // dependency. Role IDs, grantors and target objects are allocator OIDs.
-use super::{Engine,grants::{Acl,Grant},roles::{Role,Member,Security},policies::Policy};
+use super::{Engine,grants::{Acl,Grant},roles::{Role,Member,Security},policies::{Clause,Policy}};
 
 impl Writer {
     fn oid(&mut self,id:u32) { self.0.extend_from_slice(&id.to_le_bytes()); }
@@ -857,7 +857,7 @@ impl Security {
         if matches!(tag,DATABASE|DB_SETTING) { return self.load_database(id,tag,r).map(|_| true); }
         if !(140..=144).contains(&tag) { return Ok(false); }
         let version=r.byte()?;
-        if version!=1 && !(tag==140 && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
+        if version!=1 && !(matches!(tag,140|143) && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
         match tag {
             140 => {
                 let mut role=Role { external:version==2,name:r.text()?,login:r.flag()?,admin:r.flag()?,createdb:r.flag()?,
@@ -885,7 +885,14 @@ impl Security {
             }
             143 => {
                 let mut p=Policy { table:r.word()?,name:r.text()?,command:r.text()?,permissive:r.flag()?,
-                    using:r.text()?,check:r.text()?,roles:Vec::new() };
+                    using:Clause::default(),check:Clause::default(),roles:Vec::new() };
+                for c in [&mut p.using,&mut p.check] {
+                    c.src=r.text()?;
+                    if version==1 { continue; }
+                    c.alias=r.text()?;
+                    for _ in 0..r.short()? { c.dependencies.push(r.word()?); }
+                    for _ in 0..r.short()? { c.calls.push(r.word()?); }
+                }
                 for _ in 0..r.short()? { p.roles.push(r.word()?); }
                 self.policies.insert(id,p);
             }
@@ -996,13 +1003,24 @@ impl Engine {
     }
 
     pub(super) fn put_policy(&mut self,id:u32,p:Policy) -> Result<(),SqlError> {
-        let mut w=Writer(vec![143,1]);
+        let mut w=Writer(vec![143,2]);
         w.oid(p.table); w.text(&p.name)?; w.text(&p.command)?; w.flag(p.permissive);
-        w.text(&p.using)?; w.text(&p.check)?;
+        for c in p.clauses() {
+            w.text(&c.src)?; w.text(&c.alias)?;
+            for ids in [&c.dependencies,&c.calls] {
+                w.short(ids.len())?;
+                for &id in ids { w.oid(id); }
+            }
+        }
         w.short(p.roles.len())?;
         for &role in &p.roles { w.oid(role); }
         self.security_record(id,w)?;
         self.objects.security.policies.insert(id,p);
+        Ok(())
+    }
+
+    pub(super) fn remove_policy(&mut self,id:u32) -> Result<(),SqlError> {
+        if self.objects.security.policies.remove(&id).is_some() { self.forget_security(id)?; }
         Ok(())
     }
 }

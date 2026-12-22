@@ -8,6 +8,58 @@ use std::sync::{Arc, Mutex};
 /// query. The defining name's offset identifies it even under shadowing.
 type CachedRows = Arc<Mutex<Option<Vec<Row>>>>;
 
+/// How far the names of the query that's being bound reach out of it.
+#[derive(Default)]
+pub(crate) struct Reach {
+    /// The least distance of a column's slot from the end of its row. Outer
+    /// columns come last at every level, so the distance tells their level.
+    near: Option<usize>,
+    /// The CTEs that are read, by position.
+    ctes: BTreeSet<usize>,
+    /// The CTEs in scope whose rows depend on no outer row.
+    fixed: BTreeSet<usize>,
+}
+
+fn nearest(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    match (a, b) { (Some(x), Some(y)) => Some(x.min(y)), (x, y) => x.or(y) }
+}
+
+/// The identity of a query that reads nothing of the queries around it, so
+/// that one execution serves a whole statement. It says nothing about what
+/// the query computes, so all are equal.
+#[derive(Debug, Clone, Copy)]
+struct Fixed(Option<u64>);
+
+impl PartialEq for Fixed {
+    fn eq(&self, _: &Fixed) -> bool { true }
+}
+
+/// The values of a subquery that `IN` tests.
+pub(crate) struct Members {
+    keys: BTreeSet<Vec<u8>>,
+    null: bool,
+}
+
+impl Members {
+    /// Whether `v` is one of them; `None` if NULLs leave it open.
+    pub fn contains(&self, v: &Value) -> Option<bool> {
+        if self.keys.is_empty() && !self.null { return Some(false); }
+        if v.is_null() { return None; }
+        let mut key = Vec::new();
+        catalog::encode_key_part(v, &mut key);
+        if self.keys.contains(&key) { Some(true) } else if self.null { None } else { Some(false) }
+    }
+}
+
+/// The results of a statement's [`Fixed`] subqueries, which PostgreSQL
+/// computes in its InitPlans and hashed SubPlans.
+#[derive(Default)]
+pub(crate) struct Memo {
+    rows: BTreeMap<u64, Arc<Vec<Row>>>,
+    members: BTreeMap<u64, Arc<Members>>,
+}
+pub(crate) type SharedMemo = Arc<Mutex<Memo>>;
+
 #[derive(Clone)]
 pub(crate) struct Execution<'a> {
     pub engine: &'a Engine,
@@ -16,11 +68,19 @@ pub(crate) struct Execution<'a> {
     working: BTreeMap<usize,Arc<Vec<Row>>>,
     work_budget: Option<Arc<Mutex<usize>>>,
     ctes: BTreeMap<usize, (&'a Plan, &'a [Value], CachedRows)>,
+    memo: SharedMemo,
 }
 
 impl<'a> Execution<'a> {
-    pub fn new(engine: &'a Engine) -> Execution<'a> {
-        Execution { engine, outer:Vec::new(), work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
+    pub fn new(engine: &'a Engine) -> Execution<'a> { Self::sharing(engine, SharedMemo::default()) }
+
+    /// An execution that shares the subquery results of others.
+    pub fn sharing(engine: &'a Engine, memo: SharedMemo) -> Execution<'a> {
+        Execution { memo, engine, outer:Vec::new(), work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
+    }
+
+    fn memo(&self) -> Result<std::sync::MutexGuard<'_, Memo>, SqlError> {
+        self.memo.lock().map_err(|_| no_transaction())
     }
 
     /// A branching recursive join can exhaust memory in one iteration,
@@ -237,6 +297,7 @@ pub(crate) struct Plan {
     ctes: Vec<(usize, Plan)>,
     recursive: Option<Recursive>,
     inline: bool,
+    fixed: Fixed,
     set: Option<Box<SetPlan>>,
     width: usize,
     pub(super) targets: Vec<Target>,
@@ -423,14 +484,40 @@ impl Plan {
         access::Path::choose(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] })
     }
 
-    pub fn subquery(&self,engine:&Execution,row:&[Value],aggregates:&[Value]) -> Result<Vec<Row>,SqlError> {
-        if self.outer_slots.is_empty() { return self.execute(engine,row); }
+    /// Whether it reads nothing of the queries around it.
+    pub fn alone(&self) -> bool { self.fixed.0.is_some() }
+
+    /// The values of a subquery that depends on no outer row, to be looked up.
+    pub fn members(&self, engine: &Execution, from: Type, ty: Type) -> Result<Option<Arc<Members>>, SqlError> {
+        let Some(id) = self.fixed.0 else { return Ok(None); };
+        if let Some(found) = engine.memo()?.members.get(&id) { return Ok(Some(found.clone())); }
+        let mut members = Members { keys: BTreeSet::new(), null: false };
+        for r in self.execute(engine,&[])? {
+            let v = types::cast_in(r.first().unwrap_or(&Value::Null), from, ty, engine.engine.clock()?)?;
+            if v.is_null() { members.null = true; continue; }
+            let mut key = Vec::new();
+            catalog::encode_key_part(&v, &mut key);
+            members.keys.insert(key);
+        }
+        let members = Arc::new(members);
+        engine.memo()?.members.insert(id, members.clone());
+        Ok(Some(members))
+    }
+
+    pub fn subquery(&self,engine:&Execution,row:&[Value],aggregates:&[Value]) -> Result<Arc<Vec<Row>>,SqlError> {
+        if let Some(id) = self.fixed.0 {
+            if let Some(rows) = engine.memo()?.rows.get(&id) { return Ok(rows.clone()); }
+            let rows = Arc::new(self.execute(engine,&[])?);
+            engine.memo()?.rows.insert(id,rows.clone());
+            return Ok(rows);
+        }
+        if self.outer_slots.is_empty() { return self.execute(engine,row).map(Arc::new); }
         let mut nested = engine.clone();
         nested.outer.clear();
         for &i in &self.outer_slots {
             nested.outer.push(aggregates.get(i).ok_or_else(scalar::bad)?.clone());
         }
-        self.execute(&nested,row)
+        self.execute(&nested,row).map(Arc::new)
     }
 
     fn qualify(&self,e:&Execution,outer:&[Value],parts:&[(store::Tid,Row)]) -> Result<Option<Row>,SqlError> {
@@ -779,7 +866,55 @@ impl Engine {
         self.plan_query(s,None,None,true,None,Some(namespace))
     }
 
+    fn reaching(&self) -> Result<std::cell::RefMut<'_, Reach>, SqlError> {
+        self.reach.try_borrow_mut().map_err(|_| no_transaction())
+    }
+
+    /// Note a column by its slot's distance from the end of its row.
+    pub(super) fn reached(&self, distance: usize) -> Result<(), SqlError> {
+        let mut r = self.reaching()?;
+        r.near = nearest(r.near, Some(distance));
+        Ok(())
+    }
+
+    pub(super) fn reached_cte(&self, id: usize) -> Result<(), SqlError> {
+        let mut r = self.reaching()?;
+        if !r.fixed.contains(&id) { r.ctes.insert(id); }
+        Ok(())
+    }
+
+    pub(super) fn reach_now(&self) -> Result<Option<usize>, SqlError> { Ok(self.reaching()?.near) }
+
+    pub(super) fn unreach(&self, near: Option<usize>) -> Result<(), SqlError> {
+        self.reaching()?.near = near;
+        Ok(())
+    }
+
+    /// Bind a query and find out whether it reads anything of those around it.
     fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
+        resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
+        let saved = {
+            let mut r = self.reaching()?;
+            let fixed = if outer.is_some() || hidden.is_some() { r.fixed.clone() } else { BTreeSet::new() };
+            std::mem::replace(&mut *r, Reach { near: None, ctes: BTreeSet::new(), fixed })
+        };
+        let plan = self.plan_body(s,outer,hidden,resolve_unknown,target,preset);
+        let mut r = self.reaching()?;
+        let mut inner = std::mem::replace(&mut *r, saved);
+        let mut plan = plan?;
+        let near = inner.near.filter(|&n| n <= outer.map_or(0,|s| s.columns.len()));
+        for c in &s.ctes { inner.ctes.remove(&c.name.position); }
+        if near.is_none() && inner.ctes.is_empty() && plan.lifted.is_empty() {
+            let id = self.subplans.get().wrapping_add(1);
+            self.subplans.set(id);
+            plan.fixed = Fixed(Some(id));
+        }
+        r.near = nearest(r.near, near);
+        r.ctes.extend(inner.ctes);
+        Ok(plan)
+    }
+
+    fn plan_body(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
         resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
         let depth = hidden.map_or(0,|s| s.plan_depth).max(outer.map_or(0,|s| s.plan_depth));
         if depth >= 80 {
@@ -799,6 +934,10 @@ impl Engine {
             }
             let (plan,slots) = self.bind_cte(c,outer,&env)?;
             env.ctes.insert(c.name.name.clone(), (at, slots));
+            {
+                let mut r = self.reaching()?;
+                if plan.fixed.0.is_some() { r.fixed.insert(at); } else { r.fixed.remove(&at); }
+            }
             ctes.push((at, plan));
         }
         let returning = preset.is_some();
@@ -1041,7 +1180,7 @@ impl Engine {
             }
             for (input,item) in inputs.iter().zip(&s.from) { input.marks(self,item,&s.locks,&mut marks)?; }
         }
-        Ok(Plan { marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
+        Ok(Plan { marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {

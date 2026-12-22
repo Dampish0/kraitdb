@@ -193,6 +193,11 @@ impl Engine {
     }
 
     pub(crate) fn insert_bound(&mut self, s: &Insert, plan: &InsertPlan) -> Result<QueryResult, SqlError> {
+        let single = matches!(plan,InsertPlan::Values(rows) if rows.len() <= 1);
+        self.writing(single,|db| db.insert_rows(s,plan))
+    }
+
+    fn insert_rows(&mut self, s: &Insert, plan: &InsertPlan) -> Result<QueryResult, SqlError> {
         let written:Vec<_>=match &s.columns {
             Some(cols)=>cols.iter().map(|c|c.name.clone()).collect(),
             None=>{
@@ -317,8 +322,7 @@ impl Engine {
     }
 
     /// The new tuple of an UPDATE: `old` with each SET value, read from `input`.
-    pub(crate) fn assigned(&self, values: &[(usize,Bound)], old: &Row, input: &[Value]) -> Result<Row,SqlError> {
-        let execution = Execution::new(self);
+    pub(crate) fn assigned(&self, execution: &Execution, values: &[(usize,Bound)], old: &Row, input: &[Value]) -> Result<Row,SqlError> {
         let mut row = old.clone();
         for (i,b) in values {
             // Only the array base sees earlier assignments. Subscripts
@@ -340,6 +344,11 @@ impl Engine {
     /// Materialize both inputs before edits. The first matching source row
     /// supplies SET and RETURNING, and each target TID is visited once.
     pub(crate) fn modify(&mut self, target: &sql::TableRef, from: &[sql::FromItem], filter: &Option<Bound>,
+        assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem]) -> Result<QueryResult,SqlError> {
+        self.writing(false,|db| db.modify_rows(target,from,filter,assignments,columns,returning))
+    }
+
+    fn modify_rows(&mut self, target: &sql::TableRef, from: &[sql::FromItem], filter: &Option<Bound>,
         assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem]) -> Result<QueryResult,SqlError> {
         let op = if assignments.is_some() { "UPDATE" } else { "DELETE" };
         let projection = self.returning(target,from,returning)?;
@@ -400,7 +409,7 @@ impl Engine {
                     }
                 }
                 let new = match assignments {
-                    Some(values) => Some(self.assigned(values,&old,&input)?),
+                    Some(values) => Some(self.assigned(&execution,values,&old,&input)?),
                     None => None,
                 };
                 pending.push((tid,old,new,source.clone()));

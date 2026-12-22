@@ -17,6 +17,8 @@ pub(super) struct Events {
     visible: Visibility,
     checks: Vec<policies::Filter>,
     projection: Option<query::Plan>,
+    /// What RETURNING's subqueries found, which no write of this statement changes.
+    memo: query::SharedMemo,
     result: QueryResult,
     count: usize,
 }
@@ -37,7 +39,8 @@ impl Engine {
         s.items = items.to_vec();
         s.from.push(sql::FromItem { first:target.clone(), joins:Vec::new() });
         s.from.extend(from.iter().cloned());
-        Ok(Some(self.target_plan(&s,self.writable(&target.name)?,false)?))
+        let table = self.writable(&target.name)?;
+        self.between_writes(table,|| self.target_plan(&s,table,false)).map(Some)
     }
 
     pub(super) fn events(&mut self, name: &QualifiedName, op: &'static str, cols: &[String])
@@ -103,10 +106,14 @@ impl Engine {
         result.columns = projection.as_ref().map(|p| self.result_columns(p));
         let mut checks=Vec::new();
         if !ri && matches!(op,"INSERT"|"UPDATE") {
-            if let Some(f)=self.row_filter_as(table,op,true,who)? { checks.push(f); }
-            if reads {
-                if let Some(f)=self.row_filter_as(table,"select",false,who)? { checks.push(f); }
-            }
+            let bind=||->Result<Vec<policies::Filter>,SqlError> {
+                let mut list=Vec::new();
+                list.extend(self.row_filter_as(table,op,true,who)?);
+                if reads { list.extend(self.row_filter_as(table,"select",false,who)?); }
+                Ok(list)
+            };
+            let single=self.images.try_borrow().map_err(|_|no_transaction())?.single;
+            checks=if single { bind()? } else { self.between_writes(table,bind)? };
         }
         let visible = if self.protected_as(table,who) { Visibility::default() } else { self.visibility(table,cols) };
         let instead = triggers.iter().any(|(t,_)| t.instead);
@@ -114,7 +121,8 @@ impl Engine {
         let route = if !instead && table.view.is_some() {
             Some(self.route(table.clone(),op,cols,selected)?)
         } else { None };
-        let e = Events { who, foreign, edits:Vec::new(), visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), projection, result, count: 0 };
+        let e = Events { who, foreign, edits:Vec::new(), visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), projection, memo: query::SharedMemo::default(), result, count: 0 };
+        self.take_images()?;
         e.statement(self,true)?;
         Ok(e)
     }
@@ -235,8 +243,8 @@ impl Events {
                 table.generate(db,row)?;
             }
             for f in &self.checks {
-                if !f.passes(db,row)? {
-                    return Err(roles::denied(format!("new row violates row-level security policy for table \"{}\"",table.name)));
+                if let Some(name) = f.refusal(db,row)? {
+                    return Err(roles::denied(format!("new row violates row-level security policy {}for table \"{}\"",name,table.name)));
                 }
             }
             for (c,v) in table.columns.iter().zip(row) {
@@ -375,8 +383,8 @@ impl Events {
                 let using = db.row_filter_as(table,"update",false,u.who)?;
                 let select = if u.reads { db.row_filter_as(table,"select",false,u.who)? } else { None };
                 for f in using.iter().chain(select.iter()) {
-                    if !f.passes(db,&old)? {
-                        return Err(roles::denied(format!("new row violates row-level security policy (USING expression) for table \"{}\"",table.name)));
+                    if let Some(name) = f.refusal(db,&old)? {
+                        return Err(roles::denied(format!("new row violates row-level security policy {}(USING expression) for table \"{}\"",name,table.name)));
                     }
                 }
                 let mut next = old.clone();
@@ -449,7 +457,7 @@ impl Events {
             }
             input.extend(source.iter().cloned());
             let mut row = Vec::new();
-            for target in &p.targets { row.push(eval(&Execution::new(db),&target.bound,&input,&[])?); }
+            for target in &p.targets { row.push(eval(&Execution::sharing(db,self.memo.clone()),&target.bound,&input,&[])?); }
             self.result.rows.push(format_row(&row,&db.settings));
             self.result.typed_rows.push(row);
         }

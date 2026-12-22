@@ -211,11 +211,11 @@ impl Schema {
             if !grew { break; }
         }
         // Policies name their functions by pins.
-        let policy = |src: &str| match words(src) {
-            Some(w) => w.iter().any(|x| effect_word(x) || names.contains(x) || names.contains(&db.called_name(x))),
+        let policy = |c: &policies::Clause| match words(&c.src) {
+            Some(w) => c.calls.iter().filter_map(|id| db.objects.functions.get(id)).any(|f| names.contains(&unqualified(&f.name))) || w.iter().any(|x| effect_word(x) || names.contains(x) || names.contains(&db.called_name(x))),
             None => true,
         };
-        let global = db.objects.security.policies.values().any(|p| policy(&p.using) || policy(&p.check));
+        let global = db.objects.security.policies.values().any(|p| p.clauses().into_iter().any(policy));
         let mut written = BTreeSet::new();
         for t in db.tables.values() {
             let domains = t.columns.iter().filter_map(|c| db.objects.types.get(&c.domain)).any(|d| names.contains(&unqualified(&d.name)));

@@ -2,6 +2,7 @@
 //! including unreferenced writers. Reads of a modified base relation
 //! use its pre-statement image, distinct from the RETURNING relation.
 use super::*;
+use std::sync::{Arc,Mutex};
 
 #[derive(Default)]
 pub(super) struct Changes {
@@ -9,7 +10,91 @@ pub(super) struct Changes {
     pub prior:BTreeMap<u32,Vec<Row>>,
 }
 
+/// The rows of a table that a statement writes, as they were before its first
+/// write. Subqueries that run between its writes read them here. Until then,
+/// and for a statement that writes a single row after they ran, it is empty
+/// and the table itself is read.
+#[derive(Clone,Default)]
+pub(super) struct Image(Arc<Mutex<Option<Arc<Vec<Row>>>>>);
+
+impl PartialEq for Image {
+    fn eq(&self,other:&Self) -> bool { Arc::ptr_eq(&self.0,&other.0) }
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Image") }
+}
+
+impl Image {
+    pub fn rows(&self) -> Result<Option<Arc<Vec<Row>>>,SqlError> {
+        Ok(self.0.lock().map_err(|_|no_transaction())?.clone())
+    }
+}
+
+/// What the running statement has to keep of the tables that it writes.
+#[derive(Default)]
+pub(super) struct Images {
+    /// A subquery being bound runs between writes.
+    between:bool,
+    /// The statement inserts one row, so its checks run before every write.
+    pub single:bool,
+    written:BTreeSet<u32>,
+    /// With what the references ask for of the system columns.
+    made:BTreeMap<u32,(Image,u8)>,
+}
+
 impl Engine {
+    /// Run a statement that writes with images of its own.
+    pub(super) fn writing<T>(&mut self,single:bool,run:impl FnOnce(&mut Engine) -> Result<T,SqlError>) -> Result<T,SqlError> {
+        let saved=std::mem::replace(self.images.get_mut(),Images { single,..Images::default() });
+        let result=run(self);
+        *self.images.get_mut()=saved;
+        result
+    }
+
+    /// Bind expressions that are evaluated while `table` is being written.
+    pub(super) fn between_writes<T>(&self,table:&Table,bind:impl FnOnce() -> Result<T,SqlError>) -> Result<T,SqlError> {
+        let mut written=vec![table.oid];
+        let mut work:Vec<u32>=table.view.iter().flat_map(|v|v.dependencies.iter().copied()).collect();
+        while let Some(oid)=work.pop() {
+            if written.contains(&oid) { continue; }
+            written.push(oid);
+            if let Some(v)=self.tables.values().find(|t|t.oid==oid).and_then(|t|t.view.as_ref()) { work.extend(v.dependencies.iter().copied()); }
+        }
+        let before={
+            let mut images=self.images.try_borrow_mut().map_err(|_|no_transaction())?;
+            images.written.extend(written);
+            std::mem::replace(&mut images.between,true)
+        };
+        let result=bind();
+        self.images.try_borrow_mut().map_err(|_|no_transaction())?.between=before;
+        result
+    }
+
+    pub(super) fn image(&self,oid:u32,system:u8) -> Result<Option<Image>,SqlError> {
+        let mut images=self.images.try_borrow_mut().map_err(|_|no_transaction())?;
+        if !images.between || !images.written.contains(&oid) { return Ok(None); }
+        let made=images.made.entry(oid).or_default();
+        made.1=made.1.max(system);
+        Ok(Some(made.0.clone()))
+    }
+
+    /// Fill the images. The statement's first write follows.
+    pub(super) fn take_images(&self) -> Result<(),SqlError> {
+        let images:Vec<_>=self.images.try_borrow().map_err(|_|no_transaction())?.made.iter().map(|(&oid,i)|(oid,i.clone())).collect();
+        for (oid,(image,system)) in images {
+            if image.rows()?.is_some() { continue; }
+            let table=self.input_table(oid)?;
+            let mut rows=Vec::new();
+            for (tid,mut row) in table.scan(&*self.tx()?,self.cancel.as_deref())? {
+                system_columns::extend(&*self.tx()?,table,system,tid,&mut row)?;
+                rows.push(row);
+            }
+            *image.0.lock().map_err(|_|no_transaction())?=Some(Arc::new(rows));
+        }
+        Ok(())
+    }
+
     fn publish_change(&self,c:&sql::Cte,columns:Option<Vec<Column>>,rows:Vec<Row>) -> Result<(),SqlError> {
         let mut slots = None;
         if let Some(cols) = columns {

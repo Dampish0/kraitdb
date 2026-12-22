@@ -73,7 +73,9 @@ impl Engine {
             excluded.alias = Some("excluded".to_string());
             scope.append(Scope::table(table,&excluded)?)?;
         }
-        let (filter,assignments) = self.assignments(table,&scope,&c.assignments,&c.filter)?;
+        let bind = || self.assignments(table,&scope,&c.assignments,&c.filter);
+        let single = self.images.try_borrow().map_err(|_|no_transaction())?.single;
+        let (filter,assignments) = if single { bind()? } else { self.between_writes(table,bind)? };
         let width=table.columns.len();
         let mut reads=BTreeSet::new();
         for b in filter.iter().chain(assignments.iter().map(|(_,b)|b)) {

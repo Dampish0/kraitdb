@@ -143,6 +143,12 @@ expressions and requires the index predicate's
 conjuncts in the inference WHERE. An omitted target considers partial
 indexes only when the proposed tuple qualifies.
 
+Subqueries in RETURNING, ON CONFLICT DO UPDATE, MERGE actions and policy
+checks read the tables as they were when the statement began: the engine
+hides the statement's own writes from them. Functions follow their
+volatility, except that a STABLE function called in RETURNING sees the
+statement's rows, where PostgreSQL's doesn't.
+
 INSERT, UPDATE and DELETE support RETURNING expressions, including binary
 portals and PL/pgSQL INTO. UPDATE FROM and DELETE USING materialize the
 source using the SELECT join executor. Each target row uses the first

@@ -46,7 +46,7 @@ impl Engine {
         let mark = self.tx()?.mark();
         let announced = exclusion::mark(self);
         self.dirty = true;
-        let events = self.events(name, "INSERT", &written)?;
+        let events = self.writing(false,|db| db.events(name, "INSERT", &written))?;
         Ok(CopyTarget { mark, announced, events, defaults, columns, slots,domains,invalid_field: None })
     }
 

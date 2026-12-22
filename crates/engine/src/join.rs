@@ -335,6 +335,8 @@ impl Scope {
 enum Source {
     Changed(String),
     Prior(u32,u32,u8),
+    /// A table that the statement is writing, as it was before.
+    Before(u32,u32,u8,changes::Image),
     Sequence(u32),
     Function(srf::Zip),
     Lateral(Box<query::Plan>),
@@ -369,7 +371,7 @@ impl Source {
             return Ok((scope,Source::Function(f)));
         }
         if let Some(s) = &r.derived {
-            let plan = engine.plan(s, if r.lateral { Some(hidden) } else { None }, Some(hidden))?;
+            let plan = engine.plan(s, if r.lateral { Some(hidden) } else { hidden.outer.as_deref() }, Some(hidden))?;
             let name = r.alias.clone().unwrap_or_default();
             let columns = plan.targets.iter().map(|t| Slot { wire: t.bound.wire(),
                 name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
@@ -385,6 +387,7 @@ impl Source {
                 let mut columns = slots.clone();
                 for c in &mut columns { c.table = name.clone(); }
                 scope.add(name, r, columns)?;
+                engine.reached_cte(*id)?;
                 return Ok((scope, Source::Cte(*id)));
             }
         }
@@ -428,6 +431,7 @@ impl Source {
         if engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&t.oid) {
             return Ok((scope,Source::Prior(t.oid,engine.relation_role(),system)));
         }
+        if let Some(image) = engine.image(t.oid,system)? { return Ok((scope,Source::Before(t.oid,engine.relation_role(),system,image))); }
         Ok((scope,Source::Table(t.oid,engine.relation_role(),system)))
     }
 
@@ -463,6 +467,23 @@ impl Source {
             Source::Function(f) => f.rows(engine,outer),
             Source::Lateral(plan) => plan.execute(engine,outer),
             Source::Cte(id) => engine.cte(*id),
+            Source::Before(id,who,system,image) => {
+                let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system).rows(engine,outer); };
+                let db = engine.engine;
+                let table = db.input_table(*id)?;
+                let filter = db.row_filter_as(table,"select",false,*who)?;
+                let mut rows = Vec::new();
+                for row in before.iter() {
+                    db.check_cancel()?;
+                    if let Some(f) = &filter { if !f.passes(db,row)? { continue; } }
+                    let mut row = row.clone();
+                    // Another reference may have asked for the system columns.
+                    if *system == 0 { row.truncate(table.columns.len()); }
+                    engine.charge(&row)?;
+                    rows.push(row);
+                }
+                Ok(rows)
+            }
             Source::Table(id,who,system) => {
                 let mut rows = Vec::new();
                 let db = engine.engine;
@@ -483,7 +504,8 @@ impl Source {
                 }
                 Ok(rows)
             }
-            Source::Derived(plan) => plan.execute(engine, &[]),
+            // Without LATERAL it still sees the queries around this one.
+            Source::Derived(plan) => plan.execute(engine, if plan.alone() { &[] } else { outer }),
         }
     }
 }
@@ -579,9 +601,12 @@ impl Step {
                     format!("column name \"{}\" appears more than once in USING clause", name)));
             }
             used.insert(b);
+            // These are this query's own columns, but the scope has no outer ones yet.
+            let reach = engine.reach_now()?;
             let mut binder = Binder::query(engine,Some(scope), "JOIN/USING");
             let x = binder.column_at(a, join.table.name.position)?;
             let y = binder.column_at(b, join.table.name.position)?;
+            engine.unreach(reach)?;
             let ty = bind::common_type(&[x.clone(), y.clone()], "JOIN/USING")?;
             let slot = match join.kind {
                 JoinKind::Full => None,
@@ -645,7 +670,7 @@ impl Step {
         }
         let (table, index, slot, system) = match self.probe(engine.engine)? {
             Some(p) => p,
-            None => return self.execute(engine, outer, left, &self.right.rows(engine,&[])?),
+            None => return self.execute(engine, outer, left, &self.right.rows(engine,outer)?),
         };
         let tx = engine.engine.tx()?;
         let col = index.spec.columns.first().ok_or_else(no_transaction)?;
@@ -923,7 +948,7 @@ impl Input {
             if let Source::Derived(p) = &self.first { return p.explain(engine,lines); }
         }
         let label = |source: &Source| match source {
-            Source::Table(id,..) => format!("Seq Scan on {}", engine.input_table(*id).map_or("",|t|t.name.as_str())),
+            Source::Table(id,..) | Source::Before(id,..) => format!("Seq Scan on {}", engine.input_table(*id).map_or("",|t|t.name.as_str())),
             Source::Function(_) => "Function Scan".to_string(),
             Source::Sequence(_) => "Sequence Scan".to_string(),
             Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan".to_string(),
@@ -1016,7 +1041,7 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value]) -> Res
             rows = product;
             continue;
         }
-        let mut part = input.first.rows(engine,&[])?;
+        let mut part = input.first.rows(engine,outer)?;
         for step in &input.steps {
             part = step.join(engine, outer, &part)?;
         }

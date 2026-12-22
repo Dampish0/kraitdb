@@ -207,10 +207,13 @@ written columns. A duplicate key requires read access to every key column.
 
 ## Boundaries
 
-- Row policies support row-local expressions, which can call user
-  functions. Subqueries in policies and exact expression deparsing remain
-  incomplete. A policy follows a renamed column and depends on the columns
-  and functions it uses.
+- Policy expressions can call user functions and hold subqueries. A
+  subquery reads its tables as the querying role, through those tables' own
+  policies; a policy that needs itself fails with 42P17. A policy depends on
+  the tables, columns, views and functions it uses and follows their
+  renames. `pg_policies` shows the expression as it was written, where
+  PostgreSQL prints it anew. MERGE into a table whose INSERT policy needs
+  itself reports 42501 instead of 42P17.
   Combined SELECT and write-policy checks cover common predicates and
   RETURNING. Complex write expressions can differ from PostgreSQL.
 - Physical database creation and temporary sequences remain unsupported.

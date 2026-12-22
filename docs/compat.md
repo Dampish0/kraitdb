@@ -63,7 +63,6 @@ Known differences, kept out of those files:
 | `anyelement` and the other polymorphic types | accepted | 42704 |
 | `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
 | `%TYPE` and `%ROWTYPE` in a routine's signature | accepted | 42704 |
-| `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | View over `t.*` after `ALTER TABLE t ADD COLUMN` | keeps its columns | `*` is read again, so later items shift (`SELECT t.*, 1 k`) |
 | `'z'::"char"` | type `"char"` | bpchar |

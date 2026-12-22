@@ -1,0 +1,686 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_policy CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+DROP ROLE IF EXISTS w18_ann;
+--
+notice: NOTICE 00000 role "w18_ann" does not exist, skipping
+tag: DROP ROLE
+
+=== #3 (line 5)
+DROP ROLE IF EXISTS w18_bob;
+--
+notice: NOTICE 00000 role "w18_bob" does not exist, skipping
+tag: DROP ROLE
+
+=== #4 (line 6)
+DROP ROLE IF EXISTS w18_owner;
+--
+notice: NOTICE 00000 role "w18_owner" does not exist, skipping
+tag: DROP ROLE
+
+=== #5 (line 7)
+CREATE ROLE w18_ann;
+--
+tag: CREATE ROLE
+
+=== #6 (line 8)
+CREATE ROLE w18_bob;
+--
+tag: CREATE ROLE
+
+=== #7 (line 9)
+CREATE ROLE w18_owner;
+--
+tag: CREATE ROLE
+
+=== #8 (line 10)
+CREATE SCHEMA w18_policy;
+--
+tag: CREATE SCHEMA
+
+=== #9 (line 11)
+GRANT USAGE, CREATE ON SCHEMA w18_policy TO public;
+--
+tag: GRANT
+
+=== #10 (line 12)
+SET search_path = w18_policy;
+--
+tag: SET
+
+=== #11 (line 13)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #12 (line 14)
+CREATE TABLE org(id int PRIMARY KEY, name text);
+--
+tag: CREATE TABLE
+
+=== #13 (line 15)
+CREATE TABLE member(org int, who text, PRIMARY KEY(org, who));
+--
+tag: CREATE TABLE
+
+=== #14 (line 16)
+CREATE TABLE doc(id int PRIMARY KEY, org int, body text);
+--
+tag: CREATE TABLE
+
+=== #15 (line 17)
+INSERT INTO org VALUES (1,'one'),(2,'two'),(3,'three');
+--
+tag: INSERT 0 3
+
+=== #16 (line 18)
+INSERT INTO member VALUES (1,'w18_ann'),(2,'w18_ann'),(2,'w18_bob');
+--
+tag: INSERT 0 3
+
+=== #17 (line 19)
+INSERT INTO doc SELECT i, i%3+1, 'd'||i FROM generate_series(1,9) i;
+--
+tag: INSERT 0 9
+
+=== #18 (line 20)
+GRANT SELECT, INSERT, UPDATE, DELETE ON doc TO w18_ann, w18_bob;
+--
+tag: GRANT
+
+=== #19 (line 21)
+GRANT SELECT ON member TO w18_ann, w18_bob;
+--
+tag: GRANT
+
+=== #20 (line 22)
+CREATE POLICY d ON doc USING (EXISTS (SELECT 1 FROM member m WHERE m.org = doc.org AND m.who = current_user));
+--
+tag: CREATE POLICY
+
+=== #21 (line 23)
+CREATE POLICY d2 ON doc AS RESTRICTIVE FOR SELECT USING (org IN (SELECT org.id FROM org WHERE name <> 'zzz'));
+--
+tag: CREATE POLICY
+
+=== #22 (line 24)
+ALTER TABLE doc ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #23 (line 25)
+SET ROLE w18_ann;
+--
+tag: SET
+
+=== #24 (line 26)
+SELECT * FROM doc ORDER BY id;
+--
+ERROR 42501 permission denied for table org
+
+=== #25 (line 27)
+RESET ROLE;
+--
+tag: RESET
+
+=== #26 (line 28)
+GRANT SELECT ON org TO w18_ann, w18_bob;
+--
+tag: GRANT
+
+=== #27 (line 29)
+SET ROLE w18_ann;
+--
+tag: SET
+
+=== #28 (line 30)
+SELECT * FROM doc ORDER BY id;
+--
+columns: id (int4 23) | org (int4 23) | body (text 25)
+row: 1 | 2 | d1
+row: 3 | 1 | d3
+row: 4 | 2 | d4
+row: 6 | 1 | d6
+row: 7 | 2 | d7
+row: 9 | 1 | d9
+tag: SELECT 6
+
+=== #29 (line 31)
+SELECT count(*) FROM doc;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #30 (line 32)
+SET ROLE w18_bob;
+--
+tag: SET
+
+=== #31 (line 33)
+SELECT * FROM doc ORDER BY id;
+--
+columns: id (int4 23) | org (int4 23) | body (text 25)
+row: 1 | 2 | d1
+row: 4 | 2 | d4
+row: 7 | 2 | d7
+tag: SELECT 3
+
+=== #32 (line 34)
+UPDATE doc SET body = 'x' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #33 (line 35)
+UPDATE doc SET body = body||'!';
+--
+tag: UPDATE 3
+
+=== #34 (line 36)
+SELECT * FROM doc ORDER BY id;
+--
+columns: id (int4 23) | org (int4 23) | body (text 25)
+row: 1 | 2 | x!
+row: 4 | 2 | d4!
+row: 7 | 2 | d7!
+tag: SELECT 3
+
+=== #35 (line 37)
+INSERT INTO doc VALUES (20,1,'no');
+--
+ERROR 42501 new row violates row-level security policy for table "doc"
+
+=== #36 (line 38)
+INSERT INTO doc VALUES (20,2,'yes') RETURNING *;
+--
+columns: id (int4 23) | org (int4 23) | body (text 25)
+row: 20 | 2 | yes
+tag: INSERT 0 1
+
+=== #37 (line 39)
+UPDATE doc SET org = 1 WHERE id = 20;
+--
+ERROR 42501 new row violates row-level security policy for table "doc"
+
+=== #38 (line 40)
+DELETE FROM doc WHERE id = 20 RETURNING id;
+--
+columns: id (int4 23)
+row: 20
+tag: DELETE 1
+
+=== #39 (line 41)
+DELETE FROM doc WHERE id = 3;
+--
+tag: DELETE 0
+
+=== #40 (line 42)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #41 (line 43)
+DROP TABLE member;
+--
+ERROR 2BP01 cannot drop table member because other objects depend on it
+
+=== #42 (line 44)
+DROP TABLE org;
+--
+ERROR 2BP01 cannot drop table org because other objects depend on it
+
+=== #43 (line 45)
+ALTER TABLE member RENAME TO people;
+--
+tag: ALTER TABLE
+
+=== #44 (line 46)
+ALTER TABLE org RENAME TO orgs;
+--
+tag: ALTER TABLE
+
+=== #45 (line 47)
+ALTER TABLE doc RENAME TO docs;
+--
+tag: ALTER TABLE
+
+=== #46 (line 48)
+SET ROLE w18_bob;
+--
+tag: SET
+
+=== #47 (line 49)
+SELECT id FROM docs ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 4
+row: 7
+tag: SELECT 3
+
+=== #48 (line 50)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #49 (line 51)
+ALTER TABLE docs RENAME TO doc;
+--
+tag: ALTER TABLE
+
+=== #50 (line 52)
+ALTER TABLE people DROP COLUMN who;
+--
+ERROR 2BP01 cannot drop column who of table people because other objects depend on it
+
+=== #51 (line 53)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #52 (line 54)
+ALTER TABLE people DROP COLUMN who CASCADE;
+--
+notice: NOTICE 00000 drop cascades to policy d on table doc
+tag: ALTER TABLE
+transaction status: T
+
+=== #53 (line 55)
+SELECT policyname FROM pg_policies WHERE schemaname = 'w18_policy' ORDER BY 1;
+--
+columns: policyname (name 19)
+row: d2
+tag: SELECT 1
+transaction status: T
+
+=== #54 (line 56)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #55 (line 57)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #56 (line 58)
+DROP TABLE people CASCADE;
+--
+notice: NOTICE 00000 drop cascades to policy d on table doc
+tag: DROP TABLE
+transaction status: T
+
+=== #57 (line 59)
+SELECT policyname FROM pg_policies WHERE schemaname = 'w18_policy' ORDER BY 1;
+--
+columns: policyname (name 19)
+row: d2
+tag: SELECT 1
+transaction status: T
+
+=== #58 (line 60)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #59 (line 61)
+DROP POLICY d ON doc;
+--
+tag: DROP POLICY
+
+=== #60 (line 62)
+DROP POLICY d2 ON doc;
+--
+tag: DROP POLICY
+
+=== #61 (line 63)
+CREATE POLICY r ON doc USING (id IN (SELECT id FROM doc));
+--
+tag: CREATE POLICY
+
+=== #62 (line 64)
+SET ROLE w18_ann;
+--
+tag: SET
+
+=== #63 (line 65)
+SELECT * FROM doc;
+--
+ERROR 42P17 infinite recursion detected in policy for relation "doc"
+
+=== #64 (line 66)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #65 (line 67)
+DROP POLICY r ON doc;
+--
+tag: DROP POLICY
+
+=== #66 (line 68)
+CREATE TABLE t2(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #67 (line 69)
+ALTER TABLE t2 ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #68 (line 70)
+GRANT SELECT ON t2 TO w18_ann;
+--
+tag: GRANT
+
+=== #69 (line 71)
+INSERT INTO t2 VALUES (1,2),(2,4),(3,3);
+--
+tag: INSERT 0 3
+
+=== #70 (line 72)
+CREATE POLICY a ON doc USING (id IN (SELECT v FROM t2));
+--
+tag: CREATE POLICY
+
+=== #71 (line 73)
+CREATE POLICY b ON t2 USING (id IN (SELECT id FROM doc));
+--
+tag: CREATE POLICY
+
+=== #72 (line 74)
+SET ROLE w18_ann;
+--
+tag: SET
+
+=== #73 (line 75)
+SELECT * FROM doc;
+--
+ERROR 42P17 infinite recursion detected in policy for relation "doc"
+
+=== #74 (line 76)
+SELECT * FROM t2;
+--
+ERROR 42P17 infinite recursion detected in policy for relation "t2"
+
+=== #75 (line 77)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #76 (line 78)
+SELECT count(*) FROM doc;
+--
+columns: count (int8 20)
+row: 9
+tag: SELECT 1
+
+=== #77 (line 79)
+DROP POLICY b ON t2;
+--
+tag: DROP POLICY
+
+=== #78 (line 80)
+CREATE POLICY b ON t2 USING (id > 1);
+--
+tag: CREATE POLICY
+
+=== #79 (line 81)
+SET ROLE w18_ann;
+--
+tag: SET
+
+=== #80 (line 82)
+SELECT id FROM doc ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+tag: SELECT 2
+
+=== #81 (line 83)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #82 (line 84)
+CREATE VIEW vv AS SELECT v FROM t2 WHERE v > 3;
+--
+tag: CREATE VIEW
+
+=== #83 (line 85)
+GRANT SELECT ON vv TO w18_ann;
+--
+tag: GRANT
+
+=== #84 (line 86)
+ALTER POLICY a ON doc USING (id IN (SELECT v FROM vv));
+--
+tag: ALTER POLICY
+
+=== #85 (line 87)
+SET ROLE w18_ann;
+--
+tag: SET
+
+=== #86 (line 88)
+SELECT id FROM doc ORDER BY id;
+--
+columns: id (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #87 (line 89)
+SET ROLE w18_owner;
+--
+tag: SET
+
+=== #88 (line 90)
+DROP VIEW vv;
+--
+ERROR 2BP01 cannot drop view vv because other objects depend on it
+
+=== #89 (line 91)
+DROP VIEW vv CASCADE;
+--
+notice: NOTICE 00000 drop cascades to policy a on table doc
+tag: DROP VIEW
+
+=== #90 (line 92)
+SELECT policyname FROM pg_policies WHERE schemaname = 'w18_policy' ORDER BY 1;
+--
+columns: policyname (name 19)
+row: b
+tag: SELECT 1
+
+=== #91 (line 93)
+CREATE POLICY bad ON doc USING ((SELECT id FROM doc LIMIT 1));
+--
+ERROR 42804 argument of POLICY must be type boolean, not type integer
+
+=== #92 (line 94)
+CREATE POLICY bad ON doc USING (id IN (SELECT nope FROM t2));
+--
+ERROR 42703 column "nope" does not exist
+
+=== #93 (line 95)
+CREATE POLICY bad ON doc USING (count(*) > 1);
+--
+ERROR 42803 aggregate functions are not allowed in policy expressions
+
+=== #94 (line 96)
+CREATE POLICY bad ON doc USING ((SELECT count(*) FROM nope) > 1);
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #95 (line 97)
+CREATE POLICY bad ON doc USING ((SELECT 1,2) = 1);
+--
+ERROR 42601 subquery must return only one column
+
+=== #96 (line 98)
+CREATE POLICY bad ON doc USING (generate_series(1,2) > 1);
+--
+ERROR 0A000 set-returning functions are not allowed in policy expressions
+
+=== #97 (line 100)
+CREATE TABLE self(id int, parent int);
+--
+tag: CREATE TABLE
+
+=== #98 (line 101)
+ALTER TABLE self ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #99 (line 102)
+ALTER TABLE self FORCE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #100 (line 103)
+CREATE POLICY ins ON self FOR INSERT WITH CHECK (NOT EXISTS (SELECT 1 FROM self s WHERE s.id = self.id));
+--
+tag: CREATE POLICY
+
+=== #101 (line 104)
+CREATE POLICY sel ON self FOR SELECT USING (true);
+--
+tag: CREATE POLICY
+
+=== #102 (line 105)
+INSERT INTO self VALUES (1,1),(1,2);
+--
+tag: INSERT 0 2
+
+=== #103 (line 106)
+INSERT INTO self VALUES (1,3);
+--
+ERROR 42501 new row violates row-level security policy for table "self"
+
+=== #104 (line 107)
+INSERT INTO self VALUES (2,1),(3,1);
+--
+tag: INSERT 0 2
+
+=== #105 (line 108)
+SELECT * FROM self ORDER BY 1,2;
+--
+columns: id (int4 23) | parent (int4 23)
+row: 1 | 1
+row: 1 | 2
+row: 2 | 1
+row: 3 | 1
+tag: SELECT 4
+
+=== #106 (line 109)
+CREATE POLICY cnt ON self AS RESTRICTIVE FOR INSERT WITH CHECK ((SELECT count(*) FROM self) < 5);
+--
+tag: CREATE POLICY
+
+=== #107 (line 110)
+INSERT INTO self VALUES (10,1),(11,1),(12,1);
+--
+tag: INSERT 0 3
+
+=== #108 (line 111)
+INSERT INTO self VALUES (13,1);
+--
+ERROR 42501 new row violates row-level security policy "cnt" for table "self"
+
+=== #109 (line 112)
+CREATE FUNCTION lim() RETURNS int LANGUAGE sql STABLE AS 'SELECT 2';
+--
+tag: CREATE FUNCTION
+
+=== #110 (line 113)
+CREATE POLICY f ON self AS RESTRICTIVE FOR SELECT USING (id IN (SELECT v FROM t2 WHERE v > lim()));
+--
+tag: CREATE POLICY
+
+=== #111 (line 114)
+SELECT * FROM self ORDER BY 1;
+--
+columns: id (int4 23) | parent (int4 23)
+row: 3 | 1
+tag: SELECT 1
+
+=== #112 (line 115)
+DROP FUNCTION lim();
+--
+ERROR 2BP01 cannot drop function lim() because other objects depend on it
+
+=== #113 (line 116)
+DROP FUNCTION lim() CASCADE;
+--
+notice: NOTICE 00000 drop cascades to policy f on table self
+tag: DROP FUNCTION
+
+=== #114 (line 117)
+PREPARE x AS SELECT count(*) FROM self;
+--
+tag: PREPARE
+
+=== #115 (line 118)
+EXECUTE x;
+--
+columns: count (int8 20)
+row: 7
+tag: SELECT 1
+
+=== #116 (line 119)
+CREATE POLICY g ON self AS RESTRICTIVE FOR SELECT USING (id IN (SELECT id FROM t2));
+--
+tag: CREATE POLICY
+
+=== #117 (line 120)
+EXECUTE x;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #118 (line 121)
+INSERT INTO self VALUES (3,3) ON CONFLICT DO NOTHING;
+--
+ERROR 42P17 infinite recursion detected in policy for relation "self"
+
+=== #119 (line 122)
+DEALLOCATE x;
+--
+tag: DEALLOCATE
+
+=== #120 (line 123)
+RESET ROLE;
+--
+tag: RESET
+
+=== #121 (line 125)
+-- setup
+DROP SCHEMA w18_policy CASCADE;
+--
+(setup: output not checked)
+
+=== #122 (line 126)
+DROP ROLE w18_ann;
+--
+tag: DROP ROLE
+
+=== #123 (line 127)
+DROP ROLE w18_bob;
+--
+tag: DROP ROLE
+
+=== #124 (line 128)
+DROP ROLE w18_owner;
+--
+tag: DROP ROLE

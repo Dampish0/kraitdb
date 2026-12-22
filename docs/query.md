@@ -211,8 +211,6 @@ unsorted join can come out either way), so declare SCROLL to rely on it.
 - SEARCH and CYCLE compare typed record fields and paths. General
   composite operations remain limited. Record, record array and regtype
   results support text output only.
-- A subquery in FROM, inside a subquery expression, cannot refer to the
-  outer query (`(SELECT ... FROM (SELECT ... WHERE x = outer.y) s)`).
 - Multi-column hypothetical ranks, arrays of percentile fractions and
   interval interpolation are outside the current ordered-set support.
 - Top-level SRFs return a single column. Nested SRF levels and record
