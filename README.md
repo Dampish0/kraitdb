@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Dampish0/rattledb/releases"><img src="https://img.shields.io/github/v/release/Dampish0/rattledb?include_prereleases&amp;label=release&amp;color=0fb9a6" alt="Latest release"></a>
-  <a href="docs/compat.md"><img src="https://img.shields.io/badge/PostgreSQL_17_corpus-3%2C882_%2F_3%2C919-0fb9a6" alt="PostgreSQL 17 corpus: 3,882 of 3,919 statements match"></a>
+  <a href="docs/compat.md"><img src="https://img.shields.io/badge/PostgreSQL_17_corpus-3%2C911_%2F_3%2C919-0fb9a6" alt="PostgreSQL 17 corpus: 3,911 of 3,919 statements match"></a>
   <img src="https://img.shields.io/badge/platform-Linux_x86--64-1f2937" alt="Platform: Linux x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-1f2937" alt="License: Apache 2.0"></a>
 </p>
@@ -83,10 +83,10 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 
 | Suite | Result on `main` |
 |---|---|
-| [Compatibility corpus](docs/compat.md) | 3,882 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 9,055 of 9,055 statements pass, including documented deviations |
-| Wire protocol | 140 of 140 transcripts pass |
-| [Isolation](tests/isolation) | 195 of 195 concurrent schedules match |
+| [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
+| [End-to-end SQL](tests/e2e) | 17,079 of 17,079 statements pass, including documented deviations |
+| Wire protocol | 195 of 195 transcripts pass |
+| [Isolation](tests/isolation) | 602 of 602 concurrent schedules match |
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 

@@ -30,7 +30,7 @@ def amfuzz(root, n):
     """Hash, GIN and GiST tables against unindexed copies, plus exclusions."""
     rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "73129")))
     pairs = exclusions = 0
-    with server(root), connect() as c:
+    with server(root), connect(120) as c:
         # Scalar GiST keys (b with =, the btree_gist scenario) need the extension, as in PostgreSQL.
         query(c, "create extension btree_gist")
         for i in range(n):

@@ -1264,7 +1264,9 @@ def hot_upserts(root, seconds=10):
 
 
 def connect_to(database):
-    return pgclient.connect("127.0.0.1", PORT, database=database, timeout=30)
+    # With two buffers nearly every page change waits for the disk, which the
+    # other suites use too.
+    return pgclient.connect("127.0.0.1", PORT, database=database, timeout=120)
 
 
 def files(root):
