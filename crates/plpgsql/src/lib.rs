@@ -3,8 +3,10 @@
 mod parser;
 mod run;
 mod ddl;
+mod options;
 mod errors;
-pub use ddl::{parse_utility, Utility, Routine, Argument, Declared, TypePin, TYPE_PIN, type_end, Trigger};
+pub use options::{Options, Config, Setting};
+pub use ddl::{Alteration, polymorphic_name, parse_utility, Utility, Routine, Argument, Declared, TypePin, TYPE_PIN, type_end, Trigger};
 pub use parser::{Cursor, parse, Program};
 pub use run::execute;
 

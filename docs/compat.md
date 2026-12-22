@@ -59,10 +59,13 @@ Known differences, kept out of those files:
 |---|---|---|
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
 | `pg_typeof` of a `record` variable, or of a domain variable | the row type, the domain | `record`, the base type |
-| `VALUES (NEW.*)`, and `t.f` for `f(t)` | accepted | 42P01, 42703 |
-| `anyelement` and the other polymorphic types | accepted | 42704 |
+| `t.f` for `f(t)` | accepted | 42703 |
 | `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
-| `%TYPE` and `%ROWTYPE` in a routine's signature | accepted | 42704 |
+| `RETURNS SETOF record` with a column definition list | accepted | refused |
+| Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
+| `COMMENT ON FUNCTION` | accepted | 42601 |
+| Errors in SQL inside a PL/pgSQL body | at CREATE | at the call |
+| Columns and result types of a quoted SQL body | checked at CREATE | at the call |
 | `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | View over `t.*` after `ALTER TABLE t ADD COLUMN` | keeps its columns | `*` is read again, so later items shift (`SELECT t.*, 1 k`) |

@@ -204,7 +204,13 @@ impl<'a> Parser<'a> {
                 let mut row = Select::default();
                 loop {
                     let alias = Some(format!("column{}", row.items.len().saturating_add(1)));
-                    row.items.push(SelectItem::Expr { expr: self.expr()?, alias });
+                    let expr = self.expr()?;
+                    // `t.*` is each column of `t`, as in a select list.
+                    row.items.push(match expr.kind {
+                        ExprKind::Column { table: Some(table), name } if name == crate::WHOLE_ROW =>
+                            SelectItem::TableWildcard { table, position: expr.position },
+                        _ => SelectItem::Expr { expr, alias },
+                    });
                     if !self.eat(&TokenKind::Comma) { break; }
                 }
                 self.expect(&TokenKind::RParen)?;

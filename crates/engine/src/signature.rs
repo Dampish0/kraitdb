@@ -8,6 +8,7 @@ use plpgsql::{Argument, Declared, Routine, TypePin, Var};
 /// The OID that the catalogs give a declared type: a domain's own, though its
 /// values are those of the base type.
 pub(super) fn declared_oid(ty: Type, d: &Declared) -> u32 {
+    if d.poly != 0 { return d.poly; }
     if d.domain == 0 { ty.oid() } else { d.domain.saturating_add(u32::from(d.array)) }
 }
 
@@ -39,6 +40,13 @@ impl Engine {
     /// The type that `text` names: a built-in one, a user type, or a
     /// relation's row type, and arrays of them.
     pub(super) fn signature_type(&self, text: &str, place: Place) -> Result<(Type, Option<usize>, u32), SqlError> {
+        if let Some((path, _)) = text.rsplit_once('%') {
+            let path = path.trim();
+            let path = if path.contains('"') { path.to_string() } else { path.to_ascii_lowercase() };
+            let c = self.column_type(&path)?;
+            self.note(format!("type reference {}%TYPE converted to {}", path, self.type_name(c.0)));
+            return Ok(c);
+        }
         let t = sql::parse_type(text)?;
         if let Ok(found) = self.resolve_column(&t) { return Ok(found); }
         let base = t.name.strip_suffix("[]").unwrap_or(&t.name);
@@ -59,6 +67,23 @@ impl Engine {
         }))
     }
 
+    /// The type, modifier and domain of the column that `table.column` names.
+    fn column_type(&self, path: &str) -> Result<(Type, Option<usize>, u32), SqlError> {
+        let (table, column) = path.rsplit_once('.').ok_or_else(||
+            SqlError::new("42703", "missing column name".to_string()))?;
+        let column = column.trim_matches('"');
+        let relation = self.named_relation(table)?;
+        let c = relation.columns.iter().find(|c| c.name == column).ok_or_else(|| SqlError::new("42703",
+            format!("column \"{}\" of relation \"{}\" does not exist", column, relation.name)))?;
+        Ok((c.ty, c.max_length, c.domain))
+    }
+
+    fn named_relation(&self, path: &str) -> Result<&Table, SqlError> {
+        let n = crate::builtin::object(path.trim()).ok_or_else(||
+            SqlError::new("42601", format!("invalid type name \"{}\"", path)))?;
+        self.lookup(&n).map_err(|mut e| { e.position = None; e })
+    }
+
     /// What a stored definition holds in place of the name of this type.
     pub(super) fn type_pin(&self, ty: Type, domain: u32) -> Option<TypePin> {
         if domain != 0 {
@@ -76,7 +101,7 @@ impl Engine {
     pub(super) fn resolve_arguments(&self, args: &mut [Argument], usage: bool) -> Result<(), SqlError> {
         for a in args {
             self.resolve_declared(&mut a.ty, &mut a.declared, Place::Argument, usage)?;
-            if a.mode == "variadic" && a.ty.element().is_none() {
+            if a.mode == "variadic" && a.ty.element().is_none() && !matches!(a.declared.poly, 2277 | 5078) {
                 return Err(SqlError::new("42P13", "VARIADIC parameter must be an array".to_string()));
             }
         }
@@ -106,9 +131,13 @@ impl Engine {
             .chain(f.outputs.iter().map(|o| o.1).zip(f.results.iter_mut()));
         for (ty, d) in declared {
             if d.name.is_empty() { continue; }
+            // `%TYPE` is what the column is now, so no trace of it is stored.
+            let copied = d.name.contains('%');
             if let Some(pin) = self.type_pin(ty, d.domain) {
-                let suffix = if d.array { "[]" } else { "" };
+                let suffix = if d.array || copied && ty.element().is_some() { "[]" } else { "" };
                 edits.insert(d.span.0, (d.span.1, format!("{}{}", pin.write(), suffix)));
+            } else if copied {
+                edits.insert(d.span.0, (d.span.1, ty.name().to_string()));
             }
             d.name.clear();
         }
@@ -117,6 +146,7 @@ impl Engine {
 
     /// A declared type's name, as messages and definitions print it.
     pub(super) fn declared_label(&self, ty: Type, d: &Declared) -> String {
+        if d.poly != 0 { return plpgsql::polymorphic_name(d.poly).to_string(); }
         if d.domain == 0 { return self.type_name(ty); }
         let name = self.type_name(Type::Named(d.domain));
         if d.array { format!("{}[]", name) } else { name }
@@ -209,22 +239,12 @@ impl Engine {
             if rest == "array" || rest.starts_with('[') && rest.ends_with(']') { return Ok(true); }
             Err(SqlError::new("42601", format!("syntax error at or near \"{}\"", rest)))
         };
-        let relation = |path: &str| {
-            let n = crate::builtin::object(path.trim()).ok_or_else(||
-                SqlError::new("42601", format!("invalid type name \"{}\"", path)))?;
-            self.lookup(&n)
-        };
         let (ty, modifier, domain) = if let Some(at) = lower.rfind("%rowtype") {
-            let ty = Type::Named(system::relations::row_type(relation(text.get(..at).unwrap_or(""))?.oid));
+            let ty = Type::Named(system::relations::row_type(self.named_relation(text.get(..at).unwrap_or(""))?.oid));
             (if array(at.saturating_add(8))? { ty.array() } else { ty }, None, 0)
         } else if let Some(at) = lower.rfind("%type") {
-            let path = text.get(..at).unwrap_or("").trim();
-            let (table, column) = path.rsplit_once('.').ok_or_else(||
-                SqlError::new("42703", "missing column name".to_string()))?;
-            let column = column.trim_matches('"');
-            let c = relation(table)?.columns.iter().find(|c| c.name == column).ok_or_else(||
-                SqlError::new("42703", format!("column \"{}\" does not exist", column)))?;
-            (if array(at.saturating_add(5))? { c.ty.array() } else { c.ty }, c.max_length, c.domain)
+            let c = self.column_type(text.get(..at).unwrap_or("").trim())?;
+            (if array(at.saturating_add(5))? { c.0.array() } else { c.0 }, c.1, c.2)
         } else {
             self.signature_type(spec, Place::Result)?
         };
@@ -248,7 +268,7 @@ impl Engine {
 
 /// `type x does not exist` as PostgreSQL says it where a signature isn't
 /// being declared: with the name in quotes.
-pub(super) fn quoted_type(message: &str) -> String {
+pub(crate) fn quoted_type(message: &str) -> String {
     match message.strip_prefix("type ").and_then(|m| m.strip_suffix(" does not exist")) {
         Some(name) => format!("type \"{}\" does not exist", name),
         None => message.to_string(),

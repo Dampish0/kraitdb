@@ -67,6 +67,10 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         let record = db.function_record(&call);
         return Ok((Function { record,..Function::user(call,expr.position) },columns));
     }
+    if args.iter().any(|a| crate::call_names::label(a).is_some()) {
+        let types: Vec<String> = values.iter().map(|b| b.ty.name().to_string()).collect();
+        return Err(crate::call_names::no_match(name,args,&types,expr.position));
+    }
     resolve(&mut b,name,values,alias,expr.position)
 }
 

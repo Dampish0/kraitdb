@@ -32,18 +32,26 @@ impl Engine {
     pub(crate) fn bind_insert(&self, s: &Insert) -> Result<InsertPlan, SqlError> {
         let table = self.writable(&s.table)?;
         let targets = self.insert_targets(table, s.columns.as_deref())?;
+        let spread;
+        let source = match &s.source {
+            InsertSource::Values(rows) => {
+                spread = InsertSource::Values(rows.iter().map(|r| self.spread_record(r)).collect::<Result<_,_>>()?);
+                &spread
+            }
+            other => other,
+        };
 
-        let n=match &s.source {
+        let n=match source {
             InsertSource::Values(rows)=>rows.first().map_or(0,|r|r.len()),
             InsertSource::DefaultValues=>0,
             _=>targets.len(),
         };
-        if !matches!(s.source,InsertSource::Select(_)) {
+        if !matches!(source,InsertSource::Select(_)) {
             self.table_right(table,"insert",targets.get(..n).unwrap_or(&targets))?;
         }
         // Bind every row before inserting any, as PostgreSQL analyzes the whole statement first.
         let mut bound_rows: Vec<Vec<Bound>> = Vec::new();
-        match &s.source {
+        match source {
             InsertSource::Select(select) => {
                 let mut plan = self.plan_branch(select, None, None, false)?;
                 self.table_right(table,"insert",targets.get(..plan.targets.len()).unwrap_or(&targets))?;
@@ -100,6 +108,24 @@ impl Engine {
         }
 
         Ok(InsertPlan::Values(bound_rows))
+    }
+
+    /// A VALUES row with each `record.*` of PL/pgSQL, such as `NEW.*`,
+    /// written out field by field.
+    fn spread_record(&self, values: &[sql::Expr]) -> Result<Vec<sql::Expr>,SqlError> {
+        let mut out = Vec::new();
+        for e in values {
+            let fields = match &e.kind {
+                ExprKind::Column { table: Some(table), name } if name == sql::WHOLE_ROW =>
+                    self.local_star(table)?.into_iter().map(|(name, _)| (table.clone(), name)).collect(),
+                _ => Vec::new(),
+            };
+            if fields.is_empty() { out.push(e.clone()); }
+            for (table, name) in fields {
+                out.push(sql::Expr { kind: ExprKind::Column { table: Some(table), name }, ..e.clone() });
+            }
+        }
+        Ok(out)
     }
 
     /// The columns given values, in the order the values come.

@@ -11,6 +11,11 @@ pub(crate) fn routine_return(f: &plpgsql::Routine) -> u32 {
     }
 }
 
+/// The planner estimates a routine declares, or PostgreSQL's defaults.
+fn cost(f: &plpgsql::Routine) -> f32 { f.cost.as_ref().and_then(|n| n.parse().ok()).unwrap_or(100.0) }
+
+fn rows_estimate(f: &plpgsql::Routine) -> f32 { f.rows.as_ref().and_then(|n| n.parse().ok()).unwrap_or(1000.0) }
+
 impl Engine {
     fn parameter_text(&self, name: &str, ty: Type, declared: &plpgsql::Declared) -> String {
         let ty = self.declared_label(ty,declared);
@@ -51,10 +56,14 @@ impl Engine {
         sql.push_str(&format!(" LANGUAGE {}\n",f.language));
         let mut flags = Vec::new();
         if f.volatility!="volatile" { flags.push(f.volatility.to_ascii_uppercase()); }
+        if f.parallel!="unsafe" { flags.push(format!("PARALLEL {}",f.parallel.to_ascii_uppercase())); }
         if f.strict { flags.push("STRICT".to_string()); }
         if f.definer { flags.push("SECURITY DEFINER".to_string()); }
+        if f.leakproof { flags.push("LEAKPROOF".to_string()); }
+        if cost(f)!=100.0 { flags.push(format!("COST {}",cost(f))); }
+        if f.set && rows_estimate(f)!=1000.0 { flags.push(format!("ROWS {}",rows_estimate(f))); }
         if !flags.is_empty() { sql.push_str(&format!(" {}\n",flags.join(" "))); }
-        if let Some(path)=&f.path { sql.push_str(&format!(" SET search_path TO {}\n",path)); }
+        sql.push_str(&routine_options::definition_lines(f));
         // Quote independently of the delimiter in the original DDL.
         let mut tag = format!("${}$",label);
         while f.body.contains(&tag) { tag = format!("$_{}",tag.strip_prefix('$').unwrap_or("")); }
@@ -112,10 +121,14 @@ impl Engine {
                 let inputs: Vec<_> = signature::inputs(&f.args).iter().map(u32::to_string).collect();
                 let modes = params.iter().any(|a| a.2!="in");
                 let names = params.iter().any(|a| !a.0.is_empty());
-                let variadic = f.args.iter().find(|a| a.mode=="variadic").and_then(|a| a.ty.element()).map_or(0,Type::oid);
+                let variadic = f.args.iter().find(|a| a.mode=="variadic").map_or(0,|a| match a.declared.poly {
+                    0 => a.ty.element().map_or(0,Type::oid),
+                    p => polymorphic::item(p),
+                });
                 rows.push(&[("oid",id(oid)),("proname",text(&f.name)),("pronamespace",id(f.schema)),("proowner",id(self.owner_id(oid))),
                     ("proacl",self.acl_value(oid,"function","")?),
-                    ("proconfig",if let Some(path)=&f.path { types::arrays::strings(vec![Some(format!("search_path={}",path))])? } else { N }),
+                    ("proconfig",if f.config.is_empty() { N } else {
+                        types::arrays::strings(f.config.iter().map(|(n,v)| Some(format!("{}={}",n,v))).collect())? }),
                     ("prolang",id(if f.language=="sql" {14} else {13671})),("prokind",text(if f.procedure {"p"} else {"f"})),
                     ("prorettype",id(ret)),("proargtypes",vector(Type::Int8,&inputs.join(" "))),
                     ("proallargtypes",if modes { types::arrays::vector(Type::Int8,params.iter().map(|a| id(signature::declared_oid(a.1,a.4))).collect())? } else {N}),
@@ -125,7 +138,9 @@ impl Engine {
                     ("pronargs",num(inputs.len())),("pronargdefaults",num(f.args.iter().filter(|a| !a.default.is_empty()).count())),
                     ("provariadic",id(variadic)),("prosrc",text(source)),("proisstrict",B(f.strict)),("proretset",B(f.set)),
                     ("provolatile",text(f.volatility.get(..1).unwrap_or("v"))),("prosecdef",B(f.definer)),
-                    ("proparallel",text("u")),("procost",I(100)),("prorows",I(if f.set {1000} else {0})),("prosupport",id(0))]);
+                    ("proparallel",text(f.parallel.get(..1).unwrap_or("u"))),("proleakproof",B(f.leakproof)),
+                    ("procost",Value::Float4(cost(f))),("prorows",Value::Float4(if f.set { rows_estimate(f) } else { 0.0 })),
+                    ("prosupport",id(0))]);
             }
         }
         Ok(())

@@ -781,11 +781,20 @@ impl<'a> Binder<'a> {
     /// A column reference by name, as PostgreSQL resolves it.
     fn column(&mut self, table: Option<&str>, name: &str, at: usize) -> Result<Bound, SqlError> {
         if let Some((code, message)) = self.column_ban {
+            // A parameter or a PL/pgSQL variable is no column.
+            if let Some(db) = self.engine {
+                if db.bindings.try_borrow().map_err(|_|crate::no_transaction())?.as_ref().map_or(true,|b|b.arguments) {
+                    if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
+                }
+            }
             return Err(SqlError::at(code, String::from(message), at));
         }
         if let (sql::WHOLE_ROW, Some(t)) = (name, table) {
             let (schema, t) = qualifier(self.engine, t, "*", at)?;
-            return match self.whole(schema, t, at)? {
+            if let Some(b) = self.whole(schema, t, at)? { return Ok(b); }
+            // A PL/pgSQL variable's row, `NEW.*`.
+            let local = match self.engine { Some(db) => db.local(self.scope, Some(t), name, at)?, None => None };
+            return match local {
                 Some(b) => Ok(b),
                 None => Err(self.scope.map_or_else(|| missing_from(t, at), |s| s.missing(t, at))),
             };
@@ -890,7 +899,12 @@ impl<'a> Binder<'a> {
                 return Ok(parts.iter().enumerate().map(|(i, b)| (crate::rows::positional(i), b.clone())).collect());
             }
         }
-        match self.engine.and_then(|db| db.row_fields(row.ty.oid())) {
+        let declared = match &row.kind {
+            // Several OUT parameters make an unnamed row type.
+            Kind::User(..) => self.engine.and_then(|db| db.output_fields(row)),
+            _ => None,
+        };
+        match declared.or_else(|| self.engine.and_then(|db| db.row_fields(row.ty.oid()))) {
             Some(fields) => Ok(fields.into_iter().enumerate().map(|(i, (name, ty))|
                 (name, Bound::new(Kind::Call(format!("#attr{}", i), vec![row.clone()]), ty, row.pos))).collect()),
             None => Err(SqlError::at("42809", format!("type {} is not composite", row.ty.name()), row.pos)),
@@ -1294,6 +1308,9 @@ impl<'a> Binder<'a> {
     /// it: STRICT tests the array itself, so a null element must not
     /// short-circuit an expanded call.
     pub fn pinned_call(&mut self, pin: &crate::literals::Pin, args: Vec<Bound>, at: usize) -> Result<Bound,SqlError> {
+        let args = if pin.order.is_empty() { args } else {
+            pin.order.iter().filter_map(|i| i.and_then(|i| args.get(i).cloned())).collect()
+        };
         let mut bound = Vec::new();
         for (arg,&t) in args.into_iter().zip(&pin.arguments) { bound.push(self.coerce_implicit(arg,t)?); }
         if let (Some(i),Some(last)) = (pin.pack,pin.arguments.last()) {
@@ -1348,6 +1365,18 @@ impl<'a> Binder<'a> {
         if name == "row" {
             let mut fields = Vec::new();
             for e in args {
+                // `ROW(NEW.*)`, where no FROM item has the name.
+                if let ExprKind::Column { table: Some(t), name } = &e.kind {
+                    if let (sql::WHOLE_ROW, Some(db)) = (name.as_str(), self.engine) {
+                        if self.scope.map_or(Ok(None), |s| s.entry(None, t, e.position))?.is_none() {
+                            let star = db.local_star(t)?;
+                            if !star.is_empty() {
+                                fields.extend(star.into_iter().map(|f| f.1));
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let b = self.bind(e)?;
                 // `ROW(t.*)` holds t's columns, unlike `f(t.*)`.
                 match &b.kind {
@@ -1375,7 +1404,7 @@ impl<'a> Binder<'a> {
             }
         }
         if name == "array" { return self.array_expr(args,None,at); }
-        if name == "\0variadic" {
+        if name == "\0variadic" || name.starts_with("\0named:") {
             if let [arg] = args { return self.bind(arg); }
             return Err(SqlError::new("42601","invalid VARIADIC argument".to_string()));
         }
@@ -1460,6 +1489,10 @@ impl<'a> Binder<'a> {
                     return self.set_target(crate::srf::Function::user(call,at),ty,pos);
                 }
             }
+        }
+        // Only user functions have parameter names.
+        if args.iter().any(|a| crate::call_names::label(a).is_some()) {
+            return Err(crate::call_names::no_match(name, args, &bound.iter().map(|b| b.ty.name().to_string()).collect::<Vec<_>>(), at));
         }
         if star && name != "count" {
             return Err(not_exist_function(name, &[], at));

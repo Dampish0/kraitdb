@@ -562,7 +562,7 @@ impl<'a> Parser<'a> {
             "do" => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
                 Some("function" | "procedure" | "routine" | "trigger")) => self.utility(),
-            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure")) => self.utility(),
+            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
             "prepare" => {

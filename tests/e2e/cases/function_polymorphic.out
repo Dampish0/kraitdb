@@ -1,0 +1,466 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS w18_fp CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA w18_fp;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = w18_fp, public;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE FUNCTION bad1(x int) RETURNS anyelement LANGUAGE sql AS 'select x';
+--
+ERROR 42P13 cannot determine result data type
+
+=== #5 (line 6)
+CREATE FUNCTION bad2(x anyelement) RETURNS anycompatible LANGUAGE sql AS 'select x';
+--
+ERROR 42P13 cannot determine result data type
+
+=== #6 (line 7)
+CREATE FUNCTION bad3(x anyarray) RETURNS anyrange LANGUAGE sql AS 'select null';
+--
+ERROR 42P13 cannot determine result data type
+
+=== #7 (line 8)
+CREATE FUNCTION bad4(x anyelement) RETURNS int LANGUAGE sql RETURN 1;
+--
+ERROR 42P13 SQL function with unquoted function body cannot have polymorphic arguments
+
+=== #8 (line 9)
+CREATE FUNCTION bad5(OUT x anyarray) LANGUAGE sql AS 'select null';
+--
+ERROR 42P13 cannot determine result data type
+
+=== #9 (line 10)
+CREATE FUNCTION e(x anyelement) RETURNS anyelement LANGUAGE sql AS 'select x';
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 11)
+SELECT e(1), e(2.5), e('a'::text), e(true), pg_typeof(e(1::bigint)), pg_typeof(e('2020-01-01'::date));
+--
+columns: e (int4 23) | e (numeric 1700) | e (text 25) | e (bool 16) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: 1 | 2.5 | a | t | bigint | date
+tag: SELECT 1
+
+=== #11 (line 12)
+SELECT e('a');
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #12 (line 13)
+SELECT e(null);
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #13 (line 14)
+SELECT e(ARRAY[1,2]);
+--
+columns: e (? 1007)
+row: {1,2}
+tag: SELECT 1
+
+=== #14 (line 15)
+CREATE FUNCTION two(a anyelement, b anyelement) RETURNS text LANGUAGE sql AS $$select pg_typeof(a)::text || ' ' || pg_typeof(b)$$;
+--
+tag: CREATE FUNCTION
+
+=== #15 (line 16)
+SELECT two(1,2), two(1,'3');
+--
+columns: two (text 25) | two (text 25)
+row: integer integer | integer integer
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT two(1,2.5);
+--
+ERROR 42883 function two(integer, numeric) does not exist [position 8]
+
+=== #17 (line 18)
+SELECT two(1,'x');
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 14]
+
+=== #18 (line 19)
+CREATE FUNCTION ct(a anycompatible, b anycompatible) RETURNS anycompatiblearray LANGUAGE sql AS $$select array[a,b]$$;
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 20)
+SELECT ct(1,2.5), ct('a',null), pg_typeof(ct(null,null)), pg_typeof(ct(1,2::bigint));
+--
+columns: ct (? 1231) | ct (? 1009) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: {1,2.5} | {a,NULL} | text[] | bigint[]
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT ct(1,true);
+--
+ERROR 42883 function ct(integer, boolean) does not exist [position 8]
+
+=== #21 (line 22)
+CREATE FUNCTION ar(x anyarray) RETURNS anyelement LANGUAGE sql AS 'select x[1]';
+--
+tag: CREATE FUNCTION
+
+=== #22 (line 23)
+SELECT ar(ARRAY[3,4]), ar('{a,b}'::text[]), ar(ARRAY[1.5]) + 1;
+--
+columns: ar (int4 23) | ar (text 25) | ?column? (numeric 1700)
+row: 3 | a | 2.5
+tag: SELECT 1
+
+=== #23 (line 24)
+SELECT ar(1);
+--
+ERROR 42883 function ar(integer) does not exist [position 8]
+
+=== #24 (line 25)
+SELECT ar('{1}');
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #25 (line 26)
+CREATE FUNCTION na(x anynonarray) RETURNS text LANGUAGE sql AS $$select 'n'$$;
+--
+tag: CREATE FUNCTION
+
+=== #26 (line 27)
+SELECT na(1);
+--
+columns: na (text 25)
+row: n
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT na(ARRAY[1]);
+--
+ERROR 42883 function na(integer[]) does not exist [position 8]
+
+=== #28 (line 29)
+CREATE TYPE mood AS ENUM ('sad','ok');
+--
+tag: CREATE TYPE
+
+=== #29 (line 30)
+CREATE FUNCTION en(x anyenum) RETURNS anyenum LANGUAGE sql AS 'select x';
+--
+tag: CREATE FUNCTION
+
+=== #30 (line 31)
+SELECT en('sad'::mood)::text, pg_typeof(en('ok'::mood))::text;
+--
+columns: en (text 25) | pg_typeof (text 25)
+row: sad | mood
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT en(1);
+--
+ERROR 42883 function en(integer) does not exist [position 8]
+
+=== #32 (line 33)
+CREATE FUNCTION lo(x anyrange) RETURNS anyelement LANGUAGE sql AS 'select lower(x)';
+--
+tag: CREATE FUNCTION
+
+=== #33 (line 34)
+SELECT lo(int4range(3,9)), lo(numrange(1.5,2)), pg_typeof(lo(daterange('2020-01-01','2020-02-01')));
+--
+columns: lo (int4 23) | lo (numeric 1700) | pg_typeof (? 2206)
+row: 3 | 1.5 | date
+tag: SELECT 1
+
+=== #34 (line 35)
+CREATE FUNCTION inr(x anyelement, r anyrange) RETURNS boolean LANGUAGE sql AS 'select r @> x';
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 36)
+SELECT inr(3, int4range(1,5)), inr('7', int4range(1,5));
+--
+columns: inr (bool 16) | inr (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT inr(3::bigint, int4range(1,5));
+--
+ERROR 42883 function inr(bigint, int4range) does not exist [position 8]
+
+=== #37 (line 38)
+CREATE FUNCTION v(VARIADIC x anyarray) RETURNS anyarray LANGUAGE sql AS 'select x';
+--
+tag: CREATE FUNCTION
+
+=== #38 (line 39)
+SELECT v(1,2,3), v('a'::text,'b'), v(VARIADIC ARRAY[1.5]);
+--
+columns: v (? 1007) | v (? 1009) | v (? 1231)
+row: {1,2,3} | {a,b} | {1.5}
+tag: SELECT 1
+
+=== #39 (line 40)
+SELECT v(1,'a'::text);
+--
+ERROR 42883 function v(integer, text) does not exist [position 8]
+
+=== #40 (line 41)
+CREATE FUNCTION rev(x anyarray) RETURNS anyarray LANGUAGE plpgsql AS $$ DECLARE r x%TYPE := x; i int; n int := array_length(x,1); BEGIN FOR i IN 1..n LOOP r[i] := x[n - i + 1]; END LOOP; RETURN r; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #41 (line 42)
+SELECT rev(ARRAY[1,2,3]), rev(ARRAY['a','b']), rev(ARRAY[1.5,2.5]);
+--
+columns: rev (? 1007) | rev (? 1009) | rev (? 1231)
+row: {3,2,1} | {b,a} | {2.5,1.5}
+tag: SELECT 1
+
+=== #42 (line 43)
+CREATE FUNCTION most(a anycompatible, b anycompatible) RETURNS anycompatible LANGUAGE plpgsql IMMUTABLE AS $$ DECLARE best a%TYPE; BEGIN IF a > b THEN best := a; ELSE best := b; END IF; RETURN best; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #43 (line 44)
+SELECT most(1,2), most(2.5,1), most('b','a'), most(1,2) + 1;
+--
+columns: most (int4 23) | most (numeric 1700) | most (text 25) | ?column? (int4 23)
+row: 2 | 2.5 | b | 3
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT most(x, 3) FROM generate_series(1,5) x;
+--
+columns: most (int4 23)
+row: 3
+row: 3
+row: 3
+row: 4
+row: 5
+tag: SELECT 5
+
+=== #45 (line 46)
+CREATE FUNCTION pairs(x anyelement, OUT a anyelement, OUT b anyarray) LANGUAGE sql AS 'select x, array[x,x]';
+--
+tag: CREATE FUNCTION
+
+=== #46 (line 47)
+SELECT * FROM pairs(1);
+--
+columns: a (int4 23) | b (? 1007)
+row: 1 | {1,1}
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT * FROM pairs('q'::text);
+--
+columns: a (text 25) | b (? 1009)
+row: q | {q,q}
+tag: SELECT 1
+
+=== #48 (line 49)
+CREATE FUNCTION tab(x anyarray) RETURNS TABLE(i int, v anyelement) LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY SELECT g, x[g] FROM generate_series(1, array_length(x,1)) g; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #49 (line 50)
+SELECT * FROM tab(ARRAY['x','y']);
+--
+columns: i (int4 23) | v (text 25)
+row: 1 | x
+row: 2 | y
+tag: SELECT 2
+
+=== #50 (line 51)
+SELECT * FROM tab(ARRAY[10,20]) WHERE v > 10;
+--
+columns: i (int4 23) | v (int4 23)
+row: 2 | 20
+tag: SELECT 1
+
+=== #51 (line 52)
+CREATE FUNCTION many(x anyelement, n int) RETURNS SETOF anyelement LANGUAGE sql AS 'select x from generate_series(1,n)';
+--
+tag: CREATE FUNCTION
+
+=== #52 (line 53)
+SELECT * FROM many('z'::text, 2);
+--
+columns: many (text 25)
+row: z
+row: z
+tag: SELECT 2
+
+=== #53 (line 54)
+SELECT many(5, 2);
+--
+columns: many (int4 23)
+row: 5
+row: 5
+tag: SELECT 2
+
+=== #54 (line 55)
+CREATE TABLE t(id int, tags text[], n numeric);
+--
+tag: CREATE TABLE
+
+=== #55 (line 56)
+INSERT INTO t VALUES (1, '{b,c}', 1.5), (2, '{d}', 7);
+--
+tag: INSERT 0 2
+
+=== #56 (line 57)
+SELECT id, ar(tags), e(n), rev(tags) FROM t ORDER BY id;
+--
+columns: id (int4 23) | ar (text 25) | e (numeric 1700) | rev (? 1009)
+row: 1 | b | 1.5 | {c,b}
+row: 2 | d | 7 | {d}
+tag: SELECT 2
+
+=== #57 (line 58)
+CREATE FUNCTION whole(x anyelement) RETURNS anyelement LANGUAGE plpgsql AS $$BEGIN RETURN x; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #58 (line 59)
+SELECT * FROM whole((SELECT t FROM t WHERE id = 2));
+--
+columns: id (int4 23) | tags (? 1009) | n (numeric 1700)
+row: 2 | {d} | 7
+tag: SELECT 1
+
+=== #59 (line 60)
+SELECT (whole(t)).id FROM t ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #60 (line 61)
+CREATE VIEW vw AS SELECT ar(tags) AS first, most(n, 2) AS m FROM t;
+--
+tag: CREATE VIEW
+
+=== #61 (line 62)
+SELECT * FROM vw ORDER BY 1;
+--
+columns: first (text 25) | m (numeric 1700)
+row: b | 2
+row: d | 7
+tag: SELECT 2
+
+=== #62 (line 63)
+CREATE PROCEDURE pp(x anyelement) LANGUAGE plpgsql AS $$BEGIN RAISE NOTICE '% %', pg_typeof(x), x; END$$;
+--
+tag: CREATE PROCEDURE
+
+=== #63 (line 64)
+CALL pp(1);
+--
+notice: NOTICE 00000 integer 1
+tag: CALL
+
+=== #64 (line 65)
+CALL pp('a'::text);
+--
+notice: NOTICE 00000 text a
+tag: CALL
+
+=== #65 (line 66)
+CALL pp('a');
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #66 (line 67)
+CREATE PROCEDURE io(INOUT x anyelement) LANGUAGE plpgsql AS $$BEGIN x := x; END$$;
+--
+tag: CREATE PROCEDURE
+
+=== #67 (line 68)
+CALL io(4);
+--
+columns: x (int4 23)
+row: 4
+tag: CALL
+
+=== #68 (line 69)
+CREATE FUNCTION err(x anyelement) RETURNS int LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'no %', x; END$$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 70)
+SELECT err(1);
+--
+ERROR P0001 no 1
+
+=== #70 (line 71)
+SELECT p.proname, p.proargtypes::text, p.prorettype::regtype, p.provariadic::regtype, pg_get_function_arguments(p.oid), pg_get_function_result(p.oid)
+  FROM pg_proc p WHERE p.pronamespace = 'w18_fp'::regnamespace AND p.proname IN ('ct','v','pairs','tab','many') ORDER BY 1;
+--
+columns: proname (name 19) | proargtypes (text 25) | prorettype (? 2206) | provariadic (? 2206) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: ct | 5077 5077 | anycompatiblearray | - | a anycompatible, b anycompatible | anycompatiblearray
+row: many | 2283 23 | anyelement | - | x anyelement, n integer | SETOF anyelement
+row: pairs | 2283 | record | - | x anyelement, OUT a anyelement, OUT b anyarray | record
+row: tab | 2277 | record | - | x anyarray | TABLE(i integer, v anyelement)
+row: v | 2277 | anyarray | anyelement | VARIADIC x anyarray | anyarray
+tag: SELECT 5
+
+=== #71 (line 73)
+CREATE OR REPLACE FUNCTION e(x anyelement) RETURNS anyarray LANGUAGE sql AS 'select array[x]';
+--
+ERROR 42P13 cannot change return type of existing function
+
+=== #72 (line 74)
+CREATE OR REPLACE FUNCTION e(x anyelement) RETURNS anyelement LANGUAGE sql AS 'select x';
+--
+tag: CREATE FUNCTION
+
+=== #73 (line 75)
+SELECT pg_get_functiondef(oid) FROM pg_proc WHERE proname = 'ct' AND pronamespace = 'w18_fp'::regnamespace;
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION w18_fp.ct(a anycompatible, b anycompatible)\n RETURNS anycompatiblearray\n LANGUAGE sql\nAS $function$select array[a,b]$function$\n"
+tag: SELECT 1
+
+=== #74 (line 76)
+ALTER FUNCTION e(anyelement) RENAME TO same;
+--
+tag: ALTER FUNCTION
+
+=== #75 (line 77)
+SELECT same(1);
+--
+columns: same (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #76 (line 78)
+DROP FUNCTION two(anyelement, anyelement);
+--
+tag: DROP FUNCTION
+
+=== #77 (line 79)
+DROP FUNCTION ar(anyarray) CASCADE;
+--
+notice: NOTICE 00000 drop cascades to view vw
+tag: DROP FUNCTION
+
+=== #78 (line 80)
+DROP SCHEMA w18_fp CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 18 other objects
+tag: DROP SCHEMA
