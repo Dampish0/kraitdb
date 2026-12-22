@@ -34,8 +34,8 @@ and lower bounds. The signature used by DROP includes the array type.
 
 Overloads use input types. The binder ranks compatible candidates by exact
 matches, preferred types and the string category for unknown literals.
-Ties report 42725. Resolution covers rattleDB's scalar types and omits
-polymorphic argument types and named call notation.
+Ties report 42725. Resolution omits polymorphic argument types and named
+call notation.
 Use explicit casts to disambiguate. DROP FUNCTION, PROCEDURE and ROUTINE
 take a comma-separated list, look up every entry before dropping any, and
 restrict or cascade to triggers and [stored expressions](#functions-in-stored-expressions).
@@ -43,6 +43,21 @@ DROP AGGREGATE is not supported.
 The IF EXISTS notice names types by their SQL names (`integer`), where
 PostgreSQL prints `pg_catalog.int4`. Replacement preserves the routine OID
 and requires a compatible result.
+
+## User types in signatures
+
+Arguments, OUT and TABLE columns and results can be enum, domain, composite
+or table row types, and arrays of them, schema-qualified or found by
+search_path. A parameter of a domain also takes its base type, and an exact
+match wins. A whole row (`f(t)`, `f(t.*)`) matches the table's row type; a
+`ROW(...)` converts field by field. Domain arguments and results are
+checked. A function with one composite result expands into columns in FROM.
+
+The stored definition holds each user type by OID (a `#type:` word), so
+renaming a type or a table, or moving it to another schema, keeps routines
+working. A body that names the type in text still needs the current name.
+DROP TYPE, DOMAIN, TABLE and SCHEMA report, or with CASCADE remove, the
+routines that use the type.
 
 ## Functions in stored expressions
 
@@ -60,7 +75,12 @@ declared volatility decides. Exclusion constraints can't call user functions
 ## Procedural language
 
 * DECLARE with defaults, CONSTANT, NOT NULL, table.column%TYPE,
-  table%ROWTYPE and RECORD. Use := or = for assignment.
+  table%ROWTYPE, var%TYPE (also with `[]`), RECORD and every user type.
+  Use := or = for assignment.
+* A variable of a composite or row type, NEW, OLD and a record work both
+  field by field and as a whole value: `to_jsonb(NEW)`, `f(r)`,
+  `INSERT INTO log SELECT NEW.*`, `NEW IS DISTINCT FROM OLD`, `SELECT INTO r`,
+  `RETURN r` and `RETURN QUERY` into a SETOF row type.
 * IF / ELSIF / ELSE, simple and searched CASE, labeled LOOP, EXIT,
   CONTINUE, WHILE, integer FOR with REVERSE and BY, query FOR and FOREACH over arrays.
 * Use `a[i] := value` or `NEW.a[1:2] := ARRAY[3,4]` to change elements
@@ -185,8 +205,9 @@ DROP TABLE removes the table's triggers.
   execution on null inputs.
 * Procedure transaction control returns 0A000. No
   constraint triggers, transition tables or INSTEAD OF triggers.
-* Record support is field-oriented. No general composite type system,
-  lateral table functions or full set-returning target-list expansion.
+* A record variable's pg_typeof is `record`. `values (NEW.*)` doesn't
+  expand, and `t.f` doesn't call `f(t)`. No lateral table functions or full
+  set-returning target-list expansion.
   A single scalar SETOF target expands its rows. Use FROM for tables.
 * Validation of embedded SQL can be deferred until execution. Error
   positions, nested context stacks and diagnostics for unsupported

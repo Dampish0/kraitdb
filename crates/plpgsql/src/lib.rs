@@ -4,7 +4,7 @@ mod parser;
 mod run;
 mod ddl;
 mod errors;
-pub use ddl::{parse_utility, Utility, Routine, Argument, Trigger};
+pub use ddl::{parse_utility, Utility, Routine, Argument, Declared, TypePin, TYPE_PIN, type_end, Trigger};
 pub use parser::{Cursor, parse, Program};
 pub use run::execute;
 
@@ -15,6 +15,8 @@ fn err(code: &'static str, message: &str) -> SqlError {
     SqlError::new(code, message.to_string())
 }
 
+/// A variable. One of a composite type or of `record` has `fields`; its
+/// `value` is then NULL while the whole row is, and anything else otherwise.
 #[derive(Clone, Debug)]
 pub struct Var {
     pub domain: u32,
@@ -37,10 +39,25 @@ impl Var {
         self
     }
 
-    pub fn record(name: &str, fields: Vec<Var>) -> Var {
-        let mut v = Var::new(name, Type::Unknown, Value::Null);
+    /// A variable of the row type `ty`, or of `record`, that is NULL.
+    pub fn record(name: &str, ty: Type, fields: Vec<Var>) -> Var {
+        let mut v = Var::new(name, ty, Value::Null);
         v.fields = Some(fields);
         v
+    }
+
+    /// Say whether the row is there.
+    pub fn present(&mut self, yes: bool) {
+        self.value = if yes { Value::Bool(true) } else { Value::Null };
+    }
+
+    /// The value as a whole.
+    pub fn whole(&self) -> Value {
+        let Some(fields) = &self.fields else { return self.value.clone(); };
+        if self.value.is_null() { return Value::Null; }
+        let oid = self.ty.oid();
+        let names = if oid == 2249 { Some(fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>().into()) } else { None };
+        Value::Record(oid, fields.iter().map(|f| (f.ty, f.value.clone())).collect(), names)
     }
 
     pub fn text(name: &str, value: &str) -> Var {
@@ -59,6 +76,10 @@ pub trait Spi {
     type Mark;
     fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
     fn declare(&self, name: &str, spec: &str) -> Result<Var>;
+    /// Assign a whole row to a variable that has fields.
+    fn assign_row(&self, var: &mut Var, from: Type, value: &Value) -> Result<()>;
+    /// The fields of a composite type, as variables that are NULL.
+    fn fields(&self, ty: Type) -> Option<Vec<Var>>;
     /// Open a cursor over `sql`, in the server's namespace. `None` picks a name.
     fn open(&mut self, name: Option<&str>, sql: &str, vars: &[Var], dynamic: bool, scroll: Option<bool>) -> Result<String>;
     /// The rows passed by `direction`; `count` is how many, also for a move.

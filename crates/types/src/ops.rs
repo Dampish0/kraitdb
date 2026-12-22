@@ -240,7 +240,8 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
         (Value::Enum(a,x,_),Value::Enum(b,y,_)) if a == b => x.cmp(y),
-        (Value::Record(a,x,_),Value::Record(b,y,_)) if a == b => {
+        // An anonymous row compares with a row of any type.
+        (Value::Record(a,x,_),Value::Record(b,y,_)) if a == b || *a == 2249 || *b == 2249 => {
             for ((_,l),(_,r)) in x.iter().zip(y) {
                 let ord = compare(l,r)?.unwrap_or_else(|| l.is_null().cmp(&r.is_null()));
                 if ord != Ordering::Equal { return Ok(Some(ord)); }

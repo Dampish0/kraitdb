@@ -58,10 +58,13 @@ Known differences, kept out of those files:
 | Case | PostgreSQL 17 | rattleDB |
 |---|---|---|
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
-| Function parameters of a table or composite type | accepted | 42704 (PL/pgSQL and SQL functions take built-in types) |
+| `pg_typeof` of a `record` variable, or of a domain variable | the row type, the domain | `record`, the base type |
+| `VALUES (NEW.*)`, and `t.f` for `f(t)` | accepted | 42P01, 42703 |
+| `anyelement` and the other polymorphic types | accepted | 42704 |
+| `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
+| `%TYPE` and `%ROWTYPE` in a routine's signature | accepted | 42704 |
 | `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
-| PL/pgSQL `NEW`, `OLD` or a record variable used as a whole value (`to_jsonb(NEW)`) | row value | 42703 or 42704 |
 | View over `t.*` after `ALTER TABLE t ADD COLUMN` | keeps its columns | `*` is read again, so later items shift (`SELECT t.*, 1 k`) |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |

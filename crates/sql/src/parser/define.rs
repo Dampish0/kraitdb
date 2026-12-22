@@ -167,6 +167,12 @@ impl<'a> Parser<'a> {
         Ok(DomainAction::Check(name,expr))
     }
 
+    /// `CASCADE` or `RESTRICT` after an attribute's change. It only matters
+    /// to typed tables, which don't exist.
+    fn drop_behaviour(&mut self) {
+        if !self.eat_kw("cascade") { self.eat_kw("restrict"); }
+    }
+
     pub(super) fn type_ddl(&mut self) -> Result<Statement,SqlError> {
         use TypeAction::*;
         let start = self.start();
@@ -186,6 +192,14 @@ impl<'a> Parser<'a> {
                 actions.push(self.domain_action(false)?);
             }
             Domain(ty,actions)
+        } else if !create && self.is_kw("rename") && matches!(&self.peek_n(1).kind,TokenKind::Word { text,.. } if text == "to") {
+            self.bump();
+            self.bump();
+            Rename(self.col_id()?.name,domain)
+        } else if !create && self.is_kw("set") && matches!(&self.peek_n(1).kind,TokenKind::Word { text,.. } if text == "schema") {
+            self.bump();
+            self.bump();
+            SetSchema(self.col_id()?.name,domain)
         } else if domain { AlterDomain(self.domain_action(true)?) }
         else if create {
             self.expect_kw("as")?;
@@ -202,7 +216,29 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::RParen)?;
             }
             if labels { Enum(values) } else { Composite(fields) }
+        } else if self.eat_kw("drop") {
+            self.expect_kw("attribute")?;
+            let skip = self.eat_kw("if");
+            if skip { self.expect_kw("exists")?; }
+            let field = self.col_id()?.name;
+            self.drop_behaviour();
+            DropAttribute(field,skip)
+        } else if self.eat_kw("alter") {
+            self.expect_kw("attribute")?;
+            let field = self.col_id()?.name;
+            if self.eat_kw("set") { self.expect_kw("data")?; }
+            self.expect_kw("type")?;
+            let ty = self.type_name()?;
+            self.drop_behaviour();
+            AlterAttribute(field,ty)
         } else if self.eat_kw("add") {
+            if self.eat_kw("attribute") {
+                let field = self.col_id()?.name;
+                let ty = self.type_name()?;
+                self.drop_behaviour();
+                let src = self.src.get(start..self.start()).ok_or_else(|| self.unexpected())?.trim().to_string();
+                return Ok(Statement::TypeDdl(n,AddAttribute(field,ty),src));
+            }
             self.expect_kw("value")?;
             let skip = self.eat_kw("if");
             if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
@@ -212,6 +248,14 @@ impl<'a> Parser<'a> {
             AddValue(value,place,skip)
         } else {
             self.expect_kw("rename")?;
+            if self.eat_kw("attribute") {
+                let field = self.col_id()?.name;
+                self.expect_kw("to")?;
+                let to = self.col_id()?.name;
+                self.drop_behaviour();
+                let src = self.src.get(start..self.start()).ok_or_else(|| self.unexpected())?.trim().to_string();
+                return Ok(Statement::TypeDdl(n,RenameAttribute(field,to),src));
+            }
             self.expect_kw("value")?;
             let old = self.enum_label()?;
             self.expect_kw("to")?;

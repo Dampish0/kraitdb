@@ -152,6 +152,13 @@ pub enum TypeAction {
     AddValue(String,Option<(bool,String)>,bool),
     RenameValue(String,String),
     AlterDomain(DomainAction),
+    /// `RENAME TO`, and whether it's said of a domain.
+    Rename(String,bool),
+    SetSchema(String,bool),
+    AddAttribute(String,TypeName),
+    DropAttribute(String,bool),
+    AlterAttribute(String,TypeName),
+    RenameAttribute(String,String),
 }
 
 #[derive(Debug,Clone,PartialEq)]

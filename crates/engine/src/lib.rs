@@ -42,7 +42,7 @@ mod bind;
 mod params;
 mod snapshot;
 mod copy;
-pub use params::{parameter_type, parameter_oid, Description, Schema};
+pub use params::{parameter_type, Description, Schema};
 pub use snapshot::Effects;
 
 /// Exclusion constraint keys announced by transactions in progress; zero
@@ -65,6 +65,7 @@ mod scalar;
 mod extras;
 mod arrays;
 mod settings;
+mod signature;
 mod srf;
 pub use settings::{Settings, TRANSACTION_TIMEOUT, micros};
 mod join;

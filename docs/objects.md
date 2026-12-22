@@ -91,15 +91,24 @@ and procedural scalar assignments check the domain. Domain expressions
 use the built-in scalar expression binder with a single VALUE slot.
 Validation of an added constraint scans existing table rows.
 
-Composite fields support built-in types. Flat records use PostgreSQL text
-quoting and length-framed binary fields. Field access and expansion work
-on named results, including SQL functions, and on table row types
-([whole rows](query.md#qualified-names)). Functions cannot take a
-composite or table row type as a parameter. Nested user types, attribute
-typmods, composite indexes and general row-variable assignment are
-incomplete. Dropping a type follows the [dependency rules](dml.md#sequences)
-of sequences and functions, but CASCADE can't yet remove a field of a
-composite type (0A000).
+Composite fields, domain bases and arrays can be other user types:
+enums, domains (including a domain over a domain, whose constraints all
+apply) and composite types, nested to 32 levels. Flat records use PostgreSQL
+text quoting and length-framed binary fields. A stored composite value with a
+field of a user type has its own row encoding (tag 33); older rows read as
+before. Field access and expansion work on named results, including
+functions, and on table row types ([whole rows](query.md#qualified-names)).
+Attribute typmods and composite indexes are incomplete.
+
+`ALTER TYPE` and `ALTER DOMAIN` rename and move types (`RENAME TO`,
+`SET SCHEMA`). `ALTER TYPE ... ADD | DROP | ALTER | RENAME ATTRIBUTE` changes
+a composite type; all but RENAME are refused (0A000) while a table column
+holds its values. Type definitions refer to other types by OID.
+
+Dropping a type, domain or table follows the
+[dependency rules](dml.md#sequences) of sequences and functions: routines,
+domains, columns and composite fields that use it are reported, and CASCADE
+removes them.
 
 ## Reproduction
 

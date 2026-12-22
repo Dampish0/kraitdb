@@ -6,44 +6,48 @@ pub(crate) fn routine_return(f: &plpgsql::Routine) -> u32 {
     if f.trigger { return 2279; }
     match f.outputs.as_slice() {
         [] => 2278,
-        [(_,ty)] if !f.procedure => ty.oid(),
+        [(_,ty)] if !f.procedure => f.results.first().map_or(ty.oid(),|d| signature::declared_oid(*ty,d)),
         _ => 2249,
     }
 }
 
-pub(crate) fn parameter(name: &str, ty: Type) -> String {
-    if name.is_empty() { ty.name().to_string() } else { format!("{} {}",quote(name),ty.name()) }
-}
-
-pub(crate) fn arguments(f: &plpgsql::Routine, defaults: bool) -> String {
-    f.args.iter().map(|a| {
-        let mut s = if a.mode=="in" && !f.procedure { String::new() } else { format!("{} ",a.mode.to_ascii_uppercase()) };
-        s.push_str(&parameter(&a.name,a.ty));
-        if defaults && !a.default.is_empty() { s.push_str(" DEFAULT "); s.push_str(&a.default); }
-        s
-    }).collect::<Vec<_>>().join(", ")
-}
-
-pub(crate) fn result_type(f: &plpgsql::Routine) -> Option<String> {
-    if f.procedure { return None; }
-    if f.table_result {
-        let fields: Vec<_> = f.outputs.iter().map(|(n,t)| parameter(n,*t)).collect();
-        return Some(format!("TABLE({})",fields.join(", ")));
-    }
-    let ty = builtin::format_type(routine_return(f),None)?;
-    Some(if f.set { format!("SETOF {}",ty) } else { ty })
-}
-
 impl Engine {
+    fn parameter_text(&self, name: &str, ty: Type, declared: &plpgsql::Declared) -> String {
+        let ty = self.declared_label(ty,declared);
+        if name.is_empty() { ty } else { format!("{} {}",quote(name),ty) }
+    }
+
+    fn argument_text(&self, f: &plpgsql::Routine, defaults: bool) -> String {
+        f.args.iter().map(|a| {
+            let mut s = if a.mode=="in" && !f.procedure { String::new() } else { format!("{} ",a.mode.to_ascii_uppercase()) };
+            s.push_str(&self.parameter_text(&a.name,a.ty,&a.declared));
+            if defaults && !a.default.is_empty() { s.push_str(" DEFAULT "); s.push_str(&a.default); }
+            s
+        }).collect::<Vec<_>>().join(", ")
+    }
+
+    fn result_text(&self, f: &plpgsql::Routine) -> Option<String> {
+        if f.procedure { return None; }
+        if f.table_result {
+            let fields: Vec<_> = f.outputs.iter().zip(&f.results).map(|((n,t),d)| self.parameter_text(n,*t,d)).collect();
+            return Some(format!("TABLE({})",fields.join(", ")));
+        }
+        let ty = match (f.outputs.as_slice(),f.results.first()) {
+            ([(_,ty)],Some(d)) if !f.trigger => self.declared_label(*ty,d),
+            _ => builtin::format_type(routine_return(f),None)?,
+        };
+        Some(if f.set { format!("SETOF {}",ty) } else { ty })
+    }
+
     pub(crate) fn function_definition(&self,oid:u32,kind:&str) -> Option<String> {
         let f = self.objects.functions.get(&oid)?;
-        if kind=="pg_get_function_result" { return result_type(f); }
-        let args = arguments(f,kind!="pg_get_function_identity_arguments");
+        if kind=="pg_get_function_result" { return self.result_text(f); }
+        let args = self.argument_text(f,kind!="pg_get_function_identity_arguments");
         if kind!="pg_get_functiondef" { return Some(args); }
         let label = if f.procedure {"procedure"} else {"function"};
         let mut sql = format!("CREATE OR REPLACE {} {}.{}({})\n",label.to_ascii_uppercase(),
             quote(self.space_name(f.schema)),quote(&f.name),args);
-        if let Some(ret) = result_type(f) { sql.push_str(&format!(" RETURNS {}\n",ret)); }
+        if let Some(ret) = self.result_text(f) { sql.push_str(&format!(" RETURNS {}\n",ret)); }
         sql.push_str(&format!(" LANGUAGE {}\n",f.language));
         let mut flags = Vec::new();
         if f.volatility!="volatile" { flags.push(f.volatility.to_ascii_uppercase()); }
@@ -64,37 +68,48 @@ impl Engine {
             self.check_cancel()?;
             let schema = self.space_name(f.schema);
             let specific = format!("{}_{}",f.name,oid);
-            let mut params: Vec<_> = f.args.iter().map(|a| (a.name.as_str(),a.ty,a.mode.as_str(),a.default.as_str())).collect();
-            if f.table_result { params.extend(f.outputs.iter().map(|(n,t)| (n.as_str(),*t,"table",""))); }
+            let mut params: Vec<_> = f.args.iter().map(|a| (a.name.as_str(),a.ty,a.mode.as_str(),a.default.as_str(),&a.declared)).collect();
+            if f.table_result { params.extend(f.outputs.iter().zip(&f.results).map(|((n,t),d)| (n.as_str(),*t,"table","",d))); }
             let ret = routine_return(f);
             let source = if f.sql_body { "" } else { &f.body };
             if rows.table.name=="parameters" {
-                for (i,(name,ty,mode,default)) in params.iter().enumerate() {
+                for (i,(name,ty,mode,default,declared)) in params.iter().enumerate() {
+                    let udt = self.udt(*ty,declared.domain);
                     let mode = match *mode { "table"|"out"=>"OUT","inout"=>"INOUT",_=>"IN" };
                     rows.push(&[("specific_catalog",text(db)),("specific_schema",text(schema)),("specific_name",text(&specific)),
                         ("ordinal_position",num(i.saturating_add(1))),("parameter_mode",text(mode)),("is_result",yn(false)),
                         ("as_locator",yn(false)),("parameter_name",if name.is_empty() {N} else {text(name)}),
-                        ("data_type",text(if ty.element().is_some() {"ARRAY"} else {ty.name()})),
-                        ("udt_catalog",text(db)),("udt_schema",text("pg_catalog")),("udt_name",text(ty.internal_name())),
+                        ("data_type",text(if ty.element().is_some() {"ARRAY"} else if udt.is_some() {"USER-DEFINED"} else {ty.name()})),
+                        ("udt_catalog",text(db)),("udt_schema",text(udt.as_ref().map_or("pg_catalog",|u| &u.0))),
+                        ("udt_name",text(udt.as_ref().map_or(ty.internal_name(),|u| &u.1))),
                         ("dtd_identifier",text(&i.saturating_add(1).to_string())),
                         ("parameter_default",if default.is_empty() {N} else {text(default)})]);
                 }
             } else if rows.table.name=="routines" {
-                let ty = builtin::format_type(ret,None).unwrap_or_default();
-                let udt = metadata::TYPES.lines().find(|line| line.split('|').next().and_then(|n| n.parse::<u32>().ok())==Some(ret))
-                    .and_then(|line| line.split('|').nth(1)).unwrap_or("");
+                let user = match (f.outputs.as_slice(),f.results.first()) {
+                    ([(_,ty)],Some(d)) if !f.procedure => self.udt(*ty,d.domain),
+                    _ => None,
+                };
+                let ty = match &user {
+                    Some((_,name)) if name.starts_with('_') => "ARRAY".to_string(),
+                    Some(_) => "USER-DEFINED".to_string(),
+                    None => builtin::format_type(ret,None).unwrap_or_default(),
+                };
+                let (udt_schema,udt) = user.clone().unwrap_or_else(|| ("pg_catalog".to_string(),
+                    metadata::TYPES.lines().find(|line| line.split('|').next().and_then(|n| n.parse::<u32>().ok())==Some(ret))
+                        .and_then(|line| line.split('|').nth(1)).unwrap_or("").to_string()));
                 rows.push(&[("specific_catalog",text(db)),("specific_schema",text(schema)),("specific_name",text(&specific)),
                     ("routine_catalog",text(db)),("routine_schema",text(schema)),("routine_name",text(&f.name)),
                     ("routine_type",text(if f.procedure {"PROCEDURE"} else {"FUNCTION"})),
                     ("data_type",if f.procedure {N} else {text(if ty.ends_with("[]") {"ARRAY"} else {&ty})}),
-                    ("type_udt_catalog",text(db)),("type_udt_schema",text("pg_catalog")),("type_udt_name",text(udt)),
+                    ("type_udt_catalog",text(db)),("type_udt_schema",text(&udt_schema)),("type_udt_name",text(&udt)),
                     ("routine_body",text(if f.language=="sql" {"SQL"} else {"EXTERNAL"})),
                     ("routine_definition",text(source)),("external_language",text(&f.language.to_ascii_uppercase())),
                     ("parameter_style",text("GENERAL")),("is_deterministic",yn(f.volatility=="immutable")),
                     ("is_null_call",if f.procedure {N} else {yn(f.strict)}),("sql_data_access",text("MODIFIES")),
                     ("security_type",text(if f.definer {"DEFINER"} else {"INVOKER"}))]);
             } else {
-                let inputs: Vec<_> = f.args.iter().filter(|a| a.mode!="out").map(|a| a.ty.oid().to_string()).collect();
+                let inputs: Vec<_> = signature::inputs(&f.args).iter().map(u32::to_string).collect();
                 let modes = params.iter().any(|a| a.2!="in");
                 let names = params.iter().any(|a| !a.0.is_empty());
                 let variadic = f.args.iter().find(|a| a.mode=="variadic").and_then(|a| a.ty.element()).map_or(0,Type::oid);
@@ -103,7 +118,7 @@ impl Engine {
                     ("proconfig",if let Some(path)=&f.path { types::arrays::strings(vec![Some(format!("search_path={}",path))])? } else { N }),
                     ("prolang",id(if f.language=="sql" {14} else {13671})),("prokind",text(if f.procedure {"p"} else {"f"})),
                     ("prorettype",id(ret)),("proargtypes",vector(Type::Int8,&inputs.join(" "))),
-                    ("proallargtypes",if modes { types::arrays::vector(Type::Int8,params.iter().map(|a| id(a.1.oid())).collect())? } else {N}),
+                    ("proallargtypes",if modes { types::arrays::vector(Type::Int8,params.iter().map(|a| id(signature::declared_oid(a.1,a.4))).collect())? } else {N}),
                     ("proargmodes",if modes { types::arrays::vector(Type::Text,params.iter().map(|a| text(match a.2 {
                         "out"=>"o","inout"=>"b","variadic"=>"v","table"=>"t",_=>"i" })).collect())? } else {N}),
                     ("proargnames",if names {types::arrays::vector(Type::Text,params.iter().map(|a| text(a.0)).collect())?} else {N}),
@@ -114,6 +129,18 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// The schema and catalog name of a user type, for information_schema.
+    fn udt(&self, ty: Type, domain: u32) -> Option<(String,String)> {
+        let elem = ty.element().unwrap_or(ty);
+        let oid = if domain != 0 { domain } else if matches!(elem,Type::Named(n) if n != 2249) { elem.oid() } else { return None; };
+        let (schema,name) = match self.objects.types.get(&oid) {
+            Some(t) => (t.schema,t.name.clone()),
+            None => { let t = self.tables.values().find(|t| t.oid == oid)?; (t.schema,t.name.clone()) }
+        };
+        let name = if ty.element().is_some() { format!("_{}",name) } else { name };
+        Some((self.space_name(schema).to_string(),name))
     }
 
     pub(crate) fn trigger_action(&self,t:&plpgsql::Trigger) -> String {

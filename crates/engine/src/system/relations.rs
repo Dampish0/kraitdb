@@ -55,7 +55,10 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
 
 pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool) {
     let at = n.saturating_add(1);
-    let (ty,len) = wire(oid,column_number(n)).unwrap_or((if c.domain != 0 { c.domain } else { c.ty.oid() },c.ty.size()));
+    let (ty,len) = wire(oid,column_number(n)).unwrap_or((if c.domain == 0 { c.ty.oid() } else {
+            // A column of an array of a domain has the domain's array type.
+            c.domain.saturating_add(u32::from(c.ty.element().is_some() && db.domain_chain(c.domain).first().map_or(false,|(_,_,d)| d.ty.element().is_none())))
+        },c.ty.size()));
     let len = if matches!(db.objects.types.get(&ty).map(|t| &t.kind),Some(named::Data::Enum(_))) { 4 } else { len };
     let align = match len { 1 => "c", 2 => "s", 8 => "d", _ => "i" };
     let storage = if matches!(ty,650|869|1700) { "m" } else if len < 0 { "x" } else { "p" };

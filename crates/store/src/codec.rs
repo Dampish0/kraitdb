@@ -34,6 +34,20 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(label.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(label.as_bytes());
             }
+            // A field of a user type needs the field's type beside it.
+            Value::Record(id,fields,_) if fields.iter().any(|(t,_)| matches!(t.element().unwrap_or(*t),types::Type::Named(_))) => {
+                out.push(33);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&u32::try_from(fields.len()).map_err(|_| large())?.to_le_bytes());
+                for (t,_) in fields {
+                    out.push(u8::from(t.element().is_some()));
+                    out.extend_from_slice(&t.element().unwrap_or(*t).oid().to_le_bytes());
+                }
+                let values: Vec<Value> = fields.iter().map(|f| f.1.clone()).collect();
+                let bytes = encode_row(&values)?;
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
             Value::Record(id,..) => {
                 let bytes = types::send(v)?;
                 out.push(31);
@@ -131,8 +145,11 @@ impl<'a> Input<'a> {
 
 /// Decode exactly one row. Never allocate from an unchecked length.
 pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
-    decode(bytes,1)
+    decode(bytes,MAX_NESTING)
 }
+
+/// How deep composite values and arrays of them may hold one another.
+const MAX_NESTING: usize = 64;
 
 fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
     let mut input = Input(bytes);
@@ -195,11 +212,31 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                 let array = types::Array::recv_with(input.take(n)?,id,|bytes| {
                     let mut row = decode(bytes,depth-1)?;
                     match row.pop() {
-                        Some(v @ Value::Enum(oid,..)) if oid == id && row.is_empty() => Ok(v),
+                        Some(v @ (Value::Enum(oid,..) | Value::Record(oid,..))) if oid == id && row.is_empty() => Ok(v),
                         _ => Err(corrupt()),
                     }
                 })?;
                 Value::Array(types::Type::Named(id),Box::new(array))
+            }
+            33 if depth > 0 => {
+                let id = input.word()?;
+                let count = input.word()? as usize;
+                if count > input.0.len() {
+                    return Err(corrupt());
+                }
+                let mut shape = Vec::new();
+                for _ in 0..count {
+                    let array = input.byte()? != 0;
+                    let oid = input.word()?;
+                    let ty = types::Type::scalar(oid).or_else(|| types::Type::extended(oid)).ok_or_else(corrupt)?;
+                    shape.push(if array { ty.array() } else { ty });
+                }
+                let n = input.word()? as usize;
+                let values = decode(input.take(n)?,depth-1)?;
+                if values.len() != shape.len() {
+                    return Err(corrupt());
+                }
+                Value::Record(id,shape.into_iter().zip(values).collect(),None)
             }
             tag @ (28 | 29) => {
                 let n = input.word()? as usize;

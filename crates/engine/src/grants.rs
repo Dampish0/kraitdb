@@ -299,7 +299,11 @@ impl Engine {
 
     pub(super) fn routine_oid(&self,c:&mut Cursor,kind:&str) -> Result<u32,SqlError> {
         let raw=c.object()?;
-        let args=if c.word(0)=="(" { Some(functions_user::inputs(&c.arguments()?)) } else { None };
+        let args=if c.word(0)=="(" {
+            let mut args=c.arguments()?;
+            self.resolve_arguments(&mut args,false)?;
+            Some(functions_user::inputs(&args))
+        } else { None };
         let ids=self.candidates(&raw)?;
         let mut found=ids.into_iter().filter(|id|self.objects.functions.get(id).map_or(false,|f|
             (kind=="routine" || f.procedure==(kind=="procedure")) &&
@@ -438,8 +442,7 @@ impl Engine {
         if let Some(n)=self.spaces.get(&id) { return n.name.clone(); }
         if let Some(t)=self.objects.types.get(&id) { return t.name.clone(); }
         if let Some(f)=self.objects.functions.get(&id) {
-            let args:Vec<_>=f.args.iter().filter(|a|a.mode!="out").map(|a|a.ty.name()).collect();
-            return format!("{}({})",self.reg_name(24,id),args.join(","));
+            return self.signature(&self.reg_name(24,id),&f.args);
         }
         self.reg_name(2205,id)
     }

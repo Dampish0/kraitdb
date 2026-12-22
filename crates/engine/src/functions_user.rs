@@ -2,6 +2,8 @@
 //! Metadata records are versioned independently of table definitions.
 use super::*;
 use plpgsql::{parse_utility, Routine, Rows, Spi, Trigger, Utility, Var};
+pub(super) use signature::inputs;
+use signature::quoted_type;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering as Order};
 
@@ -105,10 +107,14 @@ impl Catalog {
         let text = std::str::from_utf8(src).map_err(|_| invalid())?;
         match parse_utility(text).map_err(|_| invalid())? {
             Utility::Create(mut f) if tag == ROUTINE => {
-                if !f.named_result.is_empty() {
-                    if function < 16384 { return Err(invalid()); }
-                    f.outputs = vec![(String::new(),Type::Named(function))];
-                } else if function != 0 { return Err(invalid()); }
+                // Older entries name a user result and keep its OID apart.
+                if function != 0 {
+                    let ([(_,ty)],[d]) = (f.outputs.as_mut_slice(),f.results.as_mut_slice()) else { return Err(invalid()); };
+                    if function < 16384 || d.name.is_empty() { return Err(invalid()); }
+                    *ty = Type::Named(function);
+                    d.name.clear();
+                }
+                if f.args.iter().map(|a| &a.declared).chain(&f.results).any(|d| !d.name.is_empty()) { return Err(invalid()); }
                 if !bindings.is_empty() {
                     let mut parts=bindings.iter().skip(1);
                     for arg in &mut f.args {
@@ -174,15 +180,6 @@ fn qualified(name: &str) -> QualifiedName {
     QualifiedName { name:local.to_string(),schema,position:0 }
 }
 
-fn signature(name: &str, args: &[Type]) -> String {
-    let labels: Vec<_> = args.iter().map(|t| t.name()).collect();
-    format!("{}({})", name, labels.join(","))
-}
-
-pub(super) fn inputs(args: &[plpgsql::Argument]) -> Vec<Type> {
-    args.iter().filter(|a| a.mode != "out").map(|a| a.ty).collect()
-}
-
 impl Engine {
     /// Persist the links before a legacy table can move out of public.
     pub(super) fn upgrade_triggers(&mut self) -> Result<(),SqlError> {
@@ -223,7 +220,7 @@ impl Engine {
         for schema in self.path_ids(true) {
             if schema==11 && builtin { return false; }
             if self.objects.functions.values().any(|f| f.name==name && f.schema==schema && !f.procedure &&
-                (!builtin || score(f,args,false,false).is_some())) { return true; }
+                (!builtin || score(f,args,false,false,&|t| self.has_fields(t)).is_some())) { return true; }
         }
         false
     }
@@ -263,13 +260,7 @@ impl Engine {
         let n = qualified(&f.name);
         f.schema = self.creation_schema(&n)?;
         if f.schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary routines are not supported".to_string())); }
-        let mut result_oid = 0;
-        if !f.named_result.is_empty() {
-            let (ty,_,_) = self.declared_column(&sql::parse_type(&f.named_result)?)?;
-            if !matches!(ty,Type::Named(_)) { return Err(SqlError::new("0A000","unsupported routine result".to_string())); }
-            result_oid = ty.oid();
-            f.outputs = vec![(String::new(),ty)];
-        }
+        let stored = self.resolve_routine(&mut f,src)?;
         f.name = n.name;
         let args = inputs(&f.args);
         let mut id = None;
@@ -278,7 +269,8 @@ impl Engine {
             if !f.replace {
                 return Err(SqlError::new("42723", format!("function \"{}\" already exists with same argument types", f.name)));
             }
-            if other.procedure != f.procedure || other.outputs != f.outputs || other.set != f.set || other.trigger != f.trigger {
+            if other.procedure != f.procedure || other.outputs != f.outputs || other.set != f.set || other.trigger != f.trigger
+                || other.results.iter().map(|d| d.domain).ne(f.results.iter().map(|d| d.domain)) {
                 return Err(SqlError::new("42P13", "cannot change return type of existing function".to_string()));
             }
             for (a,b) in other.args.iter().zip(&f.args) {
@@ -303,7 +295,7 @@ impl Engine {
             let mut db=self.schema().0;
             db.settings=self.settings.clone();
             db.sql_arguments=true;
-            let vars=f.args.iter().filter(|a|a.mode!="out").map(|a|Var::new(&a.name,a.ty,Value::Null)).collect::<Vec<_>>();
+            let vars=f.args.iter().filter(|a|a.mode!="out").map(|a|self.typed_var(&a.name,a.ty,a.declared.domain,Value::Null)).collect::<Vec<_>>();
             db.parameters(&vars);
             for mut stmt in sql::parse(&f.body)? {
                 let saved=db.begin_bindings(None,true)?;
@@ -318,7 +310,7 @@ impl Engine {
                 f.body_bindings.push(ids);
             }
         }
-        let oid = self.save_object(id, ROUTINE, f.schema, result_oid, src,&bindings)?;
+        let oid = self.save_object(id, ROUTINE, f.schema, 0, &stored,&bindings)?;
         let tag = if f.procedure { "CREATE PROCEDURE" } else { "CREATE FUNCTION" };
         if id.is_none() { self.initial_acl(oid,"function",f.schema,self.uid())?; }
         self.objects.install(oid, f)?;
@@ -344,7 +336,19 @@ impl Engine {
         let looked_up = if proc_ == Some(true) { "procedure" } else { "function" };
         let mut result = QueryResult::command(format!("DROP {}", kind.to_ascii_uppercase()));
         let mut ids: Vec<(u32,String)> = Vec::new();
-        for (raw,args) in targets {
+        for (raw,mut args) in targets {
+            if let Some(a) = &mut args {
+                match self.resolve_arguments(a,false) {
+                    Err(e) if missing && e.code == "42704" => {
+                        let message = a.iter().find(|x| !x.declared.name.is_empty() && self.signature_type(&x.declared.name,signature::Place::Argument).is_err())
+                            .map_or(String::new(), |x| format!("type \"{}\" does not exist, skipping",x.declared.name));
+                        result = result.with_notice("NOTICE", SqlError::new("00000",message));
+                        continue;
+                    }
+                    Err(e) if e.code == "42704" => return Err(SqlError::new("42704",quoted_type(&e.message))),
+                    other => other?,
+                }
+            }
             let candidates = self.candidates(&raw)?;
             let name = namespace::display_name(&qualified(&raw));
             let wanted = |f: &Routine| proc_.map_or(true, |p| p == f.procedure);
@@ -354,7 +358,7 @@ impl Engine {
                 Some(a) => inputs(a) == inputs(&f.args),
                 None => wanted(f),
             });
-            let sig = args.as_ref().map(|a| signature(&name, &inputs(a)));
+            let sig = args.as_ref().map(|a| self.signature(&name, a));
             let Some((&id, f)) = found.next() else {
                 if missing {
                     let sig = sig.unwrap_or_else(|| format!("{}()", name));
@@ -404,8 +408,8 @@ impl Engine {
     /// "function f(integer)", as dependency reports name a routine.
     pub(super) fn routine_label(&self, id: u32) -> String {
         let Some(f) = self.objects.functions.get(&id) else { return String::new(); };
-        let args: Vec<_> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty.name()).collect();
-        format!("{} {}({})",if f.procedure { "procedure" } else { "function" },self.reg_name(24,id),args.join(","))
+        // PostgreSQL calls a procedure a function here too.
+        format!("function {}",self.signature(&self.reg_name(24,id),&f.args))
     }
 
     pub(super) fn utility(&mut self, src: &str) -> Result<QueryResult, SqlError> {
@@ -492,7 +496,8 @@ impl Engine {
                 self.remove_triggers(oid, Some(&name))?;
                 Ok(result)
             }
-            Utility::Owner(proc_,name,args,owner) => {
+            Utility::Owner(proc_,name,mut args,owner) => {
+                self.resolve_arguments(&mut args,false)?;
                 let ids = self.candidates(&name)?;
                 let kind = if proc_ {"PROCEDURE"} else {"FUNCTION"};
                 if !self.objects.functions.iter().any(|(id,f)| ids.contains(id) && f.procedure==proc_ && inputs(&args)==inputs(&f.args)) {
@@ -528,7 +533,7 @@ impl Engine {
 /// Whether a pin still names this function as it is. One that a client wrote
 /// itself must not bind arguments or a result of other types.
 pub(super) fn fits(f: &Routine, pin: &literals::Pin) -> bool {
-    let types = inputs(&f.args);
+    let types: Vec<Type> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty).collect();
     if f.procedure || f.set || f.outputs.first().map_or(Type::Text, |o| o.1) != pin.result { return false; }
     match pin.pack {
         None => pin.arguments.len() <= types.len() && pin.arguments.iter().zip(&types).all(|(a,b)| a == b),
@@ -540,7 +545,11 @@ pub(super) fn fits(f: &Routine, pin: &literals::Pin) -> bool {
     }
 }
 
-fn score(f: &Routine, args: &[Bound], procedure: bool, explicit: bool) -> Option<((usize,usize,usize,bool),Vec<Type>)> {
+/// How well a routine takes these arguments. A parameter of the argument's
+/// own type beats one of a domain over it, and `composite` says whether a
+/// record can convert to a parameter's type.
+fn score(f: &Routine, args: &[Bound], procedure: bool, explicit: bool, composite: &dyn Fn(Type) -> bool)
+    -> Option<((usize,usize,usize,bool),Vec<Type>)> {
     let params: Vec<_> = f.args.iter().filter(|a| procedure || a.mode != "out").collect();
     let variadic = params.last().map_or(false, |a| a.mode == "variadic");
     if explicit && (!variadic || params.len() != args.len()) { return None; }
@@ -554,7 +563,8 @@ fn score(f: &Routine, args: &[Bound], procedure: bool, explicit: bool) -> Option
     for (i,b) in args.iter().enumerate() {
         let a = params.get(i).or_else(|| params.last())?;
         let t = if a.mode == "variadic" && !explicit { a.ty.element()? } else { a.ty };
-        if b.ty == t { exact = exact.saturating_add(1); }
+        if b.ty == t { exact = exact.saturating_add(if a.declared.domain == 0 { 2 } else { 1 }); }
+        else if b.ty == Type::Named(2249) && composite(t) {}
         else if b.ty != Type::Unknown && !bind::implicit_cast(b.ty, t) { return None; }
         else if b.ty == Type::Unknown {
             if t.is_text() { strings = strings.saturating_add(if t == Type::Text { 2 } else { 1 }); }
@@ -582,21 +592,27 @@ impl Engine {
         let mut choices = Vec::new();
         for (&oid,f) in &self.objects.functions {
             if !ids.contains(&oid) || f.procedure != procedure { continue; }
-            if let Some((rank,types)) = score(f,&args,procedure,explicit) { choices.push((rank,oid,types)); }
+            if let Some((rank,types)) = score(f,&args,procedure,explicit,&|t| self.has_fields(t)) { choices.push((rank,oid,types)); }
         }
         choices.sort_by(|x,y| x.0.cmp(&y.0));
+        let labels = || args.iter().map(|b| self.type_name(b.ty)).collect::<Vec<_>>().join(", ");
         let (rank,oid,types) = choices.pop().ok_or_else(|| {
             let mut e = bind::not_exist_function(name,&args,at);
+            if args.iter().any(|b| matches!(b.ty.element().unwrap_or(b.ty),Type::Named(_))) {
+                e.message = format!("function {}({}) does not exist",name,labels());
+            }
             if procedure { e.message = e.message.replacen("function", "procedure", 1); }
             e
         })?;
         if choices.last().map_or(false, |c| c.0 == rank) {
-            let names: Vec<_> = args.iter().map(|b| b.ty.name()).collect();
-            return Err(SqlError::at("42725", format!("function {}({}) is not unique", name, names.join(", ")), at));
+            let mut e = SqlError::at("42725", format!("function {}({}) is not unique", name, labels()), at);
+            e.hint = Some("Could not choose a best candidate function. You might need to add explicit type casts.".to_string());
+            return Err(e);
         }
         let f = self.objects.functions.get(&oid).ok_or_else(invalid)?;
         let pack = f.args.iter().filter(|a| procedure || a.mode != "out").position(|a| a.mode == "variadic")
             .filter(|&i| !explicit && i < types.len());
+        self.check_constants(f,&args,&types,procedure)?;
         let pin = literals::Pin { oid,result: f.outputs.first().map_or(Type::Text, |o| o.1),arguments: types,pack };
         let call = binder.pinned_call(&pin,args,at)?;
         self.note_call(at,&pin);
@@ -607,10 +623,34 @@ impl Engine {
         Ok(call)
     }
 
+    /// What PostgreSQL refuses where the call is written, before it runs: a
+    /// `ROW(...)` of the wrong width, and a literal that a domain doesn't take.
+    fn check_constants(&self,f:&Routine,args:&[Bound],types:&[Type],procedure:bool) -> Result<(),SqlError> {
+        let declared = f.args.iter().filter(|a| procedure || a.mode != "out");
+        for ((b,to),a) in args.iter().zip(types).zip(declared) {
+            if let Kind::Call(name,items) = &b.kind {
+                if let Some(fields) = self.row_fields(to.oid()).filter(|x| name == "#row" && x.len() != items.len()) {
+                    let detail = if items.len() < fields.len() { "few" } else { "many" };
+                    return Err(SqlError::at("42846",format!("cannot cast type record to {}",self.type_name(*to)),b.pos)
+                        .with_detail(format!("Input has too {} columns.",detail)));
+                }
+            }
+            if a.declared.domain != 0 && b.ty == Type::Unknown {
+                if let Kind::Const(v @ Value::Text(_)) = &b.kind {
+                    let value = self.converted(v,Type::Unknown,*to).map_err(|e| e.or_at(b.pos))?;
+                    self.check_typed(a.declared.domain,*to,&value).map_err(|e| e.or_at(b.pos))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn local(&self, scope: Option<&Scope>, table: Option<&str>, name: &str, pos: usize)
         -> Result<Option<Bound>, SqlError> {
         if self.locals.is_empty() { return Ok(None); }
         let key = table.map_or_else(|| name.to_string(), |t| format!("{}.{}",t,name));
+        // `record.*` where a value is wanted is the record itself.
+        let key = match table { Some(t) if name == sql::WHOLE_ROW => t.to_string(), _ => key };
         let index = self.locals.iter().rposition(|s| *s == key);
         if let Some(i) = index {
             if table.is_none() {
@@ -622,6 +662,22 @@ impl Engine {
                 }
             }
             return self.parameter(i.saturating_add(1),pos).map(Some);
+        }
+        // A field that a record variable doesn't have, unless a FROM item of
+        // that name has it.
+        if let Some(t) = table {
+            if let Some(i) = self.locals.iter().rposition(|s| s == t) {
+                if self.parameter(i.saturating_add(1),pos)?.ty == Type::Named(2249)
+                    && scope.map_or(Ok(None),|s| s.entry(None,t,pos))?.is_none() {
+                    let prefix = format!("{}.",t);
+                    return Err(if self.locals.iter().any(|s| s.starts_with(&prefix)) {
+                        SqlError::at("42703",format!("record \"{}\" has no field \"{}\"",t,name),pos)
+                    } else {
+                        SqlError::new("55000",format!("record \"{}\" is not assigned yet",t))
+                            .with_detail("The tuple structure of a not-yet-assigned record is indeterminate.".to_string())
+                    });
+                }
+            }
         }
         Ok(None)
     }
@@ -643,7 +699,23 @@ impl Engine {
         }
     }
 
+    /// The fields that a function in FROM expands into, if its one result is
+    /// composite.
+    pub(super) fn function_record(&self, b: &Bound) -> Vec<rows::Field> {
+        let Kind::User(id,_) = b.kind else { return Vec::new(); };
+        let Some(f) = self.objects.functions.get(&id) else { return Vec::new(); };
+        match (f.outputs.as_slice(),f.results.first()) {
+            ([(_,ty)],Some(d)) if d.domain == 0 && self.has_fields(*ty) => self.row_columns(ty.oid()).unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     pub(super) fn function_columns(&self, b: &Bound, alias: &str) -> Result<Vec<join::Slot>,SqlError> {
+        let record = self.function_record(b);
+        if !record.is_empty() {
+            return Ok(record.iter().map(|f| join::Slot { wire: None, name: f.name.clone(), table: alias.to_string(),
+                ty: f.ty, typmod: -1, origin: None }).collect());
+        }
         Ok(self.outputs(b)?.iter().map(|(n,ty)| join::Slot { wire: None,
             name: if n.is_empty() { alias.to_string() } else { n.clone() },
             table: alias.to_string(), ty: *ty, typmod: -1, origin: None,
@@ -819,7 +891,13 @@ impl Engine {
             self.schema().0.argument_default(&a.default,None)?.0
         } else { self.argument_default(&a.default,Some(&a.bindings))?.0 };
         let value=eval(&Execution::new(self),&b,&[],&[])?;
-        types::cast_in(&value,b.ty,a.ty,self.clock()?)
+        self.converted(&value,b.ty,a.ty)
+    }
+
+    /// A value made of the type `to`, a user type included.
+    fn converted(&self,value:&Value,from:Type,to:Type) -> Result<Value,SqlError> {
+        if matches!(to.element().unwrap_or(to),Type::Named(_)) { return self.named_value(to,value); }
+        types::cast_in(value,from,to,self.clock()?)
     }
 
     fn invoke_sql(&mut self,f:&Routine,args:Vec<Var>) -> Result<Vec<Row>,SqlError> {
@@ -835,19 +913,36 @@ impl Engine {
         }
         if f.outputs.is_empty() { return Ok(Vec::new()); }
         if !f.set { last.rows.truncate(1); }
+        let composite = match f.outputs.as_slice() { [(_,ty)] => self.has_fields(*ty), _ => false };
         for row in &mut last.rows {
-            if let [(_,Type::Named(oid))] = f.outputs.as_slice() {
-                let source = if let [v @ Value::Record(..)] = row.as_slice() { v.clone() }
-                    else { Value::Record(2249,last.columns.iter().zip(row.iter()).map(|((_,ty),v)| (*ty,v.clone())).collect(),None) };
-                *row = vec![self.named_value(Type::Named(*oid),&source)?];
+            if let ([(_,to)],true) = (f.outputs.as_slice(),composite) {
+                // The query gives the row as one value, or field by field.
+                let whole = match (row.as_slice(),last.columns.as_slice()) {
+                    ([v],[(_,from)]) if self.has_fields(*from) || matches!(v,Value::Record(..)) => Some((v.clone(),*from)),
+                    _ => None,
+                };
+                let (source,from) = whole.unwrap_or_else(|| (Value::Record(2249,
+                    last.columns.iter().zip(row.iter()).map(|((_,ty),v)| (*ty,v.clone())).collect(),None),Type::Named(2249)));
+                *row = vec![self.converted(&source,from,*to)?];
                 continue;
             }
             if row.len() != f.outputs.len() { return Err(SqlError::new("42P13","return type mismatch in function declared result".to_string())); }
             for ((v,(_,from)),(_,to)) in row.iter_mut().zip(&last.columns).zip(&f.outputs) {
-                *v = types::cast_in(v,*from,*to,self.clock()?)?;
+                *v = self.converted(v,*from,*to)?;
             }
         }
         Ok(last.rows)
+    }
+
+    /// Results of a domain type hold its constraints.
+    fn check_results(&self,f:&Routine,rows:&[Row]) -> Result<(),SqlError> {
+        for (i,((_,ty),d)) in f.outputs.iter().zip(&f.results).enumerate() {
+            if d.domain == 0 { continue; }
+            for row in rows {
+                if let Some(v) = row.get(i) { self.check_typed(d.domain,*ty,v)?; }
+            }
+        }
+        Ok(())
     }
 
     fn invoke_inner(&mut self, id: u32, values: Row, mut extra: Vec<Var>) -> Result<Vec<Row>, SqlError> {
@@ -863,10 +958,11 @@ impl Engine {
                 Some(x) => x,
                 None => self.omitted_argument(a)?,
             };
+            self.check_typed(a.declared.domain,a.ty,&value)?;
             if f.strict && value.is_null() {
                 return Ok(if f.set { Vec::new() } else { vec![vec![Value::Null; f.outputs.len()]] });
             }
-            args.push(Var::new(&a.name, a.ty, value));
+            args.push(self.typed_var(&a.name, a.ty, a.declared.domain, value));
         }
         let elevated=f.definer && self.uid()!=self.owner_id(id);
         if f.definer {
@@ -882,13 +978,23 @@ impl Engine {
             // Do not let an invoker supply the namespace of an elevated call.
             self.settings.run("set","search_path",Some("pg_catalog"))?;
         }
-        if f.language == "sql" { return self.invoke_sql(&f,args); }
-        for (n,t) in &f.outputs {
-            if !n.is_empty() && !args.iter().any(|a| a.name == *n) { args.push(Var::new(n,*t,Value::Null)); }
+        if f.language == "sql" {
+            let rows = self.invoke_sql(&f,args)?;
+            self.check_results(&f,&rows)?;
+            return Ok(rows);
+        }
+        for ((n,t),d) in f.outputs.iter().zip(&f.results) {
+            if !n.is_empty() && !args.iter().any(|a| a.name == *n) { args.push(self.typed_var(n,*t,d.domain,Value::Null)); }
         }
         args.append(&mut extra);
         let program = self.objects.programs.get(&id).cloned().ok_or_else(invalid)?;
-        plpgsql::execute(self,&program,args,&f,&signature(&f.name,&inputs(&f.args)))
+        let signature = self.signature(&f.name,&f.args);
+        let rows = plpgsql::execute(self,&program,args,&f,&signature)?;
+        self.check_results(&f,&rows).map_err(|mut e| {
+            e.context = Some(format!("PL/pgSQL function {} while casting return value to function's return type",signature));
+            e
+        })?;
+        Ok(rows)
     }
 }
 
@@ -932,15 +1038,16 @@ impl Engine {
     pub(super) fn parameters(&mut self, vars: &[Var]) -> Vec<(String,u32)> {
         let mut shape = Vec::new();
         let mut values = Vec::new();
+        // One parameter for each variable, so that `$n` counts them, and
+        // then one for each field of those that have fields.
         for v in vars {
-            if let Some(fields) = &v.fields {
-                for f in fields {
-                    shape.push((format!("{}.{}", v.name, f.name), f.ty.oid()));
-                    values.push(f.value.clone());
-                }
-            } else {
-                shape.push((v.name.clone(),v.ty.oid()));
-                values.push(v.value.clone());
+            shape.push((v.name.clone(),v.ty.oid()));
+            values.push(v.whole());
+        }
+        for v in vars {
+            for f in v.fields.iter().flatten() {
+                shape.push((format!("{}.{}", v.name, f.name), f.ty.oid()));
+                values.push(f.value.clone());
             }
         }
         self.locals = shape.iter().map(|(n,_)| n.clone()).collect();
@@ -1082,25 +1189,11 @@ impl Spi for Engine {
 
     fn close(&mut self, name: &str) -> Result<(), SqlError> { self.close_cursor(Some(name)).map(|_| ()) }
 
-    fn declare(&self, name: &str, spec: &str) -> Result<Var, SqlError> {
-        let s = spec.to_ascii_lowercase();
-        if s == "record" { return Ok(Var::record(name,Vec::new())); }
-        if let Some(t) = s.strip_suffix("%rowtype") {
-            return Ok(Var::record(name, self.lookup(&crate::builtin::object(t).ok_or_else(invalid)?)?.columns.iter()
-                .map(|c| Var::new(&c.name,c.ty,Value::Null).modified(c.max_length)).collect()));
-        }
-        let (ty, modifier,domain) = if let Some(path) = s.strip_suffix("%type") {
-            let (table,col) = path.rsplit_once('.').ok_or_else(|| SqlError::new("42703", "missing column name".to_string()))?;
-            let c = self.lookup(&crate::builtin::object(table).ok_or_else(invalid)?)?.columns.iter().find(|c| c.name == col)
-                .ok_or_else(|| SqlError::new("42703", format!("column \"{}\" does not exist",col)))?;
-            (c.ty,c.max_length,c.domain)
-        } else {
-            self.resolve_column(&sql::parse_type(spec)?)?
-        };
-        let mut var = Var::new(name,ty,Value::Null).modified(modifier);
-        var.domain = domain;
-        Ok(var)
-    }
+    fn declare(&self, name: &str, spec: &str) -> Result<Var, SqlError> { self.declare_var(name,spec) }
+
+    fn assign_row(&self, var: &mut Var, from: Type, value: &Value) -> Result<(), SqlError> { self.assign_fields(var,from,value) }
+
+    fn fields(&self, ty: Type) -> Option<Vec<Var>> { self.field_vars(ty) }
 
     fn domain(&self,id: u32,v: &Value) -> Result<(),SqlError> { self.check_domain(id,v) }
 

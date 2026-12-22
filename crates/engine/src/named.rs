@@ -9,6 +9,8 @@ pub(super) struct Named {
     pub name: String,
     pub history: Vec<String>,
     pub kind: Data,
+    /// The domain of each field of a composite type, or 0.
+    pub domains: Vec<u32>,
 }
 
 #[derive(Clone)]
@@ -20,6 +22,9 @@ pub(super) enum Data {
 
 #[derive(Clone)]
 pub(super) struct Domain {
+    /// The domain that this one is over, whose constraints hold too, or 0.
+    /// `ty` is the base type under all of them.
+    pub parent: u32,
     pub ty: Type,
     pub modifier: Option<usize>,
     pub default: Option<sql::Expr>,
@@ -48,6 +53,23 @@ fn bind_check(d: &Domain,e: &sql::Expr,db: literals::Session) -> Result<Bound,Sq
 
 fn invalid() -> SqlError { SqlError::new("XX001","invalid type definition".to_string()) }
 
+/// How a type name in a definition is read: its value type, type modifier and
+/// domain.
+pub(super) type Resolve<'a> = dyn Fn(&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> + 'a;
+
+/// A type name of a stored definition: a built-in one, or a pin.
+pub(super) fn stored_type(t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+    // The parser keeps the brackets of an array type in its name.
+    if let Some(pin) = plpgsql::TypePin::read(t.name.trim_end_matches("[]")) {
+        let (ty,domain) = pin.value(t.dimensions > 0);
+        return Ok((ty,pin.base.and_then(|b| b.1),domain));
+    }
+    resolve_type(t).map(|(ty,m)| (ty,m,0))
+}
+
+/// Deeper nesting of types in one value or definition is refused.
+const DEPTH: u32 = 32;
+
 fn label(s: &str) -> Result<(),SqlError> {
     if s.len() > 63 {
         return Err(SqlError::new("42602",format!("invalid enum label \"{}\"",s)).with_detail("Labels must be 63 bytes or less.".to_string()));
@@ -56,7 +78,8 @@ fn label(s: &str) -> Result<(),SqlError> {
 }
 
 impl Named {
-    pub fn new(schema: u32,name: &str,a: &TypeAction) -> Result<Self,SqlError> {
+    pub fn new(schema: u32,name: &str,a: &TypeAction,resolve: &Resolve) -> Result<Self,SqlError> {
+        let mut domains = Vec::new();
         let kind = match a {
             TypeAction::Enum(labels) => {
                 let mut seen = BTreeSet::new();
@@ -67,8 +90,8 @@ impl Named {
                 Data::Enum(labels.clone())
             }
             TypeAction::Domain(t,_) => {
-                let (ty,modifier) = resolve_type(t)?;
-                Data::Domain(Domain { ty,modifier,default: None,required: false,checks: BTreeMap::new() })
+                let (ty,modifier,parent) = resolve(t)?;
+                Data::Domain(Domain { parent,ty,modifier,default: None,required: false,checks: BTreeMap::new() })
             }
             TypeAction::Composite(fields) => {
                 if fields.len() > MAX_COLUMNS { return Err(SqlError::new("54011","too many columns".to_string())); }
@@ -76,20 +99,32 @@ impl Named {
                 let mut seen = BTreeSet::new();
                 for (n,t) in fields {
                     if !seen.insert(n) { return Err(SqlError::new("42701",format!("column \"{}\" specified more than once",n))); }
-                    out.push((n.clone(),resolve_type(t)?.0));
+                    let (ty,_,domain) = resolve(t)?;
+                    out.push((n.clone(),ty));
+                    domains.push(domain);
                 }
                 Data::Composite(out)
             }
             _ => return Err(invalid()),
         };
-        let mut ty = Named { schema,name: name.to_string(),history: Vec::new(),kind };
+        let mut ty = Named { schema,name: name.to_string(),history: Vec::new(),kind,domains };
         if let TypeAction::Domain(_,actions) = a {
-            for action in actions { ty.alter(&TypeAction::AlterDomain(action.clone()))?; }
+            for action in actions { ty.alter(&TypeAction::AlterDomain(action.clone()),resolve)?; }
         }
         Ok(ty)
     }
 
-    pub fn alter(&mut self,a: &TypeAction) -> Result<(),SqlError> {
+    pub fn alter(&mut self,a: &TypeAction,resolve: &Resolve) -> Result<(),SqlError> {
+        if let TypeAction::Rename(name,_) = a {
+            self.name = name.clone();
+            return Ok(());
+        }
+        // The catalog record itself says which schema the type is in.
+        if matches!(a,TypeAction::SetSchema(..)) { return Ok(()); }
+        if matches!(a,TypeAction::AddAttribute(..) | TypeAction::DropAttribute(..)
+            | TypeAction::AlterAttribute(..) | TypeAction::RenameAttribute(..)) {
+            return self.alter_attribute(a,resolve);
+        }
         let missing = |s: &str| SqlError::new("22023",format!("\"{}\" is not an existing enum label",s));
         let duplicate = |s: &str| SqlError::new("42710",format!("enum label \"{}\" already exists",s));
         match (&mut self.kind,a) {
@@ -140,6 +175,49 @@ impl Named {
         Ok(())
     }
 
+    fn alter_attribute(&mut self,a: &TypeAction,resolve: &Resolve) -> Result<(),SqlError> {
+        let name = self.name.clone();
+        let Data::Composite(fields) = &mut self.kind else {
+            return Err(SqlError::new("42809",format!("\"{}\" is not a composite type",name)));
+        };
+        let missing = |f: &str| SqlError::new("42703",format!("column \"{}\" of relation \"{}\" does not exist",f,name));
+        let duplicate = |f: &str| SqlError::new("42701",format!("column \"{}\" of relation \"{}\" already exists",f,name));
+        let find = |fields: &[(String,Type)],f: &str| fields.iter().position(|(n,_)| n == f);
+        match a {
+            TypeAction::AddAttribute(f,t) => {
+                if find(fields,f).is_some() { return Err(duplicate(f)); }
+                if fields.len() >= MAX_COLUMNS { return Err(SqlError::new("54011","too many columns".to_string())); }
+                let (ty,_,domain) = resolve(t)?;
+                fields.push((f.clone(),ty));
+                self.domains.push(domain);
+            }
+            TypeAction::DropAttribute(f,skip) => match find(fields,f) {
+                Some(i) => {
+                    if i >= self.domains.len() { return Err(invalid()); }
+                    fields.remove(i);
+                    self.domains.remove(i);
+                }
+                None if *skip => {}
+                None => return Err(missing(f)),
+            },
+            TypeAction::AlterAttribute(f,t) => {
+                let i = find(fields,f).ok_or_else(|| missing(f))?;
+                let (ty,_,domain) = resolve(t)?;
+                if let (Some(field),Some(d)) = (fields.get_mut(i),self.domains.get_mut(i)) {
+                    field.1 = ty;
+                    *d = domain;
+                }
+            }
+            TypeAction::RenameAttribute(f,to) => {
+                let i = find(fields,f).ok_or_else(|| missing(f))?;
+                if find(fields,to).is_some() { return Err(duplicate(to)); }
+                if let Some(field) = fields.get_mut(i) { field.0 = to.clone(); }
+            }
+            _ => return Err(invalid()),
+        }
+        Ok(())
+    }
+
     pub fn tag(&self) -> u8 {
         match self.kind { Data::Enum(_) => 124, Data::Domain(_) => 125, Data::Composite(_) => 126 }
     }
@@ -151,22 +229,9 @@ impl Named {
                     SqlError::new("22P02",format!("invalid input value for enum {}: \"{}\"",self.name,text)))?;
                 Ok(Value::Enum(oid,u32::try_from(i).map_err(|_| invalid())?,text.to_string()))
             }
-            Data::Composite(fields) => composite(oid,fields,text),
             _ => Err(invalid()),
         }
     }
-}
-
-/// A composite value from its literal form, `(a,b)`.
-fn composite(oid: u32,fields: &[(String,Type)],text: &str) -> Result<Value,SqlError> {
-    let parts = parse_record(text)?;
-    if fields.len() != parts.len() { return Err(malformed(text)); }
-    let mut values = Vec::new();
-    for ((_,ty),s) in fields.iter().zip(parts) {
-        let value = match s { None => Value::Null,Some(s) => types::parse_text(*ty,&s)? };
-        values.push((*ty,value));
-    }
-    Ok(Value::Record(oid,values,None))
 }
 
 fn malformed(s: &str) -> SqlError { SqlError::new("22P02",format!("malformed record literal: \"{}\"",s)) }
@@ -231,11 +296,26 @@ impl Engine {
         Err(invalid())
     }
 
+    /// A domain after the domains that it is over, outermost first.
+    pub(super) fn domain_chain(&self,id: u32) -> Vec<(u32,&Named,&Domain)> {
+        let mut chain = Vec::new();
+        let mut next = id;
+        while chain.len() < DEPTH as usize {
+            let Some(named) = self.objects.types.get(&next) else { break; };
+            let Data::Domain(d) = &named.kind else { break; };
+            chain.push((next,named,d));
+            next = d.parent;
+        }
+        chain.reverse();
+        chain
+    }
+
     pub(super) fn column_default(&self,c: &ColumnDef) -> Result<Bound,SqlError> {
         if c.default.is_none() && c.domain != 0 {
-            if let Some(Named { kind:Data::Domain(d),.. }) = self.objects.types.get(&c.domain) {
+            // The nearest domain that has one gives the default.
+            if let Some(default) = self.domain_chain(c.domain).iter().rev().find_map(|(_,_,d)| d.default.as_ref()) {
                 let mut column = c.clone();
-                column.default = d.default.clone();
+                column.default = Some(default.clone());
                 return bind_default(&column,None);
             }
         }
@@ -251,7 +331,7 @@ impl Engine {
 
     /// The row type a relation's name denotes. Casts and literals use it;
     /// columns can't be declared with one.
-    fn relation_type(&self,name: &str) -> Option<u32> {
+    pub(super) fn relation_type(&self,name: &str) -> Option<u32> {
         let table = self.lookup(&crate::builtin::object(name)?).ok()?;
         Some(system::relations::row_type(table.oid)).filter(|&oid| oid != 0)
     }
@@ -266,7 +346,7 @@ impl Engine {
         if let Some(id)=self.pinned()? {
             let n=self.objects.types.get(&id).ok_or_else(invalid)?;
             self.record_binding(id,false)?;
-            if let Data::Domain(d)=&n.kind { return Ok((d.ty,d.modifier,id)); }
+            if let Data::Domain(d)=&n.kind { return Ok((if t.dimensions>0 { d.ty.array() } else { d.ty },d.modifier,id)); }
             return Ok((if t.dimensions>0 { Type::Array(id) } else { Type::Named(id) },None,0));
         }
         let resolved=self.resolve_column(t)?;
@@ -279,7 +359,9 @@ impl Engine {
     pub(super) fn resolve_column(&self,t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
         if let Ok((ty,m)) = resolve_type(t) { return Ok((ty,m,0)); }
         if let Some((id,n)) = self.named(&t.name) {
-            if let Data::Domain(d) = &n.kind { return Ok((d.ty,d.modifier,id)); }
+            if let Data::Domain(d) = &n.kind {
+                return Ok((if t.dimensions > 0 { d.ty.array() } else { d.ty },d.modifier,id));
+            }
             return Ok((if t.dimensions > 0 { Type::Array(id) } else { Type::Named(id) },None,0));
         }
         resolve_type(t).map(|(ty,m)| (ty,m,0))
@@ -317,25 +399,62 @@ impl Engine {
             return Ok(QueryResult::command(if *domain { "ALTER DOMAIN" } else { "ALTER TYPE" }.to_string()));
         }
         let create = matches!(a,TypeAction::Enum(_) | TypeAction::Composite(_) | TypeAction::Domain(..));
-        let domain = matches!(a,TypeAction::Domain(..) | TypeAction::AlterDomain(_));
+        let domain = matches!(a,TypeAction::Domain(..) | TypeAction::AlterDomain(_)
+            | TypeAction::Rename(_,true) | TypeAction::SetSchema(_,true));
+        let resolve = |t: &sql::TypeName| self.definition_type(t);
         let (id,mut ty) = if create {
             let schema = self.creation_schema(n)?;
             if schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary types are not supported".to_string())); }
-            if self.relation_exists(schema,&n.name) || self.objects.types.values().any(|t| t.schema == schema && t.name == n.name) {
+            if self.relation_exists(schema,&n.name) || self.type_in(schema,&n.name).is_some() {
                 return Err(SqlError::new("42710",format!("type \"{}\" already exists",n.name)));
             }
-            let t = Named::new(schema,&n.name,a)?;
+            let t = Named::new(schema,&n.name,a,&resolve)?;
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let oid = tx.catalog_oid()?;
             tx.catalog_oid()?;
             (oid,t)
         } else {
             let (id,t) = self.named(&namespace::display_name(n)).ok_or_else(|| SqlError::new("42704",format!("type \"{}\" does not exist",n.name)))?;
+            if matches!(t.kind,Data::Domain(_)) != domain && matches!(a,TypeAction::AlterDomain(_) | TypeAction::Rename(_,true) | TypeAction::SetSchema(_,true)) {
+                return Err(SqlError::new("42809",format!("\"{}\" is not a domain",self.type_name(Type::Named(id)))));
+            }
             self.require_owner(id,"type",&n.name)?;
             let mut ty = t.clone();
-            ty.alter(a)?;
+            match a {
+                TypeAction::Rename(to,_) => {
+                    if self.relation_exists(t.schema,to) || self.type_in(t.schema,to).is_some() {
+                        return Err(SqlError::new("42710",format!("type \"{}\" already exists",to)));
+                    }
+                }
+                TypeAction::SetSchema(to,_) => {
+                    let schema = self.space_id(to).ok_or_else(|| SqlError::new("3F000",format!("schema \"{}\" does not exist",to)))?;
+                    self.require(schema,"schema",to,"create")?;
+                    if schema != t.schema && (self.relation_exists(schema,&t.name) || self.type_in(schema,&t.name).is_some()) {
+                        return Err(SqlError::new("42710",format!("type \"{}\" already exists in schema \"{}\"",t.name,to)));
+                    }
+                    ty.schema = schema;
+                }
+                TypeAction::AddAttribute(..) | TypeAction::DropAttribute(..) | TypeAction::AlterAttribute(..)
+                    | TypeAction::RenameAttribute(..) => self.attributes_free(id,a)?,
+                _ => {}
+            }
+            ty.alter(a,&resolve)?;
+            if let TypeAction::DropAttribute(field,true) = a {
+                if ty.domains.len() == t.domains.len() {
+                    let notice = format!("column \"{}\" of relation \"{}\" does not exist, skipping",field,t.name);
+                    return Ok(QueryResult::command("ALTER TYPE".to_string()).with_notice("NOTICE",SqlError::new("00000",notice)));
+                }
+            }
             (id,ty)
         };
+        // A type can't hold itself, however far down.
+        let own = match &ty.kind {
+            Data::Composite(fields) => fields.iter().zip(&ty.domains).any(|((_,t),d)| self.holds(*t,*d,id,0)),
+            _ => false,
+        };
+        if own {
+            return Err(SqlError::new("42P16",format!("composite type {} cannot be made a member of itself",ty.name)));
+        }
         // Reparse the standalone DDL so token offsets are local to the
         // history record, even in a multi-statement query.
         if let Data::Domain(d)=&mut ty.kind {
@@ -359,7 +478,8 @@ impl Engine {
                     _ => {}
                 }
             }
-            ty.history.push(Self::pinned_sql(src,edits)?);
+            // A domain's own statement also names its base type.
+            ty.history.push(self.pin_types(&Self::pinned_sql(src,edits)?)?);
             let base=d.clone();
             if let Some(e)=&mut d.default {
                 self.pin_literals(e)?;
@@ -369,7 +489,10 @@ impl Engine {
                 self.pin_literals(e)?;
                 self.settle_expr(e,|e,db|bind_check(&base,e,db))?;
             }
-        } else { ty.history.push(src.to_string()); }
+        } else {
+            let stored = self.pin_types(src)?;
+            ty.history.push(stored);
+        }
         self.objects.types.insert(id,ty.clone());
         if let Data::Domain(d) = &ty.kind {
             for e in d.checks.values() { bind_check(d,e,None)?; }
@@ -411,70 +534,171 @@ impl Engine {
         self.remove_acl(id)
     }
 
+    fn type_in(&self,schema: u32,name: &str) -> Option<u32> {
+        self.objects.types.iter().find(|(_,t)| t.schema == schema && t.name == name).map(|(&id,_)| id)
+    }
+
+    /// The type of a field or a domain's base, as a new definition names it.
+    fn definition_type(&self,t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+        if plpgsql::TypePin::read(&t.name).is_some() {
+            return Err(SqlError::new("42704",format!("type \"{}\" does not exist",t.name)));
+        }
+        if self.named(&t.name).is_none() {
+            if let Some(id) = self.relation_type(&t.name) {
+                return Ok((if t.dimensions > 0 { Type::Array(id) } else { Type::Named(id) },None,0));
+            }
+        }
+        let found = self.declared_column(t)?;
+        Ok(found)
+    }
+
+    /// A type definition as it's stored: user types by pin, so that renaming
+    /// one leaves the definitions that use it readable.
+    fn pin_types(&self,src: &str) -> Result<String,SqlError> {
+        let Some(Statement::TypeDdl(_,action,_)) = sql::parse(src)?.pop() else { return Err(invalid()); };
+        let named: Vec<&sql::TypeName> = match &action {
+            TypeAction::Composite(fields) => fields.iter().map(|f| &f.1).collect(),
+            TypeAction::Domain(t,_) | TypeAction::AddAttribute(_,t) | TypeAction::AlterAttribute(_,t) => vec![t],
+            _ => Vec::new(),
+        };
+        let mut edits = BTreeMap::new();
+        for t in named {
+            if plpgsql::TypePin::read(&t.name).is_some() { continue; }
+            let (ty,_,domain) = self.definition_type(t)?;
+            if let Some(pin) = self.type_pin(ty,domain) {
+                let suffix = if t.dimensions > 0 { "[]" } else { "" };
+                edits.insert(t.position,(plpgsql::type_end(src,t.position)?,format!("{}{}",pin.write(),suffix)));
+            }
+        }
+        signature::splice(src,edits)
+    }
+
+    /// Whether a value of the type `ty` may hold one of the type `id`.
+    pub(super) fn holds(&self,ty: Type,domain: u32,id: u32,depth: u32) -> bool {
+        if depth > DEPTH { return true; }
+        if domain != 0 && self.domain_chain(domain).iter().any(|(d,..)| *d == id) { return true; }
+        let elem = ty.element().unwrap_or(ty);
+        if !matches!(elem,Type::Named(_)) { return false; }
+        if elem == Type::Named(id) { return true; }
+        match self.objects.types.get(&elem.oid()) {
+            Some(Named { kind:Data::Composite(fields),domains,.. }) =>
+                fields.iter().zip(domains).any(|((_,t),d)| self.holds(*t,*d,id,depth.saturating_add(1))),
+            _ => false,
+        }
+    }
+
+    /// The attributes of a composite type can change while no table stores
+    /// its values.
+    fn attributes_free(&self,id: u32,a: &TypeAction) -> Result<(),SqlError> {
+        if matches!(a,TypeAction::RenameAttribute(..)) { return Ok(()); }
+        for table in self.tables.values().filter(|t| t.kind() != "view") {
+            if let Some(c) = table.columns.iter().find(|c| self.holds(c.ty,c.domain,id,0)) {
+                return Err(SqlError::new("0A000",format!("cannot alter type \"{}\" because column \"{}.{}\" uses it",
+                    self.type_name(Type::Named(id)),table.name,c.name)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check a value of the type `ty` against the domain `id`. A NULL array
+    /// of a domain has no elements to check.
+    pub(super) fn check_typed(&self,id: u32,ty: Type,v: &Value) -> Result<(),SqlError> {
+        if id == 0 { return Ok(()); }
+        if v.is_null() && ty.element().is_some() && self.domain_chain(id).first().map_or(false,|(_,_,d)| d.ty.element().is_none()) {
+            return Ok(());
+        }
+        self.check_domain(id,v)
+    }
+
     pub(super) fn check_domain(&self,id: u32,v: &Value) -> Result<(),SqlError> {
         if id == 0 { return Ok(()); }
-        let ty = self.objects.types.get(&id).ok_or_else(invalid)?;
-        if let Data::Domain(d) = &ty.kind {
+        let chain = self.domain_chain(id);
+        if let (Value::Array(_,a),Some((_,_,base))) = (v,chain.first()) {
+            // An array of the domain: each element holds its constraints.
+            if base.ty.element().is_none() {
+                for x in a.unnest() { self.check_domain(id,x.as_ref().unwrap_or(&Value::Null))?; }
+                return Ok(());
+            }
+        }
+        for (_,ty,d) in chain {
             if d.required && v.is_null() {
-                return Err(SqlError::new("23502",format!("domain {} does not allow null values",ty.name)));
+                return Err(SqlError::new("23502",format!("domain {} does not allow null values",self.domain_name(id))));
             }
             for (name,e) in &d.checks {
                 let b = bind_check(d,e,None)?;
                 if eval(&Execution::new(self),&b,std::slice::from_ref(v),&[])? == Value::Bool(false) {
-                    return Err(SqlError::new("23514",format!("value for domain {} violates check constraint \"{}\"",ty.name,name)));
+                    let _ = ty;
+                    return Err(SqlError::new("23514",format!("value for domain {} violates check constraint \"{}\"",self.domain_name(id),name)));
                 }
             }
         }
         Ok(())
     }
 
-    pub(super) fn named_value(&self,ty: Type,v: &Value) -> Result<Value,SqlError> {
+    fn domain_name(&self,id: u32) -> String { self.type_name(Type::Named(id)) }
+
+    pub(super) fn named_value(&self,ty: Type,v: &Value) -> Result<Value,SqlError> { self.value_at(ty,v,0) }
+
+    fn value_at(&self,ty: Type,v: &Value,depth: u32) -> Result<Value,SqlError> {
         if v.is_null() { return Ok(Value::Null); }
+        if depth > DEPTH { return Err(SqlError::new("54001","stack depth limit exceeded".to_string())); }
         let elem = ty.element().unwrap_or(ty);
-        let id = elem.oid();
-        let Some(n) = self.objects.types.get(&id) else {
-            let fields = self.row_fields(id).ok_or_else(invalid)?;
-            let row = |x: &Value| composite(id,&fields,&display(x));
-            return match v {
-                Value::Array(_,a) if ty.element().is_some() => types::arrays::map(a,elem,row),
-                _ if ty.element().is_some() => match types::parse_text(Type::Text.array(),&display(v))? {
-                    Value::Array(_,a) => types::arrays::map(&a,elem,row),
-                    _ => Err(invalid()),
-                },
-                Value::Record(_,parts,_) => self.record_as(id,&self.type_name(elem),&fields,parts),
-                _ => row(v),
-            };
-        };
         if ty.element().is_some() {
-            if let Value::Array(_,a) = v {
-                return types::arrays::map(a,elem,|x| n.scalar(id,&display(x)));
-            }
+            let each = |x: &Value| self.value_at(elem,x,depth.saturating_add(1));
+            if let Value::Array(_,a) = v { return types::arrays::map(a,elem,each); }
             let raw = types::parse_text(Type::Text.array(),&display(v))?;
-            if let Value::Array(_,a) = raw { return types::arrays::map(&a,elem,|x| n.scalar(id,&display(x))); }
-            return Err(invalid());
+            let Value::Array(_,a) = raw else { return Err(invalid()); };
+            return types::arrays::map(&a,elem,each);
         }
-        if let (Value::Record(_,parts,_),Data::Composite(fields)) = (v,&n.kind) {
-            return self.record_as(id,&n.name,fields,parts);
+        let id = elem.oid();
+        let n = self.objects.types.get(&id);
+        if let Some(n @ Named { kind:Data::Enum(_),.. }) = n { return n.scalar(id,&display(v)); }
+        // A composite type or a row type.
+        let fields = self.row_columns(id).ok_or_else(invalid)?;
+        match v {
+            Value::Record(_,parts,_) => self.record_as(id,&fields,parts,depth),
+            _ => {
+                let text = display(v);
+                let parts = parse_record(&text)?;
+                if fields.len() != parts.len() { return Err(malformed(&text)); }
+                let mut values = Vec::new();
+                for (f,s) in fields.iter().zip(parts) {
+                    let value = match s {
+                        None => Value::Null,
+                        Some(s) if matches!(f.ty.element().unwrap_or(f.ty),Type::Named(_)) =>
+                            self.value_at(f.ty,&Value::Text(s),depth.saturating_add(1))?,
+                        Some(s) => types::parse_text(f.ty,&s)?,
+                    };
+                    self.check_typed(f.domain,f.ty,&value)?;
+                    values.push((f.ty,value));
+                }
+                Ok(Value::Record(id,values,None))
+            }
         }
-        n.scalar(id,&display(v))
     }
 
     /// A record converted field by field to the composite type `id`.
-    fn record_as(&self,id: u32,name: &str,fields: &[(String,Type)],parts: &[(Type,Value)]) -> Result<Value,SqlError> {
+    fn record_as(&self,id: u32,fields: &[rows::Field],parts: &[(Type,Value)],depth: u32) -> Result<Value,SqlError> {
         if parts.len() != fields.len() {
             let detail = if parts.len() < fields.len() { "Input has too few columns." } else { "Input has too many columns." };
-            return Err(SqlError::new("42846",format!("cannot cast type record to {}",name)).with_detail(detail.to_string()));
+            return Err(SqlError::new("42846",format!("cannot cast type record to {}",self.type_name(Type::Named(id)))).with_detail(detail.to_string()));
         }
         let mut out = Vec::new();
-        for ((from,value),(_,to)) in parts.iter().zip(fields) {
-            out.push((*to,types::cast_in(value,*from,*to,self.clock()?)?));
+        for ((from,value),f) in parts.iter().zip(fields) {
+            let value = if matches!(f.ty.element().unwrap_or(f.ty),Type::Named(_)) {
+                self.value_at(f.ty,value,depth.saturating_add(1))?
+            } else { types::cast_in(value,*from,f.ty,self.clock()?)? };
+            self.check_typed(f.domain,f.ty,&value)?;
+            out.push((f.ty,value));
         }
         Ok(Value::Record(id,out,None))
     }
 
     /// Rebuild ranks, labels and index keys in one transaction on enum ALTER.
     fn revalidate(&mut self,id: u32,a: &TypeAction) -> Result<(),SqlError> {
-        let tables: Vec<_> = self.tables.values().filter(|t| t.kind() != "view" && t.columns.iter().any(|c| uses(c,id))).cloned().collect();
+        if !matches!(a,TypeAction::AddValue(..) | TypeAction::RenameValue(..) | TypeAction::AlterDomain(_)) { return Ok(()); }
+        let tables: Vec<_> = self.tables.values().filter(|t| t.kind() != "view" && t.columns.iter().any(|c| self.holds(c.ty,c.domain,id,0))).cloned().collect();
+        let constrains = matches!(a,TypeAction::AlterDomain(_));
         for table in tables {
             let rows = table.scan(&self.tx()?,self.cancel.as_deref())?;
             let mut replacements = Vec::new();
@@ -482,19 +706,17 @@ impl Engine {
                 self.check_cancel()?;
                 let old = row.clone();
                 for (c,v) in table.columns.iter().zip(&mut row) {
-                    if !uses(c,id) { continue; }
-                    if c.domain == id { self.check_domain(id,v)?; continue; }
+                    if !self.holds(c.ty,c.domain,id,0) { continue; }
+                    if constrains {
+                        if self.domain_chain(c.domain).iter().any(|(d,..)| *d == id) { self.check_typed(c.domain,c.ty,v)?; }
+                        continue;
+                    }
                     let adjust = |x: &Value| -> Result<Value,SqlError> {
                         let mut text = display(x);
                         if let TypeAction::RenameValue(before,after) = a { if text == *before { text = after.clone(); } }
                         self.objects.types.get(&id).ok_or_else(invalid)?.scalar(id,&text)
                     };
-                    if !v.is_null() {
-                        *v = match v {
-                            Value::Array(t,arr) => types::arrays::map(arr,*t,adjust)?,
-                            _ => adjust(v)?,
-                        };
-                    }
+                    *v = rewrite(v,id,&adjust,0)?;
                 }
                 // Array equality uses enum ranks. A rename changes only the
                 // stored label, so compare the representation on that path.
@@ -513,6 +735,17 @@ impl Engine {
     }
 }
 
-fn uses(c: &ColumnDef,id: u32) -> bool {
-    c.domain == id || c.ty.element().unwrap_or(c.ty) == Type::Named(id)
+/// Apply `adjust` to each value of the enum `id` in `v`.
+fn rewrite(v: &Value,id: u32,adjust: &dyn Fn(&Value) -> Result<Value,SqlError>,depth: u32) -> Result<Value,SqlError> {
+    if depth > DEPTH { return Err(invalid()); }
+    Ok(match v {
+        Value::Enum(oid,..) if *oid == id => adjust(v)?,
+        Value::Array(t,a) => types::arrays::map(a,*t,|x| rewrite(x,id,adjust,depth.saturating_add(1)))?,
+        Value::Record(oid,parts,names) => {
+            let mut out = Vec::new();
+            for (ty,x) in parts { out.push((*ty,rewrite(x,id,adjust,depth.saturating_add(1))?)); }
+            Value::Record(*oid,out,names.clone())
+        }
+        _ => v.clone(),
+    })
 }
