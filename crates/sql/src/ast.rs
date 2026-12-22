@@ -31,7 +31,7 @@ pub enum Statement {
     Update(Update),
     Delete(Delete),
     Merge(Merge),
-    Explain(Box<Statement>),
+    Explain(Box<Explain>),
     Statistics(Box<StatisticsStmt>),
     CreateIndex(CreateIndex),
     SetConstraints(Vec<Ident>, bool),
@@ -81,6 +81,24 @@ pub enum Statement {
     Chain(bool),
     Checkpoint,
 }
+
+/// `EXPLAIN` with its options as they work together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explain {
+    /// Run the statement and show what it did.
+    pub analyze: bool,
+    pub timing: bool,
+    pub summary: bool,
+    /// Plan without values for the parameters.
+    pub generic: bool,
+    pub format: PlanFormat,
+    /// A query, a change of rows, `Execute`, `DeclareCursor`, `TableAs` or a
+    /// materialized `View`.
+    pub statement: Statement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlanFormat { Text, Json, Xml, Yaml }
 
 /// The parts of a `DECLARE CURSOR` statement.
 #[derive(Debug, Clone, PartialEq)]

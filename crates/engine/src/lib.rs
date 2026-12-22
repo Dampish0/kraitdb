@@ -55,6 +55,7 @@ mod exclusion;
 mod stored;
 mod access;
 mod explain;
+mod explained;
 use store::{Options, Store, Txn, locks};
 use statistics::counters;
 use syscat::metadata;

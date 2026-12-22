@@ -125,9 +125,15 @@ const CALLS: &[&str] = &["nextval","setval","pg_switch_wal","pg_create_restore_p
     "pg_drop_replication_slot"];
 
 fn words(text: &str) -> Option<BTreeSet<String>> {
+    use sql::lexer::TokenKind;
     let tokens = sql::lexer::tokenize(text).ok()?;
-    Some(tokens.into_iter().filter_map(|t| match t.kind {
-        sql::lexer::TokenKind::Word { text, .. } => Some(text),
+    let is = |n: usize, word: &str| matches!(tokens.get(n).map(|t| &t.kind), Some(TokenKind::Word { text, .. }) if text == word);
+    // EXPLAIN's option ANALYZE is not the statement; what it explains counts.
+    let options = if !is(0,"explain") { 0 }
+        else if is(1,"analyze") || is(1,"analyse") { 2 }
+        else { tokens.iter().position(|t| matches!(t.kind,TokenKind::RParen)).unwrap_or(0) };
+    Some(tokens.into_iter().enumerate().filter_map(|(n,t)| match t.kind {
+        TokenKind::Word { text, .. } if n >= options || !matches!(text.as_str(),"analyze" | "analyse") => Some(text),
         _ => None,
     }).collect())
 }

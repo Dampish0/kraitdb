@@ -158,6 +158,11 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether parameter `n` has no value: EXPLAIN (GENERIC_PLAN) plans without.
+    pub(super) fn valueless(&self, n: usize) -> bool {
+        self.params.as_ref().map_or(false, |p| p.values.get(n.saturating_sub(1)).is_none())
+    }
+
     pub(super) fn parameter_value(&self, n: usize, pos: usize) -> Result<Value, SqlError> {
         let p = self.params.as_ref().ok_or_else(|| missing(n,pos))?;
         let i = n.saturating_sub(1);
@@ -235,9 +240,9 @@ impl Engine {
             Statement::DeclareCursor(d) => { self.analyze(&d.query)?; return Ok(None); }
             Statement::Fetch { name, is_move: false, .. } => return Ok(self.temporary.cursors.columns(name)),
             Statement::Select(s) => return Ok(Some(self.result_columns(&self.plan(s, None, None)?))),
-            Statement::Explain(inner) => {
-                self.analyze(inner)?;
-                return Ok(Some(explain::columns()));
+            Statement::Explain(e) => {
+                self.analyze(&e.statement)?;
+                return Ok(Some(explained::columns(e.format)));
             }
             Statement::Insert(s) => {
                 self.bind_insert(s)?;

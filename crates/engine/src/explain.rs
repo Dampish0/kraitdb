@@ -15,7 +15,11 @@ pub(super) fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) ->
             let name = if matches!(b.kind,Kind::Func(bind::Func::Lower,_)) { "lower" } else { "upper" };
             format!("{}({})",name,args.first().map(child).unwrap_or_default())
         }
-        Kind::Param(n) => format!("${}", n),
+        // A value is known when the plan is for one execution.
+        Kind::Param(n) => match db.parameter_value(*n,b.pos) {
+            Ok(v) => child(&Bound::new(Kind::Const(v),b.ty,b.pos)),
+            Err(_) => format!("${}", n),
+        },
         Kind::Column(i) => table.columns.get(*i).map(|c| c.name.clone()).unwrap_or_default(),
         Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) | Kind::Const(Value::Citext(s)) =>
             format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
@@ -169,6 +173,8 @@ pub fn sort(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, k
     let mut labels = Vec::new();
     for k in keys {
         let mut label = expression(db, table, &k.bound, sql::MAX_HEIGHT);
+        // PostgreSQL puts what the node below computes in parentheses.
+        if !matches!(k.bound.kind, Kind::Column(_) | Kind::WireColumn(..)) { label = format!("({})", label); }
         if k.descending { label.push_str(" DESC"); }
         if k.descending != k.nulls_first {
             label.push_str(if k.nulls_first { " NULLS FIRST" } else { " NULLS LAST" });
@@ -178,13 +184,8 @@ pub fn sort(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, k
     lines.push(format!("{}  Sort Key: {}", " ".repeat(depth), labels.join(", ")));
 }
 
-pub(super) fn columns() -> Vec<Column> {
-    vec![Column { name: "QUERY PLAN".to_string(), type_oid: Type::Text.oid(),
-        type_size: -1, type_modifier: -1, table_oid: 0, column_number: 0 }]
-}
-
 impl Engine {
-    fn explain_target(&self, lines: &mut Vec<String>, command: &str, target: &sql::TableRef,
+    pub(super) fn explain_target(&self, lines: &mut Vec<String>, command: &str, target: &sql::TableRef,
         filter: Option<&sql::Expr>, computes: bool) -> Result<(), SqlError> {
         let table = self.lookup(&target.name)?;
         let scope = Scope::table(table, target)?;
@@ -206,22 +207,5 @@ impl Engine {
         let depth = if computes { computed(lines,6,table,&path) } else { 6 };
         scan(self, lines, depth, table, &path, filter.as_ref(), target.only);
         Ok(())
-    }
-
-    pub fn explain(&self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        self.analyze(statement)?;
-        let mut lines = Vec::new();
-        match statement {
-            Statement::Select(s) => self.plan(s, None, None)?.explain(self, &mut lines)?,
-            Statement::Update(s) => self.explain_target(&mut lines, "Update", &s.table, s.filter.as_ref(),
-                s.assignments.iter().any(|a| !matches!(a.value.kind,ExprKind::Column { .. })))?,
-            Statement::Delete(s) => self.explain_target(&mut lines, "Delete", &s.table, s.filter.as_ref(), false)?,
-            Statement::Merge(s) => self.explain_merge(&mut lines, s)?,
-            _ => return Err(SqlError::new("0A000", "unsupported EXPLAIN statement".to_string())),
-        }
-        let mut result = QueryResult::command("EXPLAIN".to_string());
-        result.columns = Some(columns());
-        result.rows = lines.into_iter().map(|line| vec![Some(line)]).collect();
-        Ok(result)
     }
 }

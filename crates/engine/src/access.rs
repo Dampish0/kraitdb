@@ -145,6 +145,8 @@ pub(super) fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> 
     let mut base = b;
     while let Kind::Neg(inner) | Kind::Cast { operand: inner, .. } = &base.kind { base = inner; }
     if !matches!(base.kind, Kind::Stable(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
+    // The plan for an unknown value is the one for any value; it never runs.
+    if let Kind::Param(n) = base.kind { if engine.engine.valueless(n) { return Some(Value::Null); } }
     let v = eval(engine, b, &[], &[]).ok()?;
     compatible(v, ty)
 }
