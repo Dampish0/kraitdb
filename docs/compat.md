@@ -133,6 +133,8 @@ Known differences, kept out of those files:
 | `FOR UPDATE` on a table with `TABLESAMPLE` | locks the sampled rows | error `0A000` |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
 | `pg_depend` for a user operator in a view | the operator | its function |
+| `pg_attribute.attcollation` of a column of a view or of `CREATE TABLE AS`, and its `pg_depend` row | the collation of the expression | the default |
+| `CREATE TABLE x AS` a query of `pg_class` | the query doesn't see `x` | it does; a materialized view's query doesn't, where PostgreSQL's does |
 | `pg_rewrite.ev_action` | the query as a node tree | `<>` |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
 
