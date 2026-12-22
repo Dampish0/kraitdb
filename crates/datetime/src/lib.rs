@@ -90,8 +90,19 @@ pub struct Style {
     pub digits: i8,
 }
 
+/// A `Style` in four bytes, so that it doesn't grow `Zone`, which every
+/// value has room for. The digits, -15 to 3, also carry the escape flag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Packed(Dates, Order, Intervals, i8);
+
+const ESCAPE: i8 = -64;
+
 impl Style {
     pub const DEFAULT: Style = Style { dates: Dates::Iso, order: Order::Mdy, intervals: Intervals::Postgres, escape: false, digits: 1 };
+
+    const fn packed(self) -> Packed {
+        Packed(self.dates,self.order,self.intervals,if self.escape { self.digits.wrapping_add(ESCAPE) } else { self.digits })
+    }
 }
 
 /// Seconds east of UTC and an abbreviation, or rules for a named zone.
@@ -100,21 +111,25 @@ impl Style {
 /// abbreviations separated by NUL. Numeric offsets in timestamp literals
 /// use the east-positive sign.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Zone(i32, &'static str, Option<zones::Rule>, Style);
+pub struct Zone(i32, &'static str, Option<zones::Rule>, Packed);
 
 impl Eq for Zone {}
 
 impl Zone {
-    pub const UTC: Zone = Zone(0,"UTC",None,Style::DEFAULT);
+    pub const UTC: Zone = Zone(0,"UTC",None,Style::DEFAULT.packed());
 
     fn of(seconds: i32, name: &'static str, rule: Option<zones::Rule>) -> Self {
-        Zone(seconds,name,rule,Style::DEFAULT)
+        Zone(seconds,name,rule,Style::DEFAULT.packed())
     }
 
-    pub fn style(self) -> Style { self.3 }
+    pub fn style(self) -> Style {
+        let Packed(dates,order,intervals,digits) = self.3;
+        let escape = digits < ESCAPE / 2;
+        Style { dates,order,intervals,escape,digits: if escape { digits.wrapping_sub(ESCAPE) } else { digits } }
+    }
 
     /// The same zone for a session that writes and reads values this way.
-    pub fn styled(self, style: Style) -> Self { Zone(self.0,self.1,self.2,style) }
+    pub fn styled(self, style: Style) -> Self { Zone(self.0,self.1,self.2,style.packed()) }
 
     /// Construct a fixed displacement without the POSIX sign reversal.
     pub fn east(seconds: i32) -> Res<Self> {
