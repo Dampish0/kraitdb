@@ -224,6 +224,19 @@ fn explicit_cast(from: Type, to: Type) -> bool {
     matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
+/// A value of an object-name type such as `regclass`, which is held as a
+/// number, turned to its text. Any other value stays as it is.
+fn named(b: Bound) -> Bound {
+    let wire = match &b.kind { Kind::WireColumn(_, oid) => Some(*oid), _ => crate::builtin::wire(&b).map(|w| w.0) };
+    match wire {
+        Some(oid @ (24 | 2205 | 2206 | 4089 | 4096)) if b.ty == Type::Int8 => {
+            let pos = b.pos;
+            Bound::new(Kind::Call(format!("regout_{}", oid), vec![b]), Type::Text, pos)
+        }
+        _ => b,
+    }
+}
+
 fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
     if let (Some(a),Some(b)) = (from.element(),to.element()) { return cast_allowed(a,b,coercion); }
     if coercion == Coercion::Explicit && from.family().map(|f| f.1) == Some(to) { return true; }
@@ -724,11 +737,6 @@ impl<'a> Binder<'a> {
                             return Ok(Bound::new(Kind::Call("vector_text".to_string(),vec![b]),ty,pos));
                         }
                     }
-                    if let Some((oid,_)) = crate::builtin::wire(&b) {
-                        if matches!(oid,24|2205|2206|4089|4096) {
-                            return Ok(Bound::new(Kind::Call(format!("regout_{}",oid),vec![b]),ty,pos));
-                        }
-                    }
                 }
                 self.cast(b, ty, max_length, at, pos)
             }
@@ -1065,6 +1073,7 @@ impl<'a> Binder<'a> {
 
     /// An explicit cast, `x::type` or `CAST(x AS type)`.
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        let b = if to == Type::Text { named(b) } else { b };
         let from = b.ty;
         if to == Type::Text && b.wire().is_some() {
             return Ok(Bound::new(Kind::Cast { operand: Box::new(b), truncate: None },to,pos));
@@ -1188,6 +1197,7 @@ impl<'a> Binder<'a> {
 
     /// Converts an operand of `||` to text, as `textanycat` does with an explicit cast.
     fn to_text(&mut self, b: Bound) -> Result<Bound, SqlError> {
+        let b = named(b);
         let (from, pos) = (b.ty, b.pos);
         match self.try_coerce(b, Type::Text, None, Coercion::Explicit, pos)? {
             Some(b) => Ok(b),
@@ -1628,6 +1638,9 @@ impl<'a> Binder<'a> {
             if cols.len() != 1 { return Err(not_exist_function(name,&[],at)); }
             let ty = cols.first().ok_or_else(crate::scalar::bad)?.ty;
             return self.set_target(f,ty,pos);
+        }
+        if matches!(name, "concat" | "concat_ws" | "format" | "quote_literal" | "quote_nullable") {
+            bound = bound.into_iter().map(named).collect();
         }
         if let Some((params,ty)) = crate::extras::signature(name,&bound) {
             return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);

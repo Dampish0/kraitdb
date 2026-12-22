@@ -212,6 +212,13 @@ struct Target {
     origin: Option<(u32, i16)>,
 }
 
+impl Target {
+    /// The type a query around this one sees, where that isn't the one the values have.
+    fn seen(&self) -> Option<u32> {
+        self.bound.wire().or_else(|| self.wire.map(|w| w.0).filter(|oid| matches!(oid, 24 | 2205 | 2206 | 4089 | 4096)))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct SortKey {
     bound: Bound,

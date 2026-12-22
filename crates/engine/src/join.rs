@@ -383,7 +383,7 @@ impl Source {
         if let Some(s) = &r.derived {
             let plan = engine.plan(s, if r.lateral { Some(hidden) } else { hidden.outer.as_deref() }, Some(hidden))?;
             let name = r.alias.clone().unwrap_or_default();
-            let columns = plan.targets.iter().map(|t| Slot { wire: t.bound.wire(),
+            let columns = plan.targets.iter().map(|t| Slot { wire: t.seen(),
                 name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
             }).collect();
             let mut scope = Scope::default();

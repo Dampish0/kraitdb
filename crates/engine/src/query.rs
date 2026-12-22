@@ -965,7 +965,7 @@ impl Engine {
             targets = columns;
             for (i, t) in targets.iter().enumerate() {
                 namespace.visible.push(i);
-                namespace.columns.push(join::Slot { wire: t.bound.wire(),
+                namespace.columns.push(join::Slot { wire: t.seen(),
                     name: t.name.clone(), table: String::new(), ty: t.bound.ty, typmod: t.bound.typmod, origin: None,
                 });
             }
@@ -1425,7 +1425,7 @@ fn slots(c: &sql::Cte, plan: &Plan) -> Result<Vec<join::Slot>,SqlError> {
     }
     let mut slots = Vec::new();
     for (i,t) in plan.targets.iter().enumerate() {
-        slots.push(join::Slot { wire: t.bound.wire(),
+        slots.push(join::Slot { wire: t.seen(),
             name: c.columns.get(i).map_or_else(|| t.name.clone(), |a| a.name.clone()),
             table: c.name.name.clone(), ty:t.bound.ty, typmod:t.bound.typmod,origin:t.origin,
         });
