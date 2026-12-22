@@ -174,6 +174,7 @@ impl Engine {
             Statement::LockTable(names,mode,nowait) => {
                 if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }
                 for n in names {
+                    self.known_schema(n)?;
                     let t = self.lookup(n)?;
                     self.table_right(t,if *mode == 0 { "select" } else { "update" },&[])?;
                     self.tx()?.relation(t.oid,*mode,u8::from(*nowait),&t.name)?;

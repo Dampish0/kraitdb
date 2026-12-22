@@ -57,7 +57,7 @@ impl Engine {
     /// The type under a domain, and the modifier that the domain gives it.
     pub(super) fn under(&self, oid: u32) -> (u32,i32) {
         match self.objects.types.get(&oid).map(|t| &t.kind) {
-            Some(named::Data::Domain(d)) => (resolve::oid(d.ty),modifier(d.modifier)),
+            Some(named::Data::Domain(d)) => (resolve::oid(d.ty),bind::typmod_of(d.ty,d.modifier)),
             _ => (oid,-1),
         }
     }
@@ -279,7 +279,3 @@ impl Engine {
 /// The types that PostgreSQL prefers within their categories.
 const PREFERRED: [u32;8] = [16,25,26,701,869,1184,1186,1562];
 
-/// PostgreSQL's type modifier for the engine's length or precision.
-pub(crate) fn modifier(max: Option<usize>) -> i32 {
-    max.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(4)).unwrap_or(-1)
-}

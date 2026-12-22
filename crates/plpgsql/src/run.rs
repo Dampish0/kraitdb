@@ -114,6 +114,29 @@ impl<S: Spi> Frame<'_, S> {
         assign(self.spi,v,ty,&Value::Array(element,Box::new(result)))
     }
 
+    /// Assign to a part of a variable, or of a field when it has fields.
+    fn assign_part(&mut self, names: &[String], path: &str, text: &str) -> Result<()> {
+        let [first, rest @ ..] = names else { return Ok(()); };
+        let whole = names.join(".");
+        let unknown = || err("42601", &format!("\"{}\" is not a known variable", whole));
+        let var = Self::var(&mut self.vars, first).map_err(|_| unknown())?;
+        if var.fields.is_none() && !rest.is_empty() { return Err(unknown()); }
+        let (base, rest) = match (var.fields.is_some(), rest) {
+            (true, [field, rest @ ..]) => (format!("{}.{}", first, field), rest),
+            _ => (first.clone(), rest),
+        };
+        let mut full = String::new();
+        for name in rest { full.push_str(&format!(".\"{}\"", name.replace('"', "\"\""))); }
+        full.push_str(path);
+        Self::var(&mut self.vars, &base)?;
+        let found = self.spi.place(&base, &full, text, &self.vars)?;
+        let ty = found.columns.first().map_or(Type::Unknown, |c| c.1);
+        let value = found.rows.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or(Value::Null);
+        assign(self.spi, Self::var(&mut self.vars, &base)?, ty, &value)?;
+        if base.contains('.') { Self::var(&mut self.vars, first)?.present(true); }
+        Ok(())
+    }
+
     fn var<'b>(vars: &'b mut [Var], name: &str) -> Result<&'b mut Var> {
         let mut path = name.splitn(2, '.');
         let base = path.next().unwrap_or("");
@@ -440,7 +463,7 @@ impl<S: Spi> Frame<'_, S> {
         result.map_err(|mut e| {
             if e.context.is_none() {
                 let op = match s.1 {
-                    Op::Raise(_) => "RAISE", Op::Assert(..) => "ASSERT", Op::Assign(..) => "assignment",
+                    Op::Raise(_) => "RAISE", Op::Assert(..) => "ASSERT", Op::Assign(..) | Op::Place(..) => "assignment",
                     Op::Return(..) => "RETURN", Op::Branch(..) => "IF", Op::Loop(..) => "loop",
                     Op::Block(..) => "statement block", Op::Open(..) => "OPEN", Op::Close(_) => "CLOSE",
                     Op::Fetch(_,_,ref into) => if into.is_empty() { "MOVE" } else { "FETCH" },
@@ -467,6 +490,7 @@ impl<S: Spi> Frame<'_, S> {
                 // A field that's assigned makes the row be there.
                 if let Some((row, _)) = n.split_once('.') { Self::var(&mut self.vars, row)?.present(true); }
             }
+            Op::Place(names, path, s) => self.assign_part(names, path, s)?,
             Op::Block(label, decls, body, handlers) => {
                 return match self.block(decls, body, handlers)? {
                     Flow::Jump(true, l) if !l.is_empty() && *label == l => Ok(Flow::Next),

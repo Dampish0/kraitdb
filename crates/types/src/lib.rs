@@ -17,7 +17,7 @@ mod text;
 
 pub use numeric::Numeric;
 pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, Order, Intervals, Zone, set_zone_directory, zone_abbrevs, zone_names};
-pub use datetime::{interval_fields, interval_modify, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
+pub use datetime::{interval_fields, temporal_modify, from_unix_micros, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};

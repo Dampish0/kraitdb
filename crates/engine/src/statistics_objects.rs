@@ -259,6 +259,7 @@ impl Engine {
         let [relation] = from else {
             return Err(SqlError::new("0A000", "only a single relation is allowed in CREATE STATISTICS".to_string()));
         };
+        self.known_schema(relation)?;
         let table = self.lookup(relation).map_err(|mut e| { e.position = None; e })?.clone();
         let detail = match table.kind() {
             "view" => Some("views"),

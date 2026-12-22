@@ -95,6 +95,7 @@ impl Engine {
     }
 
     fn comment_relation(&self, name: &QualifiedName) -> Result<Relation, SqlError> {
+        self.known_schema(name)?;
         let schema = self.resolve_schema(name);
         namespace::allow(schema)?;
         let key = namespace::key(schema, &name.name);

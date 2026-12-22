@@ -51,6 +51,9 @@ pub fn make_timestamptz(y: i32, mon: i32, d: i32, h: i32, m: i32, s: f64, zone: 
     make_timestamp(y,mon,d,h,m,s)?.timezone(zone)
 }
 
+/// The UTC instant that is `us` microseconds after the Unix epoch.
+pub fn from_unix_micros(us: i64) -> Res<Temporal> { stamp(Timestamptz,i128::from(us) - i128::from(UNIX)) }
+
 /// Convert Unix seconds into a UTC instant, with PostgreSQL's float rounding.
 pub fn to_timestamp(seconds: f64) -> Res<Temporal> {
     if seconds.is_nan() { return Err(err("22008","timestamp cannot be NaN")); }

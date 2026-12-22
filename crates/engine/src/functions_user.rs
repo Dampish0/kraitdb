@@ -575,7 +575,7 @@ impl Engine {
                 Ok(QueryResult::command("DO".to_string()))
             }
             Utility::Trigger(mut t) => {
-                let table = self.writable(&qualified(&t.table))?;
+                let table = self.ddl_table(&qualified(&t.table))?;
                 if table.kind() == "materialized view" {
                     return Err(SqlError::new("42809",format!("relation \"{}\" cannot have triggers",table.name))
                         .with_detail("This operation is not supported for materialized views.".to_string()));
@@ -626,7 +626,7 @@ impl Engine {
             }
             Utility::DropTrigger(missing, name, table) => {
                 let result = QueryResult::command("DROP TRIGGER".to_string());
-                let oid = self.writable(&qualified(&table))?.oid;
+                let oid = self.ddl_table(&qualified(&table))?.oid;
                 self.require_owner(oid,"table",&table)?;
                 if let Some(root) = self.trigger_above(oid,&name) {
                     let label = |oid| self.reg_name(2205,oid);
@@ -643,7 +643,7 @@ impl Engine {
             }
             Utility::Alter(proc_,name,args,action) => self.alter_routine(proc_,&name,args,action),
             Utility::Enable(table, name, enabled) => {
-                let relation = self.writable(&qualified(&table))?.oid;
+                let relation = self.ddl_table(&qualified(&table))?.oid;
                 self.require_owner(relation,"table",&table)?;
                 let all = matches!(name.as_str(), "all" | "user");
                 let handed = self.objects.triggers.values().find(|(t,_)| (all || t.name == name) && self.trigger_above(relation,&t.name) == Some(t.table_oid));
@@ -1031,7 +1031,7 @@ impl Engine {
             Statement::Insert(s)=>{
                 self.routine_relation(&mut s.table)?;
                 match &mut s.source {
-                    InsertSource::Select(q)=>queries.push(&mut **q),
+                    InsertSource::Select(q)=>{ queries.push(&mut **q); exprs.extend(s.places.iter_mut().flatten()); }
                     InsertSource::Values(rows)=>exprs.extend(rows.iter_mut().flatten()),
                     _=>{}
                 }
@@ -1392,6 +1392,17 @@ impl Spi for Engine {
         let names = std::mem::take(&mut self.locals);
         let result = self.spi_query(text,vars,dynamic);
         if result.is_ok() { self.settings.settle(); } else { self.settings.discard_live(); }
+        self.params = saved;
+        self.locals = names;
+        result
+    }
+
+    fn place(&mut self, base: &str, path: &str, value: &str, vars: &[Var]) -> Result<Rows, SqlError> {
+        let saved = self.params.take();
+        let names = std::mem::take(&mut self.locals);
+        self.parameters(vars);
+        let (row, name) = match base.split_once('.') { Some((row, name)) => (Some(row), name), None => (None, base) };
+        let result = sql::parse_place(row, name, path, value).and_then(|s| self.prepare_spi(Statement::Select(s))).and_then(|p| self.prepared(&p));
         self.params = saved;
         self.locals = names;
         result

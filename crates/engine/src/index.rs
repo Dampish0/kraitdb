@@ -586,6 +586,11 @@ impl Engine {
     pub fn drop_index(&mut self, s: &DropTable) -> Result<QueryResult, SqlError> {
         let mut result = QueryResult::command("DROP INDEX".to_string());
         for id in &s.names {
+            if let Err(e) = self.known_schema(id) {
+                let Some(skipped) = self.schema_skipped(id).filter(|_| s.if_exists) else { return Err(e); };
+                result = result.with_notice("NOTICE", skipped);
+                continue;
+            }
             let schema = self.resolve_schema(id);
             namespace::allow(schema)?;
             let name = &id.name;
@@ -665,6 +670,7 @@ impl Engine {
 
     /// `ALTER INDEX .. RENAME TO`, or with no new name `REINDEX INDEX`.
     pub(super) fn alter_index(&mut self,name:&QualifiedName,rename:Option<&sql::Ident>) -> Result<QueryResult,SqlError> {
+        self.known_schema(name)?;
         let schema = self.resolve_schema(name);
         let (mut t,n) = self.tables.values().filter(|t|t.schema==schema).find_map(|t|
             t.indexes.iter().position(|x|x.spec.name==name.name).map(|n|(t.clone(),n)))

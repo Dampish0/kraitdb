@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// DEFAULT fills whole columns only.
+fn no_default(name: &str, column: &Ident) -> SqlError {
+    let element = name.starts_with("#set") || name.split('\0').nth(2).map_or(false,|s| s.starts_with('['));
+    SqlError::at("0A000",if element { "cannot set an array element to DEFAULT" } else { "cannot set a subfield to DEFAULT" }.to_string(),
+        column.position)
+}
+
 impl<'a> Parser<'a> {
     pub(super) fn copy_value(&mut self) -> Result<String, SqlError> {
         self.eat_kw("as");
@@ -137,12 +144,68 @@ impl<'a> Parser<'a> {
     /// INSERT with subscripted targets: each written value becomes an
     /// assignment to its place in the column's empty value. Several places
     /// of one column follow each other in one value.
+    /// The rest of an assignment's target after its column: subscripts, fields
+    /// or a path of both, as a call that still lacks the new value. `table` is
+    /// the target's name in UPDATE; INSERT starts from NULL.
+    fn place(&mut self, column: &Ident, table: Option<&str>) -> Result<Option<(String,Vec<Expr>)>, SqlError> {
+        if !self.is(&TokenKind::LBracket) && !self.is(&TokenKind::Dot) { return Ok(None); }
+        // Only the synthesized base belongs to the target. An unqualified base
+        // would be ambiguous in self joins and upserts.
+        let base = self.node(match table {
+            Some(t) => ExprKind::Column { table: Some(t.to_string()),name: column.name.clone() },
+            None => ExprKind::Null,
+        },column.position)?;
+        let mut args = vec![base];
+        let mut steps: Vec<String> = Vec::new();
+        loop {
+            if self.eat(&TokenKind::Dot) {
+                steps.push(format!(".{}",self.label()?));
+            } else if self.is(&TokenKind::LBracket) {
+                let base = self.node(ExprKind::Null,column.position)?;
+                let (axes,subs) = self.subscripts(base,"[")?;
+                args.extend(subs.into_iter().skip(1));
+                steps.push(axes);
+            } else { break; }
+        }
+        let name = match steps.as_slice() {
+            [only] if only.starts_with('[') => format!("#set{}",only.get(1..).unwrap_or("")),
+            _ => format!("#put\0{}\0{}",column.name,steps.join("\0")),
+        };
+        Ok(Some((name,args)))
+    }
+
+    /// `(target, ...)`, the columns and the rest of each target.
+    fn target_list(&mut self, table: Option<&str>) -> Result<(Vec<Ident>,Vec<Option<(String,Vec<Expr>)>>), SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut columns = Vec::new();
+        let mut places = Vec::new();
+        loop {
+            let column = self.col_id()?;
+            places.push(self.place(&column,table)?);
+            columns.push(column);
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok((columns,places))
+    }
+
+    /// The new value of a target.
+    fn placed(&mut self, column: &Ident, place: Option<(String,Vec<Expr>)>, value: Expr) -> Result<Expr, SqlError> {
+        let Some((name,mut args)) = place else { return Ok(value); };
+        if matches!(value.kind,ExprKind::Default) { return Err(no_default(&name,column)); }
+        args.push(value);
+        self.node(ExprKind::Function { name,args,star:false,distinct:false,builtin:false },column.position)
+    }
+
     fn insert_places(&mut self, rows: Vec<Vec<Expr>>, list: &mut Vec<crate::ast::Ident>, places: &[Option<(String,Vec<Expr>)>])
         -> Result<InsertSource, SqlError> {
         let mut columns: Vec<crate::ast::Ident> = Vec::new();
         let mut slots = Vec::new();
         for (column,place) in list.iter().zip(places) {
-            let known = if place.is_some() { columns.iter().position(|c| c.name == column.name) } else { None };
+            // Parts of one column make one value. A column given whole as well
+            // stays in the list twice, which the engine refuses.
+            let whole = list.iter().zip(places).any(|(c,p)| p.is_none() && c.name == column.name);
+            let known = if whole { None } else { columns.iter().position(|c| c.name == column.name) };
             slots.push(known.unwrap_or(columns.len()));
             if known.is_none() { columns.push(column.clone()); }
         }
@@ -152,8 +215,7 @@ impl<'a> Parser<'a> {
             for (n,value) in row.into_iter().enumerate() {
                 let Some(Some((name,args))) = places.get(n) else { values.push(value); continue; };
                 if matches!(value.kind,ExprKind::Default) {
-                    return Err(SqlError::at("0A000",if name.starts_with("#seti") { "cannot set an array element to DEFAULT" }
-                        else { "cannot set a subfield to DEFAULT" }.to_string(),value.position));
+                    return Err(list.get(n).map_or_else(|| self.unexpected(),|c| no_default(name,c)));
                 }
                 let mut args = args.clone();
                 let at = args.first().map_or(value.position,|a| a.position);
@@ -176,21 +238,9 @@ impl<'a> Parser<'a> {
         let alias = if self.eat_kw("as") { Some(self.col_id()?.name) } else { None };
         let mut columns = None;
         let mut places: Vec<Option<(String,Vec<Expr>)>> = Vec::new();
-        if self.is(&TokenKind::LParen) && !matches!(self.keyword_n(1), Some("select" | "with" | "values")) {
-            self.bump();
-            let mut list = Vec::new();
-            loop {
-                let column = self.col_id()?;
-                places.push(if self.is(&TokenKind::LBracket) {
-                    let base = self.node(ExprKind::Null,column.position)?;
-                    Some(self.subscripts(base,"#set")?)
-                } else { None });
-                list.push(column);
-                if !self.eat(&TokenKind::Comma) {
-                    break;
-                }
-            }
-            self.expect(&TokenKind::RParen)?;
+        if self.is(&TokenKind::LParen) && !matches!(self.keyword_n(1), Some("select" | "with" | "values" | "table")) {
+            let (list,found) = self.target_list(None)?;
+            places = found;
             columns = Some(list);
         }
         let overriding = if self.eat_kw("overriding") {
@@ -230,20 +280,30 @@ impl<'a> Parser<'a> {
                 }
             }
             InsertSource::Values(rows)
-        } else if self.is_kw("select") || self.is_kw("with") || self.is(&TokenKind::LParen) {
+        } else if self.is_kw("select") || self.is_kw("with") || self.is_kw("table") || self.is(&TokenKind::LParen) {
             InsertSource::Select(Box::new(self.select()?))
-        } else if self.is_kw("table") {
-            return Err(unsupported("INSERT ... TABLE", self.start()));
         } else {
             return Err(self.unexpected());
         };
+        let mut parts = Vec::new();
         let source = match (source,&mut columns) {
             (InsertSource::Values(rows),Some(list)) if places.iter().any(Option::is_some) => self.insert_places(rows,list,&places)?,
-            (source,Some(list)) => match places.iter().zip(list.iter()).find(|(p,_)| p.is_some()) {
-                Some((_,column)) => return Err(unsupported("subscripts in INSERT ... SELECT",column.position)),
-                None => source,
-            },
-            (source,None) => source,
+            (source,Some(list)) if places.iter().any(Option::is_some) => {
+                for (column,place) in list.iter().zip(std::mem::take(&mut places)) {
+                    parts.push(match place {
+                        None => None,
+                        Some((name,args)) => {
+                            let name = match name.strip_prefix("#set") {
+                                Some(axes) => format!("#put\0{}\0[{}",column.name,axes),
+                                None => name,
+                            };
+                            Some(self.node(ExprKind::Function { name,args,star:false,distinct:false,builtin:false },column.position)?)
+                        }
+                    });
+                }
+                source
+            }
+            (source,_) => source,
         };
         let at = self.start();
         let conflict = if self.eat_kw("on") {
@@ -277,7 +337,7 @@ impl<'a> Parser<'a> {
             }
             Some(Conflict { predicate, columns: keys, constraint, assignments, filter })
         } else { None };
-        Ok(Insert { alias, conflict, overriding, returning: self.returning()?, table, columns, source, system_columns: self.system_columns })
+        Ok(Insert { places: parts, alias, conflict, overriding, returning: self.returning()?, table, columns, source, system_columns: self.system_columns })
     }
 
     pub(super) fn returning(&mut self) -> Result<Vec<SelectItem>, SqlError> {
@@ -316,7 +376,7 @@ impl<'a> Parser<'a> {
         let at = self.start();
         let mut row = self.is_kw("row") && matches!(self.peek_n(1).kind,TokenKind::LParen);
         if row { self.bump(); }
-        let nested = !row && (matches!(self.keyword_n(1),Some("select" | "with" | "values")) || matches!(self.peek_n(1).kind,TokenKind::LParen));
+        let nested = !row && (matches!(self.keyword_n(1),Some("select" | "with" | "values" | "table")) || matches!(self.peek_n(1).kind,TokenKind::LParen));
         let mut values = Vec::new();
         if self.is(&TokenKind::LParen) && !nested {
             self.bump();
@@ -355,31 +415,25 @@ impl<'a> Parser<'a> {
         let mut assignments = Vec::new();
         loop {
             if self.is(&TokenKind::LParen) {
-                let columns = self.name_list()?;
+                let (columns,places) = self.target_list(Some(target_name))?;
                 if !self.is_op("=") { return Err(self.unexpected()); }
                 self.bump();
                 let values = self.row_values(columns.len())?;
-                assignments.extend(columns.into_iter().zip(values).map(|(column,value)| Assignment { column,value }));
+                for ((column,place),value) in columns.into_iter().zip(places).zip(values) {
+                    let value = self.placed(&column,place,value)?;
+                    assignments.push(Assignment { column,value });
+                }
                 if self.eat(&TokenKind::Comma) { continue; }
                 break;
             }
             let column = self.col_id()?;
-            let target = if self.is(&TokenKind::LBracket) {
-                // Only the synthesized array base belongs to the target. An
-                // unqualified base would be ambiguous in self joins and upserts.
-                let base = self.node(ExprKind::Column { table:Some(target_name.to_string()),name:column.name.clone() },column.position)?;
-                Some(self.subscripts(base,"#set")?)
-            } else { None };
-            if self.is(&TokenKind::Dot) { return Err(unsupported("assigning to fields",self.start())); }
+            let place = self.place(&column,Some(target_name))?;
             if !self.is_op("=") {
                 return Err(self.unexpected());
             }
             self.bump();
             let value = self.value_or_default()?;
-            let value = if let Some((name,mut args)) = target {
-                args.push(value);
-                self.node(ExprKind::Function { name,args,star:false,distinct:false,builtin:false },column.position)?
-            } else { value };
+            let value = self.placed(&column,place,value)?;
             assignments.push(Assignment { column, value });
             if !self.eat(&TokenKind::Comma) {
                 break;
@@ -467,7 +521,10 @@ impl<'a> Parser<'a> {
     }
 
     fn merge_insert(&mut self) -> Result<MergeAction, SqlError> {
-        let columns = if self.is(&TokenKind::LParen) { Some(self.name_list()?) } else { None };
+        let (mut columns,places) = if self.is(&TokenKind::LParen) {
+            let (list,places) = self.target_list(None)?;
+            (Some(list),places)
+        } else { (None,Vec::new()) };
         let overriding = if self.eat_kw("overriding") {
             let system = self.eat_kw("system");
             if !system { self.expect_kw("user")?; }
@@ -483,6 +540,11 @@ impl<'a> Parser<'a> {
         let mut values = vec![self.value_or_default()?];
         while self.eat(&TokenKind::Comma) { values.push(self.value_or_default()?); }
         self.expect(&TokenKind::RParen)?;
+        if let Some(list) = columns.as_mut().filter(|_| places.iter().any(Option::is_some)) {
+            if let InsertSource::Values(rows) = self.insert_places(vec![std::mem::take(&mut values)],list,&places)? {
+                values = rows.into_iter().next().unwrap_or_default();
+            }
+        }
         Ok(MergeAction::Insert { columns, overriding, values: Some(values) })
     }
 }

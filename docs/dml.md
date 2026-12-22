@@ -132,6 +132,15 @@ COLUMN IF EXISTS, ALTER COLUMN TYPE with USING, and RENAME CONSTRAINT.
 A type change evaluates USING against each old tuple and rebuilds indexes.
 REINDEX and type changes allocate replacement tree OIDs.
 
+### Assigning to a part of a column
+
+`UPDATE t SET c.x = 1`, `SET c.lines[2].price = 5` and
+`INSERT INTO t(id, c.x, a[1])` change a field of a composite column, an
+element of an array, or any path of both (`crates/engine/src/places.rs`).
+Several targets of one column apply in order, and the parts that no target
+names keep their value, or are NULL in a new row. INSERT takes such targets
+with VALUES, a query and in MERGE. DEFAULT can't fill a part (`0A000`).
+
 ### Copying a table's definition
 
 `CREATE TABLE t (LIKE source [INCLUDING | EXCLUDING ...], ...)` lives in

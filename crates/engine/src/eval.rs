@@ -130,7 +130,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 }
                 (Value::Bpchar(s), Some(n)) => types::bpchar(&s, *n, true)?,
                 (Value::Text(s), Some(n)) => Value::Text(s.chars().take(*n).collect()),
-                (Value::Temporal(t), Some(n)) => Value::Temporal(types::interval_modify(&t, i32::try_from(*n).unwrap_or(-1))?),
+                (Value::Timetz(t,z), Some(n)) => Value::Timetz(types::temporal_modify(&t, i32::try_from(*n).unwrap_or(-1))?,z),
+                (Value::Temporal(t), Some(n)) => Value::Temporal(types::temporal_modify(&t, i32::try_from(*n).unwrap_or(-1))?),
                 (v, _) => v,
             })
         }

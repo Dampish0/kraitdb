@@ -41,7 +41,7 @@ impl ColumnDef {
                 let (p,s) = crate::bind::precision(n);
                 format!("numeric({},{})",p,s)
             }
-            Some(_) if self.ty.element().unwrap_or(self.ty) == Type::Interval =>
+            Some(_) if self.ty.element().unwrap_or(self.ty) == Type::Interval || crate::bind::timed(self.ty.element().unwrap_or(self.ty)) =>
                 crate::builtin::format_type(self.ty.oid(), Some(i64::from(self.typmod()))).unwrap_or_default(),
             Some(n) => format!("{}({})", self.ty.name(), n),
             None => String::from(self.ty.name()),

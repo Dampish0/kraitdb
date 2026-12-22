@@ -31,7 +31,7 @@ impl Engine {
 
     pub(crate) fn bind_insert(&self, s: &Insert) -> Result<InsertPlan, SqlError> {
         let table = self.writable(&s.table)?;
-        let targets = self.insert_targets(table, s.columns.as_deref())?;
+        let targets = self.output_columns(table, s)?;
         let spread;
         let source = match &s.source {
             InsertSource::Values(rows) => {
@@ -56,8 +56,8 @@ impl Engine {
                 let mut plan = self.plan_branch(select, None, None, false)?;
                 self.table_right(table,"insert",targets.get(..plan.targets.len()).unwrap_or(&targets))?;
                 if let Some(extra) = plan.targets.get(targets.len()) {
-                    return Err(SqlError::at(codes::SYNTAX_ERROR,
-                        String::from("INSERT has more expressions than target columns"), extra.bound.pos));
+                    let e = SqlError::new(codes::SYNTAX_ERROR,String::from("INSERT has more expressions than target columns"));
+                    return Err(if extra.bound.pos == usize::MAX { e } else { e.or_at(extra.bound.pos) });
                 }
                 if let Some(id) = s.columns.as_ref().and_then(|cols| cols.get(plan.targets.len())) {
                     return Err(SqlError::at(codes::SYNTAX_ERROR,
@@ -66,6 +66,13 @@ impl Engine {
                 let mut binder = Binder::query(self, None, "INSERT");
                 let mut projection = Vec::new();
                 for (i, column) in table.columns.iter().enumerate() {
+                    let parts: Vec<usize> = targets.iter().enumerate().filter(|&(n, &slot)| slot == i && s.places.get(n).is_some_and(|p| p.is_some()))
+                        .map(|(n, _)| n).collect();
+                    if !parts.is_empty() && !self.override_identity(column, s.overriding)? {
+                        let whole = binder.gathered(column, &s.places, &parts, &mut plan.targets)?;
+                        projection.push(binder.assign(whole, column)?);
+                        continue;
+                    }
                     let source = targets.iter().position(|&slot| slot == i)
                         .and_then(|n| plan.targets.get_mut(n).map(|t| (n, t)));
                     if source.is_some() && self.override_identity(column, s.overriding)? {
@@ -292,6 +299,10 @@ impl Engine {
         let mut binder = Binder::query(self, Some(&scope), "UPDATE");
         let mut values: Vec<Option<Bound>> = Vec::new();
         for assignment in list {
+            if matches!(&assignment.value.kind, ExprKind::Function { name, .. } if name.starts_with("#put\0"))
+                && table.column_index(&assignment.column.name).is_none() {
+                return Err(unknown_part(table,&assignment.column));
+            }
             if matches!(assignment.value.kind, ExprKind::Default) {
                 values.push(None);
             } else {
@@ -307,13 +318,11 @@ impl Engine {
                     return Err(SqlError::at("0A000",
                         format!("cannot assign to system column \"{}\"", column.name), column.position))
                 }
-                None => {
-                    return Err(SqlError::at(
-                        codes::UNDEFINED_COLUMN,
-                        format!("column \"{}\" of relation \"{}\" does not exist", column.name, table.name),
-                        column.position,
-                    ))
-                }
+                None => return Err(SqlError::at(
+                    codes::UNDEFINED_COLUMN,
+                    format!("column \"{}\" of relation \"{}\" does not exist", column.name, table.name),
+                    column.position,
+                )),
             };
             let b = match value {
                 Some(_) if def.generated.is_some() => return Err(stored::write_error(def,false)),
@@ -497,4 +506,12 @@ impl Engine {
     pub(crate) fn delete_bound(&mut self, s: &Delete, filter: &Option<Bound>) -> Result<QueryResult, SqlError> {
         self.modify(&s.table,&s.from,filter,None,&[],&s.returning)
     }
+}
+
+/// The error for `SET column.part = ...` when there is no such column.
+fn unknown_part(table: &Table, column: &sql::Ident) -> SqlError {
+    let e = SqlError::at(codes::UNDEFINED_COLUMN,
+        format!("column \"{}\" of relation \"{}\" does not exist", column.name, table.name), column.position);
+    if column.name != table.name { return e; }
+    e.with_hint("SET target columns cannot be qualified with the relation name.".to_string())
 }

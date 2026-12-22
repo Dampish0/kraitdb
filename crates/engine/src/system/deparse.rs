@@ -287,6 +287,8 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
                     out.push(']');
                 }
                 out
+            } else if bind::now_precision(name,args).is_some() {
+                format!("{}({})",name.to_ascii_uppercase(),expression(db,args.first()?)?)
             } else if name.starts_with("current_") { name.to_ascii_uppercase() }
             else {
                 let mut args = args.iter().map(|e|expression(db,e)).collect::<Option<Vec<_>>>()?;

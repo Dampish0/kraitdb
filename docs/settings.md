@@ -21,8 +21,14 @@ A setting is one of four kinds, given by `effect` in
 |---|---|---|
 | Used | Changes how the server behaves | `search_path`, `DateStyle`, `TimeZone`, `statement_timeout`, `row_security` |
 | Free | Tunes PostgreSQL's planner, memory or debugging. Valid values are stored and shown, and change nothing | `work_mem`, `enable_hashjoin`, `random_page_cost`, `jit` |
-| Fixed | Only the value that describes rattleDB is accepted. Others give `0A000`, so no session relies on a behavior it doesn't get | `standard_conforming_strings`, `session_replication_role`, `temp_tablespaces` |
+| Fixed | Only the value that describes rattleDB is accepted. Others give `0A000`, so no session relies on a behavior it doesn't get | `session_replication_role`, `temp_tablespaces` |
 | Server | Describes the server and can't be set by a session (`55P02`) | `max_connections`, `server_version`, `wal_level` |
+
+With `standard_conforming_strings = off` the server rewrites a plain
+literal that holds a backslash as `E'...'` when the text arrives, so views and
+functions mean the same under either setting. The positions of later errors in
+that text then count the added characters. Bodies between `$$` keep standard
+strings.
 
 An unknown name gives `42704`, and a value of the wrong type or outside its
 range gives `22023`, both with PostgreSQL's message and hint.

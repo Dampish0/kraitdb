@@ -57,6 +57,17 @@ impl Engine {
         self.space_id(name).ok_or_else(|| missing(name))
     }
 
+    /// Whether the schema that `n` names is missing. Utility statements say so,
+    /// where queries only miss the relation.
+    pub(super) fn known_schema(&self,n: &QualifiedName) -> Result<(),SqlError> {
+        match &n.schema { Some(s) => self.required_schema(s).map(|_| ()),None => Ok(()) }
+    }
+
+    /// `DROP ... IF EXISTS` of `n`: that its schema is missing.
+    pub(super) fn schema_skipped(&self,n: &QualifiedName) -> Option<SqlError> {
+        self.known_schema(n).err().map(|e| SqlError::new("00000",format!("{}, skipping",e.message)))
+    }
+
     pub(super) fn space_name(&self,id: u32) -> &str {
         self.spaces.get(&id).map_or("",|s| s.name.as_str())
     }

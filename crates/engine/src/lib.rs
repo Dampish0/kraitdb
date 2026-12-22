@@ -60,6 +60,7 @@ use statistics::counters;
 use syscat::metadata;
 mod bind;
 mod params;
+mod places;
 mod snapshot;
 mod copy;
 pub use params::{parameter_type, Description, Schema};
@@ -382,7 +383,8 @@ fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlE
         Value::Bpchar(s) => *value = types::bpchar(s, n, false)?,
         Value::Bit(s) => *s = types::fit_bits(s, n, false, false)?,
         Value::Varbit(s) => *s = types::fit_bits(s, n, true, false)?,
-        Value::Temporal(t) => *t = types::interval_modify(t, i32::try_from(n).unwrap_or(-1))?,
+        Value::Timetz(t,_) => *t = types::temporal_modify(t, i32::try_from(n).unwrap_or(-1))?,
+        Value::Temporal(t) => *t = types::temporal_modify(t, i32::try_from(n).unwrap_or(-1))?,
         Value::Text(s) if s.chars().count() > n => {
             if !s.chars().skip(n).all(|c| c == ' ') {
                 return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION,

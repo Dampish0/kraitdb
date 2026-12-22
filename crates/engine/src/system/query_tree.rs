@@ -337,11 +337,7 @@ impl<'a> Reader<'a> {
             None => {
                 let (ty,max,domain) = match self.facts.cast(t.position) { Some(found) => found, None => self.db.expression_type(t).ok()? };
                 let scalar = resolve::oid(ty.element().unwrap_or(ty));
-                let typmod = match t.modifiers.as_slice() {
-                    [n] if matches!(scalar,1083 | 1114 | 1184 | 1266) => i32::try_from(*n).ok()?,
-                    _ if matches!(scalar,1560 | 1562) => max.and_then(|n| i32::try_from(n).ok()).unwrap_or(-1),
-                    _ => resolve::modifier(max),
-                };
+                let typmod = bind::typmod_of(ty,max);
                 if domain != 0 { (domain,-1) } else if let Type::Array(n) = ty { (if n >= 16384 { n } else { scalar },typmod) }
                 else { (scalar,typmod) }
             }
@@ -716,6 +712,10 @@ impl<'a> Reader<'a> {
                 return Some(make(Form::List("NULLIF",args),ty));
             }
             "grouping" => return Some(make(Form::List("GROUPING",self.list(args)?),23)),
+            "current_time" | "current_timestamp" | "localtime" | "localtimestamp" if bind::now_precision(name,args).is_some() => {
+                let (ty,n) = bind::now_precision(name,args)?;
+                return Some(Node { kind: Form::Keyword(format!("{}({})",name.to_ascii_uppercase(),n)),ty: resolve::oid(ty),typmod: i32::try_from(n).ok()? });
+            }
             "current_date" | "current_time" | "current_timestamp" | "localtime" | "localtimestamp" | "current_user" | "current_role"
                 | "user" | "session_user" | "current_catalog" | "current_schema" if args.is_empty() && next != "(" => {
                 let ty = match name { "current_date" => 1082, "current_time" => 1266, "current_timestamp" => 1184, "localtime" => 1083, "localtimestamp" => 1114, _ => 19 };
@@ -754,7 +754,7 @@ impl<'a> Reader<'a> {
             }
             let f = self.db.row_columns(arg.ty)?.into_iter().find(|f| f.name == field)?;
             let ty = if f.domain != 0 { f.domain } else { resolve::oid(f.ty) };
-            return Some(Node { kind: Form::Field(Box::new(arg),field.to_string()),ty,typmod: resolve::modifier(f.modifier) });
+            return Some(Node { kind: Form::Field(Box::new(arg),field.to_string()),ty,typmod: bind::typmod_of(f.ty,f.modifier) });
         }
         if name.starts_with('#') && !name.starts_with(sql::lexer::PIN) { return None; }
         self.plain(name,args,star,distinct,at,options)

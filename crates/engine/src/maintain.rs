@@ -226,6 +226,7 @@ impl Engine {
             }
         } else {
             for (name, columns) in &spec.targets {
+                self.known_schema(name)?;
                 let t = self.lookup(name).map_err(|mut e| { e.position = None; e })?;
                 let shown = t.name.clone();
                 if t.view.as_ref().map_or(false, |v| !v.materialized) || t.oid < 16384 {

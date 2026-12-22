@@ -108,8 +108,10 @@ Julian and year-day dates, ISO and compact clocks, numeric displacements,
 BC/AD and AM/PM. Intervals support unit lists, ago, SQL year-month and
 day-time forms, ISO designators and basic or extended alternative durations.
 Use `parse_interval(text, qualifier)` for a field range such as DAY TO SECOND.
-Input is bounded to 128 bytes. Exotic field permutations, malformed token
-diagnostics and precision typmods are outside the subset.
+Input is bounded to 128 bytes. Exotic field permutations and malformed token
+diagnostics are outside the subset. The precision of `time(p)`,
+`timestamp(p)` and `interval(p)` rounds the value; above 6 it counts as 6,
+without PostgreSQL's warning.
 For ambiguous month/day overflow PostgreSQL also suggests a different datestyle.
 SqlError currently has no hint slot.
 

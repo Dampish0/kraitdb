@@ -358,9 +358,15 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn postfix(&mut self) -> Result<Expr, SqlError> {
+        // Only a name, a parameter or something in parentheses takes a
+        // subscript or a field.
+        let open = self.is(&TokenKind::LParen);
         let mut expr = self.primary()?;
+        let mut parts = open || matches!(expr.kind, ExprKind::Column { .. } | ExprKind::Param(_));
         loop {
+            if !parts && (self.is(&TokenKind::LBracket) || self.is(&TokenKind::Dot)) { return Ok(expr); }
             if self.is(&TokenKind::DoubleColon) {
+                parts = false;
                 let position = self.bump().start;
                 let type_name = self.type_name()?;
                 expr = self.node(ExprKind::Cast { operand: Box::new(expr), type_name }, position)?;
@@ -738,8 +744,12 @@ impl<'a> Parser<'a> {
                 }
                 "current_date" | "current_time" | "current_timestamp" | "localtime" | "localtimestamp" => {
                     self.bump();
-                    self.type_modifiers()?;
-                    return self.node(ExprKind::Function { name: text, args: Vec::new(),
+                    let mut args = Vec::new();
+                    if text != "current_date" {
+                        let start = self.peek_n(1).start;
+                        if let Some(p) = self.time_precision()?.first() { args.push(self.node(ExprKind::Number(p.to_string()), start)?); }
+                    }
+                    return self.node(ExprKind::Function { name: text, args,
                         star: false, distinct: false,builtin:false }, position);
                 }
                 "current_user" | "session_user" | "user" | "current_role" | "current_catalog" => {

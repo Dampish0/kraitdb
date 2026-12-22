@@ -225,7 +225,7 @@ fn parse_tid(input: &str) -> Option<Value> {
 /// what a number without a unit counts, and the rest is cut off.
 pub fn parse_interval_of(input: &str, typmod: i32) -> Result<Value, SqlError> {
     let value = datetime::parse_interval(input, &datetime::interval_fields(typmod))?;
-    datetime::interval_modify(&value, typmod).map(Value::Temporal)
+    datetime::temporal_modify(&value, typmod).map(Value::Temporal)
 }
 
 pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> {

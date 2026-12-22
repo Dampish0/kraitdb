@@ -386,6 +386,9 @@ impl Engine {
             }
             return Ok((if t.dimensions > 0 { Type::Array(id) } else { Type::Named(id) },None,0));
         }
+        if let Some(n) = crate::builtin::object(&t.name).filter(|n| n.schema.is_some()) {
+            self.known_schema(&n).map_err(|e| e.or_at(t.position))?;
+        }
         resolve_type(t).and_then(|(ty,m)| {
             if !self.hidden(ty) { return Ok((ty,m,0)); }
             Err(SqlError::at("42704",format!("type \"{}\" does not exist",t.name),t.position))
@@ -410,8 +413,9 @@ impl Engine {
     }
 
     pub(super) fn named_oid(&self,n:&QualifiedName) -> Result<u32,SqlError> {
-        let (id,t) = self.named(&namespace::display_name(n))
-            .ok_or_else(|| SqlError::new("42704",format!("type \"{}\" does not exist",n.name)))?;
+        let found = self.named(&namespace::display_name(n));
+        if found.is_none() { self.known_schema(n)?; }
+        let (id,t) = found.ok_or_else(|| SqlError::new("42704",format!("type \"{}\" does not exist",n.name)))?;
         self.require(t.schema,"schema",self.space_name(t.schema),"usage")?;
         Ok(id)
     }
@@ -551,10 +555,13 @@ impl Engine {
             let id = match self.named(&name) {
                 Some((id,_)) => id,
                 None if d.if_exists => {
-                    result = result.with_notice("NOTICE",SqlError::new("00000",format!("type \"{}\" does not exist, skipping",name)));
+                    result = result.with_notice("NOTICE",self.schema_skipped(n).unwrap_or_else(|| SqlError::new("00000",format!("type \"{}\" does not exist, skipping",name))));
                     continue;
                 }
-                None => return Err(SqlError::new("42704",format!("type \"{}\" does not exist",name))),
+                None => {
+                    self.known_schema(n)?;
+                    return Err(SqlError::new("42704",format!("type \"{}\" does not exist",name)));
+                }
             };
             self.require_owner(id,"type",&name)?;
             if !ids.contains(&id) { ids.push(id); }

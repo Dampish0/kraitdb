@@ -85,6 +85,7 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("width_bucket",4) => (vec![Numeric,Numeric,Numeric,Int4],Int4),
         ("pg_sleep",1) => (vec![Float8],Text),
         ("random",0) => (vec![],Float8),
+        ("random",2) if ty(0) == Numeric || ty(1) == Numeric => (vec![Numeric,Numeric],Numeric),
         ("random",2) => {
             let t = if ty(0) == Int8 || ty(1) == Int8 { Int8 } else { Int4 };
             (vec![t,t],t)
@@ -139,6 +140,7 @@ pub(super) fn bad() -> SqlError { SqlError::new("42883","no matching function si
 
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     use Value::*;
+    if let Some(code) = name.strip_prefix("#ext#set@") { return crate::places::apply(db,code,a,ty); }
     if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty,db.settings.zone); }
     if let Some(f) = crate::search::called(name) { return crate::search::apply(db,f,a); }
     if let Some(f) = name.strip_prefix("#x:") { return crate::extensions::apply(db,f,a); }
