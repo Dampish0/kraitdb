@@ -1332,13 +1332,11 @@ impl Engine {
     pub(super) fn spi_statement(&mut self, stmt: &Statement) -> Result<Rows, SqlError> {
         match stmt {
             Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
-            Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
-            Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
-                return Err(SqlError::new("0A000", match procedures::control(stmt) {
-                    Some(tag) if self.sql_arguments => format!("{} is not allowed in an SQL function",tag),
-                    _ => "unsupported transaction command in PL/pgSQL".to_string(),
-                })),
             _ => {}
+        }
+        if let Some(tag) = procedures::control(stmt) {
+            return Err(SqlError::new("0A000",if self.sql_arguments { format!("{} is not allowed in an SQL function",tag) }
+                else { "unsupported transaction command in PL/pgSQL".to_string() }));
         }
         let result = self.run(stmt)?;
         self.spi_result(result)

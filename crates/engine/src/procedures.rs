@@ -35,6 +35,9 @@ pub(super) fn control(stmt: &Statement) -> Option<&'static str> {
         Statement::Savepoint(_) => "SAVEPOINT",
         Statement::Release(_) => "RELEASE SAVEPOINT",
         Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite => "BEGIN",
+        Statement::TwoPhase(sql::TwoPhase::Prepare, _) => "PREPARE TRANSACTION",
+        Statement::TwoPhase(sql::TwoPhase::Commit, _) => "COMMIT PREPARED",
+        Statement::TwoPhase(sql::TwoPhase::Rollback, _) => "ROLLBACK PREPARED",
         _ => return None,
     })
 }
