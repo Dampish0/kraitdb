@@ -7,9 +7,9 @@ pub fn node(lines: &mut Vec<String>, depth: usize, label: &str) {
     else { lines.push(format!("{}->  {}", " ".repeat(depth.saturating_sub(4)), label)); }
 }
 
-fn expression(table: &Table, b: &Bound, depth: usize) -> String {
+fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
     if depth == 0 { return "...".to_string(); }
-    let child = |c: &Bound| expression(table, c, depth - 1);
+    let child = |c: &Bound| expression(db, table, c, depth - 1);
     match &b.kind {
         Kind::Func(bind::Func::Lower,args) | Kind::Func(bind::Func::Upper,args) => {
             let name = if matches!(b.kind,Kind::Func(bind::Func::Lower,_)) { "lower" } else { "upper" };
@@ -21,6 +21,7 @@ fn expression(table: &Table, b: &Bound, depth: usize) -> String {
             format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
         Kind::Const(Value::Null) => "NULL".to_string(),
         Kind::Stable(original,_) => child(original),
+        Kind::User(id,args) => format!("{}({})",db.reg_name(24,*id),args.iter().map(child).collect::<Vec<_>>().join(", ")),
         Kind::Call(name,args) if args.is_empty() => format!("{}()",name),
         Kind::Call(name,args) if crate::methods::folds(name) => match args.as_slice() {
             [a,c] => {
@@ -64,9 +65,9 @@ fn expression(table: &Table, b: &Bound, depth: usize) -> String {
     }
 }
 
-pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
+pub fn scan(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
     filter: Option<&Bound>) {
-    if let (Some(index),Some(_)) = (path.index,&path.probe) { return bitmap(lines,depth,table,index,path,filter); }
+    if let (Some(index),Some(_)) = (path.index,&path.probe) { return bitmap(db,lines,depth,table,index,path,filter); }
     let label = match path.index {
         Some(i) => format!("Index Scan{} using {} on {}", if path.backward { " Backward" } else { "" },
             i.spec.name, table.name),
@@ -79,7 +80,7 @@ pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access:
             if let Some((_,predicate)) = path.index.and_then(|x|x.extra.predicate.as_ref()) {
                 if access::terms(Some(predicate)).contains(&b) { continue; }
             }
-            if path.used.contains(&i) == used { parts.push(expression(table, b, sql::MAX_HEIGHT)); }
+            if path.used.contains(&i) == used { parts.push(expression(db, table, b, sql::MAX_HEIGHT)); }
         }
         if !parts.is_empty() {
             let mut clause = parts.join(" AND ");
@@ -91,7 +92,7 @@ pub fn scan(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access:
 
 /// GIN paths print as PostgreSQL's bitmap scans; hash and GiST paths
 /// as the plain index scans PostgreSQL prefers for selective queries.
-fn bitmap(lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>) {
+fn bitmap(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>) {
     let gin = index.extra.access.as_ref().map_or(false, |a| a.method == am::Method::Gin);
     let partial: Vec<&Bound> = index.extra.predicate.as_ref().map(|(_,p)| access::terms(Some(p))).unwrap_or_default();
     let mut used = Vec::new();
@@ -99,9 +100,9 @@ fn bitmap(lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::I
     let mut rest = Vec::new();
     for (i, b) in access::terms(filter).into_iter().enumerate() {
         if path.used.contains(&i) {
-            used.push(expression(table, b, sql::MAX_HEIGHT));
-            conds.push(expression(table, &crate::methods::index_cond(index, b), sql::MAX_HEIGHT));
-        } else if !partial.contains(&b) { rest.push(expression(table, b, sql::MAX_HEIGHT)); }
+            used.push(expression(db, table, b, sql::MAX_HEIGHT));
+            conds.push(expression(db, table, &crate::methods::index_cond(index, b), sql::MAX_HEIGHT));
+        } else if !partial.contains(&b) { rest.push(expression(db, table, b, sql::MAX_HEIGHT)); }
     }
     let join = |parts: &[String]| if parts.len() > 1 { format!("({})", parts.join(" AND ")) } else { parts.join(" AND ") };
     let pad = " ".repeat(depth);
@@ -119,11 +120,11 @@ fn bitmap(lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::I
     if !conds.is_empty() { lines.push(format!("{}  Index Cond: {}", " ".repeat(child), join(&conds))); }
 }
 
-pub fn sort(lines: &mut Vec<String>, depth: usize, table: &Table, keys: &[SortKey]) {
+pub fn sort(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, keys: &[SortKey]) {
     node(lines, depth, "Sort");
     let mut labels = Vec::new();
     for k in keys {
-        let mut label = expression(table, &k.bound, sql::MAX_HEIGHT);
+        let mut label = expression(db, table, &k.bound, sql::MAX_HEIGHT);
         if k.descending { label.push_str(" DESC"); }
         if k.descending != k.nulls_first {
             label.push_str(if k.nulls_first { " NULLS FIRST" } else { " NULLS LAST" });
@@ -155,7 +156,7 @@ impl Engine {
         };
         node(lines, 0, &format!("{} on {}", command, table.name));
         let path = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
-        scan(lines, 6, table, &path, filter.as_ref());
+        scan(self, lines, 6, table, &path, filter.as_ref());
         Ok(())
     }
 

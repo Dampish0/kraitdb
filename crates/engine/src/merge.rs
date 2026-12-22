@@ -426,10 +426,11 @@ impl Engine {
                         let key = btree::Bound::Included(&values);
                         tx.range(index.oid,key,key,btree::Direction::Forward,|_,tid| { ids.push(tid); Ok(true) })?;
                     }
+                    drop(tx);
                     let mut list = Vec::new();
                     for tid in ids {
                         if let Some(&i) = found.get(&tid) { list.push(i); continue; }
-                        let row = access::fetch(&tx,table,tid)?;
+                        let row = access::fetch(&self.tx()?,table,tid)?;
                         if let Some(f) = &state.select { if !f.passes(self,&row)? { continue; } }
                         found.insert(tid,state.targets.len());
                         list.push(state.targets.len());

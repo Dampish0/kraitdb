@@ -151,7 +151,7 @@ impl Engine {
         self.invalidate();
         let gone = sequence::Gone { objects: self.tables.values().filter(|t| t.schema == TEMP).map(|t| t.oid).collect(),column: None };
         let ids: Vec<u32> = self.objects.sequences.values().filter(|s| s.schema == TEMP).map(|s| s.id).collect();
-        let dependents = self.sequence_dependents(&ids,&gone)?;
+        let dependents = self.dependents_of(&ids,&gone)?;
         self.remove_dependents(dependents)?;
         let tables: Vec<Table> = self.tables.values().filter(|t| t.schema == TEMP).cloned().collect();
         for table in tables {

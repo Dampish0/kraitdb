@@ -99,7 +99,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
         "pg_indexes" => rows.push(&[("schemaname",text(db.space_name(t.schema))),("tablename",text(&t.name)),
             ("indexname",name),("indexdef",text(&indexdef(db,t,x,false)))]),
         "pg_index" => {
-            let exprs:Vec<_> = x.extra.expressions.values().filter_map(|(e,_)|expression(e)).collect();
+            let exprs:Vec<_> = x.extra.expressions.values().filter_map(|(e,_)|expression(db,e)).collect();
             let (opts,classes,collations): (Vec<_>,Vec<_>,Vec<_>) = match &x.extra.access {
                 Some(a) => (x.keys.iter().map(|_| "0".to_string()).collect(),a.classes.iter().map(u32::to_string).collect(),
                     methods::types(t,x).iter().map(|ty| if ty.is_text() {"100"} else {"0"}).collect()),
@@ -110,7 +110,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             rows.push(&[("indexrelid",id(x.oid)),("indrelid",id(t.oid)),("indnatts",num(keys.len())),
                 ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
-                ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(e)).map_or(N,Value::Text)),
+                ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(db,e)).map_or(N,Value::Text)),
                 ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
                 ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
@@ -158,7 +158,7 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
             ("character_octet_length",len.and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
             ("numeric_precision",precision),("numeric_scale",scale),("numeric_precision_radix",radix),
             ("is_identity",yn(c.identity.is_some())),("is_generated",text(if c.generated.is_some() {"ALWAYS"} else {"NEVER"})),
-            ("generation_expression",c.generated.as_ref().and_then(expression).map_or(N,Value::Text)),("is_updatable",yn(true)),
+            ("generation_expression",c.generated.as_ref().and_then(|e|expression(db,e)).map_or(N,Value::Text)),("is_updatable",yn(true)),
             ("is_self_referencing",yn(false)),("dtd_identifier",text(&n.saturating_add(1).to_string()))]);
         rows.push(&fields);
     }
@@ -335,8 +335,8 @@ pub(crate) fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlEr
         match &r.test {
             constraints::Test::Check(expr) => {
                 if !matches!(view,"pg_constraint"|"check_constraints") { continue; }
-                let keys:Vec<_> = constraints::references(&constraints::check(t,expr)?).into_iter().collect();
-                let clause = expression(expr).map_or(N,Value::Text);
+                let keys:Vec<_> = constraints::references(&constraints::check(t,expr,None)?).into_iter().collect();
+                let clause = expression(db,expr).map_or(N,Value::Text);
                 fields.extend([("conkey",ordinals(&keys)),("conbin",clause.clone()),("check_clause",clause),
                     ("conindid",id(0)),("confrelid",id(0)),("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" "))]);
                 rows.push(&fields);

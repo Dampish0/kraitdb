@@ -1,0 +1,514 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+drop schema if exists sf cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+-- setup
+drop role if exists sf_user;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+create schema sf;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 8)
+set search_path=sf;
+--
+tag: SET
+
+=== #5 (line 9)
+create function slug(t text) returns text language sql immutable as $$ select lower(replace(t,' ','-')) $$;
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 10)
+create function positive(n int) returns boolean language plpgsql immutable as $$ begin return n > 0; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 11)
+create function next_code() returns text language plpgsql as $$ begin return 'code-' || nextval('sf.codes'); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 12)
+create function vol(t text) returns text language plpgsql as $$ begin return t; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 13)
+create function stab(t text) returns text language plpgsql stable as $$ begin return t; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 14)
+create function total(variadic n int[]) returns int language sql immutable as $$ select sum(x)::int from unnest(n) x $$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 15)
+create function dflt(a int, b int default 5) returns int language sql immutable as $$ select a*b $$;
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 16)
+create sequence codes;
+--
+tag: CREATE SEQUENCE
+
+=== #13 (line 17)
+create table item(id serial primary key, code text default next_code(), name text not null, qty int check (positive(qty)), slugged text generated always as (slug(name)) stored, t int default total(1,2,3), d int default sf.dflt(4,2));
+--
+tag: CREATE TABLE
+
+=== #14 (line 18)
+insert into item(name,qty) values ('Red Shoe',1),('Blue Hat',2);
+--
+tag: INSERT 0 2
+
+=== #15 (line 19)
+select * from item order by id;
+--
+columns: id (int4 23) | code (text 25) | name (text 25) | qty (int4 23) | slugged (text 25) | t (int4 23) | d (int4 23)
+row: 1 | code-1 | Red Shoe | 1 | red-shoe | 6 | 8
+row: 2 | code-2 | Blue Hat | 2 | blue-hat | 6 | 8
+tag: SELECT 2
+
+=== #16 (line 20)
+insert into item(name,qty) values ('Bad',-1);
+--
+ERROR 23514 new row for relation "item" violates check constraint "item_qty_check"
+
+=== #17 (line 21)
+insert into item(name,qty) values ('Bad',0) returning *;
+--
+ERROR 23514 new row for relation "item" violates check constraint "item_qty_check"
+
+=== #18 (line 22)
+create unique index item_slug on item (slug(name));
+--
+tag: CREATE INDEX
+
+=== #19 (line 23)
+create index on item (slug(code)) where positive(qty);
+--
+tag: CREATE INDEX
+
+=== #20 (line 24)
+create index on item (total(id,qty));
+--
+tag: CREATE INDEX
+
+=== #21 (line 25)
+insert into item(name,qty) values ('red shoe',3);
+--
+ERROR 23505 duplicate key value violates unique constraint "item_slug" [DETAIL: Key (slug(name))=(red-shoe) already exists.]
+
+=== #22 (line 26)
+insert into item(name,qty) values ('red shoe',3) on conflict (slug(name)) do update set qty=item.qty+excluded.qty returning id,qty,slugged;
+--
+columns: id (int4 23) | qty (int4 23) | slugged (text 25)
+row: 1 | 4 | red-shoe
+tag: INSERT 0 1
+
+=== #23 (line 27)
+insert into item(name,qty) values ('red shoe',3) on conflict (sf.slug(name)) do nothing;
+--
+tag: INSERT 0 0
+
+=== #24 (line 28)
+insert into item(name,qty) values ('red shoe',3) on conflict (vol(name)) do nothing;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #25 (line 29)
+create index on item (vol(name));
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #26 (line 30)
+create index on item (stab(name));
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #27 (line 31)
+create index on item (name) where vol(name)='x';
+--
+ERROR 42P17 functions in index predicate must be marked IMMUTABLE
+
+=== #28 (line 32)
+alter table item add column g text generated always as (vol(name)) stored;
+--
+ERROR 42P17 generation expression is not immutable
+
+=== #29 (line 33)
+alter table item add column g text generated always as (stab(name)) stored;
+--
+ERROR 42P17 generation expression is not immutable
+
+=== #30 (line 35)
+-- expect: ERROR 42883
+alter table item add column nope int default missing(3);
+--
+ERROR 42883 (M1 deviation: only the SQLSTATE is checked)
+
+=== #31 (line 37)
+-- expect: ERROR 42883
+alter table item add constraint c2 check (missing(qty));
+--
+ERROR 42883 (M1 deviation: only the SQLSTATE is checked)
+
+=== #32 (line 39)
+-- expect: ERROR 42883
+alter table item add constraint c3 check (slug(qty));
+--
+ERROR 42883 (M1 deviation: only the SQLSTATE is checked)
+
+=== #33 (line 41)
+-- expect: ERROR 42804
+alter table item add constraint c4 check (slug(name));
+--
+ERROR 42804 (M1 deviation: only the SQLSTATE is checked)
+
+=== #34 (line 42)
+alter table item add constraint c6 check (vol(name) <> 'Red Shoe');
+--
+ERROR 23514 check constraint "c6" of relation "item" is violated by some row
+
+=== #35 (line 43)
+update item set name='Green Shoe' where id=1 returning *;
+--
+columns: id (int4 23) | code (text 25) | name (text 25) | qty (int4 23) | slugged (text 25) | t (int4 23) | d (int4 23)
+row: 1 | code-1 | Green Shoe | 4 | green-shoe | 6 | 8
+tag: UPDATE 1
+
+=== #36 (line 44)
+delete from item where id=2 returning *;
+--
+columns: id (int4 23) | code (text 25) | name (text 25) | qty (int4 23) | slugged (text 25) | t (int4 23) | d (int4 23)
+row: 2 | code-2 | Blue Hat | 2 | blue-hat | 6 | 8
+tag: DELETE 1
+
+=== #37 (line 45)
+select pg_get_constraintdef(oid) from pg_constraint where conrelid='item'::regclass order by conname;
+--
+columns: pg_get_constraintdef (text 25)
+row: PRIMARY KEY (id)
+row: CHECK (positive(qty))
+tag: SELECT 2
+
+=== #38 (line 46)
+select indexdef from pg_indexes where tablename='item' order by indexname;
+--
+columns: indexdef (text 25)
+row: CREATE UNIQUE INDEX item_pkey ON sf.item USING btree (id)
+row: CREATE UNIQUE INDEX item_slug ON sf.item USING btree (slug(name))
+row: CREATE INDEX item_slug_idx ON sf.item USING btree (slug(code)) WHERE positive(qty)
+row: CREATE INDEX item_total_idx ON sf.item USING btree (total(VARIADIC ARRAY[id, qty]))
+tag: SELECT 4
+
+=== #39 (line 47)
+select column_name,column_default,generation_expression from information_schema.columns where table_schema='sf' and table_name='item' order by ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | nextval('item_id_seq'::regclass) | NULL
+row: code | next_code() | NULL
+row: name | NULL | NULL
+row: qty | NULL | NULL
+row: slugged | NULL | slug(name)
+row: t | total(VARIADIC ARRAY[1, 2, 3]) | NULL
+row: d | dflt(4, 2) | NULL
+tag: SELECT 7
+
+=== #40 (line 48)
+set search_path=public;
+--
+tag: SET
+
+=== #41 (line 49)
+select indexdef from pg_indexes where tablename='item' and schemaname='sf' order by indexname;
+--
+columns: indexdef (text 25)
+row: CREATE UNIQUE INDEX item_pkey ON sf.item USING btree (id)
+row: CREATE UNIQUE INDEX item_slug ON sf.item USING btree (sf.slug(name))
+row: CREATE INDEX item_slug_idx ON sf.item USING btree (sf.slug(code)) WHERE sf.positive(qty)
+row: CREATE INDEX item_total_idx ON sf.item USING btree (sf.total(VARIADIC ARRAY[id, qty]))
+tag: SELECT 4
+
+=== #42 (line 50)
+select column_name,column_default,generation_expression from information_schema.columns where table_schema='sf' and table_name='item' order by ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | nextval('sf.item_id_seq'::regclass) | NULL
+row: code | sf.next_code() | NULL
+row: name | NULL | NULL
+row: qty | NULL | NULL
+row: slugged | NULL | sf.slug(name)
+row: t | sf.total(VARIADIC ARRAY[1, 2, 3]) | NULL
+row: d | sf.dflt(4, 2) | NULL
+tag: SELECT 7
+
+=== #43 (line 51)
+select pg_get_constraintdef(oid) from pg_constraint where conrelid='sf.item'::regclass order by conname;
+--
+columns: pg_get_constraintdef (text 25)
+row: PRIMARY KEY (id)
+row: CHECK (sf.positive(qty))
+tag: SELECT 2
+
+=== #44 (line 52)
+insert into sf.item(name,qty) values ('Far Away',9) returning *;
+--
+columns: id (int4 23) | code (text 25) | name (text 25) | qty (int4 23) | slugged (text 25) | t (int4 23) | d (int4 23)
+row: 8 | code-8 | Far Away | 9 | far-away | 6 | 8
+tag: INSERT 0 1
+
+=== #45 (line 53)
+set search_path=sf;
+--
+tag: SET
+
+=== #46 (line 54)
+create function slug(t varchar) returns text language sql immutable as $$ select 'other'::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #47 (line 55)
+insert into item(name,qty) values ('Over Load',9) returning *;
+--
+columns: id (int4 23) | code (text 25) | name (text 25) | qty (int4 23) | slugged (text 25) | t (int4 23) | d (int4 23)
+row: 9 | code-9 | Over Load | 9 | over-load | 6 | 8
+tag: INSERT 0 1
+
+=== #48 (line 56)
+create domain pos as int check (positive(value));
+--
+tag: CREATE DOMAIN
+
+=== #49 (line 57)
+create domain coded as text default next_code() check (sf.slug(value) is distinct from sf.slug('bad'));
+--
+tag: CREATE DOMAIN
+
+=== #50 (line 58)
+create table dom(p pos, c coded);
+--
+tag: CREATE TABLE
+
+=== #51 (line 59)
+insert into dom(p) values (1) returning *;
+--
+columns: p (int4 23) | c (text 25)
+row: 1 | code-10
+tag: INSERT 0 1
+
+=== #52 (line 60)
+insert into dom(p) values (-1);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #53 (line 61)
+insert into dom(p,c) values (1,'BAD');
+--
+ERROR 23514 value for domain coded violates check constraint "coded_check"
+
+=== #54 (line 62)
+select 5::pos, (-5)::pos;
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #55 (line 63)
+alter domain pos add constraint small check (dflt(value,1) < 100);
+--
+tag: ALTER DOMAIN
+
+=== #56 (line 64)
+select 200::pos;
+--
+ERROR 23514 value for domain pos violates check constraint "small"
+
+=== #57 (line 65)
+create table many(id int);
+--
+tag: CREATE TABLE
+
+=== #58 (line 66)
+insert into many select g from generate_series(1,500) g;
+--
+tag: INSERT 0 500
+
+=== #59 (line 67)
+create index many_i on many (dflt(id,3));
+--
+tag: CREATE INDEX
+
+=== #60 (line 68)
+analyze many;
+--
+tag: ANALYZE
+
+=== #61 (line 69)
+set enable_seqscan=off;
+--
+tag: SET
+
+=== #62 (line 70)
+select * from many where dflt(id,3)=30;
+--
+columns: id (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #63 (line 71)
+reset enable_seqscan;
+--
+tag: RESET
+
+=== #64 (line 72)
+alter table item alter column t set default total(5,6);
+--
+tag: ALTER TABLE
+
+=== #65 (line 73)
+alter table item alter column t set default total(variadic array[7,8]);
+--
+tag: ALTER TABLE
+
+=== #66 (line 74)
+insert into item(name,qty) values ('Var',1) returning t;
+--
+columns: t (int4 23)
+row: 15
+tag: INSERT 0 1
+
+=== #67 (line 75)
+select column_default from information_schema.columns where table_schema='sf' and table_name='item' and column_name in ('t','d') order by 1;
+--
+columns: column_default (varchar 1043)
+row: dflt(4, 2)
+row: total(VARIADIC ARRAY[7, 8])
+tag: SELECT 2
+
+=== #68 (line 76)
+create or replace function slug(t text) returns text language sql immutable as $$ select upper(t) $$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 77)
+insert into item(name,qty) values ('After Replace',9) returning slugged;
+--
+columns: slugged (text 25)
+row: AFTER REPLACE
+tag: INSERT 0 1
+
+=== #70 (line 78)
+create policy p on item using (positive(qty));
+--
+tag: CREATE POLICY
+
+=== #71 (line 79)
+create policy q on item for insert with check (vol(name) is not null);
+--
+tag: CREATE POLICY
+
+=== #72 (line 80)
+select policyname,qual,with_check from pg_policies where tablename='item' order by 1;
+--
+columns: policyname (name 19) | qual (text 25) | with_check (text 25)
+row: p | positive(qty) | NULL
+row: q | NULL | "(vol(name) IS NOT NULL)"
+tag: SELECT 2
+
+=== #73 (line 82)
+create role sf_user;
+--
+tag: CREATE ROLE
+
+=== #74 (line 83)
+grant usage on schema sf to sf_user;
+--
+tag: GRANT
+
+=== #75 (line 84)
+grant select,insert,update on item to sf_user;
+--
+tag: GRANT
+
+=== #76 (line 85)
+grant usage on all sequences in schema sf to sf_user;
+--
+tag: GRANT
+
+=== #77 (line 86)
+alter table item enable row level security;
+--
+tag: ALTER TABLE
+
+=== #78 (line 87)
+insert into item(name,qty) values ('No Quantity',null);
+--
+tag: INSERT 0 1
+
+=== #79 (line 88)
+set role sf_user;
+--
+tag: SET
+
+=== #80 (line 89)
+set search_path=public;
+--
+tag: SET
+
+=== #81 (line 90)
+select name,qty from sf.item order by id;
+--
+columns: name (text 25) | qty (int4 23)
+row: Green Shoe | 4
+row: Far Away | 9
+row: Over Load | 9
+row: Var | 1
+row: After Replace | 9
+tag: SELECT 5
+
+=== #82 (line 91)
+insert into sf.item(name,qty) values ('By User',4) returning name,qty;
+--
+columns: name (text 25) | qty (int4 23)
+row: By User | 4
+tag: INSERT 0 1
+
+=== #83 (line 92)
+update sf.item set qty=qty+1 where name='By User' returning qty;
+--
+columns: qty (int4 23)
+row: 5
+tag: UPDATE 1
+
+=== #84 (line 93)
+reset role;
+--
+tag: RESET
+
+=== #85 (line 94)
+set search_path=sf;
+--
+tag: SET
+
+=== #86 (line 96)
+-- setup
+drop schema sf cascade;
+--
+(setup: output not checked)
+
+=== #87 (line 98)
+-- setup
+drop role sf_user;
+--
+(setup: output not checked)

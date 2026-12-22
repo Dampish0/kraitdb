@@ -380,19 +380,13 @@ impl Engine {
             self.require_owner(id, if f.procedure { "procedure" } else { "function" }, &name)?;
             if !ids.iter().any(|(other,_)| *other == id) { ids.push((id,name)); }
         }
+        let ids: Vec<u32> = ids.into_iter().map(|(id,_)| id).collect();
+        let root = match ids.as_slice() { [id] => Some(self.routine_label(*id)), _ => None };
+        let gone = sequence::Gone { objects: ids.iter().copied().collect(),column: None };
         let mut found = views::Cascade::default();
-        let mut triggers = Vec::new();
-        for (id,name) in ids.iter().rev() {
-            for (t,_) in self.objects.triggers.values().filter(|(t,_)| t.function_oid == *id) {
-                found.add(format!("trigger {} on table {}", t.name, self.reg_name(2205,t.table_oid)),
-                    &format!("function {}()", name));
-                triggers.push((t.table_oid,t.name.clone()));
-            }
-        }
-        let root = match ids.as_slice() { [(_,name)] => Some(format!("function {}()", name)), _ => None };
-        found.finish(cascade, root.as_deref(), &mut result)?;
-        for (table,name) in triggers { self.remove_triggers(table, Some(&name))?; }
-        for (id,_) in ids { self.delete_function(id)?; }
+        self.drop_dependents(&ids,&gone,cascade,&mut found)?;
+        found.finish(cascade,root.as_deref(),&mut result)?;
+        for id in ids { self.delete_function(id)?; }
         Ok(result)
     }
 
@@ -531,6 +525,21 @@ impl Engine {
 
 /// Prefer exact matches, then preferred types, then text for unknown strings.
 /// Keep ties ambiguous. OUT-only positions are present in CALL, absent in SELECT.
+/// Whether a pin still names this function as it is. One that a client wrote
+/// itself must not bind arguments or a result of other types.
+pub(super) fn fits(f: &Routine, pin: &literals::Pin) -> bool {
+    let types = inputs(&f.args);
+    if f.procedure || f.set || f.outputs.first().map_or(Type::Text, |o| o.1) != pin.result { return false; }
+    match pin.pack {
+        None => pin.arguments.len() <= types.len() && pin.arguments.iter().zip(&types).all(|(a,b)| a == b),
+        Some(n) => n.checked_add(1) == Some(types.len()) && n < pin.arguments.len()
+            && f.args.iter().any(|a| a.mode == "variadic") && pin.arguments.iter().enumerate().all(|(i,a)| {
+                let t = types.get(i.min(n)).copied();
+                Some(*a) == if i < n { t } else { t.and_then(Type::element) }
+            }),
+    }
+}
+
 fn score(f: &Routine, args: &[Bound], procedure: bool, explicit: bool) -> Option<((usize,usize,usize,bool),Vec<Type>)> {
     let params: Vec<_> = f.args.iter().filter(|a| procedure || a.mode != "out").collect();
     let variadic = params.last().map_or(false, |a| a.mode == "variadic");
@@ -586,24 +595,16 @@ impl Engine {
             return Err(SqlError::at("42725", format!("function {}({}) is not unique", name, names.join(", ")), at));
         }
         let f = self.objects.functions.get(&oid).ok_or_else(invalid)?;
-        let mut bound = Vec::new();
-        for (arg,t) in args.into_iter().zip(types) { bound.push(binder.coerce_implicit(arg,t)?); }
-        // Pack after overload resolution. STRICT tests the array itself,
-        // so a null element must not short-circuit an expanded call.
-        if !explicit {
-            for (i,a) in f.args.iter().filter(|a| procedure || a.mode != "out").enumerate() {
-                if a.mode == "variadic" && i < bound.len() {
-                    let items = bound.split_off(i);
-                    bound.push(Bound::new(Kind::Call("array".to_string(),items),a.ty,at));
-                    break;
-                }
-            }
-        }
+        let pack = f.args.iter().filter(|a| procedure || a.mode != "out").position(|a| a.mode == "variadic")
+            .filter(|&i| !explicit && i < types.len());
+        let pin = literals::Pin { oid,result: f.outputs.first().map_or(Type::Text, |o| o.1),arguments: types,pack };
+        let call = binder.pinned_call(&pin,args,at)?;
+        self.note_call(at,&pin);
         self.record_binding(oid,true)?;
         if !self.defining_view.get() {
             self.require(oid,if f.procedure {"procedure"} else {"function"},&f.name,"execute")?;
         }
-        Ok(Bound::new(Kind::User(oid,bound), f.outputs.first().map_or(Type::Text, |o| o.1), at))
+        Ok(call)
     }
 
     pub(super) fn local(&self, scope: Option<&Scope>, table: Option<&str>, name: &str, pos: usize)

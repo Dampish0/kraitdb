@@ -7,7 +7,7 @@ use plpgsql::Spi;
 
 pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
     if let Some(e) = &column.default {
-        let mut binder = default_binder();
+        let mut binder = default_binder(None);
         let b = binder.bind(e)?;
         let (from, pos) = (b.ty, b.pos);
         if binder.try_coerce(b, column.ty, column.max_length, Coercion::Assignment, pos)?.is_none() {
@@ -58,11 +58,12 @@ impl Engine {
         for name in names {
             let key = self.ddl_table(name)?.key();
             let cancel = self.cancel.clone();
-            let (table,mut slot) = self.writer(&key)?;
-            let tx = slot.as_mut().ok_or_else(no_transaction)?;
-            for (tid, row) in table.scan(&tx, cancel.as_deref())? {
+            let table = self.tables.get(&key).ok_or_else(no_transaction)?;
+            let rows = table.scan(&self.tx()?, cancel.as_deref())?;
+            for (tid, row) in rows {
                 params::check_cancel(cancel.as_deref())?;
-                table.delete(tx, self, tid, &row)?;
+                let row = table.keyed(self,&row)?;
+                table.delete(self.writer(&key)?.1.as_mut().ok_or_else(no_transaction)?, self, tid, &row)?;
             }
         }
         if restart {
@@ -110,9 +111,6 @@ impl Engine {
             return self.alter(name,&Alter::Drop(c.clone(),*cascade));
         }
         if let Alter::Rename(old,_) | Alter::Drop(old,_) = action {
-            if self.sec().policies.values().any(|p|p.table==table.oid) {
-                return Err(SqlError::new("2BP01","cannot change column while policies depend on table".to_string()));
-            }
             if let Some(mut a)=self.sec().acls.get(&table.oid).cloned() {
                 if let Alter::Rename(_,new)=action {
                     for g in &mut a.items { if g.column==old.name { g.column=new.name.clone(); } }
@@ -122,9 +120,18 @@ impl Engine {
         }
         let old_key = table.key();
         let mut result = QueryResult::command("ALTER TABLE".to_string());
+        if let Alter::ColumnType(c,..) = action {
+            if let Some((_,label)) = self.column_policies(table.oid,&c.name)?.first() {
+                return Err(SqlError::new("0A000","cannot alter type of a column used in a policy definition".to_string())
+                    .with_detail(format!("{} depends on column \"{}\"",label,c.name)));
+            }
+        }
         match action {
             Alter::Drop(c,_) | Alter::ColumnType(c,..) => self.column_changed(table.oid,&c.name,None)?,
-            Alter::Rename(old,new) => self.column_changed(table.oid,&old.name,Some(&new.name))?,
+            Alter::Rename(old,new) => {
+                self.column_changed(table.oid,&old.name,Some(&new.name))?;
+                self.rename_policy_column(table.oid,&old.name,&new.name)?;
+            }
             _ => {}
         }
         match action {
@@ -249,6 +256,7 @@ impl Engine {
                     row.push(value);
                     table.generate(self,&mut row)?;
                     let row = check_row(&table, row,&self.visibility(&table,&[]))?;
+                    let row = table.keyed(self,&row)?;
                     table.rewrite(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self, tid, &row)?;
                 }
                 if c.primary_key {
@@ -297,6 +305,12 @@ impl Engine {
                 self.drop_dependents(&owned,&gone,*cascade,&mut found)?;
                 self.dependents(&table,Some(&old.name),*cascade,&gone,&mut found)?;
                 let root = format!("column {} of table {}",old.name,table.name);
+                let mut policies = Vec::new();
+                for (id,label) in self.column_policies(table.oid,&old.name)? {
+                    found.add_at(id,label.clone(),&root);
+                    policies.push(sequence::Found { what: sequence::Dependent::Policy { id },label,on: root.clone() });
+                }
+                if *cascade { self.remove_dependents(policies)?; }
                 found.finish(*cascade,Some(&root),&mut result)?;
                 // A default elsewhere in this table may just have been removed.
                 table = self.tables.get(&old_key).cloned().ok_or_else(no_transaction)?;
@@ -350,6 +364,7 @@ impl Engine {
                 for (tid, mut row) in rows {
                     self.check_cancel()?;
                     if index < row.len() { row.remove(index); }
+                    let row = table.keyed(self,&row)?;
                     table.rewrite(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self, tid, &row)?;
                 }
             }
@@ -412,7 +427,7 @@ impl Engine {
         let (target,max,domain) = self.declared_column(ty)?;
         let mut c = t.columns.get(i).ok_or_else(no_transaction)?.clone();
         let value = match using {
-            Some(e) => t.stored(e,"transform expression",None)?,
+            Some(e) => self.settled(t,e,"transform expression")?.1,
             None => Bound::new(Kind::Column(i),c.ty,id.position),
         };
         c.ty = target;
@@ -468,12 +483,12 @@ impl Table {
         self.bind_generated()?;
         let mut indexes = std::mem::take(&mut self.indexes);
         for x in &mut indexes {
-            if let Some((e,b)) = &mut x.extra.predicate { *b = self.stored(e,"index predicate",None)?; }
+            if let Some((e,b)) = &mut x.extra.predicate { *b = self.stored(e,"index predicate",None,None)?; }
             if let Some(access) = x.extra.access.clone() {
                 let mut types = Vec::new();
                 for (n,&k) in x.keys.iter().enumerate() {
                     if let Some((e,b)) = x.extra.expressions.get_mut(&n) {
-                        *b = self.stored(e,"index expression",None)?;
+                        *b = self.stored(e,"index expression",None,None)?;
                         types.push(b.ty);
                     } else { types.push(self.columns.get(k).ok_or_else(no_transaction)?.ty); }
                 }
@@ -486,7 +501,7 @@ impl Table {
             }
             for (n,(&k,col)) in x.keys.iter().zip(&mut x.spec.columns).enumerate() {
                 if let Some((e,b)) = x.extra.expressions.get_mut(&n) {
-                    *b = self.stored(e,"index expression",None)?;
+                    *b = self.stored(e,"index expression",None,None)?;
                     col.ty = b.ty;
                 } else { col.ty = self.columns.get(k).ok_or_else(no_transaction)?.ty; }
             }

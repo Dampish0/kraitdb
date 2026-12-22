@@ -268,10 +268,12 @@ The six new end-to-end files add 632 statements. All 3,962 statements and
 
 ## Drop dependencies
 
-Dropping a sequence restricts or cascades to the stored expressions that use
-it, and DROP FUNCTION, PROCEDURE and ROUTINE accept lists. The
-`sequence_dependencies` case records both; [sequences](dml.md#sequences)
-and [routines](plpgsql.md) list what still differs.
+Dropping a sequence, function, type or schema restricts or cascades to the
+definitions that use it. The `sequence_dependencies`, `object_dependencies`
+and `stored_functions` cases record that; [sequences](dml.md#sequences) and
+[routines](plpgsql.md#functions-in-stored-expressions) list what still
+differs. The DROP SCHEMA notice omits views and foreign keys outside the
+schema, and dropping several schemas gives one notice for each.
 
 ## Cursors
 

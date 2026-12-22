@@ -371,7 +371,7 @@ impl Plan {
         let base = self.base(engine)?;
         let path = base.map(|t| self.path(&Execution::new(engine), t)).unwrap_or_default();
         if !self.sort.is_empty() && !path.ordered {
-            if let Some(table) = base { explain::sort(lines, depth, table, &self.sort); }
+            if let Some(table) = base { explain::sort(engine, lines, depth, table, &self.sort); }
             else { explain::node(lines, depth, "Sort"); }
             depth += 6;
         }
@@ -382,7 +382,7 @@ impl Plan {
             depth += 6;
         }
         if let Some(table) = base {
-            explain::scan(lines, depth, table, &path, self.filter.as_ref());
+            explain::scan(engine, lines, depth, table, &path, self.filter.as_ref());
         } else if self.inputs.is_empty() {
             explain::node(lines, depth, if self.set.is_some() { "SetOp" } else { "Result" });
         } else {
@@ -643,6 +643,7 @@ impl Plan {
                         || a.order.iter().any(|k| k.bound.can_call())));
                 let who=self.inputs.first().and_then(|i|i.principal()).ok_or_else(no_transaction)?;
                 let policy=engine.engine.row_filter_as(table,"select",false,who)?;
+                let calls = calls || policy.as_ref().map_or(false,|f| f.can_call());
                 path.scan(engine.engine, table, calls, |_, row| {
                     if let Some(f)=&policy { if !f.passes(engine.engine,&row)? { return Ok(true); } }
                     consume(row)

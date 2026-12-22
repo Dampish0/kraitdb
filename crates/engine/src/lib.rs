@@ -289,10 +289,10 @@ fn eval_limit(engine: &Execution, b: &Option<Bound>, clause: &str) -> Result<Opt
 }
 
 /// Binds a column's default for `INSERT` or `UPDATE`, or a typed `NULL` if it has none.
-fn bind_default(column: &ColumnDef) -> Result<Bound, SqlError> {
+fn bind_default(column: &ColumnDef, db: literals::Session) -> Result<Bound, SqlError> {
     match &column.default {
         Some(e) => {
-            let mut binder = default_binder();
+            let mut binder = default_binder(db);
             let mut b = binder.bind(e)?;
             if column.identity.is_some() {
                 if let Kind::Call(name,_) = &mut b.kind {
@@ -305,8 +305,9 @@ fn bind_default(column: &ColumnDef) -> Result<Bound, SqlError> {
     }
 }
 
-fn default_binder() -> Binder<'static> {
+fn default_binder(db: literals::Session<'_>) -> Binder<'_> {
     let mut binder = Binder::new(None, "DEFAULT expressions");
+    binder.engine = db;
     binder.column_ban = Some((codes::FEATURE_NOT_SUPPORTED, "cannot use column reference in DEFAULT expression"));
     binder
 }

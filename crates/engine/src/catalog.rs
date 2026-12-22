@@ -1,7 +1,7 @@
 //! Only definitions are cached. Store transactions own rows and index pairs.
 
 use std::sync::atomic::AtomicBool;
-use crate::index::Index;
+use crate::index::{self, Index};
 use crate::Engine;
 use sql::Expr;
 use store::{Tid, Txn};
@@ -75,27 +75,27 @@ impl Table {
         tx.scan_checked(self.oid, || crate::params::check_cancel(cancel))
     }
 
-    pub fn insert(&self, tx: &mut Txn, db: &Engine, row: Row, visible:&super::Visibility) -> Result<Tid, SqlError> {
-        let tid = tx.insert(self.oid, &row)?;
-        self.edit_indexes(tx, tid, &row, true, db,visible)?;
+    pub fn insert(&self, tx: &mut Txn, db: &Engine, row: &index::Keyed, visible:&super::Visibility) -> Result<Tid, SqlError> {
+        let tid = tx.insert(self.oid, row.row)?;
+        self.edit_indexes(tx, tid, row, true, db,visible)?;
         db.counters.inserted(self.oid);
         Ok(tid)
     }
 
-    pub fn update(&self, tx: &mut Txn, db: &Engine, tid: Tid, old: &[Value], row: &[Value], visible:&super::Visibility) -> Result<Tid, SqlError> {
+    pub fn update(&self, tx: &mut Txn, db: &Engine, tid: Tid, old: &index::Keyed, row: &index::Keyed, visible:&super::Visibility) -> Result<Tid, SqlError> {
         self.edit_indexes(tx, tid, old, false, db,visible)?;
-        let new_tid = tx.update(self.oid, tid, row)?;
+        let new_tid = tx.update(self.oid, tid, row.row)?;
         self.edit_indexes(tx, new_tid, row, true, db,visible)?;
         let same_page = tid.0 == new_tid.0;
         let keys_kept = self.indexes.iter().all(|x| x.keys.iter().chain(&x.extra.include)
-            .all(|&k| k != crate::index::EXPR && old.get(k) == row.get(k)));
+            .all(|&k| k != crate::index::EXPR && old.row.get(k) == row.row.get(k)));
         db.counters.updated(self.oid, same_page && keys_kept, same_page);
         Ok(new_tid)
     }
 
     /// Adding or dropping a column preserves surviving keys but may move a tuple.
-    pub fn rewrite(&self, tx: &mut Txn, db: &Engine, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
-        let new_tid = tx.update(self.oid, tid, row)?;
+    pub fn rewrite(&self, tx: &mut Txn, db: &Engine, tid: Tid, row: &index::Keyed) -> Result<(), SqlError> {
+        let new_tid = tx.update(self.oid, tid, row.row)?;
         if new_tid != tid {
             self.edit_indexes(tx, tid, row, false, db,&super::Visibility::default())?;
             self.edit_indexes(tx, new_tid, row, true, db,&super::Visibility::default())?;
@@ -103,7 +103,7 @@ impl Table {
         Ok(())
     }
 
-    pub fn delete(&self, tx: &mut Txn, db: &Engine, tid: Tid, row: &[Value]) -> Result<(), SqlError> {
+    pub fn delete(&self, tx: &mut Txn, db: &Engine, tid: Tid, row: &index::Keyed) -> Result<(), SqlError> {
         self.edit_indexes(tx, tid, row, false, db,&super::Visibility::default())?;
         tx.delete(self.oid, tid)?;
         db.counters.deleted(self.oid);

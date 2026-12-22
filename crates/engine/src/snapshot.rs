@@ -142,11 +142,19 @@ fn unqualified(name: &str) -> String { name.rsplit('.').next().unwrap_or(name).t
 /// effectful policy taints every statement.
 pub struct Effects {
     names: BTreeSet<String>,
+    /// Tables whose defaults, checks, generated columns or index keys can
+    /// reach a write: reading them is safe, but writing rows is not.
+    written: BTreeSet<String>,
     global: bool,
     cache: std::sync::Mutex<BTreeMap<String,bool>>,
 }
 
 impl Schema {
+    /// The names of the user functions that a stored expression calls.
+    fn called(&self, e: &sql::Expr) -> Vec<String> {
+        literals::calls(e).iter().filter_map(|id| self.0.objects.functions.get(id)).map(|f| unqualified(&f.name)).collect()
+    }
+
     /// Overloads share a name, so one effectful overload taints them all.
     /// Unknown or untokenizable text counts as effectful.
     pub fn effects(&self) -> Effects {
@@ -173,6 +181,7 @@ impl Schema {
                     let text = format!("{:?}",e);
                     all.extend(text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
                         .filter(|w| !w.is_empty()).map(str::to_string));
+                    all.extend(self.called(e));
                 }
                 let direct = all.iter().any(|w| CALLS.contains(&w.as_str()));
                 nodes.push((unqualified(&t.name),all,direct));
@@ -201,11 +210,18 @@ impl Schema {
             }
             if !grew { break; }
         }
-        let global = db.objects.security.policies.values().any(|p| match words(&p.using) {
-            Some(w) => w.iter().any(|x| effect_word(x) || names.contains(x)),
+        // Policies name their functions by pins.
+        let policy = |src: &str| match words(src) {
+            Some(w) => w.iter().any(|x| effect_word(x) || names.contains(x) || names.contains(&db.called_name(x))),
             None => true,
-        });
-        Effects { names, global, cache: std::sync::Mutex::new(BTreeMap::new()) }
+        };
+        let global = db.objects.security.policies.values().any(|p| policy(&p.using) || policy(&p.check));
+        let mut written = BTreeSet::new();
+        for t in db.tables.values() {
+            let domains = t.columns.iter().filter_map(|c| db.objects.types.get(&c.domain)).any(|d| names.contains(&unqualified(&d.name)));
+            if domains || t.expressions().any(|e| self.called(e).iter().any(|f| names.contains(f))) { written.insert(unqualified(&t.name)); }
+        }
+        Effects { names, written, global, cache: std::sync::Mutex::new(BTreeMap::new()) }
     }
 }
 
@@ -217,7 +233,7 @@ impl Effects {
     /// DO (a DO statement is not a data statement and never gets here).
     pub fn private_safe(&self,source:&str) -> bool {
         !self.global && words(source).map_or(false, |w| !w.is_empty() && !w.iter().any(|x|
-            self.names.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"|"nextval"|"setval"|"do"))))
+            self.names.contains(x) || self.written.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"|"nextval"|"setval"|"do"))))
     }
 
     /// Decide before evaluating anything whether a statement can run on a

@@ -162,15 +162,13 @@ impl Engine {
             allow(id)?;
             self.require_owner(id,"schema",name)?;
             if id == temporary::TEMP { return Err(SqlError::new("0A000","cannot drop temporary schema".to_string())); }
-            if self.objects.types.values().any(|t| t.schema == id) {
-                return Err(SqlError::new("2BP01",format!("cannot drop schema {} because other objects depend on it",name)));
-            }
             let mut members: Vec<_> = self.tables.values().filter(|t| t.schema == id).cloned().collect();
             members.sort_by(|a,b| a.oid.cmp(&b.oid));
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
                 .map(|(&oid,_)| oid).collect();
+            let types: Vec<_> = self.objects.types.iter().filter(|(_,t)| t.schema == id).map(|(&oid,_)| oid).collect();
             let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id).cloned().collect();
-            // Each member, with the sequences whose dependents it brings along.
+            // Each member, with what else it brings the dependents of.
             let mut labels: Vec<(u32,String,Vec<u32>)> = members.iter().map(|t| {
                 let owned = self.owned_sequences(&t.key(),None).iter().map(|s| s.id).collect();
                 (t.oid,format!("{} {}",t.kind(),self.reg_name(2205,t.oid)),owned)
@@ -178,7 +176,8 @@ impl Engine {
             for s in sequences.iter().filter(|s| s.owner.is_none()) {
                 labels.push((s.id,format!("sequence {}",self.reg_name(2205,s.id)),vec![s.id]));
             }
-            for &oid in &functions { labels.push((oid,self.routine_label(oid),Vec::new())); }
+            for &oid in &functions { labels.push((oid,self.routine_label(oid),vec![oid])); }
+            for &oid in &types { labels.push((oid,format!("type {}",self.reg_name(2206,oid)),vec![oid])); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             if !labels.is_empty() {
                 let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
@@ -186,16 +185,12 @@ impl Engine {
                 let mut found = views::Cascade::default();
                 for (_,label,ids) in labels {
                     found.add(label,&on);
-                    for f in self.sequence_dependents(&ids,&gone)? { found.add(f.label,&f.on); }
+                    for f in self.dependents_of(&ids,&gone)? { found.add(f.label,&f.on); }
                 }
                 found.finish(cascade,Some(&format!("schema {}",name)),&mut result)?;
-                let ids: Vec<u32> = sequences.iter().map(|s| s.id).collect();
-                let dependents = self.sequence_dependents(&ids,&sequence::Gone::default())?;
+                let ids: Vec<u32> = sequences.iter().map(|s| s.id).chain(functions.iter().chain(&types).copied()).collect();
+                let dependents = self.dependents_of(&ids,&gone)?;
                 self.remove_dependents(dependents)?;
-                for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
-                for oid in functions {
-                    if self.objects.functions.contains_key(&oid) { self.delete_function(oid)?; }
-                }
             }
             if !members.is_empty() {
                 for t in members {
@@ -204,6 +199,9 @@ impl Engine {
                     self.drop_relations(&DropTable { names: vec![n],if_exists: false,cascade: true },t.kind())?;
                 }
             }
+            for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
+            for oid in functions { self.delete_function(oid)?; }
+            for oid in types { self.delete_type(oid)?; }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if id == 2200 {
                 // A tombstone distinguishes DROP public from a pre-v4 directory.

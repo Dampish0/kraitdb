@@ -370,9 +370,9 @@ impl Engine {
         Err(e)
     }
 
-    /// Every stored object that names a sequence accepted by `wanted`, except
-    /// those in `gone`. There is no dependency record: the stored expressions
-    /// hold the pinned OIDs. `on` names what was asked for, for the detail.
+    /// Every stored object that uses a sequence, function or type accepted by
+    /// `wanted`, except those in `gone`. There is no dependency record: the
+    /// stored expressions hold the pinned OIDs. `on` names what was asked for, for the detail.
     fn dependents_on(&self, wanted: &dyn Fn(u32) -> bool, on: &str, gone: &Gone) -> Result<Vec<Found>,SqlError> {
         let mut found: Vec<((u32,usize),Found)> = Vec::new();
         let mut add = |at: u32, what: Dependent, label: String, on: &str| {
@@ -384,18 +384,41 @@ impl Engine {
                 if kind == "regclass" && raw.parse::<u32>().ok().map_or(false,wanted) { hit = true; }
                 Ok(())
             })?;
-            Ok(hit)
+            Ok(hit || literals::calls(e).into_iter().any(wanted))
         };
+        let typed = |ty: &Type| matches!(ty.element().unwrap_or(*ty),Type::Named(id) if wanted(id));
         for t in self.tables.values() {
             if gone.objects.contains(&t.oid) { continue; }
             let table = self.reg_name(2205,t.oid);
+            let mut reads = false;
             for c in &t.columns {
                 if gone.column.as_ref().map_or(false,|(oid,name)| *oid == t.oid && *name == c.name) { continue; }
+                let column = |add: &mut dyn FnMut(u32,Dependent,String,&str)| {
+                    let label = format!("column {} of table {}",c.name,table);
+                    add(t.oid,Dependent::Column { table: t.oid,column: c.name.clone() },label.clone(),on);
+                    for (oid,label,parent) in self.view_dependents(t.oid,label,Some(&c.name)) {
+                        add(t.oid,Dependent::View { oid },label,&parent);
+                    }
+                };
+                if typed(&c.ty) || c.domain != 0 && wanted(c.domain) {
+                    if t.view.is_none() { column(&mut add); } else { reads = true; }
+                    continue;
+                }
+                if let Some(e) = &c.generated {
+                    if names(e)? { column(&mut add); continue; }
+                }
                 if let Some(e) = &c.default {
                     if names(e)? {
                         add(t.oid,Dependent::Default { table: t.oid,column: c.name.clone() },
                             format!("default value for column {} of table {}",c.name,table),on);
                     }
+                }
+            }
+            for x in &t.indexes {
+                let mut hit = false;
+                for (e,_) in x.extra.expressions.values().chain(&x.extra.predicate) { hit |= names(e)?; }
+                if hit {
+                    add(x.oid,Dependent::Index { table: t.oid,oid: x.oid },format!("index {}",self.reg_name(2205,x.oid)),on);
                 }
             }
             for r in &t.rules {
@@ -406,7 +429,7 @@ impl Engine {
                     }
                 }
             }
-            if t.view.as_ref().map_or(false,|v| v.calls.iter().any(|&id| wanted(id))) {
+            if reads || t.view.as_ref().map_or(false,|v| v.calls.iter().any(|&id| wanted(id))) {
                 let label = format!("{} {}",t.kind(),table);
                 add(t.oid,Dependent::View { oid: t.oid },label.clone(),on);
                 for (oid,label,parent) in self.view_dependents(t.oid,label,None) {
@@ -427,16 +450,26 @@ impl Engine {
             }
         }
         for (&id,ty) in &self.objects.types {
-            let named::Data::Domain(d) = &ty.kind else { continue; };
-            let mut by_default = false;
-            if let Some(e) = &d.default { by_default = names(e)?; }
+            if gone.objects.contains(&id) { continue; }
+            let d = match &ty.kind {
+                named::Data::Domain(d) => d,
+                named::Data::Composite(fields) => {
+                    for (name,_) in fields.iter().filter(|(_,ty)| typed(ty)) {
+                        add(id,Dependent::Attribute,format!("column {} of composite type {}",name,self.reg_name(2206,id)),on);
+                    }
+                    continue;
+                }
+                named::Data::Enum(_) => continue,
+            };
+            let mut by_default = typed(&d.ty);
+            if let Some(e) = &d.default { by_default |= names(e)?; }
             if by_default {
                 let domain = format!("type {}",self.reg_name(2206,id));
-                add(id,Dependent::Domain { id },domain.clone(),on);
+                add(id,Dependent::Type { id },domain.clone(),on);
                 for t in self.tables.values() {
                     if gone.objects.contains(&t.oid) || t.view.is_some() { continue; }
                     for c in t.columns.iter().filter(|c| c.domain == id) {
-                        add(id,Dependent::DomainColumn { table: t.oid,column: c.name.clone() },
+                        add(id,Dependent::Column { table: t.oid,column: c.name.clone() },
                             format!("column {} of table {}",c.name,self.reg_name(2205,t.oid)),&domain);
                     }
                 }
@@ -450,12 +483,14 @@ impl Engine {
         }
         for (&id,f) in &self.objects.functions {
             if gone.objects.contains(&id) { continue; }
-            if f.args.iter().map(|a| &a.bindings).chain(&f.body_bindings).any(|b| b.iter().any(|&x| wanted(x))) {
+            if f.args.iter().map(|a| &a.bindings).chain(&f.body_bindings).any(|b| b.iter().any(|&x| wanted(x)))
+                || f.args.iter().map(|a| &a.ty).chain(f.outputs.iter().map(|(_,ty)| ty)).any(typed) {
                 add(id,Dependent::Function { id },self.routine_label(id),on);
             }
         }
         for (&id,(t,_)) in &self.objects.triggers {
-            if gone.objects.contains(&t.table_oid) || !t.bindings.iter().any(|&x| wanted(x)) { continue; }
+            if gone.objects.contains(&t.table_oid) 
+                || !wanted(t.function_oid) && !t.bindings.iter().any(|&x| wanted(x)) { continue; }
             add(id,Dependent::Trigger { table: t.table_oid,name: t.name.clone() },
                 format!("trigger {} on table {}",t.name,self.reg_name(2205,t.table_oid)),on);
         }
@@ -463,24 +498,41 @@ impl Engine {
         Ok(found.into_iter().map(|(_,f)| f).collect())
     }
 
-    /// The dependents of several sequences in PostgreSQL's report order: an
-    /// object belongs to the first sequence named that it uses, and the last
-    /// sequence's objects are reported first, each group in creation order.
-    pub(super) fn sequence_dependents(&self, seqs: &[u32], gone: &Gone) -> Result<Vec<Found>,SqlError> {
+    /// The dependents of several sequences, functions or types in PostgreSQL's
+    /// report order: an object belongs to the first one named that it uses, and
+    /// the last one's objects are reported first, each group in creation order.
+    /// What depends on a dependent function or type follows it.
+    pub(super) fn dependents_of(&self, ids: &[u32], gone: &Gone) -> Result<Vec<Found>,SqlError> {
         let mut groups: Vec<Vec<Found>> = Vec::new();
-        for &seq in seqs {
-            let on = format!("sequence {}",self.reg_name(2205,seq));
-            let mut group = self.dependents_on(&|id| id == seq,&on,gone)?;
-            group.retain(|f| !groups.iter().flatten().any(|x| x.what == f.what));
+        for &root in ids {
+            let mut group: Vec<Found> = Vec::new();
+            let mut pending = vec![(root,0usize)];
+            while let Some((id,at)) = pending.pop() {
+                self.check_cancel()?;
+                let on = if self.objects.functions.contains_key(&id) { self.routine_label(id) }
+                    else if self.objects.types.contains_key(&id) { format!("type {}",self.reg_name(2206,id)) }
+                    else { format!("sequence {}",self.reg_name(2205,id)) };
+                let mut next = at;
+                for f in self.dependents_on(&|other| other == id,&on,gone)? {
+                    let known = matches!(f.what,Dependent::Function { id } | Dependent::Type { id } if ids.contains(&id));
+                    if known || group.iter().chain(groups.iter().flatten()).any(|x| x.what == f.what) { continue; }
+                    group.insert(next.min(group.len()),f);
+                    next = next.saturating_add(1);
+                }
+                // Later ones first, so that the positions of the others hold.
+                for (i,f) in group.iter().enumerate().take(next).skip(at) {
+                    if let Dependent::Function { id } | Dependent::Type { id } = f.what { pending.push((id,i.saturating_add(1))); }
+                }
+            }
             groups.push(group);
         }
         Ok(groups.into_iter().rev().flatten().collect())
     }
 
-    /// Report the dependents of `seqs` to `out` and, with CASCADE, remove them.
-    pub(super) fn drop_dependents(&mut self, seqs: &[u32], gone: &Gone, cascade: bool,
+    /// Report the dependents of `ids` to `out` and, with CASCADE, remove them.
+    pub(super) fn drop_dependents(&mut self, ids: &[u32], gone: &Gone, cascade: bool,
                                   out: &mut views::Cascade) -> Result<(),SqlError> {
-        let found = self.sequence_dependents(seqs,gone)?;
+        let found = self.dependents_of(ids,gone)?;
         for f in &found { out.add(f.label.clone(),&f.on); }
         if cascade { self.remove_dependents(found)?; }
         Ok(())
@@ -488,7 +540,8 @@ impl Engine {
 
     pub(super) fn remove_dependents(&mut self, found: Vec<Found>) -> Result<(),SqlError> {
         if found.is_empty() { return Ok(()); }
-        let mut domains = Vec::new();
+        let mut functions = Vec::new();
+        let mut types = Vec::new();
         for f in found {
             match f.what {
                 Dependent::Default { table,column } => self.edit_table(table,|t| {
@@ -498,14 +551,14 @@ impl Engine {
                 Dependent::Policy { id } => {
                     if self.objects.security.policies.remove(&id).is_some() { self.forget_security(id)?; }
                 }
-                Dependent::DomainColumn { table,column } => {
+                Dependent::Column { table,column } => {
                     let Some(t) = self.tables.values().find(|t| t.oid == table) else { continue; };
                     if t.column_index(&column).is_none() { continue; }
                     let name = QualifiedName { name: t.name.clone(),schema: Some(self.space_name(t.schema).to_string()),position: 0 };
                     let drop = sql::Alter::Drop(sql::Ident { name: column,position: 0 },true);
                     self.alter_as(&name,&drop,false)?;
                 }
-                Dependent::Domain { id } => domains.push(id),
+                Dependent::Type { id } => types.push(id),
                 Dependent::DomainCheck { id,rule } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
                     ty.alter(&sql::TypeAction::AlterDomain(sql::DomainAction::Drop(rule.clone(),true)))?;
@@ -516,17 +569,28 @@ impl Engine {
                     self.objects.types.insert(id,ty);
                 }
                 Dependent::View { oid } => self.drop_view(oid)?,
-                Dependent::Function { id } => {
-                    if self.objects.functions.contains_key(&id) { self.delete_function(id)?; }
+                Dependent::Function { id } => functions.push(id),
+                Dependent::Index { table,oid } => {
+                    let Some(mut t) = self.tables.values().find(|t| t.oid == table).cloned() else { continue; };
+                    t.indexes.retain(|x| x.oid != oid);
+                    t.comments.remove(&(oid,0));
+                    let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+                    tx.drop_relation(oid)?;
+                    t.save(tx)?;
+                    self.tables.insert(t.key(),t);
+                    self.counters.forget_index(oid);
                 }
+                Dependent::Attribute => return Err(SqlError::new("0A000",
+                    format!("dropping {} with the type of its column isn't supported",f.label))),
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
             }
         }
-        // Their columns are gone by now.
-        for id in domains {
-            self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
-            self.objects.types.remove(&id);
-            self.remove_acl(id)?;
+        // Nothing uses them by now.
+        for id in functions {
+            if self.objects.functions.contains_key(&id) { self.delete_function(id)?; }
+        }
+        for id in types {
+            if self.objects.types.contains_key(&id) { self.delete_type(id)?; }
         }
         self.invalidate();
         Ok(())
@@ -622,12 +686,18 @@ impl Engine {
         if edits.is_empty() { return Ok(src.to_string()); }
         let mut out=String::new();
         let mut at=0;
+        let mut name=false;
         for token in sql::lexer::tokenize(src)? {
             if let Some(text)=edits.remove(&token.start) {
-                if !matches!(token.kind,sql::lexer::TokenKind::String(_)) { return Err(invalid()); }
                 out.push_str(src.get(at..token.start).ok_or_else(invalid)?);
-                out.push_str(&format!("'{}'",text));
-                at=token.end;
+                match token.kind {
+                    sql::lexer::TokenKind::String(_) => { out.push_str(&format!("'{}'",text)); at=token.end; }
+                    // The pin of a function takes the place of its whole name.
+                    sql::lexer::TokenKind::Word { .. } => { out.push_str(&format!("\"{}\"",text)); at=token.end; name=true; }
+                    _ => return Err(invalid()),
+                }
+            } else if name {
+                if token.kind==sql::lexer::TokenKind::LParen { name=false; } else { at=token.end; }
             }
         }
         if !edits.is_empty() { return Err(invalid()); }
@@ -638,7 +708,7 @@ impl Engine {
     pub(super) fn resolve_default(&self,c:&mut ColumnDef) -> Result<(),SqlError> {
         let Some(mut e)=c.default.take() else { return Ok(()); };
         self.pin_literals(&mut e)?;
-        self.settle_expr(&mut e,|e|bind_default(&ColumnDef { default:Some(e.clone()),..c.clone() }))?;
+        self.settle_expr(&mut e,|e,db|bind_default(&ColumnDef { default:Some(e.clone()),..c.clone() },db))?;
         c.default=Some(e);
         Ok(())
     }
@@ -731,15 +801,18 @@ fn pinned_arguments(expr: &mut sql::Expr,
     Ok(())
 }
 
-/// A stored object that names a sequence.
+/// A stored object that uses a sequence, function or type.
 #[derive(PartialEq)]
-enum Dependent {
+pub(super) enum Dependent {
     Default { table: u32, column: String },
     Check { table: u32, rule: String },
     Policy { id: u32 },
-    Domain { id: u32 },
-    /// A column of a domain that's dropped goes with it.
-    DomainColumn { table: u32, column: String },
+    Type { id: u32 },
+    /// A column whose type or generation expression is dropped.
+    Column { table: u32, column: String },
+    Index { table: u32, oid: u32 },
+    /// A column of a composite type.
+    Attribute,
     DomainCheck { id: u32, rule: String },
     View { oid: u32 },
     Function { id: u32 },
@@ -748,7 +821,7 @@ enum Dependent {
 
 /// One dependent, with the two halves of its detail line.
 pub(super) struct Found {
-    what: Dependent,
+    pub what: Dependent,
     pub label: String,
     pub on: String,
 }

@@ -59,9 +59,14 @@ fn syntax(message: String, position: usize) -> SqlError {
     SqlError::at(codes::SYNTAX_ERROR, message, position)
 }
 
+/// Starts the name that stands for a user function in a stored definition.
+pub const PIN: &str = "#user:";
+
 /// Cuts an identifier to `MAX_IDENTIFIER_LENGTH` bytes without splitting a character.
+/// The name that pins a user function lists its argument types and stays whole.
 fn truncate_identifier(mut s: String) -> String {
-    if s.len() > MAX_IDENTIFIER_LENGTH {
+    let pin = s.strip_prefix(PIN).map_or(false, |p| p.bytes().all(|c| c.is_ascii_digit() || matches!(c, b':' | b',' | b'_')));
+    if s.len() > MAX_IDENTIFIER_LENGTH && !pin {
         let mut cut = MAX_IDENTIFIER_LENGTH;
         while cut > 0 && !s.is_char_boundary(cut) {
             cut -= 1;

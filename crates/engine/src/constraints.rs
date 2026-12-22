@@ -53,11 +53,12 @@ fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
     Ok(a.len() == b.len())
 }
 
-pub(super) fn check(table: &Table, expr: &sql::Expr) -> Result<Bound,SqlError> {
+pub(super) fn check(table: &Table, expr: &sql::Expr, db: literals::Session) -> Result<Bound,SqlError> {
     let name = QualifiedName { name:table.name.clone(),schema:None,position:0 };
     let r = sql::TableRef { lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
     let scope = Scope::table(table,&r)?;
     let mut binder = Binder::new(Some(&scope),"check constraint");
+    binder.engine = db;
     let b = binder.bind(expr)?;
     binder.require_bool(b,"CHECK")
 }
@@ -80,13 +81,13 @@ impl Engine {
     pub(super) fn add_rule(&mut self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {
         let (given,base,suffix,test) = match spec {
             Constraint::Check(name,expr) => {
-                let cols = references(&check(t,expr)?);
+                let mut stored=expr.clone();
+                self.pin_literals(&mut stored)?;
+                self.settle_expr(&mut stored,|e,db|check(t,e,db))?;
+                let cols = references(&check(t,&stored,None)?);
                 let label = if cols.len() == 1 {
                     cols.iter().next().and_then(|i| t.columns.get(*i)).map(|c| c.name.clone()).unwrap_or_default()
                 } else { String::new() };
-                let mut stored=expr.clone();
-                self.pin_literals(&mut stored)?;
-                self.settle_expr(&mut stored,|e|check(t,e))?;
                 (name,label,"check",Test::Check(stored))
             }
             Constraint::Foreign { mode,name,columns,parent,keys,full,delete,update } => {
@@ -154,11 +155,13 @@ impl Engine {
         let i = t.rules.iter().position(|r| r.name == name).ok_or_else(|| missing(name,t))?;
         let rule = t.rules.get(i).ok_or_else(no_transaction)?;
         if rule.valid { return Ok(()); }
-        for (_,row) in t.scan(&self.tx()?,self.cancel.as_deref())? {
+        // A check may call a function, which needs the transaction.
+        let rows = t.scan(&self.tx()?,self.cancel.as_deref())?;
+        for (_,row) in rows {
             self.check_cancel()?;
             match &rule.test {
                 Test::Check(expr) => {
-                    if matches!(eval(&Execution::new(self),&check(t,expr)?,&row,&[])?,Value::Bool(false)) {
+                    if matches!(eval(&Execution::new(self),&check(t,expr,None)?,&row,&[])?,Value::Bool(false)) {
                         return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name)));
                     }
                 }
@@ -172,7 +175,7 @@ impl Engine {
     pub(super) fn checks(&self, t: &Table, row: &[Value], visible:&Visibility) -> Result<(),SqlError> {
         for rule in &t.rules {
             if let Test::Check(expr) = &rule.test {
-                if matches!(eval(&Execution::new(self),&check(t,expr)?,row,&[])?,Value::Bool(false)) {
+                if matches!(eval(&Execution::new(self),&check(t,expr,None)?,row,&[])?,Value::Bool(false)) {
                     return Err(visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
                         .with_constraint(self.space_name(t.schema),&t.name,&rule.name),t,row));
                 }
@@ -405,7 +408,7 @@ impl Engine {
         let blocked = || SqlError::new("2BP01",format!("cannot change column {} because other objects depend on it",col));
         for r in &t.rules {
             match &r.test {
-                Test::Check(e) if references(&check(t,e)?).contains(&slot) => return Err(blocked()),
+                Test::Check(e) if references(&check(t,e,None)?).contains(&slot) => return Err(blocked()),
                 Test::Foreign(f) if f.columns.iter().any(|c| c == col) => return Err(blocked()),
                 _ => {}
             }

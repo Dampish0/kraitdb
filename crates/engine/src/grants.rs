@@ -621,9 +621,9 @@ impl Engine {
             _ => None,
         };
         let mut found=views::Cascade::default();
-        for f in self.sequence_dependents(&seqs,&gone)? { found.add(f.label,&f.on); }
+        for f in self.dependents_of(&seqs,&gone)? { found.add(f.label,&f.on); }
         found.finish(cascade,root.as_deref(),result)?;
-        let dependents=self.sequence_dependents(&seqs,&sequence::Gone::default())?;
+        let dependents=self.dependents_of(&seqs,&sequence::Gone::default())?;
         self.remove_dependents(dependents)
     }
 }

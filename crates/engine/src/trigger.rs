@@ -316,16 +316,18 @@ impl Events {
             let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
             let oid = table.oid;
             let mark = db.tx()?.lock_mark();
+            let keyed = table.keyed(db,excluded)?;
+            let keys = c.keys(db,excluded)?;
             {
                 let tx = db.tx()?;
-                table.reserve_keys(&tx,db,None,Some(excluded))?;
+                table.reserve_keys(&tx,db,None,Some(&keyed))?;
             }
             db.batch.get_mut().as_mut().ok_or_else(no_transaction)?.refresh_write()?;
             let found = {
                 let tx = db.tx()?;
                 match tx.constraint_view(oid)? {
-                    Some(latest) => c.find(db,&latest,excluded)?,
-                    None => c.find(db,&tx,excluded)?,
+                    Some(latest) => c.find(&latest,&keys)?,
+                    None => c.find(&tx,&keys)?,
                 }
             };
             let Some(id) = found else { break; };
@@ -398,15 +400,19 @@ impl Events {
         let (changed,live) = if self.route.is_some() || self.instead {
             (new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?,None)
         } else {
+            let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
+            let before = old.as_ref().map(|row|table.keyed(db,row)).transpose()?;
+            let after = new.as_ref().map(|row|table.keyed(db,row)).transpose()?;
             let (table,mut slot) = db.writer(&self.table)?;
             let tx = slot.as_mut().ok_or_else(no_transaction)?;
-            table.reserve_keys(tx,db,old.as_deref(),new.as_deref())?;
-            match (tid,&old,&new) {
-            (None,None,Some(row)) => (row,Some(table.insert(tx,db,row.clone(),visible).map_err(|e| db.unique_schema(schema,e))?)),
-            (Some(id),Some(prev),Some(row)) => (row,Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?)),
-            (Some(id),Some(prev),None) => { table.delete(tx,db,id,prev)?; (prev,None) }
-            _ => return Err(no_transaction()),
-            }
+            table.reserve_keys(tx,db,before.as_ref(),after.as_ref())?;
+            let live = match (tid,&before,&after) {
+                (None,None,Some(row)) => Some(table.insert(tx,db,row,visible).map_err(|e| db.unique_schema(schema,e))?),
+                (Some(id),Some(prev),Some(row)) => Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?),
+                (Some(id),Some(prev),None) => { table.delete(tx,db,id,prev)?; None }
+                _ => return Err(no_transaction()),
+            };
+            (new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?,live)
         };
         self.count = self.count.saturating_add(1);
         let (triggers,op,foreign) = match update {

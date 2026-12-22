@@ -23,10 +23,10 @@ impl Engine {
             if let ExprKind::Column {name,..} = &e.kind {
                 keys.insert(table.column_index(name).ok_or_else(||
                     SqlError::at("42703",format!("column \"{}\" does not exist",name),e.position))?);
-            } else { expressions.push(self.settled(table,e,"index expression")?.1); }
+            } else { expressions.push(self.settled(table,e,"transform expression")?.1); }
         }
         let predicate = match &c.predicate {
-            Some(e) => Some(self.settled(table,e,"index predicate")?.1),
+            Some(e) => Some(self.settled(table,e,"transform expression")?.1),
             None => None,
         };
         let mut indexes = Vec::new();
@@ -83,12 +83,17 @@ impl Engine {
 }
 
 impl Conflict {
-    pub fn find(&self, db:&Engine,tx: &Txn, row: &[Value]) -> Result<Option<store::Tid>,SqlError> {
-        for x in &self.indexes {
-            let Some(key) = x.key(db,row)? else { continue; };
+    /// The row's key in each arbiter, made before the transaction is borrowed.
+    pub fn keys(&self,db:&Engine,row:&[Value]) -> Result<Vec<Option<Row>>,SqlError> {
+        self.indexes.iter().map(|x|x.key(db,row)).collect()
+    }
+
+    pub fn find(&self,tx: &Txn, keys: &[Option<Row>]) -> Result<Option<store::Tid>,SqlError> {
+        for (x,key) in self.indexes.iter().zip(keys) {
+            let Some(key) = key else { continue; };
             if !x.extra.options.nulls_equal && key.iter().any(Value::is_null) { continue; }
             let mut found = None;
-            tx.range(x.oid,btree::Bound::Included(&key),btree::Bound::Included(&key),
+            tx.range(x.oid,btree::Bound::Included(key),btree::Bound::Included(key),
                 btree::Direction::Forward,|_,tid| { found = Some(tid); Ok(false) })?;
             if found.is_some() { return Ok(found); }
         }
