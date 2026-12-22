@@ -155,6 +155,10 @@ fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
 }
 
 fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed: Installed) -> Result<Class,SqlError> {
+    if method == "gist" && matches!(ty,Type::TsVector | Type::TsQuery) {
+        let message = format!("GiST indexes on type {} are not supported; use GIN on tsvector",ty.name());
+        return Err(SqlError::new("0A000",message));
+    }
     let Some(name) = name else {
         return default_in(available(installed),am,ty).ok_or_else(|| {
             let mut e = SqlError::new("42704",format!(
@@ -276,7 +280,8 @@ pub fn handler_name(oid: u32) -> Option<&'static str> {
 /// GIN class of an opclass OID.
 pub fn gin_class(oid: u32) -> Option<am::gin::Class> {
     match oid { 10064 => Some(am::gin::Class::ArrayOps), 10090 => Some(am::gin::Class::JsonbOps),
-        10091 => Some(am::gin::Class::JsonbPathOps), 15511 => Some(am::gin::Class::TrgmOps), _ => None }
+        10091 => Some(am::gin::Class::JsonbPathOps), 15511 => Some(am::gin::Class::TrgmOps),
+        10073 => Some(am::gin::Class::TsVector), _ => None }
 }
 
 fn corrupt() -> SqlError { SqlError::new("XX001","index does not match its access method".to_string()) }

@@ -102,6 +102,12 @@ fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(s.as_bytes());
             }
+            Value::TsVector(_) | Value::TsQuery(_) => {
+                let bytes = types::send(v)?;
+                out.push(if matches!(v, Value::TsVector(_)) { 37 } else { 38 });
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
             Value::Citext(s) => {
                 out.push(35);
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
@@ -247,6 +253,11 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                 } else {
                     types::receive(ty, b).map_err(|_| corrupt())?
                 }
+            }
+            tag @ (37 | 38) => {
+                let ty = if tag == 37 { types::Type::TsVector } else { types::Type::TsQuery };
+                let n = input.word()? as usize;
+                types::receive(ty, input.take(n)?).map_err(|_| corrupt())?
             }
             33 => Value::Xid(input.word()?),
             34 => {

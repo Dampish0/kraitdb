@@ -221,7 +221,7 @@ fn assignment_cast(from: Type, to: Type) -> bool {
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
+    matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
 fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
@@ -582,6 +582,8 @@ impl<'a> Binder<'a> {
                         let ty = if b.ty == Type::Cidr { Type::Inet } else { b.ty };
                         crate::scalar::bind(self,"#ext~",vec![b],vec![ty],ty,at)
                     }
+                    UnaryOp::Other(symbol) if symbol == "!!" && matches!(b.ty,Type::TsQuery | Type::Unknown) =>
+                        crate::search::negation(self,b,at),
                     UnaryOp::Other(symbol) if symbol == "@" && b.ty.is_numeric() =>
                         Ok(Bound::new(Kind::Func(Func::Abs,vec![b.clone()]),b.ty,pos)),
                     UnaryOp::Other(symbol) => Err(SqlError::at(
@@ -1003,7 +1005,13 @@ impl<'a> Binder<'a> {
                             },
                         }
                     }
-                    Value::Text(s) => parse_text(to, s).map_err(|e| e.or_at(b.pos))?,
+                    Value::Text(s) => {
+                        let value = parse_text(to, s).map_err(|e| e.or_at(b.pos))?;
+                        if let Some(db) = self.engine {
+                            crate::search::note_literal(db, &value, s, b.pos);
+                        }
+                        value
+                    }
                     other => other.clone(),
                 };
                 let value = match (value, truncate) {
@@ -1112,6 +1120,7 @@ impl<'a> Binder<'a> {
             };
             return crate::scalar::bind(self,&format!("#ext{}",name),vec![l,r],params,ty,at);
         }
+        if let Some(found) = crate::search::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let Some(found) = crate::extensions::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         let symbol = match op.symbol() {
             "~" if l.ty == Type::Citext => "~*",
@@ -1479,6 +1488,7 @@ impl<'a> Binder<'a> {
         }
         if !star && !aggregate && !over {
             if let Some(call) = crate::extensions::call(self,name,&mut bound,at)? { return Ok(call); }
+            if let Some(call) = crate::search::call(self,name,&mut bound,at)? { return Ok(call); }
         }
         if star && name != "count" {
             return Err(not_exist_function(name, &[], at));

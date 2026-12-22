@@ -5,8 +5,11 @@ use builtins::trgm;
 
 const LONGEST: usize = 512;
 
+#[path = "gin_search.rs"]
+mod search;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps }
+pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector }
 
 /// Which rows a qualifying operator can match, before recheck.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +20,8 @@ pub enum Need {
     Any(Vec<Vec<u8>>),
     /// Every indexed (non-NULL) row of the column.
     Full,
+    /// Rows holding an entry in a span of every clause. No clause is `Full`.
+    Clauses(Vec<Vec<search::Span>>),
 }
 
 /// Marker of a row with no other entry: an empty array, an array of only
@@ -70,6 +75,7 @@ pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
         }
         (Class::TrgmOps, Value::Text(s)) => Ok(trigrams(trgm::set(s))),
         (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
+        (Class::TsVector, Value::TsVector(v)) => Ok(search::entries(v)),
         _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
     }
 }
@@ -140,6 +146,7 @@ pub fn query(class: Class, op: &str, q: &Value) -> Res<Option<Need>> {
         (Class::JsonbOps, "?", Value::Text(s)) => Need::All(vec![types::Jsonb::gin_key(s)]),
         (Class::JsonbOps, "?|", _) => Need::Any(texts(q)?),
         (Class::JsonbOps, "?&", _) => all(texts(q)?),
+        (Class::TsVector, "@@", Value::TsQuery(q)) => Need::Clauses(search::need(q)),
         _ => return Ok(None),
     }))
 }

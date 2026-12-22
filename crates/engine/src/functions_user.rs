@@ -156,8 +156,9 @@ impl Catalog {
                 t.function_oid = self.functions.iter().find(|(_,f)| f.schema == 2200 &&
                     f.name == qualified(&t.function).name && f.args.is_empty()).map(|(&id,_)| id).ok_or_else(invalid)?;
             }
+            let builtin = matches!(t.function_oid, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN);
             if !tables.values().any(|r| r.oid == t.table_oid) ||
-                !self.functions.get(&t.function_oid).map_or(false, |f| f.trigger) { return Err(invalid()); }
+                !builtin && !self.functions.get(&t.function_oid).map_or(false, |f| f.trigger) { return Err(invalid()); }
         }
         Ok(())
     }
@@ -500,10 +501,15 @@ impl Engine {
                     }
                 }
                 let ids = self.candidates(&t.function)?;
-                let (&fid,f) = self.objects.functions.iter().find(|(oid,f)| ids.contains(oid) && f.args.is_empty())
-                    .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist",namespace::display_name(&qualified(&t.function)))))?;
-                if !f.trigger { return Err(SqlError::new("42P17", format!("function {} must return type trigger",f.name))); }
-                self.require(fid,"function",&f.name,"execute")?;
+                let own = self.objects.functions.iter().find(|(oid,f)| ids.contains(oid) && f.args.is_empty());
+                let fid = if let Some(fid) = crate::search_triggers::function(&t.function).filter(|_| own.is_none()) {
+                    fid
+                } else {
+                    let (&fid,f) = own.ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist",namespace::display_name(&qualified(&t.function)))))?;
+                    if !f.trigger { return Err(SqlError::new("42P17", format!("function {} must return type trigger",f.name))); }
+                    self.require(fid,"function",&f.name,"execute")?;
+                    fid
+                };
                 t.function_oid = fid;
                 if !t.condition.is_empty() {
                     t.bindings=self.bind_when(table,&t,None)?.1;
@@ -804,6 +810,9 @@ impl Engine {
     /// Relinquish the writer during the call, including on errors. The frame
     /// gets an independent parameter vector and shares the same undo chain.
     pub(super) fn invoke(&self, id: u32, values: Row, extra: Vec<Var>) -> Result<Vec<Row>, SqlError> {
+        if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
+            return crate::search_triggers::run(self, id, &extra);
+        }
         let marker = 0u8;
         let stack = self.stack.enter(&marker)?;
         self.check_cancel()?;
@@ -1063,6 +1072,10 @@ impl Engine {
     pub fn set_plans(&mut self, plans: Plans) { self.plans = plans; }
 
     /// A warning raised by a built-in function.
+    /// Sends a NOTICE from code that only reads the engine.
+    pub(crate) fn inform(&self, error: SqlError) {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"NOTICE",error });
+    }
     pub(super) fn warn(&self, error: SqlError) {
         self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"WARNING",error });
     }

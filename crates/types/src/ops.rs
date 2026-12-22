@@ -58,6 +58,10 @@ pub fn type_of(value: &Value) -> Type {
         Value::Number(_) => Type::Numeric,
         Value::Json(_) => Type::Json,
         Value::Jsonb(_) => Type::Jsonb,
+        Value::TsVector(_) => Type::TsVector,
+        Value::TsQuery(_) => Type::TsQuery,
+        Value::Enum(3734, ..) => Type::Regconfig,
+        Value::Enum(3769, ..) => Type::Regdictionary,
         Value::JsonPath(_) => Type::JsonPath,
         Value::Enum(id,..) | Value::Record(id,..) => Type::Named(*id),
         Value::Array(t,_) => t.array(),
@@ -242,6 +246,8 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Timetz(x,z),Value::Timetz(y,w)) => timetz_key(x,z).cmp(&timetz_key(y,w)),
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
+        (Value::TsVector(x), Value::TsVector(y)) => x.compare(y),
+        (Value::TsQuery(x), Value::TsQuery(y)) => x.compare(y),
         (Value::Enum(a,x,_),Value::Enum(b,y,_)) if a == b => x.cmp(y),
         // An anonymous row compares with a row of any type.
         (Value::Record(a,x,_),Value::Record(b,y,_)) if a == b || *a == 2249 || *b == 2249 => {
@@ -403,6 +409,13 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
             .map(|v| Value::Timetz(v,t.timetz_zone(clock))).unwrap_or(Value::Null)),
         (Value::Temporal(t), _) => Ok(t.cast(to.temporal().ok_or_else(|| cannot_cast(from, to))?, clock.zone)?
             .map(Value::Temporal).unwrap_or(Value::Null)),
+        // An OID names a configuration or dictionary whether or not one has it.
+        (Value::Int2(_) | Value::Int4(_) | Value::Int8(_), Type::Regconfig | Type::Regdictionary) => {
+            let oid = as_i64(value).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| cannot_cast(from, to))?;
+            Ok(crate::search::reg_value(to, oid))
+        }
+        (Value::Enum(_, oid, _), Type::Int4) => Ok(Value::Int4(*oid as i32)),
+        (Value::Enum(_, oid, _), Type::Int8) => Ok(Value::Int8(i64::from(*oid))),
         (Value::Json(j), Type::Jsonb) => json::Jsonb::parse(j.as_str()).map(Value::Jsonb),
         (Value::Jsonb(j), Type::Json) => json::Json::parse(&j.to_string()).map(Value::Json),
         (Value::Jsonb(j), _) => match j.kind() {

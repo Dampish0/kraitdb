@@ -4,6 +4,16 @@ mod activity;
 mod deparse;
 pub(super) mod relations;
 mod routines;
+mod search;
+
+/// The comment on a built-in text search object, and the name of one of their functions.
+pub(super) fn text_search_comment(oid: u32) -> Option<&'static str> {
+    search::comment(oid)
+}
+
+pub(super) fn text_search_function(oid: u32) -> Option<&'static str> {
+    search::function_name(oid)
+}
 
 use super::*;
 use index::{Index,Owner};
@@ -148,6 +158,8 @@ impl Engine {
         let db = &self.settings.database;
         match name {
             "pg_type" => { type_rows(&mut rows); self.extension_type_rows(&mut rows); }
+            "pg_ts_config" | "pg_ts_config_map" | "pg_ts_dict" | "pg_ts_parser" | "pg_ts_template" =>
+                search::rows(name,&mut rows),
             "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
             "pg_proc" | "routines" | "parameters" => {
                 if name=="pg_proc" { procs(&mut rows); self.extension_routine_rows(&mut rows)?; }
@@ -351,6 +363,7 @@ impl Engine {
             _ => {}
         }
         if name == "pg_description" {
+            search::comments(&mut rows);
             for (&oid,s) in &self.spaces {
                 if !s.comment.is_empty() {
                     rows.push(&[("objoid",id(oid)),("classoid",id(2615)),("objsubid",I(0)),("description",text(&s.comment))]);

@@ -67,6 +67,8 @@ pub use signals::Signals;
 mod statements;
 mod functions;
 mod scalar;
+mod search;
+mod search_triggers;
 mod extensions;
 mod extras;
 mod arrays;

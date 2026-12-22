@@ -3,6 +3,8 @@
 //! Every function here may get user input, so none of them panics: a bad input gives a `SqlError`.
 
 mod payload;
+pub mod search;
+pub use fts;
 pub mod spans;
 pub mod arrays;
 pub use builtins::uuid::Uuid;
@@ -71,6 +73,14 @@ pub enum Type {
     Tid,
     /// The citext extension's case-insensitive string.
     Citext,
+    /// A document prepared for full-text search.
+    TsVector,
+    /// A full-text search query.
+    TsQuery,
+    /// A text search configuration, by name.
+    Regconfig,
+    /// A text search dictionary, by name.
+    Regdictionary,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -106,6 +116,10 @@ impl Type {
             Type::Timetz => (1266, 1270, 12, "timetz", "time with time zone", "_timetz", "time with time zone[]"),
             Type::Numeric => (1700, 1231, -1, "numeric", "numeric", "_numeric", "numeric[]"),
             Type::Uuid => (2950, 2951, 16, "uuid", "uuid", "_uuid", "uuid[]"),
+            Type::TsVector => (3614, 3643, -1, "tsvector", "tsvector", "_tsvector", "tsvector[]"),
+            Type::TsQuery => (3615, 3645, -1, "tsquery", "tsquery", "_tsquery", "tsquery[]"),
+            Type::Regconfig => (3734, 3735, 4, "regconfig", "regconfig", "_regconfig", "regconfig[]"),
+            Type::Regdictionary => (3769, 3770, 4, "regdictionary", "regdictionary", "_regdictionary", "regdictionary[]"),
             Type::Jsonb => (3802, 3807, -1, "jsonb", "jsonb", "_jsonb", "jsonb[]"),
             Type::Int4Range => (3904, 3905, -1, "int4range", "int4range", "_int4range", "int4range[]"),
             Type::NumRange => (3906, 3907, -1, "numrange", "numrange", "_numrange", "numrange[]"),
@@ -172,6 +186,10 @@ impl Type {
             1700 => Type::Numeric,
             2950 => Type::Uuid,
             15500 => Type::Citext,
+            3614 => Type::TsVector,
+            3615 => Type::TsQuery,
+            3734 => Type::Regconfig,
+            3769 => Type::Regdictionary,
             3802 => Type::Jsonb,
             3904 => Type::Int4Range,
             3906 => Type::NumRange,
@@ -231,6 +249,10 @@ impl Type {
             1270 => Some(Type::Array(1266)),
             1231 => Some(Type::Array(1700)),
             2951 => Some(Type::Array(2950)),
+            3643 => Some(Type::Array(3614)),
+            3645 => Some(Type::Array(3615)),
+            3735 => Some(Type::Array(3734)),
+            3770 => Some(Type::Array(3769)),
             3807 => Some(Type::Array(3802)),
             3905 => Some(Type::Array(3904)),
             15501 => Some(Type::Array(15500)),
@@ -296,6 +318,10 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "json" => Type::Json,
         "jsonb" => Type::Jsonb,
         "jsonpath" => Type::JsonPath,
+        "tsvector" => Type::TsVector,
+        "tsquery" => Type::TsQuery,
+        "regconfig" => Type::Regconfig,
+        "regdictionary" => Type::Regdictionary,
         "xid" => Type::Xid,
         "tid" => Type::Tid,
         "smallint" | "int2" => Type::Int2,
@@ -344,6 +370,8 @@ pub enum Value {
     Bpchar(String),
     /// Stored as written; comparisons ignore case.
     Citext(String),
+    TsVector(Box<fts::Vector>),
+    TsQuery(Box<fts::Query>),
     Number(Numeric),
     Temporal(Temporal),
     Timetz(Temporal, Zone),

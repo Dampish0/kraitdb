@@ -226,6 +226,12 @@ def objects(root):
                    create unique index names_n on names(n);
                    insert into names values ('Alice')""")
         stamp = query(c, "select xmin::text, ctid::text from loose").rows
+        # A stored search vector with a GIN index over it, and one over an expression.
+        query(c, """create table articles(id int primary key, body text,
+                       search tsvector generated always as (to_tsvector('english', body)) stored);
+                   create index articles_search on articles using gin (search);
+                   create index articles_body on articles using gin (to_tsvector('simple', body));
+                   insert into articles values (1,'The fat cats sat'), (2,'A dog barked'), (3, 'cats and dogs')""")
         # Routines, a composite of a composite and a domain over an enum,
         # before and after the types they use are renamed or moved.
         query(c, """create schema ty;
@@ -282,6 +288,12 @@ def objects(root):
         assert query(c, "select pg_get_function_arguments('ty.wrap'::regproc)").rows == [["v ty2.outer_t"]]
         error(c, "insert into names values ('ALICE')", "23505")
         assert query(c, "select n::text from names where n = 'aLiCe'").rows == [["Alice"]]
+        query(c, "insert into articles values (4,'Another cat'); set enable_seqscan = off")
+        assert query(c, "select id from articles where search @@ to_tsquery('english','cat') order by id").rows \
+            == [["1"], ["3"], ["4"]]
+        assert query(c, "select id from articles where to_tsvector('simple', body) @@ 'dog | barked' order by id").rows \
+            == [["2"]]
+        query(c, "reset enable_seqscan")
         assert query(c, "select uuid_nil()::text").rows == [["00000000-0000-0000-0000-000000000000"]]
         assert query(c, "select extname from pg_extension where extname <> 'plpgsql' order by 1").rows == [["citext"], ["uuid-ossp"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]

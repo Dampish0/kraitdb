@@ -1,0 +1,318 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_fts CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+CREATE SCHEMA w18_fts;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+SET search_path = w18_fts;
+--
+tag: SET
+
+=== #4 (line 7)
+SELECT 'a:1 fat:2,4 cat:3A rat:5B,6C,7D'::tsvector;
+--
+columns: tsvector (? 3614)
+row: 'a':1 'cat':3A 'fat':2,4 'rat':5B,6C,7
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT 'b a b a'::tsvector, ''::tsvector, '  x   y  '::tsvector, $$'Joe''s' 'a b' c\ d 'x\\y'$$::tsvector;
+--
+columns: tsvector (? 3614) | tsvector (? 3614) | tsvector (? 3614) | tsvector (? 3614)
+row: 'a' 'b' | "" | 'x' 'y' | "'Joe''s' 'a b' 'c d' 'x\\\\y'"
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT 'a:3,1,2 a:2A b:16384 c:20000'::tsvector;
+--
+columns: tsvector (? 3614)
+row: 'a':1,2A,3 'b':16383 'c':16383
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT 'a:0'::tsvector;
+--
+ERROR 42601 wrong position info in tsvector: "a:0" [position 8]
+
+=== #8 (line 11)
+SELECT $$'unterminated$$::tsvector;
+--
+ERROR 42601 syntax error in tsvector: "'unterminated" [position 8]
+
+=== #9 (line 12)
+SELECT 'a:'::tsvector;
+--
+ERROR 42601 syntax error in tsvector: "a:" [position 8]
+
+=== #10 (line 13)
+SELECT 'a:1x'::tsvector;
+--
+ERROR 42601 syntax error in tsvector: "a:1x" [position 8]
+
+=== #11 (line 14)
+SELECT 'fat & rat'::tsquery, 'fat | (rat & !cat)'::tsquery, 'a <-> b <2> c <0> d'::tsquery, 'super:*AB & x:a'::tsquery;
+--
+columns: tsquery (? 3615) | tsquery (? 3615) | tsquery (? 3615) | tsquery (? 3615)
+row: 'fat' & 'rat' | "'fat' | 'rat' & !'cat'" | 'a' <-> 'b' <2> 'c' <0> 'd' | 'super':*AB & 'x':A
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT $$'Joe''s' & 'a b' & !!x & !(a|b)$$::tsquery;
+--
+columns: tsquery (? 3615)
+row: "'Joe''s' & 'a b' & !!'x' & !( 'a' | 'b' )"
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT ''::tsquery;
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 8]
+columns: tsquery (? 3615)
+row: ""
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT 'a b'::tsquery;
+--
+ERROR 42601 syntax error in tsquery: "a b" [position 8]
+
+=== #15 (line 18)
+SELECT 'a &'::tsquery;
+--
+ERROR 42601 no operand in tsquery: "a &" [position 8]
+
+=== #16 (line 19)
+SELECT 'a <16385> b'::tsquery;
+--
+ERROR 22023 distance in phrase operator must be an integer value between zero and 16384 inclusive [position 8]
+
+=== #17 (line 20)
+SELECT '(a'::tsquery;
+--
+ERROR 42601 syntax error in tsquery: "(a" [position 8]
+
+=== #18 (line 21)
+SELECT 'a:E'::tsquery;
+--
+ERROR 42601 syntax error in tsquery: "a:E" [position 8]
+
+=== #19 (line 22)
+SELECT 'a|b'::tsquery = 'b|a', 'a&b'::tsquery < 'a', 'a'::tsquery < 'b', 'ab'::tsquery < 'b', 'a&b'::tsquery < 'a|b', 'z'::tsquery < 'a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | f | t | f | f | f
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT 'a'::tsvector < 'b', 'a b'::tsvector > 'z', 'a:1'::tsvector < 'a', 'a:1'::tsvector < 'a:2', 'a:1'::tsvector < 'a:1A', 'a:1,2'::tsvector < 'a:1';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | f | f | f
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 'b a'::tsvector = 'a b', 'a'::tsvector <> 'a:1';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT pg_typeof('a'::tsvector), pg_typeof('a'::tsquery), pg_typeof('simple'::regconfig), pg_typeof('simple'::regdictionary);
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: tsvector | tsquery | regconfig | regdictionary
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT 'english'::regconfig, 'pg_catalog.simple'::regconfig, 'english_stem'::regdictionary, 'english'::regconfig::oid, 3748::regconfig, 'simple'::regconfig::text;
+--
+columns: regconfig (? 3734) | regconfig (? 3734) | regdictionary (? 3769) | oid (oid 26) | regconfig (? 3734) | text (text 25)
+row: english | simple | english_stem | 13274 | simple | simple
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT 'nope'::regconfig;
+--
+ERROR 42704 text search configuration "nope" does not exist [position 8]
+
+=== #25 (line 28)
+SELECT 'nope'::regdictionary;
+--
+ERROR 42704 text search dictionary "nope" does not exist [position 8]
+
+=== #26 (line 29)
+SELECT 'a b'::text::tsvector, 'a & b'::text::tsquery, 'a:1'::tsvector::text || '!', ('x:* & y'::tsquery)::varchar;
+--
+columns: tsvector (? 3614) | tsquery (? 3615) | ?column? (text 25) | varchar (varchar 1043)
+row: 'a' 'b' | 'a' & 'b' | 'a':1! | 'x':* & 'y'
+tag: SELECT 1
+
+=== #27 (line 30)
+CREATE TABLE d (id int PRIMARY KEY, v tsvector, q tsquery, c regconfig DEFAULT 'english', vs tsvector[]);
+--
+tag: CREATE TABLE
+
+=== #28 (line 31)
+INSERT INTO d VALUES (1, 'b:2 a:1', 'a & b', DEFAULT, ARRAY['x', 'y:1']::tsvector[]), (2, '', 'c', 'simple', '{}'), (3, NULL, NULL, NULL, NULL), (4, 'a', 'a', 'english', '{a b,c}');
+--
+tag: INSERT 0 4
+
+=== #29 (line 32)
+SELECT * FROM d ORDER BY id;
+--
+columns: id (int4 23) | v (? 3614) | q (? 3615) | c (? 3734) | vs (? 3643)
+row: 1 | 'a':1 'b':2 | 'a' & 'b' | english | {'x','y':1}
+row: 2 | "" | 'c' | simple | {}
+row: 3 | NULL | NULL | NULL | NULL
+row: 4 | 'a' | 'a' | english | "{\"'a' 'b'\",'c'}"
+tag: SELECT 4
+
+=== #30 (line 33)
+SELECT v, count(*) FROM d GROUP BY v ORDER BY v;
+--
+columns: v (? 3614) | count (int8 20)
+row: "" | 1
+row: 'a' | 1
+row: 'a':1 'b':2 | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #31 (line 34)
+SELECT DISTINCT q FROM d ORDER BY q;
+--
+columns: q (? 3615)
+row: 'a'
+row: 'c'
+row: 'a' & 'b'
+row: NULL
+tag: SELECT 4
+
+=== #32 (line 35)
+SELECT id FROM d ORDER BY v DESC, id;
+--
+columns: id (int4 23)
+row: 3
+row: 1
+row: 4
+row: 2
+tag: SELECT 4
+
+=== #33 (line 36)
+SELECT max(c::text), array_agg(q ORDER BY id) FROM d;
+--
+columns: max (text 25) | array_agg (? 3645)
+row: simple | "{\"'a' & 'b'\",'c',NULL,'a'}"
+tag: SELECT 1
+
+=== #34 (line 37)
+CREATE UNIQUE INDEX d_v ON d (v);
+--
+tag: CREATE INDEX
+
+=== #35 (line 38)
+CREATE INDEX d_q ON d (q);
+--
+tag: CREATE INDEX
+
+=== #36 (line 39)
+INSERT INTO d (id, v) VALUES (5, 'a:1 b:2');
+--
+ERROR 23505 duplicate key value violates unique constraint "d_v" [DETAIL: Key (v)=('a':1 'b':2) already exists.]
+
+=== #37 (line 40)
+SELECT id FROM d WHERE v = 'a';
+--
+columns: id (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT a.id, b.id FROM d a JOIN d b ON a.v = b.v AND a.id <= b.id ORDER BY 1, 2;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 4 | 4
+tag: SELECT 3
+
+=== #39 (line 42)
+UPDATE d SET v = v || 'z:9' WHERE id = 1 RETURNING v;
+--
+columns: v (? 3614)
+row: 'a':1 'b':2 'z':11
+tag: UPDATE 1
+
+=== #40 (line 43)
+SELECT typname, typlen, typcategory, typarray <> 0 FROM pg_type WHERE typname IN ('tsvector','tsquery','regconfig','regdictionary') ORDER BY typname;
+--
+columns: typname (name 19) | typlen (int2 21) | typcategory (char 18) | ?column? (bool 16)
+row: regconfig | 4 | N | t
+row: regdictionary | 4 | N | t
+row: tsquery | -1 | U | t
+row: tsvector | -1 | U | t
+tag: SELECT 4
+
+=== #41 (line 44)
+SHOW default_text_search_config;
+--
+columns: default_text_search_config (text 25)
+row: pg_catalog.english
+tag: SHOW
+
+=== #42 (line 45)
+SET default_text_search_config = 'simple';
+--
+tag: SET
+
+=== #43 (line 46)
+SHOW default_text_search_config;
+--
+columns: default_text_search_config (text 25)
+row: pg_catalog.simple
+tag: SHOW
+
+=== #44 (line 47)
+SELECT to_tsvector('The Cats'), get_current_ts_config(), to_tsquery('Cats');
+--
+columns: to_tsvector (? 3614) | get_current_ts_config (? 3734) | to_tsquery (? 3615)
+row: 'cats':2 'the':1 | simple | 'cats'
+tag: SELECT 1
+
+=== #45 (line 48)
+SET default_text_search_config = 'nope';
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "nope"
+
+=== #46 (line 49)
+RESET default_text_search_config;
+--
+tag: RESET
+
+=== #47 (line 50)
+SELECT to_tsvector('The Cats'), get_current_ts_config();
+--
+columns: to_tsvector (? 3614) | get_current_ts_config (? 3734)
+row: 'cat':2 | english
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT to_tsvector('nope', 'x');
+--
+ERROR 42704 text search configuration "nope" does not exist [position 20]
+
+=== #49 (line 52)
+DROP SCHEMA w18_fts CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table d
+tag: DROP SCHEMA

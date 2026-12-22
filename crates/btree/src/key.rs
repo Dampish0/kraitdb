@@ -94,6 +94,9 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
             // Folded, so that a unique index ignores case as `=` does.
             (Type::Citext, Value::Citext(s)) => bytes_key(&mut out, s.to_ascii_lowercase().as_bytes()),
             (Type::Named(id),Value::Enum(oid,rank,_)) if id == *oid => out.extend_from_slice(&rank.to_be_bytes()),
+            (Type::Regconfig | Type::Regdictionary, Value::Enum(_,oid,_)) => out.extend_from_slice(&oid.to_be_bytes()),
+            (Type::TsVector, Value::TsVector(v)) => v.key(&mut out),
+            (Type::TsQuery, Value::TsQuery(v)) => v.key(&mut out),
             (Type::Numeric, Value::Number(n)) => out.extend_from_slice(&n.key()),
             (ty, Value::Temporal(t)) if ty == types::type_of(value) => out.extend_from_slice(&t.key()),
             (Type::Timetz, Value::Timetz(t, zone)) => {

@@ -52,6 +52,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_postmaster_start_time",0) => Timestamptz,
         ("has_column_privilege",3|4) | ("pg_has_role"|"has_type_privilege"|"has_function_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
         ("pg_column_is_updatable",3) | ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
+        ("pg_ts_config_is_visible"|"pg_ts_dict_is_visible"|"pg_ts_parser_is_visible"|"pg_ts_template_is_visible",1) => Bool,
         _ => return None,
     })
 }
@@ -248,7 +249,8 @@ impl Engine {
             2206 => self.type_label(oid).or_else(|| format_type(oid,None)),
             4096 => self.sec().roles.get(&oid).map(|r|quote(&r.name)),
             4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
-            24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).map(quote)
+            24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
+                .or_else(|| system::text_search_function(oid)).map(quote)
                 .or_else(|| self.objects.functions.get(&oid).map(|f|
                     if self.function_visible(oid) { quote(&f.name) }
                     else { format!("{}.{}",quote(self.space_name(f.schema)),quote(&f.name)) })),
@@ -297,6 +299,9 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         if kind == "name" { return Ok(S(s)); }
         if kind == "oid" && matches!(v,I(_)|L(_)) {
             return Ok(L(i64::from(oid)));
+        }
+        if let ("oid", Value::Enum(3734 | 3769, id, _)) = (kind, v) {
+            return Ok(L(i64::from(*id)));
         }
         if kind == "oid[]" { return types::parse_text(Type::Array(20),&s); }
         if let Some(id) = db.reg_oid(kind,&s) { return Ok(L(i64::from(id))); }
@@ -370,6 +375,11 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => fields(metadata::PROCS,oid).map_or(N,|_| B(true)),
+        // Every text search object is built in, so each is visible.
+        "pg_ts_config_is_visible" => fts::Config::of_oid(oid).map_or(N,|_| B(true)),
+        "pg_ts_dict_is_visible" => if fts::Dictionary::ALL.iter().any(|d| d.oid() == oid) { B(true) } else { N },
+        "pg_ts_parser_is_visible" => if oid == 3722 { B(true) } else { N },
+        "pg_ts_template_is_visible" => if matches!(oid,3727|13260) { B(true) } else { N },
         "pg_relation_is_publishable" => B(db.tables.values().any(|t| t.oid == oid)),
         "format_type" => S(db.type_label(oid).or_else(|| format_type(oid,a.get(1).and_then(number))).unwrap_or_else(|| "???".to_string())),
         "pg_get_expr" => v.clone(),
@@ -406,6 +416,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "obj_description"|"col_description" => {
             if name == "obj_description" && a.get(1).and_then(format_text).as_deref()==Some("pg_namespace") {
                 db.spaces.get(&oid).filter(|s| !s.comment.is_empty()).map_or(N,|s| S(s.comment.clone()))
+            } else if name == "obj_description" && a.get(1).and_then(format_text).is_some_and(|c| c.starts_with("pg_ts_")) {
+                system::text_search_comment(oid).map_or(N,|c| S(c.to_string()))
             } else {
                 let col = if name=="col_description" { a.get(1).and_then(number).unwrap_or(-1) as usize } else { 0 };
                 db.tables.values().find_map(|t| t.comments.get(&(oid,col)).cloned()).map_or(N,S)

@@ -40,6 +40,9 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
             }
             out
         }
+        Value::TsVector(v) => v.send(),
+        Value::TsQuery(v) => v.send(),
+        Value::Enum(3734 | 3769, oid, _) => oid.to_be_bytes().to_vec(),
         Value::Enum(_,_,s) | Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => s.as_bytes().to_vec(),
         Value::Bytea(v) => builtins::bytea::send(v),
         Value::Uuid(v) => v.send().to_vec(),
@@ -76,6 +79,10 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Jsonb => Jsonb::recv(bytes).map(Value::Jsonb),
         Type::JsonPath if bytes.first() == Some(&1) =>
             JsonPath::parse(utf8(bytes.get(1..).ok_or_else(invalid)?)?).map(Value::JsonPath),
+        Type::TsVector => fts::Vector::receive(bytes).map(|v| Value::TsVector(Box::new(v))),
+        Type::TsQuery => fts::Query::receive(bytes).map(|v| Value::TsQuery(Box::new(v))),
+        Type::Regconfig | Type::Regdictionary => Ok(crate::search::reg_value(ty,
+            u32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Bool if bytes.len() == 1 => Ok(Value::Bool(bytes.first() != Some(&0))),
         Type::Xid => Ok(Value::Xid(u32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Tid => {

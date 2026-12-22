@@ -352,6 +352,14 @@ in `roles`, `role_matrix` and `role_security` exercise 690 statements. The manag
 of 3,919 statements. Comparing by file and statement number found no
 changed passes relative to w9-trunk.
 
+## Full-text search
+
+[Full-text search](search.md#limits-and-differences) lists the differences:
+only the `simple` and `english` configurations (other languages raise
+`42704`), `0A000` for `CREATE`/`ALTER`/`DROP TEXT SEARCH` and for GiST
+classes, no `ts_headline` over `json`/`jsonb`, no `json_to_tsvector` and no
+two-argument `ts_rewrite`. The `fts_*` e2e cases are recorded from PostgreSQL 17.11.
+
 ## Extensions
 
 [Extensions](extensions.md#differences-from-postgresql) lists what each

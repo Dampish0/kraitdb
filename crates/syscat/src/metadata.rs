@@ -69,6 +69,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 3600|11|pg_ts_dict|r|oid:26 dictname:19 dictnamespace:26 dictowner:26 dicttemplate:26 dictinitoption:25
 3601|11|pg_ts_parser|r|oid:26 prsname:19 prsnamespace:26 prsstart:24 prstoken:24 prsend:24 prsheadline:24 prslextype:24
 3602|11|pg_ts_config|r|oid:26 cfgname:19 cfgnamespace:26 cfgowner:26 cfgparser:26
+3603|11|pg_ts_config_map|r|mapcfg:26 maptokentype:23 mapseqno:23 mapdict:26
 3764|11|pg_ts_template|r|oid:26 tmplname:19 tmplnamespace:26 tmplinit:24 tmpllexize:24
 6100|11|pg_subscription|r|oid:26 subdbid:26 subskiplsn:3220 subname:19 subowner:26 subenabled:16 subbinary:16 substream:18 subtwophasestate:18 subdisableonerr:16 subpasswordrequired:16 subrunasowner:16 subfailover:16 subconninfo:25 subslotname:19 subsynccommit:25 subpublications:1009 suborigin:25
 6104|11|pg_publication|r|oid:26 pubname:19 pubowner:26 puballtables:16 pubinsert:16 pubupdate:16 pubdelete:16 pubtruncate:16 pubviaroot:16

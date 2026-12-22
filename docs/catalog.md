@@ -232,6 +232,9 @@ dropped-column placeholder. The pg_class estimate is -1 until statistics
 exist. Size functions count physical rattleDB pages, including index pages
 for total size. There is no separate PostgreSQL TOAST relation.
 
+The text search catalogs hold the built-in objects only, and `regconfig` and
+`regdictionary` values are their OIDs; see [full-text search](search.md).
+
 ## Scope and integration
 
 - User functions and procedures appear in pg_proc, routines and parameters.

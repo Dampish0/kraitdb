@@ -47,12 +47,13 @@ impl Probe {
 
 /// Operators that probes can serve, as bound by the binder.
 pub(super) fn folds(name: &str) -> bool {
-    crate::extensions::symbol(name).is_some() || matches!(name,"#ext&&"|"#ext@>"|"#ext<@"|"#ext<<"|"#ext>>"|"#ext&<"|"#ext&>"|"#ext-|-"|"@>"|"<@"|"?"|"?|"|"?&")
+    crate::extensions::symbol(name).is_some() || crate::search::symbol(name).is_some() || matches!(name,"#ext&&"|"#ext@>"|"#ext<@"|"#ext<<"|"#ext>>"|"#ext&<"|"#ext&>"|"#ext-|-"|"@>"|"<@"|"?"|"?|"|"?&")
 }
 
 /// The operator with its operands swapped, if it has a commutator.
 fn commute(op: &str) -> Option<&'static str> {
     Some(match op { "&&" => "&&", "@>" => "<@", "<@" => "@>", "<<" => ">>", ">>" => "<<", "-|-" => "-|-", "=" => "=",
+        "@@" => "@@",
         "%" => "%", "<%" => "%>", "%>" => "<%", "<<%" => "%>>", "%>>" => "<<%", _ => return None })
 }
 
@@ -64,7 +65,8 @@ fn term(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound) -> Opt
         Kind::Like { operand, pattern, escape: None, negated: false, case_insensitive } =>
             ((if *case_insensitive { "~~*" } else { "~~" }).to_string(),&**operand,&**pattern),
         Kind::Call(name,args) if folds(name) => match args.as_slice() {
-            [l,r] => (crate::extensions::symbol(name).unwrap_or_else(|| name.trim_start_matches("#ext")).to_string(),l,r),
+            [l,r] => (crate::extensions::symbol(name).or_else(|| crate::search::symbol(name))
+                .unwrap_or_else(|| name.trim_start_matches("#ext")).to_string(),l,r),
             _ => return None,
         },
         _ => return None,
@@ -101,11 +103,22 @@ fn gin_probe(engine: &Execution, index: &Index, access: &Access, types: &[Type],
             let Ok(Some(need)) = am::gin::query(class,&op,&v) else { continue; };
             let column = Value::Int2(i16::try_from(n).ok()?);
             let span = |e: Vec<u8>| { let k = vec![column.clone(),Value::Bytea(e)]; (k.clone(),k) };
-            probe.groups.push(match need {
+            let whole = || vec![(vec![column.clone()],vec![column.clone()])];
+            let group = match need {
                 am::gin::Need::All(e) => (true,e.into_iter().map(span).collect()),
                 am::gin::Need::Any(e) => (false,e.into_iter().map(span).collect()),
-                am::gin::Need::Full => (false,vec![(vec![column.clone()],vec![column.clone()])]),
-            });
+                am::gin::Need::Full => (false,whole()),
+                am::gin::Need::Clauses(clauses) => {
+                    if clauses.is_empty() { probe.groups.push((false,whole())); }
+                    for clause in clauses {
+                        let key = |e: Vec<u8>| vec![column.clone(),Value::Bytea(e)];
+                        probe.groups.push((false,clause.into_iter().map(|(lo,hi)| (key(lo),key(hi))).collect()));
+                    }
+                    used.push(i);
+                    break;
+                }
+            };
+            probe.groups.push(group);
             used.push(i);
             break;
         }
@@ -183,7 +196,9 @@ pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
     match &b.kind {
         Kind::Cmp(op,l,r) if swap(l,r) => out.kind = Kind::Cmp(*op,r.clone(),l.clone()),
         Kind::Call(name,args) if folds(name) => if let [l,r] = args.as_slice() {
-            if swap(l,r) {
+            if let Some(swapped) = crate::search::swapped(name).filter(|_| swap(l,r)) {
+                out.kind = Kind::Call(swapped,vec![r.clone(),l.clone()]);
+            } else if swap(l,r) {
                 let op = crate::extensions::symbol(name).unwrap_or_else(|| name.trim_start_matches("#ext"));
                 if let Some(c) = commute(op) {
                     let prefix = name.strip_suffix(op).unwrap_or("");

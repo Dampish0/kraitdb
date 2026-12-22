@@ -21,19 +21,23 @@ fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
             format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
         Kind::Const(Value::Null) => "NULL".to_string(),
         Kind::Stable(original,_) => child(original),
+        Kind::Const(v) if matches!(b.ty,Type::Regconfig|Type::Regdictionary) && !v.is_null() =>
+            format!("'{}'::{}",display(v).replace('\'',"''"),b.ty.name()),
         Kind::User(id,args) => format!("{}({})",db.reg_name(24,*id),args.iter().map(child).collect::<Vec<_>>().join(", ")),
         Kind::Call(name,args) if args.is_empty() => format!("{}()",name.trim_start_matches("#x:")),
         Kind::Call(name,args) if crate::methods::folds(name) => match args.as_slice() {
             [a,c] => {
                 let operand = |x: &Bound| match &x.kind {
-                    Kind::Const(v) if !v.is_null() && (matches!(x.ty,Type::Jsonb|Type::Array(_)) || x.ty.family().is_some()) =>
+                    Kind::Const(v) if !v.is_null() && (matches!(x.ty,Type::Jsonb|Type::TsVector|Type::TsQuery|Type::Array(_)) || x.ty.family().is_some()) =>
                         format!("'{}'::{}",display(v).replace('\'',"''"),x.ty.name()),
                     _ => child(x),
                 };
-                format!("({} {} {})",operand(a),crate::extensions::symbol(name).unwrap_or_else(|| name.trim_start_matches("#ext")),operand(c))
+                format!("({} {} {})",operand(a),crate::search::symbol(name).or_else(|| crate::extensions::symbol(name)).unwrap_or_else(|| name.trim_start_matches("#ext")),operand(c))
             }
             _ => "(expression)".to_string(),
         },
+        Kind::Call(name,args) if crate::search::called(name).is_some() => format!("{}({})",
+            crate::search::called(name).unwrap_or_default(),args.iter().map(child).collect::<Vec<_>>().join(", ")),
         Kind::Call(name,args) if matches!(name.as_str(),"+"|"-") => match args.as_slice() {
             [a,b] => format!("({} {} {})",child(a),name,child(b)),
             _ => "(expression)".to_string(),
