@@ -453,6 +453,7 @@ impl Txn {
         if self.xid != mark.xid || mark.depth > self.steps.len() || anchor != mark.anchor {
             return Err(SqlError::new("3B001", "invalid savepoint".to_string()));
         }
+        if let Some(l) = &self.locks { l.manager.rewind_advisory(l.pid,mark.locks); }
         let mut s = db.lock()?;
         self.failed = true;
         self.temp.rollback(mark.temporary)?;

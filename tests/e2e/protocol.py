@@ -344,6 +344,20 @@ def cursors():
     yield 'backward end', simple('rollback')
     yield 'close all', simple('begin; declare x cursor for select 1; declare y cursor with hold for select 2; fetch x; close all; commit')
     yield 'cursor cleanup', simple('drop table proto_cur')
+    # NotificationResponse comes after the commit, before ReadyForQuery.
+    yield 'listen', parse('listen proto_channel'), describe, bind(), execute(), sync
+    yield 'notify simple', simple("notify proto_channel, 'simple'")
+    yield 'notify extended', parse("notify proto_channel, 'extended'"), describe, bind(), execute(), sync
+    yield 'notify pipeline', parse('select pg_notify($1,$2)'), bind([b'proto_channel', b'one']), execute(), \
+        bind([b'proto_channel', b'two']), execute(), (b'H', b''), sync
+    yield 'listening', parse('select pg_listening_channels()'), describe, bind(), execute(), sync
+    yield 'notify block', simple("begin; notify proto_channel, 'block'")
+    yield 'notify block end', simple('commit')
+    yield 'advisory void', parse('select pg_advisory_lock($1), pg_try_advisory_lock($2,$3)'), describe, \
+        bind([b'5', b'6', b'7']), portal, execute(), sync
+    yield 'advisory unlock', parse('select pg_advisory_unlock($1), pg_advisory_unlock($2)'), \
+        bind([b'5', b'5'], results=[1]), execute(), sync
+    yield 'unlisten', simple('unlisten *; select pg_advisory_unlock_all()')
 
 
 def transcript(conn, messages):
@@ -357,6 +371,9 @@ def transcript(conn, messages):
             if fields.get('C') == '42883' and fields.get('M', '').startswith('function ') or fields.get('C') == '42P01':
                 keys += 'H'
             yield kind + ' ' + repr({k: fields[k] for k in keys if k in fields})
+        elif kind == 'A':
+            sender = 'self' if r.int32() == conn.backend_pid else 'other'
+            yield 'A %s %r %r' % (sender, r.cstring(), r.cstring())
         elif kind == 'T':
             cols = []
             for _ in range(r.int16()):

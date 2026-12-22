@@ -141,6 +141,7 @@ impl Engine {
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
         let result = self.end_transaction(commit);
         self.temporary.cursors.end(commit && result.is_ok());
+        self.temporary.signals.end(commit && result.is_ok());
         exclusion::finish(self);
         result
     }
@@ -201,7 +202,8 @@ impl Engine {
             let mark = self.tx()?.mark();
             let mut timing = self.timing.clone();
             timing.entered = exclusion::enter(self);
-            self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing,self.temporary.cursors.mark()));
+            let marks = (self.temporary.cursors.mark(),self.temporary.signals.mark());
+            self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing,marks));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
         }
         let i = self.savepoints.iter().rposition(|(n,_,_,_,_)| n == name)
@@ -210,10 +212,11 @@ impl Engine {
             self.savepoints.truncate(i);
             return Ok(QueryResult::command("RELEASE".to_string()));
         }
-        let (_, mark, settings,timing,cursors) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
+        let (_, mark, settings,timing,(cursors,signals)) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
         self.savepoints.truncate(i.saturating_add(1));
         self.temporary.cursors.rewind(cursors);
+        self.temporary.signals.rewind(signals);
         let entered = timing.entered;
         self.timing = timing;
         // Work after ROLLBACK TO is still inside the savepoint.

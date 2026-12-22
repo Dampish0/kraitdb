@@ -101,6 +101,16 @@ impl<'a> Batch<'a> {
         }
     }
 
+    /// The session's notifications and channels, as `cursors` finds them.
+    fn signals(&self) -> engine::Signals {
+        match &self.db {
+            Some(db) if self.attached => db.signals(),
+            _ => self.local.signals(),
+        }
+    }
+
+    pub fn hub(&self) -> &crate::notify::Hub { &self.space.hub }
+
     pub fn standby(&self) -> bool { self.shared.node.standby() }
 
     pub fn check_cancel(&self) -> Result<(), SqlError> {
@@ -199,7 +209,9 @@ impl<'a> Batch<'a> {
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
             Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..) |
             // A cursor's rows were read when it was opened.
-            Statement::Fetch { .. } | Statement::CloseCursor(_))
+            Statement::Fetch { .. } | Statement::CloseCursor(_) |
+            // They only touch the session until it commits.
+            Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..))
             // A pooler's DISCARD ALL must not queue behind another writer.
             || matches!(stmt,Statement::Discard(_)) && !ddl;
         if self.lease.is_some() {
@@ -219,7 +231,7 @@ impl<'a> Batch<'a> {
         // terminate) read only live session state, so they skip the schema
         // lock: an operator must be able to see and stop a session that a
         // queued DDL statement is waiting behind.
-        if data && !crate::activity::monitor(text) {
+        if data && !crate::activity::monitor(text) && !crate::activity::advisory(text) {
             client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
         }
         let force = std::mem::take(&mut self.force);
@@ -572,6 +584,7 @@ impl<'a> Batch<'a> {
         self.portal_pin = None;
         self.force = false;
         self.command = 0;
+        let signals = self.signals();
         let result = if !self.attached { Ok((0,0)) }
         else if self.invalid {
             self.db.as_mut().ok_or_else(missing).and_then(|db| db.end_batch(false)).map(|_| (0,0))
@@ -594,6 +607,12 @@ impl<'a> Batch<'a> {
                 if matches!(e.code,"08007"|"58030"|"55000"|"XX001") { root.offline = true; }
             }
         }
+        // Only committed work reaches here. The data is visible by now, and
+        // a writer still holds the installer lease, so listeners hear
+        // commits in order.
+        let (channels, raised) = signals.take();
+        if let Some(channels) = channels { self.space.hub.subscribe(self.settings.pid, channels); }
+        if !raised.is_empty() { self.space.hub.publish(self.settings.pid, &raised); }
         self.abort_ssi();
         self.ddl = false;
         self.vacuum = false;
@@ -639,6 +658,9 @@ impl<'a> Batch<'a> {
 impl Drop for Batch<'_> {
     fn drop(&mut self) {
         if let Err(e) = self.finish(false,None) { eprintln!("rattled: disconnect rollback: {}", e.message); }
+        // Session locks and channels end with the session.
+        self.space.hub.remove(self.settings.pid);
+        self.space.locks.unlock_all(self.settings.pid);
     }
 }
 

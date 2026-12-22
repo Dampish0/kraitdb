@@ -232,6 +232,8 @@ def schedules():
     yield from cursors()
     yield from xids()
     yield from waits()
+    yield from advisory()
+    yield from notifications()
     yield from serializable()
 
 
@@ -467,6 +469,75 @@ def waits():
         ("r", "commit"), ("s", "@drain"), ("s", "rollback")]
 
 
+def advisory():
+    """Advisory locks: waiting never holds up writers or the holder, and
+    deadlocks are found across advisory, row and table locks."""
+    lock = "select pg_advisory_lock(4242,1)"
+    xact = "select pg_advisory_xact_lock(4242,1)"
+    unlock = "select pg_advisory_unlock(4242,1)"
+    events = ("select wait_event_type,wait_event,state from pg_stat_activity where wait_event_type='Lock' "
+              "and datname=current_database()")
+    table = ("select classid,objid,objsubid,mode,granted from pg_locks where locktype='advisory' "
+             "and database=(select oid from pg_database where datname=current_database()) order by 1,2,3,4,5")
+    write = "update iso_pair set v=v+0 where k=2"
+    patient, quick = "set deadlock_timeout='10s'", "set deadlock_timeout='100ms'"
+    yield "advisory/wait", [("r", lock), ("s", "@wait " + lock), ("m", events), ("m", table),
+        ("r", unlock), ("s", "@drain"), ("m", table), ("s", unlock), ("s", unlock)]
+    yield "advisory/writer_waits", [("w", "begin"), ("w", "update iso_pair set v=v+0 where k=1"), ("r", lock),
+        ("w", "@wait " + xact), ("r", write), ("s", write), ("s", "insert into iso_pair values(5,0,'x')"),
+        ("r", unlock), ("w", "@drain"), ("s", "select pg_try_advisory_lock(4242,1)"), ("w", "commit"),
+        ("s", "select pg_try_advisory_lock(4242,1)")]
+    yield "advisory/holder_ddl", [("r", lock), ("s", "@wait " + lock), ("r", "create table iso_adv(a int)"),
+        ("r", "drop table iso_adv"), ("r", unlock), ("s", "@drain")]
+    yield "advisory/shared", [("r", "select pg_advisory_lock_shared(4242,1)"),
+        ("s", "select pg_advisory_lock_shared(4242,1)"), ("w", "@wait " + lock),
+        ("m", "select pg_try_advisory_lock_shared(4242,1)"), ("m", table),
+        ("r", "select pg_advisory_unlock_shared(4242,1)"), ("s", "select pg_advisory_unlock_shared(4242,1)"),
+        ("w", "@drain"), ("m", table)]
+    yield "advisory/timeouts", [("r", lock), ("s", "set lock_timeout='20ms'"), ("s", lock),
+        ("s", "set lock_timeout=0"), ("s", "set statement_timeout='20ms'"), ("s", xact), ("m", table)]
+    yield "advisory/disconnect", [("r", "begin"), ("r", lock), ("r", "select pg_advisory_xact_lock(4242,2)"),
+        ("s", "@wait " + lock), ("r", "@disconnect"), ("s", "@drain"),
+        ("s", "select pg_try_advisory_lock(4242,2)")]
+    yield "deadlock/advisory", [("r", patient), ("s", quick), ("r", "begin"), ("s", "begin"), ("r", xact),
+        ("s", "select pg_advisory_xact_lock(4242,2)"), ("r", "@wait select pg_advisory_xact_lock(4242,2)"),
+        ("s", xact), ("r", "@drain"), ("s", "rollback"), ("r", "commit"), ("m", table)]
+    yield "deadlock/row", [("r", patient), ("s", quick), ("r", "begin"), ("s", "begin"),
+        ("r", "update iso_pair set v=v+1 where k=1"), ("s", xact), ("r", "@wait " + xact),
+        ("s", "update iso_pair set v=v+1 where k=1"), ("r", "@drain"), ("s", "rollback"), ("r", "rollback")]
+    yield "deadlock/table", [("r", patient), ("s", quick), ("r", lock), ("r", "begin"), ("s", "begin"),
+        ("s", "lock table iso_a"), ("r", "@wait lock table iso_a"), ("s", xact), ("r", "@drain"),
+        ("s", "rollback"), ("r", "rollback"), ("r", unlock)]
+
+
+def notifications():
+    """LISTEN and NOTIFY between sessions. "@notification" reads what an idle
+    session is sent without asking."""
+    listen = "listen iso"
+    got = "@notification"
+    yield "notify/commit_order", [("r", listen), ("s", "begin"), ("s", "notify iso,'s'"), ("w", "begin"),
+        ("w", "notify iso,'w'"), ("w", "commit"), ("r", got), ("s", "commit"), ("r", got)]
+    yield "notify/visible", [("r", listen), ("w", "begin"), ("w", "update iso_pair set v=41 where k=1"),
+        ("w", "notify iso,'changed'"), ("r", "select v from iso_pair where k=1"), ("w", "commit"), ("r", got),
+        ("r", "select v from iso_pair where k=1")]
+    yield "notify/rollback", [("r", listen), ("s", "begin"), ("s", "notify iso,'undone'"), ("s", "rollback"),
+        ("s", "begin"), ("s", "notify iso,'kept'"), ("s", "savepoint x"), ("s", "notify iso,'undone'"),
+        ("s", "rollback to x"), ("s", "commit"), ("r", got), ("s", "notify iso,'last'"), ("r", got)]
+    yield "notify/in_block", [("r", listen), ("r", "begin"), ("s", "notify iso,'one'"),
+        ("s", "notify iso,'two'"), ("r", "select 1"), ("r", "commit"), ("r", "select 1")]
+    yield "notify/failed_block", [("r", listen), ("r", "begin"), ("s", "notify iso,'one'"), ("r", "select 1/0"),
+        ("r", "select 1"), ("r", "rollback")]
+    yield "notify/unlisten", [("r", listen), ("r", "begin"), ("s", "notify iso,'dropped'"), ("r", "unlisten *"),
+        ("r", "commit"), ("s", "notify iso,'unheard'"), ("r", "select 1")]
+    yield "notify/all_listeners", [("r", listen), ("s", listen), ("w", "listen other"),
+        ("s", "notify iso,'mine'"), ("r", got), ("w", "select 1")]
+    yield "notify/late_listener", [("r", "begin"), ("r", listen), ("s", "notify iso,'early'"), ("r", "commit"),
+        ("s", "notify iso,'late'"), ("r", got)]
+    yield "notify/waiting", [("r", listen), ("r", "begin"), ("s", "begin"),
+        ("s", "update iso_pair set v=v+0 where k=1"), ("r", "@wait update iso_pair set v=v+0 where k=1"),
+        ("w", "notify iso,'while waiting'"), ("s", "commit"), ("r", "@drain"), ("r", "commit")]
+
+
 def run(conn, sql):
     if sql == "@disconnect":
         conn.sock.close()
@@ -476,6 +547,10 @@ def run(conn, sql):
         result = list(transcript(conn, frames + [sync]))
         assert not any(line.startswith("E ") for line in result), result
         return result
+    if sql == "@notification":
+        kind, r = conn._read_message()
+        assert kind == "A", kind
+        return [sender(conn, r.int32()), r.cstring(), r.cstring()]
     result = conn.query(sql)
     rows = []
     for r in result:
@@ -487,7 +562,12 @@ def run(conn, sql):
             rows.append(r.rows if r.columns else r.tag)
     if sql == BALANCE:
         assert rows == [[["100"]]], rows
-    return [result.status, rows]
+    heard = [[sender(conn, pid), channel, payload] for pid, channel, payload in result.notifications]
+    return [result.status, rows] + ([heard] if heard else [])
+
+
+def sender(conn, pid):
+    return "self" if pid == conn.backend_pid else "another"
 
 
 def main():

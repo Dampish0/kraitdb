@@ -84,6 +84,7 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("trim_scale",1) => (vec![Numeric],Numeric),
         ("width_bucket",4) => (vec![Numeric,Numeric,Numeric,Int4],Int4),
         ("pg_sleep",1) => (vec![Float8],Text),
+        _ if crate::signals::volatile(name) => return crate::signals::signature(name,n),
         ("now" | "current_timestamp" | "clock_timestamp" | "transaction_timestamp" | "statement_timestamp",0) => (vec![],Timestamptz),
         ("localtimestamp",0) => (vec![],Timestamp),
         ("current_date",0) => (vec![],Date),
@@ -155,6 +156,7 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
             _ => Jsonb(json::Jsonb::build_object(&items)?),
         });
     }
+    if crate::signals::volatile(name) { return db.signal_function(name,a); }
     if a.iter().enumerate().any(|(i,v)| v.is_null() && !(name == "jsonb_set_lax" && i == 2)) { return Ok(Null); }
     match (name,a) {
         ("pg_sleep",[Float8(seconds)]) => {

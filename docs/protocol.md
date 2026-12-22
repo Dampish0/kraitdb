@@ -49,9 +49,9 @@ A pooler hands a session to its next client with `DISCARD ALL`. It returns
 the session to the login role (ending SET SESSION AUTHORIZATION and SET
 ROLE), does RESET ALL, drops every named prepared statement and portal and
 every temporary relation, closes every cursor, and forgets `currval`, `lastval` and cached
-sequence values. Permanent definitions that use a temporary sequence are
-dropped with it (see [sequences](dml.md#sequences)). It commits at once. There is no SQL LISTEN and there
-are no advisory locks, so neither needs releasing. It is refused
+sequence values. It does `UNLISTEN *` and releases the session's
+[advisory locks](mvcc.md#advisory-locks). Permanent definitions that use a temporary sequence are
+dropped with it (see [sequences](dml.md#sequences)). It commits at once. It is refused
 with 25001 in a transaction block, a query of several statements, a
 function, and after another Execute in the same pipeline.
 
@@ -61,6 +61,30 @@ temporary relations but not sequence values. No ownership check applies.
 `DISCARD PLANS` is accepted and does nothing, as there are no cached
 generic plans. A DISCARD from a session without temporary relations does
 not wait for the writer lock.
+
+## Notifications
+
+`LISTEN name`, `UNLISTEN name | *`, `NOTIFY name [, 'payload']`,
+`pg_notify(channel, payload)` and `pg_listening_channels()` follow PostgreSQL
+17. All are transactional: LISTEN and UNLISTEN take effect at commit, and a
+notification is delivered only if its transaction commits, after the data is
+visible and in commit order. ROLLBACK and ROLLBACK TO drop what they undo.
+The same channel and payload twice in one transaction is delivered once.
+Channels belong to a database. A channel name is shorter than 64 bytes and a
+payload shorter than 8000. On a standby LISTEN and NOTIFY give 25006.
+Nothing is written to disk and nothing is replicated.
+
+Delivery is a `NotificationResponse` carrying the sender's process ID, the
+channel and the payload. An idle session is sent it within about 10 ms,
+without asking. A session in a transaction block is sent it when the block
+ends, before ReadyForQuery. A session that listens to a channel also gets its
+own notifications.
+
+At most 16 MB may wait for one session, and each notification counts its two
+strings and 64 bytes. A session that goes over is ended with FATAL 54000, so
+one that doesn't read can't slow the others or grow memory without bound. A
+session whose client takes no bytes for 30 s while notifications are written
+to it is closed. One transaction may raise 64 MB of notifications.
 
 ## Transactions
 

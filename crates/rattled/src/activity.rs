@@ -32,6 +32,34 @@ pub fn monitor(text: &str) -> bool {
     monitor && from == source
 }
 
+/// A SELECT of nothing but advisory lock calls on constants or their hashes reads no
+/// relation, so it skips the schema lock too: a waiter for a lock must not
+/// block the DDL of the lock's holder, nor the holder's unlock wait behind
+/// a queued DDL statement.
+pub fn advisory(text: &str) -> bool {
+    use sql::lexer::TokenKind;
+    let Ok(tokens) = sql::lexer::tokenize(text) else { return false; };
+    let mut calls = false;
+    let mut alias = false;
+    for token in tokens {
+        match token.kind {
+            TokenKind::Word { .. } if alias => alias = false,
+            TokenKind::Word { text, .. } => match text.as_str() {
+                "pg_advisory_lock" | "pg_advisory_lock_shared" | "pg_try_advisory_lock"
+                | "pg_try_advisory_lock_shared" | "pg_advisory_unlock" | "pg_advisory_unlock_shared"
+                | "pg_advisory_unlock_all" | "pg_advisory_xact_lock" | "pg_advisory_xact_lock_shared"
+                | "pg_try_advisory_xact_lock" | "pg_try_advisory_xact_lock_shared" => calls = true,
+                "as" => alias = true,
+                "select" | "pg_catalog" | "cast" | "bigint" | "int" | "integer" | "int4" | "int8" => {}
+                "hashtext" | "hashtextextended" | "text" => {}
+                _ => return false,
+            },
+            _ => {}
+        }
+    }
+    calls
+}
+
 struct Backend {
     row: Activity,
     admin: bool,

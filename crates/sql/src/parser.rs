@@ -7,6 +7,7 @@
 //! dropped recursively.
 
 mod cursor;
+mod notify;
 mod ddl;
 mod define;
 mod dml;
@@ -61,9 +62,9 @@ fn is_unsupported_statement(w: &str) -> bool {
         w,
         "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "cluster" | "comment" | "copy"
             | "deallocate" | "discard" | "do" | "execute" | "explain" | "grant" | "import"
-            | "listen" | "load" | "lock" | "notify" | "prepare" | "reassign" | "refresh"
+            | "load" | "lock" | "prepare" | "reassign" | "refresh"
             | "reindex" | "release" | "reset" | "revoke" | "savepoint" | "security" | "set" | "show" | "truncate"
-            | "unlisten" | "vacuum"
+            | "vacuum"
     )
 }
 
@@ -562,6 +563,9 @@ impl<'a> Parser<'a> {
             }
             "select" => self.select().map(Statement::Select),
             "declare" => self.declare_cursor(),
+            "listen" => self.listen_statement(),
+            "unlisten" => self.unlisten_statement(),
+            "notify" => self.notify_statement(),
             "fetch" | "move" => self.fetch_cursor(word == "move"),
             "close" => self.close_cursor(),
             "table" => {

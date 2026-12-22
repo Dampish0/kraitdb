@@ -11,7 +11,14 @@ pub enum Resource {
     Table(u32),
     Row(u32,u64,u64),
     Key(u32,Vec<u8>),
+    /// An advisory lock as pg_locks shows it: classid, objid and objsubid
+    /// (1 for one bigint key, 2 for two int keys).
+    Advisory(u32,u32,u8),
 }
+
+/// The most advisory locks one session may hold in each scope, so that a
+/// client can't grow the lock table without bound.
+pub const MAX_ADVISORY: usize = 100_000;
 
 // Table modes in PostgreSQL lock number order (zero based). Row modes
 // use the same four conflict sets as these particular table modes.
@@ -86,6 +93,11 @@ impl Queue {
 struct State {
     queues: BTreeMap<Resource,Queue>,
     history: BTreeMap<u32,Vec<(Resource,u8)>>,
+    /// Advisory locks held until released, with how often each was taken.
+    /// A grant stays in `held` while this or `history` still has it.
+    session: BTreeMap<u32,BTreeMap<(Resource,u8),u64>>,
+    /// The advisory grants in `history`, so finding one doesn't scan it.
+    xact: BTreeMap<u32,BTreeSet<(Resource,u8)>>,
     waiting: BTreeMap<u32,(Resource,u8,Arc<Condvar>)>,
     /// Transaction IDs of sessions that have one, for pg_locks.
     xids: BTreeMap<u32,u64>,
@@ -107,6 +119,37 @@ impl State {
             }
         }
         false
+    }
+
+    /// Record a grant to `pid`, or a further advisory hold of one it has.
+    fn hold(&mut self,pid:u32,r:&Resource,mode:u8,session:bool) {
+        let q = self.queues.entry(r.clone()).or_default();
+        if !q.held.contains(&(pid,mode)) { q.held.push((pid,mode)); }
+        if session {
+            let count = self.session.entry(pid).or_default().entry((r.clone(),mode)).or_insert(0);
+            *count = count.saturating_add(1);
+        } else if !matches!(r,Resource::Advisory(..)) || self.xact.entry(pid).or_default().insert((r.clone(),mode)) {
+            self.history.entry(pid).or_default().push((r.clone(),mode));
+        }
+    }
+
+    /// Give up one transaction grant, unless the session holds it too.
+    fn release(&mut self,r:&Resource,pid:u32,mode:u8) {
+        if matches!(r,Resource::Advisory(..)) {
+            if let Some(set) = self.xact.get_mut(&pid) {
+                set.remove(&(r.clone(),mode));
+                if set.is_empty() { self.xact.remove(&pid); }
+            }
+            if self.session.get(&pid).map_or(false,|held| held.contains_key(&(r.clone(),mode))) { return; }
+        }
+        self.remove(r,pid,Some(mode));
+    }
+
+    /// Give up a session hold that `session` no longer lists.
+    fn drop_session(&mut self,r:&Resource,pid:u32,mode:u8) {
+        if !self.xact.get(&pid).map_or(false,|set| set.contains(&(r.clone(),mode))) {
+            self.remove(r,pid,Some(mode));
+        }
     }
 
     fn remove(&mut self,r:&Resource,pid:u32,held:Option<u8>) {
@@ -170,9 +213,50 @@ impl Manager {
         let mut state = self.lock();
         if let Some(mut log) = state.history.remove(&pid) {
             while log.len() > mark {
-                if let Some((r,m)) = log.pop() { state.remove(&r,pid,Some(m)); }
+                if let Some((r,m)) = log.pop() { state.release(&r,pid,m); }
             }
             if !log.is_empty() { state.history.insert(pid,log); }
+        }
+    }
+
+    /// Release only the advisory locks taken since `mark`: what rolling back
+    /// to a savepoint undoes for the writer that keeps its other locks.
+    pub fn rewind_advisory(&self,pid:u32,mark:usize) {
+        let mut state = self.lock();
+        if let Some(mut log) = state.history.remove(&pid) {
+            let mut kept = Vec::new();
+            while log.len() > mark {
+                match log.pop() {
+                    Some((r,m)) if matches!(r,Resource::Advisory(..)) => state.release(&r,pid,m),
+                    Some(other) => kept.push(other),
+                    None => break,
+                }
+            }
+            while let Some(entry) = kept.pop() { log.push(entry); }
+            if !log.is_empty() { state.history.insert(pid,log); }
+        }
+    }
+
+    /// Undo one session-level advisory hold. False if `pid` had none.
+    pub fn unlock(&self,pid:u32,r:&Resource,mode:u8) -> bool {
+        let mut state = self.lock();
+        let key = (r.clone(),mode);
+        let Some(held) = state.session.get_mut(&pid) else { return false };
+        let Some(count) = held.get_mut(&key) else { return false };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            held.remove(&key);
+            if held.is_empty() { state.session.remove(&pid); }
+            state.drop_session(r,pid,mode);
+        }
+        true
+    }
+
+    /// Release every session-level advisory lock of `pid`.
+    pub fn unlock_all(&self,pid:u32) {
+        let mut state = self.lock();
+        if let Some(held) = state.session.remove(&pid) {
+            for (r,m) in held.keys() { state.drop_session(r,pid,*m); }
         }
     }
 
@@ -205,18 +289,40 @@ pub struct Client {
 }
 
 impl Client {
+    /// Take a lock until the transaction ends or rolls back past it.
     pub fn acquire(&self,r:Resource,mode:u8,how:u8,table:&str) -> Result<bool,SqlError> {
+        self.request(r,mode,how,table,false)
+    }
+
+    /// Take an advisory lock that stays until it is unlocked as often as it
+    /// was taken, or the session ends.
+    pub fn acquire_session(&self,r:Resource,mode:u8,how:u8,table:&str) -> Result<bool,SqlError> {
+        self.request(r,mode,how,table,true)
+    }
+
+    fn request(&self,r:Resource,mode:u8,how:u8,table:&str,session:bool) -> Result<bool,SqlError> {
         let mut state = self.manager.lock();
+        let advisory = matches!(r,Resource::Advisory(..));
+        if advisory {
+            let held = if session { state.session.get(&self.pid).map_or(0,BTreeMap::len) }
+                else { state.xact.get(&self.pid).map_or(0,BTreeSet::len) };
+            if held >= MAX_ADVISORY {
+                return Err(SqlError::new("53200","out of shared memory".to_string())
+                    .with_hint("You might need to increase \"max_locks_per_transaction\".".to_string()));
+            }
+        }
         let q = state.queues.entry(r.clone()).or_default();
         // Tuple and key grants are converted in place: an existing grant
         // satisfies an equal or weaker request, and a stronger request is
         // queued as a conversion that keeps the weaker grant meanwhile.
         // Table modes stay separate entries, as pg_locks reports them.
         let tuple = matches!(r,Resource::Row(..)|Resource::Key(..));
-        if q.held.iter().any(|&(p,h)| p==self.pid && (h==mode || tuple && covers(h,mode))) { return Ok(true); }
+        if q.held.iter().any(|&(p,h)| p==self.pid && (h==mode || tuple && covers(h,mode))) {
+            if advisory { state.hold(self.pid,&r,mode,session); }
+            return Ok(true);
+        }
         if q.blockers(self.pid,mode).is_empty() {
-            q.held.push((self.pid,mode));
-            state.history.entry(self.pid).or_default().push((r,mode));
+            state.hold(self.pid,&r,mode,session);
             return Ok(true);
         }
         if how == SKIP { return Ok(false); }
@@ -247,17 +353,15 @@ impl Client {
                 if others.is_empty() { return Ok(true); }
                 if elapsed >= Duration::from_millis(self.deadlock) && state.cycle(self.pid) {
                     return Err(SqlError::new("40P01","deadlock detected".to_string()).with_detail(
-                        format!("Process {} waits for {} on relation {}; blocked by process {}.",
-                            self.pid,name(mode),table,others.first().copied().unwrap_or(0))));
+                        format!("Process {} waits for {} on {} {}; blocked by process {}.",
+                            self.pid,name(mode),if advisory {"advisory lock"} else {"relation"},table,
+                            others.first().copied().unwrap_or(0))));
                 }
                 Ok(false)
             });
             if matches!(result,Ok(false)) { continue; }
             state.waiting.remove(&self.pid);
-            if result.is_ok() {
-                state.queues.entry(r.clone()).or_default().held.push((self.pid,mode));
-                state.history.entry(self.pid).or_default().push((r.clone(),mode));
-            }
+            if result.is_ok() { state.hold(self.pid,&r,mode,session); }
             state.remove(&r,self.pid,None);
             return result;
         }
@@ -301,6 +405,32 @@ mod tests {
         m.rewind(1,mark);
         assert!(matches!(b.acquire(r.clone(),KEY_SHARE,SKIP,"t"),Ok(true)));
         assert!(matches!(b.acquire(r,SHARE,SKIP,"t"),Ok(false)));
+    }
+
+    #[test]
+    fn advisory_scopes() {
+        let m = Arc::new(Manager::default());
+        let a = Client { manager:m.clone(),pid:1,timeout:0,deadlock:10,repeatable:false,check:None };
+        let b = Client { pid:2,..a.clone() };
+        let r = Resource::Advisory(0,1,1);
+        let free = |m:&Manager| { let ok = matches!(b.acquire(r.clone(),UPDATE,SKIP,""),Ok(true)); m.end(2); ok };
+        assert!(matches!(a.acquire_session(r.clone(),UPDATE,WAIT,""),Ok(true)));
+        assert!(matches!(a.acquire_session(r.clone(),UPDATE,WAIT,""),Ok(true)));
+        assert!(matches!(a.acquire(r.clone(),UPDATE,WAIT,""),Ok(true)));
+        // Unlocking the session holds keeps the transaction's.
+        assert!(m.unlock(1,&r,UPDATE));
+        assert!(m.unlock(1,&r,UPDATE));
+        assert!(!m.unlock(1,&r,UPDATE));
+        assert!(!free(&m));
+        m.end(1);
+        assert!(free(&m));
+        // And the end of a transaction keeps the session's.
+        assert!(matches!(a.acquire(r.clone(),UPDATE,WAIT,""),Ok(true)));
+        assert!(matches!(a.acquire_session(r.clone(),UPDATE,WAIT,""),Ok(true)));
+        m.end(1);
+        assert!(!free(&m));
+        m.unlock_all(1);
+        assert!(free(&m));
     }
 
     #[test]

@@ -46,6 +46,12 @@ pub enum Statement {
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
     Deallocate(Option<String>),
+    /// `LISTEN channel`.
+    Listen(String),
+    /// `UNLISTEN channel`, or `UNLISTEN *` (`None`).
+    Unlisten(Option<String>),
+    /// `NOTIFY channel [, 'payload']`.
+    Notify(String, String),
     /// `DISCARD`: forget part of the session's state.
     Discard(Discard),
     /// SQL `DECLARE name ... CURSOR ... FOR query`.

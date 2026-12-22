@@ -1242,3 +1242,71 @@ Z 49
 -- cursor cleanup
 C 44524f50205441424c4500
 Z 49
+-- listen
+1
+t 0000
+n
+2
+C 4c495354454e00
+Z 49
+-- notify simple
+C 4e4f5449465900
+A self 'proto_channel' 'simple'
+Z 49
+-- notify extended
+1
+t 0000
+n
+2
+C 4e4f5449465900
+A self 'proto_channel' 'extended'
+Z 49
+-- notify pipeline
+1
+2
+D 000100000000
+C 53454c454354203100
+2
+D 000100000000
+C 53454c454354203100
+A self 'proto_channel' 'one'
+A self 'proto_channel' 'two'
+Z 49
+-- listening
+1
+t 0000
+T [('pg_listening_channels', False, 0, 25, -1, -1, 0)]
+2
+D 00010000000d70726f746f5f6368616e6e656c
+C 53454c454354203100
+Z 49
+-- notify block
+C 424547494e00
+C 4e4f5449465900
+Z 54
+-- notify block end
+C 434f4d4d495400
+A self 'proto_channel' 'block'
+Z 49
+-- advisory void
+1
+t 0003000000140000001700000017
+T [('pg_advisory_lock', False, 0, 2278, 4, -1, 0), ('pg_try_advisory_lock', False, 0, 16, 1, -1, 0)]
+2
+T [('pg_advisory_lock', False, 0, 2278, 4, -1, 0), ('pg_try_advisory_lock', False, 0, 16, 1, -1, 0)]
+D 0002000000000000000174
+C 53454c454354203100
+Z 49
+-- advisory unlock
+1
+2
+N {'S': 'WARNING', 'C': '01000', 'M': "you don't own a lock of type ExclusiveLock"}
+D 000200000001010000000100
+C 53454c454354203100
+Z 49
+-- unlisten
+C 554e4c495354454e00
+T [('pg_advisory_unlock_all', False, 0, 2278, 4, -1, 0)]
+D 000100000000
+C 53454c454354203100
+Z 49

@@ -59,6 +59,8 @@ mod maintain;
 mod merge;
 mod cursors;
 pub use cursors::Cursors;
+mod signals;
+pub use signals::Signals;
 mod statements;
 mod functions;
 mod scalar;
@@ -173,7 +175,7 @@ pub struct Engine {
     implicit_block: bool,
     changes: RefCell<changes::Changes>,
     timing: constraints::Timing,
-    savepoints: Vec<(String, store::Mark, Settings, constraints::Timing, u64)>,
+    savepoints: Vec<(String, store::Mark, Settings, constraints::Timing, (u64, signals::Mark))>,
     /// Rebuild the derived catalog before another statement after undo.
     stale: bool,
     dirty: bool,

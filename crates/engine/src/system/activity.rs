@@ -3,7 +3,9 @@
 use super::*;
 
 /// One pg_locks row.
-pub(crate) struct LockRow { pub(crate) database: u32, pub(crate) kind: &'static str, pub(crate) rel: Option<u32>, pub(crate) slot: Option<i32>, pub(crate) xid: Option<u64>, pub(crate) pid: u32, pub(crate) mode: u8, pub(crate) granted: bool }
+pub(crate) struct LockRow { pub(crate) database: u32, pub(crate) kind: &'static str, pub(crate) rel: Option<u32>, pub(crate) slot: Option<i32>, pub(crate) xid: Option<u64>, pub(crate) pid: u32, pub(crate) mode: u8, pub(crate) granted: bool,
+    /// classid, objid and objsubid of an advisory lock.
+    pub(crate) advisory: Option<(u32,u32,u8)> }
 
 impl Engine {
     /// Sessions waiting in the row/table lock manager, with PostgreSQL's
@@ -38,7 +40,7 @@ impl Engine {
         let xids = manager.xids();
         let xid_of = |pid: u32| xids.iter().find(|(p,_)| *p == pid).map(|(_,x)| *x);
         for &(pid,xid) in &xids {
-            out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: Some(xid), pid, mode: 6 /* ExclusiveLock */, granted: true });
+            out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: Some(xid), pid, mode: 6 /* ExclusiveLock */, granted: true, advisory: None });
         }
         let report = manager.report();
         let mut first: Vec<locks::Resource> = Vec::new();
@@ -46,7 +48,7 @@ impl Engine {
             let (pid,mode,granted) = (*pid,*mode,*granted);
             match resource {
                 Schema | Writers => {}
-                Table(oid) => out.push(LockRow { database, kind: "relation", rel: Some(*oid), slot: None, xid: None, pid, mode, granted }),
+                Table(oid) => out.push(LockRow { database, kind: "relation", rel: Some(*oid), slot: None, xid: None, pid, mode, granted, advisory: None }),
                 Row(oid,_,n) if !granted => {
                     let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);
                     // Tuple lock strength: key share, share, no key update, update.
@@ -54,23 +56,24 @@ impl Engine {
                     let slot = i32::try_from(*n).ok();
                     if holder.is_some() && !first.contains(resource) {
                         first.push(resource.clone());
-                        out.push(LockRow { database, kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: true });
-                        out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false });
+                        out.push(LockRow { database, kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: true, advisory: None });
+                        out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false, advisory: None });
                     } else {
-                        out.push(LockRow { database, kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: false });
+                        out.push(LockRow { database, kind: "tuple", rel: Some(*oid), slot, xid: None, pid, mode: tuple, granted: false, advisory: None });
                     }
                 }
                 Key(..) if !granted => {
                     let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);
-                    out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false });
+                    out.push(LockRow { database, kind: "transactionid", rel: None, slot: None, xid: holder.and_then(|h| xid_of(h)), pid, mode: locks::SHARE, granted: false, advisory: None });
                 }
                 Row(..) | Key(..) => {}
+                Advisory(class,object,sub) => out.push(LockRow { database, kind: "advisory", rel: None, slot: None, xid: None, pid, mode, granted, advisory: Some((*class,*object,*sub)) }),
             }
         }
         for pred in manager.ssi.report() {
             let slot = pred.slot.and_then(|n| i32::try_from(n).ok());
             let kind = if slot.is_some() { "tuple" } else { "relation" };
-            out.push(LockRow { database, kind, rel: Some(pred.rel), slot, xid: None, pid: pred.pid, mode: locks::SI_READ, granted: true });
+            out.push(LockRow { database, kind, rel: Some(pred.rel), slot, xid: None, pid: pred.pid, mode: locks::SI_READ, granted: true, advisory: None });
         }
     }
 

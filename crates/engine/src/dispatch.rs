@@ -21,6 +21,7 @@ impl Engine {
         let mark = self.tx()?.mark();
         let announced = exclusion::mark(self);
         let opened = self.temporary.cursors.mark();
+        let signalled = self.temporary.signals.mark();
         // A reader's write denial reruns the statement, fetches and all.
         let positions = if self.tx()?.read_view() { self.temporary.cursors.save() } else { None };
         if matches!(statement, Statement::Commit | Statement::Rollback) {
@@ -35,6 +36,7 @@ impl Engine {
         }
         let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite
             | Statement::Fetch { .. } | Statement::CloseCursor(_)
+            | Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..)
             | Statement::Discard(sql::Discard::Plans | sql::Discard::Sequences));
         self.dirty |= writes;
         let mut result = self.run(statement).and_then(|result| {
@@ -63,6 +65,8 @@ impl Engine {
             }
             exclusion::rewind(self,announced);
             self.temporary.cursors.rewind(opened);
+            self.temporary.signals.rewind(signalled);
+            if self.snapshot_denied() { self.temporary.signals.revert(signalled); }
             if let Some(saved) = positions.filter(|_| self.snapshot_denied()) { self.temporary.cursors.restore(saved); }
         }
         if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
@@ -181,6 +185,7 @@ impl Engine {
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
             Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
             Statement::Discard(what) => self.discard(*what),
+            Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..) => self.listen_command(statement),
             Statement::DeclareCursor(d) => self.declare_cursor(d),
             Statement::Fetch { name, direction, is_move } => self.temporary.cursors.fetch(name, *direction, *is_move),
             Statement::CloseCursor(name) => self.close_cursor(name.as_deref()),

@@ -279,7 +279,9 @@ impl Engine {
                 for l in self.pg_locks()? {
                     let xid = l.xid.and_then(|x| i64::try_from(x).ok()).map(Value::Int8).unwrap_or(N);
                     rows.push(&[("locktype",text(l.kind)),
-                        ("database",if l.rel.is_some() {id(l.database)} else {N}),
+                        ("database",if l.rel.is_some() || l.advisory.is_some() {id(l.database)} else {N}),
+                        ("classid",l.advisory.map_or(N,|a| id(a.0))),("objid",l.advisory.map_or(N,|a| id(a.1))),
+                        ("objsubid",l.advisory.map_or(N,|a| I(i32::from(a.2)))),
                         ("relation",l.rel.map(id).unwrap_or(N)),("page",l.slot.map(I).unwrap_or(N)),
                         ("transactionid",xid),("pid",I(l.pid as i32)),("mode",text(locks::name(l.mode))),
                         ("granted",B(l.granted)),("fastpath",B(false))]);

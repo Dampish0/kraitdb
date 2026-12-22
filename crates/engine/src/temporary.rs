@@ -22,6 +22,8 @@ pub struct Temporary {
     pub(super) referenced: std::cell::Cell<bool>,
     /// Open cursors, which travel with the session like temporary objects.
     pub(super) cursors: cursors::Cursors,
+    /// Listened channels, pending notifications and advisory locks.
+    pub(super) signals: signals::Signals,
 }
 
 impl Temporary {
@@ -31,6 +33,7 @@ impl Temporary {
     /// that it has to run `DISCARD TEMP`.
     pub fn referenced(&self) -> bool { self.referenced.get() }
     pub fn cursors(&self) -> cursors::Cursors { self.cursors.clone() }
+    pub fn signals(&self) -> signals::Signals { self.signals.clone() }
 }
 
 /// The first session-private allocation is always the namespace.
@@ -129,6 +132,7 @@ impl Engine {
             sql::Discard::All => {
                 self.standalone("DISCARD ALL")?;
                 self.temporary.cursors.close_all();
+                self.discard_signals()?;
                 self.reset_authorization();
                 self.settings.run("reset","all",None)?;
                 self.discard_sequences()?;

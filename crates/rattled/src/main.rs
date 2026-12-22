@@ -1,6 +1,7 @@
 //! rattled, the rattleDB server. Each connection owns a session and shares one durable store.
 
 mod activity;
+mod notify;
 mod admission;
 mod batch;
 mod spaces;

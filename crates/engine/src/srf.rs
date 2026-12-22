@@ -17,7 +17,7 @@ pub fn supported(name: &str) -> bool {
     matches!(name, "pg_partition_ancestors" | "regexp_matches" | "regexp_split_to_table" | "jsonb_path_query" |
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
-        "jsonb_array_elements" | "jsonb_array_elements_text")
+        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels")
 }
 
 /// The value a FROM item of functions has where its name stands for it.
@@ -117,6 +117,7 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("generate_subscripts",2 | 3) if first.element().is_some() =>
             (vec![first,Int4,Bool],vec![(alias,Int4)]),
         ("string_to_table",2 | 3) => (vec![Text;n],vec![(alias,Text)]),
+        ("pg_listening_channels",0) => (vec![],vec![(alias,Text)]),
         ("pg_partition_ancestors",1) => (vec![Int8],vec![(alias,Int8)]),
         ("aclexplode",1) => (vec![Array(25)],vec![("grantor",Int8),("grantee",Int8),("privilege_type",Text),("is_grantable",Bool)]),
         ("pg_options_to_table",1) => (vec![Array(25)],vec![("option_name",Text),("option_value",Text)]),
@@ -214,6 +215,7 @@ impl Function {
             // PostgreSQL returns no ancestors for a non-partitioned table.
             ("aclexplode",[Array(_,a)]) => grants::explode(db,a)?,
             ("pg_partition_ancestors",_) => Vec::new(),
+            ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => series(db,&args)?,
             ("unnest",_) => crate::arrays::unnest(&args)?,
             ("generate_subscripts",[Array(_,a),Int4(d),..]) => a.generate_subscripts(*d,
