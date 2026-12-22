@@ -8,6 +8,8 @@ pub use fts;
 pub mod spans;
 pub mod arrays;
 pub use builtins::uuid::Uuid;
+pub use builtins::bits::{Bits, fit as fit_bits, MAX_BITS};
+pub use builtins::hstore::Hstore;
 pub use net::{Inet, Kind as NetKind, MacAddr, MacAddr8};
 pub use array::Array;
 mod ops;
@@ -18,6 +20,7 @@ pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, O
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};
+pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
 pub use text::{format_in, format_json, format_text, parse_in, parse_text, settled};
@@ -81,6 +84,12 @@ pub enum Type {
     Regconfig,
     /// A text search dictionary, by name.
     Regdictionary,
+    /// `bit(n)`, a string of exactly `n` bits.
+    Bit,
+    /// `bit varying(n)`.
+    Varbit,
+    /// The hstore extension's set of key and value pairs.
+    Hstore,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -94,11 +103,14 @@ impl Type {
             Type::Bytea => (17, 1001, -1, "bytea", "bytea", "_bytea", "bytea[]"),
             Type::Tid => (27, 1010, 6, "tid", "tid", "_tid", "tid[]"),
             Type::Xid => (28, 1011, 4, "xid", "xid", "_xid", "xid[]"),
+            Type::Bit => (1560, 1561, -1, "bit", "bit", "_bit", "bit[]"),
+            Type::Varbit => (1562, 1563, -1, "varbit", "bit varying", "_varbit", "bit varying[]"),
             Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
             Type::Text => (25, 1009, -1, "text", "text", "_text", "text[]"),
             Type::Citext => (15500, 15501, -1, "citext", "citext", "_citext", "citext[]"),
+            Type::Hstore => (15502, 15503, -1, "hstore", "hstore", "_hstore", "hstore[]"),
             Type::Json => (114, 199, -1, "json", "json", "_json", "json[]"),
             Type::Cidr => (650, 651, -1, "cidr", "cidr", "_cidr", "cidr[]"),
             Type::Float4 => (700, 1021, 4, "float4", "real", "_float4", "real[]"),
@@ -183,9 +195,12 @@ impl Type {
             1184 => Type::Timestamptz,
             1186 => Type::Interval,
             1266 => Type::Timetz,
+            1560 => Type::Bit,
+            1562 => Type::Varbit,
             1700 => Type::Numeric,
             2950 => Type::Uuid,
             15500 => Type::Citext,
+            15502 => Type::Hstore,
             3614 => Type::TsVector,
             3615 => Type::TsQuery,
             3734 => Type::Regconfig,
@@ -247,6 +262,8 @@ impl Type {
             1185 => Some(Type::Array(1184)),
             1187 => Some(Type::Array(1186)),
             1270 => Some(Type::Array(1266)),
+            1561 => Some(Type::Array(1560)),
+            1563 => Some(Type::Array(1562)),
             1231 => Some(Type::Array(1700)),
             2951 => Some(Type::Array(2950)),
             3643 => Some(Type::Array(3614)),
@@ -256,6 +273,7 @@ impl Type {
             3807 => Some(Type::Array(3802)),
             3905 => Some(Type::Array(3904)),
             15501 => Some(Type::Array(15500)),
+            15503 => Some(Type::Array(15502)),
             3907 => Some(Type::Array(3906)),
             3909 => Some(Type::Array(3908)),
             3911 => Some(Type::Array(3910)),
@@ -277,6 +295,9 @@ impl Type {
     pub fn is_text(self) -> bool {
         matches!(self, Type::Text | Type::Varchar | Type::Bpchar | Type::Citext | Type::Unknown)
     }
+
+    /// Whether the type is `bit` or `bit varying`.
+    pub fn is_bits(self) -> bool { matches!(self, Type::Bit | Type::Varbit) }
 
     /// Whether the type is a number.
     pub fn is_numeric(self) -> bool {
@@ -306,6 +327,7 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "text" => Type::Text,
         // The engine hides it until the extension is installed.
         "citext" => Type::Citext,
+        "hstore" => Type::Hstore,
         "character" | "char" | "bpchar" => Type::Bpchar,
         "varchar" | "character varying" => Type::Varchar,
         "numeric" | "decimal" => Type::Numeric,
@@ -332,6 +354,8 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "macaddr" => Type::Macaddr,
         "inet" => Type::Inet,
         "uuid" => Type::Uuid,
+        "bit" => Type::Bit,
+        "bit varying" | "varbit" => Type::Varbit,
         "int4range" => Type::Int4Range,
         "numrange" => Type::NumRange,
         "tsrange" => Type::TsRange,
@@ -344,7 +368,7 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "tstzmultirange" => Type::TstzMulti,
         "datemultirange" => Type::DateMulti,
         "int8multirange" => Type::Int8Multi,
-        "serial" | "bigserial" | "smallserial" | "money" | "bit" | "bit varying" | "varbit"
+        "serial" | "bigserial" | "smallserial" | "money"
         | "xml" | "point" | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
@@ -386,6 +410,9 @@ pub enum Value {
     Cidr(Inet),
     Macaddr(MacAddr),
     Macaddr8(MacAddr8),
+    Bit(Bits),
+    Varbit(Bits),
+    Hstore(Hstore),
     Xid(u32),
     /// Block and 1-based line pointer.
     Tid(u32,u16),

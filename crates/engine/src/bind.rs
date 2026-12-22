@@ -213,7 +213,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
         (Int4, Int8) | (Int4, Float8) | (Int4, Numeric) | (Int8, Float8) | (Int8, Numeric) | (Numeric, Float8)
             | (Date, Timestamp | Timestamptz) | (Timestamp, Timestamptz)
             | (Varchar, Text) | (Text, Varchar) | (Bpchar, Text | Varchar) | (Text | Varchar, Bpchar)
-            | (Citext, Text | Varchar)
+            | (Citext, Text | Varchar) | (Bit, Varbit) | (Varbit, Bit)
     )
 }
 
@@ -229,7 +229,7 @@ fn assignment_cast(from: Type, to: Type) -> bool {
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
+    matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Hstore, Json | Jsonb) | (Array(25), Hstore)) || matches!((from, to), (Int4 | Int8, Bit) | (Bit, Int4 | Int8)) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
 /// A value of an object-name type such as `regclass`, which is held as a
@@ -331,6 +331,16 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
             _ => Err(SqlError::at(codes::SYNTAX_ERROR, String::from("invalid type modifier"), position)),
         };
     }
+    if scalar.is_bits() {
+        let label = scalar.internal_name();
+        return match type_name.modifiers.as_slice() {
+            [] => Ok((ty, None)),
+            [n] if *n < 1 => Err(SqlError::at(codes::INVALID_PARAMETER_VALUE, format!("length for type {} must be at least 1", label), position)),
+            [n] => usize::try_from(*n).ok().filter(|&n| n <= types::MAX_BITS).map(|n| (ty, Some(n))).ok_or_else(||
+                SqlError::at(codes::INVALID_PARAMETER_VALUE, format!("length for type {} cannot exceed {}", label, types::MAX_BITS), position)),
+            _ => Err(SqlError::at(codes::INVALID_PARAMETER_VALUE, String::from("invalid type modifier"), position)),
+        };
+    }
     if !type_name.modifiers.is_empty() {
         return Err(SqlError::at(
             codes::SYNTAX_ERROR,
@@ -346,11 +356,11 @@ pub(crate) fn precision(raw: usize) -> (i32,i32) {
     ((raw >> 16) as i32, ((raw as i32 & 2047) ^ 1024) - 1024)
 }
 
-fn typmod_of(max_length: Option<usize>) -> i32 {
-    match max_length {
-        Some(n) => i32::try_from(n).ok().and_then(|n| n.checked_add(4)).unwrap_or(-1),
-        None => -1,
-    }
+/// PostgreSQL's type modifier: the declared length plus the four bytes of a
+/// value's header, except for bit strings, whose modifier is the length.
+pub(crate) fn typmod_of(ty: Type, max_length: Option<usize>) -> i32 {
+    let header = if ty.element().unwrap_or(ty).is_bits() { 0 } else { 4 };
+    max_length.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(header)).unwrap_or(-1)
 }
 
 /// The name PostgreSQL gives an output column that has no alias (its `FigureColname`), with
@@ -359,6 +369,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
     match &expr.kind {
         ExprKind::Exists(_) => (Some(String::from("exists")), 2),
         ExprKind::ArrayQuery(_) => (Some("array".to_string()),2),
+        ExprKind::Function { name,args,.. } if name == "#collate" => args.first().map(figure_name).unwrap_or((None,0)),
+        ExprKind::Function { name,.. } if name == "#collation_for" => (Some("pg_collation_for".to_string()),2),
         ExprKind::Function { name,.. } if name.starts_with("#field") =>
             (name.strip_prefix("#field").map(|s| s.to_string()),2),
         ExprKind::Function { name,args,.. } if name.starts_with("#get") =>
@@ -376,6 +388,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
         ExprKind::Function { name, .. } if name.starts_with("#json") =>
             crate::json_sql::label(name).map_or((None,0), |n| (Some(n.to_string()),2)),
         ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or(name.as_str(),|p| p.1).to_string()), 2),
+        // A bit string literal is a cast only inside the server.
+        ExprKind::Cast { operand, type_name } if type_name.name == "bit" && operand.position == expr.position => (None, 0),
         ExprKind::Cast { operand, type_name } => {
             let (inner, strength) = figure_name(operand);
             if strength >= 2 {
@@ -468,6 +482,10 @@ pub(super) fn unify(a: Type, b: Type) -> Option<Type> {
     }
     if a.is_text() && b.is_text() {
         return Some(Type::Text);
+    }
+    // Each converts to the other, so the first one stays.
+    if a.is_bits() && b.is_bits() {
+        return Some(a);
     }
     None
 }
@@ -618,10 +636,14 @@ impl<'a> Binder<'a> {
                         Ok(Bound::new(Kind::Neg(Box::new(b)), ty, pos))
                     }
                     UnaryOp::Other(symbol) if symbol == "~" && matches!(b.ty,Type::Int2 | Type::Int4 | Type::Int8 |
-                        Type::Inet | Type::Cidr | Type::Macaddr | Type::Macaddr8) => {
-                        let ty = if b.ty == Type::Cidr { Type::Inet } else { b.ty };
+                        Type::Inet | Type::Cidr | Type::Macaddr | Type::Macaddr8 |
+                        Type::Bit | Type::Varbit) => {
+                        let ty = match b.ty { Type::Cidr => Type::Inet, Type::Varbit => Type::Bit, t => t };
+                        let b = if b.ty == Type::Varbit { self.coerce_implicit(b, ty)? } else { b };
                         crate::scalar::bind(self,"#ext~",vec![b],vec![ty],ty,at)
                     }
+                    UnaryOp::Other(symbol) if matches!(symbol.as_str(),"%%" | "%#") && matches!(b.ty,Type::Hstore | Type::Unknown) =>
+                        crate::hstore_ext::prefix(self,symbol,b,at),
                     UnaryOp::Other(symbol) if symbol == "!!" && matches!(b.ty,Type::TsQuery | Type::Unknown) =>
                         crate::search::negation(self,b,at),
                     UnaryOp::Other(symbol) if symbol == "@" && b.ty.is_numeric() =>
@@ -636,6 +658,7 @@ impl<'a> Binder<'a> {
             ExprKind::Binary { op, left, right } => {
                 let l = self.bind(left)?;
                 let r = self.bind(right)?;
+                if !matches!(op, BinaryOp::And | BinaryOp::Or) { crate::collations::conflict(left, right)?; }
                 self.binary(op, l, r, at, pos)
             }
             ExprKind::IsNull { operand, negated } => {
@@ -774,6 +797,8 @@ impl<'a> Binder<'a> {
                 _ => Err(crate::scalar::bad()),
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
+            ExprKind::Function { name, args, .. } if name == "#collate" => self.collate(args, at),
+            ExprKind::Function { name, args, .. } if name == "#collation_for" => self.collation_for(args, pos),
             ExprKind::Function { name, args, star, distinct } =>
                 self.function(name, args, *star, *distinct, at, pos, &sql::Options::default()),
             ExprKind::Case { operand, whens, else_result } => {
@@ -1036,8 +1061,16 @@ impl<'a> Binder<'a> {
             }
             return Ok(Some(Bound::new(Kind::Call("#named".to_string(),vec![b]),to,pos)));
         }
-        let typmod = typmod_of(max_length);
-        let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric) { max_length } else { None };
+        let typmod = typmod_of(to, max_length);
+        // An integer becomes the rightmost bits, not the first ones.
+        if to == Type::Bit && matches!(b.ty, Type::Int4 | Type::Int8) && coercion == Coercion::Explicit {
+            if let Some(n) = max_length.and_then(|n| i32::try_from(n).ok()) {
+                let (from, n) = (b.ty, Bound::new(Kind::Const(Value::Int4(n)), Type::Int4, pos));
+                let call = crate::scalar::bind(self, "#extint_bit", vec![b, n], vec![from, Type::Int4], to, pos)?;
+                return Ok(Some(Bound { typmod, ..call }));
+            }
+        }
+        let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric | Type::Bit | Type::Varbit) { max_length } else { None };
         if b.ty == Type::Unknown {
             if let (Kind::Param(n), Some(engine)) = (&b.kind, self.engine) {
                 engine.infer(*n, to.oid(), b.pos)?;
@@ -1077,6 +1110,8 @@ impl<'a> Binder<'a> {
                     }
                     (Value::Bpchar(s), Some(n)) => types::bpchar(&s, n, true)?,
                     (Value::Text(s), Some(n)) => Value::Text(s.chars().take(n).collect()),
+                    (Value::Bit(s), Some(n)) => Value::Bit(types::fit_bits(&s, n, false, true)?),
+                    (Value::Varbit(s), Some(n)) => Value::Varbit(types::fit_bits(&s, n, true, true)?),
                     (v, _) => v,
                 };
                 return Ok(Some(Bound { kind: Kind::Const(value), ty: to, typmod, pos }));
@@ -1183,6 +1218,7 @@ impl<'a> Binder<'a> {
             BinaryOp::GtEq => cmp(CmpOp::GtEq),
             _ => None,
         };
+        if let Some(found) = crate::hstore_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let Some((params,ty)) = crate::extras::operator(op.symbol(),l.ty,r.ty) {
             let name = match (op.symbol(),params.as_slice()) {
                 ("||",[Type::Array(_),Type::Array(_)]) => "array_cat",
@@ -1324,7 +1360,7 @@ impl<'a> Binder<'a> {
                 let r = self.coerce_implicit(r, other)?;
                 Ok((l, r))
             }
-            (Bpchar, Bpchar) | (Citext, Citext) => Ok((l, r)),
+            (Bpchar, Bpchar) | (Citext, Citext) | (Bit, Varbit) | (Varbit, Bit) => Ok((l, r)),
             (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
             (a,b) if a == b => Ok((l,r)),
             (Xid,Int4) | (Int4,Xid) => Ok((l,r)),
@@ -1350,7 +1386,7 @@ impl<'a> Binder<'a> {
         }
     }
 
-    fn compare(&mut self, op: CmpOp, symbol: &str, l: Bound, r: Bound, at: usize) -> Result<Bound, SqlError> {
+    pub(crate) fn compare(&mut self, op: CmpOp, symbol: &str, l: Bound, r: Bound, at: usize) -> Result<Bound, SqlError> {
         let pos = l.pos.min(at);
         let (l, r) = self.comparison_operands(l, r, symbol, at)?;
         // Transaction ids wrap around, so they have equality and no order.
@@ -1555,6 +1591,7 @@ impl<'a> Binder<'a> {
             let what = if filter.is_some() { "FILTER" } else { "ORDER BY" };
             return Err(SqlError::at("42809",format!("{} specified, but {} is not an aggregate function",what,name),at));
         }
+        if let Some(found) = crate::hstore_ext::subscript(self,name,&bound,at)? { return Ok(found); }
         // The name type exposes zero-based byte subscripts (pg_dump).
         if name=="#geti" && bound.len()==2 {
             if let Some(Kind::Column(i)) = bound.first().map(|b| &b.kind) {
@@ -1917,7 +1954,8 @@ impl<'a> Binder<'a> {
                     else { ("range_intersect_agg",ty) };
                 Ok((AggFunc::Ranges(op),Some(arg),out))
             }
-            "bit_and" | "bit_or" | "bit_xor" if matches!(arg.ty,Int2 | Int4 | Int8) => {
+            "bit_and" | "bit_or" | "bit_xor" if matches!(arg.ty,Int2 | Int4 | Int8 | Bit | Varbit) => {
+                let arg = if arg.ty == Varbit { self.coerce_implicit(arg,Bit)? } else { arg };
                 let ty = arg.ty;
                 let op = match name { "bit_and" => "&", "bit_or" => "|", _ => "#" };
                 Ok((AggFunc::Bits(op),Some(arg),ty))

@@ -1,0 +1,566 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+DROP TABLE IF EXISTS coll, coll_like, coll_part, coll_dom;
+--
+notice: NOTICE 00000 table "coll" does not exist, skipping
+notice: NOTICE 00000 table "coll_like" does not exist, skipping
+notice: NOTICE 00000 table "coll_part" does not exist, skipping
+notice: NOTICE 00000 table "coll_dom" does not exist, skipping
+tag: DROP TABLE
+
+=== #2 (line 4)
+DROP VIEW IF EXISTS coll_view;
+--
+notice: NOTICE 00000 view "coll_view" does not exist, skipping
+tag: DROP VIEW
+
+=== #3 (line 5)
+DROP DOMAIN IF EXISTS coll_text;
+--
+notice: NOTICE 00000 type "coll_text" does not exist, skipping
+tag: DROP DOMAIN
+
+=== #4 (line 6)
+DROP COLLATION IF EXISTS coll_a, coll_b, coll_c, coll_d, coll_e;
+--
+notice: NOTICE 00000 collation "coll_a" does not exist, skipping
+notice: NOTICE 00000 collation "coll_b" does not exist, skipping
+notice: NOTICE 00000 collation "coll_c" does not exist, skipping
+notice: NOTICE 00000 collation "coll_d" does not exist, skipping
+notice: NOTICE 00000 collation "coll_e" does not exist, skipping
+tag: DROP COLLATION
+
+=== #5 (line 7)
+SELECT 'b' COLLATE "C" < 'a' COLLATE "C", 'B' < 'a' COLLATE "POSIX";
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: f | t
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT x FROM (VALUES ('b'), ('B'), ('a'), ('_')) v(x) ORDER BY x COLLATE "C";
+--
+columns: x (text 25)
+row: B
+row: _
+row: a
+row: b
+tag: SELECT 4
+
+=== #7 (line 9)
+SELECT x FROM (VALUES ('b'), ('B'), ('a')) v(x) ORDER BY x COLLATE pg_catalog."POSIX" DESC;
+--
+columns: x (text 25)
+row: b
+row: a
+row: B
+tag: SELECT 3
+
+=== #8 (line 10)
+SELECT 'a' COLLATE "default", 'a' COLLATE "ucs_basic", 'a' COLLATE "pg_c_utf8", lower('A' COLLATE "C");
+--
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | lower (text 25)
+row: a | a | a | a
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT 'a' COLLATE "en_US.nope";
+--
+ERROR 42704 collation "en_US.nope" for encoding "UTF8" does not exist [position 12]
+
+=== #10 (line 12)
+SELECT 'a' COLLATE c;
+--
+ERROR 42704 collation "c" for encoding "UTF8" does not exist [position 12]
+
+=== #11 (line 13)
+SELECT 'a' COLLATE nowhere."C";
+--
+ERROR 3F000 schema "nowhere" does not exist [position 12]
+
+=== #12 (line 14)
+SELECT 'a' COLLATE public."C";
+--
+ERROR 42704 collation "public.C" for encoding "UTF8" does not exist [position 12]
+
+=== #13 (line 15)
+SELECT 1 COLLATE "C";
+--
+ERROR 42804 collations are not supported by type integer [position 10]
+
+=== #14 (line 16)
+SELECT ARRAY['a'] COLLATE "C";
+--
+columns: array (? 1009)
+row: {a}
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT 'a' COLLATE "C" = 'a' COLLATE "POSIX";
+--
+ERROR 42P21 collation mismatch between explicit collations "C" and "POSIX" [position 30]
+
+=== #16 (line 18)
+SELECT 'a' COLLATE "C" || 'b' COLLATE "POSIX";
+--
+ERROR 42P21 collation mismatch between explicit collations "C" and "POSIX" [position 31]
+
+=== #17 (line 19)
+SELECT lower('a' COLLATE "C") < 'b' COLLATE "POSIX";
+--
+ERROR 42P21 collation mismatch between explicit collations "C" and "POSIX" [position 37]
+
+=== #18 (line 20)
+SELECT 'a' COLLATE "C" = 'a' COLLATE "C", 'a' COLLATE "C" COLLATE "POSIX" = 'a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT length('a' COLLATE "C") = length('b' COLLATE "POSIX");
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT collation for ('a'), collation for ('a'::text), collation for ('a' COLLATE "C"), collation for (NULL);
+--
+columns: pg_collation_for (text 25) | pg_collation_for (text 25) | pg_collation_for (text 25) | pg_collation_for (text 25)
+row: NULL | "\"default\"" | "\"C\"" | NULL
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT collation for (1);
+--
+ERROR 42804 collations are not supported by type integer
+
+=== #22 (line 25)
+CREATE TABLE coll (id int PRIMARY KEY, a text COLLATE "C", b varchar(10) COLLATE "POSIX", c text COLLATE "default",
+    d char(3) COLLATE ucs_basic, e text COLLATE pg_catalog."pg_c_utf8", f text, g text[] COLLATE "C" NOT NULL DEFAULT '{}');
+--
+tag: CREATE TABLE
+
+=== #23 (line 27)
+CREATE TABLE coll_bad (n int COLLATE "C");
+--
+ERROR 42804 collations are not supported by type integer [position 30]
+
+=== #24 (line 28)
+CREATE TABLE coll_bad (n text COLLATE "nope");
+--
+ERROR 42704 collation "nope" for encoding "UTF8" does not exist [position 31]
+
+=== #25 (line 29)
+INSERT INTO coll VALUES (1, 'b', 'b', 'b', 'b', 'b', 'b'), (2, 'B', 'B', 'B', 'B', 'B', 'B'), (3, 'a', 'a', 'a', 'a', 'a', 'a');
+--
+tag: INSERT 0 3
+
+=== #26 (line 30)
+SELECT a, b FROM coll ORDER BY a;
+--
+columns: a (text 25) | b (varchar 1043)
+row: B | B
+row: a | a
+row: b | b
+tag: SELECT 3
+
+=== #27 (line 31)
+SELECT a FROM coll WHERE a = 'a' COLLATE "C";
+--
+columns: a (text 25)
+row: a
+tag: SELECT 1
+
+=== #28 (line 32)
+SELECT collation for (a), collation for (b), collation for (c), collation for (e), collation for (f) FROM coll WHERE id = 1;
+--
+columns: pg_collation_for (text 25) | pg_collation_for (text 25) | pg_collation_for (text 25) | pg_collation_for (text 25) | pg_collation_for (text 25)
+row: "\"C\"" | "\"POSIX\"" | "\"default\"" | pg_c_utf8 | "\"default\""
+tag: SELECT 1
+
+=== #29 (line 33)
+SELECT a.attname, c.collname FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid = a.attcollation
+    WHERE a.attrelid = 'coll'::regclass AND a.attnum > 0 ORDER BY a.attnum;
+--
+columns: attname (name 19) | collname (name 19)
+row: id | NULL
+row: a | C
+row: b | POSIX
+row: c | default
+row: d | ucs_basic
+row: e | pg_c_utf8
+row: f | default
+row: g | C
+tag: SELECT 8
+
+=== #30 (line 35)
+SELECT column_name, collation_catalog IS NOT NULL, collation_schema, collation_name FROM information_schema.columns
+    WHERE table_name = 'coll' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | ?column? (bool 16) | collation_schema (name 19) | collation_name (name 19)
+row: id | f | NULL | NULL
+row: a | t | pg_catalog | C
+row: b | t | pg_catalog | POSIX
+row: c | f | NULL | NULL
+row: d | t | pg_catalog | ucs_basic
+row: e | t | pg_catalog | pg_c_utf8
+row: f | f | NULL | NULL
+row: g | t | pg_catalog | C
+tag: SELECT 8
+
+=== #31 (line 37)
+CREATE INDEX coll_ix ON coll (a, b COLLATE "C", f COLLATE "C" DESC, lower(f) COLLATE "POSIX");
+--
+tag: CREATE INDEX
+
+=== #32 (line 38)
+CREATE INDEX coll_ix2 ON coll (f, a COLLATE "POSIX");
+--
+tag: CREATE INDEX
+
+=== #33 (line 39)
+CREATE INDEX coll_ix3 ON coll (a COLLATE "C", c COLLATE "default");
+--
+tag: CREATE INDEX
+
+=== #34 (line 40)
+CREATE INDEX coll_bad_ix ON coll (id COLLATE "C");
+--
+ERROR 42804 collations are not supported by type integer
+
+=== #35 (line 41)
+CREATE UNIQUE INDEX coll_uq ON coll (f COLLATE "C");
+--
+tag: CREATE INDEX
+
+=== #36 (line 42)
+INSERT INTO coll (id, f) VALUES (9, 'a');
+--
+ERROR 23505 duplicate key value violates unique constraint "coll_uq" [DETAIL: Key (f)=(a) already exists.]
+
+=== #37 (line 43)
+SELECT pg_get_indexdef(indexrelid), indcollation FROM pg_index WHERE indrelid = 'coll'::regclass ORDER BY indexrelid;
+--
+columns: pg_get_indexdef (text 25) | indcollation (? 30)
+row: CREATE UNIQUE INDEX coll_pkey ON public.coll USING btree (id) | 0
+row: "CREATE INDEX coll_ix ON public.coll USING btree (a, b COLLATE \"C\", f COLLATE \"C\" DESC, lower(f) COLLATE \"POSIX\")" | 950 950 950 951
+row: "CREATE INDEX coll_ix2 ON public.coll USING btree (f, a COLLATE \"POSIX\")" | 100 951
+row: CREATE INDEX coll_ix3 ON public.coll USING btree (a, c) | 950 100
+row: "CREATE UNIQUE INDEX coll_uq ON public.coll USING btree (f COLLATE \"C\")" | 950
+tag: SELECT 5
+
+=== #38 (line 44)
+CREATE VIEW coll_view AS SELECT a, b, f, f COLLATE "C" AS g FROM coll;
+--
+tag: CREATE VIEW
+
+=== #39 (line 45)
+SELECT pg_get_viewdef('coll_view'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a,\n    b,\n    f,\n    (f COLLATE \"C\") AS g\n   FROM coll;"
+tag: SELECT 1
+
+=== #40 (line 46)
+CREATE TABLE coll_like (id int, a text COLLATE "C", b varchar(10) COLLATE "POSIX", c text, d char(3) COLLATE ucs_basic,
+    e text COLLATE "pg_c_utf8", f text, g text[] COLLATE "C");
+--
+tag: CREATE TABLE
+
+=== #41 (line 48)
+ALTER TABLE coll_like ALTER COLUMN a TYPE text, ALTER COLUMN f TYPE varchar(20) COLLATE "C";
+--
+tag: ALTER TABLE
+
+=== #42 (line 49)
+ALTER TABLE coll_like ADD COLUMN h text COLLATE "POSIX";
+--
+tag: ALTER TABLE
+
+=== #43 (line 50)
+ALTER TABLE coll_like ALTER COLUMN id TYPE bigint COLLATE "C";
+--
+ERROR 42804 collations are not supported by type bigint
+
+=== #44 (line 51)
+SELECT column_name, collation_name FROM information_schema.columns WHERE table_name = 'coll_like' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | collation_name (name 19)
+row: id | NULL
+row: a | NULL
+row: b | POSIX
+row: c | NULL
+row: d | ucs_basic
+row: e | pg_c_utf8
+row: f | C
+row: g | C
+row: h | POSIX
+tag: SELECT 9
+
+=== #45 (line 52)
+CREATE DOMAIN coll_text AS text COLLATE "C" NOT NULL;
+--
+tag: CREATE DOMAIN
+
+=== #46 (line 53)
+CREATE DOMAIN coll_bad_dom AS int COLLATE "C";
+--
+ERROR 42804 collations are not supported by type integer
+
+=== #47 (line 54)
+CREATE TABLE coll_dom (x coll_text, y coll_text COLLATE "POSIX");
+--
+tag: CREATE TABLE
+
+=== #48 (line 55)
+SELECT column_name, collation_name FROM information_schema.columns WHERE table_name = 'coll_dom' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | collation_name (name 19)
+row: x | C
+row: y | POSIX
+tag: SELECT 2
+
+=== #49 (line 56)
+SELECT typname, typcollation FROM pg_type WHERE typname = 'coll_text';
+--
+columns: typname (name 19) | typcollation (oid 26)
+row: coll_text | 950
+tag: SELECT 1
+
+=== #50 (line 57)
+CREATE TABLE coll_part (k text COLLATE "C", n int) PARTITION BY RANGE (k COLLATE "C");
+--
+tag: CREATE TABLE
+
+=== #51 (line 58)
+CREATE TABLE coll_part_1 PARTITION OF coll_part FOR VALUES FROM ('A') TO ('n');
+--
+tag: CREATE TABLE
+
+=== #52 (line 59)
+INSERT INTO coll_part VALUES ('B', 1), ('a', 2);
+--
+tag: INSERT 0 2
+
+=== #53 (line 60)
+SELECT * FROM coll_part ORDER BY k;
+--
+columns: k (text 25) | n (int4 23)
+row: B | 1
+row: a | 2
+tag: SELECT 2
+
+=== #54 (line 61)
+SELECT attcollation FROM pg_attribute WHERE attrelid = 'coll_part_1'::regclass AND attname = 'k';
+--
+columns: attcollation (oid 26)
+row: 950
+tag: SELECT 1
+
+=== #55 (line 63)
+SELECT oid, collname, collnamespace, collprovider, collisdeterministic, collencoding, collcollate, collctype, colllocale
+    FROM pg_collation WHERE oid IN (100, 950, 951, 962, 811) ORDER BY oid;
+--
+columns: oid (oid 26) | collname (name 19) | collnamespace (oid 26) | collprovider (char 18) | collisdeterministic (bool 16) | collencoding (int4 23) | collcollate (text 25) | collctype (text 25) | colllocale (text 25)
+row: 100 | default | 11 | d | t | -1 | NULL | NULL | NULL
+row: 811 | pg_c_utf8 | 11 | b | t | 6 | NULL | NULL | C.UTF-8
+row: 950 | C | 11 | c | t | -1 | C | C | NULL
+row: 951 | POSIX | 11 | c | t | -1 | POSIX | POSIX | NULL
+row: 962 | ucs_basic | 11 | b | t | 6 | NULL | NULL | C
+tag: SELECT 5
+
+=== #56 (line 65)
+CREATE COLLATION coll_a (locale = 'C');
+--
+tag: CREATE COLLATION
+
+=== #57 (line 66)
+CREATE COLLATION coll_b (provider = builtin, locale = 'C.UTF-8');
+--
+tag: CREATE COLLATION
+
+=== #58 (line 67)
+CREATE COLLATION coll_c FROM "C";
+--
+tag: CREATE COLLATION
+
+=== #59 (line 68)
+CREATE COLLATION coll_d (lc_collate = 'C', lc_ctype = 'POSIX');
+--
+tag: CREATE COLLATION
+
+=== #60 (line 69)
+CREATE COLLATION coll_a (locale = 'C');
+--
+ERROR 42710 collation "coll_a" for encoding "UTF8" already exists
+
+=== #61 (line 70)
+CREATE COLLATION IF NOT EXISTS coll_a (locale = 'C');
+--
+notice: NOTICE 42710 collation "coll_a" for encoding "UTF8" already exists, skipping
+tag: CREATE COLLATION
+
+=== #62 (line 71)
+CREATE COLLATION coll_bad (provider = builtin, locale = 'en');
+--
+ERROR 42809 invalid locale name "en" for builtin provider
+
+=== #63 (line 73)
+-- expect: ERROR 42601
+CREATE COLLATION coll_bad ();
+--
+ERROR 42601 (M1 deviation: only the SQLSTATE is checked)
+
+=== #64 (line 75)
+-- expect: ERROR 42601
+CREATE COLLATION coll_bad (locale = 'C', foo = 'x');
+--
+ERROR 42601 (M1 deviation: only the SQLSTATE is checked)
+
+=== #65 (line 76)
+CREATE COLLATION coll_bad (lc_collate = 'C');
+--
+ERROR 42P17 parameter "lc_ctype" must be specified
+
+=== #66 (line 77)
+CREATE COLLATION coll_bad (provider = xyz, locale = 'C');
+--
+ERROR 42P17 unrecognized collation provider: xyz
+
+=== #67 (line 78)
+CREATE COLLATION coll_bad (locale = 'C', deterministic = false);
+--
+ERROR 0A000 nondeterministic collations not supported with this provider
+
+=== #68 (line 79)
+CREATE COLLATION coll_bad (locale = 'C', lc_ctype = 'C');
+--
+ERROR 42601 conflicting or redundant options
+
+=== #69 (line 80)
+SELECT collname, collprovider, collisdeterministic, collencoding, collcollate, collctype, colllocale
+    FROM pg_collation WHERE collname LIKE 'coll\_%' ORDER BY collname;
+--
+columns: collname (name 19) | collprovider (char 18) | collisdeterministic (bool 16) | collencoding (int4 23) | collcollate (text 25) | collctype (text 25) | colllocale (text 25)
+row: coll_a | c | t | 6 | C | C | NULL
+row: coll_b | b | t | 6 | NULL | NULL | C.UTF-8
+row: coll_c | c | t | -1 | C | C | NULL
+row: coll_d | c | t | 6 | C | POSIX | NULL
+tag: SELECT 4
+
+=== #70 (line 82)
+COMMENT ON COLLATION coll_a IS 'bytes';
+--
+tag: COMMENT
+
+=== #71 (line 83)
+SELECT obj_description(oid, 'pg_collation') FROM pg_collation WHERE collname = 'coll_a';
+--
+columns: obj_description (text 25)
+row: bytes
+tag: SELECT 1
+
+=== #72 (line 84)
+ALTER COLLATION coll_a RENAME TO coll_c;
+--
+ERROR 42710 collation "coll_c" already exists in schema "public"
+
+=== #73 (line 85)
+ALTER COLLATION coll_a RENAME TO coll_e;
+--
+tag: ALTER COLLATION
+
+=== #74 (line 86)
+ALTER COLLATION coll_e OWNER TO CURRENT_USER;
+--
+tag: ALTER COLLATION
+
+=== #75 (line 87)
+ALTER COLLATION coll_e REFRESH VERSION;
+--
+notice: NOTICE 00000 version has not changed
+tag: ALTER COLLATION
+
+=== #76 (line 88)
+ALTER TABLE coll ADD COLUMN h text COLLATE coll_e;
+--
+tag: ALTER TABLE
+
+=== #77 (line 89)
+SELECT collation for (h) FROM coll WHERE id = 1;
+--
+columns: pg_collation_for (text 25)
+row: coll_e
+tag: SELECT 1
+
+=== #78 (line 90)
+DROP COLLATION coll_e;
+--
+ERROR 2BP01 cannot drop collation coll_e because other objects depend on it
+
+=== #79 (line 91)
+DROP COLLATION "C";
+--
+ERROR 2BP01 cannot drop collation "C" because it is required by the database system
+
+=== #80 (line 92)
+DROP COLLATION coll_nope;
+--
+ERROR 42704 collation "coll_nope" for encoding "UTF8" does not exist
+
+=== #81 (line 93)
+DROP COLLATION IF EXISTS coll_nope;
+--
+notice: NOTICE 00000 collation "coll_nope" does not exist, skipping
+tag: DROP COLLATION
+
+=== #82 (line 94)
+DROP COLLATION coll_e CASCADE;
+--
+notice: NOTICE 00000 drop cascades to column h of table coll
+tag: DROP COLLATION
+
+=== #83 (line 95)
+SELECT column_name FROM information_schema.columns WHERE table_name = 'coll' ORDER BY ordinal_position;
+--
+columns: column_name (name 19)
+row: id
+row: a
+row: b
+row: c
+row: d
+row: e
+row: f
+row: g
+tag: SELECT 8
+
+=== #84 (line 96)
+DROP COLLATION coll_b, coll_c, coll_d;
+--
+tag: DROP COLLATION
+
+=== #85 (line 97)
+DROP VIEW coll_view;
+--
+tag: DROP VIEW
+
+=== #86 (line 98)
+DROP TABLE coll, coll_like, coll_part, coll_dom;
+--
+tag: DROP TABLE
+
+=== #87 (line 99)
+DROP DOMAIN coll_text;
+--
+tag: DROP DOMAIN
+
+=== #88 (line 100)
+SELECT count(*) FROM pg_collation WHERE collname LIKE 'coll\_%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

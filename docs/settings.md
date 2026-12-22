@@ -66,3 +66,31 @@ either server.
   body's own syntax, and other errors appear when the function runs.
 - `extra_float_digits` set by `set_config` in a `SELECT` list applies from the
   next statement, not to the same row.
+
+## Collations
+
+The server compares bytes, as PostgreSQL does under `C`. It accepts the
+collations that sort that way and keeps their names: `default`, `C`,
+`POSIX`, `ucs_basic`, `pg_c_utf8` and `C.utf8`, in expressions, columns,
+`ALTER COLUMN TYPE`, domains, index keys, `ORDER BY` and partition keys.
+`pg_collation`, `attcollation`, `indcollation`, `typcollation`,
+`pg_get_indexdef`, `information_schema` and `collation for (x)` report them.
+
+`CREATE COLLATION` takes `FROM` another one, `locale`, or `lc_collate` and
+`lc_ctype`, naming `C`, `POSIX` or `C.UTF-8`, with provider `libc` or
+`builtin`. `DROP`, `ALTER ... RENAME`, `OWNER TO`, `SET SCHEMA`,
+`REFRESH VERSION` and `COMMENT ON COLLATION` work on the collations made.
+A collation is catalog record tag 151.
+
+Any other collation does not exist (`42704`), and creating one that would
+sort differently (`en_US`, ICU, nondeterministic) is `0A000`: no name is
+accepted and then sorted wrongly. Two different explicit collations in one
+comparison or concatenation give `42P21`.
+
+Differences:
+
+- `ILIKE` and `lower` fold ASCII letters only, also under `pg_c_utf8`.
+- A partition key's `COLLATE` is accepted and not printed back.
+- Conflicting explicit collations are found in operators, not between the
+  arguments of a function or the branches of `CASE` or `UNION`, and
+  conflicting implicit ones (`42P22`) are not found at all.

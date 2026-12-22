@@ -74,6 +74,9 @@ pub fn type_of(value: &Value) -> Type {
         Value::Cidr(_) => Type::Cidr,
         Value::Macaddr(_) => Type::Macaddr,
         Value::Macaddr8(_) => Type::Macaddr8,
+        Value::Bit(_) => Type::Bit,
+        Value::Varbit(_) => Type::Varbit,
+        Value::Hstore(_) => Type::Hstore,
         Value::Xid(_) => Type::Xid,
         Value::Tid(..) => Type::Tid,
 
@@ -276,6 +279,8 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Inet(x) | Value::Cidr(x),Value::Inet(y) | Value::Cidr(y)) => x.cmp(y),
         (Value::Macaddr(x),Value::Macaddr(y)) => x.cmp(y),
         (Value::Macaddr8(x),Value::Macaddr8(y)) => x.cmp(y),
+        (Value::Hstore(x),Value::Hstore(y)) => if x == y { Ordering::Equal } else { x.sort_key().cmp(&y.sort_key()) },
+        (Value::Bit(x) | Value::Varbit(x),Value::Bit(y) | Value::Varbit(y)) => x.compare(y),
         (Value::Xid(x),Value::Xid(y)) => x.cmp(y),
         // `xid = integer` compares the integer's 32 bits, as PostgreSQL does.
         (Value::Xid(x),Value::Int4(y)) => x.cmp(&(*y as u32)),
@@ -373,6 +378,15 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
             _ => Err(SqlError::new("22003","macaddr8 data out of range to convert to macaddr".to_string())),
         },
         (Value::Macaddr(x),Type::Macaddr8) => Ok(Value::Macaddr8(x.expand())),
+        (Value::Hstore(h),Type::Json) => json::Json::parse(&h.json(false)).map(Value::Json),
+        (Value::Hstore(h),Type::Jsonb) => json::Jsonb::parse(&h.json(false)).map(Value::Jsonb),
+        (Value::Array(Type::Text,a),Type::Hstore) => crate::hstore_from_array(a).map(Value::Hstore),
+        (Value::Bit(x),Type::Varbit) => Ok(Value::Varbit(x.clone())),
+        (Value::Varbit(x),Type::Bit) => Ok(Value::Bit(x.clone())),
+        (Value::Bit(x),Type::Int4) => x.to_i32().map(Value::Int4),
+        (Value::Bit(x),Type::Int8) => x.to_i64().map(Value::Int8),
+        (Value::Int4(n),Type::Bit) => crate::Bits::from_int(i64::from(*n),32).map(Value::Bit),
+        (Value::Int8(n),Type::Bit) => crate::Bits::from_int(*n,64).map(Value::Bit),
         (Value::Range(t,v),_) if t.family().map(|f| f.1) == Some(to) => Ok(Value::Range(to,v.clone())),
         (_,Type::Int2) if from.is_numeric() => {
             let bad = || SqlError::new("22003","smallint out of range".to_string());

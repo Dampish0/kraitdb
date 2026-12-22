@@ -50,6 +50,8 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Cidr(v) => v.send(NetKind::Cidr),
         Value::Macaddr(v) => v.send(),
         Value::Macaddr8(v) => v.send(),
+        Value::Bit(v) | Value::Varbit(v) => v.send(),
+        Value::Hstore(v) => v.send(),
         Value::Xid(v) => v.to_be_bytes().to_vec(),
         Value::Tid(block,line) => {
             let mut out = block.to_be_bytes().to_vec();
@@ -102,6 +104,9 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Cidr => Inet::recv(NetKind::Cidr,bytes).map(Value::Cidr),
         Type::Macaddr => MacAddr::recv(bytes).map(Value::Macaddr),
         Type::Macaddr8 => MacAddr8::recv(bytes).map(Value::Macaddr8),
+        Type::Bit => crate::Bits::recv(bytes).map(Value::Bit),
+        Type::Varbit => crate::Bits::recv(bytes).map(Value::Varbit),
+        Type::Hstore => crate::Hstore::recv(bytes).map(Value::Hstore),
         Type::Array(oid) => {
             let t = Type::scalar(oid).ok_or_else(invalid)?;
             let a = Array::recv_with(bytes,oid,|b| receive(t,b))?;

@@ -71,6 +71,7 @@ pub(super) struct Catalog {
     pub(super) aggregates: BTreeMap<u32, Arc<aggregates::Aggregate>>,
     pub(super) operators: BTreeMap<u32, Arc<operators::Operator>>,
     pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
+    pub(super) collations: BTreeMap<u32, collations::Collation>,
 }
 
 pub(super) fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }
@@ -98,6 +99,7 @@ impl Catalog {
         if aggregates::load(self,oid,bytes)? { return Ok(true); }
         if operators::load(self,oid,bytes)? { return Ok(true); }
         if casts::load(self,oid,bytes)? { return Ok(true); }
+        if collations::load(self,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {

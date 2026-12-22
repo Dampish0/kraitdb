@@ -1,6 +1,6 @@
 //! The commands that `plpgsql::ObjectCommand` holds: which module runs each.
 use super::*;
-use plpgsql::{Argument, ObjectCommand};
+use plpgsql::{CollationCommand, Argument, ObjectCommand};
 
 /// The command tag, as a read-only transaction refuses it by.
 pub(super) fn command_name(command: &ObjectCommand) -> &'static str {
@@ -14,6 +14,9 @@ pub(super) fn command_name(command: &ObjectCommand) -> &'static str {
         ObjectCommand::AlterOperator(..) => "ALTER OPERATOR",
         ObjectCommand::CreateCast(_) => "CREATE CAST",
         ObjectCommand::DropCast(..) => "DROP CAST",
+        ObjectCommand::Collation(CollationCommand::Create { .. }) => "CREATE COLLATION",
+        ObjectCommand::Collation(CollationCommand::Drop(..)) => "DROP COLLATION",
+        ObjectCommand::Collation(CollationCommand::Alter(..)) => "ALTER COLLATION",
     }
 }
 
@@ -29,6 +32,7 @@ impl Engine {
             ObjectCommand::AlterOperator(target, change) => self.alter_operator(target, change),
             ObjectCommand::CreateCast(def) => self.create_cast(*def),
             ObjectCommand::DropCast(missing, types) => self.drop_cast(missing, types.0, types.1),
+            ObjectCommand::Collation(command) => self.collation_command(command),
         }
     }
 

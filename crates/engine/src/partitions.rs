@@ -697,7 +697,7 @@ impl Engine {
     /// A constant of a bound, as a value of the key's type.
     fn bound_value(&self, t: &Table, p: &KeyPart, e: &sql::Expr) -> Result<Value,SqlError> {
         let like = t.columns.get(p.slot);
-        let c = ColumnDef { physical:Default::default(),domain:0,dimensions:0,generated:None,identity:None,small:like.map_or(false,|c| c.small),
+        let c = ColumnDef { collation:0,physical:Default::default(),domain:0,dimensions:0,generated:None,identity:None,small:like.map_or(false,|c| c.small),
             name:like.map_or("expr".to_string(),|c| c.name.clone()),ty:p.ty,max_length:like.and_then(|c| c.max_length),
             not_null:false,default:Some(e.clone()) };
         let named = |mut e: SqlError| {

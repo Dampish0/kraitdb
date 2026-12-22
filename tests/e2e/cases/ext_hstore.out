@@ -1,0 +1,741 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP TABLE IF EXISTS hs, hs_rows, hs_row;
+--
+notice: NOTICE 00000 table "hs" does not exist, skipping
+notice: NOTICE 00000 table "hs_rows" does not exist, skipping
+notice: NOTICE 00000 table "hs_row" does not exist, skipping
+tag: DROP TABLE
+
+=== #2 (line 3)
+DROP TYPE IF EXISTS hs_pair;
+--
+notice: NOTICE 00000 type "hs_pair" does not exist, skipping
+tag: DROP TYPE
+
+=== #3 (line 4)
+DROP EXTENSION IF EXISTS hstore CASCADE;
+--
+notice: NOTICE 00000 extension "hstore" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #4 (line 5)
+SELECT 'a=>1'::hstore;
+--
+ERROR 42704 type "hstore" does not exist [position 16]
+
+=== #5 (line 6)
+CREATE EXTENSION hstore;
+--
+tag: CREATE EXTENSION
+
+=== #6 (line 7)
+CREATE EXTENSION IF NOT EXISTS hstore;
+--
+notice: NOTICE 42710 extension "hstore" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #7 (line 8)
+SELECT typname, typtype, typcategory, typlen FROM pg_type WHERE typname IN ('hstore','_hstore') ORDER BY typname;
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | typlen (int2 21)
+row: _hstore | b | A | -1
+row: hstore | b | U | -1
+tag: SELECT 2
+
+=== #8 (line 9)
+SELECT t.typarray = a.oid AS linked, a.typelem = t.oid AS back FROM pg_type t, pg_type a WHERE t.typname = 'hstore' AND a.typname = '_hstore';
+--
+columns: linked (bool 16) | back (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #9 (line 10)
+SELECT extname, extversion FROM pg_extension WHERE extname = 'hstore';
+--
+columns: extname (name 19) | extversion (text 25)
+row: hstore | 1.8
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT ROW(q.*)::text FROM (SELECT 'b=>2, a=>1'::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"1\"\", \"\"b\"\"=>\"\"2\"\"\")"
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT ROW(q.*)::text FROM (SELECT ''::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\")"
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT ROW(q.*)::text FROM (SELECT '  "key with space" => "va\"l\\ue" , k=>NULL, l=>"NULL", m => null  '::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"k\"\"=>NULL, \"\"l\"\"=>\"\"NULL\"\", \"\"m\"\"=>NULL, \"\"key with space\"\"=>\"\"va\\\\\"\"l\\\\\\\\ue\"\"\")"
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT ROW(q.*)::text FROM (SELECT 'a=>1, a=>2'::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"1\"\"\")"
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT ROW(q.*)::text FROM (SELECT 'bb=>1, a=>2, aaa=>3, c=>4'::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"2\"\", \"\"c\"\"=>\"\"4\"\", \"\"bb\"\"=>\"\"1\"\", \"\"aaa\"\"=>\"\"3\"\"\")"
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT ROW(q.*)::text FROM (SELECT E'a\\=b=>c\\,d'::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a=b\"\"=>\"\"c,d\"\"\")"
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT ROW(q.*)::text FROM (SELECT 'a=>b,'::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"b\"\"\")"
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT 'a'::hstore;
+--
+ERROR 42601 syntax error in hstore: unexpected end of string [position 8]
+
+=== #18 (line 21)
+SELECT 'a=b'::hstore;
+--
+ERROR 42601 syntax error in hstore, near "b" at position 2 [position 8]
+
+=== #19 (line 22)
+SELECT 'a=>'::hstore;
+--
+ERROR 42601 syntax error in hstore: unexpected end of string [position 8]
+
+=== #20 (line 23)
+SELECT 'a=>1 b=>2'::hstore;
+--
+ERROR 42601 syntax error in hstore, near "b" at position 5 [position 8]
+
+=== #21 (line 24)
+SELECT '=>1'::hstore;
+--
+ERROR 42601 syntax error in hstore, near "=" at position 0 [position 8]
+
+=== #22 (line 25)
+SELECT '"a'::hstore;
+--
+ERROR 42601 syntax error in hstore: unexpected end of string [position 8]
+
+=== #23 (line 26)
+SELECT 'a=>"1'::hstore;
+--
+ERROR 42601 syntax error in hstore: unexpected end of string [position 8]
+
+=== #24 (line 27)
+SELECT 'a=>1,, b=>2'::hstore;
+--
+ERROR 42601 syntax error in hstore, near "b" at position 7 [position 8]
+
+=== #25 (line 28)
+SELECT 'a\'::hstore;
+--
+ERROR 42601 syntax error in hstore: unexpected end of string [position 8]
+
+=== #26 (line 29)
+SELECT ROW(q.*)::text FROM (SELECT pg_typeof(ARRAY['a=>1'::hstore, 'b=>NULL']), ARRAY['a=>1'::hstore, 'b=>NULL', NULL]) q;
+--
+columns: row (text 25)
+row: "(hstore[],\"{\"\"\\\\\"\"a\\\\\"\"=>\\\\\"\"1\\\\\"\"\"\",\"\"\\\\\"\"b\\\\\"\"=>NULL\"\",NULL}\")"
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT ROW(q.*)::text FROM (SELECT '{"a=>1","b=>2, c=>3"}'::hstore[]) q;
+--
+columns: row (text 25)
+row: "(\"{\"\"\\\\\"\"a\\\\\"\"=>\\\\\"\"1\\\\\"\"\"\",\"\"\\\\\"\"b\\\\\"\"=>\\\\\"\"2\\\\\"\", \\\\\"\"c\\\\\"\"=>\\\\\"\"3\\\\\"\"\"\"}\")"
+tag: SELECT 1
+
+=== #28 (line 33)
+SELECT 'a=>1,b=>2'::hstore -> 'a', 'a=>1,b=>2'::hstore -> 'z', 'a=>NULL'::hstore -> 'a';
+--
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25)
+row: 1 | NULL | NULL
+tag: SELECT 1
+
+=== #29 (line 34)
+SELECT 'a=>1,b=>2'::hstore -> ARRAY['b','z','a'];
+--
+columns: ?column? (? 1009)
+row: {2,NULL,1}
+tag: SELECT 1
+
+=== #30 (line 35)
+SELECT ROW(q.*)::text FROM (SELECT 'a=>1,b=>2'::hstore || 'b=>3,c=>4') q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"1\"\", \"\"b\"\"=>\"\"3\"\", \"\"c\"\"=>\"\"4\"\"\")"
+tag: SELECT 1
+
+=== #31 (line 36)
+SELECT 'a=>1'::hstore ? 'a', 'a=>1'::hstore ? 'b';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #32 (line 37)
+SELECT 'a=>1,b=>2'::hstore ?& ARRAY['a','b'], 'a=>1'::hstore ?& ARRAY['a','b'], 'a=>1'::hstore ?| ARRAY['b','a'], 'a=>1'::hstore ?| ARRAY[]::text[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT 'a=>1,b=>2'::hstore @> 'b=>2', 'a=>1'::hstore @> 'a=>2', 'a=>NULL'::hstore @> 'a=>NULL', 'a=>1'::hstore <@ 'a=>1,b=>2';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t
+tag: SELECT 1
+
+=== #34 (line 39)
+SELECT ROW(q.*)::text FROM (SELECT 'a=>1,b=>2'::hstore - 'a'::text, 'a=>1,b=>2,c=>3'::hstore - ARRAY['a','c'], 'a=>1,b=>2'::hstore - 'a=>1,b=>3'::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"b\"\"=>\"\"2\"\"\",\"\"\"b\"\"=>\"\"2\"\"\",\"\"\"b\"\"=>\"\"2\"\"\")"
+tag: SELECT 1
+
+=== #35 (line 40)
+SELECT 'a=>1,b=>2'::hstore - 'a';
+--
+ERROR 42601 syntax error in hstore: unexpected end of string [position 30]
+
+=== #36 (line 41)
+SELECT %% 'b=>2,a=>NULL'::hstore, %# 'b=>2,a=>NULL'::hstore, %% ''::hstore, %# ''::hstore;
+--
+columns: ?column? (? 1009) | ?column? (? 1009) | ?column? (? 1009) | ?column? (? 1009)
+row: {a,NULL,b,2} | {{a,NULL},{b,2}} | {} | {}
+tag: SELECT 1
+
+=== #37 (line 42)
+SELECT 'a=>1'::hstore = 'a=>1', 'a=>1'::hstore <> 'a=>2', 'a=>1,b=>2'::hstore = 'b=>2,a=>1';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT 'a=>1'::hstore #<# 'a=>2', 'aa=>1'::hstore #># 'b=>1', ''::hstore #<=# 'a=>1', 'a=>1'::hstore #>=# 'a=>NULL';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT 'a=>1'::hstore < 'a=>2';
+--
+ERROR 42883 operator does not exist: hstore < unknown [position 23]
+
+=== #40 (line 45)
+SELECT ('a=>1'::hstore)['a'], ('a=>1'::hstore)['b'];
+--
+columns: hstore (text 25) | hstore (text 25)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT ('a=>1'::hstore)['a']['b'];
+--
+ERROR 0A000 hstore allows only one subscript
+
+=== #42 (line 47)
+SELECT ('a=>1'::hstore)[1:2];
+--
+ERROR 0A000 hstore allows only one subscript
+
+=== #43 (line 50)
+SELECT ROW(q.*)::text FROM (SELECT hstore('k', 'v'), hstore('k', NULL), hstore(NULL, 'v')) q;
+--
+columns: row (text 25)
+row: "(\"\"\"k\"\"=>\"\"v\"\"\",\"\"\"k\"\"=>NULL\",)"
+tag: SELECT 1
+
+=== #44 (line 51)
+SELECT ROW(q.*)::text FROM (SELECT hstore(ARRAY['b','a'], ARRAY['2',NULL]), hstore(ARRAY['a'], NULL), hstore(NULL::text[], ARRAY['1'])) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>NULL, \"\"b\"\"=>\"\"2\"\"\",\"\"\"a\"\"=>NULL\",)"
+tag: SELECT 1
+
+=== #45 (line 52)
+SELECT ROW(q.*)::text FROM (SELECT hstore(ARRAY['a','1','b','2']), hstore('{{c,3},{d,4}}'::text[]), '{a,1}'::text[]::hstore) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"1\"\", \"\"b\"\"=>\"\"2\"\"\",\"\"\"c\"\"=>\"\"3\"\", \"\"d\"\"=>\"\"4\"\"\",\"\"\"a\"\"=>\"\"1\"\"\")"
+tag: SELECT 1
+
+=== #46 (line 53)
+SELECT hstore(ARRAY['a']);
+--
+ERROR 2202E array must have even number of elements
+
+=== #47 (line 54)
+SELECT hstore(ARRAY['a','b'], ARRAY['1']);
+--
+ERROR 2202E arrays must have same bounds
+
+=== #48 (line 55)
+SELECT hstore(ARRAY[NULL], ARRAY['1']);
+--
+ERROR 22004 null value not allowed for hstore key
+
+=== #49 (line 56)
+SELECT ROW(q.*)::text FROM (SELECT hstore(ROW(1,'x',true,NULL))) q;
+--
+columns: row (text 25)
+row: "(\"\"\"f1\"\"=>\"\"1\"\", \"\"f2\"\"=>\"\"x\"\", \"\"f3\"\"=>\"\"t\"\", \"\"f4\"\"=>NULL\")"
+tag: SELECT 1
+
+=== #50 (line 57)
+SELECT akeys('bb=>1,a=>NULL'), avals('bb=>1,a=>NULL'), akeys(''), avals('');
+--
+columns: akeys (? 1009) | avals (? 1009) | akeys (? 1009) | avals (? 1009)
+row: {a,bb} | {NULL,1} | {} | {}
+tag: SELECT 1
+
+=== #51 (line 58)
+SELECT skeys('bb=>1,a=>NULL');
+--
+columns: skeys (text 25)
+row: a
+row: bb
+tag: SELECT 2
+
+=== #52 (line 59)
+SELECT svals('bb=>1,a=>NULL');
+--
+columns: svals (text 25)
+row: NULL
+row: 1
+tag: SELECT 2
+
+=== #53 (line 60)
+SELECT * FROM each('bb=>1,a=>NULL');
+--
+columns: key (text 25) | value (text 25)
+row: a | NULL
+row: bb | 1
+tag: SELECT 2
+
+=== #54 (line 61)
+SELECT key, value FROM each('a=>1') AS e;
+--
+columns: key (text 25) | value (text 25)
+row: a | 1
+tag: SELECT 1
+
+=== #55 (line 62)
+SELECT hstore_to_json('a=>1, b=>t, c=>NULL, d=>"x\"y"'), hstore_to_jsonb('a=>1, c=>NULL');
+--
+columns: hstore_to_json (? 114) | hstore_to_jsonb (? 3802)
+row: "{\"a\": \"1\", \"b\": \"t\", \"c\": null, \"d\": \"x\\\"y\"}" | "{\"a\": \"1\", \"c\": null}"
+tag: SELECT 1
+
+=== #56 (line 63)
+SELECT hstore_to_json_loose('a=>1, b=>t, c=>NULL, d=>01, e=>-1.5e3, f=>1., g=>"2 "');
+--
+columns: hstore_to_json_loose (? 114)
+row: "{\"a\": 1, \"b\": true, \"c\": null, \"d\": \"01\", \"e\": -1.5e3, \"f\": \"1.\", \"g\": \"2 \"}"
+tag: SELECT 1
+
+=== #57 (line 64)
+SELECT hstore_to_jsonb_loose('a=>1, b=>x');
+--
+columns: hstore_to_jsonb_loose (? 3802)
+row: "{\"a\": 1, \"b\": \"x\"}"
+tag: SELECT 1
+
+=== #58 (line 65)
+SELECT 'a=>1'::hstore::json, 'a=>1,b=>NULL'::hstore::jsonb;
+--
+columns: json (? 114) | jsonb (? 3802)
+row: "{\"a\": \"1\"}" | "{\"a\": \"1\", \"b\": null}"
+tag: SELECT 1
+
+=== #59 (line 66)
+SELECT to_json('a=>1'::hstore), to_jsonb(ARRAY['a=>1'::hstore]), row_to_json(ROW('a=>1'::hstore));
+--
+columns: to_json (? 114) | to_jsonb (? 3802) | row_to_json (? 114)
+row: "{\"a\": \"1\"}" | "[{\"a\": \"1\"}]" | "{\"f1\":{\"a\": \"1\"}}"
+tag: SELECT 1
+
+=== #60 (line 67)
+SELECT ROW(q.*)::text FROM (SELECT slice('a=>1,b=>2,c=>3', ARRAY['c','a','z']), slice_array('a=>1,b=>2', ARRAY['b','z'])) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"1\"\", \"\"c\"\"=>\"\"3\"\"\",\"{2,NULL}\")"
+tag: SELECT 1
+
+=== #61 (line 68)
+SELECT ROW(q.*)::text FROM (SELECT delete('a=>1,b=>2', 'a'), delete('a=>1,b=>2', ARRAY['b']), delete('a=>1,b=>2', 'a=>1'::hstore)) q;
+--
+columns: row (text 25)
+row: "(\"\"\"b\"\"=>\"\"2\"\"\",\"\"\"a\"\"=>\"\"1\"\"\",\"\"\"b\"\"=>\"\"2\"\"\")"
+tag: SELECT 1
+
+=== #62 (line 69)
+SELECT exist('a=>NULL', 'a'), defined('a=>NULL', 'a'), defined('a=>1', 'a'), exists_any('a=>1', ARRAY['a']), exists_all('a=>1', ARRAY['a','b']);
+--
+columns: exist (bool 16) | defined (bool 16) | defined (bool 16) | exists_any (bool 16) | exists_all (bool 16)
+row: t | f | t | t | f
+tag: SELECT 1
+
+=== #63 (line 70)
+SELECT exist(NULL, 'a'), 'a=>1'::hstore -> NULL::text, akeys(NULL);
+--
+columns: exist (bool 16) | ?column? (text 25) | akeys (? 1009)
+row: NULL | NULL | NULL
+tag: SELECT 1
+
+=== #64 (line 73)
+CREATE TYPE hs_pair AS (n int, t text, d date);
+--
+tag: CREATE TYPE
+
+=== #65 (line 74)
+SELECT ROW(q.*)::text FROM (SELECT populate_record(ROW(1,'x','2020-01-01')::hs_pair, 'n=>2, d=>2024-02-03, zz=>1')) q;
+--
+columns: row (text 25)
+row: "(\"(2,x,2024-02-03)\")"
+tag: SELECT 1
+
+=== #66 (line 75)
+SELECT ROW(q.*)::text FROM (SELECT ROW(1,'x','2020-01-01')::hs_pair #= 't=>NULL') q;
+--
+columns: row (text 25)
+row: "(\"(1,,2020-01-01)\")"
+tag: SELECT 1
+
+=== #67 (line 76)
+SELECT ROW(q.*)::text FROM (SELECT populate_record(NULL::hs_pair, 'n=>5')) q;
+--
+columns: row (text 25)
+row: "(\"(5,,)\")"
+tag: SELECT 1
+
+=== #68 (line 77)
+SELECT (NULL::hs_pair #= 't=>y').*;
+--
+columns: n (int4 23) | t (text 25) | d (date 1082)
+row: NULL | y | NULL
+tag: SELECT 1
+
+=== #69 (line 78)
+SELECT populate_record(NULL::hs_pair, 'n=>x');
+--
+ERROR 22P02 invalid input syntax for type integer: "x"
+
+=== #70 (line 79)
+SELECT ROW(q.*)::text FROM (SELECT hstore(ROW(1,'x','2020-01-01')::hs_pair)) q;
+--
+columns: row (text 25)
+row: "(\"\"\"d\"\"=>\"\"2020-01-01\"\", \"\"n\"\"=>\"\"1\"\", \"\"t\"\"=>\"\"x\"\"\")"
+tag: SELECT 1
+
+=== #71 (line 82)
+CREATE TABLE hs (id serial PRIMARY KEY, h hstore DEFAULT '', u hstore UNIQUE, a hstore[]);
+--
+tag: CREATE TABLE
+
+=== #72 (line 83)
+INSERT INTO hs (h, u, a) VALUES ('color=>red, size=>L', 'k=>1', ARRAY['x=>1'::hstore]), ('color=>blue', 'k=>2', NULL), (NULL, NULL, '{}');
+--
+tag: INSERT 0 3
+
+=== #73 (line 84)
+INSERT INTO hs (u) VALUES ('k=>1');
+--
+ERROR 23505 duplicate key value violates unique constraint "hs_u_key" [DETAIL: Key (u)=("k"=>"1") already exists.]
+
+=== #74 (line 85)
+SELECT ROW(q.*)::text FROM (SELECT * FROM hs ORDER BY id) q;
+--
+columns: row (text 25)
+row: "(1,\"\"\"size\"\"=>\"\"L\"\", \"\"color\"\"=>\"\"red\"\"\",\"\"\"k\"\"=>\"\"1\"\"\",\"{\"\"\\\\\"\"x\\\\\"\"=>\\\\\"\"1\\\\\"\"\"\"}\")"
+row: "(2,\"\"\"color\"\"=>\"\"blue\"\"\",\"\"\"k\"\"=>\"\"2\"\"\",)"
+row: "(3,,,{})"
+tag: SELECT 3
+
+=== #75 (line 86)
+SELECT id FROM hs WHERE h @> 'color=>red';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #76 (line 87)
+SELECT id FROM hs WHERE h ? 'size';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #77 (line 88)
+SELECT id, h['color'] FROM hs WHERE h->'color' = 'blue';
+--
+columns: id (int4 23) | h (text 25)
+row: 2 | blue
+tag: SELECT 1
+
+=== #78 (line 89)
+SELECT h->'color' AS c, count(*) FROM hs GROUP BY 1 ORDER BY 1;
+--
+columns: c (text 25) | count (int8 20)
+row: blue | 1
+row: red | 1
+row: NULL | 1
+tag: SELECT 3
+
+=== #79 (line 90)
+SELECT ROW(q.*)::text FROM (SELECT DISTINCT u FROM hs ORDER BY u) q;
+--
+columns: row (text 25)
+row: "(\"\"\"k\"\"=>\"\"1\"\"\")"
+row: "(\"\"\"k\"\"=>\"\"2\"\"\")"
+row: "()"
+tag: SELECT 3
+
+=== #80 (line 91)
+SELECT ROW(q.*)::text FROM (SELECT h FROM hs ORDER BY h) q;
+--
+columns: row (text 25)
+row: "(\"\"\"color\"\"=>\"\"blue\"\"\")"
+row: "(\"\"\"size\"\"=>\"\"L\"\", \"\"color\"\"=>\"\"red\"\"\")"
+row: "()"
+tag: SELECT 3
+
+=== #81 (line 92)
+UPDATE hs SET h['size'] = 'XL' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #82 (line 93)
+UPDATE hs SET h['a'] = NULL, h['b'] = 'c' WHERE id = 3;
+--
+tag: UPDATE 1
+
+=== #83 (line 94)
+SELECT ROW(q.*)::text FROM (SELECT id, h FROM hs ORDER BY id) q;
+--
+columns: row (text 25)
+row: "(1,\"\"\"size\"\"=>\"\"XL\"\", \"\"color\"\"=>\"\"red\"\"\")"
+row: "(2,\"\"\"color\"\"=>\"\"blue\"\"\")"
+row: "(3,\"\"\"a\"\"=>NULL, \"\"b\"\"=>\"\"c\"\"\")"
+tag: SELECT 3
+
+=== #84 (line 95)
+CREATE INDEX hs_gin ON hs USING gin (h);
+--
+tag: CREATE INDEX
+
+=== #85 (line 96)
+CREATE INDEX hs_gin2 ON hs USING gin (u gin_hstore_ops);
+--
+tag: CREATE INDEX
+
+=== #86 (line 97)
+CREATE INDEX hs_btree ON hs (h);
+--
+tag: CREATE INDEX
+
+=== #87 (line 98)
+CREATE INDEX hs_hash ON hs USING hash (h);
+--
+tag: CREATE INDEX
+
+=== #88 (line 99)
+CREATE INDEX hs_expr ON hs ((h->'color'));
+--
+tag: CREATE INDEX
+
+=== #89 (line 100)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #90 (line 101)
+SELECT id FROM hs WHERE h @> 'color=>red' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #91 (line 102)
+SELECT id FROM hs WHERE h ? 'color' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #92 (line 103)
+SELECT id FROM hs WHERE h ?| ARRAY['size','b'] ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #93 (line 104)
+SELECT id FROM hs WHERE h ?& ARRAY['size','color'] ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #94 (line 105)
+SELECT id FROM hs WHERE h @> '' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #95 (line 106)
+SELECT id FROM hs WHERE h->'color' = 'red';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #96 (line 107)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #97 (line 108)
+SELECT pg_get_indexdef('hs_gin'::regclass), pg_get_indexdef('hs_gin2'::regclass);
+--
+columns: pg_get_indexdef (text 25) | pg_get_indexdef (text 25)
+row: CREATE INDEX hs_gin ON public.hs USING gin (h) | CREATE INDEX hs_gin2 ON public.hs USING gin (u)
+tag: SELECT 1
+
+=== #98 (line 109)
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_name = 'hs' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19)
+row: id | integer | int4
+row: h | USER-DEFINED | hstore
+row: u | USER-DEFINED | hstore
+row: a | ARRAY | _hstore
+tag: SELECT 4
+
+=== #99 (line 110)
+SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'hs'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: format_type (text 25)
+row: integer
+row: hstore
+row: hstore
+row: hstore[]
+tag: SELECT 4
+
+=== #100 (line 111)
+SELECT 'hstore'::regtype, 'hstore[]'::regtype;
+--
+columns: regtype (? 2206) | regtype (? 2206)
+row: hstore | hstore[]
+tag: SELECT 1
+
+=== #101 (line 112)
+CREATE VIEW hs_view AS SELECT id, h -> 'color' AS color, h || 'seen=>1' AS more FROM hs;
+--
+tag: CREATE VIEW
+
+=== #102 (line 113)
+SELECT ROW(q.*)::text FROM (SELECT * FROM hs_view ORDER BY id) q;
+--
+columns: row (text 25)
+row: "(1,red,\"\"\"seen\"\"=>\"\"1\"\", \"\"size\"\"=>\"\"XL\"\", \"\"color\"\"=>\"\"red\"\"\")"
+row: "(2,blue,\"\"\"seen\"\"=>\"\"1\"\", \"\"color\"\"=>\"\"blue\"\"\")"
+row: "(3,,\"\"\"a\"\"=>NULL, \"\"b\"\"=>\"\"c\"\", \"\"seen\"\"=>\"\"1\"\"\")"
+tag: SELECT 3
+
+=== #103 (line 114)
+DROP EXTENSION hstore;
+--
+ERROR 2BP01 cannot drop extension hstore because other objects depend on it
+
+=== #104 (line 115)
+DROP VIEW hs_view;
+--
+tag: DROP VIEW
+
+=== #105 (line 116)
+CREATE TABLE hs_rows (h hstore);
+--
+tag: CREATE TABLE
+
+=== #106 (line 117)
+INSERT INTO hs_rows VALUES ('a=>1, b=>"x y"'), (NULL);
+--
+tag: INSERT 0 2
+
+=== #107 (line 118)
+SELECT ROW(q.*)::text FROM (SELECT * FROM hs_rows) q;
+--
+columns: row (text 25)
+row: "(\"\"\"a\"\"=>\"\"1\"\", \"\"b\"\"=>\"\"x y\"\"\")"
+row: "()"
+tag: SELECT 2
+
+=== #108 (line 119)
+PREPARE hsq(hstore, text) AS SELECT $1 -> $2;
+--
+tag: PREPARE
+
+=== #109 (line 120)
+EXECUTE hsq('z=>9', 'z');
+--
+columns: ?column? (text 25)
+row: 9
+tag: SELECT 1
+
+=== #110 (line 121)
+DO $$ DECLARE v hstore := 'a=>1'; r record; BEGIN v := v || hstore('b', '2'); FOR r IN SELECT * FROM each(v) LOOP RAISE NOTICE '% %', r.key, r.value; END LOOP; END $$;
+--
+notice: NOTICE 00000 a 1
+notice: NOTICE 00000 b 2
+tag: DO
+
+=== #111 (line 122)
+DROP TABLE hs, hs_rows;
+--
+tag: DROP TABLE
+
+=== #112 (line 123)
+DROP TYPE hs_pair;
+--
+tag: DROP TYPE
+
+=== #113 (line 124)
+DROP EXTENSION hstore;
+--
+tag: DROP EXTENSION
+
+=== #114 (line 125)
+SELECT 'a=>1'::hstore;
+--
+ERROR 42704 type "hstore" does not exist [position 16]

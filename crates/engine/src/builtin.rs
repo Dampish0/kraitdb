@@ -129,6 +129,7 @@ pub(super) fn format_type(oid: u32,modifier: Option<i64>) -> Option<String> {
 
 fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
     if oid == Type::Citext.oid() { return Some("citext".to_string()); }
+    if oid == Type::Hstore.oid() { return Some("hstore".to_string()); }
     if let Some(line) = fields(metadata::COMPOSITES,oid) { return Some(line.split('|').nth(1)?.to_string()); }
     let sql = fields(metadata::TYPES,oid)?.split('|').nth(2)?;
     if let Some(n) = modifier {
@@ -137,6 +138,8 @@ fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
             let zone = if matches!(oid,1184|1266) {"with"} else {"without"};
             return Some(format!("{}({}) {} time zone",base,n,zone));
         }
+        if n >= 0 && matches!(oid,1560|1562) { return Some(format!("{}({})",sql,n)); }
+        if oid == 1560 && n == -1 { return Some("\"bit\"".to_string()); }
         if n >= 4 && n <= i64::from(i32::MAX) {
             if matches!(oid,1042|1043) { return Some(format!("{}({})",sql,n-4)); }
             if oid == 1700 {
@@ -186,6 +189,14 @@ impl Engine {
 
     pub(super) fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
         if let Ok(n) = s.parse::<u32>() { return Some(n); }
+        if kind == "regtype" && self.extension_installed("hstore") {
+            let lower = s.trim().to_ascii_lowercase();
+            match lower.strip_prefix("public.").unwrap_or(&lower) {
+                "hstore" => return Some(Type::Hstore.oid()),
+                "hstore[]" | "_hstore" => return Some(Type::Hstore.array().oid()),
+                _ => {}
+            }
+        }
         if kind == "regtype" && self.extension_installed("citext") {
             let lower = s.trim().to_ascii_lowercase();
             match lower.strip_prefix("public.").unwrap_or(&lower) {

@@ -75,7 +75,7 @@ pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &Column
         ("attbyval",B(matches!(len,1|2|4|8))),("attalign",text(align)),("attstorage",text(storage)),
         ("attcompression",text(match c.physical.compression { b'p' => "p", b'l' => "l", _ => "" })),("attoptions",parameters::shown(&c.physical.options)),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && (c.default.is_some() || c.generated.is_some()) && c.identity.is_none())),
         ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text(if !index && c.generated.is_some() {"s"} else {""})),("attislocal",B(!inherited)),("attinhcount",I(i32::from(inherited))),
-        ("attcollation",id(if c.ty.is_text() { 100 } else { 0 }))]);
+        ("attcollation",id(if c.collation != 0 { c.collation } else if c.ty.is_text() { 100 } else { 0 }))]);
 }
 
 /// PostgreSQL 17 default B-tree operator classes, including the shared
@@ -93,6 +93,14 @@ pub(crate) fn opclass(ty:Type) -> u32 {
     }
 }
 
+/// indcollation of an index's `n`th key: the one written for the key, else
+/// that of its column.
+pub(crate) fn key_collation(t: &Table,x: &Index,n: usize,ty: Type) -> u32 {
+    let own = x.extra.collations.get(&n).copied()
+        .or_else(|| x.keys.get(n).and_then(|&i| t.columns.get(i)).map(|c| c.collation).filter(|&c| c != 0));
+    own.unwrap_or(if ty.is_text() { 100 } else { 0 })
+}
+
 pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
     let name = text(&x.spec.name);
     let keys: Vec<_> = x.keys.iter().chain(&x.extra.include).map(|&i| if i==index::EXPR {"0".to_string()} else {i.saturating_add(1).to_string()}).collect();
@@ -103,7 +111,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true,false); }
             else if let Some((e,b)) = x.extra.expressions.get(&n) {
                 let name = match &e.kind { ExprKind::Function { name,.. }=>name.clone(),_=>"expr".to_string() };
-                attribute(db,rows,x.oid,n,&ColumnDef {physical:Default::default(),generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
+                attribute(db,rows,x.oid,n,&ColumnDef {collation:0,physical:Default::default(),generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
                     dimensions:0,max_length:None,not_null:false,default:None},true,false);
             }
         }
@@ -113,10 +121,10 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             let exprs:Vec<_> = x.extra.expressions.values().filter_map(|(e,_)|expression(db,e)).collect();
             let (opts,classes,collations): (Vec<_>,Vec<_>,Vec<_>) = match &x.extra.access {
                 Some(a) => (x.keys.iter().map(|_| "0".to_string()).collect(),a.classes.iter().map(u32::to_string).collect(),
-                    methods::types(t,x).iter().map(|ty| if ty.is_text() {"100"} else {"0"}).collect()),
+                    methods::types(t,x).iter().enumerate().map(|(n,ty)| key_collation(t,x,n,*ty).to_string()).collect()),
                 None => (x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect(),
                     x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect(),
-                    x.spec.columns.iter().map(|c| if c.ty.is_text() {"100"} else {"0"}).collect()),
+                    x.spec.columns.iter().enumerate().map(|(n,c)| key_collation(t,x,n,c.ty).to_string()).collect()),
             };
             rows.push(&[("indexrelid",id(x.oid)),("indrelid",id(t.oid)),("indnatts",num(keys.len())),
                 ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
@@ -140,6 +148,9 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
     }
 }
 
+/// Whether an extension adds the type.
+fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) }
+
 pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
     let updatable = t.view.as_ref().map(|_| db.updatable(t,false,16).1);
     for (n,c) in t.columns.iter().enumerate() {
@@ -153,7 +164,7 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
             }
             _ => (N,N,N),
         };
-        let len = if c.ty.is_text() { c.max_length } else { None };
+        let len = if c.ty.is_text() || c.ty.is_bits() { c.max_length } else { None };
         let mut fields = base.to_vec();
         if let Some(always) = c.identity {
             fields.push(("identity_generation",text(if always {"ALWAYS"} else {"BY DEFAULT"})));
@@ -162,12 +173,16 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
                     ("identity_maximum",text(&s.max.to_string())),("identity_minimum",text(&s.min.to_string())),("identity_cycle",yn(s.cycle))]);
             }
         }
+        if let Some((space,name)) = db.collation_name(c.collation) {
+            fields.extend([("collation_catalog",text(&db.settings.database)),("collation_schema",text(&space)),("collation_name",text(&name))]);
+        }
         fields.extend([
             ("column_name",text(&c.name)),("ordinal_position",num(n.saturating_add(1))),
             ("column_default",default_sql(db,c).map(Value::Text).unwrap_or(N)),("is_nullable",yn(!c.not_null)),
-            ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else {c.ty.name()})),("udt_name",text(c.ty.internal_name())),("udt_schema",text("pg_catalog")),
+            ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else if added(c.ty) {"USER-DEFINED"} else {c.ty.name()})),("udt_name",text(c.ty.internal_name())),
+            ("udt_schema",text(if added(c.ty.element().unwrap_or(c.ty)) {"public"} else {"pg_catalog"})),
             ("character_maximum_length",len.map(num).unwrap_or(N)),
-            ("character_octet_length",len.and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
+            ("character_octet_length",len.filter(|_| c.ty.is_text()).and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
             ("numeric_precision",precision),("numeric_scale",scale),("numeric_precision_radix",radix),
             ("is_identity",yn(c.identity.is_some())),("is_generated",text(if c.generated.is_some() {"ALWAYS"} else {"NEVER"})),
             ("generation_expression",c.generated.as_ref().and_then(|e|expression(db,e)).map_or(N,Value::Text)),("is_updatable",yn(updatable.as_ref().map_or(true,|u| u.contains(&n)))),

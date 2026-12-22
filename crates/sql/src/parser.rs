@@ -336,7 +336,10 @@ impl<'a> Parser<'a> {
                 "national" => return Err(unsupported("type national character", position)),
                 "bit" => {
                     let name = if self.eat_kw("varying") { "bit varying" } else { "bit" };
-                    (String::from(name), self.type_modifiers()?)
+                    let mut modifiers = self.type_modifiers()?;
+                    // `bit` alone is `bit(1)`; a quoted "bit" has no length.
+                    if name == "bit" && modifiers.is_empty() { modifiers.push(1); }
+                    (String::from(name), modifiers)
                 }
                 "timestamp" | "time" => {
                     let modifiers = self.type_modifiers()?;
@@ -574,8 +577,8 @@ impl<'a> Parser<'a> {
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
-                Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast")) => self.utility(),
-            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator")) => self.utility(),
+                Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast" | "collation")) => self.utility(),
+            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
             "prepare" => {

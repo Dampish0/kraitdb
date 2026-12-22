@@ -183,6 +183,9 @@ impl Engine {
             let operators: Vec<u32> = self.objects.operators.iter().filter(|(_,o)| o.schema == id)
                 .map(|(&oid,_)| oid).collect();
             for &oid in &operators { labels.push((oid,self.operator_label(oid),Vec::new())); }
+            let collations: Vec<u32> = self.objects.collations.iter().filter(|(_,c)| c.schema == id)
+                .map(|(&oid,_)| oid).collect();
+            for &oid in &collations { labels.push((oid,format!("collation {}",self.collation_label(oid)),Vec::new())); }
             for &oid in &types { labels.push((oid,format!("type {}",self.reg_name(2206,oid)),vec![oid])); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             if !labels.is_empty() {
@@ -209,6 +212,7 @@ impl Engine {
             }
             for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
             for oid in operators { self.delete_operator(oid)?; }
+            for oid in collations { self.delete_collation(oid)?; }
             for oid in functions { self.delete_function(oid)?; }
             for oid in types { self.delete_type(oid)?; }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;

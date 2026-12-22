@@ -36,6 +36,12 @@ pub(crate) fn index_columns(db: &Engine,t: &Table,x: &Index,order: bool) -> Vec<
             let sql = expression(db,e).unwrap_or_default();
             if matches!(e.kind,ExprKind::Function {..}) { sql } else { format!("({})",sql) }
         } else { t.columns.get(k).map(|c|quote(&c.name)).unwrap_or_default() };
+        // Written only where it differs from what the key would have anyway.
+        let ty = x.spec.columns.get(n).map_or(Type::Int4,|c| c.ty);
+        if let Some(&c) = x.extra.collations.get(&n).filter(|_| order) {
+            let inherited = t.columns.get(k).map(|c| c.collation).filter(|&c| c != 0).unwrap_or(100);
+            if c != inherited && ty.is_text() { name.push_str(" COLLATE "); name.push_str(&db.collation_label(c)); }
+        }
         if order {
             if let Some(c) = methods::shown_class(t,x,n) { name.push(' '); name.push_str(&c); }
             if col.desc { name.push_str(" DESC"); }
@@ -117,6 +123,11 @@ fn written(symbol: &str) -> std::borrow::Cow<'_, str> {
 pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
     use ExprKind::*;
     Some(match &e.kind {
+        Function {name,args,..} if name == "#collate" => {
+            let collation = match args.get(1).map(|a| &a.kind) { Some(String(s)) => s.as_str(),_ => "" };
+            let oid = db.collation_oid(collation).ok()?;
+            format!("({} COLLATE {})",expression(db,args.first()?)?,db.collation_label(oid))
+        }
         Null => "NULL".to_string(), Bool(b) => b.to_string(), Number(n) => n.clone(),
         String(s) => format!("'{}'",s.replace('\'',"''")),
         // `trigger_condition` names a column of OLD or NEW this way.
@@ -130,7 +141,16 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
             sql::UnaryOp::Other(op) => format!("{}{}",op,expression(db,operand)?),
         },
         Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,written(op.symbol()),expression(db,right)?),
-        Cast {operand,type_name} => format!("{}::{}",expression(db,operand)?,type_name.name),
+        Cast {operand,type_name} => {
+            // Without a length, only the quoted name means any number of bits.
+            let name = if type_name.name == "bit" && type_name.modifiers.is_empty() { "\"bit\"" } else { &type_name.name };
+            // A bit literal keeps its prefix until here; PostgreSQL prints its bits.
+            let text = match &operand.kind {
+                String(raw) if name == "\"bit\"" => format!("'{}'",types::Bits::parse(raw).ok()?.format()),
+                _ => expression(db,operand)?,
+            };
+            format!("{}::{}",text,name)
+        }
         IsBool {operand,value,negated} => format!("({} IS {}{})",expression(db,operand)?,
             if *negated {"NOT "} else {""},match value { Some(true)=>"TRUE",Some(false)=>"FALSE",None=>"UNKNOWN" }),
         IsDistinctFrom {left,right,negated} => format!("({} IS {}DISTINCT FROM {})",

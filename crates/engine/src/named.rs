@@ -30,6 +30,7 @@ pub(super) struct Domain {
     pub default: Option<sql::Expr>,
     pub required: bool,
     pub checks: BTreeMap<String,sql::Expr>,
+    pub collation: Option<String>,
 }
 
 impl Domain {
@@ -91,7 +92,7 @@ impl Named {
             }
             TypeAction::Domain(t,_) => {
                 let (ty,modifier,parent) = resolve(t)?;
-                Data::Domain(Domain { parent,ty,modifier,default: None,required: false,checks: BTreeMap::new() })
+                Data::Domain(Domain { parent,ty,modifier,default: None,required: false,checks: BTreeMap::new(),collation: None })
             }
             TypeAction::Composite(fields) => {
                 if fields.len() > MAX_COLUMNS { return Err(SqlError::new("54011","too many columns".to_string())); }
@@ -149,6 +150,7 @@ impl Named {
             }
             (Data::Domain(d),TypeAction::AlterDomain(action)) => match action {
                 DomainAction::NotNull(b) => d.required = *b,
+                DomainAction::Collate(name) => d.collation = Some(name.name.clone()),
                 DomainAction::Default(e) => d.default = e.clone(),
                 DomainAction::Drop(n,skip) => {
                     if d.checks.remove(n).is_none() && !skip {
@@ -336,11 +338,21 @@ impl Engine {
         Some(system::relations::row_type(table.oid)).filter(|&oid| oid != 0)
     }
 
+    /// Whether `ty` is that of an extension that is not installed.
+    fn hidden(&self,ty:Type) -> bool {
+        let ext = match ty.element().unwrap_or(ty) {
+            Type::Citext => "citext",
+            Type::Hstore => "hstore",
+            _ => return false,
+        };
+        !self.extension_installed(ext)
+    }
+
     /// A built-in type by name. An extension's type is one only while the
     /// extension is installed, so that until then the name is free.
     fn plain_type(&self,t:&sql::TypeName) -> Option<(Type,Option<usize>)> {
         let (ty,m) = resolve_type(t).ok()?;
-        let hidden = ty.element().unwrap_or(ty) == Type::Citext && !self.extension_installed("citext");
+        let hidden = self.hidden(ty);
         (!hidden).then_some((ty,m))
     }
 
@@ -373,7 +385,7 @@ impl Engine {
             return Ok((if t.dimensions > 0 { Type::Array(id) } else { Type::Named(id) },None,0));
         }
         resolve_type(t).and_then(|(ty,m)| {
-            if ty.element().unwrap_or(ty) != Type::Citext { return Ok((ty,m,0)); }
+            if !self.hidden(ty) { return Ok((ty,m,0)); }
             Err(SqlError::at("42704",format!("type \"{}\" does not exist",t.name),t.position))
         })
     }
@@ -420,6 +432,7 @@ impl Engine {
                 return Err(SqlError::new("42710",format!("type \"{}\" already exists",n.name)));
             }
             let t = Named::new(schema,&n.name,a,&resolve)?;
+            if let Data::Domain(d) = &t.kind { self.column_collation(d.collation.as_deref(),d.ty)?; }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let oid = tx.catalog_oid()?;
             tx.catalog_oid()?;

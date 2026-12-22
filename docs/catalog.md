@@ -171,6 +171,7 @@ this order. It is written only when a flag is set.
 | 8 | Storage parameters: counted (name, value) texts, in order |
 | 16 | Replica identity: `f`, `n` or `i`, then the u16 index position plus one, or 0 |
 | 32 | For each column its storage byte, its compression byte (0 is the default of the type) and counted (name, value) options; then for each constraint whether it is `NO INHERIT` |
+| 64 | Collations written with `COLLATE`: a u16 count of (u16 column position, u32 collation OID) pairs, then a u16 count of (u32 index OID, u16 key position, u32 collation OID) triples |
 
 Older servers refuse such a record with `XX001`.
 
@@ -343,3 +344,10 @@ Full restores check three sequence values and a cascading delete.
 Of 34 commands, 33 match, including `\d directory`. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
 and reports 16 kB for directory, goods and shipments. rattleDB has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.
+
+## Collations
+
+Tag 151 is a user collation: version byte 1, u32 schema OID, i32 encoding,
+then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
+u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
+servers do not open a database that holds one.

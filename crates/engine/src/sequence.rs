@@ -779,7 +779,12 @@ impl Engine {
         let (ty,max_length,domain) = if small || serial {
             (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None,0)
         } else { self.declared_column(&src.type_name)? };
-        let mut c = ColumnDef { generated:src.generated.clone(), domain, name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
+        let named = src.collation.as_ref();
+        let collation = match named {
+            Some(n) => self.column_collation(Some(&n.name),ty).map_err(|e| e.or_at(n.position))?,
+            None => self.domain_collation(domain)?,
+        };
+        let mut c = ColumnDef { collation, generated:src.generated.clone(), domain, name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
             identity:src.identity.as_ref().map(|(always,_)| *always), not_null:serial || src.not_null,default:src.default.clone(),physical:Default::default() };
         self.declared_storage(&mut c,src)?;
         if c.generated.is_some() && (serial || c.identity.is_some() || c.default.is_some()) {

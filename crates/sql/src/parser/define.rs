@@ -158,6 +158,7 @@ impl<'a> Parser<'a> {
             return Ok(DomainAction::Drop(self.col_id()?.name,skip));
         }
         if alter && !self.eat_kw("set") { self.expect_kw("add")?; }
+        if !alter && self.is_kw("collate") { return Ok(DomainAction::Collate(self.collate_clause()?)); }
         let name = if self.eat_kw("constraint") { Some(self.col_id()?.name) } else { None };
         if self.eat_kw("default") { return Ok(DomainAction::Default(Some(self.expr()?))); }
         if self.eat_kw("not") { self.expect_kw("null")?; return Ok(DomainAction::NotNull(true)); }
@@ -482,6 +483,20 @@ impl<'a> Parser<'a> {
         Ok(names)
     }
 
+    /// `COLLATE name`, placed at its keyword.
+    pub(super) fn collate_clause(&mut self) -> Result<Ident,SqlError> {
+        let position = self.bump().start;
+        Ok(Ident { position, ..self.collation_name()? })
+    }
+
+    /// `[schema.]name` of a collation; `position` is its own start.
+    pub(super) fn collation_name(&mut self) -> Result<Ident,SqlError> {
+        let position = self.start();
+        let mut name = self.label()?;
+        if self.eat(&TokenKind::Dot) { name = format!("{}\0{}",name,self.label()?); }
+        Ok(Ident { name,position })
+    }
+
     pub(super) fn index_key(&mut self) -> Result<Expr,SqlError> {
         if self.eat(&TokenKind::LParen) {
             let e = self.expr()?;
@@ -645,6 +660,7 @@ impl<'a> Parser<'a> {
         let mut unique = false;
         let mut options = KeyOptions::default();
         let mut generated = None;
+        let mut collation = None;
         let mut unique_name = None;
         let mut default: Option<Expr> = None;
         loop {
@@ -713,8 +729,8 @@ impl<'a> Parser<'a> {
                         not_null = true;
                     }
                 }
-                Some(w @ "collate") => {
-                    return Err(unsupported(&format!("{} on a column", w.to_ascii_uppercase()), position));
+                Some("collate") => {
+                    collation = Some(self.collate_clause()?);
                 }
                 _ if named => return Err(self.unexpected()),
                 _ => break,
@@ -727,6 +743,6 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
-        Ok(ColumnDef { storage, compression, primary_mode, options, generated, constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
+        Ok(ColumnDef { collation, storage, compression, primary_mode, options, generated, constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
     }
 }

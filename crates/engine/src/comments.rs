@@ -294,6 +294,10 @@ impl Engine {
                 self.require_owner(id, "operator", &name)?;
                 self.set_comment((OPERATOR, id, 0), &value)?;
             }
+            Target::Collation(name) => {
+                let (id, _) = self.owned_collation(&name)?;
+                self.set_comment((collations::CLASS, id, 0), &value)?;
+            }
             Target::Cast(types) => {
                 let id = self.cast_for(types.0, types.1)?;
                 let c = self.objects.casts.get(&id).ok_or_else(no_transaction)?;
@@ -354,6 +358,7 @@ impl Engine {
             PROC => self.objects.functions.contains_key(&id),
             OPERATOR => self.objects.operators.contains_key(&id),
             CAST => self.objects.casts.contains_key(&id),
+            collations::CLASS => self.objects.collations.contains_key(&id),
             TYPE => id < 16384 || self.objects.types.contains_key(&id) || self.tables.values().any(|t| t.oid == id),
             CONSTRAINT => self.constraint(id, sub).is_some(),
             TRIGGER => self.objects.triggers.contains_key(&id),

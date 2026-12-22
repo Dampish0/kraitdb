@@ -28,6 +28,8 @@ pub(super) struct Extra {
     pub clustered: bool,
     /// `REPLICA IDENTITY USING INDEX` this index.
     pub replica: bool,
+    /// Keys written with `COLLATE`, by position.
+    pub collations: BTreeMap<usize,u32>,
     /// Hash, GIN or GiST definition; None for btree.
     pub access: Option<std::sync::Arc<methods::Access>>,
     /// The index of the partitioned table that this one is a part of, by name.
@@ -508,6 +510,8 @@ impl Engine {
         extra.options.nulls_equal = s.nulls_equal;
         let mut columns = Vec::new();
         for (e,desc,first) in &s.columns {
+            let collate = collations::explicit(e,1).map(|(name,at)| (name.to_string(),at));
+            let e = e.uncollated_ref();
             let i = if let ExprKind::Column {name,..} = &e.kind {
                 if crate::system_columns::is_name(name) {
                     return Err(SqlError::new("0A000","index creation on system columns is not supported".to_string()));
@@ -521,6 +525,10 @@ impl Engine {
                 Some((_,b)) => b.ty,
                 None => table.columns.get(i).ok_or_else(invalid)?.ty,
             };
+            if let Some((name,at)) = collate {
+                if !collations::collatable(ty) { return Err(SqlError::new("42804",format!("collations are not supported by type {}",self.type_name(ty)))); }
+                extra.collations.insert(keys.len(),self.collation_oid(&name).map_err(|e| e.or_at(at))?);
+            }
             columns.push((ty,*desc,*first));
             keys.push((i,*desc,*first));
         }

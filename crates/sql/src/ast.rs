@@ -148,7 +148,7 @@ pub enum Alter {
     Multiple(Vec<Alter>),
     AddMissing(ColumnDef),
     DropExisting(Ident,bool),
-    ColumnType(Ident, TypeName, Option<Expr>),
+    ColumnType(Ident, TypeName, Option<Expr>, Option<Ident>),
     RenameConstraint(Ident,Ident),
     RenameIndex(Ident),
     /// `ADD CONSTRAINT .. {PRIMARY KEY|UNIQUE} USING INDEX i`.
@@ -252,6 +252,8 @@ pub enum DomainAction {
     NotNull(bool),
     Check(Option<String>,Expr),
     Drop(String,bool),
+    /// `COLLATE` of `CREATE DOMAIN`.
+    Collate(Ident),
 }
 
 /// Keep the defining query text for recovery and bind the parsed tree now.
@@ -378,6 +380,8 @@ pub struct ColumnDef {
     pub unique: bool,
     pub unique_name: Option<String>,
     pub default: Option<Expr>,
+    /// `COLLATE`, the schema if written kept before a NUL.
+    pub collation: Option<Ident>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -708,6 +712,24 @@ pub struct Expr {
     pub position: usize,
     /// The height of the tree under this node, which bounds recursion over it.
     pub height: usize,
+}
+
+impl Expr {
+    /// The expression under a `COLLATE`, or the expression itself.
+    pub fn uncollated(mut self) -> Expr {
+        match &mut self.kind {
+            ExprKind::Function { name, args, .. } if name == "#collate" && !args.is_empty() => args.swap_remove(0),
+            _ => self,
+        }
+    }
+
+    /// As `uncollated`, by reference.
+    pub fn uncollated_ref(&self) -> &Expr {
+        match &self.kind {
+            ExprKind::Function { name, args, .. } if name == "#collate" => args.first().unwrap_or(self),
+            _ => self,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

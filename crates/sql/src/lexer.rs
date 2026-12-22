@@ -13,6 +13,8 @@ pub enum TokenKind {
     /// An identifier or keyword. Unquoted words are folded to lower case.
     Word { text: String, quoted: bool },
     String(String),
+    /// `B'...'` or `X'...'`: the lower-case letter and then the body.
+    BitString(String),
     /// A numeric literal as written, without `_` separators.
     Number(String),
     /// An operator, such as `+`, `<=` or `||`. `!=` is reported as `<>`.
@@ -554,12 +556,13 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
                 self.string(start, false)?
             }
+            // A bit string keeps its radix letter, which `bit`'s input reads.
             b'b' | b'B' | b'x' | b'X' if next == Some(b'\'') => {
-                return Err(SqlError::at(
-                    codes::FEATURE_NOT_SUPPORTED,
-                    String::from("bit string literals are not supported yet"),
-                    start,
-                ));
+                self.pos += 1;
+                match self.string(start, false)? {
+                    TokenKind::String(s) => TokenKind::BitString(format!("{}{}", b.to_ascii_lowercase() as char, s)),
+                    other => other,
+                }
             }
             b'u' | b'U' if next == Some(b'&') && matches!(self.peek(2), Some(b'\'') | Some(b'"')) => {
                 self.pos += 2;

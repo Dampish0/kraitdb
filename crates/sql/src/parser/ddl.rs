@@ -236,8 +236,9 @@ impl<'a> Parser<'a> {
                 if self.eat_kw("set") { self.expect_kw("data")?; }
                 self.expect_kw("type")?;
                 let ty = self.type_name()?;
+                let collation = if self.is_kw("collate") { Some(self.collate_clause()?) } else { None };
                 let using = if self.eat_kw("using") { Some(self.expr()?) } else { None };
-                Alter::ColumnType(id,ty,using)
+                Alter::ColumnType(id,ty,using,collation)
             } else if self.eat_kw("add") {
                 let (always, opts) = self.identity()?;
                 Alter::Identity(id, IdentityChange::Add(always, opts))
