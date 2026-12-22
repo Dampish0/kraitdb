@@ -158,6 +158,7 @@ impl Bound {
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
         matches!(self.kind, Kind::User(..) | Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. } | Kind::Rows { plan: Some(_), .. })
+            || self.writes_large()
             || self.children().iter().any(|b| b.can_call())
     }
 
@@ -165,6 +166,13 @@ impl Bound {
     pub fn queries(&self) -> bool {
         matches!(self.kind, Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. } | Kind::Rows { plan: Some(_), .. })
             || self.children().iter().any(|b| b.queries())
+    }
+
+    /// A large object function writes through the transaction, which a scan
+    /// must then not hold while it evaluates.
+    pub fn writes_large(&self) -> bool {
+        matches!(&self.kind, Kind::Call(name,_) if crate::lo_functions::writes(name))
+            || self.children().iter().any(|b| b.writes_large())
     }
 
     pub fn wire(&self) -> Option<u32> {

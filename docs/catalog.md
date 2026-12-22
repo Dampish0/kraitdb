@@ -54,6 +54,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 152 | Extended statistics object with what ANALYZE counted, version 1 |
 | 153 | Range type made by CREATE TYPE, version 1: schema, multirange's schema, then its statements. It owns four OIDs: range, array, multirange, array |
 | 154 | Prepared transaction, version 1, in the partition `u32::MAX` that no database uses. See below |
+| 155 | Large object relations of a database, version 1. See below |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
@@ -394,6 +395,19 @@ DROP and COMMENT, shows in `pg_statistic_ext`, `pg_statistic_ext_data`,
 dropped column or table takes its objects along. ANALYZE fills
 `n_distinct` from a sample of up to 30000 rows. Functional dependencies and
 MCV lists aren't built, and the planner uses none of it.
+
+## Large objects (tag 155)
+
+One record per database that has made a [large object](large_objects.md):
+tag 155, version 1, then four u32 relation OIDs, little-endian: the page
+heap, its index, the metadata heap, its index. A page row is (`loid` int8,
+`pageno` int4, `data` bytea of at most 2048 bytes), unique on the first two.
+A metadata row is (`oid` int8, `owner` int8, ACL bytea or null, comment
+text or null), unique on `oid`. The ACL is version 1, a u16 count, then per
+grant u32 grantor, u32 grantee, one byte for the privilege (0 SELECT,
+1 UPDATE) and one for the grant option. The record and relations appear with
+the first large object, so older directories open unchanged; an older build
+refuses a directory that has the record.
 
 ## Prepared transactions (tag 154)
 

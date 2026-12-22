@@ -125,8 +125,9 @@ sequences, columns, constraints, triggers, policies, schemas, databases,
 roles, types, domains, functions, procedures, aggregates, operators, casts
 and extensions. `obj_description`, `col_description`, `shobj_description`,
 `pg_description` and `pg_shdescription` show them, psql's `\d+` lists them
-and pg_dump writes them. A comment goes with its object. Languages,
-collations and large objects refuse with 0A000.
+and pg_dump writes them. A comment goes with its object. Languages and
+collations refuse with 0A000. [Large objects](large_objects.md) keep theirs
+with the object.
 
 ## User aggregates
 

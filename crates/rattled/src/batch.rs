@@ -141,6 +141,14 @@ impl<'a> Batch<'a> {
         self.with_schema(|db| db.describe(stmt, types))
     }
 
+    /// The statement and parameter types that a FunctionCall of `oid` runs.
+    pub fn function_target(&mut self, oid: u32) -> Result<(String, Vec<u32>), SqlError> {
+        if self.saved.is_some() {
+            if let Some(db) = &mut self.db { return db.fastpath_target(oid); }
+        }
+        self.with_schema(|db| db.fastpath_target(oid))
+    }
+
     /// The OIDs of a `PREPARE`'s declared types, user types included.
     pub fn parameter_oids(&mut self, types: &[sql::TypeName]) -> Result<Vec<u32>, SqlError> {
         let each = |db: &mut Engine| types.iter().map(|t| db.prepare_oid(t)).collect();

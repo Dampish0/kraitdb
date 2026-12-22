@@ -70,6 +70,17 @@ impl<'a> Cursor<'a> {
         if self.eat(s) { Ok(()) } else { Err(self.bad()) }
     }
 
+    /// The OID of a large object, which its statements write as a number.
+    pub fn large_object_id(&mut self) -> Result<u32> {
+        let found = match self.kind() {
+            K::Number(n) => n.parse::<u32>().ok(),
+            _ => None,
+        };
+        let id = found.ok_or_else(|| self.bad())?;
+        self.bump();
+        Ok(id)
+    }
+
     pub fn id(&mut self) -> Result<String> {
         let s = match self.kind() {
             K::Word { text, .. } => text.clone(),

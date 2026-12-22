@@ -73,7 +73,8 @@ Known differences, kept out of those files:
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
 | `RETURNS SETOF record` with a column definition list | accepted | refused |
 | Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
-| `COMMENT ON` a language or large object | accepted | 0A000 |
+| `COMMENT ON` a language | accepted | 0A000 |
+| `lo_import`, `lo_export` of server files ([large objects](large_objects.md)) | accepted for a superuser | 0A000 |
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
 | Conflicting implicit collations, and explicit ones across `CASE`, `UNION` or function arguments | 42P22, 42P21 | accepted |
 | `gist_hstore_ops` | GiST index | 0A000 |

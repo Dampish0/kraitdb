@@ -255,8 +255,10 @@ impl Engine {
         }
         let row = kind=="table" && (2..9).any(|i| c.word(i)=="row" && c.word(i+1)=="level");
         if !matches!(verb.as_str(),"grant"|"revoke"|"reassign") && !row &&
+            !(verb=="alter" && kind=="large") &&
             !matches!(kind.as_str(),"role"|"group"|"user"|"owned"|"default"|"policy") { return Ok(None); }
-        self.check_write(&format!("{} {}",verb.to_ascii_uppercase(),kind.to_ascii_uppercase()))?;
+        let object = if kind=="large" { " OBJECT" } else { "" };
+        self.check_write(&format!("{} {}{}",verb.to_ascii_uppercase(),kind.to_ascii_uppercase(),object))?;
         c.bump();
         if matches!(verb.as_str(),"grant"|"revoke") {
             let revoke = verb=="revoke";
@@ -265,6 +267,7 @@ impl Engine {
         }
         c.bump();
         let result = match kind.as_str() {
+            "large" => self.alter_large_object(c)?,
             "table"|"policy" => self.policy_command(c,&verb,row)?,
             "default" if verb=="alter" => self.default_acl(c)?,
             "owned" if matches!(verb.as_str(),"reassign"|"drop") => self.owned(c,verb=="drop")?,

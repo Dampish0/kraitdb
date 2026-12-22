@@ -156,6 +156,7 @@ impl Engine {
         }
         self.timing = constraints::Timing::default();
         self.savepoints.clear();
+        self.temporary.large.close_all();
         self.explicit = false;
         if let Some(mut tx) = self.batch.get_mut().take() {
             let dirty = std::mem::take(&mut self.dirty);
@@ -204,7 +205,7 @@ impl Engine {
         if command == "SAVEPOINT" {
             let mark = self.tx()?.mark();
             let timing = self.timing.moment(exclusion::enter(self));
-            let marks = (self.temporary.cursors.mark(),self.temporary.signals.mark());
+            let marks = (self.temporary.cursors.mark(),self.temporary.signals.mark(),self.temporary.large.mark());
             self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing,marks));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
         }
@@ -214,11 +215,12 @@ impl Engine {
             self.savepoints.truncate(i);
             return Ok(QueryResult::command("RELEASE".to_string()));
         }
-        let (_, mark, settings,timing,(cursors,signals)) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
+        let (_, mark, settings,timing,(cursors,signals,large)) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
         self.savepoints.truncate(i.saturating_add(1));
         self.temporary.cursors.rewind(cursors);
         self.temporary.signals.rewind(signals);
+        self.temporary.large.rewind(large);
         self.timing.rewind(&timing);
         // Work after ROLLBACK TO is still inside the savepoint.
         exclusion::leave(self,timing.exclusion,None);

@@ -315,6 +315,7 @@ impl Engine {
                 self.set_comment((EXTENSION, id, 0), text)?;
             }
             Target::Role(name) => self.comment_on_role(&name, &value)?,
+            Target::LargeObject(oid) => self.comment_large_object(oid, Some(value))?,
             Target::Database(name) => {
                 let found = self.sec().databases.iter().find(|(_, d)| d.name == name).map(|(&id, _)| id);
                 let Some(id) = found else {
@@ -456,6 +457,7 @@ impl Engine {
             if !self.objects.comments.contains_key(&(class, id, 0)) { out.push((id, class, 0, text.to_string())); }
         }
         out.extend(system::text_search_comments());
+        out.extend(self.large_comments().unwrap_or_default().into_iter().map(|(id, text)| (id, lo_catalog::CLASS, 0, text)));
         out.retain(|row| row.3 != "\0");
         out
     }

@@ -100,7 +100,7 @@ fn constant(b: &Bound) -> bool {
     match &b.kind {
         Kind::Const(_) | Kind::NumericLiteral(_) => true,
         Kind::Func(bind::Func::Replication(_),_) => false,
-        Kind::Call(name,_) if crate::signals::volatile(name) || crate::extensions::volatile(name)
+        Kind::Call(name,_) if crate::signals::volatile(name) || crate::lo_functions::is_function(name) || crate::extensions::volatile(name)
             || crate::search::volatile(name) => false,
         Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"random"|"random_normal"|"setseed"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
@@ -301,14 +301,15 @@ impl<'a> Path<'a> {
         best
     }
 
-    /// `visit` also gets the table that the row is stored in.
+    /// `visit` also gets the table that the row is stored in. `calls` says
+    /// that it may write through the transaction.
     pub fn scan<F>(&self, engine: &Engine, table: &Table, calls: bool, mut visit: F) -> Result<(), SqlError>
     where F: FnMut(&Table, Tid, Row) -> Result<bool, SqlError> {
         let own = [(table,self)];
         let parts: Vec<(&Table,&Path)> = if self.parts.is_empty() { own.to_vec() } else { self.parts.iter().map(|(t,p)| (*t,p)).collect() };
         // An invoked function can write through this transaction. Release
         // all scan borrows and freeze the input before calling it.
-        if calls && !engine.objects.functions.is_empty() {
+        if calls {
             let mut rows = Vec::new();
             for (t,path) in parts {
                 path.read(engine, t, |tid, row| {

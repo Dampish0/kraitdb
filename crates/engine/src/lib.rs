@@ -18,6 +18,9 @@ mod statistics_show;
 mod lifecycle;
 mod like;
 mod like_range;
+mod large_objects;
+mod lo_catalog;
+mod lo_functions;
 mod random;
 mod parameters;
 mod tables;
@@ -241,7 +244,7 @@ pub struct Engine {
     /// What the event trigger functions may ask about, while one runs.
     event: Option<std::sync::Arc<event_triggers::Context>>,
     timing: constraints::Timing,
-    savepoints: Vec<(String, store::Mark, Settings, constraints::Moment, (u64, signals::Mark))>,
+    savepoints: Vec<(String, store::Mark, Settings, constraints::Moment, (u64, signals::Mark, u64))>,
     /// Rebuild the derived catalog before another statement after undo.
     stale: bool,
     dirty: bool,

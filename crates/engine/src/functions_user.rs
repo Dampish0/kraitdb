@@ -1447,7 +1447,7 @@ impl Engine {
 impl Spi for Engine {
     fn portal(&mut self) { self.temporary.cursors.count_unnamed(); }
 
-    type Mark = (store::Mark, Settings, constraints::Moment, (u64, signals::Mark));
+    type Mark = (store::Mark, Settings, constraints::Moment, (u64, signals::Mark, u64));
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1518,7 +1518,7 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),self.timing.moment(exclusion::enter(self)),(self.temporary.cursors.mark(),self.temporary.signals.mark()))) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),self.timing.moment(exclusion::enter(self)),(self.temporary.cursors.mark(),self.temporary.signals.mark(),self.temporary.large.mark()))) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
         // The handler continues outside the exception block.
@@ -1526,6 +1526,7 @@ impl Spi for Engine {
         exclusion::leave(self,mark.2.exclusion,mark.2.exclusion.0);
         self.settings = mark.1;
         self.temporary.cursors.rewind((mark.3).0);
+        self.temporary.large.rewind((mark.3).2);
         self.temporary.signals.rewind((mark.3).1);
         self.reload_transaction()
     }

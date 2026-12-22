@@ -175,6 +175,9 @@ impl Engine {
                 self.routine_rows(&mut rows)?;
             }
             "pg_aggregate" => self.aggregate_rows(&mut rows)?,
+            "pg_largeobject" | "pg_largeobject_metadata" => for row in self.large_rows(name=="pg_largeobject")? {
+                rows.push(&row);
+            }
             "pg_operator" => self.operator_rows(&mut rows)?,
             "pg_cast" => self.cast_rows(&mut rows)?,
             "pg_depend" => { self.depend_rows(&mut rows)?; return Ok(rows.rows); }

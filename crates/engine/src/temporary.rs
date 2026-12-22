@@ -24,6 +24,8 @@ pub struct Temporary {
     pub(super) cursors: cursors::Cursors,
     /// Listened channels, pending notifications and advisory locks.
     pub(super) signals: signals::Signals,
+    /// Open large object descriptors.
+    pub(super) large: large_objects::Descriptors,
 }
 
 impl Temporary {

@@ -23,6 +23,8 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "current_schema"|"current_catalog"|"pg_encoding_to_char"|"cast_name" => (19,64),
         "current_schemas" => (1003,-1),
         "pg_my_temp_schema" => (26,4),
+        "acldefault" => (1034,-1),
+        "lo_creat"|"lo_create"|"lo_from_bytea"|"lo_import" => (26,4),
         "pg_event_trigger_table_rewrite_oid" => (26,4),
         "pg_get_statisticsobjdef_expressions" => (1009,-1),
         "pg_partition_root" => (2205,4),
@@ -426,6 +428,11 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             let owner=a.get(1).and_then(number).and_then(|n|u32::try_from(n).ok()).ok_or_else(no_transaction)?;
             let kind=match s.as_str() { "T" => "type", "d" => "database", _ => "table" };
             let acl=grants::Acl::new(16384,owner,kind);
+            types::arrays::strings(acl.strings(db.sec(),"").into_iter().map(Some).collect())?
+        }
+        "acldefault" if s=="L" => {
+            let owner=a.get(1).and_then(number).and_then(|n|u32::try_from(n).ok()).ok_or_else(no_transaction)?;
+            let acl=grants::Acl::new(16384,owner,"large object");
             types::arrays::strings(acl.strings(db.sec(),"").into_iter().map(Some).collect())?
         }
         "acldefault" => types::arrays::strings(Vec::new())?,

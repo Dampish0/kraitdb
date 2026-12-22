@@ -672,7 +672,7 @@ impl Plan {
             let path = if ordered { self.path(e,t,only)? } else { access::Path::over(e,t,filter,&[],only)? };
             let mut rows = Vec::new();
             let system = self.marks.get(n).map_or(0,|m| m.system);
-            path.scan(db,t,true,|part,tid,mut row| {
+            path.scan(db,t,!db.objects.functions.is_empty(),|part,tid,mut row| {
                 db.check_cancel()?;
                 if keep(n,&row)? {
                     system_columns::extend(&db.tx()?,part,system,tid,&mut row)?;
@@ -842,7 +842,9 @@ impl Plan {
                 if system != 0 { system_columns::computed(table,&mut rows); }
                 for row in rows { if !consume(row)? { break; } }
             } else {
-                let calls = !engine.engine.objects.functions.is_empty() && (
+                let large = self.targets.iter().map(|t| &t.bound).chain(self.sort.iter().map(|k| &k.bound))
+                    .chain(&self.filter).any(Bound::writes_large);
+                let calls = (large || !engine.engine.objects.functions.is_empty()) && (
                     self.srfs.iter().any(|(_,f)| f.can_call()) || self.targets.iter().any(|t| t.bound.can_call()) || self.sort.iter().any(|k| k.bound.can_call())
                     || self.filter.as_ref().map_or(false, Bound::can_call) || self.group.iter().any(Bound::can_call)
                     || self.aggregates.iter().any(|a| a.user.is_some() || a.arg.as_ref().map_or(false, Bound::can_call)
@@ -1550,7 +1552,7 @@ pub(crate) fn repeatable(b: &Bound) -> bool {
     match &b.kind {
         Kind::User(..) | Kind::Func(bind::Func::Replication(_),_) | Kind::Scalar(_) | Kind::ArrayQuery(_) |
         Kind::Quantified { .. } | Kind::Exists(_) | Kind::Rows { plan: Some(_), .. } => false,
-        Kind::Call(name,_) if crate::signals::volatile(name) || crate::extensions::volatile(name)
+        Kind::Call(name,_) if crate::signals::volatile(name) || crate::lo_functions::is_function(name) || crate::extensions::volatile(name)
             || crate::search::volatile(name) => false,
         Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"random"|"random_normal"|"setseed"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         _ => b.children().iter().all(|c| repeatable(c)),

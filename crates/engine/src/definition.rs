@@ -123,6 +123,11 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
             crate::ranges_user::register(&mut objects.types,oid,named);
             continue;
         }
+        if bytes.first() == Some(&crate::large_objects::TAG) {
+            if !seen.insert(oid) { return Err(invalid()); }
+            crate::large_objects::open_record(tx,&bytes)?;
+            continue;
+        }
         if objects.load(oid, &bytes)? { if !seen.insert(oid) { return Err(invalid()); } continue; }
         if bytes.first() == Some(&SCHEMA) {
             if oid != 2200 && oid < 16384 { return Err(invalid()); }
