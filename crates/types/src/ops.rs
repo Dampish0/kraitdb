@@ -77,6 +77,8 @@ pub fn type_of(value: &Value) -> Type {
         Value::Bit(_) => Type::Bit,
         Value::Varbit(_) => Type::Varbit,
         Value::Hstore(_) => Type::Hstore,
+        Value::Money(_) => Type::Money,
+        Value::Geo(g) => Type::of_geo(g.kind()),
         Value::Xid(_) => Type::Xid,
         Value::Tid(..) => Type::Tid,
 
@@ -150,6 +152,7 @@ fn float_op(op: ArithmeticOp, a: f64, b: f64) -> Result<f64, SqlError> {
 pub fn arithmetic(op: ArithmeticOp, a: &Value, b: &Value) -> Result<Value, SqlError> {
     match (a, b) {
         (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Money(_), _) | (_, Value::Money(_)) => crate::money::arithmetic(op, a, b),
         (Value::Int2(x),Value::Int2(y)) => builtins::numbers::int2(op.symbol(),*x,*y).map(Value::Int2),
         (Value::Float4(x),Value::Float4(y)) => builtins::numbers::real(op.symbol(),*x,*y).map(Value::Float4),
         (Value::Int4(x), Value::Int4(y)) => {
@@ -273,7 +276,10 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
             }
             x.len().cmp(&y.len())
         }
-        (Value::Range(t,x),Value::Range(_,y)) => x.key(t.multi()).cmp(&y.key(t.multi())),
+        (Value::Range(t,x),Value::Range(_,y)) => match (x.as_ref(),y.as_ref()) {
+            (crate::spans::Span::User(_,_,a),crate::spans::Span::User(_,_,b)) => a.cmp(b),
+            _ => x.key(t.multi()).cmp(&y.key(t.multi())),
+        },
         (Value::Uuid(x),Value::Uuid(y)) => x.compare(y),
         (Value::Bytea(x),Value::Bytea(y)) => builtins::bytea::compare(x,y),
         (Value::Inet(x) | Value::Cidr(x),Value::Inet(y) | Value::Cidr(y)) => x.cmp(y),
@@ -281,6 +287,7 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Macaddr8(x),Value::Macaddr8(y)) => x.cmp(y),
         (Value::Hstore(x),Value::Hstore(y)) => if x == y { Ordering::Equal } else { x.sort_key().cmp(&y.sort_key()) },
         (Value::Bit(x) | Value::Varbit(x),Value::Bit(y) | Value::Varbit(y)) => x.compare(y),
+        (Value::Money(x),Value::Money(y)) => x.cmp(y),
         (Value::Xid(x),Value::Xid(y)) => x.cmp(y),
         // `xid = integer` compares the integer's 32 bits, as PostgreSQL does.
         (Value::Xid(x),Value::Int4(y)) => x.cmp(&(*y as u32)),
@@ -371,6 +378,11 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
             let target = Type::scalar(oid).ok_or_else(|| cannot_cast(from,to))?;
             crate::arrays::map(a,target,|v| cast_in(v,*t,target,clock))
         }
+        (Value::Money(c),Type::Numeric) => crate::money::to_numeric(*c).map(Value::Number),
+        (Value::Number(n),Type::Money) => crate::money::from_numeric(n).map(Value::Money),
+        (Value::Int4(n),Type::Money) => crate::money::from_integer(i64::from(*n)).map(Value::Money),
+        (Value::Int8(n),Type::Money) => crate::money::from_integer(*n).map(Value::Money),
+        (Value::Geo(g),_) if to.geo().is_some() => crate::geometry::cast(g,to.geo().ok_or_else(|| cannot_cast(from,to))?),
         (Value::Cidr(x),Type::Inet) => Ok(Value::Inet(*x)),
         (Value::Inet(x),Type::Cidr) => Ok(Value::Cidr(x.cidr())),
         (Value::Macaddr8(x),Type::Macaddr) => match x.send().as_slice() {
@@ -388,6 +400,10 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
         (Value::Int4(n),Type::Bit) => crate::Bits::from_int(i64::from(*n),32).map(Value::Bit),
         (Value::Int8(n),Type::Bit) => crate::Bits::from_int(*n,64).map(Value::Bit),
         (Value::Range(t,v),_) if t.family().map(|f| f.1) == Some(to) => Ok(Value::Range(to,v.clone())),
+        (Value::Range(_,v),_) if matches!(v.as_ref(),crate::spans::Span::User(f,false,_) if f.1 == to) => match v.as_ref() {
+            crate::spans::Span::User(f,_,m) => Ok(Value::Range(to,Box::new(crate::spans::Span::User(*f,true,m.clone())))),
+            _ => Err(cannot_cast(from,to)),
+        },
         (_,Type::Int2) if from.is_numeric() => {
             let bad = || SqlError::new("22003","smallint out of range".to_string());
             let i = match value {

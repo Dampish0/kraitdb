@@ -614,7 +614,7 @@ impl Accumulator {
                 unique.then(Default::default)),
             AggFunc::Sum | AggFunc::Avg => match spec.ty {
                 Type::Int8 => Accumulator::SumInt(None),
-                Type::Float4 => Accumulator::Fold("+",Value::Null),
+                Type::Float4 | Type::Money => Accumulator::Fold("+",Value::Null),
                 Type::Float8 => Accumulator::SumFloat(None),
                 _ => Accumulator::Numbers(numeric::Accumulator::new(
                     if spec.func == AggFunc::Avg { numeric::Aggregate::Avg } else { numeric::Aggregate::Sum })),

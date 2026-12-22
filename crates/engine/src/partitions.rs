@@ -674,7 +674,7 @@ impl Engine {
                 let ty = found.1.ty;
                 KeyPart { slot:index::EXPR,expr:Some(found),ty }
             };
-            if matches!(part.ty,Type::Json | Type::JsonPath | Type::Xid) {
+            if matches!(part.ty,Type::Json | Type::JsonPath | Type::Xid) || part.ty.geo().is_some() {
                 let method = if by.strategy == Strategy::Hash { "hash" } else { "btree" };
                 let mut e = SqlError::new("42704",format!("data type {} has no default operator class for access method \"{}\"",part.ty.name(),method));
                 e.hint = Some(format!("You must specify a {} operator class or define a default {} operator class for the data type.",method,method));

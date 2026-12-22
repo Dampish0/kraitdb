@@ -124,7 +124,8 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("unnest",1..) => {
             let mut fields = Vec::new();
             for v in &values {
-                let t = if v.ty.multi() { v.ty.family().map(|f| f.0) } else { v.ty.element() };
+                let family = b.engine.map_or_else(|| v.ty.family(),|db| db.range_family(v.ty));
+                let t = match family { Some(f) if f.1 == v.ty => Some(f.0), _ => v.ty.element() };
                 fields.push((if n == 1 { alias } else { "unnest" },t.ok_or_else(bad)?));
             }
             (values.iter().map(|v| v.ty).collect(),fields)

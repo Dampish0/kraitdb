@@ -52,6 +52,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 149 | Comment, version 1 |
 | 150 | Event trigger, version 1. See [PL/pgSQL](plpgsql.md) |
 | 152 | Extended statistics object with what ANALYZE counted, version 1 |
+| 153 | Range type made by CREATE TYPE, version 1: schema, multirange's schema, then its statements. It owns four OIDs: range, array, multirange, array |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
@@ -228,6 +229,15 @@ key constraints use the logged OID allocator. Imported DML rules have
 derived identifiers until rewritten. Attribute defaults
 currently derive an ID from the table and ordinal. That ID can change on
 column removal and is not an independent persistent allocation.
+
+## Row value tags
+
+Stored rows mark each value with a tag byte (`crates/store/src/codec.rs`).
+The newest ones are 42 (`money`, [builtins](builtins.md#money)), 43 to 49
+(the [geometric types](geometry.md)) and 50 and 51, a value of a
+[range or multirange made by CREATE TYPE](range.md#range-types-made-by-create-type):
+the OIDs of range, multirange and subtype, then each range's flags and its two
+bounds as a row.
 
 ## Query execution
 

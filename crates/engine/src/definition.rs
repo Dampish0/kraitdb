@@ -29,6 +29,8 @@ impl crate::named::Named {
     pub fn save(&self, tx: &mut Txn, oid: u32) -> Result<(),SqlError> {
         let mut w = Writer(vec![self.tag(),1]);
         w.0.extend_from_slice(&self.schema.to_le_bytes());
+        // SET SCHEMA moves a range type and leaves its multirange.
+        if let crate::named::Data::Range(r) = &self.kind { w.0.extend_from_slice(&r.multi_schema.to_le_bytes()); }
         w.short(self.history.len())?;
         for src in &self.history { w.text(src)?; }
         tx.catalog_put(oid,&w.0)
@@ -39,6 +41,7 @@ impl crate::named::Named {
         let tag = r.byte()?;
         if r.byte()? != 1 { return Err(invalid()); }
         let schema = r.word()?;
+        let multi_schema = if tag == 153 { r.word()? } else { 0 };
         let mut definition: Option<Self> = None;
         for _ in 0..r.short()? {
             let src = r.text()?;
@@ -50,6 +53,7 @@ impl crate::named::Named {
                 definition.as_mut().ok_or_else(invalid)?.history.push(src);
             } else { return Err(invalid()); }
         }
+        if let Some(crate::named::Data::Range(x)) = definition.as_mut().map(|t| &mut t.kind) { x.multi_schema = multi_schema; }
         definition.filter(|t| t.tag() == tag && r.0.is_empty()).ok_or_else(invalid)
     }
 }
@@ -102,9 +106,15 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
             objects.sequences.insert(seq.key(), seq);
             continue;
         }
-        if matches!(bytes.first(),Some(124|125|126)) {
+        if matches!(bytes.first(),Some(124|125|126|153)) {
             if oid < 16384 || !seen.insert(oid) { return Err(invalid()); }
-            objects.types.insert(oid,crate::named::Named::read(&bytes)?);
+            let named = crate::named::Named::read(&bytes)?;
+            if matches!(named.kind,crate::named::Data::Range(_)) {
+                // The multirange's OIDs are the record's too.
+                let multi = crate::ranges_user::multi_oid(oid);
+                if !seen.insert(multi) { return Err(invalid()); }
+            }
+            crate::ranges_user::register(&mut objects.types,oid,named);
             continue;
         }
         if objects.load(oid, &bytes)? { if !seen.insert(oid) { return Err(invalid()); } continue; }
@@ -684,7 +694,8 @@ impl<'a> Reader<'a> {
             let generated = if extended && self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
             if generated.is_some() && (identity.is_some() || default.is_some()) { return Err(invalid()); }
             let c = ColumnDef { collation:0, physical:Default::default(), generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
-            alter::validate_default(&c).map_err(|_| invalid())?;
+            // A range type's constructor can't be looked up while loading.
+            alter::validate_default(&c,None).or_else(|e| if e.code == "42883" { Ok(()) } else { Err(invalid()) })?;
             columns.push(c);
         }
         let mut primary_key = Vec::new();

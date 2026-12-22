@@ -6,6 +6,8 @@ mod payload;
 pub mod search;
 pub use fts;
 pub mod spans;
+pub mod money;
+pub mod geometry;
 pub mod arrays;
 pub use builtins::uuid::Uuid;
 pub use builtins::bits::{Bits, fit as fit_bits, MAX_BITS};
@@ -90,6 +92,19 @@ pub enum Type {
     Varbit,
     /// The hstore extension's set of key and value pairs.
     Hstore,
+    /// A currency amount in cents.
+    Money,
+    Point,
+    /// A line segment.
+    Lseg,
+    /// An open or closed chain of points.
+    Path,
+    /// `box`, under a name that does not hide `Box`.
+    Rect,
+    Polygon,
+    /// An infinite line.
+    Line,
+    Circle,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -105,6 +120,14 @@ impl Type {
             Type::Xid => (28, 1011, 4, "xid", "xid", "_xid", "xid[]"),
             Type::Bit => (1560, 1561, -1, "bit", "bit", "_bit", "bit[]"),
             Type::Varbit => (1562, 1563, -1, "varbit", "bit varying", "_varbit", "bit varying[]"),
+            Type::Point => (600, 1017, 16, "point", "point", "_point", "point[]"),
+            Type::Lseg => (601, 1018, 32, "lseg", "lseg", "_lseg", "lseg[]"),
+            Type::Path => (602, 1019, -1, "path", "path", "_path", "path[]"),
+            Type::Rect => (603, 1020, 32, "box", "box", "_box", "box[]"),
+            Type::Polygon => (604, 1027, -1, "polygon", "polygon", "_polygon", "polygon[]"),
+            Type::Line => (628, 629, 24, "line", "line", "_line", "line[]"),
+            Type::Circle => (718, 719, 24, "circle", "circle", "_circle", "circle[]"),
+            Type::Money => (790, 791, 8, "money", "money", "_money", "money[]"),
             Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
@@ -195,6 +218,14 @@ impl Type {
             1184 => Type::Timestamptz,
             1186 => Type::Interval,
             1266 => Type::Timetz,
+            790 => Type::Money,
+            600 => Type::Point,
+            601 => Type::Lseg,
+            602 => Type::Path,
+            603 => Type::Rect,
+            604 => Type::Polygon,
+            628 => Type::Line,
+            718 => Type::Circle,
             1560 => Type::Bit,
             1562 => Type::Varbit,
             1700 => Type::Numeric,
@@ -262,6 +293,14 @@ impl Type {
             1185 => Some(Type::Array(1184)),
             1187 => Some(Type::Array(1186)),
             1270 => Some(Type::Array(1266)),
+            791 => Some(Type::Array(790)),
+            1017 => Some(Type::Array(600)),
+            1018 => Some(Type::Array(601)),
+            1019 => Some(Type::Array(602)),
+            1020 => Some(Type::Array(603)),
+            1027 => Some(Type::Array(604)),
+            629 => Some(Type::Array(628)),
+            719 => Some(Type::Array(718)),
             1561 => Some(Type::Array(1560)),
             1563 => Some(Type::Array(1562)),
             1231 => Some(Type::Array(1700)),
@@ -354,6 +393,14 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "macaddr" => Type::Macaddr,
         "inet" => Type::Inet,
         "uuid" => Type::Uuid,
+        "money" => Type::Money,
+        "point" => Type::Point,
+        "lseg" => Type::Lseg,
+        "path" => Type::Path,
+        "box" => Type::Rect,
+        "polygon" => Type::Polygon,
+        "line" => Type::Line,
+        "circle" => Type::Circle,
         "bit" => Type::Bit,
         "bit varying" | "varbit" => Type::Varbit,
         "int4range" => Type::Int4Range,
@@ -368,8 +415,8 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "tstzmultirange" => Type::TstzMulti,
         "datemultirange" => Type::DateMulti,
         "int8multirange" => Type::Int8Multi,
-        "serial" | "bigserial" | "smallserial" | "money"
-        | "xml" | "point" | "oid" | "name" => {
+        "serial" | "bigserial" | "smallserial"
+        | "xml" | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
         _ => return Ok(None),
@@ -413,6 +460,9 @@ pub enum Value {
     Bit(Bits),
     Varbit(Bits),
     Hstore(Hstore),
+    /// Cents.
+    Money(i64),
+    Geo(Box<builtins::geo::Geo>),
     Xid(u32),
     /// Block and 1-based line pointer.
     Tid(u32,u16),

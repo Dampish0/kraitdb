@@ -155,6 +155,12 @@ fn unsupported(method: &str, what: &str) -> SqlError {
     SqlError::new("0A000",format!("access method \"{}\" does not support {}",method,what))
 }
 
+/// Whether the btree operator class `name`, if there is one, accepts `ty`.
+pub fn btree_class(name: &str, ty: Type) -> Option<bool> {
+    let named: Vec<Class> = classes().into_iter().filter(|c| c.method == 403 && c.name == name).collect();
+    if named.is_empty() { None } else { Some(named.iter().any(|c| accepts(c.intype,ty))) }
+}
+
 pub fn default_class(am: u32, ty: Type) -> Option<Class> { default_in(classes(),am,ty) }
 
 fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
@@ -165,6 +171,11 @@ fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
 fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed: Installed) -> Result<Class,SqlError> {
     if method == "gist" && matches!(ty,Type::TsVector | Type::TsQuery) {
         let message = format!("GiST indexes on type {} are not supported; use GIN on tsvector",ty.name());
+        return Err(SqlError::new("0A000",message));
+    }
+    // These have GiST opclasses in PostgreSQL, but not here.
+    if method == "gist" && matches!(ty,Type::Point | Type::Rect | Type::Polygon | Type::Circle) {
+        let message = format!("GiST indexes on type {} are not supported",ty.name());
         return Err(SqlError::new("0A000",message));
     }
     let Some(name) = name else {

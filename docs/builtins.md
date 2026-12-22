@@ -161,3 +161,15 @@ read such rows.
 
 Differences: an assignment type mismatch has no `HINT`, and the `CONTEXT` of
 a failed PL/pgSQL assignment lacks its `PL/pgSQL assignment` line.
+
+## money
+
+`money` (790, array 791) holds an int8 number of cents, read and written in
+the `C` / `en_US` form of `lc_monetary` (`$1,234.56`, `-$5.00`, `(5)`), the
+only one served. `+ - * /` with money, `int2`, `int4`, `int8`, `float4` and
+`float8`, `money / money`, comparisons, `sum`, `min`, `max`, `cash_words`,
+`cashlarger`, `cashsmaller`, `cash_cmp`, btree keys and indexes, arrays,
+binary protocol and `COPY` behave as in PostgreSQL 17. It casts from `int4`,
+`int8` and `numeric`, and to `numeric`. Overflow is 22003
+(`tests/e2e/cases/money.sql`). Rows store it with tag 42. Older servers
+cannot read such rows.

@@ -125,6 +125,34 @@ fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(&bytes);
             }
+            Value::Money(n) => {
+                out.push(42);
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+            Value::Geo(g) => {
+                use types::Type::*;
+                let bytes = g.send();
+                out.push(match types::Type::of_geo(g.kind()) {
+                    Point => 43, Lseg => 44, Path => 45, Rect => 46, Polygon => 47, Line => 48, _ => 49,
+                });
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+            // A user's range: the family's OIDs, then each range's flags and
+            // bounds as a row.
+            Value::Range(t,s) if matches!(t,types::Type::Named(_)) => {
+                let types::spans::Span::User(family,multi,_) = s.as_ref() else { return Err(corrupt()); };
+                let parts = types::spans::user_parts(s).ok_or_else(corrupt)?;
+                out.push(if *multi { 51 } else { 50 });
+                for x in [family.0,family.1,family.2] { out.extend_from_slice(&x.oid().to_le_bytes()); }
+                out.extend_from_slice(&u32::try_from(parts.len()).map_err(|_| large())?.to_le_bytes());
+                for (lo,hi,flags) in parts {
+                    out.push(match flags { None => 0, Some("[]") => 3, Some("[)") => 1, Some("(]") => 2, Some(_) => 4 });
+                    let bytes = encode_row(&[lo.cloned().unwrap_or(Value::Null),hi.cloned().unwrap_or(Value::Null)])?;
+                    out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                    out.extend_from_slice(&bytes);
+                }
+            }
             // New tags share a length prefix. Tag 7 remains the legacy decimal.
             other => {
                 let tag = match types::type_of(other) {
@@ -277,7 +305,35 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                 let n = input.word()? as usize;
                 types::receive(ty, input.take(n)?).map_err(|_| corrupt())?
             }
+            tag @ 43..=49 => {
+                use types::Type::*;
+                let ty = [Point, Lseg, Path, Rect, Polygon, Line, Circle].get((tag - 43) as usize).copied().ok_or_else(corrupt)?;
+                let n = input.word()? as usize;
+                types::receive(ty, input.take(n)?).map_err(|_| corrupt())?
+            }
+            tag @ (50 | 51) if depth > 0 => {
+                let mut oids = [types::Type::Unknown;3];
+                for x in &mut oids {
+                    let oid = input.word()?;
+                    *x = types::Type::scalar(oid).or_else(|| types::Type::extended(oid)).unwrap_or(types::Type::Named(oid));
+                }
+                let [range,multi,subtype] = oids;
+                let count = input.word()? as usize;
+                if count > input.0.len() { return Err(corrupt()); }
+                let mut parts = Vec::new();
+                for _ in 0..count {
+                    let flags = match input.byte()? {
+                        0 => None, 1 => Some("[)"), 2 => Some("(]"), 3 => Some("[]"), 4 => Some("()"), _ => return Err(corrupt()),
+                    };
+                    let n = input.word()? as usize;
+                    let mut row = decode(input.take(n)?,depth-1)?;
+                    let (Some(hi),Some(lo),true) = (row.pop(),row.pop(),row.is_empty()) else { return Err(corrupt()); };
+                    parts.push(((!lo.is_null()).then_some(lo),(!hi.is_null()).then_some(hi),flags));
+                }
+                types::spans::user_value((range,multi,subtype),tag == 51,parts).map_err(|_| corrupt())?
+            }
             33 => Value::Xid(input.word()?),
+            42 => Value::Money(input.long()? as i64),
             34 => {
                 let block = input.word()?;
                 Value::Tid(block,u16::try_from(input.word()?).map_err(|_| corrupt())?)
@@ -300,6 +356,7 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                     let mut row = decode(bytes,depth-1)?;
                     match row.pop() {
                         Some(v @ (Value::Enum(oid,..) | Value::Record(oid,..))) if oid == id && row.is_empty() => Ok(v),
+                        Some(v @ Value::Range(types::Type::Named(oid),_)) if oid == id && row.is_empty() => Ok(v),
                         _ => Err(corrupt()),
                     }
                 })?;

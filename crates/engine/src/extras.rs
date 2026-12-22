@@ -7,17 +7,21 @@ type Res<T> = Result<T,SqlError>;
 
 fn integer(t: Type) -> bool { matches!(t,Type::Int2 | Type::Int4 | Type::Int8) }
 
-pub fn operator(op: &str,x: Type,y: Type) -> Option<Signature> {
+/// The range, multirange and subtype of a range type: `Engine::range_family`.
+pub type Families<'a> = dyn Fn(Type) -> Option<(Type,Type,Type)> + 'a;
+
+pub fn operator(op: &str,x: Type,y: Type,family: &Families) -> Option<Signature> {
     use Type::*;
     let a = if x == Unknown { y } else { x };
     let b = if y == Unknown { x } else { y };
     let same = |t,r| (vec![t,t],r);
-    if let Some((single,multi,base)) = a.family().or(b.family()) {
-        if a.family().is_some() && b.family().is_some() && a.family() != b.family() { return None; }
-        let t = if a.multi() || b.multi() { multi } else { single };
+    let (of_a,of_b) = (family(a),family(b));
+    if let Some((single,multi,base)) = of_a.or(of_b) {
+        if of_a.is_some() && of_b.is_some() && of_a != of_b { return None; }
+        let t = if a == multi || b == multi { multi } else { single };
         return Some(match op {
-            "@>" if b.family().is_none() => (vec![a,base],Bool),
-            "<@" if a.family().is_none() => (vec![base,b],Bool),
+            "@>" if of_b.is_none() => (vec![a,base],Bool),
+            "<@" if of_a.is_none() => (vec![base,b],Bool),
             "@>" | "<@" | "&&" | "<<" | ">>" | "&<" | "&>" | "-|-" => (vec![a,b],Bool),
             "+" | "-" | "*" if a == b => same(t,t),
             _ => return None,
@@ -67,9 +71,10 @@ pub fn operator(op: &str,x: Type,y: Type) -> Option<Signature> {
     })
 }
 
-pub fn signature(name: &str,args: &[Bound]) -> Option<Signature> {
+pub fn signature(name: &str,args: &[Bound],family: &Families) -> Option<Signature> {
     use Type::*;
     if let Some(sig) = arrays::signature(name,args) { return Some(sig); }
+    if let Some(sig) = crate::geometry::signature(name,args) { return Some(sig); }
     let n = args.len();
     let t = args.first().map_or(Unknown,|a| a.ty);
     let optional = |v: Vec<Type>,r| (v.into_iter().take(n).collect(),r);
@@ -79,7 +84,7 @@ pub fn signature(name: &str,args: &[Bound]) -> Option<Signature> {
             if matches!(n,2 | 3) { return Some(optional(vec![base,base,Text],single)); }
         }
     }
-    if let Some((single,multi,base)) = t.family() {
+    if let Some((single,multi,base)) = family(t) {
         match (name,n) {
             ("lower" | "upper",1) => return Some((vec![t],base)),
             ("lower_inf" | "upper_inf" | "lower_inc" | "upper_inc" | "isempty",1) => return Some((vec![t],Bool)),
@@ -90,6 +95,9 @@ pub fn signature(name: &str,args: &[Bound]) -> Option<Signature> {
         }
     }
     Some(match (name,n) {
+        ("cash_words",1) => (vec![Money],Text),
+        ("cashlarger" | "cashsmaller",2) => (vec![Money,Money],Money),
+        ("cash_cmp",2) => (vec![Money,Money],Int4),
         ("host",1) => (vec![Inet],Text),
         ("abbrev",1) => (vec![if t == Cidr { Cidr } else { Inet }],Text),
         ("masklen" | "family",1) => (vec![Inet],Int4),
@@ -163,6 +171,7 @@ pub fn bits(op: &str,x: &Value,y: &Value) -> Res<Value> {
 pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
     use Value::*;
     let shown = |v: &Value| types::format_in(v,zone);
+    if let Some(spec) = name.strip_prefix("#ur ") { return types::spans::construct(spec,a); }
     if let ("array_to_string",Some(Array(_,items))) = (name,a.first()) {
         let mut args = a.to_vec();
         if let Some(first) = args.first_mut() {
@@ -283,6 +292,10 @@ fn network(name: &str,a: &[Value]) -> Res<Value> {
         ("host",[Inet(x)]) => Text(x.host()),
         ("abbrev",[Inet(x)]) => Text(x.abbrev(NetKind::Inet)),
         ("abbrev",[Cidr(x)]) => Text(x.abbrev(NetKind::Cidr)),
+        ("cash_words",[Money(x)]) => Text(builtins::money::words(*x)),
+        ("cashlarger",[Money(x),Money(y)]) => Money(*x.max(y)),
+        ("cashsmaller",[Money(x),Money(y)]) => Money(*x.min(y)),
+        ("cash_cmp",[Money(x),Money(y)]) => Int4(x.cmp(y) as i32),
         ("family",[Inet(x)]) => Int4(x.family()),
         ("masklen",[Inet(x)]) => Int4(x.masklen()),
         ("netmask",[Inet(x)]) => Inet(x.netmask()),

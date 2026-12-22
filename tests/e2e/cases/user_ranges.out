@@ -1,0 +1,636 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create type floatrange as range (subtype = float8, subtype_diff = float8mi);
+--
+tag: CREATE TYPE
+
+=== #2 (line 3)
+create type textrange as range (subtype = text, collation = "C");
+--
+tag: CREATE TYPE
+
+=== #3 (line 4)
+select floatrange(1.5, 7)::text, floatrange(1, 2, '[]')::text, floatrange(null, 5)::text, floatrange(5, null, '()')::text;
+--
+columns: floatrange (text 25) | floatrange (text 25) | floatrange (text 25) | floatrange (text 25)
+row: [1.5,7) | [1,2] | "(,5)" | "(5,)"
+tag: SELECT 1
+
+=== #4 (line 5)
+select floatmultirange()::text, floatmultirange(floatrange(1,2), floatrange(1.5,3), floatrange(8,9))::text;
+--
+columns: floatmultirange (text 25) | floatmultirange (text 25)
+row: {} | {[1,3),[8,9)}
+tag: SELECT 1
+
+=== #5 (line 6)
+select '[1.5,2.5]'::floatrange::text, 'empty'::floatrange::text, '{[1,2),[2,3),[5,)}'::floatmultirange::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25)
+row: [1.5,2.5] | empty | {[1,3),[5,)}
+tag: SELECT 1
+
+=== #6 (line 7)
+select textrange('a','m')::text, '["a b",z)'::textrange::text, pg_typeof(textrange('a','m')), pg_typeof(floatmultirange());
+--
+columns: textrange (text 25) | text (text 25) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: [a,m) | "[\"a b\",z)" | textrange | floatmultirange
+tag: SELECT 1
+
+=== #7 (line 8)
+select floatrange(5,1);
+--
+ERROR 22000 range lower bound must be less than or equal to range upper bound
+
+=== #8 (line 9)
+select floatrange(1,2,'x');
+--
+ERROR 42601 invalid range bound flags
+
+=== #9 (line 10)
+select floatrange(1,2,null);
+--
+ERROR 22000 range constructor flags argument must not be null
+
+=== #10 (line 11)
+select floatrange(1);
+--
+ERROR 42883 function floatrange(integer) does not exist [position 8]
+
+=== #11 (line 12)
+select '[1,a)'::floatrange;
+--
+ERROR 22P02 invalid input syntax for type double precision: "a" [position 8]
+
+=== #12 (line 13)
+select '[2,1)'::floatrange;
+--
+ERROR 22000 range lower bound must be less than or equal to range upper bound [position 8]
+
+=== #13 (line 14)
+select floatrange(1,2)::text::floatrange = floatrange(1,2), floatrange(1,2) = null::floatrange;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | NULL
+tag: SELECT 1
+
+=== #14 (line 15)
+prepare q(floatrange) as select lower($1), upper($1);
+--
+tag: PREPARE
+
+=== #15 (line 16)
+execute q('[3,4)');
+--
+columns: lower (float8 701) | upper (float8 701)
+row: 3 | 4
+tag: SELECT 1
+
+=== #16 (line 17)
+deallocate q;
+--
+tag: DEALLOCATE
+
+=== #17 (line 18)
+select 'x'::floatrange;
+--
+ERROR 22P02 malformed range literal: "x" [position 8]
+
+=== #18 (line 19)
+select lower(r), upper(r), lower_inc(r), upper_inc(r), lower_inf(r), upper_inf(r), isempty(r) from (values (floatrange(1,2)), (floatrange(null,null)), ('empty'::floatrange)) v(r);
+--
+columns: lower (float8 701) | upper (float8 701) | lower_inc (bool 16) | upper_inc (bool 16) | lower_inf (bool 16) | upper_inf (bool 16) | isempty (bool 16)
+row: 1 | 2 | t | f | f | f | f
+row: NULL | NULL | f | f | t | t | f
+row: NULL | NULL | f | f | f | f | t
+tag: SELECT 3
+
+=== #19 (line 20)
+select floatrange(1,5) @> 2.0::float8, floatrange(1,5) @> floatrange(2,3), floatrange(2,3) <@ floatrange(1,5), floatrange(1,5) && floatrange(5,6), 3::float8 <@ floatrange(1,5);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f | t
+tag: SELECT 1
+
+=== #20 (line 21)
+select floatrange(1,2) << floatrange(3,4), floatrange(3,4) >> floatrange(1,2), floatrange(1,2) &< floatrange(1,3), floatrange(2,4) &> floatrange(1,3), floatrange(1,2) -|- floatrange(2,3);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t | t
+tag: SELECT 1
+
+=== #21 (line 22)
+select (floatrange(1,3) + floatrange(2,4))::text, (floatrange(1,3) * floatrange(2,4))::text, (floatrange(1,5) - floatrange(3,7))::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25)
+row: [1,4) | [2,3) | [1,3)
+tag: SELECT 1
+
+=== #22 (line 23)
+select floatrange(1,2) + floatrange(3,4);
+--
+ERROR 22000 result of range union would not be contiguous
+
+=== #23 (line 24)
+select range_merge(floatrange(1,2), floatrange(5,6))::text, floatrange(1,2)::floatmultirange::text, multirange(floatrange(1,2))::text;
+--
+columns: range_merge (text 25) | floatrange (text 25) | multirange (text 25)
+row: [1,6) | {[1,2)} | {[1,2)}
+tag: SELECT 1
+
+=== #24 (line 25)
+select floatrange(1,2) = floatrange(1,2), floatrange(1,2) < floatrange(1,3), floatrange(null,1) < floatrange(0,1), 'empty'::floatrange < floatrange(null,null);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t
+tag: SELECT 1
+
+=== #25 (line 26)
+select '{[1,2),[5,8)}'::floatmultirange @> 6.0::float8, ('{[1,2),[5,8)}'::floatmultirange - '{[6,7)}'::floatmultirange)::text, ('{[1,2)}'::floatmultirange + '{[2,3)}')::text, ('{[1,5)}'::floatmultirange * '{[2,3),[4,9)}')::text;
+--
+columns: ?column? (bool 16) | text (text 25) | text (text 25) | text (text 25)
+row: t | {[1,2),[5,6),[7,8)} | {[1,3)} | {[2,3),[4,5)}
+tag: SELECT 1
+
+=== #26 (line 27)
+select range_merge('{[1,2),[5,8)}'::floatmultirange)::text, u::text from unnest('{[1,2),[5,8)}'::floatmultirange) u;
+--
+columns: range_merge (text 25) | u (text 25)
+row: [1,8) | [1,2)
+row: [1,8) | [5,8)
+tag: SELECT 2
+
+=== #27 (line 28)
+create table ur (id int primary key, r floatrange, m floatmultirange, a floatrange[]);
+--
+tag: CREATE TABLE
+
+=== #28 (line 29)
+insert into ur values (1, '[1,2)', '{[1,2)}', '{"[1,2)","[3,4]"}'), (2, floatrange(0,9), floatmultirange(floatrange(3,4)), array[floatrange(1,2)]), (3, 'empty', '{}', null), (4, null, null, '{}');
+--
+tag: INSERT 0 4
+
+=== #29 (line 30)
+select id, r::text, m::text, a::text from ur order by ur.r, id;
+--
+columns: id (int4 23) | r (text 25) | m (text 25) | a (text 25)
+row: 3 | empty | {} | NULL
+row: 2 | [0,9) | {[3,4)} | "{\"[1,2)\"}"
+row: 1 | [1,2) | {[1,2)} | "{\"[1,2)\",\"[3,4]\"}"
+row: 4 | NULL | NULL | {}
+tag: SELECT 4
+
+=== #30 (line 31)
+select r::text, count(*) from ur group by ur.r order by ur.r;
+--
+columns: r (text 25) | count (int8 20)
+row: empty | 1
+row: [0,9) | 1
+row: [1,2) | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #31 (line 32)
+select range_agg(r)::text, range_intersect_agg(r)::text from ur where id < 3;
+--
+columns: range_agg (text 25) | range_intersect_agg (text 25)
+row: {[0,9)} | [1,2)
+tag: SELECT 1
+
+=== #32 (line 33)
+select range_agg(m)::text from ur;
+--
+columns: range_agg (text 25)
+row: {[1,2),[3,4)}
+tag: SELECT 1
+
+=== #33 (line 34)
+select id from ur where r @> 1.5::float8 order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #34 (line 35)
+update ur set r = floatrange(lower(r), 100) where id = 1;
+--
+tag: UPDATE 1
+
+=== #35 (line 36)
+select id, r::text, a[1]::text from ur order by id;
+--
+columns: id (int4 23) | r (text 25) | a (text 25)
+row: 1 | [1,100) | [1,2)
+row: 2 | [0,9) | [1,2)
+row: 3 | empty | NULL
+row: 4 | NULL | NULL
+tag: SELECT 4
+
+=== #36 (line 37)
+create index ur_r on ur (r);
+--
+tag: CREATE INDEX
+
+=== #37 (line 38)
+set enable_seqscan = off;
+--
+tag: SET
+
+=== #38 (line 39)
+select id from ur where r = '[1,100)';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #39 (line 40)
+reset enable_seqscan;
+--
+tag: RESET
+
+=== #40 (line 41)
+create table uu (r floatrange unique);
+--
+tag: CREATE TABLE
+
+=== #41 (line 42)
+insert into uu values ('[1,2)'), ('[1,3)');
+--
+tag: INSERT 0 2
+
+=== #42 (line 43)
+insert into uu values ('[1,2)');
+--
+ERROR 23505 duplicate key value violates unique constraint "uu_r_key" [DETAIL: Key (r)=([1,2)) already exists.]
+
+=== #43 (line 44)
+create table ud (r floatrange default floatrange(1,2), check (r <@ floatrange(0,10)));
+--
+tag: CREATE TABLE
+
+=== #44 (line 45)
+insert into ud default values;
+--
+tag: INSERT 0 1
+
+=== #45 (line 46)
+insert into ud values ('[5,50)');
+--
+ERROR 23514 new row for relation "ud" violates check constraint "ud_r_check"
+
+=== #46 (line 47)
+select r::text from ud;
+--
+columns: r (text 25)
+row: [1,2)
+tag: SELECT 1
+
+=== #47 (line 48)
+select typname, typtype, typcategory, typlen from pg_type where typname in ('floatrange','_floatrange','floatmultirange','_floatmultirange') order by 1;
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | typlen (int2 21)
+row: _floatmultirange | b | A | -1
+row: _floatrange | b | A | -1
+row: floatmultirange | m | R | -1
+row: floatrange | r | R | -1
+tag: SELECT 4
+
+=== #48 (line 49)
+select rngsubtype::regtype, rngmultitypid::regtype, rngsubdiff, rngcanonical, rngcollation from pg_range where rngtypid = 'floatrange'::regtype;
+--
+columns: rngsubtype (? 2206) | rngmultitypid (? 2206) | rngsubdiff (? 24) | rngcanonical (? 24) | rngcollation (oid 26)
+row: double precision | floatmultirange | float8mi | - | 0
+tag: SELECT 1
+
+=== #49 (line 50)
+select rngsubtype::regtype, rngcollation > 0 from pg_range where rngtypid = 'textrange'::regtype;
+--
+columns: rngsubtype (? 2206) | ?column? (bool 16)
+row: text | t
+tag: SELECT 1
+
+=== #50 (line 51)
+create type a1 as range (foo = 1);
+--
+ERROR 42601 type attribute "foo" not recognized
+
+=== #51 (line 52)
+create type a1 as range (subtype = int, subtype = int);
+--
+ERROR 42601 conflicting or redundant options [position 41]
+
+=== #52 (line 53)
+create type a1 as range (collation = "C");
+--
+ERROR 42601 type attribute "subtype" is required
+
+=== #53 (line 54)
+create type a1 as range (subtype = point);
+--
+ERROR 42704 data type point has no default operator class for access method "btree"
+
+=== #54 (line 55)
+create type a1 as range (subtype = nosuch);
+--
+ERROR 42704 type "nosuch" does not exist
+
+=== #55 (line 56)
+create type a1 as range (subtype = int, collation = "C");
+--
+ERROR 42809 range collation specified but subtype does not support collation
+
+=== #56 (line 57)
+create type a1 as range (subtype = float8, subtype_opclass = nosuch);
+--
+ERROR 42704 operator class "nosuch" does not exist for access method "btree"
+
+=== #57 (line 58)
+create type a1 as range (subtype = float8, subtype_opclass = text_ops);
+--
+ERROR 42804 operator class "text_ops" does not accept data type double precision
+
+=== #58 (line 59)
+create type a1 as range (subtype = float8, subtype_diff = nosuch);
+--
+ERROR 42883 function nosuch(double precision, double precision) does not exist
+
+=== #59 (line 60)
+create type a1 as range (subtype = float8, canonical = nosuch);
+--
+ERROR 42P17 cannot specify a canonical function without a pre-created shell type
+
+=== #60 (line 61)
+create type int4range as range (subtype = int);
+--
+tag: CREATE TYPE
+
+=== #61 (line 62)
+create type myrange as range (subtype = int, multirange_type_name = myranges);
+--
+tag: CREATE TYPE
+
+=== #62 (line 63)
+select myranges(myrange(1,2), myrange(2,3))::text;
+--
+columns: myranges (text 25)
+row: {[1,3)}
+tag: SELECT 1
+
+=== #63 (line 64)
+select '[1,5]'::myrange::text;
+--
+columns: text (text 25)
+row: [1,5]
+tag: SELECT 1
+
+=== #64 (line 65)
+create type x_multirange as (x int);
+--
+tag: CREATE TYPE
+
+=== #65 (line 66)
+create type x as range (subtype = int, multirange_type_name = x_multirange);
+--
+ERROR 42710 type "x_multirange" already exists
+
+=== #66 (line 67)
+drop type myranges;
+--
+ERROR 2BP01 cannot drop type myranges because type myrange requires it
+
+=== #67 (line 68)
+alter type myrange rename to myrange2;
+--
+tag: ALTER TYPE
+
+=== #68 (line 69)
+select myrange(1,3)::text, myranges(myrange(1,3))::text, pg_typeof(myrange(1,3));
+--
+columns: myrange (text 25) | myranges (text 25) | pg_typeof (? 2206)
+row: [1,3) | {[1,3)} | myrange2
+tag: SELECT 1
+
+=== #69 (line 70)
+select myrange2(1,3);
+--
+ERROR 42883 function myrange2(integer, integer) does not exist [position 8]
+
+=== #70 (line 71)
+create table um (r myrange2, m myranges);
+--
+tag: CREATE TABLE
+
+=== #71 (line 72)
+insert into um values ('[1,3)', '{[1,3),[7,9)}');
+--
+tag: INSERT 0 1
+
+=== #72 (line 73)
+drop type myrange2;
+--
+ERROR 2BP01 cannot drop type myrange2 because other objects depend on it
+
+=== #73 (line 74)
+drop type myrange2 cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP TYPE
+
+=== #74 (line 75)
+select * from um;
+--
+columns: (none)
+row: (none)
+tag: SELECT 1
+
+=== #75 (line 76)
+drop table um;
+--
+tag: DROP TABLE
+
+=== #76 (line 77)
+create domain posint as int check (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #77 (line 78)
+create type posrange as range (subtype = posint);
+--
+tag: CREATE TYPE
+
+=== #78 (line 79)
+select '[1,5)'::posrange::text;
+--
+columns: text (text 25)
+row: [1,5)
+tag: SELECT 1
+
+=== #79 (line 80)
+select '[-1,5)'::posrange;
+--
+ERROR 23514 value for domain posint violates check constraint "posint_check" [position 8]
+
+=== #80 (line 81)
+select posrange(-1,5);
+--
+ERROR 23514 value for domain posint violates check constraint "posint_check"
+
+=== #81 (line 82)
+create type mood as enum ('sad','ok','happy');
+--
+tag: CREATE TYPE
+
+=== #82 (line 83)
+create type moodrange as range (subtype = mood);
+--
+tag: CREATE TYPE
+
+=== #83 (line 84)
+select moodrange('sad','happy')::text, moodrange('sad','happy') @> 'ok'::mood;
+--
+columns: moodrange (text 25) | ?column? (bool 16)
+row: [sad,happy) | t
+tag: SELECT 1
+
+=== #84 (line 85)
+create table mo (r moodrange);
+--
+tag: CREATE TABLE
+
+=== #85 (line 86)
+insert into mo values ('[ok,happy]');
+--
+tag: INSERT 0 1
+
+=== #86 (line 87)
+alter type mood add value 'bad' before 'ok';
+--
+tag: ALTER TYPE
+
+=== #87 (line 88)
+select r::text, r @> 'ok'::mood, r @> 'bad'::mood from mo;
+--
+columns: r (text 25) | ?column? (bool 16) | ?column? (bool 16)
+row: [ok,happy] | t | f
+tag: SELECT 1
+
+=== #88 (line 89)
+drop type mood;
+--
+ERROR 2BP01 cannot drop type mood because other objects depend on it
+
+=== #89 (line 90)
+drop type mood cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP TYPE
+
+=== #90 (line 91)
+create schema rs;
+--
+tag: CREATE SCHEMA
+
+=== #91 (line 92)
+create type rs.timerange as range (subtype = time);
+--
+tag: CREATE TYPE
+
+=== #92 (line 93)
+select rs.timerange('10:00','11:00')::text, rs.timerange('[10:00,11:00)')::text;
+--
+columns: timerange (text 25) | timerange (text 25)
+row: [10:00:00,11:00:00) | [10:00:00,11:00:00)
+tag: SELECT 1
+
+=== #93 (line 94)
+create table ug (a int, d floatrange default floatrange(1,2), check (floatrange(1,2) && d));
+--
+tag: CREATE TABLE
+
+=== #94 (line 95)
+insert into ug (a) values (3);
+--
+tag: INSERT 0 1
+
+=== #95 (line 96)
+insert into ug values (4, floatrange(5,6));
+--
+ERROR 23514 new row for relation "ug" violates check constraint "ug_d_check"
+
+=== #96 (line 97)
+select a, d::text from ug;
+--
+columns: a (int4 23) | d (text 25)
+row: 3 | [1,2)
+tag: SELECT 1
+
+=== #97 (line 98)
+alter table ug add constraint ug_d check (d <@ floatrange(0, 10));
+--
+tag: ALTER TABLE
+
+=== #98 (line 99)
+alter table ug alter d set default floatrange(1.5, 2);
+--
+tag: ALTER TABLE
+
+=== #99 (line 100)
+insert into ug (a) values (5);
+--
+tag: INSERT 0 1
+
+=== #100 (line 101)
+select a, d::text from ug order by a;
+--
+columns: a (int4 23) | d (text 25)
+row: 3 | [1,2)
+row: 5 | [1.5,2)
+tag: SELECT 2
+
+=== #101 (line 102)
+drop table ug;
+--
+tag: DROP TABLE
+
+=== #102 (line 103)
+select '[10:00,11:00)'::rs.timerange @> '10:30'::time;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #103 (line 104)
+drop schema rs cascade;
+--
+notice: NOTICE 00000 drop cascades to type rs.timerange
+tag: DROP SCHEMA
+
+=== #104 (line 105)
+drop table ur, uu, ud, mo;
+--
+tag: DROP TABLE
+
+=== #105 (line 106)
+drop type public.int4range, x_multirange;
+--
+tag: DROP TYPE
+
+=== #106 (line 107)
+drop type floatrange, textrange, posrange;
+--
+tag: DROP TYPE
+
+=== #107 (line 108)
+drop domain posint;
+--
+tag: DROP DOMAIN
+
+=== #108 (line 109)
+select count(*) from pg_range where rngtypid::regtype::text in ('floatrange','textrange');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

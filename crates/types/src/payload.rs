@@ -52,6 +52,8 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Macaddr8(v) => v.send(),
         Value::Bit(v) | Value::Varbit(v) => v.send(),
         Value::Hstore(v) => v.send(),
+        Value::Money(v) => v.to_be_bytes().to_vec(),
+        Value::Geo(g) => g.send(),
         Value::Xid(v) => v.to_be_bytes().to_vec(),
         Value::Tid(block,line) => {
             let mut out = block.to_be_bytes().to_vec();
@@ -92,6 +94,7 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
             Ok(Value::Tid(u32::from_be_bytes(block.try_into().map_err(|_| invalid())?),
                 u16::from_be_bytes(line.try_into().map_err(|_| invalid())?)))
         }
+        Type::Money => Ok(Value::Money(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int2 => Ok(Value::Int2(i16::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int4 => Ok(Value::Int4(i32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
@@ -112,6 +115,7 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
             let a = Array::recv_with(bytes,oid,|b| receive(t,b))?;
             Ok(Value::Array(t,Box::new(a)))
         }
+        t if t.geo().is_some() => builtins::geo::receive(t.geo().ok_or_else(invalid)?,bytes).map(|g| Value::Geo(Box::new(g))),
         t if t.family().is_some() => spans::recv(t,bytes),
         _ => Temporal::recv(ty.temporal().ok_or_else(invalid)?, bytes).map(Value::Temporal),
     }

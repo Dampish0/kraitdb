@@ -1,0 +1,366 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+DROP TABLE IF EXISTS m18;
+--
+notice: NOTICE 00000 table "m18" does not exist, skipping
+tag: DROP TABLE
+
+=== #2 (line 3)
+SELECT '1234.567'::money, '-$5.00'::money, '(5)'::money, '$1,234.56'::money, '-$1,000,000'::money, '$-3'::money, '-3$'::money;
+--
+columns: money (? 790) | money (? 790) | money (? 790) | money (? 790) | money (? 790) | money (? 790) | money (? 790)
+row: $1,234.57 | -$5.00 | -$5.00 | $1,234.56 | -$1,000,000.00 | -$3.00 | -$3.00
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT '1,2,3'::money, '.5'::money, '1.005'::money, '-1.005'::money, ''::money, '-'::money, '  7 '::money;
+--
+columns: money (? 790) | money (? 790) | money (? 790) | money (? 790) | money (? 790) | money (? 790) | money (? 790)
+row: $123.00 | $0.50 | $1.01 | -$1.01 | $0.00 | $0.00 | $7.00
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT '92233720368547758.07'::money, '-92233720368547758.08'::money;
+--
+columns: money (? 790) | money (? 790)
+row: $92,233,720,368,547,758.07 | -$92,233,720,368,547,758.08
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT '92233720368547758.08'::money;
+--
+ERROR 22003 value "92233720368547758.08" is out of range for type money [position 8]
+
+=== #6 (line 7)
+SELECT 'abc'::money;
+--
+ERROR 22P02 invalid input syntax for type money: "abc" [position 8]
+
+=== #7 (line 8)
+SELECT '1.2.3'::money;
+--
+ERROR 22P02 invalid input syntax for type money: "1.2.3" [position 8]
+
+=== #8 (line 9)
+SELECT '1e3'::money;
+--
+ERROR 22P02 invalid input syntax for type money: "1e3" [position 8]
+
+=== #9 (line 10)
+SELECT money '5', pg_typeof(money '5');
+--
+columns: money (? 790) | pg_typeof (? 2206)
+row: $5.00 | money
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT '1'::money + '2'::money, '1'::money - '2.50'::money, '7'::money / '2'::money;
+--
+columns: ?column? (? 790) | ?column? (? 790) | ?column? (float8 701)
+row: $3.00 | -$1.50 | 3.5
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT '10'::money / 3, '-10'::money / 3, '10'::money * 0.333::float8, '10'::money / 3::float8, '10'::money / '3'::money;
+--
+columns: ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (float8 701)
+row: $3.33 | -$3.33 | $3.33 | $3.33 | 3.3333333333333335
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT 3 * '1.11'::money, '1.11'::money * 3, 2.5::float4 * '1.01'::money, '1'::money * 1.5, '2'::money * 2::int8, 2::int8 * '1'::money, '7'::money / 2::int2, '-7'::money / 2, '1'::money + '2';
+--
+columns: ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790) | ?column? (? 790)
+row: $3.33 | $3.33 | $2.52 | $1.50 | $4.00 | $2.00 | $3.50 | -$3.50 | $3.00
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT '1'::money / 0;
+--
+ERROR 22012 division by zero
+
+=== #14 (line 16)
+SELECT '1'::money / 0.0;
+--
+ERROR 22012 division by zero
+
+=== #15 (line 17)
+SELECT '1'::money / '0'::money;
+--
+ERROR 22012 division by zero
+
+=== #16 (line 18)
+SELECT '1'::money * 1e30;
+--
+ERROR 22003 money out of range
+
+=== #17 (line 19)
+SELECT '1'::money / 'NaN'::float8;
+--
+ERROR 22003 money out of range
+
+=== #18 (line 20)
+SELECT '92233720368547758.07'::money + '0.01'::money;
+--
+ERROR 22003 money out of range
+
+=== #19 (line 21)
+SELECT '1'::money + 1;
+--
+ERROR 42883 operator does not exist: money + integer [position 19]
+
+=== #20 (line 22)
+SELECT '1'::money = 1;
+--
+ERROR 42883 operator does not exist: money = integer [position 19]
+
+=== #21 (line 23)
+SELECT '1'::money % 2;
+--
+ERROR 42883 operator does not exist: money % integer [position 19]
+
+=== #22 (line 24)
+SELECT -'1'::money;
+--
+ERROR 42883 operator does not exist: - money [position 8]
+
+=== #23 (line 25)
+SELECT abs('1'::money);
+--
+ERROR 42883 function abs(money) does not exist [position 8]
+
+=== #24 (line 27)
+SELECT '1'::money = '1.00'::money, '1'::money <> '2'::money, '1'::money < '2'::money, '1'::money >= '2'::money;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT cashlarger('1','2'), cashsmaller('1','2'), cash_cmp('1','2'), cash_words('1234.56'), cash_words('-0.01'), cash_words('1000001');
+--
+columns: cashlarger (? 790) | cashsmaller (? 790) | cash_cmp (int4 23) | cash_words (text 25) | cash_words (text 25) | cash_words (text 25)
+row: $2.00 | $1.00 | -1 | One thousand two hundred thirty four dollars and fifty six cents | Minus zero dollars and one cent | One million one dollars and zero cents
+tag: SELECT 1
+
+=== #26 (line 30)
+SELECT 12.345::numeric::money, 5::int4::money, 5::int8::money, '1.50'::money::numeric, '2'::money::numeric + 1;
+--
+columns: money (? 790) | money (? 790) | money (? 790) | numeric (numeric 1700) | ?column? (numeric 1700)
+row: $12.35 | $5.00 | $5.00 | 1.50 | 3.00
+tag: SELECT 1
+
+=== #27 (line 31)
+SELECT 5::int2::money;
+--
+ERROR 42846 cannot cast type smallint to money [position 15]
+
+=== #28 (line 32)
+SELECT 5.0::float8::money;
+--
+ERROR 42846 cannot cast type double precision to money [position 19]
+
+=== #29 (line 33)
+SELECT '1'::money::int4;
+--
+ERROR 42846 cannot cast type money to integer [position 18]
+
+=== #30 (line 34)
+SELECT '1'::money::float8;
+--
+ERROR 42846 cannot cast type money to double precision [position 18]
+
+=== #31 (line 35)
+SELECT 1e20::numeric::money;
+--
+ERROR 22003 bigint out of range
+
+=== #32 (line 36)
+SELECT 9223372036854775807::int8::money;
+--
+ERROR 22003 bigint out of range
+
+=== #33 (line 37)
+SELECT '1'::money::text, '$2.50'::text::money;
+--
+columns: text (text 25) | money (? 790)
+row: $1.00 | $2.50
+tag: SELECT 1
+
+=== #34 (line 39)
+CREATE TABLE m18 (id int PRIMARY KEY, a money UNIQUE, b money DEFAULT 0, n numeric);
+--
+tag: CREATE TABLE
+
+=== #35 (line 40)
+INSERT INTO m18 VALUES (1, 1, DEFAULT, 1.5), (2, '2.50', 3, NULL), (3, -4.25, '$1,000', 2), (4, NULL, NULL, NULL);
+--
+tag: INSERT 0 4
+
+=== #36 (line 41)
+INSERT INTO m18 (id, a) VALUES (5, 1);
+--
+ERROR 23505 duplicate key value violates unique constraint "m18_a_key" [DETAIL: Key (a)=($1.00) already exists.]
+
+=== #37 (line 42)
+INSERT INTO m18 (id, a) VALUES (6, 1.5::float8);
+--
+ERROR 42804 column "a" is of type money but expression is of type double precision [position 36]
+
+=== #38 (line 43)
+INSERT INTO m18 (id) VALUES ('7'::money);
+--
+ERROR 42804 column "id" is of type integer but expression is of type money [position 30]
+
+=== #39 (line 44)
+UPDATE m18 SET n = a WHERE id = 2;
+--
+tag: UPDATE 1
+
+=== #40 (line 45)
+SELECT * FROM m18 ORDER BY a, id;
+--
+columns: id (int4 23) | a (? 790) | b (? 790) | n (numeric 1700)
+row: 3 | -$4.25 | $1,000.00 | 2
+row: 1 | $1.00 | $0.00 | 1.5
+row: 2 | $2.50 | $3.00 | 2.50
+row: 4 | NULL | NULL | NULL
+tag: SELECT 4
+
+=== #41 (line 46)
+SELECT sum(a), min(a), max(b), count(DISTINCT a) FROM m18;
+--
+columns: sum (? 790) | min (? 790) | max (? 790) | count (int8 20)
+row: -$0.75 | -$4.25 | $1,000.00 | 3
+tag: SELECT 1
+
+=== #42 (line 47)
+SELECT avg(a) FROM m18;
+--
+ERROR 42883 function avg(money) does not exist [position 8]
+
+=== #43 (line 48)
+SELECT a, count(*) FROM m18 GROUP BY a ORDER BY a DESC NULLS LAST;
+--
+columns: a (? 790) | count (int8 20)
+row: $2.50 | 1
+row: $1.00 | 1
+row: -$4.25 | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #44 (line 49)
+SELECT DISTINCT b FROM m18 ORDER BY b;
+--
+columns: b (? 790)
+row: $0.00
+row: $3.00
+row: $1,000.00
+row: NULL
+tag: SELECT 4
+
+=== #45 (line 50)
+SELECT sum(a) OVER (ORDER BY id) FROM m18 ORDER BY id;
+--
+columns: sum (? 790)
+row: $1.00
+row: $3.50
+row: -$0.75
+row: -$0.75
+tag: SELECT 4
+
+=== #46 (line 51)
+CREATE INDEX ON m18 (b);
+--
+tag: CREATE INDEX
+
+=== #47 (line 52)
+CREATE INDEX ON m18 USING hash (b);
+--
+ERROR 42704 data type money has no default operator class for access method "hash"
+
+=== #48 (line 53)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #49 (line 54)
+SELECT id FROM m18 WHERE a = '2.50'::money;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #50 (line 55)
+SELECT id FROM m18 WHERE a > '0'::money ORDER BY a;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #51 (line 56)
+SELECT id FROM m18 WHERE a = '1';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #52 (line 57)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #53 (line 58)
+SELECT x.id, y.id FROM m18 x JOIN m18 y ON x.a = y.a ORDER BY 1;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+tag: SELECT 3
+
+=== #54 (line 59)
+SELECT '{1,2,"$1,000"}'::money[], ARRAY['1'::money, NULL];
+--
+columns: money (? 791) | array (? 791)
+row: "{$1.00,$2.00,\"$1,000.00\"}" | {$1.00,NULL}
+tag: SELECT 1
+
+=== #55 (line 60)
+SELECT unnest('{3,1,2}'::money[]) ORDER BY 1;
+--
+columns: unnest (? 790)
+row: $1.00
+row: $2.00
+row: $3.00
+tag: SELECT 3
+
+=== #56 (line 61)
+SELECT '1'::money = ANY ('{1,2}'::money[]), array_agg(a ORDER BY a) FROM m18;
+--
+columns: ?column? (bool 16) | array_agg (? 791)
+row: t | {-$4.25,$1.00,$2.50,NULL}
+tag: SELECT 1
+
+=== #57 (line 62)
+SELECT oid, typname, typlen, typbyval, typcategory, typarray FROM pg_type WHERE typname IN ('money', '_money') ORDER BY oid;
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typbyval (bool 16) | typcategory (char 18) | typarray (oid 26)
+row: 790 | money | 8 | t | N | 791
+row: 791 | _money | -1 | f | A | 0
+tag: SELECT 2
+
+=== #58 (line 63)
+SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'm18' AND column_name = 'a';
+--
+columns: column_name (name 19) | data_type (varchar 1043)
+row: a | money
+tag: SELECT 1
+
+=== #59 (line 64)
+DROP TABLE m18;
+--
+tag: DROP TABLE

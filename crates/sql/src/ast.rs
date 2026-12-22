@@ -234,6 +234,7 @@ pub enum TypeAction {
     Owner(String,bool),
     Enum(Vec<String>),
     Composite(Vec<(String,TypeName)>),
+    Range(Box<RangeDef>),
     Domain(TypeName,Vec<DomainAction>),
     AddValue(String,Option<(bool,String)>,bool),
     RenameValue(String,String),
@@ -245,6 +246,18 @@ pub enum TypeAction {
     DropAttribute(String,bool),
     AlterAttribute(String,TypeName),
     RenameAttribute(String,String),
+}
+
+/// The attributes of `CREATE TYPE ... AS RANGE`, as written.
+#[derive(Debug,Clone,PartialEq)]
+pub struct RangeDef {
+    pub subtype: TypeName,
+    pub opclass: Option<String>,
+    pub collation: Option<String>,
+    pub canonical: Option<String>,
+    pub diff: Option<String>,
+    /// `multirange_type_name`, with its schema if it names one.
+    pub multirange: Option<String>,
 }
 
 #[derive(Debug,Clone,PartialEq)]

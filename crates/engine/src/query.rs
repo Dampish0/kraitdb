@@ -248,12 +248,15 @@ fn bind_distinct(
                     String::from("for SELECT DISTINCT, ORDER BY expressions must appear in select list"), leftmost(&item.expr)));
             }
         }
+        for t in targets { crate::geometry::equality(t.bound.ty,t.bound.pos)?; }
         return Ok(Some(Vec::new()));
     }
     binder.clause = "DISTINCT ON";
     let mut keys = Vec::new();
     for e in expressions {
-        keys.push(resolve_key(binder, e, targets)?);
+        let key = resolve_key(binder, e, targets)?;
+        crate::geometry::equality(key.ty,key.pos)?;
+        keys.push(key);
     }
     let mut indices = Vec::new();
     let mut skipped = false;
@@ -1092,7 +1095,7 @@ impl Engine {
         let mut sort = Vec::new();
         for item in &s.order_by {
             let bound = resolve_key(&mut binder, &item.expr, &targets)?;
-            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid) {
+            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid) || bound.ty.geo().is_some() {
                 let mut e = SqlError::at("42883",format!("could not identify an ordering operator for type {}",bound.ty.name()),item.expr.position);
                 e.hint = Some("Use an explicit ordering operator or modify the query.".to_string());
                 return Err(e);
@@ -1113,6 +1116,7 @@ impl Engine {
         for e in &s.group_by {
             let b = resolve_key(&mut binder, e, &targets)?;
             check_key(&b,&binder.srfs)?;
+            crate::geometry::equality(b.ty,b.pos)?;
             group.push(b);
         }
         binder.aggregates_allowed = true;
@@ -1266,6 +1270,7 @@ impl Engine {
             for col in [&mut a.bound, &mut b.bound] {
                 if col.ty == Type::Unknown { *col = binder.coerce_implicit(col.clone(), ty)?; }
             }
+            if !(s.all && s.op == sql::SetOp::Union) { crate::geometry::equality(ty,a.bound.pos)?; }
             types.push(ty);
             let bound = Bound { kind: Kind::Column(i), ty, typmod, pos: a.bound.pos };
             let wire = if a.wire == b.wire { a.wire } else { None };

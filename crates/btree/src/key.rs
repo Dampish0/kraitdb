@@ -83,6 +83,8 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
                 out.extend_from_slice(&((*v as u32) ^ (1u32 << 31)).to_be_bytes()),
             (Type::Int8, Value::Int8(v)) =>
                 out.extend_from_slice(&((*v as u64) ^ (1u64 << 63)).to_be_bytes()),
+            (Type::Money, Value::Money(v)) =>
+                out.extend_from_slice(&((*v as u64) ^ (1u64 << 63)).to_be_bytes()),
             (Type::Float8, Value::Float8(v)) => {
                 let sign = 1u64 << 63;
                 let bits = if v.is_nan() { u64::MAX } else if *v == 0.0 { sign }
@@ -129,7 +131,26 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
                 out.extend_from_slice(&block.to_be_bytes());
                 out.extend_from_slice(&line.to_be_bytes());
             }
-            (ty,Value::Range(t,v)) if ty == *t => out.extend_from_slice(&v.key(t.multi())),
+            (ty,Value::Range(t,v)) if ty == *t => match types::spans::user_parts(v) {
+                // Bound by bound, in the order of the subtype's own keys: the
+                // order of `range::Range`.
+                Some(parts) => {
+                    for (lo,hi,flags) in parts {
+                        let Some(flags) = flags else { out.push(1); continue; };
+                        out.push(2);
+                        for (bound,lower,inclusive) in [(lo,true,flags.starts_with('[')),(hi,false,flags.ends_with(']'))] {
+                            let Some(x) = bound else { out.push(if lower { 0 } else { 2 }); continue; };
+                            out.push(1);
+                            let column = Column { ty: types::type_of(x), desc: false, nulls_first: false };
+                            let key = encode(std::slice::from_ref(&column),std::slice::from_ref(x))?;
+                            out.extend_from_slice(&key);
+                            out.push(u8::from(inclusive != lower));
+                        }
+                    }
+                    out.push(0);
+                }
+                None => out.extend_from_slice(&v.key(t.multi())),
+            },
             (ty,Value::Array(t,a)) if ty.element() == Some(*t) => {
                 // Scalar keys are prefix-free. The end marker sorts before
                 // either scalar marker, then rank, lengths and lower bounds.

@@ -131,6 +131,7 @@ pub(super) fn bad() -> SqlError { SqlError::new("42883","no matching function si
 
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     use Value::*;
+    if crate::geometry::takes(name,a) { return crate::geometry::apply(name,a); }
     if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty,db.settings.zone); }
     if let Some(f) = crate::search::called(name) { return crate::search::apply(db,f,a); }
     if let Some(f) = name.strip_prefix("#x:") { return crate::extensions::apply(db,f,a); }

@@ -37,3 +37,32 @@ fn routines_survive_a_restart() {
     assert!(broken.err().map_or(false, |e| e.code == "42601"));
     db.close().unwrap();
 }
+
+#[test]
+fn range_types_survive_a_restart() {
+    let dir = format!("{}/ranges", std::env::var("TEST_TMPDIR").unwrap());
+    let mut db = Engine::open(&dir, store::Options::default()).unwrap();
+    run(&mut db, "create type mood as enum ('sad', 'happy');
+        create type moodrange as range (subtype = mood);
+        create type fr as range (subtype = float8, subtype_diff = float8mi);
+        create schema s;
+        alter type fr set schema s;
+        create table t(id int primary key, r s.fr unique, m fr_multirange, x moodrange[],
+            d s.fr default s.fr(1, 2),
+            check (r <@ s.fr(0, 100)));
+        insert into t(id, r, m, x) values (1, '[1,5)', '{[1,2),[3,4)}', '{\"[sad,happy]\"}')").unwrap();
+    db.close().unwrap();
+    let mut db = Engine::open(&dir, store::Options::default()).unwrap();
+    assert!(row(&mut db, "select r, m, x, d from t") == "[1,5)|{[1,2),[3,4)}|{\"[sad,happy]\"}|[1,2)");
+    run(&mut db, "insert into t(id, r) values (7, '[2,3)')").unwrap();
+    assert!(row(&mut db, "select d from t where id = 7") == "[1,2)");
+    // No duplicate key here: undoing one through the bare `Engine` fails in
+    // the store wherever a user type exists, an enum as much as a range.
+    assert!(run(&mut db, "insert into t(id, r) values (9, '[1,500)')").err().map_or(false, |e| e.code == "23514"));
+    assert!(row(&mut db, "select count(*) from pg_range where rngtypid::regtype::text in ('s.fr', 'moodrange')") == "2");
+    run(&mut db, "drop table t; drop type s.fr; drop type mood cascade").unwrap();
+    db.close().unwrap();
+    let mut db = Engine::open(&dir, store::Options::default()).unwrap();
+    assert!(row(&mut db, "select count(*) from pg_type where typtype in ('r', 'm') and typnamespace <> 11") == "0");
+    db.close().unwrap();
+}

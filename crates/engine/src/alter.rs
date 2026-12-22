@@ -5,9 +5,9 @@ use super::*;
 use sql::{Action,Alter};
 use plpgsql::Spi;
 
-pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
+pub(super) fn validate_default(column: &ColumnDef, db: literals::Session) -> Result<(), SqlError> {
     if let Some(e) = &column.default {
-        let mut binder = default_binder(None);
+        let mut binder = default_binder(db);
         let b = binder.bind(e)?;
         let (from, pos) = (b.ty, b.pos);
         if binder.try_coerce(b, column.ty, column.max_length, Coercion::Assignment, pos)?.is_none() {
@@ -27,6 +27,12 @@ pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
 }
 
 impl Engine {
+    /// `validate_default` of a new definition. Only the database knows a
+    /// range type's constructor.
+    pub(super) fn check_default(&self,column: &ColumnDef) -> Result<(),SqlError> {
+        validate_default(column,None).or_else(|e| if e.code == "42883" { validate_default(column,Some(self)) } else { Err(e) })
+    }
+
     /// Utility statements report missing relations without a query cursor.
     pub(super) fn ddl_table(&self, name: &QualifiedName) -> Result<&Table, SqlError> {
         self.writable(name).map_err(|mut e| { e.position = None; e })
@@ -241,7 +247,7 @@ impl Engine {
                 if c.identity.is_some() { return Err(sequence::identity_error(c,false)); }
                 c.default = expr.clone();
                 self.resolve_default(c)?;
-                validate_default(c)?;
+                self.check_default(c)?;
             }
             Alter::Identity(id,change) => {
                 if matches!(change,sql::IdentityChange::Drop(true)) {
@@ -297,7 +303,7 @@ impl Engine {
                     return Err(SqlError::new(codes::TOO_MANY_COLUMNS, format!("tables can have at most {} columns", MAX_COLUMNS)));
                 }
                 let column = self.make_column(table.schema,&table.name,c)?;
-                validate_default(&column)?;
+                self.check_default(&column)?;
                 self.append_column(&mut table,column,c.not_null)?;
                 if c.primary_key {
                     table.add_key(c.key_name.clone(), &[c.name.clone()], c.name.position)?;
@@ -561,7 +567,7 @@ impl Engine {
         c.max_length = max;
         c.domain = domain;
         c.dimensions = ty.dimensions;
-        validate_default(&c)?;
+        self.check_default(&c)?;
         let b = Binder::new(None,"ALTER TABLE").assign(value,&c).map_err(|_|SqlError::new("42804",
             format!("column \"{}\" cannot be cast automatically to type {}",id.name,target.name())))?;
         *t.columns.get_mut(i).ok_or_else(no_transaction)? = c;
@@ -570,7 +576,7 @@ impl Engine {
         again.sort_by_key(|r| r.oid);
         for r in again {
             if let constraints::Test::Check(e) = &r.test {
-                constraints::check(t,e,None).map_err(|mut e| { e.position = None; e })?;
+                self.bound_check(t,e).map_err(|mut e| { e.position = None; e })?;
             }
         }
         let rows = t.scan(&self.tx()?,self.cancel.as_deref())?;
