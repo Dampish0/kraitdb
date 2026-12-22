@@ -194,7 +194,7 @@ def foreign_keys(s):
 
 
 def serialized(s):
-    """A transaction that fired a trigger wrote physically."""
+    """A transaction that ran MERGE wrote physically."""
     with s.connect() as c:
         run(c, "create table s (id int primary key, v int); create table audit (n serial, id int)")
         run(c, "create function note() returns trigger language plpgsql as "
@@ -203,7 +203,8 @@ def serialized(s):
         run(c, "insert into s values (1, 0), (2, 0)")
     with s.connect() as a:
         run(a, "begin")
-        run(a, "insert into s values (3, 0)")
+        run(a, "merge into s using (values (3, 0)) as w (id, v) on s.id = w.id "
+               "when not matched then insert values (w.id, w.v)")
         run(a, "update s set v = 1 where id = 3")
         run(a, "update s set v = 1 where id = 1")
         run(a, "update s set v = 2 where id = 1")
@@ -230,6 +231,32 @@ def serialized(s):
         assert rows(c, "select n, v from tr") == [["3", "3"]]
         run(c, "begin; truncate tr restart identity")
         fails(c, "prepare transaction 'restart'", "0A000")  # the new sequence is a definition
+
+
+def triggers(s):
+    """A trigger's rows are prepared with those of its statement, and other
+    writers go on."""
+    with s.connect() as c, s.connect() as d:
+        run(c, "create table w (id int primary key, v int); create table w_log (id int)")
+        run(c, "create function w_note() returns trigger language plpgsql as "
+               "$$ begin insert into w_log values (new.id); return new; end $$")
+        run(c, "create trigger w_note after insert or update on w for each row execute function w_note()")
+        run(c, "insert into w values (1, 0), (2, 0)")
+        run(c, "begin")
+        run(c, "insert into w values (3, 0)")
+        run(c, "update w set v = 1 where id = 1")
+        run(c, "prepare transaction 'fired'")
+        run(d, "insert into w values (4, 0)")
+        blocked(d, "update w set v = 5 where id = 1")
+        assert rows(d, "select id from w_log order by id") == [["1"], ["2"], ["4"]]
+    s.stop(signal.SIGKILL)
+    s.start()
+    with s.connect() as c:
+        run(c, "insert into w values (5, 0)")
+        blocked(c, "update w set v = 5 where id = 1")
+        run(c, "commit prepared 'fired'")
+        assert rows(c, "select id, v from w order by id") == [["1", "1"], ["2", "0"], ["3", "0"], ["4", "0"], ["5", "0"]]
+        assert rows(c, "select id from w_log order by id") == [["1"], ["1"], ["2"], ["3"], ["4"], ["5"]]
 
 
 def restrictions(s):
@@ -388,7 +415,7 @@ def main():
         s, t = Server(Path(tmp), "a", PORT), Server(Path(tmp), "b", PORT + 1)
         try:
             s.start()
-            for test in (basics, rollback, foreign_keys, serialized, restrictions, serializable):
+            for test in (basics, rollback, foreign_keys, serialized, triggers, restrictions, serializable):
                 test(s)
                 print("ok", test.__name__, flush=True)
             kills(s, count)
