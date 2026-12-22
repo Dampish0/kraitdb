@@ -135,7 +135,7 @@ Known differences, kept out of those files:
 | Case | PostgreSQL 17 | rattleDB |
 |---|---|---|
 | `PREPARE TRANSACTION` after DDL | accepted | 0A000, and rolls back |
-| A prepared transaction that fired a trigger, or ran `COPY FROM`, `TRUNCATE` or `MERGE` | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
+| A prepared transaction that ran `COPY FROM`, `DO`, `CALL`, `TRUNCATE` or `MERGE` | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
 | Such a transaction's `xmin` after COMMIT PREPARED | `pg_prepared_xacts.transaction` | a newer ID |
 | A prepared transaction that wrote rows, then DDL, VACUUM FULL or a serialized write of the database | waits only on the tables it uses | waits for any table |
 | SSI conflicts of a prepared serializable transaction after a restart | still checked | forgotten; its row locks remain |

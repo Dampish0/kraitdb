@@ -123,7 +123,7 @@ holds their row locks. The records are read and their locks taken before
 the server accepts connections, and again when a standby is promoted.
 
 A transaction on the private path keeps its log as it is. One that went
-to the serialized path (a trigger fired, `COPY FROM`, `MERGE`, `TRUNCATE`) has its
+to the serialized path (`COPY FROM`, `MERGE`, `TRUNCATE`) has its
 physical changes undone at PREPARE and keeps the same logical log, built
 from its command journal. It holds exclusive writer admission until it
 is finished, so every other writer of the database waits. It also gets a

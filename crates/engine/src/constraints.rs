@@ -692,7 +692,7 @@ pub(super) struct Timing {
 
 /// What a rollback to a savepoint or out of an exception block restores.
 #[derive(Clone)]
-pub(super) struct Moment {
+pub struct Moment {
     modes:Modes,
     pub exclusion:(Option<u64>,u64),
 }
