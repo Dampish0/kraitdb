@@ -630,3 +630,300 @@ tag: DROP FUNCTION
 DROP TABLE pt_types;
 --
 tag: DROP TABLE
+
+=== #107 (line 110)
+-- setup
+DROP SCHEMA IF EXISTS pt CASCADE;
+--
+(setup: output not checked)
+
+=== #108 (line 111)
+CREATE SCHEMA pt;
+--
+tag: CREATE SCHEMA
+
+=== #109 (line 112)
+SET search_path = pt, public;
+--
+tag: SET
+
+=== #110 (line 113)
+CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');
+--
+tag: CREATE TYPE
+
+=== #111 (line 114)
+CREATE DOMAIN pos AS int CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #112 (line 115)
+CREATE TYPE pair AS (x int, y text);
+--
+tag: CREATE TYPE
+
+=== #113 (line 116)
+CREATE TABLE t (id int, m mood, n pos);
+--
+tag: CREATE TABLE
+
+=== #114 (line 117)
+CREATE TABLE log (id int, m mood, n pos);
+--
+tag: CREATE TABLE
+
+=== #115 (line 118)
+CREATE TABLE audit (op text, old jsonb, new json);
+--
+tag: CREATE TABLE
+
+=== #116 (line 119)
+INSERT INTO t VALUES (1, 'ok', 1), (2, 'happy', 2);
+--
+tag: INSERT 0 2
+
+=== #117 (line 120)
+CREATE FUNCTION vars() RETURNS text LANGUAGE plpgsql AS $$ declare r t%rowtype; c t.m%type := 'sad'; d c%type := 'ok'; a t.n%type[] := '{1,2}'; k constant mood := 'happy'; e pos := 4; f e%type; begin select * into r from pt.t where id = 1; r.id := r.id + 10; return concat_ws(' ', r.id, r.m, r.n, c, d, a, k, e, f, pg_typeof(d), pg_typeof(r)); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #118 (line 121)
+SELECT vars();
+--
+columns: vars (text 25)
+row: 11 ok 1 sad ok {1,2} happy 4 mood t
+tag: SELECT 1
+
+=== #119 (line 122)
+CREATE FUNCTION bad() RETURNS int LANGUAGE plpgsql AS $$ declare r t; begin r.n := -1; return 1; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #120 (line 123)
+SELECT bad();
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #121 (line 124)
+CREATE FUNCTION bad2() RETURNS int LANGUAGE plpgsql AS $$ declare e pos; begin e := 0; return 1; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #122 (line 125)
+SELECT bad2();
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #123 (line 126)
+CREATE FUNCTION loopm() RETURNS text LANGUAGE plpgsql AS $$ declare r t; v mood; s text := ''; begin for r in select * from pt.t order by id loop s := s || r.m || ':' || r.id || ' '; end loop; foreach v in array enum_range(null::mood) loop s := s || v; end loop; for v in select m from pt.t order by id loop s := s || ' ' || v; end loop; return s; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #124 (line 127)
+SELECT loopm();
+--
+columns: loopm (text 25)
+row: ok:1 happy:2 sadokhappy ok happy
+tag: SELECT 1
+
+=== #125 (line 128)
+CREATE FUNCTION rec() RETURNS text LANGUAGE plpgsql AS $$ declare r record; s text; begin select 1 as a, 'x' as b into r; s := r.a || r.b || to_jsonb(r)::text; select 'z' as c into r; s := s || r.c; r := row(5, 6); return s || r::text; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #126 (line 129)
+SELECT rec();
+--
+columns: rec (text 25)
+row: "1x{\"a\": 1, \"b\": \"x\"}z(5,6)"
+tag: SELECT 1
+
+=== #127 (line 130)
+CREATE FUNCTION rec0() RETURNS int LANGUAGE plpgsql AS $$ declare r record; begin return r.a; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #128 (line 131)
+SELECT rec0();
+--
+ERROR 55000 record "r" is not assigned yet
+
+=== #129 (line 132)
+CREATE FUNCTION whole() RETURNS text LANGUAGE plpgsql AS $$ declare r t; q record; begin if r is null then r := (select t from pt.t where id = 2); end if; q := r; return row_to_json(r)::text || q::text || (r is not null) || (q = r); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #130 (line 133)
+SELECT whole();
+--
+columns: whole (text 25)
+row: "{\"id\":2,\"m\":\"happy\",\"n\":2}(2,happy,2)truetrue"
+tag: SELECT 1
+
+=== #131 (line 134)
+CREATE FUNCTION ident(r t) RETURNS t LANGUAGE plpgsql AS $$ begin return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #132 (line 135)
+CREATE FUNCTION pass() RETURNS t LANGUAGE plpgsql AS $$ declare r t; begin select * into r from pt.t where id = 2; r := ident(r); insert into pt.log select r.*; return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #133 (line 136)
+SELECT id, m::text, n FROM pass();
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 2 | happy | 2
+tag: SELECT 1
+
+=== #134 (line 137)
+SELECT id, m::text, n FROM log;
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 2 | happy | 2
+tag: SELECT 1
+
+=== #135 (line 138)
+CREATE FUNCTION field() RETURNS pair LANGUAGE plpgsql AS $$ declare p pair := '(1,a)'; q pair; begin q := p; q.y := 'b'; if p is distinct from q then p.x := q.x + 1; end if; return p; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #136 (line 139)
+SELECT field();
+--
+ERROR 42804 cannot assign non-composite value to a record variable
+
+=== #137 (line 140)
+CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS $$ begin if tg_op = 'UPDATE' then if new is not distinct from old then return null; end if; insert into pt.audit values (tg_op, to_jsonb(old), row_to_json(new)); elsif tg_op = 'INSERT' then new := jsonb_populate_record(new, '{"m": "happy"}'); insert into pt.log select new.*; insert into pt.audit values (tg_op, null, to_json(new)); else insert into pt.log select old.*; return old; end if; return new; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #138 (line 141)
+CREATE TRIGGER a BEFORE INSERT OR UPDATE OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION trg();
+--
+tag: CREATE TRIGGER
+
+=== #139 (line 142)
+INSERT INTO t VALUES (3, 'sad', 3) RETURNING id, m::text, n;
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 3 | happy | 3
+tag: INSERT 0 1
+
+=== #140 (line 143)
+UPDATE t SET n = n WHERE id = 1;
+--
+tag: UPDATE 0
+
+=== #141 (line 144)
+UPDATE t SET n = 5 WHERE id = 1 RETURNING id, m::text, n;
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 1 | ok | 5
+tag: UPDATE 1
+
+=== #142 (line 145)
+DELETE FROM t WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #143 (line 146)
+SELECT id, m::text, n FROM t ORDER BY id;
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 1 | ok | 5
+row: 3 | happy | 3
+tag: SELECT 2
+
+=== #144 (line 147)
+SELECT id, m::text, n FROM log ORDER BY id, m;
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 2 | happy | 2
+row: 2 | happy | 2
+row: 3 | happy | 3
+tag: SELECT 3
+
+=== #145 (line 148)
+SELECT * FROM audit;
+--
+columns: op (text 25) | old (? 3802) | new (? 114)
+row: INSERT | NULL | "{\"id\":3,\"m\":\"happy\",\"n\":3}"
+row: UPDATE | "{\"m\": \"ok\", \"n\": 1, \"id\": 1}" | "{\"id\":1,\"m\":\"ok\",\"n\":5}"
+tag: SELECT 2
+
+=== #146 (line 149)
+CREATE FUNCTION trg2() RETURNS trigger LANGUAGE plpgsql AS $$ declare r pt.t; begin r := new; r.n := r.n + 100; return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #147 (line 150)
+CREATE TRIGGER b BEFORE INSERT ON log FOR EACH ROW EXECUTE FUNCTION trg2();
+--
+tag: CREATE TRIGGER
+
+=== #148 (line 151)
+INSERT INTO log VALUES (7, 'ok', 1) RETURNING id, m::text, n;
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 7 | ok | 101
+tag: INSERT 0 1
+
+=== #149 (line 152)
+CREATE FUNCTION cur() RETURNS SETOF t LANGUAGE plpgsql AS $$ declare c cursor for select * from pt.t order by id; r t; begin open c; loop fetch c into r; exit when not found; return next r; end loop; close c; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #150 (line 153)
+SELECT id, m::text, n FROM cur();
+--
+columns: id (int4 23) | m (text 25) | n (int4 23)
+row: 1 | ok | 5
+row: 3 | happy | 3
+tag: SELECT 2
+
+=== #151 (line 154)
+PREPARE pm(mood, pos) AS SELECT $1::text, $2 + 1, pg_typeof($1);
+--
+tag: PREPARE
+
+=== #152 (line 155)
+EXECUTE pm('ok', 3);
+--
+columns: text (text 25) | ?column? (int4 23) | pg_typeof (? 2206)
+row: ok | 4 | mood
+tag: SELECT 1
+
+=== #153 (line 156)
+EXECUTE pm('zz', 3);
+--
+ERROR 22P02 invalid input value for enum mood: "zz" [position 12]
+
+=== #154 (line 157)
+EXECUTE pm('ok', -3);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #155 (line 158)
+PREPARE pa(mood[], pair) AS SELECT $1::text, ($2).y;
+--
+tag: PREPARE
+
+=== #156 (line 159)
+EXECUTE pa('{sad}', '(1,q)');
+--
+columns: text (text 25) | y (text 25)
+row: {sad} | q
+tag: SELECT 1
+
+=== #157 (line 160)
+DROP SCHEMA pt CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 19 other objects
+tag: DROP SCHEMA
+
+=== #158 (line 161)
+RESET search_path;
+--
+tag: RESET

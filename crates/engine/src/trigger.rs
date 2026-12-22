@@ -163,9 +163,15 @@ impl Engine {
             }
             if !is_true(&eval(&Execution::new(self),b,&row,&[])?) { return Ok(None); }
         }
+        let ty = Type::Named(system::relations::row_type(table.oid));
         let record = |name: &str, row: Option<&Row>| {
-            Var::record(name, table.columns.iter().enumerate().map(|(i,c)|
-                Var::new(&c.name,c.ty,row.and_then(|r| r.get(i)).cloned().unwrap_or(Value::Null)).modified(c.max_length)).collect())
+            let mut v = Var::record(name, ty, table.columns.iter().enumerate().map(|(i,c)| {
+                let mut field = Var::new(&c.name,c.ty,row.and_then(|r| r.get(i)).cloned().unwrap_or(Value::Null)).modified(c.max_length);
+                field.domain = c.domain;
+                field
+            }).collect());
+            v.present(row.is_some());
+            v
         };
         let mut vars = vec![record("old",old),record("new",new),
             Var::text("tg_op",op), Var::text("tg_name",&t.name),
@@ -244,7 +250,7 @@ impl Events {
             for (c,v) in table.columns.iter().zip(row) {
                 if c.domain != 0 {
                     apply_modifier(v,c.max_length)?;
-                    db.check_domain(c.domain,v)?;
+                    db.check_typed(c.domain,c.ty,v)?;
                 }
                 if matches!(c.ty.element().unwrap_or(c.ty),Type::Named(_)) { *v = db.named_value(c.ty,v)?; }
             }

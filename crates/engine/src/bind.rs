@@ -1232,6 +1232,8 @@ impl<'a> Binder<'a> {
             (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
             (a,b) if a == b => Ok((l,r)),
             (Xid,Int4) | (Int4,Xid) => Ok((l,r)),
+            // A `record` compares with any row.
+            (a,b) if (a == Named(2249) || b == Named(2249)) && self.composite(a) && self.composite(b) => Ok((l,r)),
             (Cidr,Inet) => Ok((self.coerce_implicit(l,Inet)?,r)),
             (Inet,Cidr) => Ok((l,self.coerce_implicit(r,Inet)?)),
             (a,b) if a.temporal().is_some() && implicit_cast(a,b) => Ok((self.coerce_implicit(l,b)?,r)),

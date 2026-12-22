@@ -154,6 +154,7 @@ impl Engine {
                     }
                     if table.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",table.name,kind))); }
                     self.dependents(&table,None,s.cascade,&gone,&mut others)?;
+                    self.row_type_dependents(&table,s.cascade,&gone,&mut others)?;
                     self.remove_acl(table.oid)?;
                     self.drop_owned_sequences(&table.key(),None)?;
                     self.remove_triggers(table.oid, None)?;

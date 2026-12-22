@@ -42,6 +42,7 @@ fn assign(spi: &impl Spi, v: &mut Var, from: Type, value: &Value) -> Result<()> 
     if v.required && value.is_null() {
         return Err(err("22004", &format!("null value cannot be assigned to variable \"{}\" declared NOT NULL", v.name)));
     }
+    if v.fields.is_some() { return spi.assign_row(v,from,value); }
     let assigned = spi.coerce(value,from,v.ty,v.modifier)?;
     if v.domain != 0 { spi.domain(v.domain,&assigned)?; }
     v.value = assigned;
@@ -121,6 +122,9 @@ impl<S: Spi> Frame<'_, S> {
         } else { vars.iter_mut().rev().find(|v| v.name == base) };
         let v = v.ok_or_else(|| err("42601", &format!("\"{}\" is not a known variable", base)))?;
         if let Some(field) = path.next() {
+            if v.ty.oid() == 2249 && v.fields.as_ref().map_or(false, Vec::is_empty) {
+                return Err(err("55000", &format!("record \"{}\" is not assigned yet", base)));
+            }
             return v.fields.as_mut().and_then(|fs| fs.iter_mut().find(|f| f.name == field))
                 .ok_or_else(|| err("42703", &format!("record \"{}\" has no field \"{}\"", base, field)));
         }
@@ -131,20 +135,104 @@ impl<S: Spi> Frame<'_, S> {
         if let Ok(v) = Self::var(&mut self.vars, "found") { v.value = Value::Bool(yes); }
     }
 
+    /// The fields of the result, if the function returns one composite value.
+    fn row_result(&self) -> Option<(Type, Vec<Var>)> {
+        let [(_, ty)] = self.output else { return None; };
+        Some((*ty, self.spi.fields(*ty)?))
+    }
+
     fn emit(&mut self, text: &str) -> Result<()> {
         if text.is_empty() {
             if self.set && self.output.iter().any(|o| o.0.is_empty()) { return Ok(()); }
             let mut row = Vec::new();
-            for (name, _) in self.output { row.push(Self::var(&mut self.vars, name)?.value.clone()); }
+            for (name, _) in self.output { row.push(Self::var(&mut self.vars, name)?.whole()); }
             self.rows.push(row);
-        } else if let Some(fields) = self.vars.iter().rev().find(|v| v.name == text.to_ascii_lowercase()).and_then(|v| v.fields.as_ref()) {
-            self.rows.push(fields.iter().map(|f| f.value.clone()).collect());
-        } else if !self.trigger || !text.eq_ignore_ascii_case("null") {
-            let v = self.expr(text)?;
-            let ty = self.output.first().map_or(v.ty, |o| o.1);
-            self.rows.push(vec![self.spi.coerce(&v.value, v.ty, ty, None)?]);
+            return Ok(());
+        }
+        let name = text.to_ascii_lowercase();
+        let record = self.vars.iter().rev().find(|v| v.name == name).filter(|v| v.fields.is_some());
+        if self.trigger {
+            // The row that the trigger passes on, field by field.
+            if let Some(v) = record {
+                if let (false, Some(fields)) = (v.value.is_null(), v.fields.as_ref()) {
+                    self.rows.push(fields.iter().map(|f| f.value.clone()).collect());
+                }
+                return Ok(());
+            }
+            if name == "null" { return Ok(()); }
+            match self.expr(text)?.value {
+                Value::Record(_, parts, _) => self.rows.push(parts.into_iter().map(|p| p.1).collect()),
+                Value::Null => {}
+                _ => return Err(err("42804", "cannot return non-composite value from function returning composite type")),
+            }
+            return Ok(());
+        }
+        let (value, from) = match record {
+            Some(v) => (v.whole(), v.ty),
+            None => { let v = self.expr(text)?; (v.value, v.ty) }
+        };
+        let to = self.output.first().map_or(from, |o| o.1);
+        if !value.is_null() && !matches!(value, Value::Record(..)) && self.row_result().is_some() && from != Type::Unknown {
+            return Err(err("42804", "cannot return non-composite value from function returning composite type"));
+        }
+        self.rows.push(vec![self.spi.coerce(&value, from, to, None)?]);
+        Ok(())
+    }
+
+    /// `RETURN QUERY`: the columns are the outputs, or the fields of the one
+    /// composite output.
+    fn return_query(&mut self, result: Rows) -> Result<()> {
+        let row = self.row_result();
+        let expected: Vec<(String, Type)> = match &row {
+            Some((_, fields)) => fields.iter().map(|f| (f.name.clone(), f.ty)).collect(),
+            None => self.output.to_vec(),
+        };
+        let mismatch = |detail: String| err("42804", "structure of query does not match function result type").with_detail(detail);
+        if result.columns.len() != expected.len() {
+            return Err(mismatch(format!("Number of returned columns ({}) does not match expected column count ({}).",
+                result.columns.len(), expected.len())));
+        }
+        for (i, (got, want)) in result.columns.iter().zip(&expected).enumerate() {
+            if got.1 != want.1 {
+                return Err(mismatch(format!("Returned type {} does not match expected type {} in column \"{}\" (position {}).",
+                    got.1.name(), want.1.name(), want.0, i.saturating_add(1))));
+            }
+        }
+        match row {
+            Some((ty, fields)) => self.rows.extend(result.rows.into_iter().map(|values|
+                vec![Value::Record(ty.oid(), fields.iter().map(|f| f.ty).zip(values).collect(), None)])),
+            None => self.rows.extend(result.rows),
         }
         Ok(())
+    }
+
+    /// `name type`, where the type may be that of a variable: `v%TYPE`.
+    fn declare(&self, name: &str, spec: &str) -> Result<Var> {
+        let lower = spec.to_ascii_lowercase();
+        if let Some(at) = lower.rfind("%type") {
+            let (of, suffix) = (lower.get(..at).unwrap_or("").trim(), lower.get(at.saturating_add(5)..).unwrap_or("").trim());
+            let mut path = of.splitn(2, '.');
+            let base = path.next().unwrap_or("");
+            let found = self.vars.iter().rev().find(|v| v.name == base).and_then(|v| match path.next() {
+                Some(field) => v.fields.as_ref().and_then(|f| f.iter().find(|f| f.name == field)),
+                None => Some(v),
+            });
+            if let Some(v) = found {
+                let mut copy = v.clone();
+                copy.name = name.to_string();
+                copy.constant = false;
+                copy.required = false;
+                if !suffix.is_empty() {
+                    copy.ty = copy.ty.array();
+                    copy.fields = None;
+                } else if let Some(fields) = &mut copy.fields {
+                    for f in fields { f.value = Value::Null; }
+                }
+                copy.value = Value::Null;
+                return Ok(copy);
+            }
+        }
+        self.spi.declare(name, spec)
     }
 
     fn body(&mut self, body: &Body) -> Result<Flow> {
@@ -158,7 +246,7 @@ impl<S: Spi> Frame<'_, S> {
 
     fn block(&mut self, decls: &[Decl], body: &Body, handlers: &[(Vec<String>, Body)]) -> Result<Flow> {
         for decl in decls {
-            let mut v = self.spi.declare(&decl.name, &decl.spec)?;
+            let mut v = self.declare(&decl.name, &decl.spec)?;
             v.required = decl.required;
             if !decl.init.is_empty() {
                 let x = self.expr(&decl.init)?;
@@ -199,13 +287,17 @@ impl<S: Spi> Frame<'_, S> {
 
     fn into(&mut self, names: &[String], cols: &[(String, Type)], row: &[Value]) -> Result<()> {
         if let [name] = names {
-            if let Some(fields) = &mut Self::var(&mut self.vars, name)?.fields {
-                if fields.is_empty() {
+            let v = Self::var(&mut self.vars, name)?;
+            let anonymous = v.ty.oid() == 2249;
+            if let Some(fields) = &mut v.fields {
+                // `record` takes the columns of each query anew.
+                if anonymous {
                     *fields = cols.iter().map(|(n,t)| Var::new(n,*t,Value::Null)).collect();
                 }
                 for (i,f) in fields.iter_mut().enumerate() {
                     assign(self.spi, f, cols.get(i).map_or(Type::Unknown, |c| c.1), row.get(i).unwrap_or(&Value::Null))?;
                 }
+                v.present(!row.is_empty());
                 return Ok(());
             }
         }
@@ -220,11 +312,13 @@ impl<S: Spi> Frame<'_, S> {
         self.count = result.count;
         if !q.dynamic || ret { self.found(self.count > 0); }
         if ret {
-            if result.columns.len() != self.output.len() ||
-                result.columns.iter().zip(self.output).any(|(a,b)| a.1 != b.1) {
-                return Err(err("42804", "structure of query does not match function result type"));
-            }
-            self.rows.extend(result.rows);
+            let (signature,line) = (self.signature,self.line);
+            self.return_query(result).map_err(|mut e| {
+                if !q.dynamic {
+                    e.context = Some(format!("SQL statement \"{}\"\nPL/pgSQL function {} line {} at RETURN QUERY",q.text.trim(),signature,line));
+                }
+                e
+            })?;
         }
         else if !q.into.is_empty() {
             if q.strict && result.rows.is_empty() { return Err(err("P0002", "query returned no rows")); }
@@ -343,6 +437,7 @@ impl<S: Spi> Frame<'_, S> {
                     Op::Return(..) => "RETURN", Op::Branch(..) => "IF", Op::Loop(..) => "loop",
                     Op::Block(..) => "statement block", Op::Open(..) => "OPEN", Op::Close(_) => "CLOSE",
                     Op::Fetch(_,_,ref into) => if into.is_empty() { "MOVE" } else { "FETCH" },
+                    Op::Sql(_,true,_) => "RETURN QUERY",
                     _ => "SQL statement",
                 };
                 e.context = Some(format!("PL/pgSQL function {} line {} at {}", self.signature, s.0, op));
@@ -362,6 +457,8 @@ impl<S: Spi> Frame<'_, S> {
             Op::Assign(n, _, s) => {
                 let x = self.expr(s)?;
                 assign(self.spi, Self::var(&mut self.vars, n)?, x.ty, &x.value)?;
+                // A field that's assigned makes the row be there.
+                if let Some((row, _)) = n.split_once('.') { Self::var(&mut self.vars, row)?.present(true); }
             }
             Op::Block(label, decls, body, handlers) => {
                 return match self.block(decls, body, handlers)? {

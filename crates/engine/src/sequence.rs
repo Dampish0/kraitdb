@@ -387,6 +387,12 @@ impl Engine {
             Ok(hit || literals::calls(e).into_iter().any(wanted))
         };
         let typed = |ty: &Type| matches!(ty.element().unwrap_or(*ty),Type::Named(id) if wanted(id));
+        // Whether a declared type uses one, and if so as an array of it.
+        let uses = |ty: &Type,domain: u32| {
+            if domain != 0 && wanted(domain) || domain == 0 && typed(ty) { Some(ty.element().is_some()) } else { None }
+        };
+        // An array type's dependents are reported first, as its own.
+        let of = |array: bool| if array { format!("{}[]",on) } else { on.to_string() };
         for t in self.tables.values() {
             if gone.objects.contains(&t.oid) { continue; }
             let table = self.reg_name(2205,t.oid);
@@ -403,7 +409,7 @@ impl Engine {
                     }
                     for (id,label,parent) in self.policy_dependents(&relations) { add(t.oid,Dependent::Policy { id },label,&parent); }
                 };
-                if typed(&c.ty) || c.domain != 0 && wanted(c.domain) {
+                if uses(&c.ty,c.domain).is_some() {
                     if t.view.is_none() { column(&mut add); } else { reads = true; }
                     continue;
                 }
@@ -460,14 +466,16 @@ impl Engine {
             let d = match &ty.kind {
                 named::Data::Domain(d) => d,
                 named::Data::Composite(fields) => {
-                    for (name,_) in fields.iter().filter(|(_,ty)| typed(ty)) {
-                        add(id,Dependent::Attribute,format!("column {} of composite type {}",name,self.reg_name(2206,id)),on);
+                    for ((name,ty_),domain) in fields.iter().zip(&ty.domains) {
+                        let Some(array) = uses(ty_,*domain) else { continue; };
+                        add(if array { 0 } else { id },Dependent::Attribute { id,name: name.clone() },
+                            format!("column {} of composite type {}",name,self.reg_name(2206,id)),&of(array));
                     }
                     continue;
                 }
                 named::Data::Enum(_) => continue,
             };
-            let mut by_default = typed(&d.ty);
+            let mut by_default = if d.parent == 0 { typed(&d.ty) } else { wanted(d.parent) };
             if let Some(e) = &d.default { by_default |= names(e)?; }
             if by_default {
                 let domain = format!("type {}",self.reg_name(2206,id));
@@ -489,9 +497,12 @@ impl Engine {
         }
         for (&id,f) in &self.objects.functions {
             if gone.objects.contains(&id) { continue; }
-            if f.args.iter().map(|a| &a.bindings).chain(&f.body_bindings).any(|b| b.iter().any(|&x| wanted(x)))
-                || f.args.iter().map(|a| &a.ty).chain(f.outputs.iter().map(|(_,ty)| ty)).any(typed) {
-                add(id,Dependent::Function { id },self.routine_label(id),on);
+            let declared: Vec<bool> = f.args.iter().map(|a| uses(&a.ty,a.declared.domain))
+                .chain(f.outputs.iter().zip(&f.results).map(|((_,ty),d)| uses(ty,d.domain))).flatten().collect();
+            let array = !declared.is_empty() && declared.iter().all(|&a| a);
+            if !declared.is_empty()
+                || f.args.iter().map(|a| &a.bindings).chain(&f.body_bindings).any(|b| b.iter().any(|&x| wanted(x))) {
+                add(if array { 0 } else { id },Dependent::Function { id },self.routine_label(id),&of(array));
             }
         }
         for (&id,(t,_)) in &self.objects.triggers {
@@ -516,7 +527,9 @@ impl Engine {
             while let Some((id,at)) = pending.pop() {
                 self.check_cancel()?;
                 let on = if self.objects.functions.contains_key(&id) { self.routine_label(id) }
-                    else if self.objects.types.contains_key(&id) { format!("type {}",self.reg_name(2206,id)) }
+                    else if self.objects.types.contains_key(&id) || self.tables.values().any(|t| t.oid == id) {
+                        format!("type {}",self.reg_name(2206,id))
+                    }
                     else { format!("sequence {}",self.reg_name(2205,id)) };
                 let mut next = at;
                 for f in self.dependents_on(&|other| other == id,&on,gone)? {
@@ -533,6 +546,22 @@ impl Engine {
             groups.push(group);
         }
         Ok(groups.into_iter().rev().flatten().collect())
+    }
+
+    /// The routines and types that use a relation's row type, which goes
+    /// with the relation.
+    pub(super) fn row_type_dependents(&mut self, table: &Table, cascade: bool, gone: &Gone,
+                                      out: &mut views::Cascade) -> Result<(),SqlError> {
+        // The relation is out of the catalog by now; its type's name isn't.
+        self.tables.insert(table.key(),table.clone());
+        let found = self.dependents_of(&[table.oid],gone);
+        self.tables.remove(&table.key());
+        let mut found = found?;
+        found.retain(|f| matches!(f.what,Dependent::Function { .. } | Dependent::Attribute { .. }
+            | Dependent::Type { .. } | Dependent::Trigger { .. }));
+        for f in &found { out.add(f.label.clone(),&f.on); }
+        if cascade { self.remove_dependents(found)?; }
+        Ok(())
     }
 
     /// Report the dependents of `ids` to `out` and, with CASCADE, remove them.
@@ -565,9 +594,18 @@ impl Engine {
                     self.alter_as(&name,&drop,false)?;
                 }
                 Dependent::Type { id } => types.push(id),
+                Dependent::Attribute { id,name } => {
+                    let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
+                    let change = sql::TypeAction::DropAttribute(name.clone(),true);
+                    ty.alter(&change,&named::stored_type)?;
+                    ty.history.push(format!("ALTER TYPE {}.{} DROP ATTRIBUTE {}",
+                        system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&name)));
+                    ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
+                    self.objects.types.insert(id,ty);
+                }
                 Dependent::DomainCheck { id,rule } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
-                    ty.alter(&sql::TypeAction::AlterDomain(sql::DomainAction::Drop(rule.clone(),true)))?;
+                    ty.alter(&sql::TypeAction::AlterDomain(sql::DomainAction::Drop(rule.clone(),true)),&named::stored_type)?;
                     // The type is rebuilt from its statements when it's loaded.
                     ty.history.push(format!("ALTER DOMAIN {}.{} DROP CONSTRAINT {}",
                         system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&rule)));
@@ -586,8 +624,6 @@ impl Engine {
                     self.tables.insert(t.key(),t);
                     self.counters.forget_index(oid);
                 }
-                Dependent::Attribute => return Err(SqlError::new("0A000",
-                    format!("dropping {} with the type of its column isn't supported",f.label))),
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
             }
         }
@@ -818,7 +854,7 @@ pub(super) enum Dependent {
     Column { table: u32, column: String },
     Index { table: u32, oid: u32 },
     /// A column of a composite type.
-    Attribute,
+    Attribute { id: u32, name: String },
     DomainCheck { id: u32, rule: String },
     View { oid: u32 },
     Function { id: u32 },

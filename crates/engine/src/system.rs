@@ -429,7 +429,7 @@ impl Engine {
                     }
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
-                            attribute(self,rows,oid,i,&ColumnDef { generated:None, identity:None,small:false,domain:0,name:field.clone(),ty:*ty,max_length:None,
+                            attribute(self,rows,oid,i,&ColumnDef { generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
                                 dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false);
                         }
                     }
@@ -448,7 +448,7 @@ impl Engine {
                     let default = d.default.as_ref().and_then(|e|expression(self,e)).map_or(N,Value::Text);
                     if name == "domains" {
                         rows.push(&[("domain_catalog",text(&self.settings.database)),("domain_schema",text(self.space_name(t.schema))),
-                            ("domain_name",text(&t.name)),("data_type",text(d.ty.name())),
+                            ("domain_name",text(&t.name)),("data_type",text(if matches!(d.ty,Type::Named(_)) {"USER-DEFINED"} else {d.ty.name()})),
                             ("domain_default",default.clone()),("udt_catalog",text(&self.settings.database)),("udt_schema",text("pg_catalog")),
                             ("udt_name",text(d.ty.internal_name())),("dtd_identifier",text("1"))]);
                     }
@@ -459,7 +459,8 @@ impl Engine {
                                 ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(self,e).map_or(N,Value::Text))]);
                         }
                     }
-                    ("d",if d.ty.is_numeric() { "N" } else { "S" },d.ty.oid(),i32::from(d.ty.size()),d.required,default)
+                    let base = if d.parent != 0 { d.parent } else { d.ty.oid() };
+                    ("d",if d.ty.is_numeric() { "N" } else { "S" },base,i32::from(d.ty.size()),d.required,default)
                 }
             };
             if name != "pg_type" { continue; }

@@ -980,6 +980,17 @@ impl Engine {
         for item in &s.items {
             match item {
                 SelectItem::Wildcard { position } | SelectItem::TableWildcard { position, .. } => {
+                    // `new.*`, where `new` is a record variable and no FROM item.
+                    if let SelectItem::TableWildcard { table, .. } = item {
+                        let (schema, name) = bind::qualifier(Some(self), table, "*", *position)?;
+                        if schema.is_none() && scope.map_or(Ok(None), |s| s.entry(None, name, *position))?.is_none() {
+                            let fields = self.local_star(name)?;
+                            if !fields.is_empty() {
+                                targets.extend(fields.into_iter().map(|(name, bound)| Target { bound, name, origin:None, wire:None }));
+                                continue;
+                            }
+                        }
+                    }
                     let scope = match if s.from.is_empty() && !returning { None } else { scope } {
                         Some(scope) => scope,
                         None => {

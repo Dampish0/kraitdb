@@ -375,8 +375,7 @@ impl<'a> Session<'a> {
                 if commit { "COMMIT" } else { "ROLLBACK" }
             }
             Statement::Prepare(name, types, inner) => {
-                let mut oids = Vec::new();
-                for t in types { oids.push(engine::parameter_oid(t)?); }
+                let oids = self.batch.parameter_oids(types)?;
                 self.prepare(name.clone(), Some((**inner).clone()), &oids)?;
                 "PREPARE"
             }

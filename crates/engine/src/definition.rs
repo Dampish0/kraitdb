@@ -41,8 +41,8 @@ impl crate::named::Named {
             let mut statements = sql::parse(&src).map_err(|_| invalid())?;
             if let Some(sql::Statement::TypeDdl(n,a,_)) = statements.pop() {
                 if !statements.is_empty() { return Err(invalid()); }
-                if let Some(t) = &mut definition { t.alter(&a).map_err(|_| invalid())?; }
-                else { definition = Some(Self::new(schema,&n.name,&a).map_err(|_| invalid())?); }
+                if let Some(t) = &mut definition { t.alter(&a,&crate::named::stored_type).map_err(|_| invalid())?; }
+                else { definition = Some(Self::new(schema,&n.name,&a,&crate::named::stored_type).map_err(|_| invalid())?); }
                 definition.as_mut().ok_or_else(invalid)?.history.push(src);
             } else { return Err(invalid()); }
         }
