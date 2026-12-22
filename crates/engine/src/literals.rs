@@ -24,6 +24,9 @@ pub(super) type Session<'a> = Option<&'a Engine>;
 
 use sql::lexer::PIN;
 
+/// Marks a noted operator that stands for a built-in one.
+const BUILTIN:&str="#operator:";
+
 /// A user function in a stored expression, spelled as the call's name:
 /// `#user:OID:RESULT:ARGUMENT,…:PACK`. The types are those that overload
 /// resolution chose, so binding needs no catalog, and neither a new
@@ -110,6 +113,14 @@ impl Engine {
         }
     }
 
+    /// Note that the user operator written at `pos` is a built-in one under
+    /// another name.
+    pub(super) fn note_operator(&self,pos:usize,symbol:&str) {
+        if let Ok(mut slot)=self.literals.try_borrow_mut() {
+            if let Some(found)=slot.as_mut() { found.calls.insert(pos,format!("{}{}",BUILTIN,symbol)); }
+        }
+    }
+
     /// Note what a star in the definition that's being written stands for, so
     /// that columns added later don't join in. One whose columns can't all be
     /// named, such as two of one name, stays.
@@ -158,6 +169,16 @@ impl Engine {
         let mut found=false;
         let mut pending=vec![&mut e];
         while let Some(e)=pending.pop() {
+            let symbol=match &e.kind {
+                ExprKind::Binary { op,.. }=>Some(op.symbol()),
+                ExprKind::Unary { op:sql::UnaryOp::Other(s),.. }=>Some(s.as_str()),
+                ExprKind::Unary { op:sql::UnaryOp::Minus,.. }=>Some("-"),
+                _=>None,
+            };
+            if let Some(symbol)=symbol {
+                let local=symbol.rsplit_once('.').map_or(symbol,|(_,n)|n);
+                found |= self.objects.operators.values().any(|o|o.name==local);
+            }
             if let ExprKind::Function { name,.. }=&e.kind {
                 if name.starts_with(PIN) {
                     if self.fitting(name).is_none() { return Err(bind::not_exist_function(name,&[],e.position)); }
@@ -186,12 +207,25 @@ impl Engine {
             }
             let mut pending=vec![&mut *e];
             while let Some(e)=pending.pop() {
-                if let ExprKind::Function { name,.. }=&mut e.kind {
-                    if let Some(pin)=calls.get(&e.position) { *name=pin.clone(); }
+                if let Some(pin)=calls.get(&e.position) {
+                    // A user operator is stored as the call that it stands
+                    // for, which no search path reads differently.
+                    let operands=match &e.kind {
+                        ExprKind::Binary { left,right,.. }=>Some(vec![(**left).clone(),(**right).clone()]),
+                        ExprKind::Unary { operand,.. }=>Some(vec![(**operand).clone()]),
+                        _=>None,
+                    };
+                    if let Some(symbol)=pin.strip_prefix(BUILTIN) {
+                        if let ExprKind::Binary { op,.. }=&mut e.kind { *op=operator_call::binary_op(symbol); }
+                    } else if let ExprKind::Function { name,.. }=&mut e.kind {
+                        *name=pin.clone();
+                        edits.insert(e.position,pin.clone());
+                    } else if let Some(args)=operands {
+                        e.kind=ExprKind::Function { name:pin.clone(),args,star:false,distinct:false };
+                    }
                 }
                 views::children(e,&mut pending,&mut Vec::new());
             }
-            edits.extend(calls);
         }
         let mut texts=BTreeMap::new();
         let Ok(bound)=bind(e,None) else { return Ok(edits); };

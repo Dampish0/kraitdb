@@ -177,6 +177,9 @@ impl Engine {
                 labels.push((s.id,format!("sequence {}",self.reg_name(2205,s.id)),vec![s.id]));
             }
             for &oid in &functions { labels.push((oid,self.routine_label(oid),vec![oid])); }
+            let operators: Vec<u32> = self.objects.operators.iter().filter(|(_,o)| o.schema == id)
+                .map(|(&oid,_)| oid).collect();
+            for &oid in &operators { labels.push((oid,self.operator_label(oid),Vec::new())); }
             for &oid in &types { labels.push((oid,format!("type {}",self.reg_name(2206,oid)),vec![oid])); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             if !labels.is_empty() {
@@ -200,6 +203,7 @@ impl Engine {
                 }
             }
             for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
+            for oid in operators { self.delete_operator(oid)?; }
             for oid in functions { self.delete_function(oid)?; }
             for oid in types { self.delete_type(oid)?; }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
@@ -214,41 +218,5 @@ impl Engine {
             self.spaces.remove(&id);
         }
         Ok(result)
-    }
-
-    pub(super) fn comment(&mut self,kind: &str,n: &QualifiedName,col: Option<&str>,value: Option<&str>) -> Result<QueryResult,SqlError> {
-        let value = value.unwrap_or("");
-        if kind == "schema" {
-            let id = self.required_schema(&n.name)?;
-            allow(id)?;
-            let mut space = self.spaces.get(&id).cloned().ok_or_else(no_transaction)?;
-            self.require_owner(id,"schema",&n.name)?;
-            space.comment = value.to_string();
-            self.put_schema(id,space)?;
-        } else {
-            let schema = self.resolve_schema(n);
-            allow(schema)?;
-            let (mut table,oid,num) = match kind {
-                "index" => self.tables.values().filter(|t| t.schema == schema).find_map(|t|
-                    t.indexes.iter().find(|x| x.spec.name == n.name).map(|x| (t.clone(),x.oid,0)))
-                    .ok_or_else(|| SqlError::new("42P01",format!("relation \"{}\" does not exist",display_name(n))))?,
-                "table"|"column" => {
-                    let t = self.ddl_table(n)?;
-                    let num = match col {
-                        Some(c) => t.column_index(c).ok_or_else(|| SqlError::new("42703",
-                            format!("column \"{}\" of relation \"{}\" does not exist",c,t.name)))?.saturating_add(1),
-                        None => 0,
-                    };
-                    (t.clone(),t.oid,num)
-                }
-                _ => return Err(SqlError::new("0A000",format!("COMMENT ON {} is not supported yet",kind))),
-            };
-            self.require_owner(table.oid,"table",&table.name)?;
-            if value.is_empty() { table.comments.remove(&(oid,num)); }
-            else { table.comments.insert((oid,num),value.to_string()); }
-            table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-            self.tables.insert(table.key(),table);
-        }
-        Ok(QueryResult::command("COMMENT".to_string()))
     }
 }

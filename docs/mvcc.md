@@ -174,7 +174,9 @@ and private rows. The conservative classifier considers overloads, nested
 routine bodies, defaults, views, domain checks and defaults, and
 policies. It can serialize unrelated queries when an effectful
 definition is present. Existing row-local RLS restrictions remain in
-force. rattleDB has no user-defined operators, casts or aggregates. Each
+force. A user aggregate counts as its support functions do. A user operator
+or cast runs its function without naming it, so one with an effectful
+function makes every statement count as effectful. Each
 schema generation publishes a plain-data effect summary beside the
 definitions. Sessions classify outside the publication mutex and cache
 results per generation and text. They check that the generation did not

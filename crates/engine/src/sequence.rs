@@ -501,8 +501,23 @@ impl Engine {
                 .chain(f.outputs.iter().zip(&f.results).map(|((_,ty),d)| uses(ty,d.domain))).flatten().collect();
             let array = !declared.is_empty() && declared.iter().all(|&a| a);
             if !declared.is_empty()
+                || self.objects.aggregates.get(&id).map_or(false,|a| a.support.iter().any(|&x| wanted(x)))
                 || f.args.iter().map(|a| &a.bindings).chain(&f.body_bindings).any(|b| b.iter().any(|&x| wanted(x))) {
                 add(if array { 0 } else { id },Dependent::Function { id },self.routine_label(id),&of(array));
+            }
+        }
+        for (&id,o) in &self.objects.operators {
+            if gone.objects.contains(&id) { continue; }
+            let typed = o.def.left.iter().chain(o.def.right.iter()).any(|a| uses(&a.ty,a.declared.domain).is_some());
+            if typed || wanted(o.function) {
+                add(id,Dependent::Operator { id },self.operator_label(id),on);
+            }
+        }
+        for (&id,c) in &self.objects.casts {
+            if gone.objects.contains(&id) { continue; }
+            let typed = [&c.def.source,&c.def.target].into_iter().any(|a| uses(&a.ty,a.declared.domain).is_some());
+            if typed || c.function != 0 && wanted(c.function) {
+                add(id,Dependent::Cast { id },self.cast_name(id),on);
             }
         }
         for (&id,(t,_)) in &self.objects.triggers {
@@ -625,6 +640,8 @@ impl Engine {
                     self.counters.forget_index(oid);
                 }
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
+                Dependent::Operator { id } => self.delete_operator(id)?,
+                Dependent::Cast { id } => self.delete_cast(id)?,
             }
         }
         // Nothing uses them by now.
@@ -859,6 +876,8 @@ pub(super) enum Dependent {
     View { oid: u32 },
     Function { id: u32 },
     Trigger { table: u32, name: String },
+    Operator { id: u32 },
+    Cast { id: u32 },
 }
 
 /// One dependent, with the two halves of its detail line.

@@ -190,7 +190,7 @@ impl<'a> Parser<'a> {
             if self.is_kw("operator") && self.peek_n(1).kind == TokenKind::LParen {
                 let position = self.bump().start;
                 self.bump();
-                if self.eat_kw("pg_catalog") { self.expect(&TokenKind::Dot)?; }
+                let schema = self.operator_schema()?;
                 let op = self.op().ok_or_else(|| self.unexpected())?.to_string();
                 self.bump();
                 self.expect(&TokenKind::RParen)?;
@@ -202,9 +202,12 @@ impl<'a> Parser<'a> {
                     "/" => BinaryOp::Div, "%" => BinaryOp::Mod, "^" => BinaryOp::Pow,
                     "||" => BinaryOp::Concat, _ => BinaryOp::Other(op),
                 };
+                let op = match schema {
+                    Some(schema) => BinaryOp::Other(format!("{}.{}", schema, op.symbol())),
+                    None => op,
+                };
                 // pg_dump and psql write `x OPERATOR(pg_catalog.=) ANY (array[...])`.
-                if matches!(self.keyword(), Some("any" | "some" | "all"))
-                    && matches!(op, BinaryOp::Eq | BinaryOp::NotEq | BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq) {
+                if matches!(self.keyword(), Some("any" | "some" | "all")) {
                     left = self.quantified(left, op, position)?;
                     continue;
                 }
@@ -219,8 +222,12 @@ impl<'a> Parser<'a> {
                 _ => return Ok(left),
             };
             let position = self.bump().start;
-            let right = self.additive()?;
             let op = if op == "||" { BinaryOp::Concat } else { BinaryOp::Other(op) };
+            if op != BinaryOp::Concat && matches!(self.keyword(), Some("any" | "some" | "all")) {
+                left = self.quantified(left, op, position)?;
+                continue;
+            }
+            let right = self.additive()?;
             left = self.binary(op, left, right, position)?;
         }
     }
@@ -264,16 +271,35 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
+    /// The schema of `OPERATOR(schema.op)`, at the word after the parenthesis.
+    /// `pg_catalog` is left out, as it means the built-in operator.
+    fn operator_schema(&mut self) -> Result<Option<String>, SqlError> {
+        if !matches!(self.peek().kind, TokenKind::Word { .. }) { return Ok(None); }
+        let schema = self.label()?;
+        self.expect(&TokenKind::Dot)?;
+        Ok(if schema == "pg_catalog" { None } else { Some(schema) })
+    }
+
     pub(super) fn unary(&mut self) -> Result<Expr, SqlError> {
+        let mut schema = None;
+        let written = self.is_kw("operator") && self.peek_n(1).kind == TokenKind::LParen;
+        let start = self.start();
+        if written {
+            self.bump();
+            self.bump();
+            schema = self.operator_schema()?;
+        }
         let op = match self.op() {
+            Some(s) if schema.is_some() => UnaryOp::Other(format!("{}.{}", schema.as_deref().unwrap_or(""), s)),
             Some("-") => UnaryOp::Minus,
             Some("+") => UnaryOp::Plus,
-            Some(s) if s.starts_with(|c: char| matches!(c, '~' | '@' | '!' | '#' | '&' | '|' | '`' | '?')) => {
-                UnaryOp::Other(String::from(s))
-            }
+            Some(s) if s.starts_with(|c: char| matches!(c, '~' | '@' | '!' | '#' | '&' | '|' | '`' | '?' | '^' | '%'))
+                || s.len() > 1 && !matches!(s, "=>" | "..") => UnaryOp::Other(String::from(s)),
+            _ if written => return Err(self.unexpected()),
             _ => return self.postfix(),
         };
         let position = self.bump().start;
+        let position = if written { self.expect(&TokenKind::RParen)?; start } else { position };
         self.enter()?;
         let operand = self.unary();
         self.leave();

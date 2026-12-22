@@ -1,6 +1,7 @@
 //! Durable routines and the SQL execution interface for procedural code.
 //! Metadata records are versioned independently of table definitions.
 use super::*;
+use objects::command_name;
 use plpgsql::{parse_utility, Routine, Rows, Spi, Trigger, Utility, Var};
 pub(super) use signature::inputs;
 use signature::quoted_type;
@@ -65,6 +66,11 @@ pub(super) struct Catalog {
     legacy: Vec<u32>,
     pub triggers: BTreeMap<u32, (Trigger, String)>,
     pub statistics: statistics::Statistics,
+    /// The comment records, by class, object and sub-object.
+    pub comments: comments::Comments,
+    pub(super) aggregates: BTreeMap<u32, Arc<aggregates::Aggregate>>,
+    pub(super) operators: BTreeMap<u32, Arc<operators::Operator>>,
+    pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
 }
 
 pub(super) fn invalid() -> SqlError { SqlError::new("XX001", "invalid routine catalog entry".to_string()) }
@@ -88,6 +94,10 @@ impl Catalog {
     pub fn load(&mut self, oid: u32, bytes: &[u8]) -> Result<bool, SqlError> {
         if self.security.load(oid,bytes)? { return Ok(true); }
         if self.statistics.load(oid,bytes)? { return Ok(true); }
+        if comments::load(&mut self.comments,oid,bytes)? { return Ok(true); }
+        if aggregates::load(self,oid,bytes)? { return Ok(true); }
+        if operators::load(self,oid,bytes)? { return Ok(true); }
+        if casts::load(self,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
@@ -152,6 +162,8 @@ impl Catalog {
         for f in self.functions.values() {
             if !spaces.contains_key(&f.schema) { return Err(invalid()); }
         }
+        aggregates::link(self)?;
+        operators::link(self)?;
         for (t,_) in self.triggers.values_mut() {
             if t.function_oid == 0 {
                 t.table_oid = tables.get(&qualified(&t.table).name).ok_or_else(invalid)?.oid;
@@ -209,6 +221,10 @@ impl Engine {
     fn resolve_call(&self, name:&str, args:&[Bound]) -> bool {
         if name.contains('\0') { return true; }
         if !self.objects.functions.values().any(|f| f.name==name) { return false; }
+        // Only a routine of the user's own types goes past a built-in aggregate.
+        if self.has_aggregate(name) && aggregates::builtin_aggregate(name) && !self.takes_aggregate(name,args) {
+            return false;
+        }
         let builtin = metadata::PROCS.lines().any(|line| {
             let mut fields = line.split('|');
             if fields.nth(1)!=Some(name) { return false; }
@@ -301,6 +317,10 @@ impl Engine {
             if other.schema != f.schema || other.name != f.name || inputs(&other.args) != args { continue; }
             if !f.replace {
                 return Err(SqlError::new("42723", format!("function \"{}\" already exists with same argument types", f.name)));
+            }
+            if self.objects.aggregates.contains_key(&oid) {
+                return Err(SqlError::new("42809", "cannot change routine kind".to_string())
+                    .with_detail(format!("\"{}\" is an aggregate function.", f.name)));
             }
             if other.procedure != f.procedure || other.outputs != f.outputs || other.set != f.set || other.trigger != f.trigger
                 || other.results.iter().map(|d| (d.domain,d.poly)).ne(f.results.iter().map(|d| (d.domain,d.poly))) {
@@ -438,6 +458,11 @@ impl Engine {
                 }
             };
             let f = self.objects.functions.get(&id).ok_or_else(invalid)?;
+            if self.objects.aggregates.contains_key(&id) && proc_ == Some(false) {
+                let mut e = SqlError::new("42809", format!("\"{}\" is an aggregate function", name));
+                e.hint = Some("Use DROP AGGREGATE to drop aggregate functions.".to_string());
+                return Err(e);
+            }
             self.require_owner(id, if f.procedure { "procedure" } else { "function" }, &name)?;
             if !ids.iter().any(|(other,_)| *other == id) { ids.push((id,name)); }
         }
@@ -459,6 +484,7 @@ impl Engine {
         self.remove_acl(id)?;
         self.objects.functions.remove(&id);
         self.objects.programs.remove(&id);
+        self.objects.aggregates.remove(&id);
         Ok(())
     }
 
@@ -478,6 +504,7 @@ impl Engine {
         let utility = parse_utility(src)?;
         self.check_write(match &utility {
             Utility::Do(_) => "",
+            Utility::Object(command) => command_name(command),
             Utility::Create(f) => if f.procedure { "CREATE PROCEDURE" } else { "CREATE FUNCTION" },
             Utility::Drop(proc_, ..) => match proc_ {
                 Some(true) => "DROP PROCEDURE", Some(false) => "DROP FUNCTION", None => "DROP ROUTINE",
@@ -490,6 +517,7 @@ impl Engine {
             },
         })?;
         match utility {
+            Utility::Object(command) => self.object_command(command),
             Utility::Create(f) => self.create_routine(f, src),
             Utility::Drop(proc_, missing, targets, cascade) => self.drop_routine(proc_, missing, targets, cascade),
             Utility::Do(body) => {
@@ -602,7 +630,7 @@ pub(super) fn fits(db: &Engine, f: &Routine, pin: &literals::Pin) -> bool {
 }
 
 /// The type of a call's value. Several OUT parameters make a row.
-fn result_type(f: &Routine) -> Type {
+pub(super) fn result_type(f: &Routine) -> Type {
     match f.outputs.as_slice() {
         [_, _, ..] if !f.procedure => Type::Named(2249),
         outputs => outputs.first().map_or(Type::Text, |o| o.1),
@@ -670,7 +698,11 @@ impl Engine {
         let call = binder.pinned_call(&literals::Pin { order: Vec::new(),..pin },args,at)?;
         self.record_binding(oid,true)?;
         if !self.defining_view.get() {
-            self.require(oid,if f.procedure {"procedure"} else {"function"},&f.name,"execute")?;
+            let aggregate = self.objects.aggregates.contains_key(&oid);
+            self.require(oid,if f.procedure {"procedure"} else {"function"},&f.name,"execute").map_err(|mut e| {
+                if aggregate { e.message = e.message.replacen("function","aggregate",1); }
+                e
+            })?;
         }
         Ok(call)
     }
@@ -961,7 +993,7 @@ impl Engine {
     }
 
     /// A value made of the type `to`, a user type included.
-    fn converted(&self,value:&Value,from:Type,to:Type) -> Result<Value,SqlError> {
+    pub(super) fn converted(&self,value:&Value,from:Type,to:Type) -> Result<Value,SqlError> {
         if matches!(to.element().unwrap_or(to),Type::Named(_)) { return self.named_value(to,value); }
         types::cast_in(value,from,to,self.clock()?)
     }

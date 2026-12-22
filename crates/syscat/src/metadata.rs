@@ -925,7 +925,157 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 6274|generate_series|1184 1184 1186 25|1184|f|i|t|t|generate_series_timestamptz_at_zone
 6334|timezone|1184|1114|f|s|t|f|timestamptz_at_local
 6335|timezone|1114|1184|f|s|t|f|timestamp_at_local
-6336|timezone|1266|1266|f|s|t|f|timetz_at_local";
+6336|timezone|1266|1266|f|s|t|f|timetz_at_local
+141|int4mul|23 23|23|f|i|t|f|int4mul
+176|int2pl|21 21|21|f|i|t|f|int2pl
+177|int4pl|23 23|23|f|i|t|f|int4pl
+180|int2mi|21 21|21|f|i|t|f|int2mi
+181|int4mi|23 23|23|f|i|t|f|int4mi
+204|float4pl|700 700|700|f|i|t|f|float4pl
+208|float4_accum|1022 700|1022|f|i|t|f|float4_accum
+209|float4larger|700 700|700|f|i|t|f|float4larger
+211|float4smaller|700 700|700|f|i|t|f|float4smaller
+216|float8mul|701 701|701|f|i|t|f|float8mul
+218|float8pl|701 701|701|f|i|t|f|float8pl
+219|float8mi|701 701|701|f|i|t|f|float8mi
+222|float8_accum|1022 701|1022|f|i|t|f|float8_accum
+223|float8larger|701 701|701|f|i|t|f|float8larger
+224|float8smaller|701 701|701|f|i|t|f|float8smaller
+276|float8_combine|1022 1022|1022|f|i|t|f|float8_combine
+378|array_append|5078 5077|5078|f|i|f|f|array_append
+379|array_prepend|5077 5078|5078|f|i|f|f|array_prepend
+383|array_cat|5078 5078|5078|f|i|f|f|array_cat
+458|text_larger|25 25|25|f|i|t|f|text_larger
+459|text_smaller|25 25|25|f|i|t|f|text_smaller
+463|int8pl|20 20|20|f|i|t|f|int8pl
+464|int8mi|20 20|20|f|i|t|f|int8mi
+465|int8mul|20 20|20|f|i|t|f|int8mul
+515|array_larger|2277 2277|2277|f|i|t|f|array_larger
+516|array_smaller|2277 2277|2277|f|i|t|f|array_smaller
+768|int4larger|23 23|23|f|i|t|f|int4larger
+769|int4smaller|23 23|23|f|i|t|f|int4smaller
+770|int2larger|21 21|21|f|i|t|f|int2larger
+771|int2smaller|21 21|21|f|i|t|f|int2smaller
+1138|date_larger|1082 1082|1082|f|i|t|f|date_larger
+1139|date_smaller|1082 1082|1082|f|i|t|f|date_smaller
+1169|interval_pl|1186 1186|1186|f|i|t|f|interval_pl
+1195|timestamptz_smaller|1184 1184|1184|f|i|t|f|timestamp_smaller
+1196|timestamptz_larger|1184 1184|1184|f|i|t|f|timestamp_larger
+1197|interval_smaller|1186 1186|1186|f|i|t|f|interval_smaller
+1198|interval_larger|1186 1186|1186|f|i|t|f|interval_larger
+1219|int8inc|20|20|f|i|t|f|int8inc
+1236|int8larger|20 20|20|f|i|t|f|int8larger
+1237|int8smaller|20 20|20|f|i|t|f|int8smaller
+1258|textcat|25 25|25|f|i|t|f|textcat
+1724|numeric_add|1700 1700|1700|f|i|t|f|numeric_add
+1725|numeric_sub|1700 1700|1700|f|i|t|f|numeric_sub
+1726|numeric_mul|1700 1700|1700|f|i|t|f|numeric_mul
+1766|numeric_smaller|1700 1700|1700|f|i|t|f|numeric_smaller
+1767|numeric_larger|1700 1700|1700|f|i|t|f|numeric_larger
+1830|float8_avg|1022|701|f|i|t|f|float8_avg
+1831|float8_var_samp|1022|701|f|i|t|f|float8_var_samp
+1832|float8_stddev_samp|1022|701|f|i|t|f|float8_stddev_samp
+1840|int2_sum|20 21|20|f|i|f|f|int2_sum
+1841|int4_sum|20 23|20|f|i|f|f|int4_sum
+1898|int4and|23 23|23|f|i|t|f|int4and
+1899|int4or|23 23|23|f|i|t|f|int4or
+1900|int4xor|23 23|23|f|i|t|f|int4xor
+1904|int8and|20 20|20|f|i|t|f|int8and
+1905|int8or|20 20|20|f|i|t|f|int8or
+1962|int2_avg_accum|1016 21|1016|f|i|t|f|int2_avg_accum
+1963|int4_avg_accum|1016 23|1016|f|i|t|f|int4_avg_accum
+1964|int8_avg|1016|1700|f|i|t|f|int8_avg
+2011|byteacat|17 17|17|f|i|t|f|byteacat
+2035|timestamp_smaller|1114 1114|1114|f|i|t|f|timestamp_smaller
+2036|timestamp_larger|1114 1114|1114|f|i|t|f|timestamp_larger
+2512|float8_var_pop|1022|701|f|i|t|f|float8_var_pop
+2513|float8_stddev_pop|1022|701|f|i|t|f|float8_stddev_pop
+2515|booland_statefunc|16 16|16|f|i|t|f|booland_statefunc
+2516|boolor_statefunc|16 16|16|f|i|t|f|boolor_statefunc
+2804|int8inc_any|20 2276|20|f|i|t|f|int8inc_any
+3301|jsonb_concat|3802 3802|3802|f|i|t|f|jsonb_concat
+3324|int4_avg_combine|1016 1016|1016|f|i|t|f|int4_avg_combine
+3546|int8dec|20|20|f|i|t|f|int8dec
+3547|int8dec_any|20 2276|20|f|i|t|f|int8dec_any
+3570|int2_avg_accum_inv|1016 21|1016|f|i|t|f|int2_avg_accum_inv
+3571|int4_avg_accum_inv|1016 23|1016|f|i|t|f|int4_avg_accum_inv
+56|boollt|16 16|16|f|i|t|f|boollt
+57|boolgt|16 16|16|f|i|t|f|boolgt
+60|booleq|16 16|16|f|i|t|f|booleq
+63|int2eq|21 21|16|f|i|t|f|int2eq
+64|int2lt|21 21|16|f|i|t|f|int2lt
+65|int4eq|23 23|16|f|i|t|f|int4eq
+66|int4lt|23 23|16|f|i|t|f|int4lt
+67|texteq|25 25|16|f|i|t|f|texteq
+84|boolne|16 16|16|f|i|t|f|boolne
+144|int4ne|23 23|16|f|i|t|f|int4ne
+145|int2ne|21 21|16|f|i|t|f|int2ne
+146|int2gt|21 21|16|f|i|t|f|int2gt
+147|int4gt|23 23|16|f|i|t|f|int4gt
+148|int2le|21 21|16|f|i|t|f|int2le
+149|int4le|23 23|16|f|i|t|f|int4le
+150|int4ge|23 23|16|f|i|t|f|int4ge
+151|int2ge|21 21|16|f|i|t|f|int2ge
+157|textne|25 25|16|f|i|t|f|textne
+212|int4um|23|23|f|i|t|f|int4um
+287|float4eq|700 700|16|f|i|t|f|float4eq
+288|float4ne|700 700|16|f|i|t|f|float4ne
+289|float4lt|700 700|16|f|i|t|f|float4lt
+290|float4le|700 700|16|f|i|t|f|float4le
+291|float4gt|700 700|16|f|i|t|f|float4gt
+292|float4ge|700 700|16|f|i|t|f|float4ge
+293|float8eq|701 701|16|f|i|t|f|float8eq
+294|float8ne|701 701|16|f|i|t|f|float8ne
+295|float8lt|701 701|16|f|i|t|f|float8lt
+296|float8le|701 701|16|f|i|t|f|float8le
+297|float8gt|701 701|16|f|i|t|f|float8gt
+298|float8ge|701 701|16|f|i|t|f|float8ge
+462|int8um|20|20|f|i|t|f|int8um
+467|int8eq|20 20|16|f|i|t|f|int8eq
+468|int8ne|20 20|16|f|i|t|f|int8ne
+469|int8lt|20 20|16|f|i|t|f|int8lt
+470|int8gt|20 20|16|f|i|t|f|int8gt
+471|int8le|20 20|16|f|i|t|f|int8le
+472|int8ge|20 20|16|f|i|t|f|int8ge
+1086|date_eq|1082 1082|16|f|i|t|f|date_eq
+1087|date_lt|1082 1082|16|f|i|t|f|date_lt
+1088|date_le|1082 1082|16|f|i|t|f|date_le
+1089|date_gt|1082 1082|16|f|i|t|f|date_gt
+1090|date_ge|1082 1082|16|f|i|t|f|date_ge
+1091|date_ne|1082 1082|16|f|i|t|f|date_ne
+1152|timestamptz_eq|1184 1184|16|f|i|t|f|timestamp_eq
+1153|timestamptz_ne|1184 1184|16|f|i|t|f|timestamp_ne
+1154|timestamptz_lt|1184 1184|16|f|i|t|f|timestamp_lt
+1155|timestamptz_le|1184 1184|16|f|i|t|f|timestamp_le
+1156|timestamptz_ge|1184 1184|16|f|i|t|f|timestamp_ge
+1157|timestamptz_gt|1184 1184|16|f|i|t|f|timestamp_gt
+1162|interval_eq|1186 1186|16|f|i|t|f|interval_eq
+1163|interval_ne|1186 1186|16|f|i|t|f|interval_ne
+1164|interval_lt|1186 1186|16|f|i|t|f|interval_lt
+1165|interval_le|1186 1186|16|f|i|t|f|interval_le
+1166|interval_ge|1186 1186|16|f|i|t|f|interval_ge
+1167|interval_gt|1186 1186|16|f|i|t|f|interval_gt
+1691|boolle|16 16|16|f|i|t|f|boolle
+1692|boolge|16 16|16|f|i|t|f|boolge
+1718|numeric_eq|1700 1700|16|f|i|t|f|numeric_eq
+1719|numeric_ne|1700 1700|16|f|i|t|f|numeric_ne
+1720|numeric_gt|1700 1700|16|f|i|t|f|numeric_gt
+1721|numeric_ge|1700 1700|16|f|i|t|f|numeric_ge
+1722|numeric_lt|1700 1700|16|f|i|t|f|numeric_lt
+1723|numeric_le|1700 1700|16|f|i|t|f|numeric_le
+1771|numeric_uminus|1700|1700|f|i|t|f|numeric_uminus
+2052|timestamp_eq|1114 1114|16|f|i|t|f|timestamp_eq
+2053|timestamp_ne|1114 1114|16|f|i|t|f|timestamp_ne
+2054|timestamp_lt|1114 1114|16|f|i|t|f|timestamp_lt
+2055|timestamp_le|1114 1114|16|f|i|t|f|timestamp_le
+2056|timestamp_ge|1114 1114|16|f|i|t|f|timestamp_ge
+2057|timestamp_gt|1114 1114|16|f|i|t|f|timestamp_gt
+2954|uuid_lt|2950 2950|16|f|i|t|f|uuid_lt
+2955|uuid_le|2950 2950|16|f|i|t|f|uuid_le
+2956|uuid_eq|2950 2950|16|f|i|t|f|uuid_eq
+2957|uuid_ge|2950 2950|16|f|i|t|f|uuid_ge
+2958|uuid_gt|2950 2950|16|f|i|t|f|uuid_gt
+2959|uuid_ne|2950 2950|16|f|i|t|f|uuid_ne";
 
 // Composite type OID | relation name | relation OID | array OID
 pub const COMPOSITES: &str = "71|pg_type|1247|210

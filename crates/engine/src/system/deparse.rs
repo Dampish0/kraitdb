@@ -107,6 +107,11 @@ pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     out
 }
 
+/// An operator as SQL writes it: one that names its schema needs `OPERATOR`.
+fn written(symbol: &str) -> std::borrow::Cow<'_, str> {
+    if symbol.contains('.') { format!("OPERATOR({})",symbol).into() } else { symbol.into() }
+}
+
 /// Stored expressions have already passed the parser and catalog depth checks.
 pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
     use ExprKind::*;
@@ -116,10 +121,14 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
         // `trigger_condition` names a column of OLD or NEW this way.
         Column {name,..} => name.strip_prefix('\0').map_or_else(|| quote(name),|n| n.to_string()),
         IsNull {operand,negated} => format!("({} IS {}NULL)",expression(db,operand)?,if *negated {"NOT "} else {""}),
-        Unary {op,operand} => format!("{}{}",match op {
-            sql::UnaryOp::Not=>"NOT ",sql::UnaryOp::Minus=>"-",sql::UnaryOp::Plus=>"+",sql::UnaryOp::Other(op)=>op.as_str()
-        },expression(db,operand)?),
-        Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,op.symbol(),expression(db,right)?),
+        Unary {op,operand} => match op {
+            sql::UnaryOp::Not => format!("NOT {}",expression(db,operand)?),
+            sql::UnaryOp::Minus => format!("-{}",expression(db,operand)?),
+            sql::UnaryOp::Plus => format!("+{}",expression(db,operand)?),
+            sql::UnaryOp::Other(op) if op.contains('.') => format!("{} {}",written(op),expression(db,operand)?),
+            sql::UnaryOp::Other(op) => format!("{}{}",op,expression(db,operand)?),
+        },
+        Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,written(op.symbol()),expression(db,right)?),
         Cast {operand,type_name} => format!("{}::{}",expression(db,operand)?,type_name.name),
         IsBool {operand,value,negated} => format!("({} IS {}{})",expression(db,operand)?,
             if *negated {"NOT "} else {""},match value { Some(true)=>"TRUE",Some(false)=>"FALSE",None=>"UNKNOWN" }),

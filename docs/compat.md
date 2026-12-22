@@ -64,7 +64,15 @@ Known differences, kept out of those files:
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
 | `RETURNS SETOF record` with a column definition list | accepted | refused |
 | Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
-| `COMMENT ON FUNCTION` | accepted | 42601 |
+| `COMMENT ON` a language, collation or large object | accepted | 0A000 |
+| Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
+| Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
+| `CREATE OPERATOR CLASS`, `OPERATOR FAMILY` | accepted | 0A000 |
+| Operator naming a commutator or negator that doesn't exist yet | shell operator | the name is kept, no row |
+| `DROP OPERATOR` of one that a CHECK, default or index uses | refused (2BP01) | accepted: the stored expression holds the function |
+| `DROP OPERATOR`, `ALTER OPERATOR ... SET SCHEMA` of one that a view uses | refused; the view follows | accepted: the view looks the written name up again |
+| `regoperator`, `regprocedure` | read names too | print only; `'f(int)'::regprocedure` is 22P02 |
+| A built-in function over a type with an implicit cast (`abs(money2)`) | takes it | 42883 |
 | Errors in SQL inside a PL/pgSQL body | at CREATE | at the call |
 | Columns and result types of a quoted SQL body | checked at CREATE | at the call |
 | `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |

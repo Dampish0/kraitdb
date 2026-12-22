@@ -100,7 +100,8 @@ pub(super) fn score(db: &Engine, f: &Routine, args: &[Bound], names: &[Option<St
         let Some(b) = place.and_then(|i| args.get(i)) else { types.push(t); continue; };
         if b.ty == t { exact = exact.saturating_add(if a.declared.domain == 0 { 2 } else { 1 }); }
         else if b.ty == Type::Named(2249) && db.has_fields(t) {}
-        else if b.ty != Type::Unknown && !bind::implicit_cast(b.ty, t) { return None; }
+        else if b.ty != Type::Unknown && !bind::implicit_cast(b.ty, t)
+            && !db.implicit_user_cast(b.ty, t) { return None; }
         else if b.ty == Type::Unknown {
             if t.is_text() { strings = strings.saturating_add(if t == Type::Text { 2 } else { 1 }); }
         } else if matches!(t, Type::Float8 | Type::Text) { preferred = preferred.saturating_add(1); }

@@ -75,6 +75,8 @@ impl Engine {
         let db = &self.settings.database;
         for (&oid,f) in &self.objects.functions {
             self.check_cancel()?;
+            // information_schema lists no aggregates.
+            if f.language=="aggregate" && rows.table.name!="pg_proc" { continue; }
             let schema = self.space_name(f.schema);
             let specific = format!("{}_{}",f.name,oid);
             let mut params: Vec<_> = f.args.iter().map(|a| (a.name.as_str(),a.ty,a.mode.as_str(),a.default.as_str(),&a.declared)).collect();
@@ -129,14 +131,15 @@ impl Engine {
                     ("proacl",self.acl_value(oid,"function","")?),
                     ("proconfig",if f.config.is_empty() { N } else {
                         types::arrays::strings(f.config.iter().map(|(n,v)| Some(format!("{}={}",n,v))).collect())? }),
-                    ("prolang",id(if f.language=="sql" {14} else {13671})),("prokind",text(if f.procedure {"p"} else {"f"})),
+                    ("prolang",id(match f.language.as_str() { "sql" => 14, "aggregate" => 12, _ => 13671 })),
+                    ("prokind",text(if f.language=="aggregate" {"a"} else if f.procedure {"p"} else {"f"})),
                     ("prorettype",id(ret)),("proargtypes",vector(Type::Int8,&inputs.join(" "))),
                     ("proallargtypes",if modes { types::arrays::vector(Type::Int8,params.iter().map(|a| id(signature::declared_oid(a.1,a.4))).collect())? } else {N}),
                     ("proargmodes",if modes { types::arrays::vector(Type::Text,params.iter().map(|a| text(match a.2 {
                         "out"=>"o","inout"=>"b","variadic"=>"v","table"=>"t",_=>"i" })).collect())? } else {N}),
                     ("proargnames",if names {types::arrays::vector(Type::Text,params.iter().map(|a| text(a.0)).collect())?} else {N}),
                     ("pronargs",num(inputs.len())),("pronargdefaults",num(f.args.iter().filter(|a| !a.default.is_empty()).count())),
-                    ("provariadic",id(variadic)),("prosrc",text(source)),("proisstrict",B(f.strict)),("proretset",B(f.set)),
+                    ("provariadic",id(variadic)),("prosrc",text(if f.language=="aggregate" {"aggregate_dummy"} else {source})),("proisstrict",B(f.strict)),("proretset",B(f.set)),
                     ("provolatile",text(f.volatility.get(..1).unwrap_or("v"))),("prosecdef",B(f.definer)),
                     ("proparallel",text(f.parallel.get(..1).unwrap_or("u"))),("proleakproof",B(f.leakproof)),
                     ("procost",Value::Float4(cost(f))),("prorows",Value::Float4(if f.set { rows_estimate(f) } else { 0.0 })),

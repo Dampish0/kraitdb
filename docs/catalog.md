@@ -46,6 +46,10 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 142 | Object ACL, owner OID and row security flags |
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
+| 146 | User aggregate, version 1 |
+| 147 | User operator, version 1 |
+| 148 | User cast, version 1 |
+| 149 | Comment, version 1 |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
@@ -74,6 +78,17 @@ keys the database's ACL. Tag 201 v1: version
 byte, database u32, role u32, a u16 count and that many name/value text
 pairs in the order set. Either may be 0 for "all". Layouts and the
 upgrade path: [databases](databases.md).
+
+Tags 146 to 149 are additions: older directories hold none of them, and
+servers without them refuse a directory that does (XX001). Each record
+starts with the tag and a version byte (1); integers are little-endian u32.
+Tag 147: schema OID, function OID, u16 name length, name, then the
+`CREATE OPERATOR` text without the name it was made under. Tag 148:
+function OID (0 for none), then the `CREATE CAST` text. Tag 149: class OID,
+object OID, column number (i32), then the comment text. Tag 146 keeps the
+aggregate's schema, support function OIDs and definition text
+([objects](objects.md#user-aggregates)). The texts are parsed when the
+catalog loads, so a record follows renames of the objects it names by OID.
 
 Tag 160 extends the v6 table layout. Views and named types still use their
 existing envelopes. Tables without the new features continue to use tag 6.

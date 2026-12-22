@@ -231,7 +231,7 @@ DROP TABLE removes the table's triggers.
 * LEAKPROOF, PARALLEL, COST and ROWS are recorded and have no effect on
   plans. STRICT skips execution on null inputs.
 * Not supported: `RETURNS SETOF record` called with a column definition list,
-  named notation for built-in functions, `COMMENT ON FUNCTION`, and the field
+  named notation for built-in functions, and the field
   names of a multi-OUT row that has passed through a subquery (42809).
 * Procedure transaction control returns 0A000. No
   constraint triggers, transition tables or INSTEAD OF triggers.

@@ -41,6 +41,8 @@ pub(crate) enum AggFunc {
     Ordered(&'static str),
     JsonArray(bool),
     JsonObject(bool),
+    /// A user aggregate, which `AggSpec::user` holds.
+    User,
     BoolAnd,
     BoolOr,
     StringAgg,
@@ -62,6 +64,7 @@ pub(crate) struct AggSpec {
     pub separator: Option<Bound>,
     pub distinct: bool,
     pub ty: Type,
+    pub user: Option<std::sync::Arc<crate::aggregate_call::Call>>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +121,9 @@ pub(crate) enum Kind {
     Func(Func, Vec<Bound>),
     Call(String, Vec<Bound>),
     User(u32, Vec<Bound>),
+    /// `left op ANY|ALL (array)` with a user operator: `test` is over a row of
+    /// `left` and one element.
+    Quantify { left: Box<Bound>, array: Box<Bound>, test: Box<Bound>, all: bool },
 }
 
 /// Positions are diagnostic metadata. GROUP BY compares expression structure.
@@ -165,7 +171,7 @@ impl Bound {
             Stable(operand,_) | TypeOf(operand) | Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
-            | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } => vec![a, b],
+            | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } | Quantify { left: a, array: b, .. } => vec![a, b],
             Grouping(args) | Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
             | Extreme { args, .. } => args.iter().collect(),
             Like { operand, pattern, escape, .. } => {
@@ -224,7 +230,7 @@ fn explicit_cast(from: Type, to: Type) -> bool {
     matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
-fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
+pub(crate) fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
     if let (Some(a),Some(b)) = (from.element(),to.element()) { return cast_allowed(a,b,coercion); }
     if coercion == Coercion::Explicit && from.family().map(|f| f.1) == Some(to) { return true; }
     match coercion {
@@ -526,6 +532,13 @@ impl<'a> Binder<'a> {
                         return Err(SqlError::at(codes::SYNTAX_ERROR, format!("subquery has too {} columns", count), at));
                     }
                 };
+                if !crate::operator_call::is_comparison(op.symbol()) || self.has_operator(op.symbol()) {
+                    let element = right.ty;
+                    let array = Bound::new(Kind::ArrayQuery(plan.clone()), element.array(), pos);
+                    if let Some(found) = self.user_quantified(op.symbol(), left.clone(), array, element, *all, at)? {
+                        return Ok(found);
+                    }
+                }
                 let (left, right) = self.comparison_operands(left, right, op.symbol(), at)?;
                 let op = match op {
                     BinaryOp::NotEq => CmpOp::NotEq,
@@ -556,6 +569,15 @@ impl<'a> Binder<'a> {
             ExprKind::Column { table, name } => self.column(table.as_deref(), name, at),
             ExprKind::Unary { op, operand } => {
                 let b = self.bind(operand)?;
+                let symbol = match op {
+                    UnaryOp::Not => None,
+                    UnaryOp::Minus => Some("-"),
+                    UnaryOp::Plus => Some("+"),
+                    UnaryOp::Other(s) => Some(s.as_str()),
+                };
+                if let Some(symbol) = symbol {
+                    if let Some(found) = self.user_operator(symbol, None, &b, at)? { return Ok(found); }
+                }
                 match op {
                     UnaryOp::Not => {
                         let b = self.require_bool(b, "NOT")?;
@@ -725,7 +747,7 @@ impl<'a> Binder<'a> {
                         }
                     }
                     if let Some((oid,_)) = crate::builtin::wire(&b) {
-                        if matches!(oid,24|2205|2206|4089|4096) {
+                        if matches!(oid,24|2202|2204|2205|2206|4089|4096) {
                             return Ok(Bound::new(Kind::Call(format!("regout_{}",oid),vec![b]),ty,pos));
                         }
                     }
@@ -981,6 +1003,9 @@ impl<'a> Binder<'a> {
         pos: usize,
     ) -> Result<Option<Bound>, SqlError> {
         let mut b = b;
+        if b.ty != to {
+            if let Some(found) = self.user_conversion(&b, to, coercion, pos)? { return Ok(found); }
+        }
         if matches!(to.element().unwrap_or(to),Type::Named(_)) && b.ty != to {
             if let Some(db) = self.engine {
                 if let Kind::Const(v) = &b.kind {
@@ -1107,6 +1132,22 @@ impl<'a> Binder<'a> {
     }
 
     fn binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        if !matches!(op, BinaryOp::And | BinaryOp::Or) {
+            if let Some(found) = self.user_operator(op.symbol(), Some(&l), &r, at)? { return Ok(found); }
+            let named = |t: Type| matches!(t, Type::Named(_));
+            if (named(l.ty) || named(r.ty)) && self.engine.map_or(false, |db| !db.objects.casts.is_empty()) {
+                let (a, b) = (l.clone(), r.clone());
+                return match self.builtin_binary(op, l, r, at, pos) {
+                    Err(e) if e.code == "42883" => self.binary_through_casts(op, a, b, at, pos, e),
+                    other => other,
+                };
+            }
+        }
+        self.builtin_binary(op, l, r, at, pos)
+    }
+
+    pub(super) fn builtin_binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize)
+        -> Result<Bound, SqlError> {
         let cmp = |c: CmpOp| Some(c);
         let comparison = match op {
             BinaryOp::Eq => cmp(CmpOp::Eq),
@@ -1426,7 +1467,8 @@ impl<'a> Binder<'a> {
         }
         let over = opts.over.is_some();
         let stats = crate::stats::pair(name);
-        let aggregate = opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
+        let mine = self.engine.map_or(false,|db| db.has_aggregate(name));
+        let aggregate = mine || opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
             "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg");
@@ -1496,6 +1538,37 @@ impl<'a> Binder<'a> {
                 }
             }
         }
+        if let Some(symbol) = name.strip_prefix("#any").or_else(|| name.strip_prefix("#all")) {
+            if let [left, array] = bound.as_slice() {
+                if let Some(element) = array.ty.element().filter(|_| !crate::operator_call::is_comparison(symbol) || self.has_operator(symbol)) {
+                    let all = name.starts_with("#all");
+                    if let Some(found) = self.user_quantified(symbol, left.clone(), array.clone(), element, all, at)? {
+                        return Ok(found);
+                    }
+                }
+            }
+        }
+        // A user aggregate, or the user function that its name also has.
+        let mut user = None;
+        if let Some(db) = self.engine.filter(|_| mine) {
+            if db.user_call(name,&bound)? {
+                if opts.within {
+                    bound.extend(order.iter().map(|k| k.bound.clone()));
+                    return Err(not_exist_function(name,&bound,at));
+                }
+                let call = db.bind_user(self, name, args, bound.clone(), at, false)?;
+                match call.kind {
+                    Kind::User(oid,values) if db.objects.aggregates.contains_key(&oid) => {
+                        if !star && values.is_empty() {
+                            return Err(SqlError::at("42809",
+                                format!("{}(*) must be used to call a parameterless aggregate function",name),at));
+                        }
+                        user = Some((db,oid,values,call.ty));
+                    }
+                    kind => return Ok(Bound { kind, ..call }),
+                }
+            }
+        }
         if !star && !aggregate && !over {
             if let Some(db) = self.engine {
                 if db.user_call(name,&bound)? {
@@ -1513,7 +1586,7 @@ impl<'a> Binder<'a> {
         if !star && !aggregate && !over {
             if let Some(call) = crate::extensions::call(self,name,&mut bound,at)? { return Ok(call); }
         }
-        if star && name != "count" {
+        if star && name != "count" && user.is_none() {
             return Err(not_exist_function(name, &[], at));
         }
         if aggregate {
@@ -1532,7 +1605,22 @@ impl<'a> Binder<'a> {
                 }
             }
             let mut direct = None;
-            let (func,arg,ty) = if opts.within {
+            let mut mine = None;
+            let (func,arg,ty) = if let Some((db,oid,mut values,ty)) = user {
+                let types: Vec<Type> = values.iter().map(|v| v.ty).collect();
+                mine = Some(std::sync::Arc::new(db.aggregate_call(oid,&types,at)?));
+                if distinct {
+                    for v in &values {
+                        if !order.iter().any(|k| k.bound == *v) {
+                            order.push(crate::SortKey { bound:v.clone(), descending:false, nulls_first:false });
+                        }
+                    }
+                }
+                let arg = if values.len() > 1 {
+                    Some(Bound::new(Kind::Call("#row".to_string(),values),Type::Named(2249),at))
+                } else { values.pop() };
+                (AggFunc::User,arg,ty)
+            } else if opts.within {
                 let k = order.first_mut().ok_or_else(crate::scalar::bad)?;
                 let op = match name {
                     "mode" if bound.is_empty() => "mode",
@@ -1572,7 +1660,7 @@ impl<'a> Binder<'a> {
                     }
                 }
             }
-            let spec = AggSpec { func, arg, ty, separator, distinct, filter, order, direct };
+            let spec = AggSpec { func, arg, ty, separator, distinct, filter, order, direct, user: mine };
             if let Some(w) = &opts.over { return self.window_call(name,Vec::new(),Some(spec),w,at); }
             // An aggregate with exclusively outer variables belongs to
             // that level. Rebind there so input ordinals are relative to it.

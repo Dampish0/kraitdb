@@ -118,6 +118,52 @@ Dropping a type, domain or table follows the
 domains, columns and composite fields that use it are reported, and CASCADE
 removes them.
 
+## Comments
+
+`COMMENT ON` works for tables, views, materialized views, indexes,
+sequences, columns, constraints, triggers, policies, schemas, databases,
+roles, types, domains, functions, procedures, aggregates, operators, casts
+and extensions. `obj_description`, `col_description`, `shobj_description`,
+`pg_description` and `pg_shdescription` show them, psql's `\d+` lists them
+and pg_dump writes them. A comment goes with its object. Languages,
+collations and large objects refuse with 0A000.
+
+## User aggregates
+
+    CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+    SELECT total(n), total(DISTINCT n) FILTER (WHERE n > 0) FROM readings;
+
+An aggregate works with GROUP BY, DISTINCT, FILTER, ORDER BY and as a
+window function, and may be polymorphic or variadic. Support functions are
+user functions or one of a list of built-in ones. Moving-window and
+combine functions are accepted and not used: a window recomputes its frame.
+Ordered-set and hypothetical-set aggregates are refused.
+
+## User operators
+
+    CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq);
+    SELECT 1 === 1, 1 OPERATOR(public.===) 2, 3 === ANY (ARRAY[1, 3]);
+
+Prefix and binary operators of any PostgreSQL operator name, with
+`OPERATOR(schema.op)` and `ANY`/`ALL`. Resolution takes a built-in operator
+of the same operand types first. COMMUTATOR, NEGATOR, HASHES and MERGES
+show in `pg_operator`; no plan uses them, nor RESTRICT and JOIN. In a CHECK,
+default or index predicate the stored expression keeps what the operator
+ran, so dropping the operator leaves it working, where PostgreSQL refuses
+or cascades to the object. A view looks the written operator up again, so
+dropping or moving one breaks the view. Operator classes and families are
+refused.
+
+## User casts
+
+    CREATE TYPE pt AS (x integer, y integer);
+    CREATE FUNCTION pt_x(pt) RETURNS integer LANGUAGE sql AS 'SELECT ($1).x';
+    CREATE CAST (pt AS integer) WITH FUNCTION pt_x(pt) AS ASSIGNMENT;
+    SELECT ROW(1,2)::pt::integer;
+
+WITH FUNCTION, WITHOUT FUNCTION and WITH INOUT, explicit, AS ASSIGNMENT or
+AS IMPLICIT, where one of the two types is a user type.
+
 ## Reproduction
 
 The six original object recordings contain 632 statements.

@@ -83,6 +83,11 @@ impl Engine {
             | Statement::Reindex(_) | Statement::Cluster(_)) {
             self.invalidate();
         }
+        // A change of definitions may move or drop what has a comment.
+        let settles = !self.objects.comments.is_empty() && matches!(statement, Statement::TypeDdl(..) | Statement::DropType(..)
+            | Statement::DropView(..) | Statement::DropSchema(..) | Statement::DropTable(_) | Statement::Alter(..) | Statement::DropSequence(_)
+            | Statement::DropIndex(..) | Statement::Extension { .. } | Statement::Routine(_));
+        let anchors = if settles { self.comment_anchors() } else { Vec::new() };
         let standby = self.replication.as_ref().map_or(false, |node| node.standby());
         self.check_write(match statement {
             Statement::Start(Some(false)) | Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
@@ -123,7 +128,7 @@ impl Engine {
             | Statement::DeclareCursor(_) | Statement::Fetch { .. }) {
             self.settings.note_query();
         }
-        match statement {
+        let result = match statement {
             Statement::Setting { command, name, value } => self.setting(command, name, value.as_deref()),
             Statement::Routine(src) => self.utility(src),
             Statement::Call(expr) => self.call(expr),
@@ -170,7 +175,7 @@ impl Engine {
             Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
             Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
             Statement::RenameSchema(old,new) => self.rename_schema(old,new),
-            Statement::Comment(kind,name,col,value) => self.comment(kind,name,col.as_deref(),value.as_deref()),
+            Statement::Comment(src) => self.utility(src),
             Statement::Select(s) => self.select(s),
             Statement::Insert(s) => self.insert(s),
             Statement::Update(s) => self.update(s),
@@ -223,6 +228,8 @@ impl Engine {
                 Ok(result)
             }
             Statement::Commit | Statement::Rollback => Err(no_transaction()),
-        }
+        }?;
+        if settles { self.settle_comments(anchors)?; }
+        Ok(result)
     }
 }

@@ -1,0 +1,805 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+DROP SCHEMA IF EXISTS w18_com CASCADE;
+--
+notice: NOTICE 00000 schema "w18_com" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 4)
+DROP ROLE IF EXISTS w18_com_r;
+--
+notice: NOTICE 00000 role "w18_com_r" does not exist, skipping
+tag: DROP ROLE
+
+=== #3 (line 5)
+CREATE SCHEMA w18_com;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 6)
+SET search_path = w18_com;
+--
+tag: SET
+
+=== #5 (line 7)
+CREATE TABLE t (a int PRIMARY KEY, b int CHECK (b > 0), c text UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+CREATE VIEW v AS SELECT 1 AS x;
+--
+tag: CREATE VIEW
+
+=== #7 (line 9)
+CREATE MATERIALIZED VIEW mv AS SELECT 1 AS x;
+--
+tag: SELECT 1
+
+=== #8 (line 10)
+CREATE SEQUENCE s;
+--
+tag: CREATE SEQUENCE
+
+=== #9 (line 11)
+CREATE INDEX ti ON t (b);
+--
+tag: CREATE INDEX
+
+=== #10 (line 12)
+CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 13)
+CREATE FUNCTION f(text) RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 14)
+CREATE PROCEDURE p() LANGUAGE sql AS 'select 1';
+--
+tag: CREATE PROCEDURE
+
+=== #13 (line 15)
+CREATE TYPE ty AS (a int, b int);
+--
+tag: CREATE TYPE
+
+=== #14 (line 16)
+CREATE DOMAIN d AS int CONSTRAINT dpos CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #15 (line 17)
+CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #16 (line 18)
+CREATE TRIGGER tg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION tf();
+--
+tag: CREATE TRIGGER
+
+=== #17 (line 19)
+ALTER TABLE t ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #18 (line 20)
+CREATE POLICY pol ON t USING (true);
+--
+tag: CREATE POLICY
+
+=== #19 (line 22)
+COMMENT ON VIEW v IS 'view';
+--
+tag: COMMENT
+
+=== #20 (line 23)
+COMMENT ON MATERIALIZED VIEW mv IS 'matview';
+--
+tag: COMMENT
+
+=== #21 (line 24)
+COMMENT ON SEQUENCE s IS 'sequence';
+--
+tag: COMMENT
+
+=== #22 (line 25)
+COMMENT ON SEQUENCE w18_com.s IS E'sequence\ttwo';
+--
+tag: COMMENT
+
+=== #23 (line 26)
+COMMENT ON TABLE w18_com.t IS 'table';
+--
+tag: COMMENT
+
+=== #24 (line 27)
+COMMENT ON INDEX ti IS 'index';
+--
+tag: COMMENT
+
+=== #25 (line 28)
+COMMENT ON COLUMN t.b IS 'column';
+--
+tag: COMMENT
+
+=== #26 (line 29)
+COMMENT ON COLUMN w18_com.v.x IS 'view column';
+--
+tag: COMMENT
+
+=== #27 (line 30)
+COMMENT ON COLUMN ty.b IS 'field';
+--
+tag: COMMENT
+
+=== #28 (line 31)
+COMMENT ON FUNCTION f(int) IS 'f of int';
+--
+tag: COMMENT
+
+=== #29 (line 32)
+COMMENT ON ROUTINE f(text) IS 'f of text';
+--
+tag: COMMENT
+
+=== #30 (line 33)
+COMMENT ON PROCEDURE p IS 'procedure';
+--
+tag: COMMENT
+
+=== #31 (line 34)
+COMMENT ON TYPE ty IS 'composite';
+--
+tag: COMMENT
+
+=== #32 (line 35)
+COMMENT ON DOMAIN d IS 'domain';
+--
+tag: COMMENT
+
+=== #33 (line 36)
+COMMENT ON TYPE t IS 'row type';
+--
+tag: COMMENT
+
+=== #34 (line 37)
+COMMENT ON TRIGGER tg ON t IS 'trigger';
+--
+tag: COMMENT
+
+=== #35 (line 38)
+COMMENT ON CONSTRAINT t_pkey ON t IS 'primary key';
+--
+tag: COMMENT
+
+=== #36 (line 39)
+COMMENT ON CONSTRAINT t_b_check ON t IS 'check';
+--
+tag: COMMENT
+
+=== #37 (line 40)
+COMMENT ON CONSTRAINT dpos ON DOMAIN d IS 'domain check';
+--
+tag: COMMENT
+
+=== #38 (line 41)
+COMMENT ON POLICY pol ON t IS 'policy';
+--
+tag: COMMENT
+
+=== #39 (line 42)
+COMMENT ON SCHEMA w18_com IS 'schema';
+--
+tag: COMMENT
+
+=== #40 (line 44)
+COMMENT ON VIEW t IS 'x';
+--
+ERROR 42809 "t" is not a view
+
+=== #41 (line 45)
+COMMENT ON TABLE v IS 'x';
+--
+ERROR 42809 "v" is not a table
+
+=== #42 (line 46)
+COMMENT ON SEQUENCE t IS 'x';
+--
+ERROR 42809 "t" is not a sequence
+
+=== #43 (line 47)
+COMMENT ON MATERIALIZED VIEW v IS 'x';
+--
+ERROR 42809 "v" is not a materialized view
+
+=== #44 (line 48)
+COMMENT ON INDEX t IS 'x';
+--
+ERROR 42809 "t" is not an index
+
+=== #45 (line 49)
+COMMENT ON TABLE ty IS 'x';
+--
+ERROR 42809 "ty" is not a table
+
+=== #46 (line 50)
+COMMENT ON VIEW nope IS 'x';
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #47 (line 51)
+COMMENT ON SEQUENCE w18_com.nope IS 'x';
+--
+ERROR 42P01 relation "w18_com.nope" does not exist
+
+=== #48 (line 52)
+COMMENT ON FUNCTION f IS 'x';
+--
+ERROR 42725 function name "f" is not unique
+
+=== #49 (line 53)
+COMMENT ON FUNCTION p IS 'x';
+--
+ERROR 42883 could not find a function named "p"
+
+=== #50 (line 54)
+COMMENT ON FUNCTION g() IS 'x';
+--
+ERROR 42883 function g() does not exist
+
+=== #51 (line 55)
+COMMENT ON FUNCTION g IS 'x';
+--
+ERROR 42883 could not find a function named "g"
+
+=== #52 (line 56)
+COMMENT ON FUNCTION f(nope) IS 'x';
+--
+ERROR 42704 type "nope" does not exist
+
+=== #53 (line 57)
+COMMENT ON PROCEDURE f(int) IS 'x';
+--
+ERROR 42809 f(integer) is not a procedure
+
+=== #54 (line 58)
+COMMENT ON DOMAIN ty IS 'x';
+--
+ERROR 42809 "ty" is not a domain
+
+=== #55 (line 59)
+COMMENT ON TYPE nope IS 'x';
+--
+ERROR 42704 type "nope" does not exist
+
+=== #56 (line 60)
+COMMENT ON DOMAIN nope IS 'x';
+--
+ERROR 42704 type "nope" does not exist
+
+=== #57 (line 61)
+COMMENT ON EXTENSION nope IS 'x';
+--
+ERROR 42704 extension "nope" does not exist
+
+=== #58 (line 62)
+COMMENT ON ROLE nope IS 'x';
+--
+ERROR 42704 role "nope" does not exist
+
+=== #59 (line 63)
+COMMENT ON DATABASE nope IS 'x';
+--
+notice: WARNING 3D000 database "nope" does not exist
+tag: COMMENT
+
+=== #60 (line 64)
+COMMENT ON SCHEMA nope IS 'x';
+--
+ERROR 3F000 schema "nope" does not exist
+
+=== #61 (line 65)
+COMMENT ON TRIGGER nope ON t IS 'x';
+--
+ERROR 42704 trigger "nope" for table "t" does not exist
+
+=== #62 (line 66)
+COMMENT ON TRIGGER tg ON nope IS 'x';
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #63 (line 67)
+COMMENT ON CONSTRAINT nope ON t IS 'x';
+--
+ERROR 42704 constraint "nope" for table "t" does not exist
+
+=== #64 (line 68)
+COMMENT ON CONSTRAINT nope ON DOMAIN d IS 'x';
+--
+ERROR 42704 constraint "nope" for domain d does not exist
+
+=== #65 (line 69)
+COMMENT ON CONSTRAINT nope ON DOMAIN nope IS 'x';
+--
+ERROR 42704 type "nope" does not exist
+
+=== #66 (line 70)
+COMMENT ON POLICY nope ON t IS 'x';
+--
+ERROR 42704 policy "nope" for table "t" does not exist
+
+=== #67 (line 71)
+COMMENT ON COLUMN s.last_value IS 'x';
+--
+ERROR 42809 cannot set comment on relation "s"
+
+=== #68 (line 72)
+COMMENT ON COLUMN ti.b IS 'x';
+--
+ERROR 42809 cannot set comment on relation "ti"
+
+=== #69 (line 73)
+COMMENT ON COLUMN t.nope IS 'x';
+--
+ERROR 42703 column "nope" of relation "t" does not exist
+
+=== #70 (line 74)
+COMMENT ON COLUMN ty.nope IS 'x';
+--
+ERROR 42703 column "nope" of relation "ty" does not exist
+
+=== #71 (line 76)
+SELECT obj_description('v'::regclass), obj_description('v'::regclass, 'pg_class'), col_description('v'::regclass, 1);
+--
+columns: obj_description (text 25) | obj_description (text 25) | col_description (text 25)
+row: view | view | view column
+tag: SELECT 1
+
+=== #72 (line 77)
+SELECT obj_description('mv'::regclass), obj_description('s'::regclass, 'pg_class'), obj_description('ti'::regclass);
+--
+columns: obj_description (text 25) | obj_description (text 25) | obj_description (text 25)
+row: matview | "sequence\ttwo" | index
+tag: SELECT 1
+
+=== #73 (line 78)
+SELECT obj_description('t'::regclass), col_description('t'::regclass, 2), col_description('t'::regclass, 1);
+--
+columns: obj_description (text 25) | col_description (text 25) | col_description (text 25)
+row: table | column | NULL
+tag: SELECT 1
+
+=== #74 (line 79)
+SELECT obj_description((SELECT oid FROM pg_proc WHERE proname = 'f' AND pronamespace = 'w18_com'::regnamespace AND proargtypes::text = '23'), 'pg_proc'), obj_description((SELECT oid FROM pg_proc WHERE proname = 'f' AND pronamespace = 'w18_com'::regnamespace AND proargtypes::text = '25')), obj_description('p'::regproc, 'pg_proc');
+--
+columns: obj_description (text 25) | obj_description (text 25) | obj_description (text 25)
+row: f of int | f of text | procedure
+tag: SELECT 1
+
+=== #75 (line 80)
+SELECT obj_description('ty'::regtype, 'pg_type'), obj_description('d'::regtype, 'pg_type'), obj_description((SELECT oid FROM pg_type WHERE typname = 't' AND typnamespace = 'w18_com'::regnamespace), 'pg_type');
+--
+columns: obj_description (text 25) | obj_description (text 25) | obj_description (text 25)
+row: composite | domain | row type
+tag: SELECT 1
+
+=== #76 (line 81)
+SELECT obj_description('w18_com'::regnamespace, 'pg_namespace'), obj_description('v'::regclass, 'pg_proc');
+--
+columns: obj_description (text 25) | obj_description (text 25)
+row: schema | NULL
+tag: SELECT 1
+
+=== #77 (line 82)
+SELECT c.conname, d.description FROM pg_description d JOIN pg_constraint c ON c.oid = d.objoid
+ WHERE d.classoid = 'pg_constraint'::regclass AND c.connamespace = 'w18_com'::regnamespace ORDER BY 1;
+--
+columns: conname (name 19) | description (text 25)
+row: dpos | domain check
+row: t_b_check | check
+row: t_pkey | primary key
+tag: SELECT 3
+
+=== #78 (line 84)
+SELECT t.tgname, d.description FROM pg_description d JOIN pg_trigger t ON t.oid = d.objoid
+ WHERE d.classoid = 'pg_trigger'::regclass AND t.tgname = 'tg';
+--
+columns: tgname (name 19) | description (text 25)
+row: tg | trigger
+tag: SELECT 1
+
+=== #79 (line 86)
+SELECT p.polname, d.description FROM pg_description d JOIN pg_policy p ON p.oid = d.objoid
+ WHERE d.classoid = 'pg_policy'::regclass AND p.polname = 'pol';
+--
+columns: polname (name 19) | description (text 25)
+row: pol | policy
+tag: SELECT 1
+
+=== #80 (line 88)
+SELECT c.relname, a.attname, d.description FROM pg_description d JOIN pg_class c ON c.oid = d.objoid
+ JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid
+ WHERE d.classoid = 'pg_class'::regclass AND c.relnamespace = 'w18_com'::regnamespace ORDER BY 1, 2;
+--
+columns: relname (name 19) | attname (name 19) | description (text 25)
+row: t | b | column
+row: ty | b | field
+row: v | x | view column
+tag: SELECT 3
+
+=== #81 (line 93)
+ALTER INDEX ti RENAME TO ti2;
+--
+tag: ALTER INDEX
+
+=== #82 (line 94)
+ALTER FUNCTION f(int) RENAME TO f2;
+--
+tag: ALTER FUNCTION
+
+=== #83 (line 95)
+ALTER TYPE ty RENAME TO ty2;
+--
+tag: ALTER TYPE
+
+=== #84 (line 96)
+ALTER TYPE ty2 RENAME ATTRIBUTE b TO bee;
+--
+tag: ALTER TYPE
+
+=== #85 (line 97)
+ALTER TABLE t RENAME CONSTRAINT t_b_check TO bpos;
+--
+tag: ALTER TABLE
+
+=== #86 (line 98)
+ALTER TABLE t RENAME CONSTRAINT t_pkey TO pk;
+--
+tag: ALTER TABLE
+
+=== #87 (line 99)
+SELECT obj_description('ti2'::regclass), obj_description((SELECT oid FROM pg_proc WHERE proname = 'f2' AND pronamespace = 'w18_com'::regnamespace AND proargtypes::text = '23')), obj_description('ty2'::regtype);
+--
+columns: obj_description (text 25) | obj_description (text 25) | obj_description (text 25)
+row: index | f of int | composite
+tag: SELECT 1
+
+=== #88 (line 100)
+SELECT c.conname, d.description FROM pg_description d JOIN pg_constraint c ON c.oid = d.objoid
+ WHERE d.classoid = 'pg_constraint'::regclass AND c.connamespace = 'w18_com'::regnamespace ORDER BY 1;
+--
+columns: conname (name 19) | description (text 25)
+row: bpos | check
+row: dpos | domain check
+row: pk | primary key
+tag: SELECT 3
+
+=== #89 (line 102)
+ALTER TYPE ty2 DROP ATTRIBUTE a;
+--
+tag: ALTER TYPE
+
+=== #90 (line 103)
+SELECT a.attname, col_description(a.attrelid, a.attnum) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+ WHERE c.relname = 'ty2' AND a.attnum > 0 AND NOT a.attisdropped;
+--
+columns: attname (name 19) | col_description (text 25)
+row: bee | field
+tag: SELECT 1
+
+=== #91 (line 107)
+COMMENT ON VIEW v IS '';
+--
+tag: COMMENT
+
+=== #92 (line 108)
+COMMENT ON TRIGGER tg ON t IS NULL;
+--
+tag: COMMENT
+
+=== #93 (line 109)
+COMMENT ON PROCEDURE p() IS NULL;
+--
+tag: COMMENT
+
+=== #94 (line 110)
+SELECT obj_description('v'::regclass), obj_description('p'::regproc);
+--
+columns: obj_description (text 25) | obj_description (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #95 (line 111)
+CREATE OR REPLACE FUNCTION f(text) RETURNS int LANGUAGE sql AS 'select 2';
+--
+tag: CREATE FUNCTION
+
+=== #96 (line 112)
+SELECT obj_description((SELECT oid FROM pg_proc WHERE proname = 'f' AND pronamespace = 'w18_com'::regnamespace AND proargtypes::text = '25'));
+--
+columns: obj_description (text 25)
+row: f of text
+tag: SELECT 1
+
+=== #97 (line 113)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #98 (line 114)
+COMMENT ON VIEW v IS 'rolled back';
+--
+tag: COMMENT
+transaction status: T
+
+=== #99 (line 115)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #100 (line 116)
+SELECT obj_description('v'::regclass);
+--
+columns: obj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #101 (line 119)
+CREATE ROLE w18_com_r;
+--
+tag: CREATE ROLE
+
+=== #102 (line 120)
+COMMENT ON ROLE w18_com_r IS 'role';
+--
+tag: COMMENT
+
+=== #103 (line 121)
+SELECT shobj_description('w18_com_r'::regrole, 'pg_authid');
+--
+columns: shobj_description (text 25)
+row: role
+tag: SELECT 1
+
+=== #104 (line 122)
+COMMENT ON DATABASE rattledb IS 'db';
+--
+tag: COMMENT
+
+=== #105 (line 123)
+SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'rattledb';
+--
+columns: shobj_description (text 25)
+row: db
+tag: SELECT 1
+
+=== #106 (line 124)
+SELECT d.description FROM pg_shdescription d JOIN pg_roles r ON r.oid = d.objoid WHERE r.rolname = 'w18_com_r';
+--
+columns: description (text 25)
+row: role
+tag: SELECT 1
+
+=== #107 (line 125)
+COMMENT ON DATABASE rattledb IS NULL;
+--
+tag: COMMENT
+
+=== #108 (line 126)
+SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'rattledb';
+--
+columns: shobj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #109 (line 127)
+SELECT shobj_description(1, 'pg_database');
+--
+columns: shobj_description (text 25)
+row: default template for new databases
+tag: SELECT 1
+
+=== #110 (line 128)
+GRANT USAGE ON SCHEMA w18_com TO w18_com_r;
+--
+tag: GRANT
+
+=== #111 (line 129)
+SET ROLE w18_com_r;
+--
+tag: SET
+
+=== #112 (line 130)
+COMMENT ON VIEW v IS 'x';
+--
+ERROR 42501 must be owner of view v
+
+=== #113 (line 131)
+COMMENT ON MATERIALIZED VIEW mv IS 'x';
+--
+ERROR 42501 must be owner of materialized view mv
+
+=== #114 (line 132)
+COMMENT ON SEQUENCE s IS 'x';
+--
+ERROR 42501 must be owner of sequence s
+
+=== #115 (line 133)
+COMMENT ON TABLE t IS 'x';
+--
+ERROR 42501 must be owner of table t
+
+=== #116 (line 134)
+COMMENT ON COLUMN v.x IS 'x';
+--
+ERROR 42501 must be owner of relation v
+
+=== #117 (line 135)
+COMMENT ON INDEX ti2 IS 'x';
+--
+ERROR 42501 must be owner of index ti2
+
+=== #118 (line 136)
+COMMENT ON FUNCTION f(text) IS 'x';
+--
+ERROR 42501 must be owner of function f
+
+=== #119 (line 137)
+COMMENT ON PROCEDURE p() IS 'x';
+--
+ERROR 42501 must be owner of procedure p
+
+=== #120 (line 138)
+COMMENT ON TYPE ty2 IS 'x';
+--
+ERROR 42501 must be owner of type ty2
+
+=== #121 (line 139)
+COMMENT ON DOMAIN d IS 'x';
+--
+ERROR 42501 must be owner of type d
+
+=== #122 (line 140)
+COMMENT ON TYPE int IS 'x';
+--
+ERROR 42501 must be owner of type integer
+
+=== #123 (line 141)
+COMMENT ON EXTENSION plpgsql IS 'x';
+--
+ERROR 42501 must be owner of extension plpgsql
+
+=== #124 (line 142)
+COMMENT ON ROLE w18_com_r IS 'x';
+--
+ERROR 42501 permission denied
+
+=== #125 (line 143)
+COMMENT ON ROLE rattledb IS 'x';
+--
+ERROR 42501 permission denied
+
+=== #126 (line 144)
+COMMENT ON DATABASE rattledb IS 'x';
+--
+ERROR 42501 must be owner of database rattledb
+
+=== #127 (line 145)
+COMMENT ON TRIGGER tg ON t IS 'x';
+--
+ERROR 42501 must be owner of relation t
+
+=== #128 (line 146)
+COMMENT ON CONSTRAINT pk ON t IS 'x';
+--
+ERROR 42501 must be owner of relation t
+
+=== #129 (line 147)
+COMMENT ON CONSTRAINT dpos ON DOMAIN d IS 'x';
+--
+ERROR 42501 must be owner of type d
+
+=== #130 (line 148)
+COMMENT ON POLICY pol ON t IS 'x';
+--
+ERROR 42501 must be owner of relation t
+
+=== #131 (line 149)
+COMMENT ON SCHEMA w18_com IS 'x';
+--
+ERROR 42501 must be owner of schema w18_com
+
+=== #132 (line 150)
+RESET ROLE;
+--
+tag: RESET
+
+=== #133 (line 153)
+CREATE TABLE gone (a int CONSTRAINT gc CHECK (a > 0));
+--
+tag: CREATE TABLE
+
+=== #134 (line 154)
+COMMENT ON CONSTRAINT gc ON gone IS 'old';
+--
+tag: COMMENT
+
+=== #135 (line 155)
+ALTER TABLE gone DROP CONSTRAINT gc;
+--
+tag: ALTER TABLE
+
+=== #136 (line 156)
+ALTER TABLE gone ADD CONSTRAINT gc CHECK (a > 1);
+--
+tag: ALTER TABLE
+
+=== #137 (line 157)
+SELECT count(*) FROM pg_description WHERE description = 'old';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #138 (line 158)
+DROP FUNCTION f2(int);
+--
+tag: DROP FUNCTION
+
+=== #139 (line 159)
+DROP TRIGGER tg ON t;
+--
+tag: DROP TRIGGER
+
+=== #140 (line 160)
+DROP POLICY pol ON t;
+--
+tag: DROP POLICY
+
+=== #141 (line 161)
+DROP SEQUENCE s;
+--
+tag: DROP SEQUENCE
+
+=== #142 (line 162)
+ALTER DOMAIN d DROP CONSTRAINT dpos;
+--
+tag: ALTER DOMAIN
+
+=== #143 (line 163)
+SELECT description FROM pg_description WHERE description IN ('f of int', 'trigger', 'policy', 'domain check', E'sequence\ttwo');
+--
+columns: description (text 25)
+tag: SELECT 0
+
+=== #144 (line 164)
+DROP SCHEMA w18_com CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 9 other objects
+tag: DROP SCHEMA
+
+=== #145 (line 165)
+SELECT count(*) FROM pg_description WHERE description IN ('view', 'matview', 'index', 'domain', 'composite', 'field', 'f of text', 'primary key', 'check');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #146 (line 166)
+DROP ROLE w18_com_r;
+--
+tag: DROP ROLE
+
+=== #147 (line 167)
+SELECT count(*) FROM pg_shdescription WHERE description = 'role';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

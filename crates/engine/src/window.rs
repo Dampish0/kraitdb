@@ -268,7 +268,7 @@ impl Call {
                                         state.step(contexts.get(r.set).ok_or_else(scalar::bad)?,spec,&r.row,&r.finished)?;
                                     }
                                     cursor = b;
-                                    answer = state.current()?;
+                                    answer = state.peek(db,spec)?;
                                 }
                             }
                             if let Some(v) = answer { result = v; }

@@ -81,6 +81,9 @@ impl Engine {
             let bytes = statistics::encode_extension(name, version)?;
             self.tx_mut()?.catalog_put(id, &bytes)?;
             Arc::make_mut(&mut self.objects.statistics.extensions).insert(name.to_string(), (id, version.to_string()));
+            if let Some(&(.., about)) = AVAILABLE.iter().find(|a| a.0 == name) {
+                self.set_comment((comments::EXTENSION, id, 0), about)?;
+            }
         } else {
             // Every name is checked before anything is dropped: one missing name fails the statement.
             let mut doomed: Vec<(String, u32)> = Vec::new();

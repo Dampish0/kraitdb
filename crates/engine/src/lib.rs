@@ -53,6 +53,13 @@ pub use snapshot::Effects;
 pub fn exclusion_announcements() -> usize { am::registry::len() }
 pub use copy::CopyTarget;
 mod catalog;
+mod comments;
+mod objects;
+mod aggregates;
+mod aggregate_call;
+mod operators;
+mod operator_call;
+mod casts;
 mod eval;
 mod query;
 mod window;
