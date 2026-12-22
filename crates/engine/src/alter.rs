@@ -526,7 +526,7 @@ impl Table {
 impl Engine {
     /// Views, triggers and policies keep a column's type from changing.
     fn fixed_type(&self,t:&Table,col:&str) -> Result<(),SqlError> {
-        let view = self.tables.values().filter(|x| x.view.as_ref().map_or(false,|v| v.dependencies.contains(&t.oid) && v.uses(t,col)))
+        let view = self.tables.values().filter(|x| x.view.as_ref().map_or(false,|v| v.dependencies.contains(&t.oid) && self.view_uses(x.oid,v,t,col)))
             .min_by_key(|x| x.oid).map(|x| ("by a view or rule",format!("rule _RETURN on {} {}",x.kind(),self.reg_name(2205,x.oid))));
         let trigger = || -> Result<_,SqlError> { Ok(self.column_triggers(t.oid,col)?.into_iter().next()
             .map(|(_,name)| ("in a trigger definition",format!("trigger {} on table {}",name,self.reg_name(2205,t.oid))))) };

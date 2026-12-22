@@ -31,6 +31,7 @@ pub(super) use query_text::Printer;
 pub(super) use query_tree::Reader;
 use Value::{Int4 as I, Bool as B, Null as N};
 
+pub(super) use relations::{declared, declared_type};
 pub(super) fn text(s: &str) -> Value { Value::Text(s.to_string()) }
 pub(super) fn id(n: u32) -> Value { Value::Int8(i64::from(n)) }
 pub(super) fn num(n: usize) -> Value { I(i32::try_from(n).unwrap_or(0)) }
@@ -176,7 +177,8 @@ impl Engine {
             "pg_aggregate" => self.aggregate_rows(&mut rows)?,
             "pg_operator" => self.operator_rows(&mut rows)?,
             "pg_cast" => self.cast_rows(&mut rows)?,
-            "pg_depend" => { self.cast_depends(&mut rows); self.event_trigger_depends(&mut rows); }
+            "pg_depend" => { self.depend_rows(&mut rows)?; return Ok(rows.rows); }
+            "pg_rewrite" => self.rewrite_rows(&mut rows),
             "pg_event_trigger" => self.event_trigger_rows(&mut rows),
             "pg_trigger" | "triggers" => self.trigger_rows(&mut rows)?,
             "pg_language" => for (oid,lang) in [(12,"internal"),(13,"c"),(14,"sql"),(13671,"plpgsql")] {
@@ -389,7 +391,7 @@ impl Engine {
         }
         for t in self.tables.values() {
             self.check_cancel()?;
-            if matches!(name,"pg_constraint"|"table_constraints"|"check_constraints"|"key_column_usage"|"referential_constraints"|"pg_depend") {
+            if matches!(name,"pg_constraint"|"table_constraints"|"check_constraints"|"key_column_usage"|"referential_constraints") {
                 rule_rows(self,&mut rows,t)?;
             }
             match name {
@@ -411,7 +413,7 @@ impl Engine {
                 "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,self.column_lineage(t,&c.name)); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
                     if let Some(expr) = generated(self,t,c).or_else(||default_sql(self,t,n,c,false)) {
-                        let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
+                        let oid = default_oid(t.oid,n);
                         rows.push(&[("oid",id(oid)),("adrelid",id(t.oid)),("adnum",num(n.saturating_add(1))),("adbin",text(&expr))]);
                     }
                 }
@@ -442,10 +444,18 @@ impl Engine {
     }
 }
 
-/// A relation's row type and its array type. Table oids are dense, so the
-/// array type's is in a range of its own. No value has that type.
+/// The `pg_attrdef` OID of a column's default.
+pub(super) fn default_oid(table: u32,column: usize) -> u32 {
+    table.wrapping_mul(1601).wrapping_add(u32::try_from(column).unwrap_or(0))
+}
+
+/// The array type of a relation's row type. Table oids are dense, so it is in
+/// a range of its own. No value has that type.
+pub(super) fn row_array(table: u32) -> u32 { table | 0x4000_0000 }
+
+/// A relation's row type and its array type.
 fn relation_types(db: &Engine,rows: &mut Rows,t: &Table) {
-    let array = t.oid | 0x4000_0000;
+    let array = row_array(t.oid);
     let owner = id(db.owner_id(t.oid));
     rows.push(&[("oid",id(t.oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),
         ("typowner",owner.clone()),("typlen",I(-1)),("typtype",text("c")),("typcategory",text("C")),

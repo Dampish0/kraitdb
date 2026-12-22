@@ -123,6 +123,8 @@ Known differences, kept out of those files:
 | `TABLESAMPLE` | its own row choice | another; the same seed still repeats |
 | `FOR UPDATE` on a table with `TABLESAMPLE` | locks the sampled rows | error `0A000` |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
+| `pg_depend` for a user operator in a view | the operator | its function |
+| `pg_rewrite.ev_action` | the query as a node tree | `<>` |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
 
 ## Concurrent transactions

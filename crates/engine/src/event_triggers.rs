@@ -213,15 +213,6 @@ impl Engine {
         }
     }
 
-    /// That each event trigger needs its function, which orders a dump.
-    pub(super) fn event_trigger_depends(&self, rows: &mut system::Rows) {
-        for t in self.objects.events.values() {
-            rows.push(&[("classid", system::id(CLASS)), ("objid", system::id(t.oid)), ("objsubid", Value::Int4(0)),
-                ("refclassid", system::id(1255)), ("refobjid", system::id(t.function)),
-                ("refobjsubid", Value::Int4(0)), ("deptype", system::text("n"))]);
-        }
-    }
-
     /// Whether `event_triggers` lets them fire.
     fn event_triggers_on(&self) -> Result<bool, SqlError> {
         Ok(self.settings.current("event_triggers")?.as_deref() != Some("off"))

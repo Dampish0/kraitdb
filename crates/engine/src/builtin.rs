@@ -392,7 +392,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_function_sqlbody" => db.objects.functions.get(&oid).filter(|f| f.sql_body)
             .map_or(N,|f| S(format!("BEGIN ATOMIC\n {};\nEND",f.body))),
         "vector_text" => system::vector_text(v).map_or(N,S),
-        "pg_get_ruledef" => N,
+        "pg_get_ruledef" => db.rule_text(oid,a.get(1)==Some(&B(true))).map_or(N,S),
         "pg_get_viewdef" => {
             let id = if oid == 0 { db.reg_oid("regclass",&s).unwrap_or(0) } else { oid };
             db.tables.values().find(|t| t.oid == id && t.view.is_some()).map_or(N,|t| S(db.view_sql(t,a.get(1)==Some(&B(true)))))

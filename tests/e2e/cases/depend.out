@@ -1,0 +1,458 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE TABLE public.dep_before AS SELECT classid, objid FROM pg_depend;
+--
+tag: SELECT 2994
+
+=== #2 (line 2)
+CREATE SCHEMA dep;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 3)
+SET search_path = dep;
+--
+tag: SET
+
+=== #4 (line 4)
+CREATE COLLATION low (provider = builtin, locale = 'C');
+--
+tag: CREATE COLLATION
+
+=== #5 (line 5)
+CREATE TYPE mood AS ENUM ('sad', 'glad');
+--
+tag: CREATE TYPE
+
+=== #6 (line 6)
+CREATE DOMAIN posint AS int CHECK (VALUE > 0);
+--
+tag: CREATE DOMAIN
+
+=== #7 (line 7)
+CREATE DOMAIN small AS posint DEFAULT 3 CHECK (VALUE < 100);
+--
+tag: CREATE DOMAIN
+
+=== #8 (line 8)
+CREATE TYPE pair AS (x int, m mood);
+--
+tag: CREATE TYPE
+
+=== #9 (line 9)
+CREATE SEQUENCE numbers;
+--
+tag: CREATE SEQUENCE
+
+=== #10 (line 10)
+CREATE FUNCTION twice(n int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT n * 2';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 11)
+CREATE FUNCTION feel(m mood) RETURNS posint LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 12)
+CREATE FUNCTION pairs() RETURNS SETOF pair LANGUAGE sql AS 'SELECT 1, NULL::dep.mood';
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 13)
+CREATE FUNCTION atomic(n int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT dep.twice(n); END;
+--
+tag: CREATE FUNCTION
+
+=== #14 (line 14)
+CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+--
+tag: CREATE FUNCTION
+
+=== #15 (line 15)
+CREATE AGGREGATE total(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0');
+--
+tag: CREATE AGGREGATE
+
+=== #16 (line 16)
+CREATE TABLE parent (id serial PRIMARY KEY, kind mood, size small, label text COLLATE low, n int DEFAULT nextval('numbers'));
+--
+tag: CREATE TABLE
+
+=== #17 (line 17)
+CREATE TABLE child (id int GENERATED ALWAYS AS IDENTITY, parent int REFERENCES parent, a int, b int, both_ int GENERATED ALWAYS AS (a + b) STORED, moods mood[], p pair, UNIQUE (a, b), CONSTRAINT fits CHECK (twice(a) > b));
+--
+tag: CREATE TABLE
+
+=== #18 (line 18)
+CREATE INDEX child_twice ON child (twice(a)) WHERE b > 0;
+--
+tag: CREATE INDEX
+
+=== #19 (line 19)
+CREATE INDEX child_plain ON child (b) INCLUDE (a);
+--
+tag: CREATE INDEX
+
+=== #20 (line 20)
+CREATE TABLE heir (extra int DEFAULT twice(4)) INHERITS (parent);
+--
+tag: CREATE TABLE
+
+=== #21 (line 21)
+CREATE TABLE parts (k int, v int, PRIMARY KEY (k)) PARTITION BY RANGE (k);
+--
+tag: CREATE TABLE
+
+=== #22 (line 22)
+CREATE TABLE parts_1 PARTITION OF parts FOR VALUES FROM (0) TO (10);
+--
+tag: CREATE TABLE
+
+=== #23 (line 23)
+CREATE VIEW a_view AS SELECT c.a, p.label FROM child c JOIN parent p ON p.id = c.parent;
+--
+tag: CREATE VIEW
+
+=== #24 (line 24)
+CREATE VIEW b_view AS SELECT twice(a) AS t, 'sad'::mood AS m FROM a_view;
+--
+tag: CREATE VIEW
+
+=== #25 (line 25)
+CREATE MATERIALIZED VIEW saved AS SELECT count(*) AS n FROM parts;
+--
+tag: SELECT 1
+
+=== #26 (line 26)
+CREATE TRIGGER noted BEFORE INSERT OR UPDATE OF a ON child FOR EACH ROW WHEN (NEW.b > 1) EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #27 (line 27)
+CREATE POLICY only_small ON child USING (twice(a) < 10);
+--
+tag: CREATE POLICY
+
+=== #28 (line 28)
+CREATE STATISTICS child_stats ON a, b FROM child;
+--
+tag: CREATE STATISTICS
+
+=== #29 (line 30)
+CREATE FUNCTION public.dep_name(class oid, object oid, sub int) RETURNS text LANGUAGE sql AS $$ SELECT CASE class WHEN 1259 THEN (SELECT 'relation ' || relname || CASE WHEN sub > 0 THEN '.' || (SELECT attname FROM pg_attribute WHERE attrelid = object AND attnum = sub) ELSE '' END FROM pg_class WHERE oid = object) WHEN 1247 THEN (SELECT 'type ' || typname FROM pg_type WHERE oid = object) WHEN 1255 THEN (SELECT 'function ' || proname FROM pg_proc WHERE oid = object) WHEN 2606 THEN (SELECT 'constraint ' || conname FROM pg_constraint WHERE oid = object) WHEN 2604 THEN (SELECT 'default ' || c.relname || '.' || a.attname FROM pg_attrdef d JOIN pg_class c ON c.oid = d.adrelid JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.oid = object) WHEN 2618 THEN (SELECT 'rule of ' || c.relname FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid = object) WHEN 2615 THEN (SELECT 'schema ' || nspname FROM pg_namespace WHERE oid = object) WHEN 2620 THEN (SELECT 'trigger ' || tgname FROM pg_trigger WHERE oid = object) WHEN 3256 THEN (SELECT 'policy ' || polname FROM pg_policy WHERE oid = object) WHEN 3381 THEN (SELECT 'statistics ' || stxname FROM pg_statistic_ext WHERE oid = object) WHEN 3456 THEN (SELECT 'collation ' || collname FROM pg_collation WHERE oid = object) WHEN 2612 THEN (SELECT 'language ' || lanname FROM pg_language WHERE oid = object) ELSE class::text END $$;
+--
+tag: CREATE FUNCTION
+
+=== #30 (line 31)
+CREATE TABLE public.dep_rows AS SELECT classid::regclass::text AS class, objid, public.dep_name(classid, objid, objsubid) AS object, public.dep_name(refclassid, refobjid, refobjsubid) AS needs, deptype::text AS kind FROM pg_depend WHERE (classid, objid) NOT IN (SELECT classid, objid FROM public.dep_before) AND objid <> 'public.dep_name'::regproc AND (objid, classid) NOT IN (SELECT oid, 1247 FROM pg_type WHERE typname IN ('dep_before', '_dep_before')) AND objid <> 'public.dep_before'::regclass;
+--
+tag: SELECT 143
+
+=== #31 (line 32)
+SELECT object, needs, kind FROM public.dep_rows WHERE class = 'pg_class' AND object NOT LIKE '%pg_toast%' ORDER BY object COLLATE "C", needs COLLATE "C", kind;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: relation a_view | schema dep | n
+row: relation a_view.label | collation low | n
+row: relation b_view | schema dep | n
+row: relation b_view.m | type mood | n
+row: relation child | schema dep | n
+row: relation child.moods | type _mood | n
+row: relation child.p | type pair | n
+row: relation child_a_b_key | constraint child_a_b_key | i
+row: relation child_id_seq | relation child.id | i
+row: relation child_id_seq | schema dep | n
+row: relation child_plain | relation child.a | a
+row: relation child_plain | relation child.b | a
+row: relation child_twice | function twice | n
+row: relation child_twice | relation child | a
+row: relation child_twice | relation child.a | a
+row: relation child_twice | relation child.b | a
+row: relation heir | relation parent | n
+row: relation heir | schema dep | n
+row: relation heir.kind | type mood | n
+row: relation heir.label | collation low | n
+row: relation heir.size | type small | n
+row: relation numbers | schema dep | n
+row: relation pair | type pair | i
+row: relation pair.m | type mood | n
+row: relation parent | schema dep | n
+row: relation parent.kind | type mood | n
+row: relation parent.label | collation low | n
+row: relation parent.size | type small | n
+row: relation parent_id_seq | relation parent.id | a
+row: relation parent_id_seq | schema dep | n
+row: relation parent_pkey | constraint parent_pkey | i
+row: relation parts | schema dep | n
+row: relation parts.k | relation parts | i
+row: relation parts_1 | relation parts | a
+row: relation parts_1 | schema dep | n
+row: relation parts_1_pkey | constraint parts_1_pkey | i
+row: relation parts_1_pkey | relation parts_1 | S
+row: relation parts_1_pkey | relation parts_pkey | P
+row: relation parts_pkey | constraint parts_pkey | i
+row: relation saved | schema dep | n
+tag: SELECT 40
+
+=== #32 (line 33)
+SELECT DISTINCT object COLLATE "C" AS object, needs COLLATE "C" AS needs, kind FROM public.dep_rows WHERE class = 'pg_type' AND object NOT LIKE '%pg_toast%' ORDER BY 1, 2, 3;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: type _a_view | type a_view | i
+row: type _b_view | type b_view | i
+row: type _child | type child | i
+row: type _heir | type heir | i
+row: type _mood | type mood | i
+row: type _pair | type pair | i
+row: type _parent | type parent | i
+row: type _parts | type parts | i
+row: type _parts_1 | type parts_1 | i
+row: type _posint | type posint | i
+row: type _saved | type saved | i
+row: type _small | type small | i
+row: type a_view | relation a_view | i
+row: type b_view | relation b_view | i
+row: type child | relation child | i
+row: type heir | relation heir | i
+row: type mood | schema dep | n
+row: type pair | schema dep | n
+row: type parent | relation parent | i
+row: type parts | relation parts | i
+row: type parts_1 | relation parts_1 | i
+row: type posint | schema dep | n
+row: type saved | relation saved | i
+row: type small | schema dep | n
+row: type small | type posint | n
+tag: SELECT 25
+
+=== #33 (line 34)
+SELECT object, needs, kind FROM public.dep_rows WHERE class = 'pg_proc' ORDER BY object COLLATE "C", needs COLLATE "C", kind;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: function atomic | function twice | n
+row: function atomic | schema dep | n
+row: function feel | language plpgsql | n
+row: function feel | schema dep | n
+row: function feel | type mood | n
+row: function feel | type posint | n
+row: function note | language plpgsql | n
+row: function note | schema dep | n
+row: function pairs | schema dep | n
+row: function pairs | type pair | n
+row: function total | schema dep | n
+row: function twice | schema dep | n
+tag: SELECT 12
+
+=== #34 (line 35)
+SELECT object, needs, kind FROM public.dep_rows WHERE class = 'pg_constraint' ORDER BY object COLLATE "C", needs COLLATE "C", kind;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: constraint child_a_b_key | relation child.a | a
+row: constraint child_a_b_key | relation child.b | a
+row: constraint child_parent_fkey | relation child.parent | a
+row: constraint child_parent_fkey | relation parent.id | n
+row: constraint child_parent_fkey | relation parent_pkey | n
+row: constraint fits | function twice | n
+row: constraint fits | relation child.a | a
+row: constraint fits | relation child.a | n
+row: constraint fits | relation child.b | a
+row: constraint fits | relation child.b | n
+row: constraint parent_pkey | relation parent.id | a
+row: constraint parts_1_pkey | constraint parts_pkey | P
+row: constraint parts_1_pkey | relation parts_1 | S
+row: constraint parts_1_pkey | relation parts_1.k | a
+row: constraint parts_pkey | relation parts.k | a
+row: constraint posint_check | type posint | a
+row: constraint small_check | type small | a
+tag: SELECT 17
+
+=== #35 (line 36)
+SELECT object, needs, kind FROM public.dep_rows WHERE class NOT IN ('pg_class', 'pg_type', 'pg_proc', 'pg_constraint', 'pg_trigger', 'pg_rewrite') ORDER BY object COLLATE "C", needs COLLATE "C", kind;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: collation low | schema dep | n
+row: default child.both_ | relation child.a | n
+row: default child.both_ | relation child.b | n
+row: default child.both_ | relation child.both_ | i
+row: default heir.extra | function twice | n
+row: default heir.extra | relation heir.extra | a
+row: default heir.id | relation heir.id | a
+row: default heir.id | relation parent_id_seq | n
+row: default heir.n | relation heir.n | a
+row: default heir.n | relation numbers | n
+row: default parent.id | relation parent.id | a
+row: default parent.id | relation parent_id_seq | n
+row: default parent.n | relation numbers | n
+row: default parent.n | relation parent.n | a
+row: policy only_small | function twice | n
+row: policy only_small | relation child | a
+row: policy only_small | relation child.a | n
+row: statistics child_stats | relation child.a | a
+row: statistics child_stats | relation child.b | a
+row: statistics child_stats | schema dep | n
+tag: SELECT 20
+
+=== #36 (line 37)
+SELECT object, needs, kind FROM public.dep_rows WHERE object = 'trigger noted' ORDER BY needs COLLATE "C", kind;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: trigger noted | function note | n
+row: trigger noted | relation child | a
+row: trigger noted | relation child.a | n
+row: trigger noted | relation child.b | n
+tag: SELECT 4
+
+=== #37 (line 38)
+SELECT object, needs, kind FROM public.dep_rows WHERE class = 'pg_rewrite' ORDER BY object COLLATE "C", needs COLLATE "C", kind;
+--
+columns: object (text 25) | needs (text 25) | kind (text 25)
+row: rule of a_view | relation a_view | i
+row: rule of a_view | relation child.a | n
+row: rule of a_view | relation child.parent | n
+row: rule of a_view | relation parent.id | n
+row: rule of a_view | relation parent.label | n
+row: rule of b_view | function twice | n
+row: rule of b_view | relation a_view.a | n
+row: rule of b_view | relation b_view | i
+row: rule of b_view | type mood | n
+row: rule of saved | relation parts | n
+row: rule of saved | relation saved | i
+tag: SELECT 11
+
+=== #38 (line 39)
+SELECT rulename::text, ev_class::regclass::text, ev_type::text, ev_enabled::text, is_instead FROM pg_rewrite WHERE ev_class IN ('a_view'::regclass, 'saved'::regclass) ORDER BY 2;
+--
+columns: rulename (text 25) | ev_class (text 25) | ev_type (text 25) | ev_enabled (text 25) | is_instead (bool 16)
+row: _RETURN | a_view | 1 | O | t
+row: _RETURN | saved | 1 | O | t
+tag: SELECT 2
+
+=== #39 (line 40)
+SELECT pg_get_ruledef(oid) AS rule, pg_get_ruledef(oid, true) AS pretty FROM pg_rewrite WHERE ev_class = 'b_view'::regclass;
+--
+columns: rule (text 25) | pretty (text 25)
+row: "CREATE RULE \"_RETURN\" AS\n    ON SELECT TO dep.b_view DO INSTEAD  SELECT twice(a) AS t,\n    'sad'::mood AS m\n   FROM a_view;" | "CREATE RULE \"_RETURN\" AS\n    ON SELECT TO b_view DO INSTEAD  SELECT twice(a) AS t,\n    'sad'::mood AS m\n   FROM a_view;"
+tag: SELECT 1
+
+=== #40 (line 41)
+SELECT pg_get_ruledef(0) AS none;
+--
+columns: none (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #41 (line 43)
+ALTER TABLE parent RENAME label TO caption;
+--
+tag: ALTER TABLE
+
+=== #42 (line 44)
+SELECT public.dep_name(refclassid, refobjid, refobjsubid) AS needs FROM pg_depend WHERE classid = 'pg_rewrite'::regclass AND refobjid = 'parent'::regclass ORDER BY 1;
+--
+columns: needs (text 25)
+row: relation parent.caption
+row: relation parent.id
+tag: SELECT 2
+
+=== #43 (line 46)
+CREATE TABLE people (id int, p int, note text, rest text);
+--
+tag: CREATE TABLE
+
+=== #44 (line 47)
+CREATE VIEW ids AS SELECT p.id FROM people p;
+--
+tag: CREATE VIEW
+
+=== #45 (line 48)
+CREATE VIEW whole AS SELECT f AS person FROM people f;
+--
+tag: CREATE VIEW
+
+=== #46 (line 49)
+CREATE VIEW everything AS SELECT * FROM (SELECT id, note FROM people) q NATURAL JOIN (SELECT id FROM people) r;
+--
+tag: CREATE VIEW
+
+=== #47 (line 50)
+CREATE VIEW glad AS SELECT id FROM parent WHERE kind = 'glad' AND size::posint > 1;
+--
+tag: CREATE VIEW
+
+=== #48 (line 51)
+SELECT public.dep_name(classid, objid, objsubid) AS object, public.dep_name(refclassid, refobjid, refobjsubid) AS needs FROM pg_depend WHERE classid = 'pg_rewrite'::regclass AND deptype = 'n' AND objid IN (SELECT oid FROM pg_rewrite WHERE ev_class IN ('ids'::regclass, 'whole'::regclass, 'everything'::regclass, 'glad'::regclass)) ORDER BY 1, 2;
+--
+columns: object (text 25) | needs (text 25)
+row: rule of everything | relation people.id
+row: rule of everything | relation people.note
+row: rule of glad | relation parent.id
+row: rule of glad | relation parent.kind
+row: rule of glad | relation parent.size
+row: rule of glad | type mood
+row: rule of glad | type posint
+row: rule of ids | relation people.id
+row: rule of whole | relation people
+tag: SELECT 9
+
+=== #49 (line 52)
+ALTER TABLE people ALTER rest TYPE varchar(5);
+--
+tag: ALTER TABLE
+
+=== #50 (line 53)
+ALTER TABLE people ALTER id TYPE bigint;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #51 (line 54)
+DROP VIEW whole;
+--
+tag: DROP VIEW
+
+=== #52 (line 55)
+ALTER TABLE people DROP p;
+--
+tag: ALTER TABLE
+
+=== #53 (line 56)
+ALTER TABLE people DROP note;
+--
+ERROR 2BP01 cannot drop column note of table people because other objects depend on it
+
+=== #54 (line 57)
+ALTER TABLE people DROP note CASCADE;
+--
+notice: NOTICE 00000 drop cascades to view everything
+tag: ALTER TABLE
+
+=== #55 (line 59)
+DROP VIEW a_view CASCADE;
+--
+notice: NOTICE 00000 drop cascades to view b_view
+tag: DROP VIEW
+
+=== #56 (line 60)
+SELECT count(*) FROM pg_depend WHERE classid = 'pg_rewrite'::regclass AND refobjid IN ('child'::regclass, 'parent'::regclass);
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #57 (line 61)
+DROP TABLE public.dep_rows, public.dep_before;
+--
+tag: DROP TABLE
+
+=== #58 (line 62)
+DROP FUNCTION public.dep_name(oid, oid, int);
+--
+tag: DROP FUNCTION
+
+=== #59 (line 63)
+DROP SCHEMA dep CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 20 other objects
+tag: DROP SCHEMA

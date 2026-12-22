@@ -43,6 +43,7 @@ mod trigger;
 use std::cell::{RefCell, Ref};
 pub use functions_user::{Plans, SESSION_STACK};
 mod namespace;
+mod depend;
 mod system;
 mod builtin;
 mod index;

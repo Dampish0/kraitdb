@@ -222,16 +222,6 @@ impl Engine {
         Ok(result)
     }
 
-    /// That each cast needs its function, which orders a dump.
-    pub(super) fn cast_depends(&self, rows: &mut system::Rows) {
-        for (&oid, c) in &self.objects.casts {
-            if c.function < 16384 { continue; }
-            rows.push(&[("classid", system::id(2605)), ("objid", system::id(oid)), ("objsubid", Value::Int4(0)),
-                ("refclassid", system::id(1255)), ("refobjid", system::id(c.function)),
-                ("refobjsubid", Value::Int4(0)), ("deptype", system::text("n"))]);
-        }
-    }
-
     pub(super) fn cast_rows(&self, rows: &mut system::Rows) -> Result<(), SqlError> {
         for (&oid, c) in &self.objects.casts {
             self.check_cancel()?;

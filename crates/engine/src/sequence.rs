@@ -878,6 +878,16 @@ fn pinned_arguments(expr: &mut sql::Expr,
     Ok(())
 }
 
+/// The relations that a stored expression names in its literals.
+pub(super) fn named(e: &sql::Expr) -> Result<Vec<u32>,SqlError> {
+    let mut found = Vec::new();
+    pinned_arguments(&mut e.clone(),|kind,raw,_| {
+        if kind == "regclass" { found.extend(raw.parse::<u32>().ok()); }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
 /// A stored object that uses a sequence, function or type.
 #[derive(PartialEq)]
 pub(super) enum Dependent {

@@ -58,12 +58,19 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
         ("relhastriggers",B(index.is_none() && oid>=16384 && has_triggers(db,t))),("relrewrite",id(0))]);
 }
 
+/// The type of a column as declared: a domain or an array of one, if so.
+pub(crate) fn declared_type(db: &Engine,c: &ColumnDef) -> u32 { declared(db,c.ty,c.domain) }
+
+/// The OID of a type or, if it is written as one, of the domain or its array.
+pub(crate) fn declared(db: &Engine,ty: Type,domain: u32) -> u32 {
+    if domain == 0 { return ty.oid(); }
+    let array = ty.element().is_some() && db.domain_chain(domain).first().map_or(false,|(_,_,d)| d.ty.element().is_none());
+    domain.saturating_add(u32::from(array))
+}
+
 pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool,lineage: (usize,bool)) {
     let at = n.saturating_add(1);
-    let (ty,len) = wire(oid,column_number(n)).unwrap_or((if c.domain == 0 { c.ty.oid() } else {
-            // A column of an array of a domain has the domain's array type.
-            c.domain.saturating_add(u32::from(c.ty.element().is_some() && db.domain_chain(c.domain).first().map_or(false,|(_,_,d)| d.ty.element().is_none())))
-        },c.ty.size()));
+    let (ty,len) = wire(oid,column_number(n)).unwrap_or_else(|| (declared_type(db,c),c.ty.size()));
     let len = if matches!(db.objects.types.get(&ty).map(|t| &t.kind),Some(named::Data::Enum(_))) { 4 } else { len };
     let align = match len { 1 => "c", 2 => "s", 8 => "d", _ => "i" };
     let storage = match c.physical.storage {
@@ -321,14 +328,6 @@ pub(crate) fn sequence_rows(db:&Engine, rows:&mut Rows, s:&sequence::Sequence) -
                 ("numeric_scale",I(0)),("start_value",text(&s.start.to_string())),("minimum_value",text(&s.min.to_string())),
                 ("maximum_value",text(&s.max.to_string())),("increment",text(&s.step.to_string())),("cycle_option",yn(s.cycle))]);
         }
-        "pg_depend" => if let Some((t,i,identity)) = owner {
-            rows.push(&[("classid",id(1259)),("objid",id(s.id)),("objsubid",I(0)),("refclassid",id(1259)),
-                ("refobjid",id(t.oid)),("refobjsubid",num(i.saturating_add(1))),("deptype",text(if identity {"i"} else {"a"}))]);
-            if !identity && t.columns.get(i).map_or(false,|c| c.default.is_some()) {
-                rows.push(&[("classid",id(2604)),("objid",id(t.oid.wrapping_mul(1601).wrapping_add(i as u32))),
-                    ("objsubid",I(0)),("refclassid",id(1259)),("refobjid",id(s.id)),("refobjsubid",I(0)),("deptype",text("n"))]);
-            }
-        }
         _ => {}
     }
     Ok(())
@@ -411,8 +410,6 @@ pub(crate) fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlEr
                         row.extend([("column_name",text(col)),("ordinal_position",num(n.saturating_add(1))),("position_in_unique_constraint",position)]);
                         rows.push(&row);
                     }
-                    "pg_depend" => rows.push(&[("classid",id(2606)),("objid",id(r.oid)),("objsubid",I(0)),("refclassid",id(1259)),
-                        ("refobjid",id(p.oid)),("refobjsubid",I(0)),("deptype",text("n"))]),
                     _=>{}
                 }
             }
