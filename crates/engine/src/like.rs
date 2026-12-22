@@ -46,6 +46,7 @@ impl Engine {
     }
 
     fn like_source(&self, name: &QualifiedName) -> Result<Table,SqlError> {
+        self.known_schema(name).map_err(|e| e.or_at(name.position))?;
         let schema = self.resolve_schema(name);
         let refuse = |what: &str| Err(SqlError::at("42809",format!("relation \"{}\" is invalid in LIKE clause",name.name),name.position)
             .with_detail(format!("This operation is not supported for {}.",what)));

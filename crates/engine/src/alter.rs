@@ -29,6 +29,7 @@ pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
 impl Engine {
     /// Utility statements report missing relations without a query cursor.
     pub(super) fn ddl_table(&self, name: &QualifiedName) -> Result<&Table, SqlError> {
+        self.known_schema(name)?;
         self.writable(name).map_err(|mut e| { e.position = None; e })
     }
 

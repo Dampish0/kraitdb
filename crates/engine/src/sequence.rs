@@ -278,7 +278,10 @@ impl Engine {
                 Some(s) => s.clone(),
                 None if missing => return Ok(result.with_notice("NOTICE",SqlError::new("00000",
                     format!("relation \"{}\" does not exist, skipping",key)))),
-                None => return Err(SqlError::new("42P01",format!("relation \"{}\" does not exist",key))),
+                None => {
+                    self.known_schema(name)?;
+                    return Err(SqlError::new("42P01",format!("relation \"{}\" does not exist",key)));
+                }
             }
         } else {
             if self.relation_exists(schema,key) {
@@ -344,8 +347,9 @@ impl Engine {
                 named = named.saturating_add(1);
                 if !seqs.iter().any(|x| x.id == seq.id) { seqs.push(seq); }
             } else if s.if_exists {
-                result = result.with_notice("NOTICE",SqlError::new("00000",format!("sequence \"{}\" does not exist, skipping",name.name)));
-            } else { return Err(SqlError::new("42P01",format!("sequence \"{}\" does not exist",name.name))); }
+                result = result.with_notice("NOTICE",self.schema_skipped(name).unwrap_or_else(||
+                    SqlError::new("00000",format!("sequence \"{}\" does not exist, skipping",name.name))));
+            } else { self.known_schema(name)?; return Err(SqlError::new("42P01",format!("sequence \"{}\" does not exist",name.name))); }
         }
         let root = match seqs.first() {
             Some(seq) if named == 1 => Some(format!("sequence {}",self.reg_name(2205,seq.id))),

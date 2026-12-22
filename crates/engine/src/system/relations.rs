@@ -167,7 +167,7 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
         };
         let typmod = c.typmod();
         let (seconds,interval_type) = match c.ty {
-            Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz => (I(6),N),
+            t if bind::timed(t) => (I(if typmod < 0 { 6 } else { typmod }),N),
             Type::Interval => {
                 let p = if typmod < 0 { types::INTERVAL_ANY_PRECISION } else { typmod & types::INTERVAL_ANY_PRECISION };
                 let mut words = if typmod < 0 { String::new() } else { types::interval_fields(typmod).to_ascii_uppercase() };

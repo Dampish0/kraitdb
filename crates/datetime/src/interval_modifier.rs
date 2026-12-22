@@ -1,5 +1,6 @@
-//! The type modifier of `interval`: a mask of fields in the high half and the
-//! digits of the seconds' fraction in the low half, as PostgreSQL packs it.
+//! The type modifiers of date and time types: how many digits of the seconds'
+//! fraction stay. The one of `interval` also has a mask of fields in the high
+//! half, as PostgreSQL packs it.
 
 use super::*;
 
@@ -22,9 +23,25 @@ pub fn interval_fields(typmod: i32) -> String {
     }
 }
 
-/// `value` cut to the fields and rounded to the precision of `typmod`.
-/// A value that is not a finite interval is returned as it is.
-pub fn interval_modify(value: &Temporal, typmod: i32) -> Result<Temporal, SqlError> {
+/// `time` rounded to `precision` digits after the second, halves away from zero.
+fn round(time: i64, precision: i32) -> Option<i64> {
+    let scale: i64 = match precision { 0 => 1_000_000, 1 => 100_000, 2 => 10_000, 3 => 1_000, 4 => 100, 5 => 10, _ => return Some(time) };
+    let half = scale / 2;
+    let rounded = time.checked_add(if time < 0 { -half } else { half })?;
+    Some(rounded - rounded % scale)
+}
+
+/// `value` rounded to the precision of `typmod`, and an interval also cut to
+/// its fields. An infinite value and a date stay as they are.
+pub fn temporal_modify(value: &Temporal, typmod: i32) -> Result<Temporal, SqlError> {
+    if typmod >= 0 && value.isfinite() {
+        match value.0 {
+            Repr::T(t) => return Ok(Temporal(Repr::T(round(t, typmod).ok_or_else(|| range(Time))?))),
+            Repr::Ts(t) => return Ok(Temporal(Repr::Ts(round(t, typmod).ok_or_else(|| range(Timestamp))?))),
+            Repr::Tz(t) => return Ok(Temporal(Repr::Tz(round(t, typmod).ok_or_else(|| range(Timestamptz))?))),
+            _ => {}
+        }
+    }
     let Repr::I(mut months, mut days, mut time) = value.0 else { return Ok(*value); };
     if typmod < 0 || !value.isfinite() { return Ok(*value); }
     let mask = (typmod >> 16) & INTERVAL_ALL_FIELDS;
@@ -42,11 +59,6 @@ pub fn interval_modify(value: &Temporal, typmod: i32) -> Result<Temporal, SqlErr
         }
     }
     let precision = typmod & INTERVAL_ANY_PRECISION;
-    if precision < 6 {
-        let scale: i64 = match precision { 0 => 1_000_000, 1 => 100_000, 2 => 10_000, 3 => 1_000, 4 => 100, _ => 10 };
-        let half = scale / 2;
-        let rounded = time.checked_add(if time < 0 { -half } else { half }).ok_or_else(|| range(Interval))?;
-        time = rounded - rounded % scale;
-    }
+    time = round(time, precision).ok_or_else(|| range(Interval))?;
     interval::interval(months as i128, days as i128, time as i128)
 }

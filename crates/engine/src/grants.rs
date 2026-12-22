@@ -366,6 +366,7 @@ impl Engine {
                     "type"=>self.named_oid(&qualified(c)?)?,
                     "sequence"=>{
                         let n=qualified(c)?;
+                        self.known_schema(&n)?;
                         let schema=self.resolve_schema(&n);
                         if schema!=0 { self.require(schema,"schema",self.space_name(schema),"usage")?; }
                         self.objects.sequences.get(&namespace::key(schema,&n.name)).ok_or_else(||

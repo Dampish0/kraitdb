@@ -81,6 +81,7 @@ impl Engine {
     fn named_relation(&self, path: &str) -> Result<&Table, SqlError> {
         let n = crate::builtin::object(path.trim()).ok_or_else(||
             SqlError::new("42601", format!("invalid type name \"{}\"", path)))?;
+        self.known_schema(&n)?;
         self.lookup(&n).map_err(|mut e| { e.position = None; e })
     }
 

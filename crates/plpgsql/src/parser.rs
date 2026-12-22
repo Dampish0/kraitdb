@@ -173,6 +173,8 @@ pub(super) enum Subscript {
 pub(super) enum Op {
     Block(String, Vec<Decl>, Body, Vec<(Vec<String>, Body)>),
     Assign(String, Vec<Subscript>, String),
+    /// The names, the rest of the path as text, and the value.
+    Place(Vec<String>, String, String),
     Branch(Option<String>, Vec<(String, Body)>, Option<Body>),
     Loop(String, Iter, Body),
     Jump(bool, String, String),
@@ -417,6 +419,7 @@ impl Cursor<'_> {
                 if self.word(0) == "into" { Err(self.bad()) } else { Ok(Op::Call(text)) }
             }
             _ if matches!(self.word(1), ":" | "=" | "." | "[") => {
+                let start = self.i;
                 let target = self.qualified()?;
                 let mut subs = Vec::new();
                 while self.eat("[") {
@@ -426,6 +429,15 @@ impl Cursor<'_> {
                     } else if lo.is_empty() { return Err(self.bad()); }
                     else { subs.push(Subscript::Index(lo)); }
                     self.need("]")?;
+                }
+                if self.word(0) == "." {
+                    // More than a field or an element: a path of both.
+                    self.i = start;
+                    let mut names = vec![self.id()?];
+                    while self.eat(".") { names.push(self.id()?); }
+                    let path = self.until(&[":","=",";"]);
+                    if !self.assignment()? { return Err(self.bad()); }
+                    return Ok(Op::Place(names, path, self.expr(&[";"])?));
                 }
                 if !self.assignment()? { return Err(self.bad()); }
                 Ok(Op::Assign(target, subs, self.expr(&[";"])?))

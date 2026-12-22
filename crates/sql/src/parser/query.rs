@@ -195,7 +195,7 @@ impl<'a> Parser<'a> {
         if leading == 0 { return false; }
         let word = |n: usize, words: &[&str]| matches!(&self.peek_n(n).kind,
             TokenKind::Word { text, quoted: false } if words.contains(&text.as_str()));
-        if !word(leading, &["select","with","values"]) { return true; }
+        if !word(leading, &["select","with","values","table"]) { return true; }
         // A query is in the innermost one. What follows its end says whether
         // the next one out holds a longer query or a table made of it.
         let mut open = leading;
@@ -286,7 +286,7 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn query_start(&self) -> bool {
-        matches!(self.keyword(), Some("select" | "with" | "values"))
+        matches!(self.keyword(), Some("select" | "with" | "values" | "table"))
     }
 
     /// The caller consumed '('. Keep query recursion bounded independently
@@ -334,6 +334,24 @@ impl<'a> Parser<'a> {
                     let set = Compound { op: SetOp::Union, all: true, left, right, rows: Some(rows.collect()), height: 1 };
                     Select { set: Some(Box::new(set)), ..Select::default() }
                 }
+            });
+        }
+        if self.is_kw("table") {
+            // `TABLE t` is short for `SELECT * FROM t`.
+            // Nothing in the text stands for the columns.
+            let position = usize::MAX;
+            self.bump();
+            let only = self.eat_kw("only");
+            let name = self.qualified_name()?;
+            if !only && self.is_op("*") { self.bump(); }
+            return Ok(Select {
+                items: vec![SelectItem::Wildcard { position }],
+                from: vec![FromItem {
+                    first: TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None,
+                        columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only, nested: None },
+                    joins: Vec::new(),
+                }],
+                ..Select::default()
             });
         }
         self.expect_kw("select")?;

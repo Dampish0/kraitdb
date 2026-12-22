@@ -38,6 +38,7 @@ impl Engine {
     pub(super) fn reindex(&mut self, s: &Reindex) -> Result<QueryResult, SqlError> {
         if s.concurrently { self.standalone("REINDEX CONCURRENTLY")?; }
         let result = QueryResult::command("REINDEX".to_string());
+        if let (ReindexKind::Index | ReindexKind::Table, Some(name)) = (s.kind, &s.name) { self.known_schema(name)?; }
         let keys: Vec<String> = match (s.kind, &s.name) {
             (ReindexKind::Index, Some(name)) => {
                 let schema = self.resolve_schema(name);
@@ -150,6 +151,7 @@ impl Engine {
             self.standalone("CLUSTER")?;
             return Ok(result);
         };
+        self.known_schema(name)?;
         let schema = self.resolve_schema(name);
         let key = namespace::key(schema, &name.name);
         let Some(mut t) = self.tables.get(&key).cloned() else {

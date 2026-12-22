@@ -101,6 +101,8 @@ pub fn signature(name: &str,args: &[Bound]) -> Option<Signature> {
         ("macaddr8_set7bit",1) => (vec![Macaddr8],Macaddr8),
         ("trunc",1) if matches!(t,Macaddr | Macaddr8) => (vec![t],t),
         ("gen_random_uuid",0) => (vec![],Uuid),
+        ("uuid_extract_version",1) => (vec![Uuid],Int2),
+        ("uuid_extract_timestamp",1) => (vec![Uuid],Timestamptz),
         ("length" | "bit_length" | "octet_length" | "bit_count",1) if t.is_bits() =>
             (vec![Bit],if name == "bit_count" { Int8 } else { Int4 }),
         ("bit_count",1) if t == Bytea => (vec![Bytea],Int8),
@@ -200,6 +202,8 @@ pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
         ("|/",[Float8(x)]) if *x < 0.0 => return Err(SqlError::new("2201F","cannot take square root of a negative number".to_string())),
         ("|/",[Float8(x)]) => Float8(x.sqrt()),
         ("||/",[Float8(x)]) => Float8(x.cbrt()),
+        ("uuid_extract_version",[Uuid(u)]) => u.extract_version().map_or(Null,Int2),
+        ("uuid_extract_timestamp",[Uuid(u)]) => match u.extract_timestamp() { Some(t) => Temporal(types::from_unix_micros(t)?),None => Null },
         ("gen_random_uuid",[]) => Uuid(builtins::uuid::gen_random_uuid()?),
         ("~",[x]) if integer(ty) => bits(name,x,&Null)?,
         ("&" | "|" | "#" | "<<" | ">>",[x,y]) if integer(ty) => bits(name,x,y)?,

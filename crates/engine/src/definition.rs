@@ -687,6 +687,7 @@ impl<'a> Reader<'a> {
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
                 n if n >= 0 && ty.element().unwrap_or(ty) == Type::Interval => Some(n as usize),
+                n if (0..=6).contains(&n) && crate::bind::timed(ty.element().unwrap_or(ty)) => Some(n as usize),
                 n if ty.element().unwrap_or(ty).is_bits() && n >= 1 && n as usize <= types::MAX_BITS => Some(n as usize),
                 n if n >= 4 && ty.element().unwrap_or(ty) == Type::Numeric => {
                     let raw = (n - 4) as usize;

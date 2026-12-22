@@ -549,7 +549,7 @@ impl<'a> Parser<'a> {
             if self.is_kw("like") && !self.untyped {
                 let like = self.like(t.columns.len())?;
                 t.like.push(like);
-            } else { self.table_element(&t.name, &mut t.columns, &mut t.primary_key, &mut t.key_name, &mut t.primary_mode, &mut t.unique, &mut t.constraints)?; }
+            } else { self.table_element(&t.name, &mut t.columns, &mut t.primary_key, &mut t.key_name, &mut t.primary_mode, &mut t.primary_include, &mut t.unique, &mut t.constraints)?; }
             if !self.eat(&TokenKind::Comma) { return self.expect(&TokenKind::RParen).map(|_| ()); }
         }
     }
@@ -596,6 +596,7 @@ impl<'a> Parser<'a> {
         primary_key: &mut Option<Vec<Ident>>,
         key_name: &mut Option<String>,
         primary_mode: &mut Option<bool>,
+        primary_include: &mut Vec<Ident>,
         unique: &mut Vec<(Option<String>, Vec<Ident>,KeyOptions)>,
         constraints: &mut Vec<Constraint>,
     ) -> Result<(), SqlError> {
@@ -627,6 +628,7 @@ impl<'a> Parser<'a> {
                         position,
                     ));
                 }
+                *primary_include = self.include_list()?;
                 *primary_mode = self.timing()?;
                 *key_name = constraint;
                 *primary_key = Some(list);

@@ -207,7 +207,7 @@ impl Engine {
         };
         if !own.is_empty() {
             table.add_key(s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone())),&own,0)?;
-            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)),&[])?;
+            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)),&s.primary_include)?;
         }
         table.rename_stored(&parent.name,&table.name.clone(),true);
         self.finish_table(table,s,&[])
@@ -322,6 +322,7 @@ impl Engine {
     /// `ALTER INDEX parent ATTACH PARTITION child`.
     fn attach_index(&mut self, name: &QualifiedName, child: &QualifiedName) -> Result<QueryResult,SqlError> {
         let find = |db: &Engine, name: &QualifiedName| {
+            db.known_schema(name)?;
             let schema = db.resolve_schema(name);
             db.tables.values().filter(|t| t.schema == schema)
                 .find_map(|t| t.indexes.iter().position(|x| x.spec.name == name.name).map(|n| (t.clone(),n)))

@@ -323,8 +323,12 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
         return Ok((ty, Some(((p << 16) | (s & 2047)) as usize)));
     }
     if scalar == Type::Interval { return interval_typmod(type_name).map(|m| (ty, m)); }
-    if matches!(scalar, Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz)
-        && matches!(type_name.modifiers.as_slice(), [n] if *n >= 0) { return Ok((ty, None)); }
+    if timed(scalar) {
+        // PostgreSQL also warns when it takes 6 for a higher precision.
+        if let [n] = type_name.modifiers.as_slice() {
+            if *n >= 0 { return Ok((ty, usize::try_from((*n).min(6)).ok())); }
+        }
+    }
     if matches!(scalar, Type::Varchar | Type::Bpchar) {
         let label = if scalar == Type::Bpchar { "char" } else { "varchar" };
         return match type_name.modifiers.as_slice() {
@@ -362,6 +366,21 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
     Ok((ty, None))
 }
 
+/// Whether the type's modifier is the precision of its seconds, and no more.
+pub(crate) fn timed(scalar: Type) -> bool { matches!(scalar, Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz) }
+
+/// The type and the precision of `current_timestamp(p)` and the like.
+pub(crate) fn now_precision(name: &str, args: &[Expr]) -> Option<(Type, usize)> {
+    let ty = match name {
+        "current_time" => Type::Timetz,
+        "current_timestamp" => Type::Timestamptz,
+        "localtime" => Type::Time,
+        "localtimestamp" => Type::Timestamp,
+        _ => return None,
+    };
+    match args { [Expr { kind: ExprKind::Number(n), .. }] => n.parse::<usize>().ok().map(|n| (ty, n.min(6))), _ => None }
+}
+
 /// The modifier of `interval(p)` or `interval day to second(p)`: the parser
 /// gives `[p]`, or `[p or -1, mask of fields]`. None keeps everything.
 fn interval_typmod(type_name: &TypeName) -> Result<Option<usize>, SqlError> {
@@ -382,10 +401,11 @@ pub(crate) fn precision(raw: usize) -> (i32,i32) {
 }
 
 /// PostgreSQL's type modifier: the declared length plus the four bytes of a
-/// value's header, except for bit strings, whose modifier is the length.
+/// value's header, except for bit strings, whose modifier is the length, and
+/// for dates and times.
 pub(crate) fn typmod_of(ty: Type, max_length: Option<usize>) -> i32 {
     let scalar = ty.element().unwrap_or(ty);
-    let header = if scalar.is_bits() || scalar == Type::Interval { 0 } else { 4 };
+    let header = if scalar.is_bits() || scalar == Type::Interval || timed(scalar) { 0 } else { 4 };
     max_length.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(header)).unwrap_or(-1)
 }
 
@@ -659,7 +679,12 @@ impl<'a> Binder<'a> {
                     }
                     UnaryOp::Minus | UnaryOp::Plus => {
                         let symbol = if *op == UnaryOp::Minus { "-" } else { "+" };
-                        let b = if b.ty == Type::Unknown { self.coerce_implicit(b, Type::Float8)? } else { b };
+                        if b.ty == Type::Unknown {
+                            return Err(SqlError::at("42725", format!("operator is not unique: {} unknown", symbol), at)
+                                .with_hint("Could not choose a best candidate operator. You might need to add explicit type casts.".to_string()));
+                        }
+                        // The minus of interval takes a time.
+                        let b = if b.ty == Type::Time && *op == UnaryOp::Minus { self.coerce_implicit(b, Type::Interval)? } else { b };
                         if !b.ty.is_numeric() && b.ty != Type::Interval {
                             return Err(not_exist_prefix(symbol, b.ty, at));
                         }
@@ -813,6 +838,11 @@ impl<'a> Binder<'a> {
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
             ExprKind::Function { name, args, .. } if name == "#collate" => self.collate(args, at),
             ExprKind::Function { name, args, .. } if name == "#collation_for" => self.collation_for(args, pos),
+            ExprKind::Function { name, args, builtin, .. } if !*builtin && now_precision(name, args).is_some() => {
+                let (ty, n) = now_precision(name, args).unwrap_or((Type::Timestamptz, 6));
+                let b = self.function(name, &[], false, false, false, at, pos, &sql::Options::default())?;
+                self.cast(b, ty, Some(n), at, pos)
+            }
             ExprKind::Function { name, args, star, distinct, builtin } =>
                 self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()),
             ExprKind::Case { operand, whens, else_result } => {
@@ -1092,7 +1122,9 @@ impl<'a> Binder<'a> {
                 return Ok(Some(Bound { typmod, ..call }));
             }
         }
-        let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric | Type::Bit | Type::Varbit | Type::Interval) { max_length } else { None };
+        let scalar = to.element().unwrap_or(to);
+        let truncate = if coercion == Coercion::Explicit && (timed(scalar)
+            || matches!(scalar, Type::Varchar | Type::Bpchar | Type::Numeric | Type::Bit | Type::Varbit | Type::Interval)) { max_length } else { None };
         if b.ty == Type::Unknown {
             if let (Kind::Param(n), Some(engine)) = (&b.kind, self.engine) {
                 engine.infer(*n, to.oid(), b.pos)?;
@@ -1136,7 +1168,8 @@ impl<'a> Binder<'a> {
                     (Value::Text(s), Some(n)) => Value::Text(s.chars().take(n).collect()),
                     (Value::Bit(s), Some(n)) => Value::Bit(types::fit_bits(&s, n, false, true)?),
                     (Value::Varbit(s), Some(n)) => Value::Varbit(types::fit_bits(&s, n, true, true)?),
-                    (Value::Temporal(t), Some(_)) => Value::Temporal(types::interval_modify(&t, typmod)?),
+                    (Value::Timetz(t,z), Some(_)) => Value::Timetz(types::temporal_modify(&t, typmod)?, z),
+                    (Value::Temporal(t), Some(_)) => Value::Temporal(types::temporal_modify(&t, typmod)?),
                     (v, _) => v,
                 };
                 return Ok(Some(Bound { kind: Kind::Const(value), ty: to, typmod, pos }));
@@ -1578,6 +1611,7 @@ impl<'a> Binder<'a> {
             }
             return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));
         }
+        if let Some(path) = name.strip_prefix("#put\0") { return self.put(path, args, at); }
         if let (Some(field), [arg]) = (name.strip_prefix("#field"), args) {
             let mut row = self.bind(arg)?;
             row.pos = arg.position;

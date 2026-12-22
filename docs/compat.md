@@ -110,12 +110,12 @@ Known differences, kept out of those files:
 | `ENABLE REPLICA` event triggers, `session_replication_role = replica` | the setting can be changed | it can't, so these fire only while applying a subscription |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
 | `DROP ROLE` of a role that owns an event trigger | refused (`2BP01`) | accepted |
-| `time(p)` and `timestamp(p)` | rounds to `p` digits | keeps all six; `interval(p)` does round |
-| `interval(7)` | warns and uses 6 | uses 6 without the warning |
+| `time(7)`, `timestamp(7)`, `interval(7)` | warns and uses 6 | uses 6 without the warning |
+| Type modifiers of composite type fields, `(v varchar(3))` | enforced | ignored |
+| `client_encoding` other than UTF8 | converts | 22023 |
+| `SET c.j['k'] = ...`, a jsonb or hstore subscript inside a path or from `INSERT ... SELECT` | accepted | 0A000 |
 | Column default of an interval type, printed back | `'...'::interval day to second` | the text as written, `::interval` |
-| `PRIMARY KEY (a) INCLUDE (b)` in `CREATE TABLE` | accepted | only `UNIQUE` there; `ALTER TABLE ... ADD` takes both |
 | Row type of a relation as an array column (`orm_mv[]`) | accepted | 42704; the array type is only listed in `pg_type` |
-| `random(numeric, numeric)` | accepted | 42883 |
 | A stored `pg_catalog.f(...)` call when a user function shadows `f` | stays built in | resolved by name again |
 | `char(n) ~ 'x$'` | matches against the padded value | strips the padding first (`LIKE` keeps it) |
 | Type of `current_user`, `current_catalog` and the like | `name` | `text`, also from `SELECT * FROM current_user` |

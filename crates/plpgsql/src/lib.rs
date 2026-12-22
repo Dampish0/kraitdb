@@ -114,6 +114,9 @@ pub trait Spi {
     /// the names of later ones shows it.
     fn portal(&mut self) {}
     fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
+    /// The value of the variable `base` once `path`, the text of its fields and
+    /// subscripts, is assigned the expression `value`.
+    fn place(&mut self, base: &str, path: &str, value: &str, vars: &[Var]) -> Result<Rows>;
     fn declare(&self, name: &str, spec: &str) -> Result<Var>;
     /// Assign a whole row to a variable that has fields.
     fn assign_row(&self, var: &mut Var, from: Type, value: &Value) -> Result<()>;

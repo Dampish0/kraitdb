@@ -325,6 +325,9 @@ impl Spi for Session<'_> {
     fn portal(&mut self) { Spi::portal(self.db); }
 
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> { Spi::query(self.db, text, vars, dynamic) }
+    fn place(&mut self, base: &str, path: &str, value: &str, vars: &[Var]) -> Result<Rows, SqlError> {
+        Spi::place(self.db, base, path, value, vars)
+    }
     fn declare(&self, name: &str, spec: &str) -> Result<Var, SqlError> { Spi::declare(self.db, name, spec) }
     fn assign_row(&self, var: &mut Var, from: Type, value: &Value) -> Result<(), SqlError> { Spi::assign_row(self.db, var, from, value) }
     fn fields(&self, ty: Type) -> Option<Vec<Var>> { Spi::fields(self.db, ty) }

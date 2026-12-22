@@ -82,6 +82,8 @@ struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    /// Whether a backslash escapes in a plain literal.
+    escapes: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -547,7 +549,7 @@ impl<'a> Lexer<'a> {
         };
         let next = self.peek(1);
         let kind = match b {
-            b'\'' => self.string(start, false)?,
+            b'\'' => self.string(start, self.escapes)?,
             b'e' | b'E' if next == Some(b'\'') => {
                 self.pos += 1;
                 self.string(start, true)?
@@ -567,6 +569,10 @@ impl<'a> Lexer<'a> {
             b'u' | b'U' if next == Some(b'&') && matches!(self.peek(2), Some(b'\'') | Some(b'"')) => {
                 self.pos += 2;
                 if self.peek(0)==Some(b'"') { self.quoted_identifier(start,true)? }
+                else if self.escapes {
+                    return Err(SqlError::at("0A000","unsafe use of string constant with Unicode escapes".to_string(),start).with_detail(
+                        "String constants with Unicode escapes cannot be used when \"standard_conforming_strings\" is off.".to_string()));
+                }
                 else if let TokenKind::String(s) = self.string(start,false)? {
                     TokenKind::String(self.unicode(&s,start.saturating_add(3))?)
                 } else { return Err(syntax("invalid Unicode escape".to_string(),start)); }
@@ -639,8 +645,13 @@ impl<'a> Lexer<'a> {
 }
 
 /// Splits `src` into tokens. The last token is always `Eof`.
-pub fn tokenize(src: &str) -> Result<Vec<Token>, SqlError> {
-    let mut lexer = Lexer { src, bytes: src.as_bytes(), pos: 0 };
+pub fn tokenize(src: &str) -> Result<Vec<Token>, SqlError> { tokens(src, false) }
+
+/// Tokens of a text in which a backslash escapes in every literal.
+pub(crate) fn tokenize_escaped(src: &str) -> Result<Vec<Token>, SqlError> { tokens(src, true) }
+
+fn tokens(src: &str, escapes: bool) -> Result<Vec<Token>, SqlError> {
+    let mut lexer = Lexer { src, bytes: src.as_bytes(), pos: 0, escapes };
     let mut tokens = Vec::new();
     loop {
         let token = lexer.next()?;

@@ -598,13 +598,28 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// The client's text as `standard_conforming_strings = on` would write it.
+    fn conforming(&mut self, text: String, out: &mut Vec<u8>) -> Result<String, SqlError> {
+        let settings = &self.batch.settings;
+        if settings.value("standard_conforming_strings") != Some("off") { return Ok(text); }
+        let found = sql::conforming::conforming(&text);
+        let (new, warnings) = match found {
+            Ok(found) => found,
+            Err(e) => { self.text = text; return Err(e); }
+        };
+        if settings.value("escape_string_warning") != Some("off") && settings.hears("WARNING") {
+            for w in &warnings { wire::put_notice(out, &diagnostic("WARNING", &w.error, &text)); }
+        }
+        Ok(new)
+    }
+
     fn dispatch(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, msg: Frontend) -> Response {
         match msg {
             Frontend::Query(text) => {
                 self.statements.remove("");
                 self.portals.remove("");
                 self.registry.running(self.batch.settings.pid, &text);
-                self.text = text;
+                self.text = self.conforming(text, out)?;
                 let (statements, texts, deferred) = match sql::parse_in(&self.text, Some(&self.batch.settings.database)) {
                     Ok(statements) => {
                         // Classify each statement by its own text. If the lexical
@@ -641,7 +656,7 @@ impl<'a> Session<'a> {
             }
             Frontend::Parse(name, text, types) => {
                 self.registry.running(self.batch.settings.pid, &text);
-                self.text = text;
+                self.text = self.conforming(text, out)?;
                 if name.is_empty() { self.statements.remove(""); }
                 let mut stmts = sql::parse_in(&self.text, Some(&self.batch.settings.database))?;
                 if stmts.len() > 1 {

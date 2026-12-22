@@ -385,7 +385,10 @@ impl Engine {
     }
 
     pub(super) fn create_view(&mut self, v: &sql::View) -> Result<QueryResult,SqlError> {
-        let schema = if v.temporary { self.temp_schema(&v.name)? } else { self.creation_schema(&v.name)? };
+        let schema = if v.temporary { self.temp_schema(&v.name)? } else {
+            // Errors about a view's name have no position.
+            self.creation_schema(&v.name).map_err(|e| SqlError { position: None, ..e })?
+        };
         let name = &v.name.name;
         let old = self.tables.get(&namespace::key(schema,name)).cloned();
         let (options,check) = if v.materialized { (parameters::heap(&v.parameters)?,None) } else { parameters::view(&v.parameters)? };

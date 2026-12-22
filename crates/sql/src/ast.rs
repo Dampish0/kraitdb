@@ -418,6 +418,8 @@ pub struct CreateTable {
     pub columns: Vec<ColumnDef>,
     /// A table constraint `PRIMARY KEY (a, b)`.
     pub primary_key: Option<Vec<Ident>>,
+    /// `INCLUDE (columns)` of the primary key.
+    pub primary_include: Vec<Ident>,
     pub key_name: Option<String>,
     pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
     pub partition: Option<Box<PartitionBy>>,
@@ -523,6 +525,9 @@ pub struct Insert {
     pub returning: Vec<SelectItem>,
     pub table: QualifiedName,
     pub columns: Option<Vec<Ident>>,
+    /// For a query as the source: the targets that are only a part of their
+    /// column, one place per column, or nothing if there are none.
+    pub places: Vec<Option<Expr>>,
     pub source: InsertSource,
     /// As [`TableRef::system_columns`], for the target.
     pub system_columns: u8,

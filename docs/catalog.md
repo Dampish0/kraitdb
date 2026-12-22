@@ -66,6 +66,10 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 243 | Disabled trigger, versions 1 through 3 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
 
+A column's modifier for `time`, `timetz`, `timestamp`, `timestamptz` and
+`interval` is its number of fractional digits, 0 to 6. Catalogs written before
+w18 kept none for the first four, and those columns stay without one.
+
 Catalog rows live in partitions: one per database plus the shared
 partition (database 0), which holds tags 140, 141, 200, 201 and the 142
 ACLs of databases. A pre-databases directory keeps its rows as system

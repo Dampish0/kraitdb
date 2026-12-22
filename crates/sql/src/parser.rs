@@ -286,6 +286,15 @@ impl<'a> Parser<'a> {
         Ok(QualifiedName { schema: Some(first.name), name: second, position: first.position })
     }
 
+    /// `(p)` after the name of a time type: a number without a sign.
+    fn time_precision(&mut self) -> Result<Vec<i64>, SqlError> {
+        if self.peek().kind == TokenKind::LParen && !matches!(self.peek_n(1).kind, TokenKind::Number(_)) {
+            self.bump();
+            return Err(self.unexpected());
+        }
+        self.type_modifiers()
+    }
+
     fn type_modifiers(&mut self) -> Result<Vec<i64>, SqlError> {
         let mut modifiers = Vec::new();
         if !self.eat(&TokenKind::LParen) {
@@ -352,7 +361,7 @@ impl<'a> Parser<'a> {
                     (String::from(name), modifiers)
                 }
                 "timestamp" | "time" => {
-                    let modifiers = self.type_modifiers()?;
+                    let modifiers = self.time_precision()?;
                     let mut name = text.clone();
                     if self.eat_kw("with") {
                         self.expect_kw("time")?;
@@ -653,26 +662,7 @@ impl<'a> Parser<'a> {
             "notify" => self.notify_statement(),
             "fetch" | "move" => self.fetch_cursor(word == "move"),
             "close" => self.close_cursor(),
-            "table" => {
-                self.bump();
-                let name = self.qualified_name()?;
-                Ok(Statement::Select(Select {
-                    locks:Vec::new(), with_ties:false, ctes: Vec::new(),
-                    set: None,
-                    distinct: None,
-                    items: vec![SelectItem::Wildcard { position }],
-                    from: vec![FromItem {
-                        first: TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only: false, nested: None },
-                        joins: Vec::new(),
-                    }],
-                    filter: None,
-                    group_by: Vec::new(), sets: Vec::new(), grouping: Vec::new(), group_distinct: false, windows: Vec::new(),
-                    having: None,
-                    order_by: Vec::new(),
-                    limit: None,
-                    offset: None,
-                }))
-            }
+            "table" => self.select().map(Statement::Select),
             "insert" => self.insert().map(Statement::Insert),
             "update" => self.update().map(Statement::Update),
             "delete" => self.delete().map(Statement::Delete),
@@ -740,7 +730,7 @@ impl<'a> Parser<'a> {
                     self.expect(&TokenKind::RParen)?;
                 }
                 let inner = match self.keyword() {
-                    Some("select" | "with") => Statement::Select(self.select()?),
+                    Some("select" | "with" | "values" | "table") => Statement::Select(self.select()?),
                     Some("update") => Statement::Update(self.update()?),
                     Some("delete") => Statement::Delete(self.delete()?),
                     Some("merge") => Statement::Merge(self.merge()?),
@@ -835,6 +825,24 @@ impl<'a> Parser<'a> {
 /// query gives an empty list. As in PostgreSQL, a syntax error anywhere fails the whole string.
 pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
     parse_in(src, None)
+}
+
+/// A query for the value of the variable `name`, or of the field `name` of
+/// `row`, with the part at `path` replaced by the expression `value`.
+pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Result<Select, SqlError> {
+    let wrong = || SqlError::new("42601", "syntax error in assignment".to_string());
+    let text = format!("UPDATE a SET \"{}\"{} = {}", row.unwrap_or(name).replace('"', "\"\""), path, value);
+    let mut statements = parse(&text)?.into_iter();
+    let (Some(Statement::Update(mut update)), None) = (statements.next(), statements.next()) else { return Err(wrong()); };
+    if !update.from.is_empty() || update.filter.is_some() || update.assignments.len() != 1 { return Err(wrong()); }
+    let mut expr = update.assignments.pop().ok_or_else(wrong)?.value;
+    if let ExprKind::Function { args, .. } = &mut expr.kind {
+        if let Some(ExprKind::Column { table, name: column }) = args.first_mut().map(|a| &mut a.kind) {
+            *table = row.map(str::to_string);
+            *column = name.to_string();
+        }
+    }
+    Ok(Select { items: vec![SelectItem::Expr { expr, alias: None }], ..Select::default() })
 }
 
 /// Like `parse`, for a session connected to `catalog`: a three-part name
