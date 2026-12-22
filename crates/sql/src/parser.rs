@@ -667,8 +667,15 @@ impl<'a> Parser<'a> {
             "lock" => {
                 self.bump();
                 self.eat_kw("table");
-                let mut names = vec![self.qualified_name()?];
-                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                let mut names = Vec::new();
+                loop {
+                    let only = self.eat_kw("only");
+                    let paren = only && self.eat(&TokenKind::LParen);
+                    names.push((self.qualified_name()?, only));
+                    if paren { self.expect(&TokenKind::RParen)?; }
+                    if !only && self.is_op("*") { self.bump(); }
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
                 let mode = if self.eat_kw("in") {
                     let m = if self.eat_kw("access") {
                         if self.eat_kw("share") { 0 } else { self.expect_kw("exclusive")?; 7 }

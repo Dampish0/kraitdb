@@ -85,6 +85,8 @@ mod window;
 mod stats;
 mod alter;
 mod attach;
+mod inherit;
+mod inherit_ddl;
 mod maintain;
 mod merge;
 mod cursors;

@@ -107,13 +107,13 @@ impl Engine {
             return Ok(rows);
         }
         let filter = self.row_filter_as(table, "select", false, sample.who)?;
-        for part in if sample.only { vec![table] } else { self.leaves(table) } {
+        for part in self.members(table, sample.only) {
             let stored = part.scan(&self.tx()?, self.cancel.as_deref())?;
             for (tid, mut row) in stored {
                 self.check_cancel()?;
-                if !keeps(part.oid, tid.0, u64::from(tid.1)) { continue; }
+                if !keeps(part.table.oid, tid.0, u64::from(tid.1)) { continue; }
                 if let Some(f) = &filter { if !f.passes(self, &row)? { continue; } }
-                system_columns::extend(&self.tx()?, part, sample.system, tid, &mut row)?;
+                system_columns::extend(&self.tx()?, part.table, sample.system, tid, &mut row)?;
                 exec.charge(&row)?;
                 rows.push(row);
             }
@@ -125,12 +125,12 @@ impl Engine {
     pub(super) fn explain_sample(&self, lines: &mut Vec<String>, depth: usize, sample: &Sample, alias: &str)
         -> Result<(), SqlError> {
         let table = self.input_table(sample.table)?;
-        let parts = if sample.only || table.part.key.is_none() { vec![table] } else { self.leaves(table) };
+        let parts: Vec<&Table> = self.members(table, sample.only).into_iter().map(|m| m.table).collect();
         let many = parts.len() > 1;
         if many { explain::node(lines, depth, "Append"); }
         let depth = if many { depth.saturating_add(6) } else { depth };
         for (n, part) in parts.iter().enumerate() {
-            let name = if part.oid == table.oid {
+            let name = if part.oid == table.oid && !many {
                 if alias == table.name { table.name.clone() } else { format!("{} {}", table.name, alias) }
             } else if many { format!("{} {}_{}", part.name, alias, n.saturating_add(1)) }
             else { format!("{} {}", part.name, alias) };

@@ -73,13 +73,21 @@ pub(super) fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) ->
 
 /// A partition as PostgreSQL names it in a plan that reads `table`.
 pub(super) fn part(table: &Table, part: &Table, n: usize, many: bool) -> String {
-    if part.oid == table.oid { return table.name.clone(); }
+    if part.oid == table.oid && !(many && table.part.heirs) { return table.name.clone(); }
     if many { format!("{} {}_{}",part.name,table.name,n.saturating_add(1)) } else { format!("{} {}",part.name,table.name) }
+}
+
+/// An `Append` can't compute: over the tables of an inheritance tree a
+/// `Result` does, and what is below moves in.
+pub(super) fn computed(lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path) -> usize {
+    if path.parts.len() < 2 || !table.part.heirs { return depth; }
+    node(lines,depth,"Result");
+    depth.saturating_add(6)
 }
 
 pub fn scan(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
     filter: Option<&Bound>, only: bool) {
-    if table.part.key.is_none() || only { return single(db,lines,depth,table,path,filter,&table.name); }
+    if path.parts.is_empty() && table.part.key.is_none() || only { return single(db,lines,depth,table,path,filter,&table.name); }
     if path.parts.is_empty() {
         node(lines,depth,"Result");
         lines.push(format!("{}  One-Time Filter: false"," ".repeat(depth)));
@@ -88,7 +96,10 @@ pub fn scan(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, p
     let many = path.parts.len() > 1;
     if many { node(lines,depth,"Append"); }
     let depth = if many { depth.saturating_add(6) } else { depth };
-    for (n,(t,p)) in path.parts.iter().enumerate() { single(db,lines,depth,t,p,filter,&part(table,t,n,many)); }
+    for (n,(t,p)) in path.parts.iter().enumerate() {
+        let filter = filter.map(|f| inherit::mapped(&p.lens,f));
+        single(db,lines,depth,t,p,filter.as_ref(),&part(table,t,n,many));
+    }
 }
 
 /// One table's scan; `name` is what the plan calls the table.
@@ -174,7 +185,7 @@ pub(super) fn columns() -> Vec<Column> {
 
 impl Engine {
     fn explain_target(&self, lines: &mut Vec<String>, command: &str, target: &sql::TableRef,
-        filter: Option<&sql::Expr>) -> Result<(), SqlError> {
+        filter: Option<&sql::Expr>, computes: bool) -> Result<(), SqlError> {
         let table = self.lookup(&target.name)?;
         let scope = Scope::table(table, target)?;
         let mut binder = Binder::query(self, Some(&scope), "WHERE");
@@ -192,7 +203,8 @@ impl Engine {
         for (n,(t,_)) in path.parts.iter().enumerate() {
             lines.push(format!("  {} on {}",command,part(table,t,n,path.parts.len() > 1)));
         }
-        scan(self, lines, 6, table, &path, filter.as_ref(), target.only);
+        let depth = if computes { computed(lines,6,table,&path) } else { 6 };
+        scan(self, lines, depth, table, &path, filter.as_ref(), target.only);
         Ok(())
     }
 
@@ -201,8 +213,9 @@ impl Engine {
         let mut lines = Vec::new();
         match statement {
             Statement::Select(s) => self.plan(s, None, None)?.explain(self, &mut lines)?,
-            Statement::Update(s) => self.explain_target(&mut lines, "Update", &s.table, s.filter.as_ref())?,
-            Statement::Delete(s) => self.explain_target(&mut lines, "Delete", &s.table, s.filter.as_ref())?,
+            Statement::Update(s) => self.explain_target(&mut lines, "Update", &s.table, s.filter.as_ref(),
+                s.assignments.iter().any(|a| !matches!(a.value.kind,ExprKind::Column { .. })))?,
+            Statement::Delete(s) => self.explain_target(&mut lines, "Delete", &s.table, s.filter.as_ref(), false)?,
             Statement::Merge(s) => self.explain_merge(&mut lines, s)?,
             _ => return Err(SqlError::new("0A000", "unsupported EXPLAIN statement".to_string())),
         }

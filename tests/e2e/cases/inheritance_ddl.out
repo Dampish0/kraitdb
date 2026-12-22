@@ -1,0 +1,807 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE SCHEMA pr;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+SET client_min_messages = notice;
+--
+tag: SET
+
+=== #3 (line 5)
+SET search_path=pr;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE p(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+CREATE TABLE c(c int) INHERITS(p);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+CREATE TABLE g(d int) INHERITS(c);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+CREATE TABLE q(b int);
+--
+tag: CREATE TABLE
+
+=== #8 (line 11)
+ALTER TABLE c ADD COLUMN e int;
+--
+tag: ALTER TABLE
+
+=== #9 (line 12)
+ALTER TABLE p ADD COLUMN e int;
+--
+notice: NOTICE 00000 merging definition of column "e" for child "c"
+tag: ALTER TABLE
+
+=== #10 (line 13)
+ALTER TABLE p ADD COLUMN c text;
+--
+ERROR 42804 child table "c" has different type for column "c"
+
+=== #11 (line 14)
+ALTER TABLE p ADD COLUMN d int NOT NULL DEFAULT 3;
+--
+notice: NOTICE 00000 merging definition of column "d" for child "g"
+tag: ALTER TABLE
+
+=== #12 (line 15)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'g'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | f | "" | "" | 1 | f | NULL
+row: b | integer | f | "" | "" | 1 | f | NULL
+row: c | integer | f | "" | "" | 1 | f | NULL
+row: d | integer | f | "" | "" | 1 | t | NULL
+row: e | integer | f | "" | "" | 1 | f | NULL
+tag: SELECT 5
+
+=== #13 (line 16)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'g'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+tag: SELECT 0
+
+=== #14 (line 17)
+select attname,attinhcount,attislocal from pg_attribute where attrelid='g'::regclass and attnum>0 and not attisdropped order by attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: a | 1 | f
+row: b | 1 | f
+row: c | 1 | f
+row: d | 1 | t
+row: e | 1 | f
+tag: SELECT 5
+
+=== #15 (line 18)
+CREATE INDEX ON p(a);
+--
+tag: CREATE INDEX
+
+=== #16 (line 19)
+ALTER TABLE p ADD PRIMARY KEY (a);
+--
+tag: ALTER TABLE
+
+=== #17 (line 20)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'p'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | t | "" | "" | 0 | t | NULL
+row: b | integer | f | "" | "" | 0 | t | NULL
+row: e | integer | f | "" | "" | 0 | t | NULL
+row: d | integer | t | "" | "" | 0 | t | 3
+tag: SELECT 4
+
+=== #18 (line 21)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'p'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+row: p_pkey | p | 0 | t | t | t | PRIMARY KEY (a)
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'c'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | t | "" | "" | 1 | f | NULL
+row: b | integer | f | "" | "" | 1 | f | NULL
+row: c | integer | f | "" | "" | 0 | t | NULL
+row: e | integer | f | "" | "" | 1 | t | NULL
+row: d | integer | t | "" | "" | 1 | f | 3
+tag: SELECT 5
+
+=== #20 (line 23)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'c'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+tag: SELECT 0
+
+=== #21 (line 24)
+ALTER TABLE p ALTER COLUMN a DROP NOT NULL;
+--
+ERROR 42P16 column "a" is in a primary key
+
+=== #22 (line 25)
+ALTER TABLE ONLY p DROP CONSTRAINT p_pkey;
+--
+tag: ALTER TABLE
+
+=== #23 (line 26)
+ALTER TABLE p ADD CHECK (a > 0) NOT VALID;
+--
+tag: ALTER TABLE
+
+=== #24 (line 27)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'g'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | t | "" | "" | 1 | f | NULL
+row: b | integer | f | "" | "" | 1 | f | NULL
+row: c | integer | f | "" | "" | 1 | f | NULL
+row: d | integer | f | "" | "" | 1 | t | NULL
+row: e | integer | f | "" | "" | 1 | f | NULL
+tag: SELECT 5
+
+=== #25 (line 28)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'g'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+row: p_a_check | c | 1 | f | f | f | CHECK ((a > 0)) NOT VALID
+tag: SELECT 1
+
+=== #26 (line 29)
+ALTER TABLE ONLY p DROP CONSTRAINT p_a_check;
+--
+tag: ALTER TABLE
+
+=== #27 (line 30)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'c'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | t | "" | "" | 1 | f | NULL
+row: b | integer | f | "" | "" | 1 | f | NULL
+row: c | integer | f | "" | "" | 0 | t | NULL
+row: e | integer | f | "" | "" | 1 | t | NULL
+row: d | integer | t | "" | "" | 1 | f | 3
+tag: SELECT 5
+
+=== #28 (line 31)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'c'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+row: p_a_check | c | 0 | t | f | f | CHECK ((a > 0)) NOT VALID
+tag: SELECT 1
+
+=== #29 (line 32)
+ALTER TABLE ONLY p DROP COLUMN b;
+--
+tag: ALTER TABLE
+
+=== #30 (line 33)
+select attname,attinhcount,attislocal from pg_attribute where attrelid='c'::regclass and attnum>0 and not attisdropped order by attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: a | 1 | f
+row: b | 0 | t
+row: c | 0 | t
+row: e | 1 | t
+row: d | 1 | f
+tag: SELECT 5
+
+=== #31 (line 34)
+ALTER TABLE c ADD CONSTRAINT k CHECK (a < 100) ;
+--
+tag: ALTER TABLE
+
+=== #32 (line 35)
+ALTER TABLE p ADD CONSTRAINT k CHECK (a < 100) ;
+--
+notice: NOTICE 00000 merging constraint "k" with inherited definition
+tag: ALTER TABLE
+
+=== #33 (line 36)
+ALTER TABLE p ADD CONSTRAINT k2 CHECK (a < 200) NO INHERIT;
+--
+tag: ALTER TABLE
+
+=== #34 (line 37)
+ALTER TABLE c ADD CONSTRAINT k2 CHECK (a < 300);
+--
+tag: ALTER TABLE
+
+=== #35 (line 38)
+ALTER TABLE c ADD CONSTRAINT k3 CHECK (a < 300) NO INHERIT;
+--
+tag: ALTER TABLE
+
+=== #36 (line 39)
+ALTER TABLE p ADD CONSTRAINT k3 CHECK (a < 300);
+--
+ERROR 42P17 constraint "k3" conflicts with non-inherited constraint on relation "c"
+
+=== #37 (line 40)
+ALTER TABLE p ADD CONSTRAINT k2x CHECK (a < 200);
+--
+tag: ALTER TABLE
+
+=== #38 (line 41)
+select conrelid::regclass,conname,coninhcount,conislocal from pg_constraint where connamespace='pr'::regnamespace order by 1,2;
+--
+columns: conrelid (? 2205) | conname (name 19) | coninhcount (int2 21) | conislocal (bool 16)
+row: p | k | 0 | t
+row: p | k2 | 0 | t
+row: p | k2x | 0 | t
+row: c | k | 1 | t
+row: c | k2 | 0 | t
+row: c | k2x | 1 | f
+row: c | k3 | 0 | t
+row: c | p_a_check | 0 | t
+row: g | k | 1 | f
+row: g | k2 | 1 | f
+row: g | k2x | 1 | f
+row: g | p_a_check | 1 | f
+tag: SELECT 12
+
+=== #39 (line 43)
+DROP TABLE p;
+--
+ERROR 2BP01 cannot drop table p because other objects depend on it
+
+=== #40 (line 44)
+DROP TABLE c;
+--
+ERROR 2BP01 cannot drop table c because other objects depend on it
+
+=== #41 (line 45)
+DROP TABLE p, c;
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #42 (line 47)
+ALTER TABLE p RENAME COLUMN a TO c;
+--
+ERROR 42701 column "c" of relation "c" already exists
+
+=== #43 (line 48)
+ALTER TABLE p RENAME COLUMN a TO d;
+--
+ERROR 42701 column "d" of relation "c" already exists
+
+=== #44 (line 49)
+CREATE TABLE cc() INHERITS (p, q);
+--
+tag: CREATE TABLE
+
+=== #45 (line 50)
+CREATE TABLE q2(a int, zz int);
+--
+tag: CREATE TABLE
+
+=== #46 (line 51)
+CREATE TABLE mm() INHERITS(p,q2);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "a"
+tag: CREATE TABLE
+
+=== #47 (line 52)
+ALTER TABLE p RENAME COLUMN a TO aa;
+--
+ERROR 42P16 cannot rename inherited column "a"
+
+=== #48 (line 53)
+ALTER TABLE ONLY p ALTER COLUMN d SET DEFAULT 9;
+--
+tag: ALTER TABLE
+
+=== #49 (line 54)
+ALTER TABLE ONLY p ALTER COLUMN e SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #50 (line 55)
+select attrelid::regclass,attname,attnotnull from pg_attribute where attname='e' and attrelid::regclass::text in ('p','c','g') order by 1;
+--
+columns: attrelid (? 2205) | attname (name 19) | attnotnull (bool 16)
+row: p | e | t
+row: c | e | f
+row: g | e | f
+tag: SELECT 3
+
+=== #51 (line 57)
+CREATE TABLE lk (LIKE p INCLUDING ALL, own int) INHERITS (q2);
+--
+notice: NOTICE 00000 merging column "a" with inherited definition
+tag: CREATE TABLE
+
+=== #52 (line 58)
+CREATE TABLE ck (a int, CONSTRAINT k CHECK (a < 50)) INHERITS (p);
+--
+notice: NOTICE 00000 merging column "a" with inherited definition
+ERROR 42710 constraint "k" for relation "ck" already exists
+
+=== #53 (line 59)
+CREATE TABLE ck2 (a int, CONSTRAINT k CHECK (a < 100)) INHERITS (p);
+--
+notice: NOTICE 00000 merging column "a" with inherited definition
+notice: NOTICE 00000 merging constraint "k" with inherited definition
+tag: CREATE TABLE
+
+=== #54 (line 60)
+CREATE TABLE gen (a int, s int generated always as (a*2) stored, i int generated always as identity);
+--
+tag: CREATE TABLE
+
+=== #55 (line 61)
+CREATE TABLE genc (a int) INHERITS (gen);
+--
+notice: NOTICE 00000 merging column "a" with inherited definition
+tag: CREATE TABLE
+
+=== #56 (line 62)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'genc'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | f | "" | "" | 1 | t | NULL
+row: s | integer | f | s | "" | 1 | f | "(a * 2)"
+row: i | integer | t | "" | "" | 1 | f | NULL
+tag: SELECT 3
+
+=== #57 (line 63)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'genc'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+tag: SELECT 0
+
+=== #58 (line 64)
+CREATE TABLE genc2 (s int) INHERITS (gen);
+--
+notice: NOTICE 00000 moving and merging column "s" with inherited definition
+tag: CREATE TABLE
+
+=== #59 (line 65)
+CREATE TABLE genc3 (s int default 4) INHERITS (gen);
+--
+notice: NOTICE 00000 moving and merging column "s" with inherited definition
+ERROR 42611 column "s" inherits from generated column but specifies default
+
+=== #60 (line 66)
+CREATE TABLE genc4 (s int generated always as (a*3) stored) INHERITS (gen);
+--
+notice: NOTICE 00000 moving and merging column "s" with inherited definition
+tag: CREATE TABLE
+
+=== #61 (line 67)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, a.attidentity, a.attinhcount, a.attislocal, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'genc4'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attnotnull (bool 16) | attgenerated (char 18) | attidentity (char 18) | attinhcount (int2 21) | attislocal (bool 16) | pg_get_expr (text 25)
+row: a | integer | f | "" | "" | 1 | f | NULL
+row: s | integer | f | s | "" | 1 | t | "(a * 3)"
+row: i | integer | t | "" | "" | 1 | f | NULL
+tag: SELECT 3
+
+=== #62 (line 68)
+SELECT conname, contype, coninhcount, conislocal, convalidated, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'genc4'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | coninhcount (int2 21) | conislocal (bool 16) | convalidated (bool 16) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+tag: SELECT 0
+
+=== #63 (line 69)
+CREATE TABLE pn (a int) INHERITS ("nope".x);
+--
+ERROR 3F000 schema "nope" does not exist
+
+=== #64 (line 70)
+CREATE TEMP TABLE tt (a int);
+--
+tag: CREATE TABLE
+
+=== #65 (line 71)
+CREATE TABLE perm() INHERITS (tt);
+--
+ERROR 42809 cannot inherit from temporary relation "tt"
+
+=== #66 (line 72)
+CREATE TEMP TABLE tc() INHERITS (q2);
+--
+tag: CREATE TABLE
+
+=== #67 (line 73)
+CREATE TABLE seqp INHERITS (q2);
+--
+ERROR 42601 syntax error at or near "INHERITS" [position 19]
+
+=== #68 (line 74)
+CREATE TABLE IF NOT EXISTS cc() INHERITS (p, q);
+--
+notice: NOTICE 42P07 relation "cc" already exists, skipping
+tag: CREATE TABLE
+
+=== #69 (line 75)
+SELECT * FROM q2 *;
+--
+columns: a (int4 23) | zz (int4 23)
+tag: SELECT 0
+
+=== #70 (line 76)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #71 (line 77)
+LOCK TABLE q2, ONLY p IN SHARE MODE;
+--
+tag: LOCK TABLE
+transaction status: T
+
+=== #72 (line 78)
+SELECT relation::regclass, mode FROM pg_locks WHERE locktype = 'relation' AND relation >= 16384 AND mode = 'ShareLock' AND relation::regclass::text <> 'tc' ORDER BY relation;
+--
+columns: relation (? 2205) | mode (text 25)
+row: p | ShareLock
+row: q2 | ShareLock
+row: mm | ShareLock
+row: lk | ShareLock
+tag: SELECT 4
+transaction status: T
+
+=== #73 (line 79)
+COMMIT;
+--
+tag: COMMIT
+
+=== #74 (line 81)
+ALTER TABLE p ALTER COLUMN d TYPE bigint;
+--
+tag: ALTER TABLE
+
+=== #75 (line 82)
+ALTER TABLE p SET SCHEMA public;
+--
+tag: ALTER TABLE
+
+=== #76 (line 83)
+ALTER TABLE public.p SET SCHEMA pr;
+--
+tag: ALTER TABLE
+
+=== #77 (line 84)
+ALTER TABLE p OWNER TO rattledb;
+--
+tag: ALTER TABLE
+
+=== #78 (line 85)
+ALTER TABLE mm NO INHERIT p;
+--
+tag: ALTER TABLE
+
+=== #79 (line 86)
+select attname,attinhcount,attislocal from pg_attribute where attrelid='mm'::regclass and attnum>0 and not attisdropped order by attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: a | 1 | f
+row: e | 0 | t
+row: d | 0 | t
+row: zz | 1 | f
+tag: SELECT 4
+
+=== #80 (line 87)
+CREATE TABLE part (a int) PARTITION BY LIST(a);
+--
+tag: CREATE TABLE
+
+=== #81 (line 88)
+ALTER TABLE part INHERIT q2;
+--
+ERROR 42809 cannot change inheritance of partitioned table
+
+=== #82 (line 89)
+ALTER TABLE q2 INHERIT part;
+--
+ERROR 42809 cannot inherit from partitioned table "part"
+
+=== #83 (line 90)
+CREATE TABLE fkp(a int primary key);
+--
+tag: CREATE TABLE
+
+=== #84 (line 91)
+CREATE TABLE fkc() INHERITS (fkp);
+--
+tag: CREATE TABLE
+
+=== #85 (line 92)
+insert into fkc values (1);
+--
+tag: INSERT 0 1
+
+=== #86 (line 93)
+create table ref(a int references fkp);
+--
+tag: CREATE TABLE
+
+=== #87 (line 94)
+insert into ref values (1);
+--
+ERROR 23503 insert or update on table "ref" violates foreign key constraint "ref_a_fkey"
+
+=== #88 (line 95)
+CREATE VIEW pv AS SELECT * FROM q2;
+--
+tag: CREATE VIEW
+
+=== #89 (line 96)
+ALTER TABLE pv INHERIT q2;
+--
+ERROR 42809 ALTER action INHERIT cannot be performed on relation "pv"
+
+=== #90 (line 98)
+CREATE FUNCTION nop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #91 (line 99)
+CREATE TRIGGER t AFTER UPDATE ON fkc REFERENCING OLD TABLE AS o FOR EACH ROW EXECUTE FUNCTION nop();
+--
+ERROR 0A000 ROW triggers with transition tables are not supported on inheritance children
+
+=== #92 (line 100)
+CREATE TABLE lone (a int NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #93 (line 101)
+CREATE TRIGGER t AFTER UPDATE ON lone REFERENCING OLD TABLE AS o FOR EACH ROW EXECUTE FUNCTION nop();
+--
+tag: CREATE TRIGGER
+
+=== #94 (line 102)
+ALTER TABLE lone INHERIT fkp;
+--
+ERROR 0A000 trigger "t" prevents table "lone" from becoming an inheritance child
+
+=== #95 (line 103)
+ALTER TABLE part ATTACH PARTITION fkc FOR VALUES IN (1);
+--
+ERROR 42809 cannot attach inheritance child as partition
+
+=== #96 (line 104)
+ALTER TABLE part ATTACH PARTITION fkp FOR VALUES IN (1);
+--
+ERROR 42809 cannot attach inheritance parent as partition
+
+=== #97 (line 105)
+ALTER TABLE gen DROP COLUMN a;
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #98 (line 106)
+ALTER TABLE gen DROP COLUMN a CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: ALTER TABLE
+
+=== #99 (line 107)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'genc4'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: i | 1 | f
+tag: SELECT 1
+
+=== #100 (line 108)
+ALTER TABLE fkp ADD COLUMN n int GENERATED ALWAYS AS IDENTITY;
+--
+ERROR 42P16 cannot recursively add identity column to table that has child tables
+
+=== #101 (line 109)
+ALTER TABLE fkp ADD COLUMN s serial;
+--
+tag: ALTER TABLE
+
+=== #102 (line 110)
+ALTER TABLE fkp ADD COLUMN u int UNIQUE CHECK (u > 0) DEFAULT 5;
+--
+tag: ALTER TABLE
+
+=== #103 (line 111)
+SELECT * FROM fkc;
+--
+columns: a (int4 23) | s (int4 23) | u (int4 23)
+row: 1 | 1 | 5
+tag: SELECT 1
+
+=== #104 (line 112)
+INSERT INTO fkc VALUES (2, 2, 5) RETURNING *;
+--
+columns: a (int4 23) | s (int4 23) | u (int4 23)
+row: 2 | 2 | 5
+tag: INSERT 0 1
+
+=== #105 (line 113)
+SELECT conrelid::regclass, conname FROM pg_constraint WHERE conrelid IN ('fkp'::regclass, 'fkc'::regclass) ORDER BY 1, 2;
+--
+columns: conrelid (? 2205) | conname (name 19)
+row: fkp | fkp_pkey
+row: fkp | fkp_u_check
+row: fkp | fkp_u_key
+row: fkc | fkp_u_check
+tag: SELECT 4
+
+=== #106 (line 115)
+CREATE TABLE top (k int);
+--
+tag: CREATE TABLE
+
+=== #107 (line 116)
+CREATE TABLE l () INHERITS (top);
+--
+tag: CREATE TABLE
+
+=== #108 (line 117)
+CREATE TABLE r () INHERITS (top);
+--
+tag: CREATE TABLE
+
+=== #109 (line 118)
+CREATE TABLE bottom () INHERITS (l, r);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "k"
+tag: CREATE TABLE
+
+=== #110 (line 119)
+ALTER TABLE top ADD COLUMN m text;
+--
+notice: NOTICE 00000 merging definition of column "m" for child "bottom"
+tag: ALTER TABLE
+
+=== #111 (line 120)
+INSERT INTO bottom VALUES (1, 'one');
+--
+tag: INSERT 0 1
+
+=== #112 (line 121)
+SELECT * FROM top;
+--
+columns: k (int4 23) | m (text 25)
+row: 1 | one
+tag: SELECT 1
+
+=== #113 (line 122)
+ALTER TABLE l ADD COLUMN w int;
+--
+tag: ALTER TABLE
+
+=== #114 (line 123)
+ALTER TABLE top RENAME COLUMN m TO mm;
+--
+tag: ALTER TABLE
+
+=== #115 (line 124)
+ALTER TABLE l RENAME COLUMN mm TO z;
+--
+ERROR 42P16 cannot rename inherited column "mm"
+
+=== #116 (line 125)
+ALTER TABLE top ALTER COLUMN k TYPE bigint;
+--
+tag: ALTER TABLE
+
+=== #117 (line 126)
+ALTER TABLE top ADD CONSTRAINT kp CHECK (k > 0);
+--
+notice: NOTICE 00000 merging constraint "kp" with inherited definition
+tag: ALTER TABLE
+
+=== #118 (line 127)
+SELECT * FROM bottom;
+--
+columns: k (int8 20) | mm (text 25) | w (int4 23)
+row: 1 | one | NULL
+tag: SELECT 1
+
+=== #119 (line 128)
+SELECT conrelid::regclass, conname, coninhcount, conislocal FROM pg_constraint WHERE conname = 'kp' ORDER BY 1;
+--
+columns: conrelid (? 2205) | conname (name 19) | coninhcount (int2 21) | conislocal (bool 16)
+row: top | kp | 0 | t
+row: l | kp | 1 | f
+row: r | kp | 1 | f
+row: bottom | kp | 2 | f
+tag: SELECT 4
+
+=== #120 (line 129)
+ALTER TABLE bottom NO INHERIT l;
+--
+tag: ALTER TABLE
+
+=== #121 (line 130)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'bottom'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: k | 1 | f
+row: mm | 1 | f
+row: w | 0 | t
+tag: SELECT 3
+
+=== #122 (line 131)
+ALTER TABLE top DROP COLUMN mm;
+--
+tag: ALTER TABLE
+
+=== #123 (line 132)
+ALTER TABLE top DROP CONSTRAINT kp;
+--
+tag: ALTER TABLE
+
+=== #124 (line 133)
+SELECT * FROM bottom;
+--
+columns: k (int8 20) | w (int4 23)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #125 (line 134)
+CREATE VIEW on_bottom AS SELECT * FROM bottom;
+--
+tag: CREATE VIEW
+
+=== #126 (line 135)
+DROP TABLE top;
+--
+ERROR 2BP01 cannot drop table top because other objects depend on it
+
+=== #127 (line 136)
+DROP TABLE top CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP TABLE
+
+=== #128 (line 137)
+DROP TABLE l;
+--
+ERROR 42P01 table "l" does not exist
+
+=== #129 (line 139)
+CREATE SCHEMA pr2;
+--
+tag: CREATE SCHEMA
+
+=== #130 (line 140)
+CREATE TABLE pr2.far () INHERITS (q2);
+--
+tag: CREATE TABLE
+
+=== #131 (line 141)
+DROP SCHEMA pr;
+--
+ERROR 2BP01 cannot drop schema pr because other objects depend on it
+
+=== #132 (line 142)
+DROP SCHEMA pr2 CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table pr2.far
+tag: DROP SCHEMA
+
+=== #133 (line 143)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #134 (line 144)
+DROP SCHEMA pr CASCADE;
+--
+tag: DROP SCHEMA

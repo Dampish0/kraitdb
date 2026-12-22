@@ -7,7 +7,8 @@ use std::sync::{Arc,Mutex};
 #[derive(Default)]
 pub(super) struct Changes {
     pub results:BTreeMap<String,(Option<Vec<join::Slot>>,Vec<Row>)>,
-    pub prior:BTreeMap<u32,Vec<Row>>,
+    /// By table, and whether without those that inherit from it.
+    pub prior:BTreeMap<(u32,bool),Vec<Row>>,
 }
 
 /// The rows of a table that a statement writes, as they were before its first
@@ -40,7 +41,7 @@ pub(super) struct Images {
     pub single:bool,
     written:BTreeSet<u32>,
     /// With what the references ask for of the system columns.
-    made:BTreeMap<u32,(Image,u8)>,
+    made:BTreeMap<(u32,bool),(Image,u8)>,
 }
 
 impl Engine {
@@ -74,24 +75,25 @@ impl Engine {
         result
     }
 
-    pub(super) fn image(&self,oid:u32,system:u8) -> Result<Option<Image>,SqlError> {
+    /// The image of a table with, or for true without, those that inherit from it.
+    pub(super) fn image(&self,of:(u32,bool),system:u8) -> Result<Option<Image>,SqlError> {
         let mut images=self.images.try_borrow_mut().map_err(|_|no_transaction())?;
-        if !images.between || !images.written.contains(&oid) { return Ok(None); }
-        let made=images.made.entry(oid).or_default();
+        if !images.between || !images.written.contains(&of.0) { return Ok(None); }
+        let made=images.made.entry(of).or_default();
         made.1=made.1.max(system);
         Ok(Some(made.0.clone()))
     }
 
     /// Fill the images. The statement's first write follows.
     pub(super) fn take_images(&self) -> Result<(),SqlError> {
-        let images:Vec<_>=self.images.try_borrow().map_err(|_|no_transaction())?.made.iter().map(|(&oid,i)|(oid,i.clone())).collect();
-        for (oid,(image,system)) in images {
+        let images:Vec<_>=self.images.try_borrow().map_err(|_|no_transaction())?.made.iter().map(|(&of,i)|(of,i.clone())).collect();
+        for ((oid,only),(image,system)) in images {
             if image.rows()?.is_some() { continue; }
             let table=self.input_table(oid)?;
             let mut rows=Vec::new();
-            for part in self.leaves(table) {
+            for part in self.members(table,only) {
                 for (tid,mut row) in part.scan(&*self.tx()?,self.cancel.as_deref())? {
-                    system_columns::extend(&*self.tx()?,part,system,tid,&mut row)?;
+                    system_columns::extend(&*self.tx()?,part.table,system,tid,&mut row)?;
                     rows.push(row);
                 }
             }
@@ -154,12 +156,16 @@ impl Engine {
                         _=>return Err(no_transaction()),
                     };
                     for oid in self.family(self.writable(name)?) {
-                        if self.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&oid) { continue; }
-                        let mut rows = Vec::new();
-                        for part in self.leaves(self.trigger_table(oid)?) {
-                            rows.extend(part.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(_,r)|r));
+                        for only in [false,true] {
+                            if self.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&(oid,only)) { continue; }
+                            let table = self.trigger_table(oid)?;
+                            if only && !table.part.heirs { continue; }
+                            let mut rows = Vec::new();
+                            for part in self.members(table,only) {
+                                rows.extend(part.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(_,r)|r));
+                            }
+                            self.changes.get_mut().prior.insert((oid,only),rows);
                         }
-                        self.changes.get_mut().prior.insert(oid,rows);
                     }
                     let result = self.run(stmt)?;
                     self.publish_change(c,result.columns,result.typed_rows)?;

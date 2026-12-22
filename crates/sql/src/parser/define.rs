@@ -529,13 +529,17 @@ impl<'a> Parser<'a> {
         let mut table = CreateTable { name, if_not_exists, ..CreateTable::default() };
         self.expect(&TokenKind::LParen)?;
         if !self.eat(&TokenKind::RParen) { self.table_elements(&mut table)?; }
+        if self.eat_kw("inherits") {
+            self.expect(&TokenKind::LParen)?;
+            loop {
+                table.inherits.push(self.qualified_name()?);
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+        }
         table.partition = self.partition_by()?;
         table.parameters = self.table_parameters()?;
-        if let Some(w) = self.keyword() {
-            if matches!(w, "inherits" | "tablespace") {
-                return Err(unsupported("CREATE TABLE options", self.start()));
-            }
-        }
+        if self.is_kw("tablespace") { return Err(unsupported("CREATE TABLE options", self.start())); }
         Ok(table)
     }
 

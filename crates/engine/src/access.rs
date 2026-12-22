@@ -20,10 +20,13 @@ pub(super) struct Path<'a> {
     /// For a partitioned table, whose own storage is empty: the partitions
     /// that can hold a match, and how to read each.
     pub parts: Vec<(&'a Table, Path<'a>)>,
+    /// How the rows it reads become rows of the table that was named.
+    pub lens: inherit::Lens,
 }
 
 /// For every table that holds rows of `table`, an index led by column `slot`.
 pub(super) fn led<'a>(engine: &'a Engine, table: &'a Table, slot: usize, only: bool) -> Option<Vec<(&'a Table, &'a Index)>> {
+    if !only && table.part.heirs { return None; }
     let tables = if only { vec![table] } else { engine.leaves(table) };
     tables.into_iter().map(|t| t.indexes.iter().find(|x| !x.extra.invalid && x.extra.predicate.is_none() && x.extra.access.is_none() &&
         x.keys.first() == Some(&slot)).map(|x| (t,x))).collect()
@@ -174,6 +177,17 @@ impl<'a> Path<'a> {
     /// How to read `table`, with its partitions unless `only`. The rows of
     /// several partitions come in no order.
     pub fn over(engine: &Execution<'a>, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey], only: bool) -> Result<Path<'a>, SqlError> {
+        if !only && table.part.heirs {
+            let members = engine.engine.members(table,false);
+            if members.len() > 1 {
+                let mut parts = Vec::new();
+                for m in members {
+                    let filter = filter.map(|f| inherit::mapped(&m.lens,f));
+                    parts.push((m.table,Path { lens:m.lens,..Path::choose(engine,m.table,filter.as_ref(),&[]) }));
+                }
+                return Ok(Path { parts, ..Path::default() });
+            }
+        }
         if only || table.part.key.is_none() { return Ok(Path::choose(engine,table,filter,sort)); }
         let mut parts = Vec::new();
         for t in engine.engine.matching(engine,table,filter)? { parts.push((t,Path::choose(engine,t,filter,&[]))); }
@@ -297,7 +311,7 @@ impl<'a> Path<'a> {
             for (t,path) in parts {
                 path.read(engine, t, |tid, row| {
                     engine.check_cancel()?;
-                    rows.push((t, tid, row));
+                    rows.push((t, tid, inherit::through(&path.lens,row)));
                     Ok(true)
                 })?;
             }
@@ -307,7 +321,7 @@ impl<'a> Path<'a> {
         for (t,path) in parts {
             let mut more = true;
             path.read(engine, t, |tid, row| {
-                more = visit(t, tid, row)?;
+                more = visit(t, tid, inherit::through(&path.lens,row))?;
                 Ok(more)
             })?;
             if !more { break; }

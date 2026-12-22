@@ -322,10 +322,10 @@ impl Engine {
             if let (false,Some((oid,t))) = (locked,tid) {
                 locked = true;
                 let events = actions.get(kind).and_then(Option::as_ref).ok_or_else(no_transaction)?;
-                let stored = if plan.table.view.is_some() { events.stored(self)? } else { self.leaves(&plan.table) };
+                let stored = if plan.table.view.is_some() { events.stored(self)? } else { self.members(&plan.table,false) };
                 let key_change = match action {
-                    Action::Update(set) => stored.iter().flat_map(|t|&t.indexes).any(|ix|
-                        ix.unique() && ix.eligible() && set.iter().any(|(c,_)| events.beneath(*c).map_or(false,|c| ix.keys.contains(&c)))),
+                    Action::Update(set) => stored.iter().any(|m| m.table.indexes.iter().any(|ix|
+                        ix.unique() && ix.eligible() && set.iter().any(|(c,_)| events.beneath(*c).map_or(false,|c| ix.keys.contains(&m.slot(c)))))),
                     _ => true,
                 };
                 let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
@@ -335,7 +335,7 @@ impl Engine {
                 let slot = state.targets.get_mut(i).ok_or_else(no_transaction)?;
                 slot.0 = Some((oid,id));
                 if let Some(newer) = replacement {
-                    let Some(newer) = events.shown(self,newer)? else { return Ok(false); };
+                    let Some(newer) = events.shown(self,oid,newer)? else { return Ok(false); };
                     slot.1 = newer.clone();
                     if let Some(f) = &state.select {
                         if !f.passes(self,&newer)? { return Ok(false); }
@@ -436,8 +436,8 @@ impl Engine {
                 }
             } else {
                 let mut rows = Vec::new();
-                for part in if s.table.only { vec![table] } else { self.leaves(table) } {
-                    rows.extend(part.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(t,r)|(Some((part.oid,t)),r)));
+                for part in self.members(table,s.table.only) {
+                    rows.extend(part.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(t,r)|(Some((part.table.oid,t)),r)));
                 }
                 rows
             };
