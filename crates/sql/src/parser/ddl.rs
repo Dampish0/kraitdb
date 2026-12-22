@@ -228,6 +228,11 @@ impl<'a> Parser<'a> {
             let concurrently = self.eat_kw("concurrently");
             if !concurrently { self.eat_kw("finalize"); }
             Alter::Detach(name,concurrently)
+        } else if self.eat_kw("inherit") {
+            Alter::Inherit(self.qualified_name()?)
+        } else if self.is_kw("no") && self.is_kw_n(1,"inherit") {
+            self.bump(); self.bump();
+            Alter::NoInherit(self.qualified_name()?)
         } else if self.eat_kw("validate") {
             self.expect_kw("constraint")?;
             Alter::Validate(self.col_id()?)

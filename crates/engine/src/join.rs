@@ -347,9 +347,9 @@ enum Source {
     Changed(String),
     /// A transition table of the running trigger.
     Transition(String),
-    Prior(u32,u32,u8),
+    Prior(u32,u32,u8,bool),
     /// A table that the statement is writing, as it was before.
-    Before(u32,u32,u8,changes::Image),
+    Before(u32,u32,u8,changes::Image,bool),
     Sequence(u32),
     Function(srf::Zip),
     Lateral(Box<query::Plan>),
@@ -487,11 +487,12 @@ impl Source {
         }
         // A partitioned table has no rows of its own.
         let empty = r.only && t.part.key.is_some();
-        if !empty && engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&t.oid) {
-            return Ok((scope,Source::Prior(t.oid,engine.relation_role(),system)));
+        let only = r.only && t.part.heirs;
+        if !empty && engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&(t.oid,only)) {
+            return Ok((scope,Source::Prior(t.oid,engine.relation_role(),system,only)));
         }
-        if let Some(image) = if empty { None } else { engine.image(t.oid,system)? } {
-            return Ok((scope,Source::Before(t.oid,engine.relation_role(),system,image)));
+        if let Some(image) = if empty { None } else { engine.image((t.oid,only),system)? } {
+            return Ok((scope,Source::Before(t.oid,engine.relation_role(),system,image,only)));
         }
         Ok((scope,Source::Table(t.oid,engine.relation_role(),system,r.only)))
     }
@@ -537,11 +538,11 @@ impl Source {
                 Ok(frame.results.get(name).ok_or_else(no_transaction)?.1.clone())
             }
             Source::Transition(name) => engine.engine.transitions.rows(name),
-            Source::Prior(id,who,system) => {
+            Source::Prior(id,who,system,only) => {
                 let db = engine.engine;
                 let table = db.input_table(*id)?;
                 let filter = db.row_filter_as(table,"select",false,*who)?;
-                let prior = db.changes.try_borrow().map_err(|_|no_transaction())?.prior.get(id).ok_or_else(no_transaction)?.clone();
+                let prior = db.changes.try_borrow().map_err(|_|no_transaction())?.prior.get(&(*id,*only)).ok_or_else(no_transaction)?.clone();
                 let mut rows = Vec::new();
                 for row in prior {
                     db.check_cancel()?;
@@ -561,8 +562,8 @@ impl Source {
             Source::Function(f) => f.rows(engine,outer),
             Source::Lateral(plan) => plan.execute(engine,outer),
             Source::Cte(id) => engine.cte(*id),
-            Source::Before(id,who,system,image) => {
-                let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system,false).rows(engine,outer); };
+            Source::Before(id,who,system,image,only) => {
+                let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system,*only).rows(engine,outer); };
                 let db = engine.engine;
                 let table = db.input_table(*id)?;
                 let filter = db.row_filter_as(table,"select",false,*who)?;
@@ -588,12 +589,12 @@ impl Source {
                     return Ok(rows);
                 }
                 let filter=db.row_filter_as(table,"select",false,*who)?;
-                for part in if *only { vec![table] } else { db.leaves(table) } {
+                for part in db.members(table,*only) {
                     let stored = part.scan(&db.tx()?, db.cancel.as_deref())?;
                     for (tid, mut row) in stored {
                         db.check_cancel()?;
                         if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
-                        system_columns::extend(&db.tx()?,part,*system,tid,&mut row)?;
+                        system_columns::extend(&db.tx()?,part.table,*system,tid,&mut row)?;
                         engine.charge(&row)?;
                         rows.push(row);
                     }
@@ -1095,7 +1096,7 @@ impl Input {
             if let Some((id,only)) = read {
                 if *id >= 16384 {
                     let table = db.input_table(*id)?;
-                    for t in if only { vec![table] } else { db.tree(table) } { db.tx()?.relation(t.oid,locks::ACCESS,locks::WAIT,&t.name)?; }
+                    for t in db.below(table,only) { db.tx()?.relation(t.oid,locks::ACCESS,locks::WAIT,&t.name)?; }
                 }
             }
         }

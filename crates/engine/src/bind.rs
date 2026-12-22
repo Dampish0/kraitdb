@@ -908,8 +908,8 @@ impl<'a> Binder<'a> {
                     found = Some(oid);
                 }
             }
-            // A partitioned table's rows each know their partition.
-            let varies = |oid| self.engine.map_or(false,|db| db.tables.values().any(|t| t.oid == oid && t.part.key.is_some()));
+            // The rows of a table with others below it each know their own.
+            let varies = |oid| self.engine.map_or(false,|db| db.tables.values().any(|t| t.oid == oid && (t.part.key.is_some() || t.part.heirs)));
             if let Some(oid) = found.filter(|&oid| !varies(oid)) {
                 let v = Bound::new(Kind::Const(Value::Int8(i64::from(oid))),Type::Int8,at);
                 return Ok(Bound::new(Kind::Call("cast_oid".to_string(),vec![v]),Type::Int8,at));

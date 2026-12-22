@@ -169,7 +169,7 @@ this order. It is written only when a flag is set.
 |---:|---|
 | 1 | Unlogged; no data |
 | 2 | Clustered: u16 position of that index in the index list |
-| 4 | Partitioning; see [partitioning.md](partitioning.md) |
+| 4 | Partitioning or inheritance; see [partitioning.md](partitioning.md) and [inheritance.md](inheritance.md#stored-form) |
 | 8 | Storage parameters: counted (name, value) texts, in order |
 | 16 | Replica identity: `f`, `n` or `i`, then the u16 index position plus one, or 0 |
 | 32 | For each column its storage byte, its compression byte (0 is the default of the type) and counted (name, value) options; then for each constraint whether it is `NO INHERIT` |

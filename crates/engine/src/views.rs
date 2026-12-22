@@ -680,7 +680,9 @@ fn simple(s: &Select) -> bool {
 /// runs in the input namespace of each view, including hidden columns.
 pub(super) struct Route {
     pub base: Box<trigger::Events>,
-    oid: u32,
+    pub oid: u32,
+    /// The view selects from ONLY the table.
+    only: bool,
     pub projection: Projection,
     policies: Vec<policies::Filter>,
     /// The base table's column behind each of the view's, if it is one.
@@ -768,6 +770,7 @@ impl Engine {
         if op == "INSERT" { written.extend(table.columns.iter().enumerate().filter(|(_,c)| c.default.is_some()).map(|(i,_)| i)); }
         let mut changed = cols.to_vec();
         let mut who=self.uid();
+        let mut only=false;
         while let Some(v) = &table.view {
             if v.materialized {
                 return Err(SqlError::new("42809",format!("cannot change materialized view \"{}\"",table.name)));
@@ -776,6 +779,7 @@ impl Engine {
             who=self.view_principal(table.oid,v)?;
             let s=v.query(self)?;
             let source = v.dependencies.first().filter(|_| simple(&s));
+            only=s.from.first().map_or(false,|f| f.first.only);
             let plan = match source {
                 Some(id) => {
                     let input=self.trigger_table(*id)?;
@@ -845,7 +849,7 @@ impl Engine {
         let protected=self.protected_as(&table,who) || self.protected(&table);
         let base = Box::new(self.table_events(&table,op,&changed,None,who,selected)?);
         let projection=Projection { layers,protected };
-        Ok(Route { base,oid: table.oid,projection,mapping,defaults,policies,written })
+        Ok(Route { base,oid: table.oid,only,projection,mapping,defaults,policies,written })
     }
 
 }
@@ -889,15 +893,16 @@ impl Route {
         let mut rows = Vec::new();
         for part in self.stored(db)? {
             for (tid,row) in part.scan(&db.tx()?,db.cancel.as_deref())? {
-                if let Some(r) = self.shown(db,row)? { rows.push((Some((part.oid,tid)),r)); }
+                if let Some(r) = self.shown(db,row)? { rows.push((Some((part.table.oid,tid)),r)); }
             }
         }
         Ok(rows)
     }
 
-    /// The tables that store the view's rows: one, or its partitions.
-    pub fn stored<'a>(&self, db: &'a Engine) -> Result<Vec<&'a Table>,SqlError> {
-        Ok(db.leaves(db.trigger_table(self.oid)?))
+    /// The tables that store the view's rows: one, or its partitions, or
+    /// also those that inherit from it.
+    pub fn stored<'a>(&self, db: &'a Engine) -> Result<Vec<inherit::Member<'a>>,SqlError> {
+        Ok(db.members(db.trigger_table(self.oid)?,self.only))
     }
 
     /// The view's row for a stored one, unless the view leaves it out.
@@ -921,7 +926,10 @@ impl Route {
     }
 
     pub fn apply(&mut self, db: &mut Engine, tid: Option<partitions::Spot>, new: Option<&mut Row>) -> Result<bool,SqlError> {
-        let old = match tid { Some((oid,id)) => db.tx()?.get(oid,id)?, None => None };
+        let old = match tid { Some((oid,id)) => {
+                let row = db.tx()?.get(oid,id)?;
+                match row { Some(row) => Some(db.seen(self.oid,oid,row)?), None => None }
+            }, None => None };
         let mut replacement = None;
         if let Some(values) = new.as_ref() {
             let mut row = match &old {

@@ -48,6 +48,20 @@ pub(super) struct Part {
     pub key: Option<Key>,
     /// Set for a partition: its parent and its bound.
     pub parent: Option<(u32,Span)>,
+    /// The tables that it `INHERITS`, in order. None of these goes with a
+    /// key or a parent.
+    pub inherits: Vec<u32>,
+    /// Whether tables inherit from it, or once did.
+    pub heirs: bool,
+    /// The columns and the constraints that it only has from its parents.
+    pub handed: BTreeSet<String>,
+    pub rules: BTreeSet<String>,
+}
+
+impl Part {
+    pub fn plain(&self) -> bool {
+        self.key.is_none() && self.parent.is_none() && self.inherits.is_empty() && !self.heirs
+    }
 }
 
 /// A bound in the byte order of the key's btree operator class.
@@ -629,8 +643,15 @@ impl Engine {
 
     /// Every table with rows that writing `t` can change or show.
     pub(super) fn family(&self, t: &Table) -> Vec<u32> {
-        if t.part.key.is_none() && t.part.parent.is_none() { return vec![t.oid]; }
-        self.tree(t).into_iter().chain(self.above(t)).map(|t| t.oid).collect()
+        if t.part.plain() { return vec![t.oid]; }
+        let mut all: Vec<u32> = self.below(t,false).into_iter().chain(self.above(t)).map(|t| t.oid).collect();
+        // A child may have other parents.
+        for oid in all.clone() {
+            if let Ok(t) = self.trigger_table(oid) { all.extend(self.ancestors(t)); }
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// The error for a row that is not the partition's.

@@ -86,8 +86,9 @@ impl Engine {
         match source {
             sql::CopySource::Query(q) => self.select(q),
             sql::CopySource::Table(name, list) => {
+                let only = self.lookup(name)?.part.heirs;
                 let mut query = Select::default();
-                let first = sql::TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None, system_columns:0, known: Vec::new(), only: false, nested: None };
+                let first = sql::TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None, system_columns:0, known: Vec::new(), only, nested: None };
                 query.from.push(sql::FromItem { first, joins: Vec::new() });
                 let table = self.lookup(name)?;
                 if table.part.key.is_some() {

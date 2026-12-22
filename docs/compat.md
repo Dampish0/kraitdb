@@ -36,6 +36,15 @@ CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
 skips the row.
 
+## Table inheritance
+
+[Inheritance](inheritance.md) (`INHERITS`, `ALTER TABLE ... [NO] INHERIT`,
+`ONLY`, merged columns and constraints, the cascade of ALTER TABLE and DROP
+TABLE) matches PostgreSQL 17 in two e2e files, `inheritance` (184
+statements) and `inheritance_ddl` (134). Known differences: rattleDB takes
+no shared locks on temporary children, so `pg_locks` lists none; the rest
+are in [inheritance.md](inheritance.md#differences).
+
 ## ORM catalog queries and time zones
 
 [Qualified names](query.md#qualified-names) (`schema.table.column`,

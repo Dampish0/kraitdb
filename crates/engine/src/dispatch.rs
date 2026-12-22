@@ -173,10 +173,10 @@ impl Engine {
             Statement::Call(expr) => self.call(expr),
             Statement::LockTable(names,mode,nowait) => {
                 if !self.explicit { return Err(SqlError::new("25P01","LOCK TABLE can only be used in transaction blocks".to_string())); }
-                for n in names {
+                for (n,only) in names {
                     let t = self.lookup(n)?;
                     self.table_right(t,if *mode == 0 { "select" } else { "update" },&[])?;
-                    self.tx()?.relation(t.oid,*mode,u8::from(*nowait),&t.name)?;
+                    for t in self.below(t,*only) { self.tx()?.relation(t.oid,*mode,u8::from(*nowait),&t.name)?; }
                 }
                 Ok(QueryResult::command("LOCK TABLE".to_string()))
             }

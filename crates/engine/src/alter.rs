@@ -40,7 +40,11 @@ impl Engine {
                 return Err(e);
             }
         }
+        let named: BTreeSet<u32> = names.iter().filter_map(|n| self.ddl_table(n).ok()).map(|t| t.oid).collect();
         let names = &self.with_partitions(names,|n| only.get(n) == Some(&true));
+        // The right to truncate a table covers the tables below it.
+        let covered: BTreeSet<u32> = names.iter().filter_map(|n| self.ddl_table(n).ok()).map(|t| t.oid)
+            .filter(|oid| !named.contains(oid)).collect();
         let expanded = self.truncate_tables(names,cascade)?;
         let result = QueryResult::command(String::from("TRUNCATE TABLE"));
         for child in expanded.iter().skip(names.len()) {
@@ -56,7 +60,7 @@ impl Engine {
             if t.kind() != "table" {
                 return Err(SqlError::new("42809",format!("\"{}\" is not a table",t.name)));
             }
-            self.require(t.oid,"table",&t.name,"truncate")?;
+            if !covered.contains(&t.oid) { self.require(t.oid,"table",&t.name,"truncate")?; }
         }
         // BEFORE triggers can have nontransactional effects (e.g. nextval).
         // Validate the entire cascade before starting any trigger queue.
@@ -88,13 +92,15 @@ impl Engine {
     }
 
     /// The actions that only some kinds of relation take.
-    fn alter_kind(&self, name: &QualifiedName, action: &Alter) -> Result<(), SqlError> {
+    pub(super) fn alter_kind(&self, name: &QualifiedName, action: &Alter) -> Result<(), SqlError> {
         let what = match action {
             Alter::Persistence(false) => "SET LOGGED",
             Alter::Persistence(true) => "SET UNLOGGED",
             Alter::Cluster(Some(_)) => "CLUSTER ON",
             Alter::Cluster(None) => "SET WITHOUT CLUSTER",
             Alter::UsingIndex { .. } => "ADD CONSTRAINT",
+            Alter::Inherit(_) => "INHERIT",
+            Alter::NoInherit(_) => "NO INHERIT",
             _ => return Ok(()),
         };
         let schema = self.resolve_schema(name);
@@ -178,7 +184,7 @@ impl Engine {
         }
         match action {
             Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) |
-                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(..) | Alter::AttachIndex(_) => return Err(no_transaction()),
+                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(..) | Alter::AttachIndex(_) | Alter::Inherit(_) | Alter::NoInherit(_) => return Err(no_transaction()),
             Alter::ColumnType(id,ty,using,collation) => self.change_type(&mut table,id,ty,using.as_ref(),collation.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {
@@ -257,8 +263,9 @@ impl Engine {
                 let i = table.required_column(&id.name)?;
                 let c = table.columns.get(i).ok_or_else(no_transaction)?;
                 if !set && (table.primary_key.contains(&i) || c.identity.is_some()) {
-                    let why = if c.identity.is_some() { "an identity column" } else { "in a primary key" };
-                    return Err(SqlError::new("42P16",format!("column \"{}\" of relation \"{}\" is {}",id.name,table.name,why)));
+                    return Err(SqlError::new("42P16",if c.identity.is_some() {
+                        format!("column \"{}\" of relation \"{}\" is an identity column",id.name,table.name)
+                    } else { format!("column \"{}\" is in a primary key",id.name) }));
                 }
                 if *set && table.scan(&self.tx()?,self.cancel.as_deref())?.iter().any(|(_,row)| row.get(i).map_or(true,Value::is_null)) {
                     return Err(table.contains_null(&id.name));
@@ -442,6 +449,7 @@ impl Engine {
             }
         }
         table.rebind()?;
+        table.tidy();
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.remove(&old_key);
         self.tables.insert(table.key(), table);
