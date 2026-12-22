@@ -270,12 +270,14 @@ def objects(root):
         query(c, """create table keyed(id int primary key); insert into keyed values (1),(2);
                    create table split(id int, k text, r int references keyed, primary key(id,k)) partition by range(id);
                    create table split_low partition of split for values from (minvalue) to (10);
-                   create table split_mid partition of split for values from (10) to (20) partition by list(lower(k));
-                   create table split_mid_a partition of split_mid for values in ('a',null);
+                   create table split_mid partition of split for values from (10) to (20) partition by list(k);
+                   create table split_mid_a partition of split_mid for values in ('a','A');
                    create table split_rest partition of split default;
                    create table split_new(id int not null, k text not null, r int);
                    insert into split_new values (30,'new',1);
                    alter table split attach partition split_new for values from (30) to (40);
+                   create table folded(k text) partition by list(lower(k));
+                   create table folded_a partition of folded for values in ('a',null);
                    create table split_gone partition of split for values from (50) to (60);
                    alter table split detach partition split_gone;
                    create index split_r on split(r);
@@ -334,10 +336,13 @@ def objects(root):
         assert query(c, "select count(*) from pg_inherits where inhparent = 'split_r'::regclass").rows == [["4"]]
         error(c, "insert into split values (13,'b',1)", "23514")
         error(c, "insert into split values (2,'x',9)", "23503")
+        assert query(c, "insert into folded values ('A'),(null) returning tableoid::regclass::text").rows == [["folded_a"],["folded_a"]]
+        error(c, "insert into folded values ('b')", "23514")
         error(c, "insert into split values (1,'x',1)", "23505")
         error(c, "insert into refers values (30,'gone')", "23503")
         error(c, "drop index split_low_r_idx", "2BP01")
-        query(c, "delete from split where id = 11; insert into split_gone values (1,'free',7)")
+        query(c, "delete from split where id = 11; insert into split_gone values (1,'free',null)")
+        error(c, "insert into split_gone values (2,'free',7)", "23503")
         assert query(c, "table refers").rows == [["1","x"]]
         assert query(c, "select n::text from names where n = 'aLiCe'").rows == [["Alice"]]
         query(c, "insert into articles values (4,'Another cat'); set enable_seqscan = off")
