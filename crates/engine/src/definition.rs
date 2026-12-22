@@ -61,6 +61,11 @@ impl Namespace {
 }
 const INDEX_VERSION: u8 = 1;
 
+/// The table record's optional trailer and its flags.
+const TRAILER_VERSION: u8 = 1;
+const UNLOGGED: u8 = 1;
+const CLUSTERED: u8 = 2;
+
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
 }
@@ -266,6 +271,12 @@ impl Table {
             w.0.extend_from_slice(&oid.to_le_bytes());
             w.short(*n)?;
             w.text(comment)?;
+        }
+        let clustered = self.indexes.iter().position(|x| x.extra.clustered);
+        let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 };
+        if flags != 0 {
+            w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
+            if let Some(position) = clustered { w.short(position)?; }
         }
         tx.catalog_put(self.oid, &w.0)
     }
@@ -576,7 +587,7 @@ impl<'a> Reader<'a> {
             }
             primary_key.push(i);
         }
-        let mut base = Table { view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
+        let mut base = Table { unlogged:false, view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
             comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new() };
         base.bind_generated().map_err(|_|invalid())?;
         let mut indexes = Vec::new();
@@ -710,8 +721,21 @@ impl<'a> Reader<'a> {
                 if comments.insert((relation,ordinal),self.text()?).is_some() { return Err(invalid()); }
             }
         }
+        // An optional trailer, written only when a table is not the default:
+        // its version, flags, and the position of the clustering index.
+        let mut unlogged = false;
+        if version >= 5 && !self.0.is_empty() {
+            if self.byte()? != TRAILER_VERSION { return Err(invalid()); }
+            let flags = self.byte()?;
+            if flags & !(UNLOGGED | CLUSTERED) != 0 { return Err(invalid()); }
+            unlogged = flags & UNLOGGED != 0;
+            if flags & CLUSTERED != 0 {
+                let position = self.short()?;
+                indexes.get_mut(position).ok_or_else(invalid)?.extra.clustered = true;
+            }
+        }
         if !self.0.is_empty() || (base.primary_key.is_empty() && base.key_name.is_some()) { return Err(invalid()); }
-        Ok((Table { rules, schema, owner, comments, indexes, ..base },old_keys))
+        Ok((Table { unlogged, rules, schema, owner, comments, indexes, ..base },old_keys))
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {

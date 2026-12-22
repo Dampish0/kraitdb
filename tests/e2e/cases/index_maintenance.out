@@ -1,0 +1,681 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_index CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w18_index;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path TO w18_index;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE a(x int PRIMARY KEY, y text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+INSERT INTO a VALUES (1,'a'),(2,'b');
+--
+tag: INSERT 0 2
+
+=== #6 (line 8)
+CREATE INDEX CONCURRENTLY ON a(y);
+--
+tag: CREATE INDEX
+
+=== #7 (line 9)
+CREATE INDEX CONCURRENTLY IF NOT EXISTS a_y_idx ON a(y);
+--
+notice: NOTICE 42P07 relation "a_y_idx" already exists, skipping
+tag: CREATE INDEX
+
+=== #8 (line 10)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #9 (line 11)
+CREATE INDEX CONCURRENTLY ON a(y);
+--
+ERROR 25001 CREATE INDEX CONCURRENTLY cannot run inside a transaction block
+transaction status: E
+
+=== #10 (line 12)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #11 (line 13)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #12 (line 14)
+CREATE UNIQUE INDEX CONCURRENTLY i2 ON a(y);
+--
+ERROR 25001 CREATE INDEX CONCURRENTLY cannot run inside a transaction block
+transaction status: E
+
+=== #13 (line 15)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #14 (line 16)
+DROP INDEX CONCURRENTLY a_y_idx;
+--
+tag: DROP INDEX
+
+=== #15 (line 17)
+DROP INDEX CONCURRENTLY IF EXISTS nope;
+--
+notice: NOTICE 00000 index "nope" does not exist, skipping
+tag: DROP INDEX
+
+=== #16 (line 18)
+CREATE INDEX i3 ON a(y);
+--
+tag: CREATE INDEX
+
+=== #17 (line 19)
+CREATE INDEX i4 ON a(y);
+--
+tag: CREATE INDEX
+
+=== #18 (line 20)
+DROP INDEX CONCURRENTLY i3, i4;
+--
+ERROR 0A000 DROP INDEX CONCURRENTLY does not support dropping multiple objects
+
+=== #19 (line 21)
+DROP INDEX CONCURRENTLY i3 CASCADE;
+--
+ERROR 0A000 DROP INDEX CONCURRENTLY does not support CASCADE
+
+=== #20 (line 22)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #21 (line 23)
+DROP INDEX CONCURRENTLY i3;
+--
+ERROR 25001 DROP INDEX CONCURRENTLY cannot run inside a transaction block
+transaction status: E
+
+=== #22 (line 24)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #23 (line 25)
+DROP INDEX CONCURRENTLY a_pkey;
+--
+ERROR 2BP01 cannot drop index a_pkey because constraint a_pkey on table a requires it
+
+=== #24 (line 26)
+REINDEX INDEX i3;
+--
+tag: REINDEX
+
+=== #25 (line 27)
+REINDEX TABLE a;
+--
+tag: REINDEX
+
+=== #26 (line 28)
+REINDEX SCHEMA w18_index;
+--
+tag: REINDEX
+
+=== #27 (line 29)
+REINDEX (VERBOSE false) TABLE a;
+--
+tag: REINDEX
+
+=== #28 (line 30)
+REINDEX (CONCURRENTLY) TABLE a;
+--
+tag: REINDEX
+
+=== #29 (line 31)
+REINDEX TABLE CONCURRENTLY a;
+--
+tag: REINDEX
+
+=== #30 (line 32)
+REINDEX INDEX CONCURRENTLY i3;
+--
+tag: REINDEX
+
+=== #31 (line 33)
+REINDEX (foo) TABLE a;
+--
+ERROR 42601 unrecognized REINDEX option "foo" [position 10]
+
+=== #32 (line 34)
+REINDEX DATABASE nope;
+--
+ERROR 0A000 can only reindex the currently open database
+
+=== #33 (line 35)
+REINDEX SYSTEM CONCURRENTLY;
+--
+ERROR 0A000 cannot reindex system catalogs concurrently
+
+=== #34 (line 36)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #35 (line 37)
+REINDEX TABLE a;
+--
+tag: REINDEX
+transaction status: T
+
+=== #36 (line 38)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #37 (line 39)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #38 (line 40)
+REINDEX TABLE CONCURRENTLY a;
+--
+ERROR 25001 REINDEX CONCURRENTLY cannot run inside a transaction block
+transaction status: E
+
+=== #39 (line 41)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #40 (line 42)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #41 (line 43)
+REINDEX SCHEMA w18_index;
+--
+ERROR 25001 REINDEX SCHEMA cannot run inside a transaction block
+transaction status: E
+
+=== #42 (line 44)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #43 (line 45)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #44 (line 46)
+REINDEX DATABASE;
+--
+ERROR 25001 REINDEX DATABASE cannot run inside a transaction block
+transaction status: E
+
+=== #45 (line 47)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #46 (line 48)
+CREATE TABLE noidx(z int);
+--
+tag: CREATE TABLE
+
+=== #47 (line 49)
+REINDEX TABLE noidx;
+--
+notice: NOTICE 00000 table "noidx" has no indexes to reindex
+tag: REINDEX
+
+=== #48 (line 50)
+REINDEX TABLE CONCURRENTLY noidx;
+--
+notice: NOTICE 00000 table "noidx" has no indexes that can be reindexed concurrently
+tag: REINDEX
+
+=== #49 (line 51)
+REINDEX TABLE nope;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #50 (line 52)
+REINDEX INDEX nope;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #51 (line 53)
+REINDEX INDEX a;
+--
+ERROR 42809 "a" is not an index
+
+=== #52 (line 54)
+REINDEX TABLE i3;
+--
+ERROR 42809 "i3" is not a table or materialized view
+
+=== #53 (line 55)
+REINDEX SCHEMA nope;
+--
+ERROR 3F000 schema "nope" does not exist
+
+=== #54 (line 56)
+REINDEX TABLE CONCURRENTLY pg_class;
+--
+ERROR 0A000 cannot reindex system catalogs concurrently
+
+=== #55 (line 57)
+DO $$ BEGIN REINDEX SCHEMA w18_index; END $$;
+--
+ERROR 25001 REINDEX SCHEMA cannot be executed from a function
+
+=== #56 (line 58)
+DO $$ BEGIN REINDEX TABLE a; END $$;
+--
+tag: DO
+
+=== #57 (line 59)
+SELECT * FROM a WHERE y = 'b';
+--
+columns: x (int4 23) | y (text 25)
+row: 2 | b
+tag: SELECT 1
+
+=== #58 (line 61)
+CREATE TABLE t(a int, b int, c text);
+--
+tag: CREATE TABLE
+
+=== #59 (line 62)
+CREATE TABLE o(a int);
+--
+tag: CREATE TABLE
+
+=== #60 (line 63)
+CREATE VIEW v AS SELECT 1 AS a;
+--
+tag: CREATE VIEW
+
+=== #61 (line 64)
+CREATE UNIQUE INDEX ia ON t(a);
+--
+tag: CREATE INDEX
+
+=== #62 (line 65)
+CREATE INDEX ib ON t(b);
+--
+tag: CREATE INDEX
+
+=== #63 (line 66)
+CREATE UNIQUE INDEX iexpr ON t((a+1));
+--
+tag: CREATE INDEX
+
+=== #64 (line 67)
+CREATE UNIQUE INDEX ipart ON t(a) WHERE a > 0;
+--
+tag: CREATE INDEX
+
+=== #65 (line 68)
+CREATE UNIQUE INDEX idesc ON t(a DESC);
+--
+tag: CREATE INDEX
+
+=== #66 (line 69)
+CREATE UNIQUE INDEX inf ON t(b, a NULLS FIRST);
+--
+tag: CREATE INDEX
+
+=== #67 (line 70)
+CREATE INDEX ihash ON t USING hash (a);
+--
+tag: CREATE INDEX
+
+=== #68 (line 71)
+CREATE UNIQUE INDEX ioth ON o(a);
+--
+tag: CREATE INDEX
+
+=== #69 (line 72)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX nope;
+--
+ERROR 42704 index "nope" does not exist [position 19]
+
+=== #70 (line 73)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX o;
+--
+ERROR 42809 "o" is not an index
+
+=== #71 (line 74)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX ioth;
+--
+ERROR 55000 index "ioth" does not belong to table "t" [position 19]
+
+=== #72 (line 75)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX ib;
+--
+ERROR 42809 "ib" is not a unique index [position 19]
+
+=== #73 (line 76)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX iexpr;
+--
+ERROR 42809 index "iexpr" contains expressions [position 19]
+
+=== #74 (line 77)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX ipart;
+--
+ERROR 42809 "ipart" is a partial index [position 19]
+
+=== #75 (line 78)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX idesc;
+--
+ERROR 42809 index "idesc" column number 1 does not have default sorting behavior [position 19]
+
+=== #76 (line 79)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX inf;
+--
+ERROR 42809 index "inf" column number 2 does not have default sorting behavior [position 19]
+
+=== #77 (line 80)
+ALTER TABLE v ADD CONSTRAINT k UNIQUE USING INDEX ia;
+--
+ERROR 42809 ALTER action ADD CONSTRAINT cannot be performed on relation "v"
+
+=== #78 (line 81)
+ALTER TABLE nope ADD CONSTRAINT k UNIQUE USING INDEX ia;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #79 (line 82)
+INSERT INTO t VALUES (NULL,1,'x'),(2,1,'y');
+--
+tag: INSERT 0 2
+
+=== #80 (line 83)
+ALTER TABLE t ADD CONSTRAINT k PRIMARY KEY USING INDEX ia;
+--
+notice: NOTICE 00000 ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "ia" to "k"
+ERROR 23502 column "a" of relation "t" contains null values
+
+=== #81 (line 84)
+DELETE FROM t WHERE a IS NULL;
+--
+tag: DELETE 1
+
+=== #82 (line 85)
+ALTER TABLE t ADD CONSTRAINT ib UNIQUE USING INDEX ia;
+--
+notice: NOTICE 00000 ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "ia" to "ib"
+ERROR 42P07 relation "ib" already exists
+
+=== #83 (line 86)
+ALTER TABLE t ADD CONSTRAINT o UNIQUE USING INDEX ia;
+--
+notice: NOTICE 00000 ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "ia" to "o"
+ERROR 42P07 relation "o" already exists
+
+=== #84 (line 87)
+ALTER TABLE t ADD CONSTRAINT pk PRIMARY KEY USING INDEX ia;
+--
+notice: NOTICE 00000 ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "ia" to "pk"
+tag: ALTER TABLE
+
+=== #85 (line 88)
+ALTER TABLE t ADD CONSTRAINT k UNIQUE USING INDEX pk;
+--
+ERROR 55000 index "pk" is already associated with a constraint [position 19]
+
+=== #86 (line 89)
+CREATE UNIQUE INDEX ia2 ON t(a);
+--
+tag: CREATE INDEX
+
+=== #87 (line 90)
+ALTER TABLE t ADD CONSTRAINT k2 PRIMARY KEY USING INDEX ia2;
+--
+notice: NOTICE 00000 ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "ia2" to "k2"
+ERROR 42P16 multiple primary keys for table "t" are not allowed
+
+=== #88 (line 91)
+ALTER TABLE t ADD CONSTRAINT pk UNIQUE USING INDEX ia2;
+--
+notice: NOTICE 00000 ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "ia2" to "pk"
+ERROR 42P07 relation "pk" already exists
+
+=== #89 (line 92)
+ALTER TABLE t ADD UNIQUE USING INDEX ia2 DEFERRABLE INITIALLY DEFERRED;
+--
+tag: ALTER TABLE
+
+=== #90 (line 93)
+SELECT conname, contype, condeferrable, condeferred FROM pg_constraint WHERE conrelid = 't'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16)
+row: ia2 | u | t | t
+row: pk | p | f | f
+tag: SELECT 2
+
+=== #91 (line 94)
+SELECT c.relname, i.indisunique, i.indisprimary, i.indimmediate FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = 't'::regclass ORDER BY 1;
+--
+columns: relname (name 19) | indisunique (bool 16) | indisprimary (bool 16) | indimmediate (bool 16)
+row: ia2 | t | f | f
+row: ib | f | f | t
+row: idesc | t | f | t
+row: iexpr | t | f | t
+row: ihash | f | f | t
+row: inf | t | f | t
+row: ipart | t | f | t
+row: pk | t | t | t
+tag: SELECT 8
+
+=== #92 (line 95)
+SELECT attname, attnotnull FROM pg_attribute WHERE attrelid = 't'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attnotnull (bool 16)
+row: a | t
+row: b | f
+row: c | f
+tag: SELECT 3
+
+=== #93 (line 96)
+INSERT INTO t VALUES (2,3,'z');
+--
+ERROR 23505 duplicate key value violates unique constraint "pk" [DETAIL: Key (a)=(2) already exists.]
+
+=== #94 (line 97)
+INSERT INTO t VALUES (NULL,3,'z');
+--
+ERROR 23502 null value in column "a" of relation "t" violates not-null constraint
+
+=== #95 (line 98)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #96 (line 99)
+INSERT INTO t VALUES (3,3,'z'),(3,4,'w');
+--
+ERROR 23505 duplicate key value violates unique constraint "pk" [DETAIL: Key (a)=(3) already exists.]
+transaction status: E
+
+=== #97 (line 100)
+COMMIT;
+--
+tag: ROLLBACK
+
+=== #98 (line 101)
+CREATE TABLE x(a int, UNIQUE USING INDEX ia);
+--
+ERROR 0A000 cannot use an existing index in CREATE TABLE [position 23]
+
+=== #99 (line 103)
+ALTER TABLE t CLUSTER ON nope;
+--
+ERROR 42704 index "nope" for table "t" does not exist
+
+=== #100 (line 104)
+ALTER TABLE t CLUSTER ON ipart;
+--
+ERROR 0A000 cannot cluster on partial index "ipart"
+
+=== #101 (line 105)
+ALTER TABLE t CLUSTER ON ihash;
+--
+ERROR 0A000 cannot cluster on index "ihash" because access method does not support clustering
+
+=== #102 (line 106)
+ALTER TABLE t CLUSTER ON ioth;
+--
+ERROR 42809 "ioth" is not an index for table "t"
+
+=== #103 (line 107)
+ALTER TABLE v CLUSTER ON ia;
+--
+ERROR 42809 ALTER action CLUSTER ON cannot be performed on relation "v"
+
+=== #104 (line 108)
+CLUSTER t;
+--
+ERROR 42704 there is no previously clustered index for table "t"
+
+=== #105 (line 109)
+CLUSTER t USING nope;
+--
+ERROR 42704 index "nope" for table "t" does not exist
+
+=== #106 (line 110)
+CLUSTER t USING ipart;
+--
+ERROR 0A000 cannot cluster on partial index "ipart"
+
+=== #107 (line 111)
+CLUSTER nope;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #108 (line 112)
+CLUSTER v;
+--
+ERROR 42809 "v" is not a table or materialized view
+
+=== #109 (line 113)
+CLUSTER t USING ib;
+--
+tag: CLUSTER
+
+=== #110 (line 114)
+SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = 't'::regclass AND i.indisclustered;
+--
+columns: relname (name 19)
+row: ib
+tag: SELECT 1
+
+=== #111 (line 115)
+CLUSTER t;
+--
+tag: CLUSTER
+
+=== #112 (line 116)
+CLUSTER t USING ib;
+--
+tag: CLUSTER
+
+=== #113 (line 117)
+ALTER TABLE t CLUSTER ON pk;
+--
+tag: ALTER TABLE
+
+=== #114 (line 118)
+SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = 't'::regclass AND i.indisclustered;
+--
+columns: relname (name 19)
+row: pk
+tag: SELECT 1
+
+=== #115 (line 119)
+ALTER TABLE t SET WITHOUT CLUSTER;
+--
+tag: ALTER TABLE
+
+=== #116 (line 120)
+CLUSTER t;
+--
+ERROR 42704 there is no previously clustered index for table "t"
+
+=== #117 (line 121)
+CLUSTER ib ON t;
+--
+tag: CLUSTER
+
+=== #118 (line 122)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #119 (line 123)
+CLUSTER t;
+--
+tag: CLUSTER
+transaction status: T
+
+=== #120 (line 124)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #121 (line 125)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #122 (line 126)
+CLUSTER VERBOSE;
+--
+ERROR 25001 CLUSTER cannot run inside a transaction block
+transaction status: E
+
+=== #123 (line 127)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #124 (line 128)
+CLUSTER;
+--
+tag: CLUSTER
+
+=== #125 (line 130)
+-- setup
+DROP SCHEMA w18_index CASCADE;
+--
+(setup: output not checked)

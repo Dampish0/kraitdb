@@ -48,7 +48,7 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
         ("relforcerowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.force))),
         ("relam",id(am)),("relfilenode",id(oid)),("reltablespace",id(0)),("relpages",I(pages)),
         ("reltuples",Value::Float8(tuples)),("relallvisible",I(0)),("reltoastrelid",id(0)),
-        ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else { "p" })),
+        ("relhasindex",B(index.is_none() && !t.indexes.is_empty())),("relpersistence",text(if t.schema == temporary::TEMP { "t" } else if t.unlogged { "u" } else { "p" })),
         ("relnatts",num(n)),("relchecks",num(if index.is_some() {0} else {t.rules.iter().filter(|r| matches!(r.test,constraints::Test::Check(_))).count()})),("relispopulated",B(t.view.as_ref().map_or(true,|v| v.populated))),("relhasrules",B(t.view.is_some())),("relreplident",text(if matches!(kind,"r"|"m") {"d"} else {"n"})),
         ("relhastriggers",B(index.is_none() && oid>=16384 && has_triggers(db,t))),("relrewrite",id(0))]);
 }
@@ -111,7 +111,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
                 ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
                 ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(e)).map_or(N,Value::Text)),
-                ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
+                ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisclustered",B(x.extra.clustered)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
                 ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(true)),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
                 ("indclass",vector(Type::Int8,&classes.join(" "))),
@@ -264,7 +264,7 @@ pub(crate) fn sequence_rows(db:&Engine, rows:&mut Rows, s:&sequence::Sequence) -
         "pg_class" => rows.push(&[("oid",id(s.id)),("relname",text(&s.name)),("relnamespace",id(s.schema)),
             ("relkind",text("S")),("reltype",id(0)),("reloftype",id(0)),("relowner",id(db.owner_id(s.id))),("relacl",db.acl_value(s.id,"sequence","")?),("relam",id(0)),
             ("relfilenode",id(s.heap)),("reltablespace",id(0)),("relpages",I(1)),("reltuples",Value::Float8(1.0)),
-            ("relallvisible",I(0)),("reltoastrelid",id(0)),("relpersistence",text(if s.schema==temporary::TEMP {"t"} else {"p"})),("relnatts",I(3)),
+            ("relallvisible",I(0)),("reltoastrelid",id(0)),("relpersistence",text(if s.schema==temporary::TEMP {"t"} else if owner.map_or(false,|(t,..)| t.unlogged) {"u"} else {"p"})),("relnatts",I(3)),
             ("relchecks",I(0)),("relispopulated",B(true)),("relreplident",text("n")),("relrewrite",id(0))]),
         "pg_sequence" => rows.push(&[("seqrelid",id(s.id)),("seqtypid",id(ty.oid())),("seqstart",L(s.start)),
             ("seqincrement",L(s.step)),("seqmax",L(s.max)),("seqmin",L(s.min)),("seqcache",L(s.cache)),("seqcycle",B(s.cycle))]),

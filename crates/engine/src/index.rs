@@ -24,6 +24,8 @@ pub(super) struct Extra {
     pub include: Vec<usize>,
     pub options: sql::KeyOptions,
     pub fillfactor: Option<i64>,
+    /// `CLUSTER ON` this index: recorded, the rows are not reordered.
+    pub clustered: bool,
     /// Hash, GIN or GiST definition; None for btree.
     pub access: Option<std::sync::Arc<methods::Access>>,
 }
@@ -362,7 +364,7 @@ impl Engine {
                 continue;
             }
             let c = table.columns.get(i).ok_or_else(invalid)?;
-            if !general && matches!(c.ty, Type::Json | Type::JsonPath) {
+            if !general && matches!(c.ty, Type::Json | Type::JsonPath | Type::Xid) {
                 return Err(SqlError::new("42704", format!(
                     "data type {} has no default operator class for access method \"btree\"", c.ty.name())));
             }
@@ -427,6 +429,9 @@ impl Engine {
         let mut columns = Vec::new();
         for (e,desc,first) in &s.columns {
             let i = if let ExprKind::Column {name,..} = &e.kind {
+                if crate::system_columns::is_name(name) {
+                    return Err(SqlError::new("0A000","index creation on system columns is not supported".to_string()));
+                }
                 table.column_index(name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",name)))?
             } else {
                 extra.expressions.insert(keys.len(),self.settled(&table,e,"index expression")?);
@@ -511,13 +516,14 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn alter_index(&mut self,name:&QualifiedName,action:&sql::Alter) -> Result<QueryResult,SqlError> {
+    /// `ALTER INDEX .. RENAME TO`, or with no new name `REINDEX INDEX`.
+    pub(super) fn alter_index(&mut self,name:&QualifiedName,rename:Option<&sql::Ident>) -> Result<QueryResult,SqlError> {
         let schema = self.resolve_schema(name);
         let (mut t,n) = self.tables.values().filter(|t|t.schema==schema).find_map(|t|
             t.indexes.iter().position(|x|x.spec.name==name.name).map(|n|(t.clone(),n)))
             .ok_or_else(||SqlError::new("42P01",format!("relation \"{}\" does not exist",name.name)))?;
         self.require_owner(t.oid,"index",&name.name)?;
-        let tag = if let sql::Alter::RenameIndex(id) = action {
+        let tag = if let Some(id) = rename {
             if self.relation_exists(schema,&id.name) { return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",id.name))); }
             let x = t.indexes.get_mut(n).ok_or_else(invalid)?;
             x.spec.name = id.name.clone();

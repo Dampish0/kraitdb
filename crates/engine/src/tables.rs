@@ -59,6 +59,7 @@ impl Engine {
             ));
         }
         for (i, c) in s.columns.iter().enumerate() {
+            crate::system_columns::reserved(&c.name.name)?;
             if s.columns.iter().take(i).any(|other| other.name.name == c.name.name) {
                 return Err(SqlError::new(
                     codes::DUPLICATE_COLUMN,
@@ -82,7 +83,7 @@ impl Engine {
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
+        let mut table = Table { unlogged: s.unlogged, generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new() };
         self.settle_generated(&mut table)?;
         table.bind_generated()?;
         for (_,b) in &table.generated {

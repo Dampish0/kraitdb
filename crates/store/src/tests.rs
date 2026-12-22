@@ -74,6 +74,19 @@ fn cancel_and_undo_index_work() {
     ok(tx.commit());
 }
 
+/// A version two row adds the writer's id; version one rows count as frozen.
+#[test]
+fn stamped_rows() {
+    let values = row(7);
+    let old = ok(encode_row(&values));
+    let new = ok(crate::codec::encode_stamped(&values, 41));
+    assert!(ok(crate::codec::stamp(&old)) == crate::codec::FROZEN_XID);
+    assert!(ok(crate::codec::stamp(&new)) == 41);
+    assert!(ok(decode_row(&old)) == values && ok(decode_row(&new)) == values);
+    assert!(old.len() == new.len());
+    assert!(crate::codec::stamp(&[2, 1]).is_err() && crate::codec::stamp(&[]).is_err());
+}
+
 #[test]
 fn codec() {
     let values = vec![Value::Null, Value::Bool(false), Value::Bool(true), Value::Int4(i32::MIN),

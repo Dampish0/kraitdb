@@ -47,6 +47,12 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Cidr(v) => v.send(NetKind::Cidr),
         Value::Macaddr(v) => v.send(),
         Value::Macaddr8(v) => v.send(),
+        Value::Xid(v) => v.to_be_bytes().to_vec(),
+        Value::Tid(block,line) => {
+            let mut out = block.to_be_bytes().to_vec();
+            out.extend_from_slice(&line.to_be_bytes());
+            out
+        }
         Value::Range(t,v) => v.send(t.multi())?,
         Value::Array(t,a) => a.send_with(t.oid(),send)?,
         _ => return Err(invalid()),
@@ -71,6 +77,12 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::JsonPath if bytes.first() == Some(&1) =>
             JsonPath::parse(utf8(bytes.get(1..).ok_or_else(invalid)?)?).map(Value::JsonPath),
         Type::Bool if bytes.len() == 1 => Ok(Value::Bool(bytes.first() != Some(&0))),
+        Type::Xid => Ok(Value::Xid(u32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Tid => {
+            let (block,line) = (bytes.get(..4).ok_or_else(invalid)?,bytes.get(4..).ok_or_else(invalid)?);
+            Ok(Value::Tid(u32::from_be_bytes(block.try_into().map_err(|_| invalid())?),
+                u16::from_be_bytes(line.try_into().map_err(|_| invalid())?)))
+        }
         Type::Int2 => Ok(Value::Int2(i16::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int4 => Ok(Value::Int4(i32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),

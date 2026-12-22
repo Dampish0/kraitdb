@@ -127,7 +127,7 @@ impl Engine {
         for alias in ["old","new"] {
             let name=QualifiedName { name:table.name.clone(),schema:None,position:0 };
             let r=sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:Some(alias.to_string()),
-                function:None,derived:None,columns:Vec::new() };
+                function:None,derived:None,columns:Vec::new(),system_columns:0 };
             scope.append(Scope::table(table,&r)?)?;
         }
         let prefix="SELECT (";
@@ -395,6 +395,9 @@ impl Events {
         source: &[Value], update: Option<&Events>) -> Result<Option<store::Tid>,SqlError> {
         let schema = db.tables.get(&self.table).ok_or_else(no_transaction)?.schema;
         let visible = update.map_or(&self.visible,|u| &u.visible);
+        // RETURNING may name system columns; a removed row's `xmin` is read first.
+        let system = self.projection.as_ref().map_or(0,|p| p.system_columns());
+        let mut removed = None;
         let (changed,live) = if self.route.is_some() || self.instead {
             (new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?,None)
         } else {
@@ -404,7 +407,11 @@ impl Events {
             match (tid,&old,&new) {
             (None,None,Some(row)) => (row,Some(table.insert(tx,db,row.clone(),visible).map_err(|e| db.unique_schema(schema,e))?)),
             (Some(id),Some(prev),Some(row)) => (row,Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?)),
-            (Some(id),Some(prev),None) => { table.delete(tx,db,id,prev)?; (prev,None) }
+            (Some(id),Some(prev),None) => {
+                if system != 0 { removed = Some(tx.stamp(table.oid,id)?); }
+                table.delete(tx,db,id,prev)?;
+                (prev,None)
+            }
             _ => return Err(no_transaction()),
             }
         };
@@ -421,6 +428,13 @@ impl Events {
         }
         if let Some(p) = &self.projection {
             let mut input = changed.clone();
+            if system != 0 {
+                let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
+                match live.or(tid) {
+                    Some(id) => system_columns::written(&db.tx()?,table,system,id,removed,update.is_some(),&mut input)?,
+                    None => system_columns::absent(&mut input),
+                }
+            }
             input.extend(source.iter().cloned());
             let mut row = Vec::new();
             for target in &p.targets { row.push(eval(&Execution::new(db),&target.bound,&input,&[])?); }

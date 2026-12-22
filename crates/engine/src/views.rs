@@ -371,7 +371,7 @@ impl Engine {
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
             self.initial_acl(oid,"table",schema,self.uid())?;
-            Table { generated:Vec::new(), rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
+            Table { unlogged:false, generated:Vec::new(), rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
                 key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new() }
         };
         table.columns = cols;

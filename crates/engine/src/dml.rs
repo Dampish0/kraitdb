@@ -268,6 +268,10 @@ impl Engine {
             let column = &assignment.column;
             let (index, def) = match table.column_index(&column.name).and_then(|i| table.columns.get(i).map(|c| (i, c))) {
                 Some(found) => found,
+                None if system_columns::is_name(&column.name) => {
+                    return Err(SqlError::at("0A000",
+                        format!("cannot assign to system column \"{}\"", column.name), column.position))
+                }
                 None => {
                     return Err(SqlError::at(
                         codes::UNDEFINED_COLUMN,
@@ -351,6 +355,18 @@ impl Engine {
             assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
         let policy = self.row_filter(table,op,false)?;
         let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
+        let system = if system_columns::carried(table,target.system_columns) { target.system_columns } else { 0 };
+        // The target's row as the statement's expressions read it.
+        let read_row = |old: &Row, tid: Option<store::Tid>| -> Result<Row,SqlError> {
+            let mut input = old.clone();
+            if system != 0 {
+                match tid {
+                    Some(id) => system_columns::extend(&self.tx()?,table,system,id,&mut input)?,
+                    None => system_columns::absent(&mut input),
+                }
+            }
+            Ok(input)
+        };
         let key_change = assignments.map_or(true,|values|table.indexes.iter().any(|ix|
             ix.unique() && ix.eligible() && values.iter().any(|(i,_)|ix.keys.contains(i))));
         let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
@@ -359,7 +375,7 @@ impl Engine {
             self.check_cancel()?;
             for source in &sources {
                 self.check_cancel()?;
-                let mut input = old.clone();
+                let mut input = read_row(&old,tid)?;
                 input.extend(source.iter().cloned());
                 if let Some(f) = filter {
                     if !is_true(&eval(&execution,f,&input,&[])?) { continue; }
@@ -375,7 +391,7 @@ impl Engine {
                     if let Some(row) = replacement {
                         old = row;
                         for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
-                        input = old.clone();
+                        input = read_row(&old,tid)?;
                         input.extend(source.iter().cloned());
                         if let Some(f) = filter {
                             if !is_true(&eval(&execution,f,&input,&[])?) { continue; }

@@ -48,7 +48,7 @@ fn mutable(b:&Bound) -> bool {
 impl Table {
     pub fn stored(&self,e:&sql::Expr,clause:&'static str,column:Option<&ColumnDef>) -> Result<Bound,SqlError> {
         let name = QualifiedName { name:self.name.clone(),schema:None,position:0 };
-        let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
+        let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new(), system_columns:0 };
         let scope = Scope::table(self,&r)?;
         let mut binder = Binder::new(Some(&scope),clause);
         let mut b = binder.bind(e)?;

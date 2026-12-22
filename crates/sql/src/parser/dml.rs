@@ -23,7 +23,9 @@ impl<'a> Parser<'a> {
     pub(super) fn copy_statement(&mut self) -> Result<Statement, SqlError> {
         self.bump();
         let source = if self.eat(&TokenKind::LParen) {
-            CopySource::Query(self.subquery()?)
+            CopySource::Query(self.subquery().map_err(|e| if e.message == "SELECT ... INTO is not allowed here" {
+                SqlError::new("0A000", String::from("COPY (SELECT INTO) is not supported"))
+            } else { e })?)
         } else {
             let table = self.qualified_name()?;
             let columns = if self.is(&TokenKind::LParen) { Some(self.name_list()?) } else { None };
@@ -226,7 +228,7 @@ impl<'a> Parser<'a> {
             }
             Some(Conflict { predicate, columns: keys, constraint, assignments, filter })
         } else { None };
-        Ok(Insert { alias, conflict, overriding, returning: self.returning()?, table, columns, source })
+        Ok(Insert { alias, conflict, overriding, returning: self.returning()?, table, columns, source, system_columns: self.system_columns })
     }
 
     pub(super) fn returning(&mut self) -> Result<Vec<SelectItem>, SqlError> {
@@ -336,7 +338,7 @@ impl<'a> Parser<'a> {
             else if matches!(self.peek().kind, TokenKind::Word { .. }) && !self.is_kw("using") { Some(self.col_id()?.name) }
             else { None };
         let table = TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, derived: None,
-            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new() };
+            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new(), system_columns: self.system_columns };
         self.expect_kw("using")?;
         self.eat_kw("only");
         let from = vec![self.from_item()?];

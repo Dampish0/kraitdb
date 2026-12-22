@@ -138,6 +138,18 @@ one because no declaration rank was stored. Values still carry their own
 dimensions. Opening a database replaces pre-types text-array index keys,
 including those in the catalog branch's v4.
 
+A table record of version 5 or later may end, after its comments, with a second
+trailer: version byte 1, a flags byte (1 unlogged, 2 clustered) and, when
+clustered, the u16 position of that index in the index list. It is written only
+when a flag is set. Older servers refuse such a record with `XX001`.
+
+Table rows carry the writer for `xmin`. Row format 2 is byte 2, the u32
+transaction id, then the values up to the end of the tuple, so a row is as
+long as in format 1. Format 1 (byte 1, u32 count, values) still
+decodes and counts as written by transaction 2; catalog rows, sequences and
+index keys keep it. Row tags 33 and 34 store `xid` and `tid` values. Older
+servers cannot read format 2 rows.
+
 Routine and trigger records have an independent second byte. Version 1
 contains UTF-8 definition SQL in public. Version 2 prefixes the SQL with
 two little-endian u32 values. Routines store the namespace OID and a named result type OID or zero.

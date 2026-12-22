@@ -827,6 +827,13 @@ impl<'a> Binder<'a> {
         match scope.find_in(schema, table, name, at)? {
             Some(index) => self.column_at(index, at),
             None => {
+                if crate::system_columns::is_name(name) {
+                    if let Some(index) = crate::system_columns::find(scope, table, name, at)? { return self.column_at(index, at); }
+                    if self.clause == "check constraint" {
+                        return Err(SqlError::at("42P10",
+                            format!("system column \"{}\" reference in check constraint is invalid", name), at));
+                    }
+                }
                 // Columns of any level win over relations of any level.
                 if table.is_none() {
                     if let Some(b) = self.whole(None, name, at)? { return Ok(b); }
@@ -1222,6 +1229,7 @@ impl<'a> Binder<'a> {
             (Bpchar, Bpchar) => Ok((l, r)),
             (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
             (a,b) if a == b => Ok((l,r)),
+            (Xid,Int4) | (Int4,Xid) => Ok((l,r)),
             (Cidr,Inet) => Ok((self.coerce_implicit(l,Inet)?,r)),
             (Inet,Cidr) => Ok((l,self.coerce_implicit(r,Inet)?)),
             (a,b) if a.temporal().is_some() && implicit_cast(a,b) => Ok((self.coerce_implicit(l,b)?,r)),
@@ -1245,6 +1253,10 @@ impl<'a> Binder<'a> {
     fn compare(&mut self, op: CmpOp, symbol: &str, l: Bound, r: Bound, at: usize) -> Result<Bound, SqlError> {
         let pos = l.pos.min(at);
         let (l, r) = self.comparison_operands(l, r, symbol, at)?;
+        // Transaction ids wrap around, so they have equality and no order.
+        if (l.ty == Type::Xid || r.ty == Type::Xid) && !matches!(op, CmpOp::Eq | CmpOp::NotEq) {
+            return Err(not_exist_operator(l.ty,symbol,r.ty,at));
+        }
         Ok(Bound::new(Kind::Cmp(op, Box::new(l), Box::new(r)), Type::Bool, pos))
     }
 
@@ -1749,7 +1761,7 @@ impl<'a> Binder<'a> {
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Date | Timestamp | Timestamptz | Interval | Time => arg,
+                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Date | Timestamp | Timestamptz | Interval | Time | Tid => arg,
                     Cidr => self.coerce_implicit(arg,Inet)?,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn target(s: &Insert) -> sql::TableRef {
-    sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None }
+    sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None,system_columns:s.system_columns }
 }
 
 pub(super) struct Conflict {
@@ -65,7 +65,9 @@ impl Engine {
             for x in &indexes { keys.extend(x.keys.iter().copied()); }
         }
         if !keys.is_empty() { self.table_right(table,"select",&keys.iter().copied().collect::<Vec<_>>())?; }
-        let mut scope = Scope::table(table,&target(s))?;
+        // The conflicting row and EXCLUDED carry no system columns.
+        let plain = sql::TableRef { system_columns:0, ..target(s) };
+        let mut scope = Scope::table(table,&plain)?;
         if !c.assignments.is_empty() {
             let mut excluded = target(s);
             excluded.alias = Some("excluded".to_string());

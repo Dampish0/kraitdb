@@ -65,6 +65,10 @@ pub enum Type {
     /// A named enum or composite. The catalog allocates its array OID next.
     Named(u32),
     Unknown,
+    /// A transaction id, as `xmin` shows it.
+    Xid,
+    /// A row's physical address, as `ctid` shows it.
+    Tid,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -76,6 +80,8 @@ impl Type {
         match self {
             Type::Bool => (16, 1000, 1, "bool", "boolean", "_bool", "boolean[]"),
             Type::Bytea => (17, 1001, -1, "bytea", "bytea", "_bytea", "bytea[]"),
+            Type::Tid => (27, 1010, 6, "tid", "tid", "_tid", "tid[]"),
+            Type::Xid => (28, 1011, 4, "xid", "xid", "_xid", "xid[]"),
             Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
@@ -141,6 +147,8 @@ impl Type {
             21 => Type::Int2,
             23 => Type::Int4,
             25 => Type::Text,
+            27 => Type::Tid,
+            28 => Type::Xid,
             114 => Type::Json,
             650 => Type::Cidr,
             // Anonymous rows, so that `record[]` has an element type.
@@ -194,6 +202,8 @@ impl Type {
         match oid {
             16 | 20 | 23 | 25 | 701 | 1042 | 1043 => None,
             1000 => Some(Type::Array(16)),
+            1010 => Some(Type::Array(27)),
+            1011 => Some(Type::Array(28)),
             2287 => Some(Type::Array(2249)),
             1001 => Some(Type::Array(17)),
             1016 => Some(Type::Array(20)),
@@ -279,6 +289,8 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "json" => Type::Json,
         "jsonb" => Type::Jsonb,
         "jsonpath" => Type::JsonPath,
+        "xid" => Type::Xid,
+        "tid" => Type::Tid,
         "smallint" | "int2" => Type::Int2,
         "real" | "float4" => Type::Float4,
         "bytea" => Type::Bytea,
@@ -337,6 +349,9 @@ pub enum Value {
     Cidr(Inet),
     Macaddr(MacAddr),
     Macaddr8(MacAddr8),
+    Xid(u32),
+    /// Block and 1-based line pointer.
+    Tid(u32,u16),
     Range(Type, Box<spans::Span>),
     Array(Type, Box<Array<Value>>),
     /// Executor-only anonymous record for recursive SEARCH and CYCLE.

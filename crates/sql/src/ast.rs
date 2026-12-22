@@ -30,7 +30,10 @@ pub enum Statement {
     Explain(Box<Statement>),
     CreateIndex(CreateIndex),
     SetConstraints(Vec<Ident>, bool),
-    DropIndex(DropTable),
+    /// The flag is `CONCURRENTLY`.
+    DropIndex(DropTable, bool),
+    Reindex(Reindex),
+    Cluster(Cluster),
     CreateTable(CreateTable),
     DropTable(DropTable),
     Alter(QualifiedName, Alter),
@@ -125,7 +128,12 @@ pub enum Alter {
     ColumnType(Ident, TypeName, Option<Expr>),
     RenameConstraint(Ident,Ident),
     RenameIndex(Ident),
-    Reindex,
+    /// `ADD CONSTRAINT .. {PRIMARY KEY|UNIQUE} USING INDEX i`.
+    UsingIndex { name: Option<String>, index: Ident, primary: bool, mode: Option<bool>, position: usize },
+    /// `SET UNLOGGED` (true) or `SET LOGGED`.
+    Persistence(bool),
+    /// `CLUSTER ON i`, or `SET WITHOUT CLUSTER` as `None`.
+    Cluster(Option<Ident>),
     PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
     DropConstraint(Ident),
@@ -262,6 +270,7 @@ pub struct ColumnDef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateTable {
+    pub unlogged: bool,
     pub primary_mode: Option<bool>,
     pub constraints: Vec<Constraint>,
     pub name: QualifiedName,
@@ -302,6 +311,7 @@ pub struct Access {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateIndex {
+    pub concurrently: bool,
     pub include: Vec<Ident>,
     pub predicate: Option<Expr>,
     pub nulls_equal: bool,
@@ -313,6 +323,24 @@ pub struct CreateIndex {
     /// Column, descending, NULLS FIRST (defaults resolved by parser).
     pub columns: Vec<(Expr, bool, bool)>,
     pub access: Option<Box<Access>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReindexKind { Index, Table, Schema, Database, System }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reindex {
+    pub kind: ReindexKind,
+    /// Only `DATABASE` and `SYSTEM` may leave it out.
+    pub name: Option<QualifiedName>,
+    pub concurrently: bool,
+}
+
+/// `CLUSTER [table [USING index]]`; without a table, every clustered one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cluster {
+    pub table: Option<QualifiedName>,
+    pub index: Option<Ident>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -348,6 +376,8 @@ pub struct Insert {
     pub table: QualifiedName,
     pub columns: Option<Vec<Ident>>,
     pub source: InsertSource,
+    /// As [`TableRef::system_columns`], for the target.
+    pub system_columns: u8,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +392,9 @@ pub struct TableRef {
     /// The types of a column definition list, `f() AS t(a int, b text)`: empty, or one
     /// for each of `columns`.
     pub column_types: Vec<TypeName>,
+    /// Set where the statement's text names a system column: 0 none, 1 one of
+    /// `xmin`, `xmax`, `cmin` or `cmax`, 2 `ctid` among them.
+    pub system_columns: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

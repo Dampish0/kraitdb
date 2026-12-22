@@ -12,6 +12,8 @@ type Pairs = BTreeMap<Vec<u8>,BTreeSet<Tid>>;
 struct Relation {
     next: u32,
     rows: BTreeMap<Tid,Row>,
+    /// Each row's `xmin`.
+    stamps: BTreeMap<Tid,u32>,
     index: Option<(Spec,Pairs)>,
     definition: Vec<u8>,
 }
@@ -20,7 +22,7 @@ enum Undo {
     Create(u32),
     Drop(u32,Relation),
     Definition(u32,Vec<u8>),
-    Row(u32,Tid,Option<Row>),
+    Row(u32,Tid,Option<Row>,Option<u32>),
     Pair(u32,Vec<u8>,Tid,bool),
 }
 
@@ -77,6 +79,7 @@ impl Temporary {
     pub fn clear(&mut self,id: u32) {
         if let Some(rel) = self.objects.get_mut(&id) {
             rel.rows.clear();
+            rel.stamps.clear();
             rel.next = 0;
             if let Some((_,pairs)) = &mut rel.index { pairs.clear(); }
         }
@@ -84,7 +87,10 @@ impl Temporary {
     pub(super) fn rows(&self,id: u32) -> Option<&BTreeMap<Tid,Row>> {
         self.objects.get(&id).map(|r| &r.rows)
     }
-    pub(super) fn edit(&mut self,id: u32,tid: Option<Tid>,row: Option<Row>) -> Result<Tid,SqlError> {
+    pub(super) fn stamp(&self,id: u32,tid: Tid) -> Option<u32> {
+        self.objects.get(&id)?.stamps.get(&tid).copied()
+    }
+    pub(super) fn edit(&mut self,id: u32,tid: Option<Tid>,row: Option<Row>,xmin: u32) -> Result<Tid,SqlError> {
         let rel = self.objects.get_mut(&id).ok_or_else(corrupt)?;
         let key = match tid {
             Some(t) if rel.rows.contains_key(&t) => t,
@@ -94,8 +100,9 @@ impl Temporary {
                 (rel.next,0)
             }
         };
+        let stamp = match &row { Some(_) => rel.stamps.insert(key,xmin),None => rel.stamps.remove(&key) };
         let old = match row { Some(r) => rel.rows.insert(key,r),None => rel.rows.remove(&key) };
-        self.undo.push(Undo::Row(id,key,old));
+        self.undo.push(Undo::Row(id,key,old,stamp));
         Ok(key)
     }
     pub fn build(&mut self,spec: Spec,rows: &[(Row,Tid)]) -> Result<u32,SqlError> {
@@ -143,9 +150,10 @@ impl Temporary {
                 Undo::Create(id) => { self.objects.remove(&id); if id == u32::MAX { self.next = 0; } }
                 Undo::Drop(id,rel) => { self.objects.insert(id,rel); }
                 Undo::Definition(id,bytes) => self.objects.get_mut(&id).ok_or_else(corrupt)?.definition = bytes,
-                Undo::Row(id,tid,old) => {
+                Undo::Row(id,tid,old,stamp) => {
                     let rel = self.objects.get_mut(&id).ok_or_else(corrupt)?;
                     if let Some(row) = old { rel.rows.insert(tid,row); } else { rel.rows.remove(&tid); }
+                    if let Some(xmin) = stamp { rel.stamps.insert(tid,xmin); } else { rel.stamps.remove(&tid); }
                 }
                 Undo::Pair(id,key,tid,add) => {
                     let (_,pairs) = self.objects.get_mut(&id).and_then(|r| r.index.as_mut()).ok_or_else(corrupt)?;

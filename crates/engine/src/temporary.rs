@@ -207,7 +207,7 @@ impl Engine {
         if let Some(a)=action { self.temporary.actions.insert(t.oid,a); }
         if let Some(plan) = plan {
             t.columns = views::columns(&plan,cols)?;
-            for c in &t.columns { self.type_usage(c.ty,c.domain)?; }
+            for c in &t.columns { crate::system_columns::reserved(&c.name)?; self.type_usage(c.ty,c.domain)?; }
             t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             if data { result.tag = format!("SELECT {}",self.populate(&t,&plan)?); }
             self.tables.insert(key,t);

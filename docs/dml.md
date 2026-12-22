@@ -145,6 +145,13 @@ source using the SELECT join executor. Each target row uses the first
 match in execution order. Make the match unique for deterministic results.
 A bare star includes joined inputs. Use target_alias.* for only the target.
 
+## Persistence
+
+`CREATE UNLOGGED TABLE` and `ALTER TABLE ... SET LOGGED | UNLOGGED` record the
+persistence and show it in `pg_class.relpersistence`, with PostgreSQL's foreign
+key rules between the two kinds. The data stays fully logged, so it survives a
+crash and reaches standbys, unlike in PostgreSQL. Unlogged sequences give 0A000.
+
 ## MERGE
 
 `MERGE INTO target USING source ON condition` takes MATCHED, NOT MATCHED

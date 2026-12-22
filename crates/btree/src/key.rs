@@ -112,6 +112,10 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
             (Type::Inet,Value::Inet(v)) | (Type::Cidr,Value::Cidr(v)) => out.extend_from_slice(&v.key()),
             (Type::Macaddr,Value::Macaddr(v)) => out.extend_from_slice(&v.key()),
             (Type::Macaddr8,Value::Macaddr8(v)) => out.extend_from_slice(&v.key()),
+            (Type::Tid,Value::Tid(block,line)) => {
+                out.extend_from_slice(&block.to_be_bytes());
+                out.extend_from_slice(&line.to_be_bytes());
+            }
             (ty,Value::Range(t,v)) if ty == *t => out.extend_from_slice(&v.key(t.multi())),
             (ty,Value::Array(t,a)) if ty.element() == Some(*t) => {
                 // Scalar keys are prefix-free. The end marker sorts before

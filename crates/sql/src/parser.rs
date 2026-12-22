@@ -85,6 +85,22 @@ struct Parser<'a> {
     eof: Token,
     /// The session's database: `db.schema.name` naming it is accepted.
     catalog: Option<&'a str>,
+    /// A `SELECT .. INTO` not yet turned into `CREATE TABLE AS`.
+    into: Option<IntoTarget>,
+    /// `SELECT`s of the statement's own query so far.
+    branches: usize,
+    /// [`TableRef::system_columns`] of the statement being parsed.
+    system_columns: u8,
+}
+
+struct IntoTarget {
+    name: QualifiedName,
+    temporary: bool,
+    unlogged: bool,
+}
+
+fn into_refused(position: usize) -> SqlError {
+    SqlError::at(codes::SYNTAX_ERROR, String::from("SELECT ... INTO is not allowed here"), position)
 }
 
 impl<'a> Parser<'a> {
@@ -467,6 +483,40 @@ impl<'a> Parser<'a> {
         Ok(Statement::Setting { command, name, value: Some(value) })
     }
 
+    /// `SELECT .. INTO t` is `CREATE TABLE t AS SELECT ..`; anywhere but at
+    /// the top of a query statement PostgreSQL refuses it.
+    fn apply_into(&mut self, statement: Statement) -> Result<Statement, SqlError> {
+        if let Statement::Prepare(name, types, inner) = statement {
+            return Ok(Statement::Prepare(name, types, Box::new(self.apply_into(*inner)?)));
+        }
+        let Some(target) = self.into.take() else { return Ok(statement) };
+        let Statement::Select(query) = statement else { return Err(into_refused(target.name.position)) };
+        let table = CreateTable { unlogged: target.unlogged, primary_mode: None, name: target.name, if_not_exists: false,
+            constraints: Vec::new(), columns: Vec::new(), unique: Vec::new(), key_name: None, primary_key: None, fillfactor: None };
+        let action = if target.temporary { Some(OnCommit::Preserve) } else { None };
+        Ok(Statement::TableAs(table, action, Vec::new(), Box::new(query), true))
+    }
+
+    /// Whether the statement ahead has a word that names a system column.
+    fn names_system_columns(&self) -> u8 {
+        let mut found = 0;
+        let mut open = 0usize;
+        for token in self.tokens.iter().skip(self.pos) {
+            match &token.kind {
+                TokenKind::LParen => open = open.saturating_add(1),
+                TokenKind::RParen => open = open.saturating_sub(1),
+                TokenKind::Semicolon if open == 0 => break,
+                TokenKind::Word { text, .. } => match text.as_str() {
+                    "ctid" => return 2,
+                    "xmin" | "xmax" | "cmin" | "cmax" => found = 1,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        found
+    }
+
     fn statement(&mut self) -> Result<Statement, SqlError> {
         let position = self.start();
         let word = match self.keyword() {
@@ -479,11 +529,8 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
-            "reindex" => {
-                self.bump();
-                self.expect_kw("index")?;
-                Ok(Statement::Alter(self.qualified_name()?,Alter::Reindex))
-            }
+            "reindex" => self.reindex(),
+            "cluster" => self.cluster(),
             "set" if self.is_kw_n(1,"constraints") => {
                 self.bump(); self.bump();
                 let mut ids = Vec::new();
@@ -573,7 +620,7 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new() },
+                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns },
                         joins: Vec::new(),
                     }],
                     filter: None,
@@ -748,7 +795,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0 };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -756,7 +803,10 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
             return Ok(statements);
         }
         parser.cte_count = 0;
-        let mut statement = parser.statement()?;
+        parser.branches = 0;
+        parser.system_columns = parser.names_system_columns();
+        let statement = parser.statement()?;
+        let mut statement = parser.apply_into(statement)?;
         if let Statement::DeclareCursor(c) = &mut statement { c.source = src.to_string(); }
         statements.push(statement);
         if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
@@ -769,7 +819,7 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0 };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)

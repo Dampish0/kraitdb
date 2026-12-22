@@ -175,10 +175,23 @@ impl Txn {
                 (self.private.next,u16::MAX)
             }
         };
-        let new = row.map(encode_row).transpose()?.map(|bytes|(tid,bytes));
+        let new = match row {
+            Some(row) => Some((tid,crate::codec::encode_stamped(row,self.row_xid()?)?)),
+            None => None,
+        };
         self.append_private(Edit::Row(rel,old,new),Change::Row(rel,tid,old.is_none(),row.map(|v|v.to_vec())))?;
         self.private.touched.insert((rel,tid));
         Ok(tid)
+    }
+
+    /// Refuse to show a row's address while it can still move: a private
+    /// write gets its place at commit, so the statement reruns serialized.
+    pub fn locator(&self,rel:u32,tid:Tid) -> Result<(),SqlError> {
+        if self.private.enabled && !self.temp.contains(rel)
+            && (synthetic(tid) || self.private.touched.contains(&(rel,tid))) {
+            return Err(self.fallback());
+        }
+        Ok(())
     }
 
     pub fn membership(&mut self,heap:u32,index:u32,key:&[Value],tid:Tid,add:bool) -> Result<bool,SqlError> {

@@ -78,17 +78,42 @@ impl Engine {
         self.alter_as(name,action,true)
     }
 
+    /// The actions that only some kinds of relation take.
+    fn alter_kind(&self, name: &QualifiedName, action: &Alter) -> Result<(), SqlError> {
+        let what = match action {
+            Alter::Persistence(false) => "SET LOGGED",
+            Alter::Persistence(true) => "SET UNLOGGED",
+            Alter::Cluster(Some(_)) => "CLUSTER ON",
+            Alter::Cluster(None) => "SET WITHOUT CLUSTER",
+            Alter::UsingIndex { .. } => "ADD CONSTRAINT",
+            _ => return Ok(()),
+        };
+        let schema = self.resolve_schema(name);
+        let kind = match self.tables.get(&namespace::key(schema,&name.name)) {
+            Some(t) => t.kind(),
+            None if self.tables.values().any(|t| t.schema == schema && t.indexes.iter().any(|x| x.spec.name == name.name)) => "index",
+            None => return Ok(()),
+        };
+        // A materialized view can be clustered.
+        if kind == "table" || kind == "materialized view" && what.contains("CLUSTER") { return Ok(()); }
+        let plural = if kind == "index" { "indexes".to_string() } else { format!("{}s",kind) };
+        Err(SqlError::new("42809",format!("ALTER action {} cannot be performed on relation \"{}\"",what,name.name))
+            .with_detail(format!("This operation is not supported for {}.",plural)))
+    }
+
     /// `owner` is false for the columns a cascading drop removes, which needs
     /// no right on their table.
     pub(super) fn alter_as(&mut self, name: &QualifiedName, action: &Alter, owner: bool) -> Result<QueryResult, SqlError> {
         if let Alter::Multiple(actions) = action {
+            if actions.iter().filter(|a| matches!(a,Alter::Persistence(_))).count() > 1 {
+                return Err(SqlError::new("0A000","cannot change persistence setting twice".to_string()));
+            }
             let mut result = QueryResult::command("ALTER TABLE".to_string());
             for a in actions { result.notices.extend(self.alter(name,a)?.notices); }
             return Ok(result);
         }
-        if matches!(action,Alter::RenameIndex(_) | Alter::Reindex) {
-            return self.alter_index(name,action);
-        }
+        if let Alter::RenameIndex(id) = action { return self.alter_index(name,Some(id)); }
+        self.alter_kind(name,action)?;
         let mut table = self.ddl_table(name)?.clone();
         if owner { self.require_owner(table.oid,"table",&table.name)?; }
         if let Alter::Statistics(id,n) = action {
@@ -128,7 +153,7 @@ impl Engine {
             _ => {}
         }
         match action {
-            Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::Reindex | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) => return Err(no_transaction()),
+            Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) => return Err(no_transaction()),
             Alter::ColumnType(id,ty,using) => self.change_type(&mut table,id,ty,using.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {
@@ -217,6 +242,10 @@ impl Engine {
             }
             Alter::Constraint(rule,invalid) => self.add_rule(&mut table,rule,*invalid)?,
             Alter::Validate(id) => self.validate_rule(&mut table,&id.name)?,
+            Alter::Persistence(unlogged) => self.set_persistence(&mut table,*unlogged)?,
+            Alter::Cluster(index) => self.cluster_on(&mut table,index.as_ref().map(|i| i.name.as_str()))?,
+            Alter::UsingIndex { name, index, primary, mode, position } =>
+                self.using_index(&mut table,name.as_deref(),index,*primary,*mode,*position)?,
             Alter::PrimaryKey { name, columns, position, mode } => {
                 table.add_key(name.clone(), columns, *position)?;
                 self.primary(&mut table,*mode)?;
@@ -364,6 +393,7 @@ impl Engine {
 
 impl Table {
     fn check_new_name(&self, name: &str) -> Result<(), SqlError> {
+        crate::system_columns::reserved(name)?;
         if self.column_index(name).is_some() {
             return Err(SqlError::new(codes::DUPLICATE_COLUMN,
                 format!("column \"{}\" of relation \"{}\" already exists", name, self.name)));
