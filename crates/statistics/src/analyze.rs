@@ -51,7 +51,7 @@ fn element_size(ty: Type, v: &Value) -> usize {
 pub fn stored_width(ty: Type, v: &Value) -> usize {
     match v {
         Value::Null => 0,
-        Value::Text(s) | Value::Bpchar(s) => varlena(s.len()),
+        Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => varlena(s.len()),
         Value::Bytea(b) => varlena(b.len()),
         Value::Number(n) => if n.is_finite() { varlena(2 + 2 * n.digit_count()) } else { varlena(2) },
         Value::Json(j) => varlena(j.as_str().len()),

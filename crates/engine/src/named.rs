@@ -256,8 +256,16 @@ impl Engine {
         Some(system::relations::row_type(table.oid)).filter(|&oid| oid != 0)
     }
 
+    /// A built-in type by name. An extension's type is one only while the
+    /// extension is installed, so that until then the name is free.
+    fn plain_type(&self,t:&sql::TypeName) -> Option<(Type,Option<usize>)> {
+        let (ty,m) = resolve_type(t).ok()?;
+        let hidden = ty.element().unwrap_or(ty) == Type::Citext && !self.extension_installed("citext");
+        (!hidden).then_some((ty,m))
+    }
+
     pub(super) fn expression_type(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
-        if let Ok((ty,m))=resolve_type(t) { return Ok((ty,m,0)); }
+        if let Some((ty,m))=self.plain_type(t) { return Ok((ty,m,0)); }
         if self.named(&t.name).is_none() {
             if let Some(id) = self.relation_type(&t.name) {
                 return Ok((if t.dimensions>0 { Type::Array(id) } else { Type::Named(id) },None,0));
@@ -277,12 +285,15 @@ impl Engine {
     }
 
     pub(super) fn resolve_column(&self,t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
-        if let Ok((ty,m)) = resolve_type(t) { return Ok((ty,m,0)); }
+        if let Some((ty,m)) = self.plain_type(t) { return Ok((ty,m,0)); }
         if let Some((id,n)) = self.named(&t.name) {
             if let Data::Domain(d) = &n.kind { return Ok((d.ty,d.modifier,id)); }
             return Ok((if t.dimensions > 0 { Type::Array(id) } else { Type::Named(id) },None,0));
         }
-        resolve_type(t).map(|(ty,m)| (ty,m,0))
+        resolve_type(t).and_then(|(ty,m)| {
+            if ty.element().unwrap_or(ty) != Type::Citext { return Ok((ty,m,0)); }
+            Err(SqlError::at("42704",format!("type \"{}\" does not exist",t.name),t.position))
+        })
     }
 
     /// USAGE controls dependencies created by DDL. Existing data and casts

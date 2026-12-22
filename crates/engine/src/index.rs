@@ -372,7 +372,7 @@ impl Engine {
         if let Some(spec) = extra.options.access.take() {
             let mut columns = Vec::new();
             for &(i,_,_) in &keys { columns.push((table.columns.get(i).ok_or_else(invalid)?.ty,false,false)); }
-            let resolved = methods::resolve(&spec,&columns,false,false,self.extension_installed("btree_gist"))?;
+            let resolved = methods::resolve(&spec,&columns,false,false,self.class_extensions())?;
             if let Some(e) = &spec.predicate {
                 extra.predicate = Some(self.settled(table,e,"index predicate")?);
             }
@@ -488,7 +488,7 @@ impl Engine {
             keys.push((i,*desc,*first));
         }
         if let Some(spec) = &s.access {
-            let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.extension_installed("btree_gist"))?;
+            let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
             extra.access = resolved.map(std::sync::Arc::new);
         }
         if extra.access.is_none() { extra.fillfactor = s.fillfactor.map(fillfactor).transpose()?; }

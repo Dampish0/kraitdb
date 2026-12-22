@@ -55,7 +55,7 @@ pub fn find(name: &str) -> Option<&'static Setting> {
 /// Every parameter, sorted by lower-case name.
 pub fn all() -> &'static [Setting] { &SETTINGS }
 
-static SETTINGS: [Setting; 221] = [
+static SETTINGS: [Setting; 224] = [
     row("allow_in_place_tablespaces", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
         "Allows tablespaces directly inside pg_tblspc, for testing.", "", Fixed),
     row("allow_system_table_mods", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
@@ -358,6 +358,12 @@ static SETTINGS: [Setting; 221] = [
         "Selects which statements are tracked by pg_stat_statements.", "", Used),
     row("pg_stat_statements.track_utility", Bool, "superuser", "", "on", ("", ""), "", "Customized Options",
         "Selects whether utility commands are tracked by pg_stat_statements.", "", Used),
+    row("pg_trgm.similarity_threshold", Real, "user", "", "0.3", ("0", "1"), "", "Customized Options",
+        "Sets the threshold used by the % operator.", "Valid range is 0.0 .. 1.0.", Used),
+    row("pg_trgm.strict_word_similarity_threshold", Real, "user", "", "0.5", ("0", "1"), "", "Customized Options",
+        "Sets the threshold used by the <<% operator.", "Valid range is 0.0 .. 1.0.", Used),
+    row("pg_trgm.word_similarity_threshold", Real, "user", "", "0.6", ("0", "1"), "", "Customized Options",
+        "Sets the threshold used by the <% operator.", "Valid range is 0.0 .. 1.0.", Used),
     row("plan_cache_mode", Enum, "user", "", "auto", ("", ""), "auto,force_generic_plan,force_custom_plan", "Query Tuning / Other Planner Options",
         "Controls the planner's selection of custom or generic plan.", "Prepared statements can have custom and generic plans, and the planner will attempt to choose which is better.  This can be set to override the default behavior.", Free),
     row("port", Int, "postmaster", "", "5432", ("1", "65535"), "", "Connections and Authentication / Connection Settings",

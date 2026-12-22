@@ -1,0 +1,502 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS xu_t CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP VIEW IF EXISTS xu_v;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP EXTENSION IF EXISTS "uuid-ossp" CASCADE;
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP EXTENSION IF EXISTS pgcrypto CASCADE;
+--
+(setup: output not checked)
+
+=== #5 (line 10)
+SELECT uuid_generate_v4();
+--
+ERROR 42883 function uuid_generate_v4() does not exist [position 8]
+
+=== #6 (line 11)
+SELECT digest('a', 'sha1');
+--
+ERROR 42883 function digest(unknown, unknown) does not exist [position 8]
+
+=== #7 (line 12)
+SELECT crypt('a', 'b');
+--
+ERROR 42883 function crypt(unknown, unknown) does not exist [position 8]
+
+=== #8 (line 13)
+CREATE EXTENSION "uuid-ossp";
+--
+tag: CREATE EXTENSION
+
+=== #9 (line 14)
+CREATE EXTENSION "uuid-ossp";
+--
+ERROR 42710 extension "uuid-ossp" already exists
+
+=== #10 (line 15)
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+--
+notice: NOTICE 42710 extension "uuid-ossp" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #11 (line 16)
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+--
+tag: CREATE EXTENSION
+
+=== #12 (line 17)
+CREATE EXTENSION nosuchthing;
+--
+ERROR 0A000 extension "nosuchthing" is not available
+
+=== #13 (line 18)
+SELECT extname, extversion, extrelocatable FROM pg_extension ORDER BY extname;
+--
+columns: extname (name 19) | extversion (text 25) | extrelocatable (bool 16)
+row: pgcrypto | 1.3 | t
+row: plpgsql | 1.0 | f
+row: uuid-ossp | 1.1 | t
+tag: SELECT 3
+
+=== #14 (line 19)
+SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE extname IN ('pgcrypto', 'uuid-ossp') ORDER BY 1;
+--
+columns: nspname (name 19)
+row: public
+row: public
+tag: SELECT 2
+
+=== #15 (line 20)
+SELECT name, default_version, installed_version, comment FROM pg_available_extensions WHERE name IN ('pgcrypto', 'uuid-ossp', 'citext', 'unaccent', 'pg_trgm', 'fuzzystrmatch') ORDER BY name;
+--
+columns: name (name 19) | default_version (text 25) | installed_version (text 25) | comment (text 25)
+row: citext | 1.6 | NULL | data type for case-insensitive character strings
+row: fuzzystrmatch | 1.2 | NULL | determine similarities and distance between strings
+row: pg_trgm | 1.6 | NULL | text similarity measurement and index searching based on trigrams
+row: pgcrypto | 1.3 | 1.3 | cryptographic functions
+row: unaccent | 1.1 | NULL | text search dictionary that removes accents
+row: uuid-ossp | 1.1 | 1.1 | generate universally unique identifiers (UUIDs)
+tag: SELECT 6
+
+=== #16 (line 21)
+SELECT p.proname, pg_get_function_arguments(p.oid), pg_get_function_result(p.oid), p.provolatile, p.proisstrict FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('digest', 'crypt', 'uuid_generate_v5') ORDER BY 1, 2;
+--
+columns: proname (name 19) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25) | provolatile (char 18) | proisstrict (bool 16)
+row: crypt | text, text | text | i | t
+row: digest | bytea, text | bytea | i | t
+row: digest | text, text | bytea | i | t
+row: uuid_generate_v5 | namespace uuid, name text | uuid | i | t
+tag: SELECT 4
+
+=== #17 (line 22)
+SELECT uuid_nil(), uuid_ns_dns(), uuid_ns_url(), uuid_ns_oid(), uuid_ns_x500();
+--
+columns: uuid_nil (? 2950) | uuid_ns_dns (? 2950) | uuid_ns_url (? 2950) | uuid_ns_oid (? 2950) | uuid_ns_x500 (? 2950)
+row: 00000000-0000-0000-0000-000000000000 | 6ba7b810-9dad-11d1-80b4-00c04fd430c8 | 6ba7b811-9dad-11d1-80b4-00c04fd430c8 | 6ba7b812-9dad-11d1-80b4-00c04fd430c8 | 6ba7b814-9dad-11d1-80b4-00c04fd430c8
+tag: SELECT 1
+
+=== #18 (line 23)
+SELECT uuid_generate_v3(uuid_ns_dns(), 'example.com'), uuid_generate_v5(uuid_ns_url(), 'http://example.com/');
+--
+columns: uuid_generate_v3 (? 2950) | uuid_generate_v5 (? 2950)
+row: 9073926b-929f-31c2-abc9-fad77ae3e8eb | 0a300ee9-f9e4-5697-a51a-efc7fafaba67
+tag: SELECT 1
+
+=== #19 (line 24)
+SELECT uuid_generate_v5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', ''), uuid_generate_v3(uuid_nil(), 'ü');
+--
+columns: uuid_generate_v5 (? 2950) | uuid_generate_v3 (? 2950)
+row: 4ebd0208-8328-5d69-8c44-ec50939c0967 | 5f84c293-00e2-361b-9fad-18a79830a192
+tag: SELECT 1
+
+=== #20 (line 25)
+SELECT substr(uuid_generate_v4()::text, 15, 1), substr(uuid_generate_v1()::text, 15, 1), substr(uuid_generate_v1mc()::text, 15, 1);
+--
+columns: substr (text 25) | substr (text 25) | substr (text 25)
+row: 4 | 1 | 1
+tag: SELECT 1
+
+=== #21 (line 26)
+SELECT uuid_generate_v4() <> uuid_generate_v4(), uuid_generate_v1() < uuid_generate_v1() IS NOT NULL;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #22 (line 27)
+SELECT uuid_generate_v5(NULL, 'x') IS NULL;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #23 (line 28)
+SELECT uuid_generate_v4(1);
+--
+ERROR 42883 function uuid_generate_v4(integer) does not exist [position 8]
+
+=== #24 (line 29)
+SELECT digest('', 'md5'), digest('abc', 'sha1');
+--
+columns: digest (bytea 17) | digest (bytea 17)
+row: "\\xd41d8cd98f00b204e9800998ecf8427e" | "\\xa9993e364706816aba3e25717850c26c9cd0d89d"
+tag: SELECT 1
+
+=== #25 (line 30)
+SELECT digest('abc', 'SHA224');
+--
+columns: digest (bytea 17)
+row: "\\x23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"
+tag: SELECT 1
+
+=== #26 (line 31)
+SELECT digest('abc', 'sha256'), digest('abc'::bytea, 'sha256');
+--
+columns: digest (bytea 17) | digest (bytea 17)
+row: "\\xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" | "\\xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+tag: SELECT 1
+
+=== #27 (line 32)
+SELECT digest('abc', 'sha384');
+--
+columns: digest (bytea 17)
+row: "\\xcb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+tag: SELECT 1
+
+=== #28 (line 33)
+SELECT digest('abc'::varchar, 'sha512');
+--
+columns: digest (bytea 17)
+row: "\\xddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+tag: SELECT 1
+
+=== #29 (line 34)
+SELECT pg_typeof(digest('a', 'md5')), digest(NULL, 'md5') IS NULL;
+--
+columns: pg_typeof (? 2206) | ?column? (bool 16)
+row: bytea | t
+tag: SELECT 1
+
+=== #30 (line 35)
+SELECT digest('a', 'nope');
+--
+ERROR 22023 Cannot use "nope": No such hash algorithm
+
+=== #31 (line 36)
+SELECT hmac('Hi There', 'key', 'md5'), hmac('what do ya want for nothing?', 'Jefe', 'sha1');
+--
+columns: hmac (bytea 17) | hmac (bytea 17)
+row: "\\xeb01ff92f00d651abcdd1f56f1a74725" | "\\xeffcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+tag: SELECT 1
+
+=== #32 (line 37)
+SELECT hmac('what do ya want for nothing?', 'Jefe', 'sha256');
+--
+columns: hmac (bytea 17)
+row: "\\x5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT hmac('\x00ff'::bytea, repeat('k', 200)::bytea, 'sha512');
+--
+columns: hmac (bytea 17)
+row: "\\x68afc0a059701fa96a9f67b52edd0dfd8dc8bffebc88a73502fcb0b817b688c81ba7ed79a98ffbfcfc180c5f95ac3e8861a26a9773da9c52054d39e83a9e3a31"
+tag: SELECT 1
+
+=== #34 (line 39)
+SELECT hmac('a', 'k', 'nope');
+--
+ERROR 22023 Cannot use "nope": No such hash algorithm
+
+=== #35 (line 40)
+SELECT length(gen_random_bytes(16)), gen_random_bytes(8) <> gen_random_bytes(8);
+--
+columns: length (int4 23) | ?column? (bool 16)
+row: 16 | t
+tag: SELECT 1
+
+=== #36 (line 41)
+SELECT gen_random_bytes(0);
+--
+ERROR 39000 Length not in range
+
+=== #37 (line 42)
+SELECT gen_random_bytes(1025);
+--
+ERROR 39000 Length not in range
+
+=== #38 (line 43)
+SELECT length(gen_random_uuid()::text);
+--
+columns: length (int4 23)
+row: 36
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT crypt('U*U', '$2a$05$CCCCCCCCCCCCCCCCCCCCC.');
+--
+columns: crypt (text 25)
+row: $2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW
+tag: SELECT 1
+
+=== #40 (line 45)
+SELECT crypt('', '$2a$06$DCq7YPn5Rq63x1Lad4cll.'), crypt('abc', '$2a$06$If6bvum7DFjUnE9p2uDeDu');
+--
+columns: crypt (text 25) | crypt (text 25)
+row: $2a$06$DCq7YPn5Rq63x1Lad4cll.TV4S6ytwfsfvkgY8jIucDrjc8deX1s. | $2a$06$If6bvum7DFjUnE9p2uDeDu0YHzrHM6tf.iqN8.yx.jNN1ILEf7h0i
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT crypt('pw', '$2a$04$abcdefghijklmnopqrstuu'), crypt('pässword', '$2a$04$abcdefghijklmnopqrstuu');
+--
+columns: crypt (text 25) | crypt (text 25)
+row: $2a$04$abcdefghijklmnopqrstuuyvPXIbu7xe6/CED2DzX8z6Si09MlzlW | $2a$04$abcdefghijklmnopqrstuum174eFeoTj0DHmtuueFaS3Wde4P7wHG
+tag: SELECT 1
+
+=== #42 (line 47)
+SELECT crypt(repeat('a', 100), '$2a$04$abcdefghijklmnopqrstuu') = crypt(repeat('a', 72), '$2a$04$abcdefghijklmnopqrstuu');
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #43 (line 48)
+SELECT crypt('password', '$1$saltsalt'), crypt('pw', '$1$abcdefgh$'), crypt('', '$1$ab'), crypt('a longer password that spans blocks', '$1$zz$trailing');
+--
+columns: crypt (text 25) | crypt (text 25) | crypt (text 25) | crypt (text 25)
+row: $1$saltsalt$qjXMvbEw8oaL.CzflDtaK/ | $1$abcdefgh$IQtUouv7y7Q9dRWkQEPCc. | $1$ab$rn6aQS/o7141mj179E/zA. | $1$zz$6aEHZqER/H5kGJ3xvYNjb/
+tag: SELECT 1
+
+=== #44 (line 49)
+SELECT crypt('pw', '$2a$04$abc');
+--
+ERROR 22023 invalid salt
+
+=== #45 (line 50)
+SELECT crypt('pw', '');
+--
+ERROR 22023 invalid salt
+
+=== #46 (line 51)
+SELECT length(gen_salt('bf')), substr(gen_salt('bf'), 1, 7), substr(gen_salt('BF', 4), 1, 7), length(gen_salt('md5')), substr(gen_salt('md5'), 1, 3);
+--
+columns: length (int4 23) | substr (text 25) | substr (text 25) | length (int4 23) | substr (text 25)
+row: 29 | $2a$06$ | $2a$04$ | 11 | $1$
+tag: SELECT 1
+
+=== #47 (line 52)
+SELECT gen_salt('nope');
+--
+ERROR 22023 gen_salt: Unknown salt algorithm
+
+=== #48 (line 53)
+SELECT gen_salt('bf', 3);
+--
+ERROR 22023 gen_salt: Incorrect number of rounds
+
+=== #49 (line 54)
+SELECT gen_salt('bf', 32);
+--
+ERROR 22023 gen_salt: Incorrect number of rounds
+
+=== #50 (line 55)
+SELECT gen_salt('md5', 5);
+--
+ERROR 22023 gen_salt: Incorrect number of rounds
+
+=== #51 (line 56)
+CREATE TABLE xu_t (id uuid PRIMARY KEY DEFAULT uuid_generate_v4(), name text, pw text);
+--
+tag: CREATE TABLE
+
+=== #52 (line 57)
+INSERT INTO xu_t (name, pw) VALUES ('ann', crypt('secret', gen_salt('bf', 4))), ('bob', crypt('hunter2', gen_salt('md5')));
+--
+tag: INSERT 0 2
+
+=== #53 (line 58)
+SELECT name, pw = crypt('secret', pw), pw = crypt('hunter2', pw), length(pw) FROM xu_t ORDER BY name;
+--
+columns: name (text 25) | ?column? (bool 16) | ?column? (bool 16) | length (int4 23)
+row: ann | t | f | 60
+row: bob | f | t | 34
+tag: SELECT 2
+
+=== #54 (line 59)
+SELECT count(DISTINCT id) FROM xu_t;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #55 (line 60)
+SELECT encrypt('hello', 'key', 'aes'), encrypt('hello', 'key', 'aes-ecb');
+--
+columns: encrypt (bytea 17) | encrypt (bytea 17)
+row: "\\x5e27050b59c889fee9f953137259bf6b" | "\\x5e27050b59c889fee9f953137259bf6b"
+tag: SELECT 1
+
+=== #56 (line 61)
+SELECT encrypt('hello', '0123456789012345678901234', 'aes-cbc/pad:pkcs'), encrypt('hello', repeat('k', 40)::bytea, 'AES');
+--
+columns: encrypt (bytea 17) | encrypt (bytea 17)
+row: "\\x5b541213122a976858026c8e32d0a2a5" | "\\xf40560883a70837deffe33e38fef9960"
+tag: SELECT 1
+
+=== #57 (line 62)
+SELECT encrypt('0123456789abcdef', 'key', 'aes/pad:none');
+--
+columns: encrypt (bytea 17)
+row: "\\x408c56dcc43a8ec2ee11b36b2a6da83e"
+tag: SELECT 1
+
+=== #58 (line 63)
+SELECT encrypt('hello', 'key', 'aes/pad:none');
+--
+ERROR 39000 encrypt error: Encryption failed
+
+=== #59 (line 64)
+SELECT encrypt('hello', 'key', 'nope');
+--
+ERROR 22023 Cannot use "nope": No such cipher algorithm
+
+=== #60 (line 65)
+SELECT encrypt('hello', 'key', 'aes/pad:zz');
+--
+ERROR 22023 Cannot use "aes/pad:zz": No such cipher algorithm
+
+=== #61 (line 66)
+SELECT encrypt_iv('hello', 'key', 'iv', 'aes'), encrypt_iv('hello', 'key', '0123456789abcdefgh', 'aes');
+--
+columns: encrypt_iv (bytea 17) | encrypt_iv (bytea 17)
+row: "\\x9856ab116395d46fe0778854a7cf9db2" | "\\x69a6f153af542950daa1c3bb5801ee3c"
+tag: SELECT 1
+
+=== #62 (line 67)
+SELECT convert_from(decrypt(encrypt('a message longer than one block of sixteen', 'key', 'aes'), 'key', 'aes'), 'utf8');
+--
+columns: convert_from (text 25)
+row: a message longer than one block of sixteen
+tag: SELECT 1
+
+=== #63 (line 68)
+SELECT convert_from(decrypt_iv(encrypt_iv('hello', 'key', 'iv', 'aes-cbc'), 'key', 'iv', 'aes-cbc'), 'utf8');
+--
+columns: convert_from (text 25)
+row: hello
+tag: SELECT 1
+
+=== #64 (line 69)
+SELECT decrypt('\x00', 'key', 'aes');
+--
+ERROR 39000 decrypt error: Decryption failed
+
+=== #65 (line 70)
+SELECT decrypt(encrypt('hello', 'key', 'aes'), 'other', 'aes');
+--
+ERROR 39000 decrypt error: Decryption failed
+
+=== #66 (line 71)
+CREATE VIEW xu_v AS SELECT name, digest(name, 'sha1') AS d FROM xu_t;
+--
+tag: CREATE VIEW
+
+=== #67 (line 72)
+SELECT name, d FROM xu_v ORDER BY name;
+--
+columns: name (text 25) | d (bytea 17)
+row: ann | "\\x744cb9a9fb3d5583744ea3ece9b4d819d90bdee2"
+row: bob | "\\x48181acd22b3edaebc8a447868a7df7ce629920a"
+tag: SELECT 2
+
+=== #68 (line 73)
+DROP EXTENSION "uuid-ossp";
+--
+ERROR 2BP01 cannot drop extension uuid-ossp because other objects depend on it
+
+=== #69 (line 74)
+DROP EXTENSION pgcrypto;
+--
+ERROR 2BP01 cannot drop extension pgcrypto because other objects depend on it
+
+=== #70 (line 75)
+DROP EXTENSION pgcrypto, "uuid-ossp";
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #71 (line 76)
+DROP VIEW xu_v;
+--
+tag: DROP VIEW
+
+=== #72 (line 77)
+ALTER TABLE xu_t ALTER COLUMN id DROP DEFAULT;
+--
+tag: ALTER TABLE
+
+=== #73 (line 78)
+DROP EXTENSION "uuid-ossp";
+--
+tag: DROP EXTENSION
+
+=== #74 (line 79)
+DROP EXTENSION pgcrypto;
+--
+tag: DROP EXTENSION
+
+=== #75 (line 80)
+DROP EXTENSION pgcrypto;
+--
+ERROR 42704 extension "pgcrypto" does not exist
+
+=== #76 (line 81)
+DROP EXTENSION IF EXISTS pgcrypto;
+--
+notice: NOTICE 00000 extension "pgcrypto" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #77 (line 82)
+SELECT uuid_nil();
+--
+ERROR 42883 function uuid_nil() does not exist [position 8]
+
+=== #78 (line 83)
+SELECT digest('a', 'sha1');
+--
+ERROR 42883 function digest(unknown, unknown) does not exist [position 8]
+
+=== #79 (line 84)
+SELECT length(gen_random_uuid()::text);
+--
+columns: length (int4 23)
+row: 36
+tag: SELECT 1
+
+=== #80 (line 85)
+SELECT count(*) FROM pg_proc WHERE proname IN ('digest', 'uuid_nil');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #81 (line 86)
+DROP TABLE xu_t;
+--
+tag: DROP TABLE

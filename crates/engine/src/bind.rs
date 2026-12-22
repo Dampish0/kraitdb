@@ -205,6 +205,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
         (Int4, Int8) | (Int4, Float8) | (Int4, Numeric) | (Int8, Float8) | (Int8, Numeric) | (Numeric, Float8)
             | (Date, Timestamp | Timestamptz) | (Timestamp, Timestamptz)
             | (Varchar, Text) | (Text, Varchar) | (Bpchar, Text | Varchar) | (Text | Varchar, Bpchar)
+            | (Citext, Text | Varchar)
     )
 }
 
@@ -215,12 +216,12 @@ fn assignment_cast(from: Type, to: Type) -> bool {
     matches!((from, to), (Int8, Int4) | (Float8, Int4) | (Float8, Int8) | (Float8, Numeric) | (Numeric, Int4) | (Numeric, Int8))
         || matches!((from,to), (Timestamp | Timestamptz, Date | Time | Timestamp) | (Time, Interval | Timetz) | (Timetz,Time) | (Timestamptz,Timetz)
             | (Interval, Time) | (Json, Jsonb) | (Jsonb, Json))
-        || matches!(to, Text | Varchar | Bpchar)
+        || matches!(to, Text | Varchar | Bpchar | Citext) || from == Citext && to == Bpchar
 }
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar | Bpchar) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
+    matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
 fn cast_allowed(from: Type, to: Type, coercion: Coercion) -> bool {
@@ -657,6 +658,8 @@ impl<'a> Binder<'a> {
                 if !a.ty.is_text() || !p.ty.is_text() {
                     return Err(not_exist_operator(a.ty, symbol, p.ty, at));
                 }
+                // A citext operand folds case, unless the pattern has a type of its own.
+                let folded = a.ty == Type::Citext && matches!(p.ty, Type::Citext | Type::Unknown | Type::Text);
                 let a = self.coerce_implicit(a, Type::Text)?;
                 let p = self.coerce_implicit(p, Type::Text)?;
                 let escape = match escape {
@@ -675,7 +678,7 @@ impl<'a> Binder<'a> {
                         pattern: Box::new(p),
                         escape,
                         negated: *negated,
-                        case_insensitive: *case_insensitive,
+                        case_insensitive: *case_insensitive || folded,
                     },
                     Type::Bool,
                     pos,
@@ -1107,6 +1110,17 @@ impl<'a> Binder<'a> {
             };
             return crate::scalar::bind(self,&format!("#ext{}",name),vec![l,r],params,ty,at);
         }
+        if let Some(found) = crate::extensions::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
+        let symbol = match op.symbol() {
+            "~" if l.ty == Type::Citext => "~*",
+            "!~" if l.ty == Type::Citext => "!~*",
+            other => other,
+        };
+        if symbol != op.symbol() {
+            if let Some((params,ty)) = crate::scalar::operator(symbol,l.ty,r.ty) {
+                return crate::scalar::bind(self,symbol,vec![l,r],params,ty,at);
+            }
+        }
         if let Some((params,ty)) = crate::scalar::operator(op.symbol(),l.ty,r.ty) {
             return crate::scalar::bind(self,op.symbol(),vec![l,r],params,ty,at);
         }
@@ -1226,7 +1240,7 @@ impl<'a> Binder<'a> {
                 let r = self.coerce_implicit(r, other)?;
                 Ok((l, r))
             }
-            (Bpchar, Bpchar) => Ok((l, r)),
+            (Bpchar, Bpchar) | (Citext, Citext) => Ok((l, r)),
             (a, b) if a.is_text() && b.is_text() => Ok((self.coerce_implicit(l, Text)?, self.coerce_implicit(r, Text)?)),
             (a,b) if a == b => Ok((l,r)),
             (Xid,Int4) | (Int4,Xid) => Ok((l,r)),
@@ -1458,6 +1472,9 @@ impl<'a> Binder<'a> {
                     return self.set_target(crate::srf::Function::user(call,at),ty,pos);
                 }
             }
+        }
+        if !star && !aggregate && !over {
+            if let Some(call) = crate::extensions::call(self,name,&mut bound,at)? { return Ok(call); }
         }
         if star && name != "count" {
             return Err(not_exist_function(name, &[], at));
@@ -1778,7 +1795,7 @@ impl<'a> Binder<'a> {
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Date | Timestamp | Timestamptz | Interval | Time | Tid => arg,
+                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Citext | Date | Timestamp | Timestamptz | Interval | Time | Tid => arg,
                     Cidr => self.coerce_implicit(arg,Inet)?,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),

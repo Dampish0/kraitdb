@@ -36,7 +36,7 @@ pub(crate) fn result_type(f: &plpgsql::Routine) -> Option<String> {
 
 impl Engine {
     pub(crate) fn function_definition(&self,oid:u32,kind:&str) -> Option<String> {
-        let f = self.objects.functions.get(&oid)?;
+        let Some(f) = self.objects.functions.get(&oid) else { return self.extension_definition(oid,kind) };
         if kind=="pg_get_function_result" { return result_type(f); }
         let args = arguments(f,kind!="pg_get_function_identity_arguments");
         if kind!="pg_get_functiondef" { return Some(args); }

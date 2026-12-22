@@ -1,11 +1,12 @@
 //! GIN operator classes as entry sets. A row stores one physical pair per
 //! distinct entry; a query asks for all or any of a set of entries.
 use super::*;
+use builtins::trgm;
 
 const LONGEST: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class { JsonbOps, JsonbPathOps, ArrayOps }
+pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps }
 
 /// Which rows a qualifying operator can match, before recheck.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,9 +68,47 @@ pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
             if e.is_empty() { e.push(EMPTY.to_vec()); }
             Ok(e)
         }
+        (Class::TrgmOps, Value::Text(s)) => Ok(trigrams(trgm::set(s))),
         (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
         _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
     }
+}
+
+fn trigrams(set: impl IntoIterator<Item = trgm::Trigram>) -> Vec<Vec<u8>> {
+    set.into_iter().map(|t| { let mut e = vec![b'T']; e.extend_from_slice(&t); e }).collect()
+}
+
+/// The trigrams every string matching a LIKE pattern must have. A word is
+/// padded only on a side where the pattern shows that it ends there.
+fn like_trigrams(pattern: &str) -> std::collections::BTreeSet<trgm::Trigram> {
+    let mut out = std::collections::BTreeSet::new();
+    // The letters and digits being collected, and whether a word starts there.
+    let mut word = Vec::new();
+    let mut starts = true;
+    let mut bounded_left = true;
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        let wildcard = c == '%' || c == '_';
+        let c = if c == '\\' { chars.next().unwrap_or(' ') } else { c };
+        if !wildcard && c.is_ascii_alphanumeric() {
+            if word.is_empty() { starts = bounded_left; }
+            word.push(c.to_ascii_lowercase() as u8);
+            continue;
+        }
+        collect(&mut out, &word, starts, !wildcard);
+        word.clear();
+        bounded_left = !wildcard;
+    }
+    collect(&mut out, &word, starts, true);
+    out
+}
+
+fn collect(out: &mut std::collections::BTreeSet<trgm::Trigram>, word: &[u8], starts: bool, ends: bool) {
+    if word.is_empty() { return; }
+    let mut padded = if starts { vec![b' ', b' '] } else { Vec::new() };
+    padded.extend_from_slice(word);
+    if ends { padded.push(b' '); }
+    out.extend(padded.windows(3).filter_map(|w| trgm::Trigram::try_from(w).ok()));
 }
 
 /// None if the class cannot serve `column OP q`. A NULL query matches
@@ -89,6 +128,14 @@ pub fn query(class: Class, op: &str, q: &Value) -> Res<Option<Need>> {
             let e = elements(q)?;
             if e.is_empty() { Need::Any(vec![EMPTY.to_vec()]) } else { Need::All(e) }
         }
+        (Class::TrgmOps, "~~" | "~~*" | "=", Value::Text(s)) => {
+            let set = if op == "=" { trgm::set(s) } else { like_trigrams(s) };
+            // Without a trigram to ask for, a sequential scan is cheaper.
+            if set.is_empty() { return Ok(None); }
+            Need::All(trigrams(set))
+        }
+        // A similar string shares a trigram, whatever the threshold above 0.
+        (Class::TrgmOps, "%" | "<%" | "%>" | "<<%" | "%>>", Value::Text(s)) => Need::Any(trigrams(trgm::set(s))),
         (Class::JsonbOps | Class::JsonbPathOps, "@>", Value::Jsonb(j)) => all(j.gin_query(class == Class::JsonbPathOps)),
         (Class::JsonbOps, "?", Value::Text(s)) => Need::All(vec![types::Jsonb::gin_key(s)]),
         (Class::JsonbOps, "?|", _) => Need::Any(texts(q)?),
@@ -128,6 +175,15 @@ mod tests {
         let Some(Need::Any(e)) = query(Class::ArrayOps, "<@", &ints(&[Some(1)])).unwrap() else { panic!() };
         assert!(e.len() == 2 && e.contains(&EMPTY.to_vec()));
         assert!(query(Class::ArrayOps, "?", &ints(&[])).unwrap().is_none());
+    }
+
+    #[test]
+    fn like_patterns() {
+        let t = |s: &str| like_trigrams(s).into_iter().map(|t| String::from_utf8_lossy(&t).into_owned()).collect::<Vec<_>>();
+        assert!(t("%abcd%") == ["abc", "bcd"]);
+        assert!(t("ab%") == ["  a", " ab"]);
+        assert!(t("%ab cd") == ["  c", " cd", "ab ", "cd "]);
+        assert!(t("%a_b%").is_empty());
     }
 
     #[test]

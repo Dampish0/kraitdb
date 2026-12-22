@@ -200,6 +200,11 @@ def objects(root):
                    alter table loose add constraint loose_pkey primary key using index loose_key;
                    alter table loose cluster on loose_pkey;
                    insert into loose values (1,'kept')""")
+        # An installed extension and a unique index that ignores case.
+        query(c, """create extension citext; create extension "uuid-ossp";
+                   create table names(n citext);
+                   create unique index names_n on names(n);
+                   insert into names values ('Alice')""")
         stamp = query(c, "select xmin::text, ctid::text from loose").rows
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
@@ -227,6 +232,10 @@ def objects(root):
         error(c, "insert into loose values (1,'again')", "23505")
         error(c, "insert into loose values (null,'none')", "23502")
         assert query(c, "select i,v from loose").rows == [["1","kept"]]
+        error(c, "insert into names values ('ALICE')", "23505")
+        assert query(c, "select n::text from names where n = 'aLiCe'").rows == [["Alice"]]
+        assert query(c, "select uuid_nil()::text").rows == [["00000000-0000-0000-0000-000000000000"]]
+        assert query(c, "select extname from pg_extension where extname <> 'plpgsql' order by 1").rows == [["citext"], ["uuid-ossp"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.

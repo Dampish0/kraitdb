@@ -136,14 +136,9 @@ Deviations:
 
 ## pg_stat_statements
 
-`CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA public] [VERSION v]` installs
-`pg_stat_statements` (1.11, superuser) or `btree_gist` (1.7, trusted; see
-[indexes](indexes.md)); other extensions give `0A000 extension "x" is not
-available`. `DROP EXTENSION [IF EXISTS]` needs a superuser (extensions belong
-to the bootstrap superuser). The installed state is catalog tag 247 in the
-database's own catalog, so extensions are per database as in PostgreSQL,
-survive restarts and appear on standbys. `shared_preload_libraries` is
-accepted and ignored: collection starts when the extension exists.
+`pg_stat_statements` (1.11, superuser) is installed with `CREATE EXTENSION`
+(see [extensions](extensions.md)). `shared_preload_libraries` is accepted and
+ignored: collection starts when the extension exists.
 
 The view `pg_stat_statements` and `pg_stat_statements_info` have the
 PostgreSQL 17.11 (version 1.11) columns, and `pg_stat_statements_reset([userid,
@@ -178,17 +173,10 @@ Deviations:
 - Rows of other roles show `<insufficient privilege>` and a NULL `queryid`
   unless the reader is a superuser. `pg_read_all_stats` is not consulted.
 - Statements inside functions are not tracked (`track = all` equals `top`).
-- A non-`public` `SCHEMA` clause is refused with `0A000`.
 - `.track` and `.track_utility` can be set by superusers only (`42501
   permission denied to set parameter`); `.save` and `.max` cannot be set at
   runtime (`55P02`). Query text is cut at 16 KB and the table holds at most
   32 MB of text; past that the 5% least-called entries are evicted (`dealloc`).
-- `DROP EXTENSION a, b` drops each name (a missing name fails the whole
-  statement, or notices with `IF EXISTS`). `RESTRICT` (the default) refuses
-  with `2BP01` when a user view reads `pg_stat_statements`, or an index uses
-  a btree_gist class. `CASCADE` is
-  accepted, but cascading over such a view is refused with `0A000`: drop the
-  view first.
 
 ## Extension record, version 2 (design, not implemented)
 

@@ -349,6 +349,14 @@ in `roles`, `role_matrix` and `role_security` exercise 690 statements. The manag
 of 3,919 statements. Comparing by file and statement number found no
 changed passes relative to w9-trunk.
 
+## Extensions
+
+[Extensions](extensions.md#differences-from-postgresql) lists what each
+built-in extension provides and where it differs: objects live in `public`
+only, `DROP EXTENSION ... CASCADE` over dependent objects is `0A000`,
+pgcrypto has no OpenPGP, DES or Blowfish ciphers, and pg_trgm has no GiST
+class.
+
 ## Schema and routine integration
 
 On the managed durable server, 3,372 of 3,919 statements match PostgreSQL

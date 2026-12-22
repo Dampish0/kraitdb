@@ -69,6 +69,8 @@ pub enum Type {
     Xid,
     /// A row's physical address, as `ctid` shows it.
     Tid,
+    /// The citext extension's case-insensitive string.
+    Citext,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -86,6 +88,7 @@ impl Type {
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
             Type::Text => (25, 1009, -1, "text", "text", "_text", "text[]"),
+            Type::Citext => (15500, 15501, -1, "citext", "citext", "_citext", "citext[]"),
             Type::Json => (114, 199, -1, "json", "json", "_json", "json[]"),
             Type::Cidr => (650, 651, -1, "cidr", "cidr", "_cidr", "cidr[]"),
             Type::Float4 => (700, 1021, 4, "float4", "real", "_float4", "real[]"),
@@ -168,6 +171,7 @@ impl Type {
             1266 => Type::Timetz,
             1700 => Type::Numeric,
             2950 => Type::Uuid,
+            15500 => Type::Citext,
             3802 => Type::Jsonb,
             3904 => Type::Int4Range,
             3906 => Type::NumRange,
@@ -229,6 +233,7 @@ impl Type {
             2951 => Some(Type::Array(2950)),
             3807 => Some(Type::Array(3802)),
             3905 => Some(Type::Array(3904)),
+            15501 => Some(Type::Array(15500)),
             3907 => Some(Type::Array(3906)),
             3909 => Some(Type::Array(3908)),
             3911 => Some(Type::Array(3910)),
@@ -248,7 +253,7 @@ impl Type {
 
     /// Whether values of the type are character strings.
     pub fn is_text(self) -> bool {
-        matches!(self, Type::Text | Type::Varchar | Type::Bpchar | Type::Unknown)
+        matches!(self, Type::Text | Type::Varchar | Type::Bpchar | Type::Citext | Type::Unknown)
     }
 
     /// Whether the type is a number.
@@ -277,6 +282,8 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "bigint" | "int8" => Type::Int8,
         "double precision" | "float8" | "float" => Type::Float8,
         "text" => Type::Text,
+        // The engine hides it until the extension is installed.
+        "citext" => Type::Citext,
         "character" | "char" | "bpchar" => Type::Bpchar,
         "varchar" | "character varying" => Type::Varchar,
         "numeric" | "decimal" => Type::Numeric,
@@ -335,6 +342,8 @@ pub enum Value {
     Text(String),
     /// Storage keeps trailing spaces. Comparisons and casts to text ignore them.
     Bpchar(String),
+    /// Stored as written; comparisons ignore case.
+    Citext(String),
     Number(Numeric),
     Temporal(Temporal),
     Timetz(Temporal, Zone),

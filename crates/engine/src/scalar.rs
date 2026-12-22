@@ -132,6 +132,7 @@ pub(super) fn bad() -> SqlError { SqlError::new("42883","no matching function si
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     use Value::*;
     if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty,db.settings.zone); }
+    if let Some(f) = name.strip_prefix("#x:") { return crate::extensions::apply(db,f,a); }
     if matches!(name,"array" | "#matrix") { return crate::arrays::apply(name,a,ty); }
     if let ("json_populate_record" | "jsonb_populate_record",[base,doc,..]) = (name,a) {
         // Not strict: a NULL row type value is how the columns are named.

@@ -39,6 +39,25 @@ const GIST_SCALARS: [(u32,&str);18] = [(16,"gist_bool_ops"),(17,"gist_bytea_ops"
     (1114,"gist_timestamp_ops"),(1184,"gist_timestamptz_ops"),(1186,"gist_interval_ops"),(1266,"gist_timetz_ops"),
     (1700,"gist_numeric_ops"),(2950,"gist_uuid_ops")];
 
+/// The classes of other extensions, with fixed OIDs: (oid, access method,
+/// name, family, input type, default). citext's are its btree and hash ones.
+const CITEXT_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
+    [(15503,403,"citext_ops",15502,15500,true),(15505,405,"citext_ops",15504,15500,true)];
+const TRGM_CLASSES: [(u32,u32,&str,u32,u32,bool);1] = [(15511,2742,"gin_trgm_ops",15510,25,false)];
+
+/// Which extensions with operator classes the current database has.
+#[derive(Clone, Copy)]
+pub struct Installed {
+    pub btree_gist: bool,
+    pub citext: bool,
+    pub trgm: bool,
+}
+
+fn listed(list: &'static [(u32,u32,&'static str,u32,u32,bool)]) -> impl Iterator<Item=Class> {
+    list.iter().map(|&(oid,method,name,family,intype,default)|
+        Class { oid,method,name,family,intype,default,keytype: if method == 2742 { 23 } else { 0 } })
+}
+
 fn number(s: &str) -> u32 { s.parse().unwrap_or(0) }
 
 fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
@@ -47,14 +66,14 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
     Some((family,family.checked_add(1)?,name,ty))
 }
 
-/// Every class rattleDB knows, btree_gist's included: stored definitions and
-/// names resolve against this (an index on a btree_gist class keeps
-/// btree_gist installed, since DROP EXTENSION refuses with 2BP01).
-pub fn classes() -> Vec<Class> { available(true) }
+/// Every class rattleDB knows, the extensions' included: stored definitions
+/// and names resolve against this (an index on an extension's class keeps
+/// it installed, since DROP EXTENSION refuses with 2BP01).
+pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true }) }
 
-/// The classes a new index may use: the core ones, plus btree_gist's while
-/// that extension is installed in the current database.
-fn available(btree_gist: bool) -> Vec<Class> {
+/// The classes a new index may use: the core ones, plus those of the
+/// extensions installed in the current database.
+fn available(installed: Installed) -> Vec<Class> {
     let mut out = Vec::new();
     for line in opclasses::OPCLASSES.lines() {
         let f: Vec<_> = line.split('|').collect();
@@ -63,7 +82,9 @@ fn available(btree_gist: bool) -> Vec<Class> {
                 intype:number(intype),default:*default=="t",keytype:number(keytype) });
         }
     }
-    if btree_gist { out.extend(register_btree_gist()); }
+    if installed.btree_gist { out.extend(register_btree_gist()); }
+    if installed.citext { out.extend(listed(&CITEXT_CLASSES)); }
+    if installed.trgm { out.extend(listed(&TRGM_CLASSES)); }
     out
 }
 
@@ -76,8 +97,17 @@ pub fn register_btree_gist() -> Vec<Class> {
         .map(|(family,oid,name,ty)| Class { oid,method:783,name,family,intype:ty,default:true,keytype:0 }).collect()
 }
 
-/// The first btree_gist class an index definition uses: what DROP
-/// EXTENSION btree_gist names as the dependency (2BP01).
+/// The class of extension `ext` that an index definition uses first, and its
+/// access method: what DROP EXTENSION names as the dependency (2BP01).
+pub fn extension_class(ext: &str, access: &Access) -> Option<(&'static str, &'static str)> {
+    match ext {
+        "btree_gist" => btree_gist_class(access).map(|c| (c, "gist")),
+        "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
+        _ => None,
+    }
+}
+
+/// The first btree_gist class an index definition uses.
 pub fn btree_gist_class(access: &Access) -> Option<&'static str> {
     let ours = register_btree_gist();
     access.classes.iter().find_map(|oid| ours.iter().find(|c| c.oid == *oid).map(|c| c.name))
@@ -124,16 +154,16 @@ fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
         .or_else(|| all.into_iter().find(|c| c.method == am && c.default && accepts(c.intype,ty)))
 }
 
-fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, btree_gist: bool) -> Result<Class,SqlError> {
+fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed: Installed) -> Result<Class,SqlError> {
     let Some(name) = name else {
-        return default_in(available(btree_gist),am,ty).ok_or_else(|| {
+        return default_in(available(installed),am,ty).ok_or_else(|| {
             let mut e = SqlError::new("42704",format!(
                 "data type {} has no default operator class for access method \"{}\"",ty.name(),method));
             e.hint = Some("You must specify an operator class for the index or define a default operator class for the data type.".to_string());
             e
         });
     };
-    let named: Vec<_> = available(btree_gist).into_iter().filter(|c| c.method == am && c.name == name).collect();
+    let named: Vec<_> = available(installed).into_iter().filter(|c| c.method == am && c.name == name).collect();
     if named.is_empty() {
         if am == 403 { return Err(SqlError::new("0A000",format!("operator class \"{}\" is not supported",name))); }
         return Err(SqlError::new("42704",format!("operator class \"{}\" does not exist for access method \"{}\"",name,method)));
@@ -192,8 +222,8 @@ fn exclusion_operator(c: &Class, ty: Type, op: &str) -> Result<(),SqlError> {
 
 /// Validate a USING clause. Plain btree yields None; every other method
 /// yields its definition. `columns` are (type, descending, nulls first);
-/// `btree_gist` says whether that extension's classes are installed.
-pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, include: bool, btree_gist: bool)
+/// `installed` says which extensions' classes there are.
+pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, include: bool, installed: Installed)
     -> Result<Option<Access>,SqlError> {
     let name = spec.method.as_str();
     let method = method_of(name)?;
@@ -209,7 +239,7 @@ pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, i
     let mut classes = Vec::new();
     for (n,(ty,desc,first)) in columns.iter().enumerate() {
         let written = spec.opclasses.get(n).and_then(|c| c.as_deref());
-        let c = resolve_class(name,am,written,*ty,btree_gist)?;
+        let c = resolve_class(name,am,written,*ty,installed)?;
         if method.is_none() && Some(c.oid) != default_class(403,*ty).map(|d| d.oid) {
             return Err(SqlError::new("0A000",format!("operator class \"{}\" is not supported",c.name)));
         }
@@ -246,7 +276,7 @@ pub fn handler_name(oid: u32) -> Option<&'static str> {
 /// GIN class of an opclass OID.
 pub fn gin_class(oid: u32) -> Option<am::gin::Class> {
     match oid { 10064 => Some(am::gin::Class::ArrayOps), 10090 => Some(am::gin::Class::JsonbOps),
-        10091 => Some(am::gin::Class::JsonbPathOps), _ => None }
+        10091 => Some(am::gin::Class::JsonbPathOps), 15511 => Some(am::gin::Class::TrgmOps), _ => None }
 }
 
 fn corrupt() -> SqlError { SqlError::new("XX001","index does not match its access method".to_string()) }
@@ -295,9 +325,9 @@ impl Access {
 }
 
 /// Catalog rows of the access method relations, or None for others.
-/// Rows of an access-method catalog; btree_gist's classes and families
-/// appear only while it is installed (`btree_gist`).
-pub fn catalog(relation: &str, btree_gist: bool) -> Option<Vec<Vec<(&'static str,Value)>>> {
+/// Rows of an access-method catalog; an extension's classes and families
+/// appear only while it is installed.
+pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static str,Value)>>> {
     let id = |n: u32| Value::Int8(i64::from(n));
     let text = |s: &str| Value::Text(s.to_string());
     let mut rows = Vec::new();
@@ -306,7 +336,7 @@ pub fn catalog(relation: &str, btree_gist: bool) -> Option<Vec<Vec<(&'static str
             (405,"hash","hashhandler","i"),(783,"gist","gisthandler","i"),(2742,"gin","ginhandler","i")] {
             rows.push(vec![("oid",id(oid)),("amname",text(name)),("amhandler",text(handler)),("amtype",text(kind))]);
         }
-        "pg_opclass" => for c in available(btree_gist) {
+        "pg_opclass" => for c in available(installed) {
             rows.push(vec![("oid",id(c.oid)),("opcmethod",id(c.method)),("opcname",text(c.name)),("opcnamespace",id(11)),
                 ("opcowner",id(10)),("opcfamily",id(c.family)),("opcintype",id(c.intype)),("opcdefault",Value::Bool(c.default)),
                 ("opckeytype",id(c.keytype))]);
@@ -318,7 +348,13 @@ pub fn catalog(relation: &str, btree_gist: bool) -> Option<Vec<Vec<(&'static str
                         ("opfnamespace",id(11)),("opfowner",id(10))]);
                 }
             }
-            for (k,_) in GIST_SCALARS.iter().enumerate().filter(|_| btree_gist) {
+            let citext = installed.citext.then(|| listed(&CITEXT_CLASSES)).into_iter().flatten();
+            let trgm = installed.trgm.then(|| listed(&TRGM_CLASSES)).into_iter().flatten();
+            for c in citext.chain(trgm) {
+                rows.push(vec![("oid",id(c.family)),("opfmethod",id(c.method)),("opfname",text(c.name)),
+                    ("opfnamespace",id(11)),("opfowner",id(10))]);
+            }
+            for (k,_) in GIST_SCALARS.iter().enumerate().filter(|_| installed.btree_gist) {
                 if let Some((family,_,name,_)) = gist_scalar(k) {
                     rows.push(vec![("oid",id(family)),("opfmethod",id(783)),("opfname",text(name)),
                         ("opfnamespace",id(11)),("opfowner",id(10))]);
