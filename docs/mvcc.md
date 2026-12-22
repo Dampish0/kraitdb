@@ -162,8 +162,8 @@ serialized execution keeps its ID. Deviations: an ID that only locked
 rows or was only read back logs no decision, so it is no `xid=` target
 ([backup](backup.md)); pg_current_xact_id
 returns bigint, not xid8; a standby raises `XX000` "cannot assign
-TransactionIds during recovery"; xmin and xmax system columns and
-backend_xmin are not available.
+TransactionIds during recovery"; backend_xmin
+is not available. See [system columns](query.md#system-columns) for xmin.
 
 A reader registers and takes an Arc guard under that same mutex. All
 row accesses then borrow its session-local transaction, including index

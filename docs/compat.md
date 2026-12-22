@@ -31,7 +31,7 @@ PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
 Known differences: the physical layouts, hash codes, btree_gist OIDs
 (fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
 list, `0A000` for `brin`, `spgist` and non-default btree opclasses such as
-`text_pattern_ops`, and `42601` for `CREATE INDEX CONCURRENTLY`. `ON
+`text_pattern_ops`. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
 skips the row.
@@ -65,7 +65,7 @@ Known differences, kept out of those files:
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
 | `CASE ... THEN NULL ELSE name_col END` | name | text |
-| pg_attribute system columns (ctid, xmin, ...) | listed | absent |
+| pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | Deparsed implicit casts (`score > 0::numeric`, `qty::integer` for a domain) | shown | omitted |
 | Nested CHECK deparse `CHECK (a <> 7 AND a < 100)` | minimal parentheses | fully parenthesized |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
@@ -155,6 +155,24 @@ The five sql14 files add 655 PostgreSQL-recorded statements covering
 temporary sequences and [query execution](query.md). See the
 [client checks](catalog.md#reproducing-client-checks) for the physical
 size difference in psql and the pg_dump restore fixtures.
+
+## Migration and tool statements
+
+SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
+[system columns](query.md#system-columns) are in. Differences:
+
+- Unlogged tables are fully logged and replicated. Unlogged sequences give 0A000.
+- CONCURRENTLY takes the ordinary locks. CLUSTER moves no rows and, with
+  VERBOSE, sends no INFO. REINDEX SYSTEM does nothing, and REINDEX DATABASE
+  skips tables the role does not own.
+- A parenthesized `(SELECT ... INTO t) UNION ...` and EXPLAIN SELECT INTO are
+  refused.
+- `xmin` is per transaction, not per subtransaction. `ctid` stays where an
+  update fits in place. `cmin` and `cmax` are 0, `xmax` is 0 outside DELETE and
+  ON CONFLICT DO UPDATE RETURNING, and `pg_typeof(cmin)` says `xid`.
+- System columns are not available to MERGE's target, ON CONFLICT DO UPDATE's
+  SET and WHERE, policies or trigger WHEN (42703).
+- `count(DISTINCT xmin)` works, where PostgreSQL finds no ordering for `xid`.
 
 ## Combined trunk
 
@@ -284,7 +302,7 @@ schema, and dropping several schemas gives one notice for each.
 SQL cursors and PL/pgSQL cursors are in; see [queries](query.md#cursors) and
 [routines](plpgsql.md#cursors). Differences from PostgreSQL:
 
-- `WHERE CURRENT OF` gives 0A000.
+- `WHERE CURRENT OF` gives 0A000: a cursor keeps no row identity.
 - Results are materialized at DECLARE: errors and locks come then, and the
   memory is held until the cursor closes.
 - Backward fetches without SCROLL are decided by the query's shape.

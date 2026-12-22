@@ -203,6 +203,18 @@ Older servers read tag 220 as an unknown table version and refuse the data
 directory with `XX001 invalid table definition in rattleDB catalog`, rather
 than misreading it.
 
+## Maintenance statements
+
+`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` and `REINDEX
+... CONCURRENTLY` follow PostgreSQL's transaction rules (25001) but run as the
+ordinary statement does. `REINDEX {INDEX | TABLE | SCHEMA | DATABASE}`
+rebuilds the trees; `REINDEX SYSTEM` has nothing to rebuild.
+
+`ALTER TABLE ... ADD CONSTRAINT c {PRIMARY KEY | UNIQUE} USING INDEX i` turns a
+plain unique B-tree into the constraint, renaming it to `c`. `CLUSTER` and
+`ALTER TABLE ... CLUSTER ON | SET WITHOUT CLUSTER` validate as PostgreSQL does
+and set `pg_index.indisclustered`; heap order does not change.
+
 ## Deviations
 
 | Behaviour | rattleDB | PostgreSQL |
@@ -216,5 +228,6 @@ than misreading it.
 | Non-default btree opclasses (`text_pattern_ops`, ...) | `0A000` | supported |
 | ON CONFLICT DO NOTHING with a hash/GiST exclusion constraint | `23P01` (`42704` for ON CONSTRAINT) | row skipped |
 | ALTER COLUMN TYPE under a hash/GIN/GiST index whose class rejects the new type | `0A000` | rebuilds with the new type's default class |
-| CREATE INDEX CONCURRENTLY | `42601` | supported |
+| CONCURRENTLY (create, drop, reindex) | ordinary locks, which block writers | writers continue |
+| CLUSTER | records the index, rows do not move, no INFO | rewrites the table |
 | GiST ranges with unbounded or infinite bounds | one class, scanned whole by each probe | R-tree pages |

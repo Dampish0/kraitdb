@@ -51,6 +51,8 @@ pub(crate) type Row = Vec<Value>;
 
 #[derive(Clone)]
 pub(crate) struct Table {
+    /// Declared `UNLOGGED`; the data is logged all the same.
+    pub unlogged: bool,
     pub generated: Vec<(usize,crate::bind::Bound)>,
     pub view: Option<crate::views::Definition>,
     pub schema: u32,
@@ -163,6 +165,8 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
         Value::Number(d) => { out.push(5); out.extend_from_slice(&d.key()); }
         Value::Temporal(t) => { out.push(7); out.extend_from_slice(&t.key()); }
         Value::Jsonb(j) => { out.push(8); out.extend_from_slice(&j.key()); }
+        Value::Xid(x) => { out.push(14); out.extend_from_slice(&x.to_be_bytes()); }
+        Value::Tid(block,line) => { out.push(15); out.extend_from_slice(&block.to_be_bytes()); out.extend_from_slice(&line.to_be_bytes()); }
         Value::Int2(n) => encode_key_part(&Value::Int4(*n as i32),out),
         Value::Float4(f) => encode_key_part(&Value::Float8(*f as f64),out),
         Value::Range(t,v) => { out.push(10); out.extend_from_slice(&v.key(t.multi())); }

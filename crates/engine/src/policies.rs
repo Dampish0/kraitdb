@@ -96,7 +96,7 @@ fn scope(t:&Table,alias:&str) -> Result<Scope,SqlError> {
         &renamed
     };
     let name=QualifiedName { name:name.to_string(),schema:None,position:0 };
-    let mut scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None })?;
+    let mut scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None,system_columns:0 })?;
     // A policy reads its table's columns whether or not the user may.
     for c in &mut scope.columns { c.origin=None; }
     Ok(scope)

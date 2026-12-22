@@ -463,6 +463,13 @@ impl SnapshotGuard {
             .map(|(_,v)| decode_row(v)).transpose()
     }
 
+    pub(crate) fn stamp(&self, rel: u32, tid: Tid) -> Result<u32,SqlError> {
+        match self.0.image.rows.get(&rel).ok_or_else(corrupt)?.get(&tid) {
+            Some((_,bytes)) => crate::codec::stamp(bytes),
+            None => Ok(crate::codec::FROZEN_XID),
+        }
+    }
+
     /// Sequence heaps are read through crate::sequence, never the image.
     pub(crate) fn visit<F>(&self, rel: u32, mut visit: F) -> Result<(),SqlError>
     where F: FnMut(Tid,Vec<Value>) -> Result<bool,SqlError> {

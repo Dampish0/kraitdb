@@ -39,7 +39,8 @@ pub(super) struct Images {
     /// The statement inserts one row, so its checks run before every write.
     pub single:bool,
     written:BTreeSet<u32>,
-    made:BTreeMap<u32,Image>,
+    /// With what the references ask for of the system columns.
+    made:BTreeMap<u32,(Image,u8)>,
 }
 
 impl Engine {
@@ -70,19 +71,26 @@ impl Engine {
         result
     }
 
-    pub(super) fn image(&self,oid:u32) -> Result<Option<Image>,SqlError> {
+    pub(super) fn image(&self,oid:u32,system:u8) -> Result<Option<Image>,SqlError> {
         let mut images=self.images.try_borrow_mut().map_err(|_|no_transaction())?;
         if !images.between || !images.written.contains(&oid) { return Ok(None); }
-        Ok(Some(images.made.entry(oid).or_default().clone()))
+        let made=images.made.entry(oid).or_default();
+        made.1=made.1.max(system);
+        Ok(Some(made.0.clone()))
     }
 
     /// Fill the images. The statement's first write follows.
     pub(super) fn take_images(&self) -> Result<(),SqlError> {
         let images:Vec<_>=self.images.try_borrow().map_err(|_|no_transaction())?.made.iter().map(|(&oid,i)|(oid,i.clone())).collect();
-        for (oid,image) in images {
+        for (oid,(image,system)) in images {
             if image.rows()?.is_some() { continue; }
-            let rows=self.input_table(oid)?.scan(&*self.tx()?,self.cancel.as_deref())?;
-            *image.0.lock().map_err(|_|no_transaction())?=Some(Arc::new(rows.into_iter().map(|(_,r)|r).collect()));
+            let table=self.input_table(oid)?;
+            let mut rows=Vec::new();
+            for (tid,mut row) in table.scan(&*self.tx()?,self.cancel.as_deref())? {
+                system_columns::extend(&*self.tx()?,table,system,tid,&mut row)?;
+                rows.push(row);
+            }
+            *image.0.lock().map_err(|_|no_transaction())?=Some(Arc::new(rows));
         }
         Ok(())
     }

@@ -69,6 +69,8 @@ pub fn type_of(value: &Value) -> Type {
         Value::Cidr(_) => Type::Cidr,
         Value::Macaddr(_) => Type::Macaddr,
         Value::Macaddr8(_) => Type::Macaddr8,
+        Value::Xid(_) => Type::Xid,
+        Value::Tid(..) => Type::Tid,
 
         Value::Timetz(..) => Type::Timetz,
         Value::Temporal(t) => match t.kind() {
@@ -266,6 +268,11 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Inet(x) | Value::Cidr(x),Value::Inet(y) | Value::Cidr(y)) => x.cmp(y),
         (Value::Macaddr(x),Value::Macaddr(y)) => x.cmp(y),
         (Value::Macaddr8(x),Value::Macaddr8(y)) => x.cmp(y),
+        (Value::Xid(x),Value::Xid(y)) => x.cmp(y),
+        // `xid = integer` compares the integer's 32 bits, as PostgreSQL does.
+        (Value::Xid(x),Value::Int4(y)) => x.cmp(&(*y as u32)),
+        (Value::Int4(x),Value::Xid(y)) => (*x as u32).cmp(y),
+        (Value::Tid(a,b),Value::Tid(c,d)) => (a,b).cmp(&(c,d)),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bpchar(x), Value::Bpchar(y)) => x.trim_end_matches(' ').cmp(y.trim_end_matches(' ')),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),

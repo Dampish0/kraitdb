@@ -99,6 +99,31 @@ outer scope. LEFT JOIN pads an empty or filtered result with NULLs.
 ROWS FROM and multiple target SRFs zip by position, padding shorter sets.
 WITH ORDINALITY numbers the zipped result from one.
 
+## SELECT INTO
+
+`SELECT ... INTO [TEMP | UNLOGGED] [TABLE] t ...` is `CREATE TABLE t AS SELECT`
+and reports `SELECT n`. INTO belongs to the first SELECT of the statement's own
+query: subqueries, CTE bodies, INSERT ... SELECT, cursors and views refuse it.
+
+## System columns
+
+`ctid` (`tid`), `xmin` and `xmax` (`xid`), `cmin` and `cmax` (`cid`) can be read
+beside `tableoid` in expressions and RETURNING. `*` omits them, and no table
+may name a column after one. A statement that names none of them does not
+read or carry them.
+
+- `xmin` is the 32-bit id of the transaction that last wrote the row, so it
+  changes with every committed update. All writes of one transaction share it,
+  savepoints included. Rows written before row format two report 2.
+- `ctid` is the row's page and line. It can change on UPDATE, but an update in
+  place keeps it, where PostgreSQL always makes a new one.
+- `xmax` is 0, except for the writer's id in DELETE RETURNING and in the
+  RETURNING of ON CONFLICT DO UPDATE, so `xmax = 0` still marks an insert.
+  `cmin` and `cmax` are 0.
+- A concurrent writer's row has no address until commit: a statement that
+  names `ctid` then reruns on the serialized path.
+- Catalog rows are numbered as they are read and report `xmin` 2.
+
 ## Qualified names
 
 A column reference may name its relation as `t.c`, `schema.t.c` or
@@ -165,7 +190,8 @@ cursor closes, so the rows are those of DECLARE's snapshot. Consequences:
 - An error in any row (`1/(a-1)`) is reported by DECLARE, not by the FETCH
   that would reach it. Volatile functions have all run by then.
 - `FOR UPDATE` and `FOR SHARE` lock every row at DECLARE, not as it is
-  fetched. `WHERE CURRENT OF` gives 0A000.
+  fetched. `WHERE CURRENT OF` gives 0A000: the
+  materialized result keeps no row identity.
 
 Without SCROLL or NO SCROLL, PostgreSQL allows backward fetches when its plan
 can run backwards. rattleDB decides from the query's shape: an ORDER BY can,

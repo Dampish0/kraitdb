@@ -55,7 +55,7 @@ fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
 
 pub(super) fn check(table: &Table, expr: &sql::Expr, db: literals::Session) -> Result<Bound,SqlError> {
     let name = QualifiedName { name:table.name.clone(),schema:None,position:0 };
-    let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
+    let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new(), system_columns:0 };
     let scope = Scope::table(table,&r)?;
     let mut binder = Binder::new(Some(&scope),"check constraint");
     binder.engine = db;
@@ -95,6 +95,7 @@ impl Engine {
                     self.creation_schema(parent)?
                 } else { self.resolve_schema(parent) };
                 let p = if parent.name == t.name && schema == t.schema { &*t } else { self.ddl_table(parent)? };
+                if p.oid != t.oid { persistence::reference_allowed(t,p)?; }
                 let cols: Vec<_> = columns.iter().map(|c| c.name.clone()).collect();
                 let mut labels: Vec<_> = keys.iter().map(|c| c.name.clone()).collect();
                 if labels.is_empty() {
