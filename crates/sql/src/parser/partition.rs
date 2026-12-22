@@ -107,7 +107,7 @@ impl<'a> Parser<'a> {
         let bound = self.partition_bound()?;
         table.parent = Some(Box::new((parent, bound)));
         table.partition = self.partition_by()?;
-        table.fillfactor = self.fillfactor()?;
+        table.parameters = self.table_parameters()?;
         Ok(table)
     }
 }

@@ -13,7 +13,7 @@ SOURCE = docker(os.getenv("RATTLEDB_PORT", "47391"))
 DEST = docker(os.getenv("RATTLEDB_RESTORE_PORT", "47392"))
 REF = ["docker", "exec", "-i", os.getenv("RATTLEDB_REF_NAME", "rattledb-ref-catalog")]
 TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved",
-          "public.readings", "public.readings_new", "public.notes"]
+          "public.readings", "public.readings_new", "public.notes", "public.knobs", "public.knobs_copy"]
 PARTITIONS = b"""
 CREATE TABLE readings (id integer, taken date, label text DEFAULT 'none' CHECK (label <> ''), PRIMARY KEY (id, taken)) PARTITION BY RANGE (taken);
 CREATE TABLE readings_old PARTITION OF readings FOR VALUES FROM (MINVALUE) TO ('2026-01-01');
@@ -30,7 +30,19 @@ CREATE TABLE notes_odd PARTITION OF notes FOR VALUES WITH (MODULUS 2, REMAINDER 
 INSERT INTO readings SELECT n, date '2025-12-28' + n FROM generate_series(1, 9) n;
 INSERT INTO notes SELECT n, n, date '2025-12-28' + n, 'note ' || n FROM generate_series(1, 9) n;
 """
-CLEAN = b"DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+SETTINGS = b"""
+CREATE TABLE knobs (id integer PRIMARY KEY, body text NOT NULL, pay bytea, CONSTRAINT short CHECK (length(body) < 90)) WITH (fillfactor = 70);
+ALTER TABLE knobs SET (autovacuum_enabled = false), ALTER body SET STORAGE external, ALTER pay SET STORAGE plain;
+ALTER TABLE knobs ALTER id SET (n_distinct = -0.5);
+COMMENT ON CONSTRAINT short ON knobs IS 'keeps rows small';
+CREATE INDEX knobs_body ON knobs (body) WITH (fillfactor = 80);
+CREATE TABLE knobs_copy (LIKE knobs INCLUDING ALL);
+ALTER TABLE knobs_copy REPLICA IDENTITY FULL;
+CREATE VIEW knobs_seen WITH (security_barrier = true) AS SELECT id, body FROM knobs WHERE id > 0 WITH LOCAL CHECK OPTION;
+INSERT INTO knobs VALUES (1, 'one', '\\x01'), (2, 'two', NULL);
+INSERT INTO knobs_copy SELECT * FROM knobs;
+"""
+CLEAN = b"DROP VIEW public.knobs_seen; DROP TABLE public.knobs, public.knobs_copy; DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
@@ -55,6 +67,7 @@ def main():
     sql(SOURCE, b"CREATE ROLE dump_owner; CREATE ROLE dump_reader;")
     sql(SOURCE, (Path(__file__).parent / "psql" / "setup.sql").read_bytes())
     sql(SOURCE, PARTITIONS)
+    sql(SOURCE, SETTINGS)
     try:
         sql(SOURCE, b"""ALTER TABLE goods OWNER TO dump_owner;
             GRANT SELECT ON goods,goods_view,goods_saved TO dump_reader;
@@ -102,6 +115,10 @@ def main():
                         b"ATTACH PARTITION public.readings_many DEFAULT", b"FOR VALUES FROM (MINVALUE) TO ('2026-01-01')",
                         b"ON ONLY public.readings", b"ALTER INDEX public.readings_pkey ATTACH PARTITION public.readings_old_pkey"]:
                 assert ddl in data, (ddl, [line for line in data.splitlines() if b"readings" in line])
+            for ddl in [b"WITH (fillfactor='70', autovacuum_enabled='false')", b"ALTER COLUMN body SET STORAGE EXTERNAL", b"ALTER COLUMN pay SET STORAGE PLAIN",
+                        b"ALTER COLUMN id SET (n_distinct=-0.5)", b"COMMENT ON CONSTRAINT short ON public.knobs_copy", b"public.knobs_copy REPLICA IDENTITY FULL",
+                        b"WITH (security_barrier='true')", b"WITH LOCAL CHECK OPTION"]:
+                assert ddl in data, (ddl, [line for line in data.splitlines() if b"knobs" in line or b"STORAGE" in line])
             assert (b"COPY public.goods" in data) == (not args)
             for name, client in [("PostgreSQL", REF), ("rattleDB", DEST)]:
                 sql(client, data)

@@ -688,7 +688,7 @@ impl Engine {
         Ok(())
     }
 
-    fn attach_sequence(&mut self, schema:u32, table: &str, c: &mut ColumnDef, opts: &SequenceOptions) -> Result<(),SqlError> {
+    pub(super) fn attach_sequence(&mut self, schema:u32, table: &str, c: &mut ColumnDef, opts: &SequenceOptions) -> Result<(),SqlError> {
         let mut n = 0usize;
         let name = loop {
             let suffix = if n == 0 { "seq".to_string() } else { format!("seq{}",n) };
@@ -780,7 +780,8 @@ impl Engine {
             (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None,0)
         } else { self.declared_column(&src.type_name)? };
         let mut c = ColumnDef { generated:src.generated.clone(), domain, name:src.name.name.clone(), ty,max_length,small:false,dimensions:src.type_name.dimensions,
-            identity:src.identity.as_ref().map(|(always,_)| *always), not_null:serial || src.not_null,default:src.default.clone() };
+            identity:src.identity.as_ref().map(|(always,_)| *always), not_null:serial || src.not_null,default:src.default.clone(),physical:Default::default() };
+        self.declared_storage(&mut c,src)?;
         if c.generated.is_some() && (serial || c.identity.is_some() || c.default.is_some()) {
             return Err(SqlError::new("42601",format!("both default and generation expression specified for column \"{}\" of table \"{}\"",c.name,table)));
         }

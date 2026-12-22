@@ -9,8 +9,10 @@ pub enum Statement {
     View(View),
     Refresh(QualifiedName, bool, bool),
     DropView(DropTable, bool),
-    AlterView(QualifiedName, Alter),
-    ViewSecurity(QualifiedName, bool),
+    /// The flag says `MATERIALIZED`.
+    AlterView(QualifiedName, Alter, bool),
+    /// `ALTER ... IF EXISTS`: the statement to run if its relation is there.
+    Existing(Box<Statement>),
     ViewOwner(QualifiedName, bool, String),
     Temporary(CreateTable, OnCommit),
     TableAs(CreateTable, Option<OnCommit>, Vec<Ident>, Box<Select>, bool),
@@ -129,6 +131,16 @@ pub struct Maintain {
 pub enum Alter {
     /// `ALTER COLUMN c SET STATISTICS n`; -1 restores the default target.
     Statistics(Ident, i64),
+    /// `SET (...)`: storage parameters.
+    Set(Vec<(String,String)>),
+    /// `RESET (...)`.
+    Reset(Vec<String>),
+    /// `ALTER COLUMN c SET (...)`.
+    ColumnSet(Ident, Vec<(String,String)>),
+    ColumnReset(Ident, Vec<String>),
+    Storage(Ident, String),
+    Compression(Ident, String),
+    Replica(ReplicaIdentity),
     SetSchema(String),
     Multiple(Vec<Alter>),
     AddMissing(ColumnDef),
@@ -165,6 +177,10 @@ pub enum Alter {
     /// `ALTER INDEX i ATTACH PARTITION p`.
     AttachIndex(QualifiedName),
 }
+
+/// `REPLICA IDENTITY`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReplicaIdentity { Default, Full, Nothing, Index(Ident) }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Strategy { Range, List, Hash }
@@ -242,7 +258,8 @@ pub struct View {
     pub replace: bool,
     pub temporary: bool,
     pub materialized: bool,
-    pub invoker: bool,
+    /// `WITH (...)`, in written order.
+    pub parameters: Vec<(String,String)>,
     pub skip: bool,
     pub populated: bool,
     pub columns: Vec<Ident>,
@@ -307,9 +324,34 @@ pub enum Action {
     NoAction, Restrict, Cascade, SetNull(Vec<Ident>), SetDefault(Vec<Ident>),
 }
 
+/// `LIKE source [INCLUDING ...]` among a table's columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Like {
+    /// How many columns are written before it.
+    pub at: usize,
+    pub source: QualifiedName,
+    /// The `Like` constants of what to copy besides the columns.
+    pub options: u16,
+}
+
+impl Like {
+    pub const COMMENTS: u16 = 1;
+    pub const COMPRESSION: u16 = 2;
+    pub const CONSTRAINTS: u16 = 4;
+    pub const DEFAULTS: u16 = 8;
+    pub const GENERATED: u16 = 16;
+    pub const IDENTITY: u16 = 32;
+    pub const INDEXES: u16 = 64;
+    pub const STATISTICS: u16 = 128;
+    pub const STORAGE: u16 = 256;
+    pub const ALL: u16 = 511;
+    pub fn has(&self, what: u16) -> bool { self.options & what != 0 }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constraint {
-    Check(Option<String>, Expr),
+    /// The flag is `NO INHERIT`.
+    Check(Option<String>, Expr, bool),
     Foreign {
         name: Option<String>, columns: Vec<Ident>, parent: QualifiedName, keys: Vec<Ident>,
         mode: Option<bool>, full: bool, delete: Action, update: Action,
@@ -318,6 +360,8 @@ pub enum Constraint {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnDef {
+    pub storage: Option<String>,
+    pub compression: Option<String>,
     pub generated: Option<Expr>,
     pub primary_mode: Option<bool>,
     pub options: KeyOptions,
@@ -340,7 +384,9 @@ pub struct CreateTable {
     pub constraints: Vec<Constraint>,
     pub name: QualifiedName,
     pub if_not_exists: bool,
-    pub fillfactor: Option<i64>,
+    /// `WITH (...)`, in written order.
+    pub parameters: Vec<(String,String)>,
+    pub like: Vec<Like>,
     pub columns: Vec<ColumnDef>,
     /// A table constraint `PRIMARY KEY (a, b)`.
     pub primary_key: Option<Vec<Ident>>,

@@ -8,6 +8,8 @@ mod json_sql;
 mod json_table;
 mod dml;
 mod lifecycle;
+mod like;
+mod parameters;
 mod tables;
 mod visibility;
 mod conflict;

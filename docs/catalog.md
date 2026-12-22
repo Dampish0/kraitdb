@@ -160,9 +160,19 @@ dimensions. Opening a database replaces pre-types text-array index keys,
 including those in the catalog branch's v4.
 
 A table record of version 5 or later may end, after its comments, with a second
-trailer: version byte 1, a flags byte (1 unlogged, 2 clustered) and, when
-clustered, the u16 position of that index in the index list. It is written only
-when a flag is set. Older servers refuse such a record with `XX001`.
+trailer: version byte 1, a flags byte and the data of each flag that is set, in
+this order. It is written only when a flag is set.
+
+| Flag | Data |
+|---:|---|
+| 1 | Unlogged; no data |
+| 2 | Clustered: u16 position of that index in the index list |
+| 4 | Partitioning; see [partitioning.md](partitioning.md) |
+| 8 | Storage parameters: counted (name, value) texts, in order |
+| 16 | Replica identity: `f`, `n` or `i`, then the u16 index position plus one, or 0 |
+| 32 | For each column its storage byte, its compression byte (0 is the default of the type) and counted (name, value) options; then for each constraint whether it is `NO INHERIT` |
+
+Older servers refuse such a record with `XX001`.
 
 Table rows carry the writer for `xmin`. Row format 2 is byte 2, the u32
 transaction id, then the values up to the end of the tuple, so a row is as

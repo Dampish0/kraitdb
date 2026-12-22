@@ -7,6 +7,7 @@
 use super::*;
 use constraints::{Rule,Test};
 use index::{Index,Owner};
+use parameters::Settings;
 use partitions::{Part,Span};
 use sql::{Alter,IdentityChange,PartitionBound};
 
@@ -96,7 +97,7 @@ impl Engine {
                 }
             }
             let oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_oid()?;
-            child.rules.push(Rule { oid,name:name.clone(),valid:false,test:rule.test.clone() });
+            child.rules.push(Rule { oid,name:name.clone(),valid:false,alone:false,test:rule.test.clone() });
             child.rules.sort_by(|a,b| a.name.cmp(&b.name));
             child.rename_stored(&parent.name,&child.name.clone(),true);
             if rule.valid { self.validate_rule(child,&name)?; }
@@ -119,6 +120,7 @@ impl Engine {
         }).collect();
         let mut extra = x.extra.clone();
         extra.clustered = false;
+        extra.replica = false;
         extra.parent = Some(x.spec.name.clone());
         if x.owner == Owner::Primary {
             if !child.primary_key.is_empty() {
@@ -193,7 +195,8 @@ impl Engine {
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let mut table = Table { unlogged:s.unlogged,generated:Vec::new(),rules:Vec::new(),view:None,schema,
             owner:self.sec().name(self.uid()).to_string(),comments:BTreeMap::new(),key_name:None,name,oid,columns,
-            primary_key:Vec::new(),indexes:Vec::new(),part:Part { key:None,parent:Some((parent.oid,span)) } };
+            primary_key:Vec::new(),indexes:Vec::new(),part:Part { key:None,parent:Some((parent.oid,span)) },
+            settings:Settings { options:parameters::heap(&s.parameters)?,..Default::default() } };
         self.settle_generated(&mut table)?;
         table.bind_generated()?;
         if let Some(by) = &s.partition { table.part.key = Some(self.bind_key(&table,by)?); }
@@ -207,7 +210,7 @@ impl Engine {
             self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
         }
         table.rename_stored(&parent.name,&table.name.clone(),true);
-        self.finish_table(table,s)
+        self.finish_table(table,s,&[])
     }
 
     /// The columns and rules a table needs before it can become a partition.

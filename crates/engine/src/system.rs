@@ -53,10 +53,10 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
-                columns.push(ColumnDef { generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
+                columns.push(ColumnDef { physical:Default::default(), generated:None, domain:0, identity: None, small: false, dimensions: u16::from(ty.element().is_some()), name: name.to_string(),ty,max_length: None,not_null: false,default: None });
             }
         }
-        let table = Table { unlogged:false, generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "rattledb".to_string(),key_name: None,
+        let table = Table { settings:Default::default(), unlogged:false, generated:Vec::new(), view:None, rules: Vec::new(),name,oid,schema,columns,owner: "rattledb".to_string(),key_name: None,
             primary_key: Vec::new(), indexes: Vec::new(), comments: BTreeMap::new(), part: Default::default() };
         out.insert(table.key(),table);
     }
@@ -451,7 +451,7 @@ impl Engine {
                     }
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
-                            attribute(self,rows,oid,i,&ColumnDef { generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
+                            attribute(self,rows,oid,i,&ColumnDef { physical:Default::default(),generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
                                 dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,false);
                         }
                     }

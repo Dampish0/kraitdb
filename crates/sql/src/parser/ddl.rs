@@ -92,6 +92,13 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn alter(&mut self) -> Result<Statement, SqlError> {
+        let mut skip = false;
+        let statement = self.alter_statement(&mut skip)?;
+        Ok(if skip { Statement::Existing(Box::new(statement)) } else { statement })
+    }
+
+    /// `skip` becomes true for `IF EXISTS`.
+    fn alter_statement(&mut self, skip: &mut bool) -> Result<Statement, SqlError> {
         let at = self.bump().start;
         if self.eat_kw("schema") {
             let name = self.col_id()?.name;
@@ -105,7 +112,11 @@ impl<'a> Parser<'a> {
         }
         if self.is_kw("sequence") { return self.sequence(true); }
         if self.eat_kw("index") {
+            *skip = self.eat_kw("if");
+            if *skip { self.expect_kw("exists")?; }
             let name = self.qualified_name()?;
+            if self.eat_kw("set") { return Ok(Statement::Alter(name,Alter::Set(self.parameters()?))); }
+            if self.eat_kw("reset") { return Ok(Statement::Alter(name,Alter::Reset(self.reset_parameters()?))); }
             if self.eat_kw("attach") {
                 self.expect_kw("partition")?;
                 return Ok(Statement::Alter(name,Alter::AttachIndex(self.qualified_name()?)));
@@ -118,7 +129,8 @@ impl<'a> Parser<'a> {
         let view = self.eat_kw("view");
         if materialized && !view { return Err(self.unexpected()); }
         if !view && !self.eat_kw("table") { return Err(unsupported("ALTER", at)); }
-        if self.eat_kw("if") { self.expect_kw("exists")?; return Err(unsupported("ALTER TABLE IF EXISTS", at)); }
+        *skip = self.eat_kw("if");
+        if *skip { self.expect_kw("exists")?; }
         let only = self.eat_kw("only");
         let table = self.qualified_name()?;
         if !only && self.is_op("*") { self.bump(); }
@@ -127,24 +139,33 @@ impl<'a> Parser<'a> {
             if view { return Ok(Statement::ViewOwner(table,materialized,self.label()?)); }
             return Ok(Statement::Owner(table,false,self.label()?));
         }
-        if view && !materialized && self.eat_kw("reset") {
-            return Ok(Statement::ViewSecurity(table,self.view_security(true)?));
-        }
         let mut actions = Vec::new();
         loop {
         let action = if self.eat_kw("set") {
-            if view && !materialized && self.is(&TokenKind::LParen) {
-                return Ok(Statement::ViewSecurity(table,self.view_security(false)?));
-            }
-            if self.eat_kw("logged") { Alter::Persistence(false) }
+            if self.is(&TokenKind::LParen) { Alter::Set(self.parameters()?) }
+            else if self.eat_kw("logged") { Alter::Persistence(false) }
             else if self.eat_kw("unlogged") { Alter::Persistence(true) }
             else if self.eat_kw("without") {
-                self.expect_kw("cluster")?;
-                Alter::Cluster(None)
+                if self.eat_kw("oids") { Alter::Set(Vec::new()) } else {
+                    self.expect_kw("cluster")?;
+                    Alter::Cluster(None)
+                }
             } else {
                 self.expect_kw("schema")?;
                 Alter::SetSchema(self.col_id()?.name)
             }
+        } else if self.eat_kw("reset") {
+            Alter::Reset(self.reset_parameters()?)
+        } else if self.eat_kw("replica") {
+            self.expect_kw("identity")?;
+            Alter::Replica(if self.eat_kw("full") { ReplicaIdentity::Full }
+                else if self.eat_kw("nothing") { ReplicaIdentity::Nothing }
+                else if self.eat_kw("default") { ReplicaIdentity::Default }
+                else {
+                    self.expect_kw("using")?;
+                    self.expect_kw("index")?;
+                    ReplicaIdentity::Index(self.col_id()?)
+                })
         } else if self.eat_kw("cluster") {
             self.expect_kw("on")?;
             Alter::Cluster(Some(self.col_id()?))
@@ -222,11 +243,19 @@ impl<'a> Parser<'a> {
                 Alter::Identity(id, IdentityChange::Add(always, opts))
             } else if self.eat_kw("restart") {
                 Alter::Identity(id, IdentityChange::Restart(self.restart_value()?))
+            } else if self.eat_kw("reset") {
+                Alter::ColumnReset(id, self.reset_parameters()?)
             } else {
                 let set = self.eat_kw("set");
                 if !set { self.expect_kw("drop")?; }
                 if set && self.eat_kw("statistics") {
                     Alter::Statistics(id, self.signed()?)
+                } else if set && self.is(&TokenKind::LParen) {
+                    Alter::ColumnSet(id, self.parameters()?)
+                } else if set && self.eat_kw("storage") {
+                    Alter::Storage(id, self.label()?)
+                } else if set && self.eat_kw("compression") {
+                    Alter::Compression(id, self.label()?)
                 } else if self.eat_kw("not") {
                     self.expect_kw("null")?;
                     Alter::NotNull(id, set)
@@ -244,7 +273,7 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw("rename") {
             if self.eat_kw("to") {
                 let rename = Alter::RenameRelation(self.col_id()?);
-                return Ok(if view { Statement::AlterView(table,rename) } else { Statement::Alter(table,rename) });
+                return Ok(if view { Statement::AlterView(table,rename,materialized) } else { Statement::Alter(table,rename) });
             }
             let constraint = self.eat_kw("constraint");
             if !constraint { self.eat_kw("column"); }
@@ -259,7 +288,7 @@ impl<'a> Parser<'a> {
         }
         let action = if actions.len()==1 { actions.pop().ok_or_else(||self.unexpected())? } else { Alter::Multiple(actions) };
         let action = if only && !view { Alter::Only(Box::new(action)) } else { action };
-        Ok(if view { Statement::AlterView(table, action) } else { Statement::Alter(table, action) })
+        Ok(if view { Statement::AlterView(table, action, materialized) } else { Statement::Alter(table, action) })
     }
 
     /// `VACUUM [FULL] [FREEZE] [VERBOSE] [ANALYZE]` or `VACUUM (options)`,

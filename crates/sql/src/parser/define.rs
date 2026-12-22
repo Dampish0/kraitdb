@@ -116,7 +116,9 @@ impl<'a> Parser<'a> {
             self.expect(&TokenKind::LParen)?;
             let expr = self.expr()?;
             self.expect(&TokenKind::RParen)?;
-            return Ok(Constraint::Check(name, expr));
+            let alone = self.eat_kw("no");
+            if alone { self.expect_kw("inherit")?; }
+            return Ok(Constraint::Check(name, expr, alone));
         }
         let columns = if let Some(id) = column { vec![id] } else {
             self.expect_kw("foreign")?;
@@ -294,7 +296,7 @@ impl<'a> Parser<'a> {
             matches!(self.peek_n(2).kind,TokenKind::Comma|TokenKind::RParen)
             && !matches!(self.peek_n(1).kind,TokenKind::RParen) {
             self.name_list()?
-        } else if self.is_kw("as") || temporary && self.is_kw("on") {
+        } else if matches!(self.keyword(),Some("as" | "with" | "without" | "using")) || temporary && self.is_kw("on") {
             Vec::new()
         } else {
             self.pos = start;
@@ -302,27 +304,12 @@ impl<'a> Parser<'a> {
             if !temporary { return Ok(Statement::CreateTable(table)); }
             return Ok(Statement::Temporary(table,self.on_commit()?));
         };
+        let parameters = self.table_parameters()?;
         let action = if temporary { Some(self.on_commit()?) } else { None };
         self.expect_kw("as")?;
-        let table = CreateTable { name, if_not_exists, ..CreateTable::default() };
+        let table = CreateTable { name, if_not_exists, parameters, ..CreateTable::default() };
         let query = Box::new(self.select()?);
         Ok(Statement::TableAs(table,action,columns,query,self.with_data()?))
-    }
-
-    pub(super) fn view_security(&mut self, reset: bool) -> Result<bool,SqlError> {
-        self.expect(&TokenKind::LParen)?;
-        self.expect_kw("security_invoker")?;
-        let mut invoker = !reset;
-        if !reset && self.is_op("=") {
-            self.bump();
-            invoker = match self.copy_value()?.to_ascii_lowercase().as_str() {
-                "true"|"on"|"yes"|"1" => true,
-                "false"|"off"|"no"|"0" => false,
-                _ => return Err(SqlError::new("22023","invalid value for security_invoker".to_string())),
-            };
-        }
-        self.expect(&TokenKind::RParen)?;
-        Ok(invoker)
     }
 
     pub(super) fn view(&mut self, replace: bool, temporary: bool) -> Result<Statement,SqlError> {
@@ -332,7 +319,8 @@ impl<'a> Parser<'a> {
         if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
         let name = self.qualified_name()?;
         let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
-        let invoker = !materialized && self.eat_kw("with") && self.view_security(false)?;
+        let parameters = if materialized { self.table_parameters()? }
+            else if self.eat_kw("with") { self.parameters()? } else { Vec::new() };
         self.expect_kw("as")?;
         let start = self.start();
         let query = Box::new(self.select()?);
@@ -347,7 +335,7 @@ impl<'a> Parser<'a> {
             self.expect_kw("check")?;
             self.expect_kw("option")?;
         }
-        Ok(Statement::View(View { name,replace,temporary,materialized,invoker,skip,populated,columns,check,query,source }))
+        Ok(Statement::View(View { name,replace,temporary,materialized,parameters,skip,populated,columns,check,query,source }))
     }
 
     pub(super) fn timing(&mut self) -> Result<Option<bool>,SqlError> {
@@ -440,11 +428,21 @@ impl<'a> Parser<'a> {
     /// written order; fillfactor also appears separately.
     pub(super) fn index_with(&mut self) -> Result<(Option<i64>,Vec<(String,String)>),SqlError> {
         let mut fillfactor = None;
+        if !self.eat_kw("with") { return Ok((None,Vec::new())); }
+        let options = self.parameters()?;
+        if let Some((_,value)) = options.iter().rev().find(|(name,_)| name == "fillfactor") {
+            fillfactor = Some(value.parse::<i64>().map_err(|_| SqlError::new("22023",
+                format!("invalid value for integer option \"fillfactor\": {}",value)))?);
+        }
+        Ok((fillfactor,options))
+    }
+
+    /// `([namespace.]name [= value], ...)`; a name alone stands for `true`.
+    pub(super) fn parameters(&mut self) -> Result<Vec<(String,String)>,SqlError> {
         let mut options = Vec::new();
-        if !self.eat_kw("with") { return Ok((None,options)); }
         self.expect(&TokenKind::LParen)?;
         loop {
-            let name = self.label()?.to_ascii_lowercase();
+            let name = self.parameter()?;
             let mut value = "true".to_string();
             if self.is_op("=") {
                 self.bump();
@@ -458,16 +456,30 @@ impl<'a> Parser<'a> {
                 self.bump();
                 if negative { value = format!("-{}",value); }
             }
-            if name == "fillfactor" {
-                let n = value.parse::<i64>().map_err(|_| SqlError::new("22023",
-                    format!("invalid value for integer option \"fillfactor\": {}",value)))?;
-                fillfactor = Some(n);
-            }
             options.push((name,value));
             if !self.eat(&TokenKind::Comma) { break; }
         }
         self.expect(&TokenKind::RParen)?;
-        Ok((fillfactor,options))
+        Ok(options)
+    }
+
+    fn parameter(&mut self) -> Result<String,SqlError> {
+        let mut name = self.label()?.to_ascii_lowercase();
+        if self.eat(&TokenKind::Dot) { name = format!("{}.{}",name,self.label()?.to_ascii_lowercase()); }
+        Ok(name)
+    }
+
+    /// The names in `RESET (...)`.
+    pub(super) fn reset_parameters(&mut self) -> Result<Vec<String>,SqlError> {
+        let mut names = Vec::new();
+        self.expect(&TokenKind::LParen)?;
+        loop {
+            names.push(self.parameter()?);
+            if self.is_op("=") { return Err(SqlError::new("42601","RESET must not include values for parameters".to_string())); }
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok(names)
     }
 
     pub(super) fn index_key(&mut self) -> Result<Expr,SqlError> {
@@ -496,9 +508,9 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LParen)?;
         if !self.eat(&TokenKind::RParen) { self.table_elements(&mut table)?; }
         table.partition = self.partition_by()?;
-        table.fillfactor = self.fillfactor()?;
+        table.parameters = self.table_parameters()?;
         if let Some(w) = self.keyword() {
-            if matches!(w, "inherits" | "using" | "with" | "without" | "tablespace") {
+            if matches!(w, "inherits" | "tablespace") {
                 return Err(unsupported("CREATE TABLE options", self.start()));
             }
         }
@@ -508,29 +520,47 @@ impl<'a> Parser<'a> {
     /// The columns and constraints of a table, up to the closing parenthesis.
     pub(super) fn table_elements(&mut self, t: &mut CreateTable) -> Result<(), SqlError> {
         loop {
-            self.table_element(&t.name, &mut t.columns, &mut t.primary_key, &mut t.key_name, &mut t.primary_mode, &mut t.unique, &mut t.constraints)?;
+            if self.is_kw("like") && !self.untyped {
+                let like = self.like(t.columns.len())?;
+                t.like.push(like);
+            } else { self.table_element(&t.name, &mut t.columns, &mut t.primary_key, &mut t.key_name, &mut t.primary_mode, &mut t.unique, &mut t.constraints)?; }
             if !self.eat(&TokenKind::Comma) { return self.expect(&TokenKind::RParen).map(|_| ()); }
         }
     }
 
-    pub(super) fn fillfactor(&mut self) -> Result<Option<i64>,SqlError> {
-        let mut fillfactor = None;
-        if self.eat_kw("with") {
-            self.expect(&TokenKind::LParen)?;
-            if !self.eat_kw("fillfactor") { return Err(unsupported("CREATE TABLE options", self.start())); }
-            if !self.is_op("=") { return Err(self.unexpected()); }
-            self.bump();
-            let negative = self.is_op("-");
-            if negative || self.is_op("+") { self.bump(); }
-            let n = match &self.peek().kind {
-                TokenKind::Number(n) | TokenKind::String(n) => n.parse::<i64>().map_err(|_| self.unexpected())?,
-                _ => return Err(self.unexpected()),
+    /// What follows the partitioning of a table: `USING heap`,
+    /// `WITH (...)`, `WITHOUT OIDS`.
+    pub(super) fn table_parameters(&mut self) -> Result<Vec<(String,String)>,SqlError> {
+        if self.eat_kw("using") {
+            let method = self.col_id()?.name;
+            if method != "heap" { return Err(SqlError::new("42704",format!("access method \"{}\" does not exist",method))); }
+        }
+        if self.is_kw("without") && self.is_kw_n(1,"oids") {
+            self.bump(); self.bump();
+        } else if self.eat_kw("with") {
+            return self.parameters();
+        }
+        Ok(Vec::new())
+    }
+
+    /// `LIKE source {INCLUDING | EXCLUDING} ...`.
+    fn like(&mut self, at: usize) -> Result<Like,SqlError> {
+        self.bump();
+        let source = self.qualified_name()?;
+        let mut options = 0u16;
+        loop {
+            let adds = self.eat_kw("including");
+            if !adds && !self.eat_kw("excluding") { break; }
+            let what = match self.keyword() {
+                Some("all") => Like::ALL, Some("comments") => Like::COMMENTS, Some("compression") => Like::COMPRESSION,
+                Some("constraints") => Like::CONSTRAINTS, Some("defaults") => Like::DEFAULTS, Some("generated") => Like::GENERATED,
+                Some("identity") => Like::IDENTITY, Some("indexes") => Like::INDEXES, Some("statistics") => Like::STATISTICS,
+                Some("storage") => Like::STORAGE, _ => return Err(self.unexpected()),
             };
             self.bump();
-            fillfactor = Some(if negative { n.saturating_neg() } else { n });
-            self.expect(&TokenKind::RParen)?;
+            if adds { options |= what; } else { options &= !what; }
         }
-        Ok(fillfactor)
+        Ok(Like { at, source, options })
     }
 
     pub(super) fn table_element(
@@ -585,7 +615,6 @@ impl<'a> Parser<'a> {
                 constraints.push(self.constraint(constraint, None)?);
                 Ok(())
             }
-            Some("like") => Err(unsupported("CREATE TABLE ... LIKE", position)),
             _ if named => Err(self.unexpected()),
             _ => {
                 let column = self.column_def(table, pk_taken)?;
@@ -602,6 +631,10 @@ impl<'a> Parser<'a> {
             if self.eat_kw("with") { self.expect_kw("options")?; }
             TypeName { dimensions: 0, name: String::new(), modifiers: Vec::new(), position: name.position }
         } else { self.type_name()? };
+        let mut storage = None;
+        if !self.untyped && self.is_kw("storage") { self.bump(); storage = Some(self.label()?); }
+        let mut compression = None;
+        if !self.untyped && self.is_kw("compression") { self.bump(); compression = Some(self.label()?); }
         let mut not_null = false;
         let mut identity = None;
         let mut constraints = Vec::new();
@@ -694,6 +727,6 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
-        Ok(ColumnDef { primary_mode, options, generated, constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
+        Ok(ColumnDef { storage, compression, primary_mode, options, generated, constraints, identity, name, type_name, not_null, primary_key, key_name, unique, unique_name, default })
     }
 }

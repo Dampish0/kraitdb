@@ -156,7 +156,7 @@ fn has_queries(e:&sql::Expr) -> bool {
 }
 
 /// The parts of `src` that name the table's column `column`.
-fn mentions(src:&str,column:&str) -> Result<Vec<(usize,usize)>,SqlError> {
+pub(super) fn mentions(src:&str,column:&str) -> Result<Vec<(usize,usize)>,SqlError> {
     let mut found=Vec::new();
     if src.is_empty() { return Ok(found); }
     let mut root=stored_expression(src)?;

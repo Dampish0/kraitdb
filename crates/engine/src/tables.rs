@@ -14,31 +14,22 @@ impl Engine {
             ));
         }
 
-        if let Some(n) = s.fillfactor {
-            if s.partition.is_some() {
-                let mut e = SqlError::new("42809","cannot specify storage parameters for a partitioned table".to_string());
-                e.hint = Some("Specify storage parameters for its leaf partitions instead.".to_string());
-                return Err(e);
-            }
-            if n < 10 || n > 100 {
-                return Err(SqlError::new(codes::INVALID_PARAMETER_VALUE,
-                    format!("value {} out of bounds for option \"fillfactor\"", n))
-                    .with_detail(String::from("Valid values are between \"10\" and \"100\".")));
-            }
-        }
+        if s.partition.is_some() && !s.parameters.is_empty() { return Err(parameters::partitioned()); }
+        let settings = parameters::Settings { options: parameters::heap(&s.parameters)?, ..Default::default() };
 
         if let Some(of) = &s.parent { return self.create_partition(s,of,schema); }
 
+        let (slots,origins) = self.slots(s)?;
         // The primary key, from a column constraint or a table constraint.
         let mut primary_key: Vec<usize> = Vec::new();
-        for (i, c) in s.columns.iter().enumerate() {
-            if c.primary_key {
+        for (i, slot) in slots.iter().enumerate() {
+            if matches!(slot,like::Slot::Written(c) if c.primary_key) {
                 primary_key.push(i);
             }
         }
         if let Some(key) = &s.primary_key {
             for ident in key {
-                let index = match s.columns.iter().position(|c| c.name.name == ident.name) {
+                let index = match slots.iter().position(|c| c.name() == ident.name) {
                     Some(i) => i,
                     None => {
                         return Err(SqlError::at(
@@ -59,24 +50,31 @@ impl Engine {
             }
         }
 
-        if s.columns.len() > MAX_COLUMNS {
+        if slots.len() > MAX_COLUMNS {
             return Err(SqlError::new(
                 codes::TOO_MANY_COLUMNS,
                 format!("tables can have at most {} columns", MAX_COLUMNS),
             ));
         }
-        for (i, c) in s.columns.iter().enumerate() {
-            crate::system_columns::reserved(&c.name.name)?;
-            if s.columns.iter().take(i).any(|other| other.name.name == c.name.name) {
+        for (i, c) in slots.iter().enumerate() {
+            crate::system_columns::reserved(c.name())?;
+            if slots.iter().take(i).any(|other| other.name() == c.name()) {
                 return Err(SqlError::new(
                     codes::DUPLICATE_COLUMN,
-                    format!("column \"{}\" specified more than once", c.name.name),
+                    format!("column \"{}\" specified more than once", c.name()),
                 ));
             }
         }
         let mut columns: Vec<ColumnDef> = Vec::new();
-        for (i, c) in s.columns.iter().enumerate() {
-            let mut column = self.make_column(schema,&name, c)?;
+        for (i, slot) in slots.into_iter().enumerate() {
+            let mut column = match slot {
+                like::Slot::Written(c) => self.make_column(schema,&name,c)?,
+                like::Slot::Copied(c,sequence) => {
+                    let mut c = c;
+                    if let Some(options) = sequence { self.attach_sequence(schema,&name,&mut c,&options)?; }
+                    c
+                }
+            };
             column.not_null |= primary_key.contains(&i);
             columns.push(column);
         }
@@ -90,7 +88,8 @@ impl Engine {
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
-        let mut table = Table { unlogged: s.unlogged, generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new(), part: Default::default() };
+        let mut table = Table { unlogged: s.unlogged, generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new(), part: Default::default(), settings };
+        self.like_names(&mut table,&origins);
         self.settle_generated(&mut table)?;
         table.bind_generated()?;
         for (_,b) in &table.generated {
@@ -100,18 +99,22 @@ impl Engine {
         if !table.primary_key.is_empty() {
             self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
         }
-        self.finish_table(table,s)
+        self.finish_table(table,s,&origins)
     }
 
     /// Add what comes after the primary key, and save the new table.
-    pub(crate) fn finish_table(&mut self, mut table: Table, s: &CreateTable) -> Result<QueryResult, SqlError> {
+    pub(crate) fn finish_table(&mut self, mut table: Table, s: &CreateTable, origins: &[like::Origin]) -> Result<QueryResult, SqlError> {
         let (oid,schema) = (table.oid,table.schema);
         for c in &s.columns {
             if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()],&c.options)?; }
         }
         for (constraint, ids, opts) in &s.unique { self.unique(&mut table, constraint.clone(), ids,opts)?; }
-        for rule in s.columns.iter().flat_map(|c| c.constraints.iter()).chain(s.constraints.iter()) {
-            self.add_rule(&mut table, rule, false)?;
+        // PostgreSQL copies the constraints of LIKE before foreign keys.
+        for foreign in [false,true] {
+            if foreign { self.like_rest(&mut table,origins)?; }
+            for rule in s.columns.iter().flat_map(|c| c.constraints.iter()).chain(s.constraints.iter()) {
+                if matches!(rule,sql::Constraint::Foreign { .. }) == foreign { self.add_rule(&mut table, rule, false)?; }
+            }
         }
         table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
         self.tables.insert(table.key(), table);

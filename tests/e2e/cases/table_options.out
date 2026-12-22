@@ -1,0 +1,735 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA topt;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path = topt;
+--
+tag: SET
+
+=== #3 (line 3)
+CREATE TABLE a (i int, t text) WITH (fillfactor = 70, autovacuum_enabled = off, toast.autovacuum_enabled = false);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+SELECT reloptions FROM pg_class WHERE oid = 'a'::regclass;
+--
+columns: reloptions (? 1009)
+row: {fillfactor=70,autovacuum_enabled=off}
+tag: SELECT 1
+
+=== #5 (line 5)
+ALTER TABLE a SET (fillfactor = 80, parallel_workers = 4);
+--
+tag: ALTER TABLE
+
+=== #6 (line 6)
+SELECT reloptions FROM pg_class WHERE oid = 'a'::regclass;
+--
+columns: reloptions (? 1009)
+row: {autovacuum_enabled=off,fillfactor=80,parallel_workers=4}
+tag: SELECT 1
+
+=== #7 (line 7)
+ALTER TABLE a RESET (autovacuum_enabled, toast_tuple_target);
+--
+tag: ALTER TABLE
+
+=== #8 (line 8)
+SELECT reloptions FROM pg_class WHERE oid = 'a'::regclass;
+--
+columns: reloptions (? 1009)
+row: {fillfactor=80,parallel_workers=4}
+tag: SELECT 1
+
+=== #9 (line 9)
+ALTER TABLE a RESET (fillfactor, parallel_workers);
+--
+tag: ALTER TABLE
+
+=== #10 (line 10)
+SELECT reloptions FROM pg_class WHERE oid = 'a'::regclass;
+--
+columns: reloptions (? 1009)
+row: NULL
+tag: SELECT 1
+
+=== #11 (line 11)
+ALTER TABLE a SET (fillfactor);
+--
+ERROR 22023 invalid value for integer option "fillfactor": true
+
+=== #12 (line 12)
+ALTER TABLE a SET (fillfactor = 5);
+--
+ERROR 22023 value 5 out of bounds for option "fillfactor"
+
+=== #13 (line 13)
+ALTER TABLE a SET (fillfactor = abc);
+--
+ERROR 22023 invalid value for integer option "fillfactor": abc
+
+=== #14 (line 14)
+ALTER TABLE a SET (fillfactor = 20, fillfactor = 30);
+--
+ERROR 22023 parameter "fillfactor" specified more than once
+
+=== #15 (line 15)
+ALTER TABLE a SET (no_such = 1);
+--
+ERROR 22023 unrecognized parameter "no_such"
+
+=== #16 (line 16)
+ALTER TABLE a SET (other.fillfactor = 30);
+--
+ERROR 22023 unrecognized parameter namespace "other"
+
+=== #17 (line 17)
+ALTER TABLE a SET (toast.fillfactor = 30);
+--
+ERROR 22023 unrecognized parameter "fillfactor"
+
+=== #18 (line 18)
+ALTER TABLE a SET (autovacuum_enabled = maybe);
+--
+ERROR 22023 invalid value for boolean option "autovacuum_enabled": maybe
+
+=== #19 (line 19)
+ALTER TABLE a SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 10, log_autovacuum_min_duration = -1);
+--
+tag: ALTER TABLE
+
+=== #20 (line 20)
+SELECT reloptions FROM pg_class WHERE oid = 'a'::regclass;
+--
+columns: reloptions (? 1009)
+row: {autovacuum_vacuum_scale_factor=0.05,autovacuum_analyze_threshold=10,log_autovacuum_min_duration=-1}
+tag: SELECT 1
+
+=== #21 (line 21)
+ALTER TABLE a SET (autovacuum_vacuum_scale_factor = 101);
+--
+ERROR 22023 value 101 out of bounds for option "autovacuum_vacuum_scale_factor"
+
+=== #22 (line 22)
+ALTER TABLE a SET (vacuum_index_cleanup = auto);
+--
+tag: ALTER TABLE
+
+=== #23 (line 23)
+ALTER TABLE a SET (vacuum_index_cleanup = later);
+--
+ERROR 22023 invalid value for enum option "vacuum_index_cleanup": later
+
+=== #24 (line 24)
+ALTER TABLE a RESET (fillfactor = 3);
+--
+ERROR 42601 RESET must not include values for parameters
+
+=== #25 (line 25)
+ALTER TABLE a SET WITHOUT OIDS;
+--
+tag: ALTER TABLE
+
+=== #26 (line 26)
+CREATE TABLE o1 (i int) WITH (oids = false);
+--
+tag: CREATE TABLE
+
+=== #27 (line 27)
+SELECT reloptions FROM pg_class WHERE oid = 'o1'::regclass;
+--
+columns: reloptions (? 1009)
+row: NULL
+tag: SELECT 1
+
+=== #28 (line 28)
+CREATE TABLE o2 (i int) WITH (oids = true);
+--
+ERROR 0A000 tables declared WITH OIDS are not supported
+
+=== #29 (line 29)
+CREATE TABLE o3 (i int) WITHOUT OIDS;
+--
+tag: CREATE TABLE
+
+=== #30 (line 30)
+CREATE TABLE o4 (i int) USING heap WITH (fillfactor = 50);
+--
+tag: CREATE TABLE
+
+=== #31 (line 31)
+CREATE TABLE o5 (i int) USING columnar;
+--
+ERROR 42704 access method "columnar" does not exist
+
+=== #32 (line 32)
+CREATE TABLE p (i int) PARTITION BY RANGE (i) WITH (fillfactor = 50);
+--
+ERROR 42809 cannot specify storage parameters for a partitioned table
+
+=== #33 (line 33)
+CREATE TABLE p (i int) PARTITION BY RANGE (i);
+--
+tag: CREATE TABLE
+
+=== #34 (line 34)
+ALTER TABLE p SET (fillfactor = 50);
+--
+ERROR 42809 cannot specify storage parameters for a partitioned table
+
+=== #35 (line 35)
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10) WITH (fillfactor = 50);
+--
+tag: CREATE TABLE
+
+=== #36 (line 36)
+SELECT relname, reloptions FROM pg_class WHERE relnamespace = 'topt'::regnamespace AND relkind = 'r' ORDER BY 1;
+--
+columns: relname (name 19) | reloptions (? 1009)
+row: a | {autovacuum_vacuum_scale_factor=0.05,autovacuum_analyze_threshold=10,log_autovacuum_min_duration=-1,vacuum_index_cleanup=auto}
+row: o1 | NULL
+row: o3 | NULL
+row: o4 | {fillfactor=50}
+row: p1 | {fillfactor=50}
+tag: SELECT 5
+
+=== #37 (line 37)
+CREATE TABLE ctas WITH (fillfactor = 60) AS SELECT 1 AS x;
+--
+tag: SELECT 1
+
+=== #38 (line 38)
+CREATE TABLE ctas2 (y) USING heap WITH (fillfactor = 61) AS SELECT 1 AS x;
+--
+tag: SELECT 1
+
+=== #39 (line 39)
+SELECT relname, reloptions FROM pg_class WHERE relname IN ('ctas', 'ctas2') ORDER BY 1;
+--
+columns: relname (name 19) | reloptions (? 1009)
+row: ctas | {fillfactor=60}
+row: ctas2 | {fillfactor=61}
+tag: SELECT 2
+
+=== #40 (line 41)
+CREATE INDEX a_i ON a (i) WITH (fillfactor = 50);
+--
+tag: CREATE INDEX
+
+=== #41 (line 42)
+ALTER INDEX a_i SET (fillfactor = 60);
+--
+tag: ALTER INDEX
+
+=== #42 (line 43)
+SELECT reloptions FROM pg_class WHERE oid = 'a_i'::regclass;
+--
+columns: reloptions (? 1009)
+row: {fillfactor=60}
+tag: SELECT 1
+
+=== #43 (line 44)
+ALTER INDEX a_i RESET (fillfactor);
+--
+tag: ALTER INDEX
+
+=== #44 (line 45)
+SELECT reloptions FROM pg_class WHERE oid = 'a_i'::regclass;
+--
+columns: reloptions (? 1009)
+row: NULL
+tag: SELECT 1
+
+=== #45 (line 46)
+ALTER INDEX a_i SET (fillfactor = 1);
+--
+ERROR 22023 value 1 out of bounds for option "fillfactor"
+
+=== #46 (line 48)
+CREATE TABLE s (i int, t text STORAGE external, u text COMPRESSION pglz NOT NULL, n numeric);
+--
+tag: CREATE TABLE
+
+=== #47 (line 49)
+SELECT attname, attstorage, attcompression, attoptions FROM pg_attribute WHERE attrelid = 's'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attstorage (char 18) | attcompression (char 18) | attoptions (? 1009)
+row: i | p | "" | NULL
+row: t | e | "" | NULL
+row: u | x | p | NULL
+row: n | m | "" | NULL
+tag: SELECT 4
+
+=== #48 (line 50)
+ALTER TABLE s ALTER COLUMN t SET STORAGE main;
+--
+tag: ALTER TABLE
+
+=== #49 (line 51)
+ALTER TABLE s ALTER t SET COMPRESSION pglz, ALTER u SET COMPRESSION default, ALTER n SET STORAGE EXTENDED;
+--
+tag: ALTER TABLE
+
+=== #50 (line 52)
+ALTER TABLE s ALTER COLUMN i SET (n_distinct = -0.5);
+--
+tag: ALTER TABLE
+
+=== #51 (line 53)
+SELECT attname, attstorage, attcompression, attoptions FROM pg_attribute WHERE attrelid = 's'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attstorage (char 18) | attcompression (char 18) | attoptions (? 1009)
+row: i | p | "" | {n_distinct=-0.5}
+row: t | m | p | NULL
+row: u | x | "" | NULL
+row: n | x | "" | NULL
+tag: SELECT 4
+
+=== #52 (line 54)
+ALTER TABLE s ALTER COLUMN t SET STORAGE default, ALTER COLUMN i RESET (n_distinct);
+--
+tag: ALTER TABLE
+
+=== #53 (line 55)
+SELECT attname, attstorage, attcompression, attoptions FROM pg_attribute WHERE attrelid = 's'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attstorage (char 18) | attcompression (char 18) | attoptions (? 1009)
+row: i | p | "" | NULL
+row: t | x | p | NULL
+row: u | x | "" | NULL
+row: n | x | "" | NULL
+tag: SELECT 4
+
+=== #54 (line 56)
+ALTER TABLE s ALTER COLUMN i SET STORAGE extended;
+--
+ERROR 0A000 column data type integer can only have storage PLAIN
+
+=== #55 (line 57)
+ALTER TABLE s ALTER COLUMN i SET STORAGE plain;
+--
+tag: ALTER TABLE
+
+=== #56 (line 58)
+ALTER TABLE s ALTER COLUMN t SET STORAGE weird;
+--
+ERROR 22023 invalid storage type "weird"
+
+=== #57 (line 59)
+ALTER TABLE s ALTER COLUMN i SET COMPRESSION pglz;
+--
+ERROR 0A000 column data type integer does not support compression
+
+=== #58 (line 60)
+ALTER TABLE s ALTER COLUMN t SET COMPRESSION weird;
+--
+ERROR 22023 invalid compression method "weird"
+
+=== #59 (line 61)
+ALTER TABLE s ALTER COLUMN i SET (no_such = 1);
+--
+ERROR 22023 unrecognized parameter "no_such"
+
+=== #60 (line 62)
+CREATE TABLE s_like (LIKE s INCLUDING ALL);
+--
+tag: CREATE TABLE
+
+=== #61 (line 63)
+CREATE TABLE s_bare (LIKE s);
+--
+tag: CREATE TABLE
+
+=== #62 (line 64)
+SELECT attrelid::regclass, attname, attstorage, attcompression FROM pg_attribute WHERE attrelid IN ('s_like'::regclass, 's_bare'::regclass) AND attnum > 0 ORDER BY attrelid::regclass::text, attnum;
+--
+columns: attrelid (? 2205) | attname (name 19) | attstorage (char 18) | attcompression (char 18)
+row: s_bare | i | p | ""
+row: s_bare | t | x | ""
+row: s_bare | u | x | ""
+row: s_bare | n | m | ""
+row: s_like | i | p | ""
+row: s_like | t | x | p
+row: s_like | u | x | ""
+row: s_like | n | x | ""
+tag: SELECT 8
+
+=== #63 (line 66)
+CREATE TABLE r (a int NOT NULL, b int, c int NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #64 (line 67)
+CREATE UNIQUE INDEX r_a ON r (a);
+--
+tag: CREATE INDEX
+
+=== #65 (line 68)
+CREATE UNIQUE INDEX r_b ON r (b);
+--
+tag: CREATE INDEX
+
+=== #66 (line 69)
+CREATE INDEX r_c ON r (c);
+--
+tag: CREATE INDEX
+
+=== #67 (line 70)
+CREATE UNIQUE INDEX r_part ON r (a) WHERE a > 0;
+--
+tag: CREATE INDEX
+
+=== #68 (line 71)
+CREATE UNIQUE INDEX r_expr ON r ((a + 1));
+--
+tag: CREATE INDEX
+
+=== #69 (line 72)
+SELECT relreplident FROM pg_class WHERE oid = 'r'::regclass;
+--
+columns: relreplident (char 18)
+row: d
+tag: SELECT 1
+
+=== #70 (line 73)
+ALTER TABLE r REPLICA IDENTITY FULL;
+--
+tag: ALTER TABLE
+
+=== #71 (line 74)
+SELECT relreplident FROM pg_class WHERE oid = 'r'::regclass;
+--
+columns: relreplident (char 18)
+row: f
+tag: SELECT 1
+
+=== #72 (line 75)
+ALTER TABLE r REPLICA IDENTITY USING INDEX r_a;
+--
+tag: ALTER TABLE
+
+=== #73 (line 76)
+SELECT relreplident FROM pg_class WHERE oid = 'r'::regclass;
+--
+columns: relreplident (char 18)
+row: i
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT indexrelid::regclass, indisreplident FROM pg_index WHERE indrelid = 'r'::regclass ORDER BY indexrelid::regclass::text;
+--
+columns: indexrelid (? 2205) | indisreplident (bool 16)
+row: r_a | t
+row: r_b | f
+row: r_c | f
+row: r_expr | f
+row: r_part | f
+tag: SELECT 5
+
+=== #75 (line 78)
+ALTER TABLE r REPLICA IDENTITY USING INDEX r_b;
+--
+ERROR 42809 index "r_b" cannot be used as replica identity because column "b" is nullable
+
+=== #76 (line 79)
+ALTER TABLE r REPLICA IDENTITY USING INDEX r_c;
+--
+ERROR 42809 cannot use non-unique index "r_c" as replica identity
+
+=== #77 (line 80)
+ALTER TABLE r REPLICA IDENTITY USING INDEX r_part;
+--
+ERROR 0A000 cannot use partial index "r_part" as replica identity
+
+=== #78 (line 81)
+ALTER TABLE r REPLICA IDENTITY USING INDEX r_expr;
+--
+ERROR 0A000 cannot use expression index "r_expr" as replica identity
+
+=== #79 (line 82)
+ALTER TABLE r REPLICA IDENTITY USING INDEX a_i;
+--
+ERROR 42809 "a_i" is not an index for table "r"
+
+=== #80 (line 83)
+ALTER TABLE r REPLICA IDENTITY USING INDEX none_such;
+--
+ERROR 42704 index "none_such" for table "r" does not exist
+
+=== #81 (line 84)
+ALTER TABLE r REPLICA IDENTITY NOTHING;
+--
+tag: ALTER TABLE
+
+=== #82 (line 85)
+SELECT relreplident, (SELECT count(*) FROM pg_index WHERE indrelid = 'r'::regclass AND indisreplident) FROM pg_class WHERE oid = 'r'::regclass;
+--
+columns: relreplident (char 18) | count (int8 20)
+row: n | 0
+tag: SELECT 1
+
+=== #83 (line 86)
+ALTER TABLE r REPLICA IDENTITY DEFAULT;
+--
+tag: ALTER TABLE
+
+=== #84 (line 88)
+CREATE TABLE c (i int CHECK (i > 0) NO INHERIT, CONSTRAINT big CHECK (i < 100) NO INHERIT);
+--
+tag: CREATE TABLE
+
+=== #85 (line 89)
+ALTER TABLE c ADD CONSTRAINT odd CHECK (i % 2 = 1) NO INHERIT NOT VALID;
+--
+tag: ALTER TABLE
+
+=== #86 (line 90)
+SELECT conname, connoinherit, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'c'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | connoinherit (bool 16) | pg_get_constraintdef (text 25)
+row: big | t | CHECK ((i < 100)) NO INHERIT
+row: c_i_check | t | CHECK ((i > 0)) NO INHERIT
+row: odd | t | CHECK (((i % 2) = 1)) NO INHERIT NOT VALID
+tag: SELECT 3
+
+=== #87 (line 91)
+ALTER TABLE p ADD CONSTRAINT pc CHECK (i < 100) NO INHERIT;
+--
+ERROR 42P16 cannot add NO INHERIT constraint to partitioned table "p"
+
+=== #88 (line 92)
+CREATE TABLE pp (i int CHECK (i > 0) NO INHERIT) PARTITION BY RANGE (i);
+--
+ERROR 42P16 cannot add NO INHERIT constraint to partitioned table "pp"
+
+=== #89 (line 94)
+CREATE VIEW v WITH (security_barrier) AS SELECT * FROM a;
+--
+tag: CREATE VIEW
+
+=== #90 (line 95)
+SELECT reloptions FROM pg_class WHERE oid = 'v'::regclass;
+--
+columns: reloptions (? 1009)
+row: {security_barrier=true}
+tag: SELECT 1
+
+=== #91 (line 96)
+CREATE OR REPLACE VIEW v WITH (security_invoker = true, check_option = local) AS SELECT * FROM a WHERE i > 0;
+--
+tag: CREATE VIEW
+
+=== #92 (line 97)
+SELECT reloptions FROM pg_class WHERE oid = 'v'::regclass;
+--
+columns: reloptions (? 1009)
+row: {security_invoker=true,check_option=local}
+tag: SELECT 1
+
+=== #93 (line 98)
+INSERT INTO v VALUES (-1, 'x');
+--
+ERROR 44000 new row violates check option for view "v"
+
+=== #94 (line 99)
+ALTER VIEW v RESET (check_option);
+--
+tag: ALTER VIEW
+
+=== #95 (line 100)
+INSERT INTO v VALUES (-1, 'x');
+--
+tag: INSERT 0 1
+
+=== #96 (line 101)
+ALTER VIEW v SET (security_barrier = false, security_invoker = off);
+--
+tag: ALTER VIEW
+
+=== #97 (line 102)
+SELECT reloptions FROM pg_class WHERE oid = 'v'::regclass;
+--
+columns: reloptions (? 1009)
+row: {security_barrier=false,security_invoker=off}
+tag: SELECT 1
+
+=== #98 (line 103)
+ALTER VIEW v SET (check_option = nearby);
+--
+ERROR 22023 invalid value for enum option "check_option": nearby
+
+=== #99 (line 104)
+ALTER VIEW v SET (security_barrier = 3);
+--
+ERROR 22023 invalid value for boolean option "security_barrier": 3
+
+=== #100 (line 105)
+ALTER VIEW v SET (fillfactor = 30);
+--
+ERROR 22023 unrecognized parameter "fillfactor"
+
+=== #101 (line 106)
+ALTER VIEW v ALTER COLUMN t SET DEFAULT 'from view';
+--
+tag: ALTER VIEW
+
+=== #102 (line 107)
+INSERT INTO v (i) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #103 (line 108)
+CREATE OR REPLACE VIEW v AS SELECT * FROM a WHERE i > 0;
+--
+tag: CREATE VIEW
+
+=== #104 (line 109)
+INSERT INTO v (i) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #105 (line 110)
+SELECT * FROM a ORDER BY i;
+--
+columns: i (int4 23) | t (text 25)
+row: -1 | x
+row: 1 | from view
+row: 2 | from view
+tag: SELECT 3
+
+=== #106 (line 111)
+ALTER VIEW v ALTER COLUMN t DROP DEFAULT;
+--
+tag: ALTER VIEW
+
+=== #107 (line 112)
+INSERT INTO v (i) VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #108 (line 113)
+SELECT * FROM a ORDER BY i;
+--
+columns: i (int4 23) | t (text 25)
+row: -1 | x
+row: 1 | from view
+row: 2 | from view
+row: 3 | NULL
+tag: SELECT 4
+
+=== #109 (line 114)
+CREATE MATERIALIZED VIEW m WITH (fillfactor = 50) AS SELECT 1 AS x;
+--
+tag: SELECT 1
+
+=== #110 (line 115)
+SELECT reloptions FROM pg_class WHERE oid = 'm'::regclass;
+--
+columns: reloptions (? 1009)
+row: {fillfactor=50}
+tag: SELECT 1
+
+=== #111 (line 116)
+ALTER MATERIALIZED VIEW m SET (fillfactor = 55);
+--
+tag: ALTER MATERIALIZED VIEW
+
+=== #112 (line 117)
+ALTER MATERIALIZED VIEW m RENAME TO m2;
+--
+tag: ALTER MATERIALIZED VIEW
+
+=== #113 (line 118)
+SELECT reloptions FROM pg_class WHERE oid = 'm2'::regclass;
+--
+columns: reloptions (? 1009)
+row: {fillfactor=55}
+tag: SELECT 1
+
+=== #114 (line 119)
+ALTER VIEW m2 RENAME TO m3;
+--
+ERROR 42809 "m2" is not a view
+
+=== #115 (line 120)
+ALTER MATERIALIZED VIEW v RENAME TO m3;
+--
+ERROR 42809 "v" is not a materialized view
+
+=== #116 (line 122)
+ALTER TABLE IF EXISTS none_such ADD COLUMN z int;
+--
+notice: NOTICE 00000 relation "none_such" does not exist, skipping
+tag: ALTER TABLE
+
+=== #117 (line 123)
+ALTER TABLE IF EXISTS ONLY none_such DROP CONSTRAINT z;
+--
+notice: NOTICE 00000 relation "none_such" does not exist, skipping
+tag: ALTER TABLE
+
+=== #118 (line 124)
+ALTER TABLE IF EXISTS a ADD COLUMN z int;
+--
+tag: ALTER TABLE
+
+=== #119 (line 125)
+ALTER VIEW IF EXISTS none_such RENAME TO other;
+--
+notice: NOTICE 00000 relation "none_such" does not exist, skipping
+tag: ALTER VIEW
+
+=== #120 (line 126)
+ALTER MATERIALIZED VIEW IF EXISTS none_such RENAME TO other;
+--
+notice: NOTICE 00000 relation "none_such" does not exist, skipping
+tag: ALTER MATERIALIZED VIEW
+
+=== #121 (line 127)
+ALTER INDEX IF EXISTS none_such RENAME TO other;
+--
+notice: NOTICE 00000 relation "none_such" does not exist, skipping
+tag: ALTER INDEX
+
+=== #122 (line 128)
+ALTER INDEX IF EXISTS a_i RENAME TO a_i2;
+--
+tag: ALTER INDEX
+
+=== #123 (line 129)
+ALTER TABLE IF EXISTS none_such OWNER TO rattledb;
+--
+notice: NOTICE 00000 relation "none_such" does not exist, skipping
+tag: ALTER TABLE
+
+=== #124 (line 130)
+ALTER TABLE none_such SET (fillfactor = 30);
+--
+ERROR 42P01 relation "none_such" does not exist
+
+=== #125 (line 131)
+SELECT * FROM a ORDER BY i;
+--
+columns: i (int4 23) | t (text 25) | z (int4 23)
+row: -1 | x | NULL
+row: 1 | from view | NULL
+row: 2 | from view | NULL
+row: 3 | NULL | NULL
+tag: SELECT 4
+
+=== #126 (line 133)
+-- setup
+SET client_min_messages = warning;
+--
+(setup: output not checked)
+
+=== #127 (line 134)
+DROP SCHEMA topt CASCADE;
+--
+tag: DROP SCHEMA

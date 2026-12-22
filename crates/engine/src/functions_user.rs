@@ -394,8 +394,6 @@ impl Engine {
         Ok(())
     }
 
-    /// `DROP FUNCTION | PROCEDURE | ROUTINE`. Every entry is looked up before
-    /// any is dropped, so the statement is all or nothing.
     /// Let the triggers on `table` name its column `old` as `new`.
     pub(super) fn rename_trigger_column(&mut self,table:u32,old:&str,new:&str) -> Result<(),SqlError> {
         use sql::lexer::TokenKind::{Word,Dot};
@@ -429,6 +427,18 @@ impl Engine {
         Ok(())
     }
 
+    /// The triggers whose UPDATE OF list or condition names a column.
+    pub(super) fn column_triggers(&self,table:u32,column:&str) -> Result<Vec<(u32,String)>,SqlError> {
+        let mut found=Vec::new();
+        for (&id,(t,_)) in &self.objects.triggers {
+            if t.table_oid!=table { continue; }
+            if t.columns.iter().any(|c|c==column) || !policies::mentions(&t.condition,column)?.is_empty() { found.push((id,t.name.clone())); }
+        }
+        Ok(found)
+    }
+
+    /// `DROP FUNCTION | PROCEDURE | ROUTINE`. Every entry is looked up before
+    /// any is dropped, so the statement is all or nothing.
     fn drop_routine(&mut self, proc_: Option<bool>, missing: bool, targets: Vec<(String,Option<Vec<plpgsql::Argument>>)>,
                     cascade: bool) -> Result<QueryResult, SqlError> {
         let kind = match proc_ { Some(true) => "procedure", Some(false) => "function", None => "routine" };

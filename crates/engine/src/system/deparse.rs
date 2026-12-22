@@ -304,6 +304,7 @@ pub(crate) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<St
             def
         }
     };
+    if r.alone { out.push_str(" NO INHERIT"); }
     if !r.valid { out.push_str(" NOT VALID"); }
     Some(out)
 }

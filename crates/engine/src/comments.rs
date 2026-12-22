@@ -9,7 +9,7 @@ pub(super) const COMMENT: u8 = 149;
 pub(super) const RELATION: u32 = 1259;
 pub(super) const PROC: u32 = 1255;
 pub(super) const TYPE: u32 = 1247;
-const CONSTRAINT: u32 = 2606;
+pub(super) const CONSTRAINT: u32 = 2606;
 const TRIGGER: u32 = 2620;
 const POLICY: u32 = 3256;
 pub(super) const EXTENSION: u32 = 3079;
@@ -48,7 +48,7 @@ pub(super) fn load(all: &mut Comments, key: u32, bytes: &[u8]) -> Result<bool, S
 fn shared(class: u32) -> bool { matches!(class, DATABASE | ROLE) }
 
 /// FNV-1a, never zero: a zero sub-object is the object itself.
-fn hash(name: &str) -> u32 {
+pub(super) fn hash(name: &str) -> u32 {
     name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) | 1
 }
 

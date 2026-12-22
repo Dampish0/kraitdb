@@ -9,6 +9,8 @@ pub(super) struct Rule {
     pub oid: u32,
     pub name: String,
     pub valid: bool,
+    /// `NO INHERIT`: only a check can have it.
+    pub alone: bool,
     pub test: Test,
 }
 
@@ -79,8 +81,13 @@ fn missing(name: &str, table: &Table) -> SqlError {
 
 impl Engine {
     pub(super) fn add_rule(&mut self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {
+        let mut alone = false;
         let (given,base,suffix,test) = match spec {
-            Constraint::Check(name,expr) => {
+            Constraint::Check(name,expr,only) => {
+                if *only && t.part.key.is_some() {
+                    return Err(SqlError::new("42P16",format!("cannot add NO INHERIT constraint to partitioned table \"{}\"",t.name)));
+                }
+                alone = *only;
                 let mut stored=expr.clone();
                 self.pin_literals(&mut stored)?;
                 self.settle_expr(&mut stored,|e,db|check(t,e,db))?;
@@ -116,13 +123,7 @@ impl Engine {
                 if cols.len() != labels.len() {
                     return Err(SqlError::new("42830","number of referencing and referenced columns for foreign key disagree".to_string()));
                 }
-                for (&a,&b) in child.iter().zip(&target) {
-                    let x = t.columns.get(a).ok_or_else(no_transaction)?.ty;
-                    let y = p.columns.get(b).ok_or_else(no_transaction)?.ty;
-                    if x != y && !(x.is_text() && y.is_text()) && !matches!((x,y),(Type::Int4,Type::Int8)|(Type::Int8,Type::Int4)) {
-                        return Err(SqlError::new("42804","foreign key constraint cannot be implemented".to_string()));
-                    }
-                }
+                self.comparable(name.as_deref().unwrap_or(&index::generated(&t.name,&cols.join("_"),"fkey")),t,&child,p,&target)?;
                 if let Action::SetNull(ids) | Action::SetDefault(ids) = delete {
                     for id in ids {
                         t.required_column(&id.name)?;
@@ -146,7 +147,7 @@ impl Engine {
             n = n.checked_add(1).ok_or_else(no_transaction)?;
         }
         let oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_oid()?;
-        t.rules.push(Rule { oid,name:name.clone(),test,valid:false });
+        t.rules.push(Rule { oid,name:name.clone(),test,valid:false,alone });
         t.rules.sort_by(|a,b| a.name.cmp(&b.name));
         if !invalid { self.validate_rule(t,&name)?; }
         Ok(())
@@ -494,17 +495,93 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn guard_column(&self, t: &Table, col: &str) -> Result<(),SqlError> {
-        let slot = t.required_column(col)?;
-        let blocked = || SqlError::new("2BP01",format!("cannot change column {} because other objects depend on it",col));
-        for r in &t.rules {
-            match &r.test {
-                Test::Check(e) if references(&check(t,e,None)?).contains(&slot) => return Err(blocked()),
-                Test::Foreign(f) if f.columns.iter().any(|c| c == col) => return Err(blocked()),
-                _ => {}
+    /// Whether a foreign key can compare its columns with the keys.
+    fn comparable(&self, name: &str, t: &Table, columns: &[usize], parent: &Table, keys: &[usize]) -> Result<(),SqlError> {
+        for (&a,&b) in columns.iter().zip(keys) {
+            let c = t.columns.get(a).ok_or_else(no_transaction)?;
+            let k = parent.columns.get(b).ok_or_else(no_transaction)?;
+            let (x,y) = (c.ty,k.ty);
+            if x != y && !(x.is_text() && y.is_text()) && !matches!((x,y),(Type::Int4,Type::Int8)|(Type::Int8,Type::Int4)) {
+                return Err(SqlError::new("42804",format!("foreign key constraint \"{}\" cannot be implemented",name))
+                    .with_detail(format!("Key columns \"{}\" and \"{}\" are of incompatible types: {} and {}.",
+                        c.name,k.name,self.type_name(x),self.type_name(y))));
             }
         }
-        if self.incoming(&t.key()).iter().any(|(_,_,f)| f.keys.iter().any(|c| c == col)) { return Err(blocked()); }
+        Ok(())
+    }
+
+    /// The constraints of a table that go with one of its columns.
+    pub(super) fn rules_of(&self, t: &Table, col: &str) -> Result<Vec<String>,SqlError> {
+        let slot = t.required_column(col)?;
+        let mut names = Vec::new();
+        for r in &t.rules {
+            let hit = match &r.test {
+                Test::Check(e) => references(&check(t,e,None)?).contains(&slot),
+                Test::Foreign(f) => f.columns.iter().any(|c| c == col),
+            };
+            if hit { names.push(r.name.clone()); }
+        }
+        Ok(names)
+    }
+
+    /// The foreign keys elsewhere, or on other columns, that need this one:
+    /// their table, OID and name.
+    pub(super) fn needing(&self, t: &Table, col: &str) -> Vec<(u32,u32,String)> {
+        let mut found = Vec::new();
+        for (child,rule,f) in self.incoming(&t.key()) {
+            if !f.keys.iter().any(|c| c == col) || child == t.key() && f.columns.iter().any(|c| c == col) { continue; }
+            let Some(c) = self.tables.get(&child) else { continue; };
+            let Some(r) = c.rules.iter().find(|r| r.name == rule) else { continue; };
+            if !self.handed_down(c,r) { found.push((c.oid,r.oid,rule)); }
+        }
+        found
+    }
+
+    /// The copies of a constraint on the partitions of its table.
+    pub(super) fn copies(&self, table: u32, rule: &str) -> Vec<(u32,String)> {
+        let mut found: Vec<(u32,String)> = Vec::new();
+        let mut pending = vec![(table,rule.to_string())];
+        while let Some((id,name)) = pending.pop() {
+            let Some(t) = self.tables.values().find(|t| t.oid == id) else { continue; };
+            let Some(r) = t.rules.iter().find(|r| r.name == name) else { continue; };
+            for c in self.partitions(t) {
+                for x in c.rules.iter().filter(|x| attach::inherits(r,x)) {
+                    found.push((c.oid,x.name.clone()));
+                    pending.push((c.oid,x.name.clone()));
+                }
+            }
+        }
+        found
+    }
+
+    /// Check the constraints of a column again after its type changed.
+    /// `own` are those that `rules_of` found before.
+    pub(super) fn recheck_column(&mut self, t: &mut Table, col: &str, own: &[String]) -> Result<(),SqlError> {
+        let mut again = own.to_vec();
+        let mut others = Vec::new();
+        for (child,rule,f) in self.incoming(&t.key()) {
+            if !f.keys.iter().any(|c| c == col) { continue; }
+            if child == t.key() { if !again.contains(&rule) { again.push(rule); } } else { others.push((child,rule,f)); }
+        }
+        for name in &again {
+            let Some(r) = t.rules.iter_mut().find(|r| &r.name == name) else { continue; };
+            let valid = std::mem::take(&mut r.valid);
+            if let Test::Foreign(f) = &r.test {
+                let f = f.clone();
+                let parent = if f.parent == t.key() { &*t } else { self.tables.get(&f.parent).ok_or_else(no_transaction)? };
+                self.comparable(name,t,&slots(t,&f.columns)?,parent,&slots(parent,&f.keys)?)?;
+            }
+            if valid { self.validate_rule(t,name)?; }
+        }
+        if others.is_empty() { return Ok(()); }
+        self.keep_table(t.clone())?;
+        for (child,rule,f) in others {
+            let mut c = self.tables.get(&child).ok_or_else(no_transaction)?.clone();
+            self.comparable(&rule,&c,&slots(&c,&f.columns)?,t,&slots(t,&f.keys)?)?;
+            let Some(r) = c.rules.iter_mut().find(|r| r.name == rule) else { continue; };
+            // Only the check matters; the constraint of the other table stays as it is.
+            if std::mem::take(&mut r.valid) { self.validate_rule(&mut c,&rule)?; }
+        }
         Ok(())
     }
 
