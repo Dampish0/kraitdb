@@ -110,6 +110,8 @@ pub struct Settings {
     /// The result of set_config calls in the running statement. Evaluation
     /// only has a shared engine, so the statement's end installs it.
     live: Arc<Mutex<Option<Live>>>,
+    /// The session's `random()` generator.
+    pub(crate) prng: crate::random::Prng,
     pub zone: types::Zone,
     timeout: i64,
     pub lock_timeout: u64,
@@ -153,7 +155,7 @@ impl Settings {
         let mut resets = BTreeMap::new();
         if !application.is_empty() { resets.insert("application_name".to_string(),application.to_string()); }
         let resets = Arc::new(resets);
-        Self { touched:Arc::default(), encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: resets.clone(), resets, server: Arc::new(BTreeMap::new()), known: Arc::default(), outer: None, live: Arc::default(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, ends: None, standby: false, queried: false }
+        Self { touched:Arc::default(), encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: resets.clone(), resets, server: Arc::new(BTreeMap::new()), known: Arc::default(), outer: None, live: Arc::default(), prng: Arc::default(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, ends: None, standby: false, queried: false }
     }
 
     /// Report a server parameter, such as `data_directory`, with this value.

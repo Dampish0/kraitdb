@@ -258,7 +258,7 @@ impl Engine {
                         *name=pin.clone();
                         edits.insert(e.position,pin.clone());
                     } else if let Some(args)=operands {
-                        e.kind=ExprKind::Function { name:pin.clone(),args,star:false,distinct:false };
+                        e.kind=ExprKind::Function { name:pin.clone(),args,star:false,distinct:false,builtin:false };
                     }
                 }
                 views::children(e,&mut pending,&mut Vec::new());

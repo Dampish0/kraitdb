@@ -12,6 +12,8 @@ pub(super) struct Path<'a> {
     pub ordered: bool,
     pub backward: bool,
     pub used: Vec<usize>,
+    /// The LIKE terms a btree serves by a key range, which stay in the filter.
+    pub like: Vec<crate::like_range::Range>,
     spans: Vec<(Endpoint, Endpoint)>,
     /// A bitmap probe of a hash, GIN or GiST index.
     pub probe: Option<methods::Probe>,
@@ -23,7 +25,7 @@ pub(super) struct Path<'a> {
 /// For every table that holds rows of `table`, an index led by column `slot`.
 pub(super) fn led<'a>(engine: &'a Engine, table: &'a Table, slot: usize, only: bool) -> Option<Vec<(&'a Table, &'a Index)>> {
     let tables = if only { vec![table] } else { engine.leaves(table) };
-    tables.into_iter().map(|t| t.indexes.iter().find(|x| x.extra.predicate.is_none() && x.extra.access.is_none() &&
+    tables.into_iter().map(|t| t.indexes.iter().find(|x| !x.extra.invalid && x.extra.predicate.is_none() && x.extra.access.is_none() &&
         x.keys.first() == Some(&slot)).map(|x| (t,x))).collect()
 }
 
@@ -97,7 +99,7 @@ fn constant(b: &Bound) -> bool {
         Kind::Func(bind::Func::Replication(_),_) => false,
         Kind::Call(name,_) if crate::signals::volatile(name) || crate::extensions::volatile(name)
             || crate::search::volatile(name) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"random"|"random_normal"|"setseed"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
         Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
         _ => false,
@@ -184,7 +186,7 @@ impl<'a> Path<'a> {
         let mut best_eq = false;
         let tests = terms(filter);
         for index in &table.indexes {
-            if index.extra.access.is_some() || !index.implied(&tests) { continue; }
+            if index.extra.invalid || index.extra.access.is_some() || !index.implied(&tests) { continue; }
             let mut path = Path { index: Some(index), ..Path::default() };
             let mut prefix = Vec::new();
             for (i,c) in index.spec.columns.iter().enumerate() {
@@ -192,6 +194,7 @@ impl<'a> Path<'a> {
                 let mut low = None;
                 let mut high = None;
                 let mut list = None;
+                let mut likes = Vec::new();
                 for (n, b) in tests.iter().enumerate() {
                     use CmpOp::*;
                     match &b.kind {
@@ -212,6 +215,17 @@ impl<'a> Path<'a> {
                             }
                             if !values.is_empty() { list = Some((n, values)); }
                         }
+                        Kind::Like { .. } => if let Some(range) = crate::like_range::range(engine,index,i,c.ty,n,b) {
+                            match &range.upper {
+                                None if range.exact => eq = Some((n, range.value(c.ty,&range.lower))),
+                                upper => {
+                                    let start = Some((n, (range.value(c.ty,&range.lower), true)));
+                                    let end = upper.as_ref().map(|u| (n, (range.value(c.ty,u), false)));
+                                    if c.desc { high = start; low = end; } else { low = start; high = end; }
+                                }
+                            }
+                            likes.push(range);
+                        },
                         _ => {
                             if let Some((op, v)) = comparison(engine, b, index,i, c.ty) {
                                 match op {
@@ -226,6 +240,7 @@ impl<'a> Path<'a> {
                         }
                     }
                 }
+                path.like.append(&mut likes);
                 if let Some((n, v)) = eq {
                     path.used.push(n);
                     prefix.push(v);
@@ -239,7 +254,8 @@ impl<'a> Path<'a> {
                     }
                 } else {
                     if let Some((n, _)) = &low { path.used.push(*n); }
-                    if let Some((n, _)) = &high { path.used.push(*n); }
+                    // One LIKE gives both ends.
+                    if let Some((n, _)) = &high { if !path.used.contains(n) { path.used.push(*n); } }
                     path.spans.push((Endpoint::new(&prefix, low.map(|x| x.1)),
                         Endpoint::new(&prefix, high.map(|x| x.1))));
                 }

@@ -625,9 +625,9 @@ impl<'a> Reader<'a> {
                 let found = make(Form::Query { link,test,row,query },16);
                 if not { make(Form::Not(Box::new(found)),16) } else { found }
             }
-            ExprKind::Function { name,args,star,distinct } => self.function(name,args,*star,*distinct,at,None)?,
+            ExprKind::Function { name,args,star,distinct,.. } => self.function(name,args,*star,*distinct,at,None)?,
             ExprKind::Modified(f,options) => {
-                let ExprKind::Function { name,args,star,distinct } = &f.kind else { return None; };
+                let ExprKind::Function { name,args,star,distinct,.. } = &f.kind else { return None; };
                 self.function(name,args,*star,*distinct,f.position,Some(options))?
             }
             _ => return None,

@@ -9,6 +9,7 @@
 //! - hash: `[int4 code]`, code = FNV-1a of the canonical B+tree encoding
 //!   of the value, so values equal under the type's `=` share a code.
 //! - GIN: `[int2 key column, bytea entry]`, one pair per distinct entry.
+//! - bloom: see [`bloom`].
 //! - GiST: `[leading scalar columns..., int2 class, lower bound]` of the
 //!   first range or multirange column; see [`gist`].
 //!
@@ -16,6 +17,7 @@
 //! announce exclusion constraint keys before checking them.
 use types::{SqlError, Type, Value};
 
+pub mod bloom;
 pub mod gin;
 pub mod gist;
 pub mod registry;
@@ -24,24 +26,24 @@ type Res<T> = Result<T, SqlError>;
 
 /// An index access method other than the B+tree itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Method { Hash, Gin, Gist }
+pub enum Method { Hash, Gin, Gist, Bloom }
 
 impl Method {
     pub fn name(self) -> &'static str {
-        match self { Method::Hash => "hash", Method::Gin => "gin", Method::Gist => "gist" }
+        match self { Method::Hash => "hash", Method::Gin => "gin", Method::Gist => "gist", Method::Bloom => "bloom" }
     }
 
     pub fn oid(self) -> u32 {
-        match self { Method::Hash => 405, Method::Gin => 2742, Method::Gist => 783 }
+        match self { Method::Hash => 405, Method::Gin => 2742, Method::Gist => 783, Method::Bloom => 15520 }
     }
 
     /// The durable code in a table definition.
     pub fn code(self) -> u8 {
-        match self { Method::Hash => 1, Method::Gin => 2, Method::Gist => 3 }
+        match self { Method::Hash => 1, Method::Gin => 2, Method::Gist => 3, Method::Bloom => 4 }
     }
 
     pub fn from_code(code: u8) -> Option<Method> {
-        match code { 1 => Some(Method::Hash), 2 => Some(Method::Gin), 3 => Some(Method::Gist), _ => None }
+        match code { 1 => Some(Method::Hash), 2 => Some(Method::Gin), 3 => Some(Method::Gist), 4 => Some(Method::Bloom), _ => None }
     }
 }
 
@@ -92,6 +94,6 @@ mod tests {
         assert!(z == n);
         assert!(hash_code(Type::Int4, &Value::Int4(1)).unwrap() != hash_code(Type::Int4, &Value::Int4(2)).unwrap());
         assert!(hash_key(Type::Int4, &Value::Null).unwrap().is_none());
-        for m in [Method::Hash, Method::Gin, Method::Gist] { assert!(Method::from_code(m.code()) == Some(m)); }
+        for m in [Method::Hash, Method::Gin, Method::Gist, Method::Bloom] { assert!(Method::from_code(m.code()) == Some(m)); }
     }
 }

@@ -130,6 +130,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 }
                 (Value::Bpchar(s), Some(n)) => types::bpchar(&s, *n, true)?,
                 (Value::Text(s), Some(n)) => Value::Text(s.chars().take(*n).collect()),
+                (Value::Temporal(t), Some(n)) => Value::Temporal(types::interval_modify(&t, i32::try_from(*n).unwrap_or(-1))?),
                 (v, _) => v,
             })
         }
@@ -281,7 +282,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 None => None,
             };
             let (text, pattern) = match (v, p) {
-                (Value::Text(t), Value::Text(p)) => (t, p),
+                (Value::Text(t) | Value::Bpchar(t), Value::Text(p)) => (t, p),
                 _ => return Ok(Value::Null),
             };
             let escape = match &e {

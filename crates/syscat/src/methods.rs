@@ -2,6 +2,7 @@
 //! access methods: resolving a USING clause, the physical keys of a logical
 //! key, and the pg_am/pg_opclass/pg_opfamily/pg_amop/pg_amproc rows.
 use am::Method;
+use std::collections::BTreeMap;
 use crate::opclasses;
 use types::{SqlError, Type, Value};
 
@@ -48,6 +49,12 @@ const TRGM_CLASSES: [(u32,u32,&str,u32,u32,bool);1] = [(15511,2742,"gin_trgm_ops
 const HSTORE_CLASSES: [(u32,u32,&str,u32,u32,bool);3] = [(15513,403,"btree_hstore_ops",15512,15502,true),
     (15515,405,"hash_hstore_ops",15514,15502,true),(15517,2742,"gin_hstore_ops",15516,15502,true)];
 
+const BLOOM_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
+    [(15523,15520,"int4_ops",15522,23,true),(15525,15520,"text_ops",15524,25,true)];
+/// bloom's pg_amop (oid, family, type, operator) and pg_amproc (oid, family, type, function).
+const BLOOM_AMOPS: [(u32,u32,u32,u32);2] = [(15526,15522,23,96),(15527,15524,25,98)];
+const BLOOM_AMPROCS: [(u32,u32,u32,&str);2] = [(15528,15522,23,"hashint4"),(15529,15524,25,"hashtext")];
+
 /// Which extensions with operator classes the current database has.
 #[derive(Clone, Copy)]
 pub struct Installed {
@@ -55,6 +62,7 @@ pub struct Installed {
     pub citext: bool,
     pub trgm: bool,
     pub hstore: bool,
+    pub bloom: bool,
 }
 
 fn listed(list: &'static [(u32,u32,&'static str,u32,u32,bool)]) -> impl Iterator<Item=Class> {
@@ -75,7 +83,7 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
 /// Every class rattleDB knows, the extensions' included: stored definitions
 /// and names resolve against this (an index on an extension's class keeps
 /// it installed, since DROP EXTENSION refuses with 2BP01).
-pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true }) }
+pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true, bloom: true }) }
 
 /// The classes a new index may use: the core ones, plus those of the
 /// extensions installed in the current database.
@@ -92,6 +100,7 @@ fn available(installed: Installed) -> Vec<Class> {
     if installed.citext { out.extend(listed(&CITEXT_CLASSES)); }
     if installed.trgm { out.extend(listed(&TRGM_CLASSES)); }
     if installed.hstore { out.extend(listed(&HSTORE_CLASSES)); }
+    if installed.bloom { out.extend(listed(&BLOOM_CLASSES)); }
     out
 }
 
@@ -111,6 +120,7 @@ pub fn extension_class(ext: &str, access: &Access) -> Option<(&'static str, &'st
         "btree_gist" => btree_gist_class(access).map(|c| (c, "gist")),
         "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
         "hstore" => listed(&HSTORE_CLASSES).find(|c| c.method == 2742 && access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
+        "bloom" => listed(&BLOOM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "bloom")),
         _ => None,
     }
 }
@@ -136,12 +146,18 @@ fn family_name(oid: u32) -> String {
 /// Polymorphic input types accept their whole family; varchar uses text.
 fn accepts(intype: u32, ty: Type) -> bool {
     let oid = ty.oid();
-    intype == oid || (intype == 25 && oid == 1043) || (intype == 2277 && ty.element().is_some())
+    // cidr is binary-coercible to inet.
+    intype == oid || (intype == 25 && oid == 1043) || (intype == 869 && oid == 650) || (intype == 2277 && ty.element().is_some())
         || (intype == 3831 && ty.family().is_some() && !ty.multi()) || (intype == 4537 && ty.multi())
 }
 
-fn method_of(name: &str) -> Result<Option<Method>,SqlError> {
+/// Whether a class named in an index definition takes the type: text is also
+/// binary-coercible to bpchar, though not for choosing a default class.
+fn takes(intype: u32, ty: Type) -> bool { accepts(intype,ty) || intype == 1042 && matches!(ty,Type::Text | Type::Varchar) }
+
+fn method_of(name: &str, installed: Installed) -> Result<Option<Method>,SqlError> {
     match name {
+        "bloom" if installed.bloom => Ok(Some(Method::Bloom)),
         "btree" => Ok(None),
         "hash" => Ok(Some(Method::Hash)),
         "gin" => Ok(Some(Method::Gin)),
@@ -177,10 +193,9 @@ fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed:
     };
     let named: Vec<_> = available(installed).into_iter().filter(|c| c.method == am && c.name == name).collect();
     if named.is_empty() {
-        if am == 403 { return Err(SqlError::new("0A000",format!("operator class \"{}\" is not supported",name))); }
         return Err(SqlError::new("42704",format!("operator class \"{}\" does not exist for access method \"{}\"",name,method)));
     }
-    named.into_iter().find(|c| accepts(c.intype,ty)).ok_or_else(|| SqlError::new("42804",
+    named.into_iter().find(|c| takes(c.intype,ty)).ok_or_else(|| SqlError::new("42804",
         format!("operator class \"{}\" does not accept data type {}",name,ty.name())))
 }
 
@@ -209,6 +224,9 @@ fn check_options(method: Method, options: &[(String,String)]) -> Result<(),SqlEr
                 return Err(SqlError::new("22023",format!("invalid value for enum option \"buffering\": {}",v))
                     .with_detail("Valid values are \"on\", \"off\", and \"auto\".".to_string())),
             (Method::Gist,"buffering") => {}
+            (Method::Bloom,"length") => bounded(k,v,1,4096)?,
+            // One for the bits of each column, `col1` to `col32`.
+            (Method::Bloom,_) if (1..=32).any(|n| *k == format!("col{}",n)) => bounded(k,v,1,4095)?,
             _ => return Err(SqlError::new("22023",format!("unrecognized parameter \"{}\"",k))),
         }
     }
@@ -238,23 +256,20 @@ fn exclusion_operator(c: &Class, ty: Type, op: &str) -> Result<(),SqlError> {
 pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, include: bool, installed: Installed)
     -> Result<Option<Access>,SqlError> {
     let name = spec.method.as_str();
-    let method = method_of(name)?;
+    let method = method_of(name,installed)?;
     let exclusion = !spec.operators.is_empty();
     let am = method.map_or(403,Method::oid);
     if let Some(m) = method {
         if unique { return Err(unsupported(name,"unique indexes")); }
         if include && m != Method::Gist { return Err(unsupported(name,"included columns")); }
         if columns.len() > 1 && m == Method::Hash { return Err(unsupported(name,"multicolumn indexes")); }
-        if exclusion && m == Method::Gin { return Err(unsupported(name,"exclusion constraints")); }
+        if exclusion && matches!(m,Method::Gin | Method::Bloom) { return Err(unsupported(name,"exclusion constraints")); }
         check_options(m,&spec.options)?;
     }
     let mut classes = Vec::new();
     for (n,(ty,desc,first)) in columns.iter().enumerate() {
         let written = spec.opclasses.get(n).and_then(|c| c.as_deref());
         let c = resolve_class(name,am,written,*ty,installed)?;
-        if method.is_none() && Some(c.oid) != default_class(403,*ty).map(|d| d.oid) {
-            return Err(SqlError::new("0A000",format!("operator class \"{}\" is not supported",c.name)));
-        }
         if let Some(op) = spec.operators.get(n) {
             exclusion_operator(&c,*ty,op)?;
         }
@@ -265,17 +280,41 @@ pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, i
     Ok(method.map(|method| Access { method, classes, operators: spec.operators.clone(), options: spec.options.clone() }))
 }
 
+/// The btree classes written that are not their column type's default, by
+/// key position: what an index keeps besides its ordinary btree.
+pub fn btree_classes(spec: &sql::Access, types: &[Type], installed: Installed) -> Result<BTreeMap<usize,u32>,SqlError> {
+    let mut out = BTreeMap::new();
+    if spec.method != "btree" { return Ok(out); }
+    for (n,ty) in types.iter().enumerate() {
+        let Some(name) = spec.opclasses.get(n).and_then(|c| c.as_deref()) else { continue; };
+        let c = resolve_class("btree",403,Some(name),*ty,installed)?;
+        if default_class(403,*ty).map(|d| d.oid) != Some(c.oid) { out.insert(n,c.oid); }
+    }
+    Ok(out)
+}
+
+/// Refuse a type that a written class can't index, as after ALTER COLUMN TYPE.
+pub fn check_class(oid: u32, ty: Type) -> Result<(),SqlError> {
+    let c = class(oid).ok_or_else(corrupt)?;
+    if takes(c.intype,ty) { return Ok(()); }
+    Err(SqlError::new("42804",format!("operator class \"{}\" does not accept data type {}",c.name,ty.name())))
+}
+
+/// Whether the class is one of the `pattern_ops`, whose operators PostgreSQL
+/// prints as `~<~` and friends.
+pub fn pattern_class(oid: u32) -> bool { matches!(oid,4217..=4219) }
+
 /// Whether a stored definition names classes of its method for these key types.
 pub fn stored(access: &Access, types: &[Type]) -> bool {
     access.classes.len() == types.len() && (access.operators.is_empty() || access.operators.len() == types.len())
         && !(access.method == Method::Hash && types.len() != 1)
-        && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && accepts(c.intype,ty)))
+        && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && takes(c.intype,ty)))
         && check_options(access.method,&access.options).is_ok()
 }
 
 /// Access method handlers: PostgreSQL's pg_proc OIDs, for `amhandler::regproc`.
-const HANDLERS: [(u32,&str); 5] = [(3,"heap_tableam_handler"),(330,"bthandler"),(331,"hashhandler"),
-    (332,"gisthandler"),(333,"ginhandler")];
+const HANDLERS: [(u32,&str); 6] = [(3,"heap_tableam_handler"),(330,"bthandler"),(331,"hashhandler"),
+    (332,"gisthandler"),(333,"ginhandler"),(15521,"blhandler")];
 
 pub fn handler_oid(name: &str) -> Option<u32> {
     HANDLERS.iter().find(|h| h.1 == name).map(|h| h.0)
@@ -306,6 +345,7 @@ impl Access {
         match self.method {
             Method::Hash => am::hash_spec(),
             Method::Gin => am::gin::spec(),
+            Method::Bloom => am::bloom::spec(),
             Method::Gist => {
                 let (n,range) = self.split(types);
                 am::gist::spec(types.get(..n).unwrap_or(&[]),range.and_then(|r| types.get(r).copied()))
@@ -328,6 +368,11 @@ impl Access {
                 }
                 Ok(out)
             }
+            Method::Bloom => {
+                let mut out = Vec::new();
+                for (n,(ty,v)) in types.iter().zip(key).enumerate() { out.extend(am::bloom::key(n,*ty,v)?); }
+                Ok(out)
+            }
             Method::Gist => {
                 let (n,range) = self.split(types);
                 let prefix = key.get(..n).ok_or_else(corrupt)?;
@@ -346,9 +391,13 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
     let text = |s: &str| Value::Text(s.to_string());
     let mut rows = Vec::new();
     match relation {
-        "pg_am" => for (oid,name,handler,kind) in [(2,"heap","heap_tableam_handler","t"),(403,"btree","bthandler","i"),
-            (405,"hash","hashhandler","i"),(783,"gist","gisthandler","i"),(2742,"gin","ginhandler","i")] {
-            rows.push(vec![("oid",id(oid)),("amname",text(name)),("amhandler",text(handler)),("amtype",text(kind))]);
+        "pg_am" => {
+            let bloom = installed.bloom.then_some((15520,"bloom","blhandler","i"));
+            for (oid,name,handler,kind) in [(2,"heap","heap_tableam_handler","t"),(403,"btree","bthandler","i"),
+                (405,"hash","hashhandler","i"),(783,"gist","gisthandler","i"),(2742,"gin","ginhandler","i")]
+                .into_iter().chain(bloom) {
+                rows.push(vec![("oid",id(oid)),("amname",text(name)),("amhandler",text(handler)),("amtype",text(kind))]);
+            }
         }
         "pg_opclass" => for c in available(installed) {
             rows.push(vec![("oid",id(c.oid)),("opcmethod",id(c.method)),("opcname",text(c.name)),("opcnamespace",id(11)),
@@ -365,7 +414,8 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
             let citext = installed.citext.then(|| listed(&CITEXT_CLASSES)).into_iter().flatten();
             let trgm = installed.trgm.then(|| listed(&TRGM_CLASSES)).into_iter().flatten();
             let hstore = installed.hstore.then(|| listed(&HSTORE_CLASSES)).into_iter().flatten();
-            for c in citext.chain(trgm).chain(hstore) {
+            let bloom = installed.bloom.then(|| listed(&BLOOM_CLASSES)).into_iter().flatten();
+            for c in citext.chain(trgm).chain(hstore).chain(bloom) {
                 rows.push(vec![("oid",id(c.family)),("opfmethod",id(c.method)),("opfname",text(c.name)),
                     ("opfnamespace",id(11)),("opfowner",id(10))]);
             }
@@ -376,19 +426,32 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
                 }
             }
         }
-        "pg_amop" => for l in opclasses::AMOPS.lines() {
-            if let [oid,family,left,right,strategy,purpose,opr,method,sort] = l.split('|').collect::<Vec<_>>().as_slice() {
-                rows.push(vec![("oid",id(number(oid))),("amopfamily",id(number(family))),("amoplefttype",id(number(left))),
-                    ("amoprighttype",id(number(right))),("amopstrategy",Value::Int4(i32::try_from(number(strategy)).unwrap_or(0))),
-                    ("amoppurpose",text(purpose)),("amopopr",id(number(opr))),("amopmethod",id(number(method))),
-                    ("amopsortfamily",id(number(sort)))]);
+        "pg_amop" => {
+            for l in opclasses::AMOPS.lines() {
+                if let [oid,family,left,right,strategy,purpose,opr,method,sort] = l.split('|').collect::<Vec<_>>().as_slice() {
+                    rows.push(vec![("oid",id(number(oid))),("amopfamily",id(number(family))),("amoplefttype",id(number(left))),
+                        ("amoprighttype",id(number(right))),("amopstrategy",Value::Int4(i32::try_from(number(strategy)).unwrap_or(0))),
+                        ("amoppurpose",text(purpose)),("amopopr",id(number(opr))),("amopmethod",id(number(method))),
+                        ("amopsortfamily",id(number(sort)))]);
+                }
+            }
+            for (oid,family,ty,opr) in BLOOM_AMOPS.into_iter().filter(|_| installed.bloom) {
+                rows.push(vec![("oid",id(oid)),("amopfamily",id(family)),("amoplefttype",id(ty)),("amoprighttype",id(ty)),
+                    ("amopstrategy",Value::Int4(1)),("amoppurpose",text("s")),("amopopr",id(opr)),
+                    ("amopmethod",id(15520)),("amopsortfamily",id(0))]);
             }
         }
-        "pg_amproc" => for l in opclasses::AMPROCS.lines() {
-            if let [oid,family,left,right,n,proc] = l.split('|').collect::<Vec<_>>().as_slice() {
-                rows.push(vec![("oid",id(number(oid))),("amprocfamily",id(number(family))),("amproclefttype",id(number(left))),
-                    ("amprocrighttype",id(number(right))),("amprocnum",Value::Int4(i32::try_from(number(n)).unwrap_or(0))),
-                    ("amproc",text(proc))]);
+        "pg_amproc" => {
+            for l in opclasses::AMPROCS.lines() {
+                if let [oid,family,left,right,n,proc] = l.split('|').collect::<Vec<_>>().as_slice() {
+                    rows.push(vec![("oid",id(number(oid))),("amprocfamily",id(number(family))),("amproclefttype",id(number(left))),
+                        ("amprocrighttype",id(number(right))),("amprocnum",Value::Int4(i32::try_from(number(n)).unwrap_or(0))),
+                        ("amproc",text(proc))]);
+                }
+            }
+            for (oid,family,ty,proc) in BLOOM_AMPROCS.into_iter().filter(|_| installed.bloom) {
+                rows.push(vec![("oid",id(oid)),("amprocfamily",id(family)),("amproclefttype",id(ty)),
+                    ("amprocrighttype",id(ty)),("amprocnum",Value::Int4(1)),("amproc",text(proc))]);
             }
         }
         _ => return None,

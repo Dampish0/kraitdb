@@ -359,7 +359,14 @@ impl<'a> Session<'a> {
            source: &str, params: Option<(&[u32], Vec<Value>)>) -> Result<QueryResult, Failure> {
         let started = if self.batch.statements_on() { Some(std::time::Instant::now()) } else { None };
         let prepared = match stmt { Statement::Execute(id, _) => self.statements.get(id).map(|p| p.text.clone()), _ => None };
-        let result = self.run_statement(stream, out, stmt, source, params);
+        let mut result = self.run_statement(stream, out, stmt, source, params);
+        // A concurrent index build commits its invalid index, then fails.
+        if result.is_ok() {
+            if let Some(e) = self.batch.failed_build() {
+                self.finish(stream,true,out)?;
+                result = Err(e.into());
+            }
+        }
         if let (Some(t), Ok(r)) = (started, &result) {
             let text = prepared.as_deref().unwrap_or(source);
             self.batch.record_statement(text, prepared.is_some(), &r.tag, t.elapsed().as_secs_f64() * 1000.0);

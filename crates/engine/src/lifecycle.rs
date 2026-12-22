@@ -18,7 +18,7 @@ impl Engine {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
         let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
-            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+            defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
             locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),images:RefCell::default(),transitions:Default::default(),event: None,timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false, stale: false, dirty: false, params: None, cancel: None };
@@ -33,7 +33,7 @@ impl Engine {
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
         for mut table in legacy {
-            engine.primary(&mut table,None)?;
+            engine.primary(&mut table,None,&[])?;
             table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.key(), table);
         }

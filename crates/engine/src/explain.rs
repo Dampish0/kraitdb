@@ -107,6 +107,12 @@ fn single(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, pat
             if let Some((_,predicate)) = path.index.and_then(|x|x.extra.predicate.as_ref()) {
                 if access::terms(Some(predicate)).contains(&b) { continue; }
             }
+            // A LIKE term both bounds the index and filters its rows.
+            if let Some(range) = path.like.iter().find(|r| r.term == i) {
+                if used { if let Some(x) = path.index { parts.extend(range.conditions(db,table,x,b)); } }
+                else { parts.push(expression(db, table, b, sql::MAX_HEIGHT)); }
+                continue;
+            }
             if path.used.contains(&i) == used { parts.push(expression(db, table, b, sql::MAX_HEIGHT)); }
         }
         if !parts.is_empty() {
@@ -117,10 +123,10 @@ fn single(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, pat
     }
 }
 
-/// GIN paths print as PostgreSQL's bitmap scans; hash and GiST paths
+/// GIN and bloom paths print as PostgreSQL's bitmap scans; hash and GiST paths
 /// as the plain index scans PostgreSQL prefers for selective queries.
 fn bitmap(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>, name: &str) {
-    let gin = index.extra.access.as_ref().map_or(false, |a| a.method == am::Method::Gin);
+    let gin = index.extra.access.as_ref().map_or(false, |a| matches!(a.method,am::Method::Gin | am::Method::Bloom));
     let partial: Vec<&Bound> = index.extra.predicate.as_ref().map(|(_,p)| access::terms(Some(p))).unwrap_or_default();
     let mut used = Vec::new();
     let mut conds = Vec::new();

@@ -1,4 +1,4 @@
-# Index access methods: hash, GIN, GiST and exclusion constraints
+# Index access methods: hash, GIN, GiST, bloom, operator classes and exclusion constraints
 
 rattleDB ships PostgreSQL 17's `btree`, `hash`, `gin` and `gist` access
 methods. Only B+trees exist on disk. A hash, GIN or GiST index is one
@@ -49,6 +49,40 @@ copied by `CREATE DATABASE ... TEMPLATE`. Without it, `pg_opclass` and
 `pg_opfamily` omit the classes and a GiST index on a scalar gives `42704`.
 `DROP EXTENSION btree_gist` refuses with `2BP01` while an index or exclusion
 constraint uses one of its classes (CASCADE over them gives `0A000`).
+
+## btree operator classes
+
+A btree index takes the column type's default class unless one is written.
+`text_pattern_ops`, `varchar_pattern_ops` and `bpchar_pattern_ops`, and the
+non-default classes that order like the default (`varchar_ops`, `cidr_ops`),
+are kept with the index: `pg_index.indclass`, `pg_get_indexdef`, `\d`,
+`LIKE ... INCLUDING INDEXES`, partition attach and ALTER COLUMN TYPE see
+them. A class that does not take the column's type is `42804`. Every
+collation here compares bytes, so a pattern class's tree is the ordinary
+tree. `=`, `<` and friends use it, as does `LIKE 'abc%'`, which becomes a
+range over the prefix (`~>=~` and `~<~` in EXPLAIN for a pattern class).
+`bpchar` `LIKE` keeps the value's padding, as PostgreSQL's `bpcharlike`.
+
+## Invalid indexes
+
+A `CREATE UNIQUE INDEX CONCURRENTLY` that finds duplicates reports `23505`
+and leaves the index behind, as PostgreSQL does: `indisvalid` and
+`indisready` are false and `\d` marks it INVALID. Writes keep its tree up to
+date, no query or constraint uses it, and it enforces nothing. `REINDEX
+INDEX` or `REINDEX TABLE` checks it again and makes it valid; `REINDEX ...
+CONCURRENTLY` of a table skips it with a warning; `DROP INDEX` removes it.
+The flag is in the index's trailer, so it survives a restart.
+
+## bloom
+
+`CREATE EXTENSION bloom` (superuser) adds the access method `bloom` with
+the classes `int4_ops` and `text_ops` and the handler `blhandler`, at the
+fixed OIDs 15520-15529. An index takes any number of such columns (`varchar`
+uses `text_ops`) and serves `column = value` on any subset of them as a
+bitmap scan with a recheck. It is not a signature file: the physical key is
+`[int2 key column, int4 hash]`, one per non-NULL column, and the columns a
+query compares are intersected. `length` (1-4096) and `col1`..`col32`
+(1-4095) are checked and reported, and size nothing.
 
 ## Hash
 
@@ -193,7 +227,7 @@ contains:
 
 - version byte 1, then a u16 count;
 - per index: the u16 position in the index list, a method byte (1 hash,
-  2 gin, 3 gist), counted u32 opclass OIDs, counted exclusion operator
+  2 gin, 3 gist, 4 bloom), counted u32 opclass OIDs, counted exclusion operator
   texts, and counted (name, value) storage parameter texts.
 
 The index entry itself stores logical key ordinals with order flags of 0.
@@ -228,7 +262,8 @@ and set `pg_index.indisclustered`; heap order does not change.
 | GiST on `tsvector`, `tsquery` | `0A000` | supported |
 | GIN pending list | none; `fastupdate` ignored | buffered inserts |
 | Planner | fixed preference: btree equality/order, then hash/GIN/GiST, then btree range | cost-based |
-| Non-default btree opclasses (`text_pattern_ops`, ...) | `0A000` | supported |
+| bloom | a hash pair per column; `length` and `colN` size nothing | signature file |
+| `CREATE UNIQUE INDEX CONCURRENTLY` with duplicates | the error follows the commit of the invalid index | the same, after waiting for other transactions |
 | ON CONFLICT DO NOTHING with a hash/GiST exclusion constraint | `23P01` (`42704` for ON CONSTRAINT) | row skipped |
 | ALTER COLUMN TYPE under a hash/GIN/GiST index whose class rejects the new type | `0A000` | rebuilds with the new type's default class |
 | CONCURRENTLY (create, drop, reindex) | ordinary locks, which block writers | writers continue |

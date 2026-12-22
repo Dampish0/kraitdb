@@ -137,6 +137,8 @@ impl Parts<'_> {
                 } else {
                     let u = match words.peek() {
                         Some(next) if next.contains(':') => "day",
+                        // `1 2` DAY TO HOUR: the last number counts hours.
+                        Some(next) if q == "day to hour" && !next.starts_with(|c: char| c.is_ascii_alphabetic()) => "day",
                         Some(_) => words.next().ok_or_else(|| self.bad())?,
                         None => q.split_whitespace().last().unwrap_or("second"),
                     };

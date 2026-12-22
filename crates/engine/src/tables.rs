@@ -97,7 +97,7 @@ impl Engine {
         }
         if let Some(by) = &s.partition { table.part.key = Some(self.bind_key(&table,by)?); }
         if !table.primary_key.is_empty() {
-            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
+            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)),&[])?;
         }
         self.finish_table(table,s,&origins)
     }

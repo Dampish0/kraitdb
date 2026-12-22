@@ -154,6 +154,15 @@ fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
             }
         }
         if oid == 1042 && n == -1 { return Some("bpchar".to_string()); }
+        if oid == 1186 && n >= 0 {
+            let typmod = i32::try_from(n).ok()?;
+            let mut out = sql.to_string();
+            let fields = types::interval_fields(typmod);
+            if !fields.is_empty() { out = format!("{} {}", out, fields); }
+            let precision = typmod & types::INTERVAL_ANY_PRECISION;
+            if precision != types::INTERVAL_ANY_PRECISION { out = format!("{}({})", out, precision); }
+            return Some(out);
+        }
     }
     Some(sql.to_string())
 }
@@ -210,6 +219,13 @@ impl Engine {
                 "citext[]" | "_citext" => return Some(Type::Citext.array().oid()),
                 _ => {}
             }
+        }
+        // A quoted name keeps its case, and its dots are part of it.
+        if kind == "regtype" && s.contains('"') {
+            let (inner,array) = s.trim().strip_suffix("[]").map_or((s,false),|t| (t,true));
+            let n = object(inner)?;
+            let name = match &n.schema { Some(s) => format!("{}.{}",s,n.name), None => n.name };
+            return type_oid(&name).or_else(|| self.named(&name).map(|(id,_)| id.saturating_add(u32::from(array))));
         }
         if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
         let n = object(s)?;
@@ -423,7 +439,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_table_is_visible" => db.relation(oid).map_or(N,|_| B(db.visible(oid))),
         "pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions" => db.statistics_text(name,oid),
         "pg_statistics_obj_is_visible" => db.statistics_visible(oid),
-        "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.type_label(oid).map_or(false,|s| !s.contains('.'))),
+        "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.objects.types.get(&oid).and_then(|t| db.named(&t.name)).is_some_and(|t| t.0 == oid)),
+        // The array types of named and relation row types.
+        "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))
+            .and_then(|t| db.named(&t.name)).is_some_and(|t| t.0 == oid.wrapping_sub(1))),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => fields(metadata::PROCS,oid).map_or(N,|_| B(true)),

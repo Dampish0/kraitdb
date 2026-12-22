@@ -106,7 +106,7 @@ adds the timing byte before the parent name.
 
 Tag 220 follows the optional view prefix and the optional 123 column
 extension, immediately before the table version byte. It holds version 1, a u16 count and, per non-btree index, the
-u16 index position, a method byte (1 hash, 2 gin, 3 gist), counted u32
+u16 index position, a method byte (1 hash, 2 gin, 3 gist, 4 bloom), counted u32
 opclass OIDs, counted exclusion operator texts and counted storage
 parameter (name, value) texts. Those indexes store logical key ordinals
 with zero order flags. The loader derives the physical B+tree spec from the
@@ -175,7 +175,13 @@ this order. It is written only when a flag is set.
 | 32 | For each column its storage byte, its compression byte (0 is the default of the type) and counted (name, value) options; then for each constraint whether it is `NO INHERIT` |
 | 64 | Collations written with `COLLATE`: a u16 count of (u16 column position, u32 collation OID) pairs, then a u16 count of (u32 index OID, u16 key position, u32 collation OID) triples |
 
+| 128 | Index details: a u16 count of (u32 index OID, u16 key position, u32 operator class OID) triples for written btree classes, then a u16 count of u32 OIDs of invalid indexes |
+
 Older servers refuse such a record with `XX001`.
+
+The `bloom` extension's objects have fixed OIDs: access method 15520, its
+handler 15521, `int4_ops` 15523 in family 15522, `text_ops` 15525 in family
+15524, pg_amop rows 15526-15527 and pg_amproc rows 15528-15529.
 
 Table rows carry the writer for `xmin`. Row format 2 is byte 2, the u32
 transaction id, then the values up to the end of the tuple, so a row is as

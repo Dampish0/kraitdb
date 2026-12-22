@@ -69,9 +69,16 @@ impl Engine {
             if self.snapshot_denied() { self.temporary.signals.revert(signalled); }
             if let Some(saved) = positions.filter(|_| self.snapshot_denied()) { self.temporary.cursors.restore(saved); }
         }
-        if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
+        if standalone && !self.explicit {
+            self.end_batch(result.is_ok())?;
+            if let Some(e) = self.take_failed_build() { return Err(e); }
+        }
         result
     }
+
+    /// The error that a concurrent index build still owes its client. The
+    /// caller commits first: the invalid index outlives the error.
+    pub fn take_failed_build(&mut self) -> Option<SqlError> { self.failed_build.take() }
 
     /// What `ALTER ... IF EXISTS` answers when its relation isn't there.
     fn absent(&self, statement: &Statement) -> Option<QueryResult> {

@@ -359,11 +359,17 @@ impl<'a> Parser<'a> {
         Ok(equal)
     }
 
+    /// The optional `INCLUDE (columns)` of a key constraint.
+    pub(super) fn include_list(&mut self) -> Result<Vec<Ident>,SqlError> {
+        if self.eat_kw("include") { self.name_list() } else { Ok(Vec::new()) }
+    }
+
     pub(super) fn unique_key(&mut self) -> Result<(Vec<Ident>,KeyOptions),SqlError> {
         let exclude = self.eat_kw("exclude");
         let mut columns = Vec::new();
         let mut nulls_equal = false;
         let mut access = None;
+        let mut include = Vec::new();
         if exclude {
             let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
             let mut spec = Access { method, ..Access::default() };
@@ -390,8 +396,9 @@ impl<'a> Parser<'a> {
             self.expect_kw("unique")?;
             nulls_equal = self.nulls_equal()?;
             columns = self.name_list()?;
+            include = self.include_list()?;
         }
-        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal,access }))
+        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal,access,include }))
     }
 
     /// `op` or `OPERATOR(schema.op)` after WITH in an exclusion element.

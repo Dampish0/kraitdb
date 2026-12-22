@@ -160,7 +160,7 @@ impl<'a> Parser<'a> {
                 let old = slots.get(n).and_then(|&i| values.get_mut(i));
                 if let (Some(old),Some(base)) = (&old,args.first_mut()) { *base = (**old).clone(); }
                 args.push(value);
-                let new = self.node(ExprKind::Function { name: name.clone(),args,star: false,distinct: false },at)?;
+                let new = self.node(ExprKind::Function { name: name.clone(),args,star: false,distinct: false,builtin: false },at)?;
                 match old { Some(old) => *old = new, None => values.push(new) }
             }
             out.push(values);
@@ -332,7 +332,7 @@ impl<'a> Parser<'a> {
                 ExprKind::Scalar(_) => {
                     for n in 0..width {
                         values.push(self.node(ExprKind::Function { name: format!("#item{}/{}",n,width),args: vec![value.clone()],
-                            star: false,distinct: false },value.position)?);
+                            star: false,distinct: false,builtin: false },value.position)?);
                     }
                     return Ok(values);
                 }
@@ -378,7 +378,7 @@ impl<'a> Parser<'a> {
             let value = self.value_or_default()?;
             let value = if let Some((name,mut args)) = target {
                 args.push(value);
-                self.node(ExprKind::Function { name,args,star:false,distinct:false },column.position)?
+                self.node(ExprKind::Function { name,args,star:false,distinct:false,builtin:false },column.position)?
             } else { value };
             assignments.push(Assignment { column, value });
             if !self.eat(&TokenKind::Comma) {

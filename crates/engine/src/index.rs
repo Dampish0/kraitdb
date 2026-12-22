@@ -28,8 +28,12 @@ pub(super) struct Extra {
     pub clustered: bool,
     /// `REPLICA IDENTITY USING INDEX` this index.
     pub replica: bool,
+    /// Left by a failed CREATE INDEX CONCURRENTLY: written to, never read.
+    pub invalid: bool,
     /// Keys written with `COLLATE`, by position.
     pub collations: BTreeMap<usize,u32>,
+    /// Btree operator classes written that are not the default, by key position.
+    pub classes: BTreeMap<usize,u32>,
     /// Hash, GIN or GiST definition; None for btree.
     pub access: Option<std::sync::Arc<methods::Access>>,
     /// The index of the partitioned table that this one is a part of, by name.
@@ -45,8 +49,11 @@ impl Index {
     /// is owned but checked by `exclusion`.
     pub fn unique(&self) -> bool { self.extra.access.is_none() && (self.spec.unique || self.owner != Owner::None) }
 
+    /// Whether it was declared UNIQUE, though an invalid one enforces nothing.
+    pub fn declared_unique(&self) -> bool { self.unique() || self.extra.invalid }
+
     pub fn eligible(&self) -> bool {
-        self.extra.predicate.is_none() && self.extra.expressions.is_empty() && !self.extra.options.exclude
+        !self.extra.invalid && self.extra.predicate.is_none() && self.extra.expressions.is_empty() && !self.extra.options.exclude
             && self.extra.access.is_none()
     }
 
@@ -384,9 +391,10 @@ impl Engine {
         Ok(())
     }
 
-    pub fn primary(&mut self, table: &mut Table,mode:Option<bool>) -> Result<(), SqlError> {
+    pub fn primary(&mut self, table: &mut Table,mode:Option<bool>,include:&[sql::Ident]) -> Result<(), SqlError> {
+        let include = key_positions(table,include)?;
         let keys = table.primary_key.iter().map(|&i| (i, false, false)).collect();
-        self.build(table, table.key_name.clone(), keys, true, Owner::Primary,Extra { options:sql::KeyOptions {mode,..sql::KeyOptions::default()},..Extra::default() })
+        self.build(table, table.key_name.clone(), keys, true, Owner::Primary,Extra { options:sql::KeyOptions {mode,..sql::KeyOptions::default()},include,..Extra::default() })
     }
 
     pub fn unique(&mut self, table: &mut Table, name: Option<String>, ids: &[sql::Ident],options:&sql::KeyOptions) -> Result<(), SqlError> {
@@ -399,11 +407,13 @@ impl Engine {
             }
             keys.push((i, false, false));
         }
-        let mut extra = Extra { options:options.clone(),..Extra::default() };
+        let mut extra = Extra { options:options.clone(),include:key_positions(table,&options.include)?,..Extra::default() };
+        extra.options.include.clear();
         if let Some(spec) = extra.options.access.take() {
             let mut columns = Vec::new();
             for &(i,_,_) in &keys { columns.push((table.columns.get(i).ok_or_else(invalid)?.ty,false,false)); }
             let resolved = methods::resolve(&spec,&columns,false,false,self.class_extensions())?;
+            extra.classes = self.btree_classes(&spec,&columns)?;
             if let Some(e) = &spec.predicate {
                 extra.predicate = Some(self.settled(table,e,"index predicate")?);
             }
@@ -417,6 +427,11 @@ impl Engine {
             }
         }
         self.build(table, name, keys, true, Owner::Unique,extra)
+    }
+
+    fn btree_classes(&self, spec: &sql::Access, columns: &[(Type,bool,bool)]) -> Result<BTreeMap<usize,u32>,SqlError> {
+        let types: Vec<_> = columns.iter().map(|c| c.0).collect();
+        syscat::methods::btree_classes(spec,&types,self.class_extensions())
     }
 
     pub(super) fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
@@ -443,8 +458,8 @@ impl Engine {
             columns.push(btree::Column { ty: c.ty, desc, nulls_first });
             if owner != Owner::Primary { labels.push(c.name.clone()); }
         }
-        // PostgreSQL's name for an index, unlike a constraint's, has the INCLUDE columns too.
-        if owner == Owner::None {
+        // PostgreSQL's names for indexes and UNIQUE constraints have the INCLUDE columns too.
+        if owner != Owner::Primary {
             for &i in &extra.include { labels.extend(table.columns.get(i).map(|c| c.name.clone())); }
         }
         let taken = |n: &str| (owner != Owner::None && table.rules.iter().any(|r| r.name==n)) || n == table.name || self.relation_exists(table.schema,n) || table.indexes.iter().any(|x| x.spec.name == n);
@@ -535,6 +550,7 @@ impl Engine {
         if let Some(spec) = &s.access {
             let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
             extra.access = resolved.map(std::sync::Arc::new);
+            extra.classes = self.btree_classes(spec,&columns)?;
         }
         if extra.access.is_none() { extra.fillfactor = s.fillfactor.map(fillfactor).transpose()?; }
         if let Some(e) = &s.predicate {
@@ -544,10 +560,26 @@ impl Engine {
             let i = table.column_index(&id.name).ok_or_else(||SqlError::new("42703",format!("column \"{}\" does not exist",id.name)))?;
             extra.include.push(i);
         }
-        self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None,extra)?;
+        let mut failed = None;
+        if s.concurrently && s.unique {
+            let mut built = table.clone();
+            match self.build(&mut built, s.name.clone(), keys.clone(), true, Owner::None,extra.clone()) {
+                Ok(()) => table = built,
+                // PostgreSQL has committed the index by then: it stays, invalid.
+                Err(e) if e.code == "23505" => {
+                    extra.invalid = true;
+                    self.build(&mut table, s.name.clone(), keys, false, Owner::None,extra)?;
+                    failed = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            self.build(&mut table, s.name.clone(), keys, s.unique, Owner::None,extra)?;
+        }
         let key = table.key();
         self.keep_table(table)?;
         if !s.only { self.spread(&key)?; }
+        self.failed_build = failed;
         Ok(result)
     }
 
@@ -615,7 +647,9 @@ impl Engine {
 
 impl Engine {
     pub(super) fn rebuild(&mut self,t:&mut Table,n:usize) -> Result<(),SqlError> {
-        let x = t.indexes.get(n).ok_or_else(invalid)?;
+        let mut x = t.indexes.get(n).ok_or_else(invalid)?.clone();
+        // Rebuilding an invalid index checks it as the unique index it was to be.
+        if x.extra.invalid { x.extra.invalid = false; x.spec.unique = true; }
         let entries = x.entries(t,self,&self.visibility(t,&[]))?;
         let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)|(key,tid)).collect();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
@@ -624,7 +658,8 @@ impl Engine {
         tx.drop_relation(x.oid)?;
         self.timing.rebuilt(x.oid,oid);
         if let Some(comment) = t.comments.remove(&(x.oid,0)) { t.comments.insert((oid,0),comment); }
-        t.indexes.get_mut(n).ok_or_else(invalid)?.oid = oid;
+        x.oid = oid;
+        *t.indexes.get_mut(n).ok_or_else(invalid)? = x;
         Ok(())
     }
 
@@ -654,4 +689,10 @@ impl Engine {
         self.tables.insert(t.key(),t);
         Ok(QueryResult::command(tag.to_string()))
     }
+}
+
+/// The positions of the columns that a key constraint names in `INCLUDE`.
+fn key_positions(table: &Table, ids: &[sql::Ident]) -> Result<Vec<usize>,SqlError> {
+    ids.iter().map(|id| table.column_index(&id.name).ok_or_else(|| SqlError::at("42703",
+        format!("column \"{}\" named in key does not exist",id.name),id.position))).collect()
 }

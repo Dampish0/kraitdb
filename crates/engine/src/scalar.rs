@@ -84,6 +84,13 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("trim_scale",1) => (vec![Numeric],Numeric),
         ("width_bucket",4) => (vec![Numeric,Numeric,Numeric,Int4],Int4),
         ("pg_sleep",1) => (vec![Float8],Text),
+        ("random",0) => (vec![],Float8),
+        ("random",2) => {
+            let t = if ty(0) == Int8 || ty(1) == Int8 { Int8 } else { Int4 };
+            (vec![t,t],t)
+        }
+        ("random_normal",0..=2) => (vec![Float8;n],Float8),
+        ("setseed",1) => (vec![Float8],Text),
         _ if crate::signals::volatile(name) => return crate::signals::signature(name,n),
         ("now" | "current_timestamp" | "clock_timestamp" | "transaction_timestamp" | "statement_timestamp",0) => (vec![],Timestamptz),
         ("localtimestamp",0) => (vec![],Timestamp),
@@ -162,6 +169,7 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
     if crate::signals::volatile(name) { return db.signal_function(name,a); }
     if a.iter().enumerate().any(|(i,v)| v.is_null() && !(name == "jsonb_set_lax" && i == 2)) { return Ok(Null); }
     match (name,a) {
+        ("random" | "random_normal" | "setseed",_) => db.random_function(name,a),
         ("pg_sleep",[Float8(seconds)]) => {
             if !seconds.is_finite() { return Err(SqlError::new("22003","sleep duration out of range".to_string())); }
             let mut left = (*seconds * 1000000.0) as u64;

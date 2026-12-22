@@ -401,6 +401,8 @@ impl<'a> Batch<'a> {
         Ok(db)
     }
 
+    pub fn failed_build(&mut self) -> Option<SqlError> { self.db.as_mut().and_then(Engine::take_failed_build) }
+
     pub fn rollback_copy(&mut self, target: &engine::CopyTarget) -> Result<(), SqlError> {
         self.db.as_mut().ok_or_else(missing)?.rollback_copy(target)
     }

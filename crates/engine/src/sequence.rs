@@ -721,7 +721,7 @@ impl Engine {
         seq.owner = Some((namespace::key(schema,table),c.name.clone()));
         seq.save(self)?;
         let arg = sql::Expr { kind:ExprKind::String(seq.id.to_string()),position:0,height:1 };
-        let kind = ExprKind::Function { name:"nextval".to_string(),args:vec![arg],star:false,distinct:false };
+        let kind = ExprKind::Function { name:"nextval".to_string(),args:vec![arg],star:false,distinct:false,builtin:false };
         c.default = Some(sql::Expr { kind,position:0,height:2 });
         Ok(())
     }

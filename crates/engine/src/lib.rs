@@ -15,6 +15,8 @@ mod statistics_objects;
 mod statistics_show;
 mod lifecycle;
 mod like;
+mod like_range;
+mod random;
 mod parameters;
 mod tables;
 mod visibility;
@@ -188,6 +190,8 @@ pub struct Engine {
     view_depth: std::cell::Cell<usize>,
     view_role: std::cell::Cell<Option<u32>>,
     defining_view: std::cell::Cell<bool>,
+    /// The error of a concurrent index build, raised once its invalid index is committed.
+    failed_build: Option<SqlError>,
     bindings: RefCell<Option<views::Bindings>>,
     literals: RefCell<Option<literals::Literals>>,
     reach: RefCell<query::Reach>,
@@ -378,6 +382,7 @@ fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlE
         Value::Bpchar(s) => *value = types::bpchar(s, n, false)?,
         Value::Bit(s) => *s = types::fit_bits(s, n, false, false)?,
         Value::Varbit(s) => *s = types::fit_bits(s, n, true, false)?,
+        Value::Temporal(t) => *t = types::interval_modify(t, i32::try_from(n).unwrap_or(-1))?,
         Value::Text(s) if s.chars().count() > n => {
             if !s.chars().skip(n).all(|c| c == ' ') {
                 return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION,

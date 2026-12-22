@@ -67,20 +67,35 @@ impl<'a> Parser<'a> {
         if rows { self.bump(); self.bump(); self.expect(&TokenKind::LParen)?; }
         let position = self.start();
         let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
+        // The functions written without parentheses, as PostgreSQL takes in FROM.
+        let bare = !dml && derived.is_none() && matches!(self.keyword(), Some("current_date" | "current_time" | "current_timestamp"
+            | "localtime" | "localtimestamp" | "current_user" | "session_user" | "user" | "current_role" | "current_catalog"
+            | "current_schema"));
         let only = derived.is_none() && self.eat_kw("only");
         let enclosed = only && self.eat(&TokenKind::LParen);
+        let mut called = None;
         let name = if derived.is_some() {
             QualifiedName { schema: None, name: String::new(), position }
+        } else if bare {
+            let call = self.primary()?;
+            let name = match &call.kind { ExprKind::Function { name, .. } => name.clone(), _ => return Err(self.unexpected()) };
+            called = Some(call);
+            QualifiedName { schema: None, name, position }
         } else {
             self.qualified_name()?
         };
         if enclosed { self.expect(&TokenKind::RParen)?; }
         if derived.is_none() && !only && self.is_op("*") { self.bump(); }
-        let function = if !dml && !only && derived.is_none() && self.is(&TokenKind::LParen) {
-            let call = self.function_call(match &name.schema {
+        let function = if let Some(call) = called {
+            let ord = self.eat_kw("with");
+            if ord { self.expect_kw("ordinality")?; }
+            Some((call, ord))
+        } else if !dml && !only && derived.is_none() && self.is(&TokenKind::LParen) {
+            let mut call = self.function_call(match &name.schema {
                 Some(s) if s != "pg_catalog" => format!("{}\0{}",s,name.name),
                 _ => name.name.clone(),
             }, position)?;
+            if name.schema.as_deref() == Some("pg_catalog") { super::expr::written_builtin(&mut call); }
             if rows {
                 while self.eat(&TokenKind::Comma) {
                     let f = self.qualified_name()?;

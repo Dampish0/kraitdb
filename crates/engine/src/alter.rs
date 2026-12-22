@@ -273,9 +273,9 @@ impl Engine {
             Alter::Cluster(index) => self.cluster_on(&mut table,index.as_ref().map(|i| i.name.as_str()))?,
             Alter::UsingIndex { name, index, primary, mode, position } =>
                 self.using_index(&mut table,name.as_deref(),index,*primary,*mode,*position)?,
-            Alter::PrimaryKey { name, columns, position, mode } => {
+            Alter::PrimaryKey { name, columns, include, position, mode } => {
                 table.add_key(name.clone(), columns, *position)?;
-                self.primary(&mut table,*mode)?;
+                self.primary(&mut table,*mode,include)?;
             }
             Alter::Unique { name, columns, options } => self.unique(&mut table, name.clone(), columns, options)?,
             Alter::DropConstraint(id,missing,cascade) => {
@@ -301,7 +301,7 @@ impl Engine {
                 self.append_column(&mut table,column,c.not_null)?;
                 if c.primary_key {
                     table.add_key(c.key_name.clone(), &[c.name.clone()], c.name.position)?;
-                    self.primary(&mut table,c.primary_mode)?;
+                    self.primary(&mut table,c.primary_mode,&[])?;
                 }
                 if c.unique { self.unique(&mut table, c.unique_name.clone(), &[c.name.clone()],&c.options)?; }
                 for rule in &c.constraints { self.add_rule(&mut table,rule,false)?; }
@@ -637,6 +637,7 @@ impl Table {
                     *b = self.stored(e,"index expression",None,None)?;
                     col.ty = b.ty;
                 } else { col.ty = self.columns.get(k).ok_or_else(no_transaction)?.ty; }
+                if let Some(&class) = x.extra.classes.get(&n) { syscat::methods::check_class(class,col.ty)?; }
             }
         }
         self.indexes = indexes;

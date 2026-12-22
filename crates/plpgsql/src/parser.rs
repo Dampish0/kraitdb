@@ -84,6 +84,12 @@ impl<'a> Cursor<'a> {
         Ok(s)
     }
 
+    /// A name that may be written as a string, as in `LANGUAGE 'plpgsql'`.
+    pub fn name_or_string(&mut self) -> Result<String> {
+        if let K::String(_) = self.kind() { return self.string(); }
+        self.id()
+    }
+
     pub fn string(&mut self) -> Result<String> {
         if let K::String(s) = self.kind() {
             let v = s.clone();

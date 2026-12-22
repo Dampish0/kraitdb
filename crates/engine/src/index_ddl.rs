@@ -97,7 +97,18 @@ impl Engine {
             if t.indexes.is_empty() { continue; }
             for n in 0..t.indexes.len() {
                 self.check_cancel()?;
+                if let Some(x) = t.indexes.get(n).filter(|x| s.concurrently && x.extra.invalid) {
+                    let mut warning = SqlError::new("55000",format!("skipping reindex of invalid index \"{}.{}\"",
+                        self.space_name(t.schema),x.spec.name));
+                    warning.hint = Some("Use DROP INDEX or REINDEX INDEX.".to_string());
+                    self.notice("WARNING",warning);
+                    continue;
+                }
                 self.rebuild(&mut t, n)?;
+            }
+            if s.concurrently && t.indexes.iter().all(|x| x.extra.invalid) {
+                self.notice("NOTICE",SqlError::new("00000",
+                    format!("table \"{}\" has no indexes that can be reindexed concurrently",t.name)));
             }
             t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             self.tables.insert(key, t);
@@ -179,6 +190,7 @@ impl Engine {
         };
         let x = t.indexes.get(n).ok_or_else(no_transaction)?;
         if x.owner != index::Owner::None { return Err(associated()); }
+        if x.extra.invalid { return Err(at("55000", format!("index \"{}\" is not valid", index.name))); }
         let unusable = if !x.spec.unique || x.extra.access.is_some() { Some(format!("\"{}\" is not a unique index", index.name)) }
             else if !x.extra.expressions.is_empty() { Some(format!("index \"{}\" contains expressions", index.name)) }
             else if x.extra.predicate.is_some() { Some(format!("\"{}\" is a partial index", index.name)) }
