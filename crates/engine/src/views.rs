@@ -256,26 +256,35 @@ impl Definition {
     }
 
     pub(super) fn mentions(&self, column: &str) -> bool {
-        use sql::lexer::TokenKind::{Word,Dot,RParen,Op};
-        let Ok(tokens) = sql::lexer::tokenize(&self.source) else { return true; };
-        let mut last: Option<&sql::lexer::TokenKind> = None;
-        for t in &tokens {
-            let hit = match &t.kind {
-                Word { text,.. } if text == column => true,
-                Word { text,quoted: false } => text == "natural",
-                // Not one that multiplies, nor that of count(*).
-                Op(op) if op == "*" => match last {
-                    Some(Word { text,.. }) => matches!(text.as_str(),"select"|"distinct"|"all"),
-                    Some(Dot | RParen | sql::lexer::TokenKind::Comma) => true,
-                    _ => false,
-                },
-                _ => false,
-            };
-            if hit { return true; }
-            last = Some(&t.kind);
-        }
-        false
+        words(&self.source).map_or(true,|found| found.contains(column))
     }
+}
+
+/// The words of a query, which include every column that it uses. None if it
+/// may use all of its relations' columns: it has a `*` or a natural join.
+pub(super) fn words(source: &str) -> Option<BTreeSet<String>> {
+    use sql::lexer::TokenKind::{Word,Dot,RParen,Op};
+    let tokens = sql::lexer::tokenize(source).ok()?;
+    let mut found = BTreeSet::new();
+    let mut last: Option<&sql::lexer::TokenKind> = None;
+    for t in &tokens {
+        let all = match &t.kind {
+            Word { text,quoted } => {
+                found.insert(text.clone());
+                !quoted && text == "natural"
+            }
+            // Not one that multiplies, nor that of count(*).
+            Op(op) if op == "*" => match last {
+                Some(Word { text,.. }) => matches!(text.as_str(),"select"|"distinct"|"all"),
+                Some(Dot | RParen | sql::lexer::TokenKind::Comma) => true,
+                _ => false,
+            },
+            _ => false,
+        };
+        if all { return None; }
+        last = Some(&t.kind);
+    }
+    Some(found)
 }
 
 pub(super) fn columns(plan: &query::Plan, names: &[sql::Ident]) -> Result<Vec<ColumnDef>,SqlError> {
@@ -570,7 +579,7 @@ impl Engine {
             let mut children = Vec::new();
             for x in self.tables.values() {
                 if let Some(v) = &x.view {
-                    if !v.dependencies.contains(&from) || (from == id && column.map_or(false,|(t,c)| !v.uses(t,c))) { continue; }
+                    if !v.dependencies.contains(&from) || (from == id && column.map_or(false,|(t,c)| !self.view_uses(x.oid,v,t,c))) { continue; }
                     if seen.insert(x.oid) { children.push((x.oid,format!("{} {}",x.kind(),x.name))); }
                 }
             }
@@ -959,25 +968,43 @@ impl Engine {
         }
     }
 
-    /// The query of `v` as PostgreSQL prints it: with the casts that it adds,
-    /// each name as it is now, and in its layout.
-    fn view_text(&self, t: &Table, v: &Definition, pretty: bool) -> Option<String> {
-        let mut old = match sql::parse(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
-        let mut query = v.query(self).ok()?;
-        // Loading the definition gave these relations their former names.
-        let renamed: BTreeSet<usize> = references(&mut old).into_iter().zip(references(&mut query))
-            .filter(|(a,b)| a.alias.is_none() && b.alias.is_some()).map(|(_,b)| b.name.position).collect();
-        let who = self.view_principal(t.oid,v).ok()?;
+    /// What binding the query of the view `id` notes: its literals, casts and
+    /// columns. None if it can't be bound now.
+    fn view_facts(&self, id: u32, v: &Definition, query: &Select) -> Option<literals::Literals> {
+        let who = self.view_principal(id,v).ok()?;
         let depth = self.view_depth.get();
         if depth >= 16 { return None; }
         self.view_depth.set(depth.saturating_add(1));
         let defining = self.defining_view.replace(true);
         let role = self.view_role.replace(Some(who));
-        let plan = self.noting(true,|| self.stored(Some(&v.calls),|| self.plan(&query,None,None)));
+        let plan = self.noting(true,|| self.stored(Some(&v.calls),|| self.plan(query,None,None)));
         self.view_role.set(role);
         self.defining_view.set(defining);
         self.view_depth.set(depth);
-        let (_,facts) = plan.ok()?;
+        plan.ok().map(|(_,facts)| facts)
+    }
+
+    pub(super) fn view_reads(&self, id: u32, v: &Definition) -> Option<literals::Literals> {
+        self.view_facts(id,v,&v.query(self).ok()?)
+    }
+
+    /// Whether the view `id` reads the column of `t`, one of its relations.
+    pub(super) fn view_uses(&self, id: u32, v: &Definition, t: &Table, column: &str) -> bool {
+        let Some(facts) = self.view_reads(id,v) else { return v.uses(t,column); };
+        // `t` may be on its way to a new definition; the view has the old one.
+        let stored = self.tables.values().find(|x| x.oid == t.oid).unwrap_or(t);
+        stored.column_index(column).map_or(false,|i| facts.reads().contains(&(t.oid,column_number(i))))
+    }
+
+    /// The query of `v` as PostgreSQL prints it: with the casts that it adds,
+    /// each name as it is now, and in its layout.
+    fn view_text(&self, t: &Table, v: &Definition, pretty: bool) -> Option<String> {
+        let mut old = match sql::parse(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
+        let mut query = v.query(self).ok()?;
+        let facts = self.view_facts(t.oid,v,&query)?;
+        // Loading the definition gave these relations their former names.
+        let renamed: BTreeSet<usize> = references(&mut old).into_iter().zip(references(&mut query))
+            .filter(|(a,b)| a.alias.is_none() && b.alias.is_some()).map(|(_,b)| b.name.position).collect();
         let tokens = sql::lexer::tokenize(&v.source).ok()?;
         let tree = system::Reader::new(self,&facts,tokens,renamed).read(&query,true)?;
         let names: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();

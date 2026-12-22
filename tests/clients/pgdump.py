@@ -13,7 +13,8 @@ SOURCE = docker(os.getenv("RATTLEDB_PORT", "47391"))
 DEST = docker(os.getenv("RATTLEDB_RESTORE_PORT", "47392"))
 REF = ["docker", "exec", "-i", os.getenv("RATTLEDB_REF_NAME", "rattledb-ref-catalog")]
 TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved",
-          "public.readings", "public.readings_new", "public.notes", "public.knobs", "public.knobs_copy"]
+          "public.readings", "public.readings_new", "public.notes", "public.knobs", "public.knobs_copy",
+          "public.beast", "ONLY public.beast", "public.cat", "public.lynx", "public.herd", "public.pride"]
 PARTITIONS = b"""
 CREATE TABLE readings (id integer, taken date, label text DEFAULT 'none' CHECK (label <> ''), PRIMARY KEY (id, taken)) PARTITION BY RANGE (taken);
 CREATE TABLE readings_old PARTITION OF readings FOR VALUES FROM (MINVALUE) TO ('2026-01-01');
@@ -42,7 +43,25 @@ CREATE VIEW knobs_seen WITH (security_barrier = true) AS SELECT id, body FROM kn
 INSERT INTO knobs VALUES (1, 'one', '\\x01'), (2, 'two', NULL);
 INSERT INTO knobs_copy SELECT * FROM knobs;
 """
-CLEAN = b"DROP VIEW public.knobs_seen; DROP TABLE public.knobs, public.knobs_copy; DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+FAMILY = b"""
+CREATE TABLE beast (id integer PRIMARY KEY, name text NOT NULL DEFAULT 'nobody', legs integer DEFAULT 4 CONSTRAINT walks CHECK (legs >= 0));
+CREATE TABLE owned (keeper text DEFAULT 'zoo', CONSTRAINT kept CHECK (keeper <> '') NO INHERIT);
+CREATE TABLE cat (claws integer, name text DEFAULT 'tom', PRIMARY KEY (id)) INHERITS (beast);
+CREATE TABLE lynx (id integer CHECK (id > 100)) INHERITS (cat, owned);
+CREATE TABLE stray (legs integer CONSTRAINT walks CHECK (legs >= 0), name text NOT NULL, id integer NOT NULL);
+ALTER TABLE stray INHERIT beast;
+ALTER TABLE ONLY cat ALTER legs SET DEFAULT 3;
+INSERT INTO beast VALUES (1, 'ant', 6);
+INSERT INTO cat (id, claws) VALUES (2, 18), (3, 20);
+INSERT INTO lynx (id, claws) VALUES (101, 18);
+INSERT INTO stray VALUES (4, 'emu', 5);
+CREATE VIEW herd AS SELECT b.id, b.name, o.keeper, count(*) OVER (PARTITION BY b.legs) AS alike
+  FROM beast b LEFT JOIN (lynx o JOIN ONLY cat c ON c.claws >= o.claws) ON o.id = b.id;
+CREATE VIEW pride AS WITH RECURSIVE up(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM up WHERE n < 3)
+  SELECT u.n, sum(b.legs) FILTER (WHERE b.id > u.n) AS legs, array_agg(b.name ORDER BY b.id DESC) AS names
+  FROM up u CROSS JOIN beast b GROUP BY u.n HAVING count(*) > 1;
+"""
+CLEAN = b"DROP VIEW public.herd, public.pride; DROP TABLE public.stray, public.lynx, public.cat, public.owned, public.beast; DROP VIEW public.knobs_seen; DROP TABLE public.knobs, public.knobs_copy; DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
@@ -68,6 +87,7 @@ def main():
     sql(SOURCE, (Path(__file__).parent / "psql" / "setup.sql").read_bytes())
     sql(SOURCE, PARTITIONS)
     sql(SOURCE, SETTINGS)
+    sql(SOURCE, FAMILY)
     try:
         sql(SOURCE, b"""ALTER TABLE goods OWNER TO dump_owner;
             GRANT SELECT ON goods,goods_view,goods_saved TO dump_reader;

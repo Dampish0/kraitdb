@@ -19,11 +19,17 @@ pub(super) struct Literals {
     functions: BTreeMap<usize,Vec<(String,u32,i32)>>,
     /// The types that casts to user types name.
     types: BTreeMap<usize,(Type,Option<usize>,u32)>,
+    /// The relations' columns that it reads, by OID and number.
+    reads: BTreeSet<(u32,i16)>,
+    /// The OIDs of the types that its casts and literals have.
+    has: BTreeSet<u32>,
 }
 
 impl Literals {
     pub fn call(&self,pos:usize) -> Option<&str> { self.calls.get(&pos).map(String::as_str) }
     pub fn cast(&self,pos:usize) -> Option<(Type,Option<usize>,u32)> { self.types.get(&pos).copied() }
+    pub fn reads(&self) -> &BTreeSet<(u32,i16)> { &self.reads }
+    pub fn has(&self) -> &BTreeSet<u32> { &self.has }
     pub fn function(&self,pos:usize) -> Option<&[(String,u32,i32)]> { self.functions.get(&pos).map(Vec::as_slice) }
 }
 
@@ -110,7 +116,10 @@ impl Engine {
 
     /// Note a literal of the view that's being defined.
     pub(super) fn note_literal(&self,ty:Type,src:&str,pos:usize) -> Result<(),SqlError> {
-        if self.literals.try_borrow().map_err(|_|no_transaction())?.is_none() { return Ok(()); }
+        match self.literals.try_borrow_mut().map_err(|_|no_transaction())?.as_mut() {
+            Some(found) => { found.has.insert(ty.oid()); }
+            None => return Ok(()),
+        }
         if let Some(text)=self.exact(ty,src,pos)? {
             if let Some(found)=self.literals.try_borrow_mut().map_err(|_|no_transaction())?.as_mut() {
                 found.text.insert(pos,(src.to_string(),text));
@@ -138,7 +147,24 @@ impl Engine {
     /// later, and the stored definition's own order of names is gone by then.
     fn note_type(&self,pos:usize,found:(Type,Option<usize>,u32)) {
         if let Ok(mut slot)=self.literals.try_borrow_mut() {
-            if let Some(noted)=slot.as_mut() { noted.types.insert(pos,found); }
+            if let Some(noted)=slot.as_mut() {
+                noted.types.insert(pos,found);
+                noted.has.insert(system::declared(self,found.0,found.2));
+            }
+        }
+    }
+
+    /// Note the user type that a literal has.
+    pub(super) fn note_literal_type(&self,ty:Type) {
+        if let Ok(mut slot)=self.literals.try_borrow_mut() {
+            if let Some(found)=slot.as_mut() { found.has.insert(ty.oid()); }
+        }
+    }
+
+    /// Note that the definition reads a relation's column.
+    pub(super) fn note_read(&self,column:(u32,i16)) {
+        if let Ok(mut slot)=self.literals.try_borrow_mut() {
+            if let Some(found)=slot.as_mut() { found.reads.insert(column); }
         }
     }
 

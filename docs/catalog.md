@@ -271,6 +271,16 @@ dropped-column placeholder. The pg_class estimate is -1 until statistics
 exist. Size functions count physical rattleDB pages, including index pages
 for total size. There is no separate PostgreSQL TOAST relation.
 
+`pg_depend` has a row for each object that a definition uses, with
+PostgreSQL's kinds (`n`, `a`, `i`, `P`, `S`), and `pg_rewrite` one for each
+view. Nothing is stored for them: the rows are worked out from the
+definitions when they are read. pg_dump takes its order of objects from them.
+A view needs the columns that its query reads, found by binding the query
+again; `DROP COLUMN` and `ALTER COLUMN ... TYPE` go by the same columns.
+`pg_rewrite.ev_action` holds no node tree, so use `pg_get_viewdef` or
+`pg_get_ruledef`. As in PostgreSQL, built-in objects have no rows. User
+operators show as their functions, and pg_shdepend is empty.
+
 The text search catalogs hold the built-in objects only, and `regconfig` and
 `regdictionary` values are their OIDs; see [full-text search](search.md).
 

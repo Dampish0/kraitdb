@@ -999,7 +999,7 @@ impl<'a> Binder<'a> {
             None => Kind::Const(Value::Bool(true)),
         };
         let mut args = vec![Bound::new(present, Type::Bool, at)];
-        for i in slots { args.push(self.column_at(i, at)?); }
+        for i in slots { args.push(self.slot_at(i, at)?); }
         Ok(Some(Bound::new(Kind::Call(crate::rows::whole_name(table, &names), args), Type::Named(oid), at)))
     }
 
@@ -1054,6 +1054,19 @@ impl<'a> Binder<'a> {
 
     /// The scope's column at `index`, as `*` expands it or a name resolves to it.
     pub fn column_at(&mut self, index: usize, at: usize) -> Result<Bound, SqlError> {
+        self.reads(index);
+        self.slot_at(index, at)
+    }
+
+    /// A stored query depends on the columns that it reads one by one, but
+    /// not on those of a whole row.
+    fn reads(&self, index: usize) {
+        if let (Some(db), Some(column)) = (self.engine, self.scope.and_then(|s| s.columns.get(index))) {
+            if let Some(origin) = column.origin { db.note_read(origin); }
+        }
+    }
+
+    fn slot_at(&mut self, index: usize, at: usize) -> Result<Bound, SqlError> {
         let scope = match self.scope {
             Some(scope) => scope,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("no table to take columns from"), at)),
@@ -1105,6 +1118,7 @@ impl<'a> Binder<'a> {
             if let Some(db) = self.engine {
                 if let Kind::Const(v) = &b.kind {
                     let value = db.named_value(to,v).map_err(|e| e.or_at(b.pos))?;
+                    if b.ty == Type::Unknown { db.note_literal_type(to); }
                     return Ok(Some(Bound::new(Kind::Const(value),to,pos)));
                 }
                 if let Kind::Param(n) = b.kind {
@@ -1605,7 +1619,12 @@ impl<'a> Binder<'a> {
                 match &b.kind {
                     Kind::Call(call, parts) if crate::rows::whole_parts(call).is_some()
                         && matches!(&e.kind, ExprKind::Column { name, .. } if name == sql::WHOLE_ROW) =>
-                        fields.extend(parts.iter().skip(1).cloned()),
+                    {
+                        for p in parts.iter().skip(1) {
+                            if let Kind::Column(i) | Kind::WireColumn(i, _) = p.kind { self.reads(i); }
+                        }
+                        fields.extend(parts.iter().skip(1).cloned());
+                    }
                     _ => fields.push(b),
                 }
             }
