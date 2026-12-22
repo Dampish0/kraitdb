@@ -163,9 +163,30 @@ impl Engine {
         format!("EXECUTE FUNCTION {}({})",self.reg_name(24,t.function_oid),args.join(", "))
     }
 
+    /// Every trigger with its OID, that of the trigger it comes from, and its
+    /// table. Partitions have a row trigger of the table above them too.
+    fn placed_triggers(&self) -> Result<Vec<(u32,u32,&plpgsql::Trigger,&Table)>,SqlError> {
+        let mut all = Vec::new();
+        for (&oid,(t,_)) in &self.objects.triggers {
+            let table = self.trigger_table(t.table_oid)?;
+            all.push((oid,0,t,table));
+            if !t.row || table.part.key.is_none() { continue; }
+            let name = |part: u32| if part == table.oid { oid } else {
+                0x8000_0000 | oid.wrapping_mul(0x9E37_79B1).wrapping_add(part)
+            };
+            for part in self.tree(table).into_iter().skip(1) {
+                let parent = part.part.parent.as_ref().map_or(0,|p| name(p.0));
+                all.push((name(part.oid),parent,t,part));
+            }
+        }
+        Ok(all)
+    }
+
     pub(crate) fn trigger_definition(&self,oid:u32,pretty:bool) -> Option<String> {
-        let (t,_) = self.objects.triggers.get(&oid)?;
-        let table = self.trigger_table(t.table_oid).ok()?;
+        let (_,_,t,table) = if oid < 0x8000_0000 {
+            let (t,_) = self.objects.triggers.get(&oid)?;
+            (oid,0,t,self.trigger_table(t.table_oid).ok()?)
+        } else { self.placed_triggers().ok()?.into_iter().find(|t| t.0 == oid)? };
         let rel = if pretty { self.reg_name(2205,table.oid) }
             else { format!("{}.{}",quote(self.space_name(table.schema)),quote(&table.name)) };
         let mut events = Vec::new();
@@ -183,9 +204,8 @@ impl Engine {
 
     pub(crate) fn trigger_rows(&self,rows:&mut Rows) -> Result<(),SqlError> {
         let db = &self.settings.database;
-        for (&oid,(t,_)) in &self.objects.triggers {
+        for (oid,parent,t,table) in self.placed_triggers()? {
             self.check_cancel()?;
-            let table = self.trigger_table(t.table_oid)?;
             let schema = self.space_name(table.schema);
             let mut kind = i32::from(t.row) | (i32::from(t.before)<<1);
             for event in &t.events {
@@ -205,7 +225,7 @@ impl Engine {
                 for s in &t.args { args.extend_from_slice(s.as_bytes()); args.push(0); }
                 let keys: Vec<_> = t.columns.iter().filter_map(|s| table.column_index(s).map(|i| i.saturating_add(1).to_string())).collect();
                 rows.push(&[("oid",id(oid)),("tgname",text(&t.name)),("tgrelid",id(table.oid)),("tgfoid",id(t.function_oid)),
-                    ("tgtype",I(kind)),("tgenabled",text(if t.enabled {"O"} else {"D"})),("tgparentid",id(0)),
+                    ("tgtype",I(kind)),("tgenabled",text(if t.enabled {"O"} else {"D"})),("tgparentid",id(parent)),
                     ("tgconstrrelid",id(0)),("tgconstrindid",id(0)),("tgconstraint",id(0)),("tgnargs",num(t.args.len())),
                     ("tgattr",vector(Type::Int2,&keys.join(" "))),("tgargs",Value::Bytea(args))]);
             }

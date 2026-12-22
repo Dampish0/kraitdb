@@ -54,6 +54,10 @@ pub struct Batch<'a> {
     sxid: Option<u64>,
     ssi_poisoned: Arc<AtomicBool>,
     force: bool,
+    /// The writer locks held before the present statement, and whether it
+    /// joined the concurrent writers itself or found the session there.
+    entry: usize,
+    joined: bool,
     vacuum: bool,
     pub capture_portal: bool,
     pub portal_pin: Option<SnapshotGuard>,
@@ -75,7 +79,7 @@ impl<'a> Batch<'a> {
             local: engine::Temporary::default(), settings: engine::Settings::new(""),
             saved: None, refresh: true, shared, space, admin, canceled_wait: false,
             status: b'I', begin_lsn: 0, lease: None, db: None, version: 0, cluster: 0,
-            ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false,
+            ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false, entry: 0, joined: true,
             vacuum: false, capture_portal: false, implicit_block: false,
             portal_pin: None, charge: 0, attached: false, command: 0,
             was_standby: false, invalid: false, leaving: false, cancel,
@@ -200,6 +204,7 @@ impl<'a> Batch<'a> {
     fn begin(&mut self, stream: &Arc<TcpStream>, stmt: &Statement, text: &str, mode: Option<&str>, ddl:bool)
         -> Result<(),SqlError> {
         self.check_cancel()?;
+        self.joined = true;
         if self.space.dropped.load(Ordering::Acquire) {
             return Err(SqlError::new("3D000", format!("database with OID {} does not exist", self.space.oid)));
         }
@@ -260,7 +265,12 @@ impl<'a> Batch<'a> {
             private = dml || !effects.read_safe(text);
             if private {
                 read = effects.private_safe(text);
-                if read { client.acquire(Resource::Writers,locks::ACCESS,locks::WAIT,"writers")?; }
+                if read {
+                    self.entry = client.manager.mark(client.pid);
+                    client.acquire(Resource::Writers,locks::ACCESS,locks::WAIT,"writers")?;
+                    // An earlier statement of the transaction took it.
+                    self.joined = client.manager.mark(client.pid) == self.entry;
+                }
             }
             root = self.space.lock();
             if private && self.pinned.is_some() && self.version != root.version { return Err(locks::stale()); }
@@ -340,6 +350,12 @@ impl<'a> Batch<'a> {
     /// Rerun the current statement under the installer lease: a snapshot
     /// reader reached a write. Nothing from the first run was sent.
     pub fn force_lease(&mut self) {
+        // The first run changed nothing, so its place among the concurrent
+        // writers and its row locks go. Two sessions that kept theirs would
+        // each wait for the other to leave.
+        if !std::mem::replace(&mut self.joined,true) {
+            self.space.locks.rewind(self.settings.pid,self.entry);
+        }
         self.force = true;
         self.portal_pin = None;
     }

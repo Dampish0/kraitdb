@@ -171,7 +171,7 @@ impl Engine {
         }
         match action {
             Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) |
-                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(_) | Alter::AttachIndex(_) => return Err(no_transaction()),
+                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(..) | Alter::AttachIndex(_) => return Err(no_transaction()),
             Alter::ColumnType(id,ty,using) => self.change_type(&mut table,id,ty,using.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {

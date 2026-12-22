@@ -2,7 +2,7 @@
 //! statement, so rows of one INSERT may reference one another.
 use super::*;
 use sql::{Action, Constraint};
-use store::Tid;
+use partitions::Spot;
 
 #[derive(Clone)]
 pub(super) struct Rule {
@@ -190,7 +190,19 @@ impl Engine {
     /// Probe an equality prefix in index order, even when REFERENCES
     /// lists the columns in a different order from the unique constraint.
     fn matches_key(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
-        -> Result<Vec<(Tid,Row)>,SqlError> {
+        -> Result<Vec<(Spot,Row)>,SqlError> {
+        if t.part.key.is_none() { return self.matches_in(t,columns,values,parent); }
+        self.tx()?.relation(t.oid,locks::ROW_SHARE,locks::WAIT,&t.name)?;
+        let mut rows = Vec::new();
+        for leaf in self.leaves(t) {
+            rows.append(&mut self.matches_in(leaf,columns,values,parent)?);
+            if parent && !rows.is_empty() { break; }
+        }
+        Ok(rows)
+    }
+
+    fn matches_in(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
+        -> Result<Vec<(Spot,Row)>,SqlError> {
         let key = slots(t,columns)?;
         let current = self.tx()?;
         current.relation(t.oid,locks::ROW_SHARE,locks::WAIT,&t.name)?;
@@ -213,11 +225,11 @@ impl Engine {
                         else { return Ok(true); };
                     if let Some(row) = replacement {
                         if !same(&project(t,columns,&row)?,values)? { return Ok(true); }
-                        rows.push((id,row));
+                        rows.push(((t.oid,id),row));
                         return Ok(false);
                     }
                 }
-                rows.push((tid,tx.get(t.oid,tid)?.ok_or_else(no_transaction)?));
+                rows.push(((t.oid,tid),tx.get(t.oid,tid)?.ok_or_else(no_transaction)?));
                 Ok(!parent)
             });
             // A probe on the latest view that had to leave private
@@ -228,7 +240,7 @@ impl Engine {
             if parent { return Err(SqlError::new("42830","missing referenced index".to_string())); }
             tx.visit(t.oid,|tid,row| {
                 self.check_cancel()?;
-                if same(&project(t,columns,&row)?,values)? { rows.push((tid,row)); }
+                if same(&project(t,columns,&row)?,values)? { rows.push(((t.oid,tid),row)); }
                 Ok(true)
             })?;
         }
@@ -270,12 +282,12 @@ impl Engine {
         result
     }
 
-    pub(super) fn foreign_changes(&mut self, name: &str, edits: &[(Option<Tid>,Option<Row>)]) -> Result<(),SqlError> {
+    pub(super) fn foreign_changes(&mut self, edits: &[trigger::Edit]) -> Result<(),SqlError> {
         if edits.is_empty() { return Ok(()); }
         let marker = 0u8;
         let saved = self.stack;
         self.stack = saved.enter(&marker)?;
-        let result = self.apply_changes(name,edits);
+        let result = self.apply_changes(edits);
         self.stack = saved;
         result
     }
@@ -296,7 +308,22 @@ impl Engine {
         result
     }
 
+    /// PostgreSQL has a constraint of its own for every partition that a
+    /// foreign key refers to; this is its name for the one on `part`.
+    fn partition_rule(&self,part:&Table,c:&Table,f:&Foreign,rule:&str) -> String {
+        let Some(parent) = self.tables.get(&f.parent).filter(|p| p.oid != part.oid) else { return rule.to_string(); };
+        let Some(at) = self.tree(parent).iter().skip(1).position(|t| t.oid == part.oid) else { return rule.to_string(); };
+        let base = format!("{}_{}_fkey",c.name,f.columns.join("_"));
+        let mut next = 0usize;
+        std::iter::repeat_with(|| {
+            let name = if next == 0 { base.clone() } else { format!("{}{}",base,next) };
+            next = next.saturating_add(1);
+            name
+        }).filter(|n| !c.rules.iter().any(|r| &r.name == n)).nth(at).unwrap_or(base.clone())
+    }
+
     fn referenced(&self,t:&Table,c:&Table,f:&Foreign,rule:&str,key:&[Value]) -> Result<SqlError,SqlError> {
+        let rule = &self.partition_rule(t,c,f,rule);
         let violation = SqlError::new("23503",format!(
             "update or delete on table \"{}\" violates foreign key constraint \"{}\" on table \"{}\"",t.name,rule,c.name))
             .with_constraint(self.space_name(c.schema),&c.name,rule);
@@ -306,23 +333,42 @@ impl Engine {
         Ok(violation)
     }
 
-    fn apply_changes(&mut self, name: &str, edits: &[(Option<Tid>,Option<Row>)]) -> Result<(),SqlError> {
-        let t = self.tables.get(name).ok_or_else(no_transaction)?.clone();
-        let incoming = self.incoming(name);
-        for (tid,old) in edits {
-            let new = match tid { Some(id) => self.tx()?.get(t.oid,*id)?, None => None };
+    /// The foreign keys that refer to the table or to one above it, with the
+    /// table each refers to. The one of a partitioned table acts for those
+    /// that it hands down.
+    fn referring(&self, t: &Table) -> Vec<(Table,String,String,Foreign)> {
+        let mut all = Vec::new();
+        for parent in std::iter::once(t).chain(self.above(t)) {
+            for (child,rule,f) in self.incoming(&parent.key()) {
+                let copy = self.tables.get(&child).map_or(false,|c| c.rules.iter().any(|r| r.name == rule && self.handed_down(c,r)));
+                if !copy { all.push((parent.clone(),child,rule,f)); }
+            }
+        }
+        all
+    }
+
+    fn apply_changes(&mut self, edits: &[trigger::Edit]) -> Result<(),SqlError> {
+        let mut known = BTreeMap::new();
+        for (oid,_,_) in edits {
+            if known.contains_key(oid) { continue; }
+            let t = self.trigger_table(*oid)?;
+            known.insert(*oid,(t.clone(),self.referring(t)));
+        }
+        for (oid,tid,old) in edits {
+            let (t,incoming) = known.get(oid).ok_or_else(no_transaction)?;
+            let new = match tid { Some((oid,id)) => self.tx()?.get(*oid,*id)?, None => None };
             if let Some(prev) = old {
-                for (child,rule,f) in &incoming {
-                    let key = project(&t,&f.keys,prev)?;
+                for (parent,child,rule,f) in incoming {
+                    let key = project(t,&f.keys,prev)?;
                     if key.iter().any(Value::is_null) { continue; }
                     let mut replacement = None;
                     if let Some(row) = &new {
-                        let after = project(&t,&f.keys,row)?;
+                        let after = project(t,&f.keys,row)?;
                         if same(&key,&after)? { continue; }
                         replacement = Some(after);
                     }
                     let action = if new.is_some() { &f.update } else { &f.delete };
-                    if matches!(action,Action::NoAction) && !self.matches_key(&t,&f.keys,&key,true)?.is_empty() { continue; }
+                    if matches!(action,Action::NoAction) && !self.matches_key(parent,&f.keys,&key,true)?.is_empty() { continue; }
                     let c = self.tables.get(child).ok_or_else(no_transaction)?.clone();
                     if let Some(initial) = f.mode {
                         if matches!(action,Action::NoAction) {
@@ -335,7 +381,7 @@ impl Engine {
                     }
                     let matches = self.matches_key(&c,&f.columns,&key,false)?;
                     if matches.is_empty() { continue; }
-                    let violation = self.referenced(&t,&c,f,rule,&key)?;
+                    let violation = self.referenced(t,&c,f,rule,&key)?;
                     if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
                     let delete = matches!(action,Action::Cascade) && new.is_none();
                     let columns = match action {
@@ -368,22 +414,23 @@ impl Engine {
                         Ok(())
                     })?;
                     if !self.matches_key(&c,&f.columns,&key,false)?.is_empty() &&
-                        self.matches_key(&t,&f.keys,&key,true)?.is_empty() { return Err(violation); }
+                        self.matches_key(parent,&f.keys,&key,true)?.is_empty() { return Err(violation); }
                 }
             }
-            if let Some(row) = new {
+            // A row that moved was checked in the partition it went to.
+            if let Some(row) = new.filter(|_| t.part.key.is_none()) {
                 for rule in &t.rules {
                     if let Test::Foreign(f) = &rule.test {
                         if let Some(prev) = old {
-                            if same(&project(&t,&f.columns,prev)?,&project(&t,&f.columns,&row)?)? { continue; }
+                            if same(&project(t,&f.columns,prev)?,&project(t,&f.columns,&row)?)? { continue; }
                         }
                         if let Some(mode) = f.mode {
                             if self.timing.deferred(rule.oid,mode) {
-                                self.timing.foreign(rule.oid,mode,false,project(&t,&f.columns,&row)?);
+                                self.timing.foreign(rule.oid,mode,false,project(t,&f.columns,&row)?);
                                 continue;
                             }
                         }
-                        self.check_foreign(&t,&row,f,&rule.name)?;
+                        self.check_foreign(t,&row,f,&rule.name)?;
                     }
                 }
             }
@@ -423,6 +470,7 @@ impl Engine {
                     for (_,row) in leaf.scan(&*self.tx()?,self.cancel.as_deref())? {
                         let key = project(leaf,&f.keys,&row)?;
                         if key.iter().any(Value::is_null) || self.matches_key(from,&f.columns,&key,false)?.is_empty() { continue; }
+                        let rule = self.partition_rule(child,from,&f,&rule);
                         return Err(SqlError::new("23503",format!("removing partition \"{}\" violates foreign key constraint \"{}\"",child.name,rule))
                             .with_constraint(self.space_name(from.schema),&from.name,&rule)
                             .with_detail(format!("{} is still referenced from table \"{}\".",self.key_text(&f.keys,&key),from.name)));
@@ -461,18 +509,35 @@ impl Engine {
     }
 
     /// The foreign keys of other tables that reference the dropped ones.
+    /// A key that references a partitioned table depends on each partition.
     pub(super) fn drop_dependencies(&mut self, s: &DropTable, found: &mut views::Cascade) -> Result<(),SqlError> {
         for name in &s.names {
-            for (child,rule,_) in self.incoming(&namespace::key(self.resolve_schema(name),&name.name)) {
+            let key = namespace::key(self.resolve_schema(name),&name.name);
+            let mut incoming = self.incoming(&key);
+            if let Some(t) = self.tables.get(&key) {
+                for up in self.above(t) { incoming.extend(self.incoming(&up.key())); }
+            }
+            for (child,rule,_) in incoming {
+                let Some(r) = self.tables.get(&child).and_then(|t| t.rules.iter().find(|r| r.name == rule).map(|r| (t,r))) else { continue; };
+                if self.handed_down(r.0,r.1) { continue; }
                 if s.names.iter().any(|n| namespace::key(self.resolve_schema(n),&n.name) == child) { continue; }
                 let label = self.reg_name(2205,self.tables.get(&child).ok_or_else(no_transaction)?.oid);
                 let oid = self.tables.get(&child).and_then(|t| t.rules.iter().find(|r| r.name == rule)).map_or(0,|r| r.oid);
                 found.add_at(oid,format!("constraint {} on table {}",rule,label),
                     &format!("table {}",namespace::display_name(name)));
                 if !s.cascade { continue; }
-                let t = self.tables.get_mut(&child).ok_or_else(no_transaction)?;
-                t.rules.retain(|r| r.name != rule);
-                t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+                let mut holders = vec![(child,rule)];
+                while let Some((child,rule)) = holders.pop() {
+                    let t = self.tables.get(&child).ok_or_else(no_transaction)?;
+                    if let Some(r) = t.rules.iter().find(|r| r.name == rule) {
+                        for c in self.partitions(t) {
+                            holders.extend(c.rules.iter().filter(|x| attach::inherits(r,x)).map(|x| (c.key(),x.name.clone())));
+                        }
+                    }
+                    let t = self.tables.get_mut(&child).ok_or_else(no_transaction)?;
+                    t.rules.retain(|r| r.name != rule);
+                    t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+                }
             }
         }
         Ok(())
@@ -486,7 +551,8 @@ impl Engine {
         let mut all = names.to_vec();
         let mut i = 0usize;
         while let Some(table) = all.get(i).cloned() {
-            for (child,_,_) in self.incoming(&self.ddl_table(&table)?.key()) {
+            let t = self.ddl_table(&table)?;
+            for (child,_,_) in std::iter::once(t).chain(self.above(t)).flat_map(|t| self.incoming(&t.key())) {
                 if all.iter().any(|n| namespace::key(self.resolve_schema(n),&n.name) == child) { continue; }
                 let relation = self.tables.get(&child).ok_or_else(no_transaction)?;
                 if !cascade {
@@ -536,6 +602,20 @@ impl Timing {
 }
 
 impl Engine {
+    /// The name in `ids` that means this index of a table: its own, or that
+    /// of an index above it.
+    fn handed_from<'a>(&'a self, t: &'a Table, x: &'a index::Index, ids: &[sql::Ident]) -> &'a String {
+        let (mut at,mut index) = (t,x);
+        loop {
+            if ids.iter().any(|id| id.name == index.spec.name) { return &index.spec.name; }
+            let Some(up) = &index.extra.parent else { return &x.spec.name; };
+            let Some(p) = self.parent(at) else { return &x.spec.name; };
+            let Some(next) = p.indexes.iter().find(|x| &x.spec.name == up) else { return &x.spec.name; };
+            at = p;
+            index = next;
+        }
+    }
+
     pub(super) fn set_constraints(&mut self,ids:&[sql::Ident],mode:bool) -> Result<QueryResult,SqlError> {
         let mut found = BTreeSet::new();
         let mut next = self.timing.clone();
@@ -545,7 +625,7 @@ impl Engine {
         }
         for table in self.tables.values() {
             let keys = table.indexes.iter().filter(|x|x.owner!=index::Owner::None)
-                .map(|x|(x.oid,&x.spec.name,x.extra.options.mode));
+                .map(|x|(x.oid,self.handed_from(table,x,ids),x.extra.options.mode));
             let rules = table.rules.iter().map(|r|(r.oid,&r.name,match &r.test { Test::Foreign(f)=>f.mode,_=>None }));
             for (oid,name,initial) in keys.chain(rules) {
                 if ids.is_empty() || !ids.iter().any(|id|&id.name==name) { continue; }
@@ -599,9 +679,9 @@ impl Engine {
                                     if !f.full || key.iter().all(Value::is_null) { continue; }
                                 } else if !self.matches_key(parent,&f.keys,key,true)?.is_empty() { continue; }
                                 let rows = self.matches_key(t,&f.columns,key,false)?;
-                                if let Some((_,row)) = rows.first() {
+                                if let Some(((oid,_),row)) = rows.first() {
                                     if *removed { return Err(self.referenced(parent,t,f,&r.name,key)?); }
-                                    self.check_foreign(t,row,f,&r.name)?;
+                                    self.check_foreign(if *oid == t.oid { t } else { self.trigger_table(*oid)? },row,f,&r.name)?;
                                 }
                             }
                         }

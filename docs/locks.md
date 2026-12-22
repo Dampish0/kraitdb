@@ -55,13 +55,21 @@ Private execution covers plain INSERT, UPDATE and DELETE (including
 RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
 `setval` and serial or identity defaults, SELECT with a locking
 clause, LOCK TABLE, and foreign key and unique checks on those
-statements. Every other write runs on the serialized path, holding
+statements. The same holds when they write a partitioned table or go
+through an updatable view, which locks the row of the table below. Every other write runs on the serialized path, holding
 exclusive writer admission through transaction end. That includes any
-statement that fires a trigger, writes through views, referential
+statement that fires a trigger, referential
 actions (CASCADE, SET NULL, SET DEFAULT), TRUNCATE, COPY FROM, DO,
 CALL, effectful functions, row security policies that call them,
 MERGE (whatever its actions) and DDL. The classifier errs toward
 serializing.
+
+Some of these are only noticed while the statement runs. It is then
+rolled back to its start, gives up the writer admission and row locks it
+took, and runs again on the serialized path. A transaction that wrote
+privately before keeps both, so two such transactions that each need the
+serialized path cannot both go on: one gets `40P01`, without waiting for
+`deadlock_timeout`.
 
 An upsert follows PostgreSQL's speculative insertion. It reserves the
 arbiter keys (waiting for an in-progress inserter), probes the latest

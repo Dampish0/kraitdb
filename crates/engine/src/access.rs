@@ -15,6 +15,16 @@ pub(super) struct Path<'a> {
     spans: Vec<(Endpoint, Endpoint)>,
     /// A bitmap probe of a hash, GIN or GiST index.
     pub probe: Option<methods::Probe>,
+    /// For a partitioned table, whose own storage is empty: the partitions
+    /// that can hold a match, and how to read each.
+    pub parts: Vec<(&'a Table, Path<'a>)>,
+}
+
+/// For every table that holds rows of `table`, an index led by column `slot`.
+pub(super) fn led<'a>(engine: &'a Engine, table: &'a Table, slot: usize, only: bool) -> Option<Vec<(&'a Table, &'a Index)>> {
+    let tables = if only { vec![table] } else { engine.leaves(table) };
+    tables.into_iter().map(|t| t.indexes.iter().find(|x| x.extra.predicate.is_none() && x.extra.access.is_none() &&
+        x.keys.first() == Some(&slot)).map(|x| (t,x))).collect()
 }
 
 struct Endpoint {
@@ -158,6 +168,15 @@ fn direction(index: &Index, sort: &[SortKey], skip: usize) -> Option<bool> {
 }
 
 impl<'a> Path<'a> {
+    /// How to read `table`, with its partitions unless `only`. The rows of
+    /// several partitions come in no order.
+    pub fn over(engine: &Execution<'a>, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey], only: bool) -> Result<Path<'a>, SqlError> {
+        if only || table.part.key.is_none() { return Ok(Path::choose(engine,table,filter,sort)); }
+        let mut parts = Vec::new();
+        for t in engine.engine.matching(engine,table,filter)? { parts.push((t,Path::choose(engine,t,filter,&[]))); }
+        Ok(Path { parts, ..Path::default() })
+    }
+
     pub fn choose(engine: &Execution, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey]) -> Path<'a> {
         let mut best = Path::default();
         // Whether the best btree path has an equality or IN prefix.
@@ -249,21 +268,34 @@ impl<'a> Path<'a> {
         best
     }
 
+    /// `visit` also gets the table that the row is stored in.
     pub fn scan<F>(&self, engine: &Engine, table: &Table, calls: bool, mut visit: F) -> Result<(), SqlError>
-    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+    where F: FnMut(&Table, Tid, Row) -> Result<bool, SqlError> {
+        let own = [(table,self)];
+        let parts: Vec<(&Table,&Path)> = if self.parts.is_empty() { own.to_vec() } else { self.parts.iter().map(|(t,p)| (*t,p)).collect() };
         // An invoked function can write through this transaction. Release
         // all scan borrows and freeze the input before calling it.
         if calls && !engine.objects.functions.is_empty() {
             let mut rows = Vec::new();
-            self.read(engine, table, |tid, row| {
-                engine.check_cancel()?;
-                rows.push((tid, row));
-                Ok(true)
-            })?;
-            for (tid, row) in rows { if !visit(tid, row)? { break; } }
+            for (t,path) in parts {
+                path.read(engine, t, |tid, row| {
+                    engine.check_cancel()?;
+                    rows.push((t, tid, row));
+                    Ok(true)
+                })?;
+            }
+            for (t, tid, row) in rows { if !visit(t, tid, row)? { break; } }
             return Ok(());
         }
-        self.read(engine, table, visit)
+        for (t,path) in parts {
+            let mut more = true;
+            path.read(engine, t, |tid, row| {
+                more = visit(t, tid, row)?;
+                Ok(more)
+            })?;
+            if !more { break; }
+        }
+        Ok(())
     }
 
     /// Counts one scan and the rows it returned for `pg_stat_*_tables`.

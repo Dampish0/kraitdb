@@ -86,6 +86,7 @@ pub(crate) fn storage(x: &Index) -> String {
 pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     let table = if pretty && db.visible(t.oid) { quote(&t.name) }
         else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
+    let table = if t.part.key.is_some() { format!("ONLY {}",table) } else { table };
     let method = x.extra.access.as_ref().map_or("btree",|a| a.method.name());
     let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
         quote(&x.spec.name),table,method,index_columns(db,t,x,true).join(", "));

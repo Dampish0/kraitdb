@@ -202,8 +202,9 @@ impl<'a> Parser<'a> {
         } else if self.eat_kw("detach") {
             self.expect_kw("partition")?;
             let name = self.qualified_name()?;
-            if !self.eat_kw("concurrently") { self.eat_kw("finalize"); }
-            Alter::Detach(name)
+            let concurrently = self.eat_kw("concurrently");
+            if !concurrently { self.eat_kw("finalize"); }
+            Alter::Detach(name,concurrently)
         } else if self.eat_kw("validate") {
             self.expect_kw("constraint")?;
             Alter::Validate(self.col_id()?)

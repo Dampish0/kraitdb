@@ -1,0 +1,265 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+CREATE SCHEMA ptrg;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+SET search_path = ptrg;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE log (n serial, line text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log (line) VALUES (concat_ws(' ', TG_NAME, TG_WHEN, TG_OP, TG_LEVEL, TG_TABLE_NAME, CASE WHEN TG_LEVEL = 'ROW' AND TG_OP <> 'INSERT' THEN OLD.id::text END, CASE WHEN TG_LEVEL = 'ROW' AND TG_OP <> 'DELETE' THEN NEW.id::text END)); IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 6)
+CREATE TABLE q (id int, v text) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE TABLE q1 PARTITION OF q FOR VALUES FROM (1) TO (10);
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+CREATE TRIGGER s_before BEFORE INSERT OR UPDATE OR DELETE ON q FOR EACH STATEMENT EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #8 (line 9)
+CREATE TRIGGER s_after AFTER INSERT OR UPDATE OR DELETE ON q FOR EACH STATEMENT EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #9 (line 10)
+CREATE TRIGGER r_before BEFORE INSERT OR UPDATE OR DELETE ON q FOR EACH ROW EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #10 (line 11)
+CREATE TRIGGER r_after AFTER INSERT OR UPDATE OR DELETE ON q FOR EACH ROW EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #11 (line 12)
+CREATE TABLE q2 PARTITION OF q FOR VALUES FROM (10) TO (20);
+--
+tag: CREATE TABLE
+
+=== #12 (line 13)
+CREATE TRIGGER own BEFORE INSERT ON q2 FOR EACH ROW WHEN (NEW.v = 'own') EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #13 (line 14)
+CREATE TRIGGER q2_statement AFTER INSERT ON q2 FOR EACH STATEMENT EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #14 (line 15)
+INSERT INTO q VALUES (1, 'a'), (11, 'own');
+--
+tag: INSERT 0 2
+
+=== #15 (line 16)
+SELECT line FROM log ORDER BY n;
+--
+columns: line (text 25)
+row: s_before BEFORE INSERT STATEMENT q
+row: r_before BEFORE INSERT ROW q1 1
+row: own BEFORE INSERT ROW q2 11
+row: r_before BEFORE INSERT ROW q2 11
+row: r_after AFTER INSERT ROW q1 1
+row: r_after AFTER INSERT ROW q2 11
+row: s_after AFTER INSERT STATEMENT q
+tag: SELECT 7
+
+=== #16 (line 17)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #17 (line 18)
+INSERT INTO q2 VALUES (12, 'x');
+--
+tag: INSERT 0 1
+
+=== #18 (line 19)
+SELECT line FROM log ORDER BY n;
+--
+columns: line (text 25)
+row: r_before BEFORE INSERT ROW q2 12
+row: r_after AFTER INSERT ROW q2 12
+row: q2_statement AFTER INSERT STATEMENT q2
+tag: SELECT 3
+
+=== #19 (line 20)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #20 (line 21)
+UPDATE q SET v = 'z' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #21 (line 22)
+SELECT line FROM log ORDER BY n;
+--
+columns: line (text 25)
+row: s_before BEFORE UPDATE STATEMENT q
+row: r_before BEFORE UPDATE ROW q1 1 1
+row: r_after AFTER UPDATE ROW q1 1 1
+row: s_after AFTER UPDATE STATEMENT q
+tag: SELECT 4
+
+=== #22 (line 23)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #23 (line 24)
+UPDATE q SET id = 15 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #24 (line 25)
+SELECT line FROM log ORDER BY n;
+--
+columns: line (text 25)
+row: s_before BEFORE UPDATE STATEMENT q
+row: r_before BEFORE UPDATE ROW q1 1 15
+row: r_before BEFORE DELETE ROW q1 1
+row: r_before BEFORE INSERT ROW q2 15
+row: r_after AFTER DELETE ROW q1 1
+row: r_after AFTER INSERT ROW q2 15
+row: s_after AFTER UPDATE STATEMENT q
+tag: SELECT 7
+
+=== #25 (line 26)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #26 (line 27)
+DELETE FROM q WHERE id > 11;
+--
+tag: DELETE 2
+
+=== #27 (line 28)
+SELECT line FROM log ORDER BY n;
+--
+columns: line (text 25)
+row: s_before BEFORE DELETE STATEMENT q
+row: r_before BEFORE DELETE ROW q2 12
+row: r_before BEFORE DELETE ROW q2 15
+row: r_after AFTER DELETE ROW q2 12
+row: r_after AFTER DELETE ROW q2 15
+row: s_after AFTER DELETE STATEMENT q
+tag: SELECT 6
+
+=== #28 (line 29)
+SELECT tgname, tgrelid::regclass, tgisinternal, tgparentid <> 0 AS cloned FROM pg_trigger WHERE tgrelid IN ('q'::regclass, 'q1'::regclass, 'q2'::regclass) ORDER BY tgname, tgrelid::regclass::text;
+--
+columns: tgname (name 19) | tgrelid (? 2205) | tgisinternal (bool 16) | cloned (bool 16)
+row: own | q2 | f | f
+row: q2_statement | q2 | f | f
+row: r_after | q | f | f
+row: r_after | q1 | f | t
+row: r_after | q2 | f | t
+row: r_before | q | f | f
+row: r_before | q1 | f | t
+row: r_before | q2 | f | t
+row: s_after | q | f | f
+row: s_before | q | f | f
+tag: SELECT 10
+
+=== #29 (line 30)
+CREATE FUNCTION far() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.id := NEW.id + 10; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #30 (line 31)
+CREATE TRIGGER z_far BEFORE INSERT ON q FOR EACH ROW EXECUTE FUNCTION far();
+--
+tag: CREATE TRIGGER
+
+=== #31 (line 32)
+INSERT INTO q VALUES (2, 'moves');
+--
+ERROR 0A000 moving row to another partition during a BEFORE FOR EACH ROW trigger is not supported
+
+=== #32 (line 33)
+DROP TRIGGER z_far ON q;
+--
+tag: DROP TRIGGER
+
+=== #33 (line 34)
+CREATE TRIGGER z_far BEFORE INSERT ON q1 FOR EACH ROW EXECUTE FUNCTION far();
+--
+tag: CREATE TRIGGER
+
+=== #34 (line 35)
+INSERT INTO q VALUES (2, 'moves');
+--
+ERROR 23514 new row for relation "q1" violates partition constraint
+
+=== #35 (line 36)
+DROP TRIGGER z_far ON q1;
+--
+tag: DROP TRIGGER
+
+=== #36 (line 37)
+DROP TRIGGER r_after ON q1;
+--
+ERROR 2BP01 cannot drop trigger r_after on table q1 because trigger r_after on table q requires it
+
+=== #37 (line 38)
+CREATE FUNCTION halt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #38 (line 39)
+INSERT INTO q VALUES (3, 'stays');
+--
+tag: INSERT 0 1
+
+=== #39 (line 40)
+CREATE TRIGGER a_none BEFORE DELETE ON q FOR EACH ROW EXECUTE FUNCTION halt();
+--
+tag: CREATE TRIGGER
+
+=== #40 (line 41)
+UPDATE q SET id = 13 WHERE id = 3;
+--
+tag: UPDATE 0
+
+=== #41 (line 42)
+SELECT * FROM q ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 3 | stays
+row: 11 | own
+tag: SELECT 2
+
+=== #42 (line 43)
+CREATE TRIGGER bad INSTEAD OF INSERT ON q FOR EACH ROW EXECUTE FUNCTION halt();
+--
+ERROR 42809 "q" is a table
+
+=== #43 (line 45)
+-- setup
+DROP SCHEMA ptrg CASCADE;
+--
+(setup: output not checked)

@@ -12,8 +12,25 @@ from psql.run import docker
 SOURCE = docker(os.getenv("RATTLEDB_PORT", "47391"))
 DEST = docker(os.getenv("RATTLEDB_RESTORE_PORT", "47392"))
 REF = ["docker", "exec", "-i", os.getenv("RATTLEDB_REF_NAME", "rattledb-ref-catalog")]
-TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved"]
-CLEAN = b"DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+TABLES = ["public.directory", "public.goods", "warehouse.stock", "public.orders", "public.shipments", "public.goods_view", "public.goods_saved",
+          "public.readings", "public.readings_new", "public.notes"]
+PARTITIONS = b"""
+CREATE TABLE readings (id integer, taken date, label text DEFAULT 'none' CHECK (label <> ''), PRIMARY KEY (id, taken)) PARTITION BY RANGE (taken);
+CREATE TABLE readings_old PARTITION OF readings FOR VALUES FROM (MINVALUE) TO ('2026-01-01');
+CREATE TABLE readings_new PARTITION OF readings FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY LIST (id);
+CREATE TABLE readings_few PARTITION OF readings_new (label DEFAULT 'few') FOR VALUES IN (1, 2, 3);
+CREATE TABLE readings_many PARTITION OF readings_new DEFAULT;
+CREATE FUNCTION note_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+CREATE INDEX readings_label ON readings (lower(label));
+CREATE TRIGGER stamp_readings AFTER INSERT ON readings FOR EACH ROW EXECUTE FUNCTION note_row();
+ALTER TABLE readings DISABLE TRIGGER stamp_readings;
+CREATE TABLE notes (part integer, id integer, taken date, body text, FOREIGN KEY (id, taken) REFERENCES readings) PARTITION BY HASH (part);
+CREATE TABLE notes_even PARTITION OF notes FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+CREATE TABLE notes_odd PARTITION OF notes FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+INSERT INTO readings SELECT n, date '2025-12-28' + n FROM generate_series(1, 9) n;
+INSERT INTO notes SELECT n, n, date '2025-12-28' + n, 'note ' || n FROM generate_series(1, 9) n;
+"""
+CLEAN = b"DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
@@ -37,6 +54,7 @@ def checksums(client, empty=False):
 def main():
     sql(SOURCE, b"CREATE ROLE dump_owner; CREATE ROLE dump_reader;")
     sql(SOURCE, (Path(__file__).parent / "psql" / "setup.sql").read_bytes())
+    sql(SOURCE, PARTITIONS)
     try:
         sql(SOURCE, b"""ALTER TABLE goods OWNER TO dump_owner;
             GRANT SELECT ON goods,goods_view,goods_saved TO dump_reader;
@@ -80,6 +98,10 @@ def main():
             assert b"orders_sku_fk" in data and b"ON DELETE CASCADE" in data
             if not args:
                 assert b"setval" in data and data.index(b"COPY public.orders") < data.index(b"ADD CONSTRAINT orders_sku_fk")
+            for ddl in [b"PARTITION BY RANGE (taken)", b"PARTITION BY LIST (id)", b"PARTITION BY HASH (part)",
+                        b"ATTACH PARTITION public.readings_many DEFAULT", b"FOR VALUES FROM (MINVALUE) TO ('2026-01-01')",
+                        b"ON ONLY public.readings", b"ALTER INDEX public.readings_pkey ATTACH PARTITION public.readings_old_pkey"]:
+                assert ddl in data, (ddl, [line for line in data.splitlines() if b"readings" in line])
             assert (b"COPY public.goods" in data) == (not args)
             for name, client in [("PostgreSQL", REF), ("rattleDB", DEST)]:
                 sql(client, data)
@@ -105,6 +127,10 @@ def main():
                         b"goods_code_hash|hash\nstock_span|gist\nstock_span_excl|gist\nstock_tags|gin\n"
                     assert sql(client, b"SET enable_seqscan=off; SELECT sku FROM warehouse.stock WHERE tags && '{3}' AND span && '[2,3)';") == \
                         (b"" if args else b"1\n")
+                    assert sql(client, b"""SELECT count(*), bool_and(i.indisvalid) FROM pg_partition_tree('readings') t
+                        JOIN pg_index i ON i.indrelid = t.relid;""") == b"10|t\n"
+                    assert sql(client, b"""BEGIN; INSERT INTO readings VALUES (3,'2026-05-05'),(50,'2026-05-05')
+                        RETURNING tableoid::regclass, label; ROLLBACK;""") == b"readings_few|none\nreadings_many|none\n"
                     restored = checksums(client, empty=bool(args))
                     if not args:
                         assert restored == original, (original, restored)

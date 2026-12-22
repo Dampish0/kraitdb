@@ -247,6 +247,28 @@ def objects(root):
                    alter domain ty.count rename to amount;
                    alter type ty.inner_t rename to core;
                    create schema ty2; alter type ty.outer_t set schema ty2""")
+        # Partitions, one of them split again, one attached and one detached,
+        # with an index, a trigger and foreign keys from and to the parent.
+        query(c, """create table keyed(id int primary key); insert into keyed values (1),(2);
+                   create table split(id int, k text, r int references keyed, primary key(id,k)) partition by range(id);
+                   create table split_low partition of split for values from (minvalue) to (10);
+                   create table split_mid partition of split for values from (10) to (20) partition by list(lower(k));
+                   create table split_mid_a partition of split_mid for values in ('a',null);
+                   create table split_rest partition of split default;
+                   create table split_new(id int not null, k text not null, r int);
+                   insert into split_new values (30,'new',1);
+                   alter table split attach partition split_new for values from (30) to (40);
+                   create table split_gone partition of split for values from (50) to (60);
+                   alter table split detach partition split_gone;
+                   create index split_r on split(r);
+                   create table refers(id int, k text, foreign key(id,k) references split on delete cascade);
+                   create table moves(n text);
+                   create function moved() returns trigger language plpgsql as $$
+                       begin insert into moves values (tg_table_name); return new; end $$;
+                   create trigger split_t after insert on split for each row execute function moved();
+                   insert into split values (1,'x',1),(11,'A',2),(99,'z',null);
+                   insert into refers values (11,'A'),(1,'x');
+                   update split set id = 12, k = 'a' where id = 99""")
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
@@ -281,6 +303,19 @@ def objects(root):
         error(c, "select 'high'::ty.calm", "23514")
         assert query(c, "select pg_get_function_arguments('ty.wrap'::regproc)").rows == [["v ty2.outer_t"]]
         error(c, "insert into names values ('ALICE')", "23505")
+        assert query(c, "select tableoid::regclass::text,id,k,r from split order by id").rows == [
+            ["split_low","1","x","1"],["split_mid_a","11","A","2"],["split_mid_a","12","a",None],["split_new","30","new","1"]]
+        assert query(c, "select n from moves order by n").rows == [["split_low"],["split_mid_a"],["split_mid_a"],["split_rest"]]
+        assert query(c, "select relid::text from pg_partition_tree('split') order by 1").rows == [
+            ["split"],["split_low"],["split_mid"],["split_mid_a"],["split_new"],["split_rest"]]
+        assert query(c, "select count(*) from pg_inherits where inhparent = 'split_r'::regclass").rows == [["4"]]
+        error(c, "insert into split values (13,'b',1)", "23514")
+        error(c, "insert into split values (2,'x',9)", "23503")
+        error(c, "insert into split values (1,'x',1)", "23505")
+        error(c, "insert into refers values (30,'gone')", "23503")
+        error(c, "drop index split_low_r_idx", "2BP01")
+        query(c, "delete from split where id = 11; insert into split_gone values (1,'free',7)")
+        assert query(c, "table refers").rows == [["1","x"]]
         assert query(c, "select n::text from names where n = 'aLiCe'").rows == [["Alice"]]
         assert query(c, "select uuid_nil()::text").rows == [["00000000-0000-0000-0000-000000000000"]]
         assert query(c, "select extname from pg_extension where extname <> 'plpgsql' order by 1").rows == [["citext"], ["uuid-ossp"]]

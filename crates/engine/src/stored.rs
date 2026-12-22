@@ -12,6 +12,7 @@ pub(super) fn volatility_error(clause:&str) -> SqlError {
     let message = match clause {
         "index expression" => "functions in index expression must be marked IMMUTABLE",
         "index predicate" => "functions in index predicate must be marked IMMUTABLE",
+        "partition key expression" => "functions in partition key expression must be marked IMMUTABLE",
         _ => "generation expression is not immutable",
     };
     SqlError::new("42P17",message.to_string())

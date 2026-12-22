@@ -511,7 +511,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Semicolon if open == 0 => break,
                 TokenKind::Word { text, .. } => match text.as_str() {
                     "ctid" => return 2,
-                    "xmin" | "xmax" | "cmin" | "cmax" => found = 1,
+                    "xmin" | "xmax" | "cmin" | "cmax" | "tableoid" => found = 1,
                     _ => {}
                 },
                 _ => {}

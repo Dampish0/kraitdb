@@ -487,6 +487,9 @@ impl Engine {
             return Err(SqlError::new("42809",format!("cannot create index on relation \"{}\"",table.name))
                 .with_detail("This operation is not supported for views.".to_string()));
         }
+        if s.concurrently && table.part.key.is_some() {
+            return Err(SqlError::new("0A000",format!("cannot create index on partitioned table \"{}\" concurrently",table.name)));
+        }
         let result = QueryResult::command("CREATE INDEX".to_string());
         if let Some(name) = &s.name {
             if s.if_not_exists && self.relation_exists(table.schema,name) {

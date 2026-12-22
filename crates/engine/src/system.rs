@@ -365,7 +365,7 @@ impl Engine {
         } else if name == "pg_attribute" {
             for t in self.virtuals.values().filter(|t| !self.extension_hidden(&t.name)) {
                 self.check_cancel()?;
-                for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
+                for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,t.part.parent.is_some()); }
             }
         }
         for seq in self.objects.sequences.values() {
@@ -383,7 +383,17 @@ impl Engine {
                     ("typarray",id(0)),("typalign",text("d")),("typstorage",text("x")),("typcollation",id(0)),
                     ("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]),
                 "pg_class" => class(self,&mut rows,t,None),
-                "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
+                "pg_inherits" if t.part.parent.is_some() => {
+                    for oid in std::iter::once(t.oid).chain(t.indexes.iter().map(|x| x.oid)) {
+                        if let Some(parent) = self.up(oid) {
+                            rows.push(&[("inhrelid",id(oid)),("inhparent",id(parent)),("inhseqno",I(1)),("inhdetachpending",B(false))]);
+                        }
+                    }
+                }
+                "pg_partitioned_table" => if let Some(key) = &t.part.key {
+                    partitions::describe(self,&mut rows,t,key);
+                }
+                "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,t.part.parent.is_some()); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
                     if let Some(expr) = c.generated.as_ref().and_then(|e|expression(self,e)).or_else(||default_sql(self,c)) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
@@ -431,7 +441,7 @@ impl Engine {
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
                             attribute(self,rows,oid,i,&ColumnDef { generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
-                                dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false);
+                                dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,false);
                         }
                     }
                     ("c","C",0,-1,false,N)

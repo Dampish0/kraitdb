@@ -17,7 +17,8 @@ pub fn supported(name: &str) -> bool {
     matches!(name, "pg_partition_ancestors" | "regexp_matches" | "regexp_split_to_table" | "jsonb_path_query" |
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
-        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels")
+        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" |
+        "pg_partition_tree" | "pg_partition_ancestors")
 }
 
 /// The value a FROM item of functions has where its name stands for it.
@@ -123,7 +124,8 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
             (vec![first,Int4,Bool],vec![(alias,Int4)]),
         ("string_to_table",2 | 3) => (vec![Text;n],vec![(alias,Text)]),
         ("pg_listening_channels",0) => (vec![],vec![(alias,Text)]),
-        ("pg_partition_ancestors",1) => (vec![Int8],vec![(alias,Int8)]),
+        ("pg_partition_ancestors",1) => (vec![Int8],vec![("relid",Int8)]),
+        ("pg_partition_tree",1) => (vec![Int8],vec![("relid",Int8),("parentrelid",Int8),("isleaf",Bool),("level",Int4)]),
         ("aclexplode",1) => (vec![Array(25)],vec![("grantor",Int8),("grantee",Int8),("privilege_type",Text),("is_grantable",Bool)]),
         ("pg_options_to_table",1) => (vec![Array(25)],vec![("option_name",Text),("option_value",Text)]),
         ("regexp_matches" | "regexp_split_to_table",2..=3) =>
@@ -146,9 +148,11 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         }
         _ => return Err(bind::not_exist_function(name,&values,pos)),
     };
+    let relations = matches!(name,"pg_partition_tree" | "pg_partition_ancestors");
+    let values = if relations { crate::builtin::relation_args(b.engine,values)? } else { values };
     let mut args = Vec::new();
     for (a,t) in values.into_iter().zip(params) { args.push(b.coerce_implicit(a,t)?); }
-    let slot = |name: &str,ty| join::Slot { wire: None,
+    let slot = |name: &str,ty| join::Slot { wire: if relations && ty == Int8 { Some(2205) } else { None },
         name: name.to_string(), table: alias.to_string(), ty, typmod: -1, origin: None,
     };
     let columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
@@ -223,9 +227,11 @@ impl Function {
         let name = self.name.as_str();
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let rows: Vec<Row> = match (name,args.as_slice()) {
-            // PostgreSQL returns no ancestors for a non-partitioned table.
             ("aclexplode",[Array(_,a)]) => grants::explode(db,a)?,
-            ("pg_partition_ancestors",_) => Vec::new(),
+            // Both give no rows for a table that has nothing to do with partitions.
+            ("pg_partition_ancestors",[Int8(n)]) => db.lineage(u32::try_from(*n).unwrap_or(0)).into_iter().map(|o| vec![Int8(i64::from(o))]).collect(),
+            ("pg_partition_tree",[Int8(n)]) => db.offspring(u32::try_from(*n).unwrap_or(0)).into_iter().map(|(o,parent,leaf,level)|
+                vec![Int8(i64::from(o)),parent.map_or(Null,|p| Int8(i64::from(p))),Bool(leaf),Int4(level)]).collect(),
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => series(db,&args)?,
             ("unnest",_) => crate::arrays::unnest(&args)?,

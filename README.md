@@ -63,7 +63,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | Area | What works today |
 |---|---|
 | **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts, `SELECT INTO`, [system columns](docs/query.md#system-columns) and [more](docs/query.md) |
-| **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [several databases per cluster](docs/databases.md) |
+| **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [partitioned tables](docs/partitioning.md), [several databases per cluster](docs/databases.md) |
 | **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md), [network addresses](docs/net.md) |
 | **Indexes** | [B-tree, hash, GIN and GiST](docs/indexes.md), with partial, expression and exclusion support |
 | **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers |
@@ -89,7 +89,7 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 
-**Not supported yet:** `WHERE CURRENT OF`, table partitioning, BRIN and SP-GiST indexes, and `CREATE RULE`. The [compatibility report](docs/compat.md) lists the known differences.
+**Not supported yet:** `WHERE CURRENT OF`, table inheritance, BRIN and SP-GiST indexes, and `CREATE RULE`. The [compatibility report](docs/compat.md) lists the known differences.
 
 ## Architecture
 

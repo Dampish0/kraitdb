@@ -19,7 +19,7 @@ fn hinted(code: &'static str, message: String) -> SqlError {
 }
 
 /// Whether a partition's rule is the one its parent hands down.
-fn inherits(parent: &Rule, child: &Rule) -> bool {
+pub(super) fn inherits(parent: &Rule, child: &Rule) -> bool {
     match (&parent.test,&child.test) {
         (Test::Check(_),Test::Check(_)) => parent.name == child.name,
         (Test::Foreign(a),Test::Foreign(b)) => a.parent == b.parent && a.columns == b.columns && a.keys == b.keys &&
@@ -62,7 +62,12 @@ impl Engine {
 
     /// Whether a partition has this rule from its parent.
     pub(super) fn handed_down(&self, t: &Table, rule: &Rule) -> bool {
-        self.parent(t).map_or(false,|p| p.rules.iter().any(|r| inherits(r,rule)))
+        self.parent(t).map_or(false,|p| self.model(p,rule).is_some())
+    }
+
+    /// The rule of `parent` that a partition's rule comes from.
+    pub(super) fn model<'a>(&self, parent: &'a Table, rule: &Rule) -> Option<&'a Rule> {
+        parent.rules.iter().find(|r| inherits(r,rule))
     }
 
     /// Give a partition the rules and indexes of its parent that it lacks.
@@ -259,6 +264,7 @@ impl Engine {
             return Err(SqlError::new("42809",format!("cannot attach a {} relation as partition of {} relation \"{}\"",a,b,parent.name)));
         }
         self.compatible_partition(parent,&child)?;
+        self.guard_triggers(parent,&child)?;
         let span = self.bind_span(parent,bound,&child.name)?;
         child.part.parent = Some((parent.oid,span.clone()));
         for (c,p) in child.columns.iter_mut().zip(&parent.columns) {
@@ -287,11 +293,17 @@ impl Engine {
         Ok(QueryResult::command("ALTER TABLE".to_string()))
     }
 
-    fn detach_partition(&mut self, parent: &Table, name: &QualifiedName) -> Result<QueryResult,SqlError> {
+    fn detach_partition(&mut self, parent: &Table, name: &QualifiedName, concurrently: bool) -> Result<QueryResult,SqlError> {
         if parent.part.key.is_none() { return Err(SqlError::new("42P17",format!("table \"{}\" is not partitioned",parent.name))); }
         let mut child = self.ddl_table(name)?.clone();
         if child.part.parent.as_ref().map(|p| p.0) != Some(parent.oid) {
             return Err(SqlError::new("42P01",format!("relation \"{}\" is not a partition of relation \"{}\"",child.name,parent.name)));
+        }
+        if concurrently {
+            self.standalone("ALTER TABLE ... DETACH CONCURRENTLY")?;
+            if self.partitions(parent).iter().any(|c| matches!(c.part.parent,Some((_,Span::Default)))) {
+                return Err(SqlError::new("55000","cannot detach partitions concurrently when a default partition exists".to_string()));
+            }
         }
         self.guard_referenced(parent,&child)?;
         child.part.parent = None;
@@ -378,10 +390,10 @@ impl Engine {
         }
         let Ok(t) = self.ddl_table(name) else { return self.alter_one(name,action,owner); };
         let t = t.clone();
-        if let Alter::Attach(..) | Alter::Detach(_) = action {
+        if let Alter::Attach(..) | Alter::Detach(..) = action {
             self.require_owner(t.oid,"table",&t.name)?;
             return if let Alter::Attach(child,bound) = action { self.attach_partition(&t,child,bound) }
-                else if let Alter::Detach(child) = action { self.detach_partition(&t,child) } else { Err(no_transaction()) };
+                else if let Alter::Detach(child,concurrently) = action { self.detach_partition(&t,child,*concurrently) } else { Err(no_transaction()) };
         }
         if t.part.key.is_none() && t.part.parent.is_none() { return self.alter_one(name,action,owner); }
         if owner { self.require_owner(t.oid,"table",&t.name)?; }

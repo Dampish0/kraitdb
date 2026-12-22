@@ -8,7 +8,7 @@
 
 use super::*;
 use sql::{Merge, MergeAction, MergeMatch};
-use store::Tid;
+use partitions::Spot;
 use trigger::Events;
 
 /// Slots of the three action kinds, in BEFORE STATEMENT order.
@@ -82,18 +82,28 @@ impl MergePlan {
 /// A decided edit, applied after every row has been decided.
 struct Edit {
     kind: usize,
-    tid: Option<Tid>,
+    tid: Option<Spot>,
     old: Option<Row>,
     new: Option<Row>,
     /// The source columns and the action's name, for RETURNING.
     extra: Row,
 }
 
+/// How to find the target rows that a source row may match: by an index on
+/// one column, in each table that holds such rows.
+struct Lookup {
+    /// The source's column, and the type of the target's.
+    slot: usize,
+    ty: Type,
+    /// The table and the index, as OIDs and as EXPLAIN names them.
+    parts: Vec<(u32,u32,String)>,
+}
+
 /// The mutable state of one MERGE's decision pass.
 #[derive(Default)]
 struct State {
     /// Target rows seen so far.
-    targets: Vec<(Option<Tid>,Row)>,
+    targets: Vec<(Option<Spot>,Row)>,
     /// Targets an action already changes.
     touched: BTreeSet<usize>,
     edits: Vec<Edit>,
@@ -235,9 +245,16 @@ impl Engine {
             (false,false) => "Nested Loop",
         });
         for input in &plan.inputs { input.explain(self,lines,12)?; }
-        match self.merge_probe(&plan) {
-            Some((index,_)) => explain::node(lines,12,&format!("Index Scan using {} on {}",index.spec.name,plan.table.name)),
-            None => explain::node(lines,12,&format!("Seq Scan on {}",plan.table.name)),
+        match self.merge_probe(&plan,s.table.only) {
+            Some(p) => {
+                let many = p.parts.len() > 1;
+                if many { explain::node(lines,12,"Append"); }
+                for (_,_,label) in &p.parts { explain::node(lines,if many { 18 } else { 12 },label); }
+            }
+            None => {
+                let path = access::Path::over(&Execution::new(self),&plan.table,None,&[],s.table.only)?;
+                explain::scan(self,lines,12,&plan.table,&path,None,s.table.only);
+            }
         }
         Ok(())
     }
@@ -245,7 +262,7 @@ impl Engine {
     /// An index on a target column that ON equates with a source column,
     /// and that source column. Without NOT MATCHED BY SOURCE only the rows
     /// it returns are needed.
-    fn merge_probe<'a>(&self, plan: &'a MergePlan) -> Option<(&'a index::Index,usize)> {
+    fn merge_probe(&self, plan: &MergePlan, only: bool) -> Option<Lookup> {
         if plan.table.view.is_some() || plan.has_source_clause() { return None; }
         let width = plan.table.columns.len();
         for term in access::terms(Some(&plan.on)) {
@@ -254,9 +271,11 @@ impl Engine {
             let (key,other) = (x.min(y),x.max(y));
             if key >= width { continue; }
             let Some(slot) = other.checked_sub(width) else { continue; };
-            if let Some(index) = plan.table.indexes.iter().find(|i|i.extra.predicate.is_none() &&
-                i.extra.access.is_none() && i.keys.first() == Some(&key)) {
-                return Some((index,slot));
+            if let (Some(led),Some(c)) = (access::led(self,&plan.table,key,only),plan.table.columns.get(key)) {
+                let many = led.len() > 1;
+                let parts = led.into_iter().enumerate().map(|(n,(t,x))| (t.oid,x.oid,
+                    format!("Index Scan using {} on {}",x.spec.name,explain::part(&plan.table,t,n,many)))).collect();
+                return Some(Lookup { slot,ty:c.ty,parts });
             }
         }
         None
@@ -286,7 +305,7 @@ impl Engine {
     /// Decide what happens to target row `i`, joined with `source` (all
     /// NULLs for NOT MATCHED BY SOURCE). False means that a concurrent
     /// commit took the row away, so the pair never joined.
-    fn merge_existing(&mut self, plan: &MergePlan, state: &mut State, i: usize, source: &[Value],
+    fn merge_existing(&mut self, plan: &MergePlan, actions: &[Option<Events>;3], state: &mut State, i: usize, source: &[Value],
         matched: MergeMatch) -> Result<bool,SqlError> {
         let mut locked = false;
         loop {
@@ -300,19 +319,23 @@ impl Engine {
                     return Err(roles::denied(format!("target row violates row-level security policy {}(USING expression) for table \"{}\"",name,plan.table.name)));
                 }
             }
-            if let (false,None,Some(t)) = (locked,&plan.table.view,tid) {
+            if let (false,Some((oid,t))) = (locked,tid) {
                 locked = true;
+                let events = actions.get(kind).and_then(Option::as_ref).ok_or_else(no_transaction)?;
+                let stored = if plan.table.view.is_some() { events.stored(self)? } else { self.leaves(&plan.table) };
                 let key_change = match action {
-                    Action::Update(set) => plan.table.indexes.iter().any(|ix|
-                        ix.unique() && ix.eligible() && set.iter().any(|(c,_)|ix.keys.contains(c))),
+                    Action::Update(set) => stored.iter().flat_map(|t|&t.indexes).any(|ix|
+                        ix.unique() && ix.eligible() && set.iter().any(|(c,_)| events.beneath(*c).map_or(false,|c| ix.keys.contains(&c)))),
                     _ => true,
                 };
                 let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
-                let Some((id,replacement)) = self.tx()?.lock_row(plan.table.oid,t,mode,locks::WAIT,&plan.table.name)?
+                let part = if oid == plan.table.oid { &plan.table } else { self.trigger_table(oid)? };
+                let Some((id,replacement)) = self.tx()?.lock_row(oid,t,mode,locks::WAIT,&part.name)?
                     else { return Ok(false); };
                 let slot = state.targets.get_mut(i).ok_or_else(no_transaction)?;
-                slot.0 = Some(id);
+                slot.0 = Some((oid,id));
                 if let Some(newer) = replacement {
+                    let Some(newer) = events.shown(self,newer)? else { return Ok(false); };
                     slot.1 = newer.clone();
                     if let Some(f) = &state.select {
                         if !f.passes(self,&newer)? { return Ok(false); }
@@ -402,8 +425,8 @@ impl Engine {
                 }
             }
         }
-        let sources = join::scan(&Execution::new(self),&plan.inputs,&[])?;
-        let probe = self.merge_probe(&plan);
+        let sources = join::scan(&Execution::new(self),&plan.inputs,&[],None,0)?;
+        let probe = self.merge_probe(&plan,s.table.only);
         if probe.is_none() {
             let rows = if let Some(view) = &table.view {
                 match actions.iter().flatten().next() {
@@ -412,7 +435,11 @@ impl Engine {
                         .into_iter().map(|r|(None,r)).collect(),
                 }
             } else {
-                table.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(t,r)|(Some(t),r)).collect()
+                let mut rows = Vec::new();
+                for part in if s.table.only { vec![table] } else { self.leaves(table) } {
+                    rows.extend(part.scan(&self.tx()?,self.cancel.as_deref())?.into_iter().map(|(t,r)|(Some((part.oid,t)),r)));
+                }
+                rows
             };
             for (tid,row) in rows {
                 if let Some(f) = &state.select { if !f.passes(self,&row)? { continue; } }
@@ -424,21 +451,22 @@ impl Engine {
         let nulls = vec![Value::Null;width];
         for source in &sources {
             self.check_cancel()?;
-            let candidates: Vec<usize> = match probe {
-                Some((index,slot)) => {
-                    let ty = index.spec.columns.first().ok_or_else(no_transaction)?.ty;
+            let candidates: Vec<usize> = match &probe {
+                Some(p) => {
                     let mut ids = Vec::new();
                     let tx = self.tx()?;
-                    if let Some(v) = source.get(slot).filter(|v|!v.is_null()).and_then(|v|access::compatible(v.clone(),ty)) {
+                    if let Some(v) = source.get(p.slot).filter(|v|!v.is_null()).and_then(|v|access::compatible(v.clone(),p.ty)) {
                         let values = [v];
                         let key = btree::Bound::Included(&values);
-                        tx.range(index.oid,key,key,btree::Direction::Forward,|_,tid| { ids.push(tid); Ok(true) })?;
+                        for (table,index,_) in &p.parts {
+                            tx.range(*index,key,key,btree::Direction::Forward,|_,tid| { ids.push((*table,tid)); Ok(true) })?;
+                        }
                     }
                     drop(tx);
                     let mut list = Vec::new();
                     for tid in ids {
                         if let Some(&i) = found.get(&tid) { list.push(i); continue; }
-                        let row = access::fetch(&self.tx()?,table,tid)?;
+                        let row = self.tx()?.get(tid.0,tid.1)?.ok_or_else(no_transaction)?;
                         if let Some(f) = &state.select { if !f.passes(self,&row)? { continue; } }
                         found.insert(tid,state.targets.len());
                         list.push(state.targets.len());
@@ -453,7 +481,7 @@ impl Engine {
                 self.check_cancel()?;
                 let Some((_,row)) = state.targets.get(i) else { continue; };
                 if !self.merge_matches(&plan,&layout(row,source))? { continue; }
-                if self.merge_existing(&plan,&mut state,i,source,MergeMatch::Matched)? {
+                if self.merge_existing(&plan,&actions,&mut state,i,source,MergeMatch::Matched)? {
                     matched = true;
                     joined.insert(i);
                 }
@@ -472,7 +500,7 @@ impl Engine {
             for i in 0..state.targets.len() {
                 self.check_cancel()?;
                 if joined.contains(&i) { continue; }
-                self.merge_existing(&plan,&mut state,i,&none,MergeMatch::NotMatchedBySource)?;
+                self.merge_existing(&plan,&actions,&mut state,i,&none,MergeMatch::NotMatchedBySource)?;
             }
         }
         let Some(main) = actions.iter().position(Option::is_some) else {

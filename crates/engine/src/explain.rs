@@ -67,13 +67,34 @@ fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
     }
 }
 
+/// A partition as PostgreSQL names it in a plan that reads `table`.
+pub(super) fn part(table: &Table, part: &Table, n: usize, many: bool) -> String {
+    if part.oid == table.oid { return table.name.clone(); }
+    if many { format!("{} {}_{}",part.name,table.name,n.saturating_add(1)) } else { format!("{} {}",part.name,table.name) }
+}
+
 pub fn scan(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
-    filter: Option<&Bound>) {
-    if let (Some(index),Some(_)) = (path.index,&path.probe) { return bitmap(db,lines,depth,table,index,path,filter); }
+    filter: Option<&Bound>, only: bool) {
+    if table.part.key.is_none() || only { return single(db,lines,depth,table,path,filter,&table.name); }
+    if path.parts.is_empty() {
+        node(lines,depth,"Result");
+        lines.push(format!("{}  One-Time Filter: false"," ".repeat(depth)));
+        return;
+    }
+    let many = path.parts.len() > 1;
+    if many { node(lines,depth,"Append"); }
+    let depth = if many { depth.saturating_add(6) } else { depth };
+    for (n,(t,p)) in path.parts.iter().enumerate() { single(db,lines,depth,t,p,filter,&part(table,t,n,many)); }
+}
+
+/// One table's scan; `name` is what the plan calls the table.
+fn single(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, path: &access::Path,
+    filter: Option<&Bound>, name: &str) {
+    if let (Some(index),Some(_)) = (path.index,&path.probe) { return bitmap(db,lines,depth,table,index,path,filter,name); }
     let label = match path.index {
         Some(i) => format!("Index Scan{} using {} on {}", if path.backward { " Backward" } else { "" },
-            i.spec.name, table.name),
-        None => format!("Seq Scan on {}", table.name),
+            i.spec.name, name),
+        None => format!("Seq Scan on {}", name),
     };
     node(lines, depth, &label);
     for (used, name) in [(true, "Index Cond"), (false, "Filter")] {
@@ -94,7 +115,7 @@ pub fn scan(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, p
 
 /// GIN paths print as PostgreSQL's bitmap scans; hash and GiST paths
 /// as the plain index scans PostgreSQL prefers for selective queries.
-fn bitmap(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>) {
+fn bitmap(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>, name: &str) {
     let gin = index.extra.access.as_ref().map_or(false, |a| a.method == am::Method::Gin);
     let partial: Vec<&Bound> = index.extra.predicate.as_ref().map(|(_,p)| access::terms(Some(p))).unwrap_or_default();
     let mut used = Vec::new();
@@ -109,12 +130,12 @@ fn bitmap(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, ind
     let join = |parts: &[String]| if parts.len() > 1 { format!("({})", parts.join(" AND ")) } else { parts.join(" AND ") };
     let pad = " ".repeat(depth);
     if !gin {
-        node(lines, depth, &format!("Index Scan using {} on {}", index.spec.name, table.name));
+        node(lines, depth, &format!("Index Scan using {} on {}", index.spec.name, name));
         if !conds.is_empty() { lines.push(format!("{}  Index Cond: {}", pad, join(&conds))); }
         if !rest.is_empty() { lines.push(format!("{}  Filter: {}", pad, join(&rest))); }
         return;
     }
-    node(lines, depth, &format!("Bitmap Heap Scan on {}", table.name));
+    node(lines, depth, &format!("Bitmap Heap Scan on {}", name));
     if !used.is_empty() { lines.push(format!("{}  Recheck Cond: {}", pad, join(&used))); }
     if !rest.is_empty() { lines.push(format!("{}  Filter: {}", pad, join(&rest))); }
     let child = depth.saturating_add(6);
@@ -157,8 +178,11 @@ impl Engine {
             None => None,
         };
         node(lines, 0, &format!("{} on {}", command, table.name));
-        let path = access::Path::choose(&Execution::new(self), table, filter.as_ref(), &[]);
-        scan(self, lines, 6, table, &path, filter.as_ref());
+        let path = access::Path::over(&Execution::new(self), table, filter.as_ref(), &[], target.only)?;
+        for (n,(t,_)) in path.parts.iter().enumerate() {
+            lines.push(format!("  {} on {}",command,part(table,t,n,path.parts.len() > 1)));
+        }
+        scan(self, lines, 6, table, &path, filter.as_ref(), target.only);
         Ok(())
     }
 

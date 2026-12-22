@@ -159,7 +159,8 @@ pub enum Alter {
     /// `ATTACH PARTITION p bound`.
     Attach(QualifiedName, PartitionBound),
     /// `DETACH PARTITION p [CONCURRENTLY | FINALIZE]`.
-    Detach(QualifiedName),
+    /// The flag is `CONCURRENTLY`.
+    Detach(QualifiedName,bool),
     /// `ALTER INDEX i ATTACH PARTITION p`.
     AttachIndex(QualifiedName),
 }
@@ -171,21 +172,37 @@ pub enum Strategy { Range, List, Hash }
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartitionBy {
     pub strategy: Strategy,
-    pub keys: Vec<Expr>,
+    /// Each key, and where it starts.
+    pub keys: Vec<(Expr,usize)>,
     pub position: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum RangeEnd { Min, Max, Value(Expr) }
+pub enum RangeEnd { Min(usize), Max(usize), Value(Expr) }
 
-/// What `FOR VALUES` or `DEFAULT` says of a partition.
+impl RangeEnd {
+    pub fn position(&self) -> usize {
+        match self { RangeEnd::Min(at) | RangeEnd::Max(at) => *at, RangeEnd::Value(e) => e.position }
+    }
+}
+
+/// What `FOR VALUES` or `DEFAULT` says of a partition, and where its first
+/// word (`IN`, `FROM`, `WITH` or `DEFAULT`) is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PartitionBound {
-    Default,
-    List(Vec<Expr>),
-    Range(Vec<RangeEnd>, Vec<RangeEnd>),
+    Default(usize),
+    List(Vec<Expr>, usize),
+    Range(Vec<RangeEnd>, Vec<RangeEnd>, usize),
     /// Modulus and remainder.
-    Hash(i64, i64),
+    Hash(i64, i64, usize),
+}
+
+impl PartitionBound {
+    pub fn position(&self) -> usize {
+        match self {
+            PartitionBound::Default(at) | PartitionBound::List(_, at) | PartitionBound::Range(_, _, at) | PartitionBound::Hash(_, _, at) => *at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

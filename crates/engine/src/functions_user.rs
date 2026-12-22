@@ -539,6 +539,8 @@ impl Engine {
                 if id.is_some() && !t.replace {
                     return Err(SqlError::new("42710", format!("trigger \"{}\" for relation \"{}\" already exists", t.name, t.table)));
                 }
+                let below: Vec<u32> = if t.row { self.tree(table).into_iter().map(|t| t.oid).collect() } else { vec![table.oid] };
+                self.guard_trigger_name(&t.name,table,t.row,&below)?;
                 let id = self.save_object(id, ENABLED, t.table_oid, t.function_oid, src,&t.bindings)?;
                 self.objects.triggers.insert(id, (t, src.to_string()));
                 Ok(QueryResult::command("CREATE TRIGGER".to_string()))
@@ -547,6 +549,11 @@ impl Engine {
                 let result = QueryResult::command("DROP TRIGGER".to_string());
                 let oid = self.writable(&qualified(&table))?.oid;
                 self.require_owner(oid,"table",&table)?;
+                if let Some(root) = self.trigger_above(oid,&name) {
+                    let label = |oid| self.reg_name(2205,oid);
+                    return Err(SqlError::new("2BP01",format!("cannot drop trigger {} on table {} because trigger {} on table {} requires it",
+                        name,label(oid),name,label(root))).with_hint(format!("You can drop trigger {} on table {} instead.",name,label(root))));
+                }
                 if !self.objects.triggers.values().any(|(t,_)| t.name == name && t.table_oid == oid) {
                     let msg = format!("trigger \"{}\" for table \"{}\" does not exist", name, table);
                     if missing { return Ok(result.with_notice("NOTICE", SqlError::new("00000", format!("{}, skipping", msg)))); }
@@ -560,6 +567,11 @@ impl Engine {
                 let relation = self.writable(&qualified(&table))?.oid;
                 self.require_owner(relation,"table",&table)?;
                 let all = matches!(name.as_str(), "all" | "user");
+                let handed = self.objects.triggers.values().find(|(t,_)| (all || t.name == name) && self.trigger_above(relation,&t.name) == Some(t.table_oid));
+                if let Some((t,_)) = handed {
+                    return Err(SqlError::new("0A000",format!("enabling or disabling trigger \"{}\" for one partition is not supported",t.name))
+                        .with_hint("Use ALTER TABLE on the partitioned table.".to_string()));
+                }
                 let mut changed = Vec::new();
                 for (&id,(t,source)) in &mut self.objects.triggers {
                     if t.table_oid == relation && (all || t.name == name) {
@@ -573,6 +585,39 @@ impl Engine {
                 for (id,fid,source,bindings) in changed { self.save_object(Some(id), if enabled { ENABLED } else { DISABLED }, relation, fid, &source,&bindings)?; }
                 Ok(QueryResult::command("ALTER TABLE".to_string()))
             }
+        }
+    }
+}
+
+impl Engine {
+    /// The table that a partition has the row trigger `name` from.
+    fn trigger_above(&self, oid: u32, name: &str) -> Option<u32> {
+        let table = self.trigger_table(oid).ok()?;
+        self.above(table).into_iter().map(|t| t.oid)
+            .find(|oid| self.objects.triggers.values().any(|(t,_)| t.row && t.name == name && t.table_oid == *oid))
+    }
+
+    /// A partition has the row triggers of the tables above it under their
+    /// own names, so `below` must not have the name of a new one.
+    fn guard_trigger_name(&self, name: &str, table: &Table, row: bool, below: &[u32]) -> Result<(),SqlError> {
+        let taken = if self.trigger_above(table.oid,name).is_some() { Some(table.oid) } else if row {
+            self.objects.triggers.values().find(|(t,_)| t.name == name && t.table_oid != table.oid && below.contains(&t.table_oid)).map(|t| t.0.table_oid)
+        } else { None };
+        match taken {
+            Some(oid) => Err(SqlError::new("42710",format!("trigger \"{}\" for relation \"{}\" already exists",name,self.trigger_table(oid)?.name))),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether `child` can take on the row triggers of its new parent.
+    pub(super) fn guard_triggers(&self, parent: &Table, child: &Table) -> Result<(),SqlError> {
+        let below: Vec<u32> = self.tree(child).into_iter().map(|t| t.oid).collect();
+        let mut over: Vec<u32> = self.above(parent).into_iter().map(|t| t.oid).collect();
+        over.push(parent.oid);
+        let from = |name: &str| self.objects.triggers.values().any(|(t,_)| t.row && t.name == name && over.contains(&t.table_oid));
+        match self.objects.triggers.values().find(|(t,_)| below.contains(&t.table_oid) && from(&t.name)) {
+            Some((t,_)) => Err(SqlError::new("42710",format!("trigger \"{}\" for relation \"{}\" already exists",t.name,self.trigger_table(t.table_oid)?.name))),
+            None => Ok(()),
         }
     }
 }

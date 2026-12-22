@@ -19,7 +19,8 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LParen)?;
         let mut keys = Vec::new();
         loop {
-            keys.push(self.index_key()?);
+            let at = self.start();
+            keys.push((self.index_key()?,at));
             let at = self.start();
             if self.opclass()?.is_some() { return Err(unsupported("operator classes in a partition key", at)); }
             if !self.eat(&TokenKind::Comma) { break; }
@@ -30,16 +31,18 @@ impl<'a> Parser<'a> {
 
     /// `FOR VALUES ...` or `DEFAULT`.
     pub(super) fn partition_bound(&mut self) -> Result<PartitionBound, SqlError> {
-        if self.eat_kw("default") { return Ok(PartitionBound::Default); }
+        let first = self.start();
+        if self.eat_kw("default") { return Ok(PartitionBound::Default(first)); }
         self.expect_kw("for")?;
         self.expect_kw("values")?;
+        let first = self.start();
         if self.eat_kw("in") {
-            return Ok(PartitionBound::List(self.bound_list()?));
+            return Ok(PartitionBound::List(self.bound_list()?, first));
         }
         if self.eat_kw("from") {
             let from = self.bound_ends()?;
             self.expect_kw("to")?;
-            return Ok(PartitionBound::Range(from, self.bound_ends()?));
+            return Ok(PartitionBound::Range(from, self.bound_ends()?, first));
         }
         self.expect_kw("with")?;
         self.expect(&TokenKind::LParen)?;
@@ -61,7 +64,7 @@ impl<'a> Parser<'a> {
         }
         self.expect(&TokenKind::RParen)?;
         let missing = |what: &str| SqlError::new(codes::SYNTAX_ERROR, format!("{} for hash partition must be specified", what));
-        Ok(PartitionBound::Hash(modulus.ok_or_else(|| missing("modulus"))?, remainder.ok_or_else(|| missing("remainder"))?))
+        Ok(PartitionBound::Hash(modulus.ok_or_else(|| missing("modulus"))?, remainder.ok_or_else(|| missing("remainder"))?, first))
     }
 
     fn bound_list(&mut self) -> Result<Vec<Expr>, SqlError> {
@@ -79,8 +82,9 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LParen)?;
         let mut list = Vec::new();
         loop {
-            list.push(if self.eat_kw("minvalue") { RangeEnd::Min }
-                else if self.eat_kw("maxvalue") { RangeEnd::Max }
+            let at = self.start();
+            list.push(if self.eat_kw("minvalue") { RangeEnd::Min(at) }
+                else if self.eat_kw("maxvalue") { RangeEnd::Max(at) }
                 else { RangeEnd::Value(self.expr()?) });
             if !self.eat(&TokenKind::Comma) { break; }
         }

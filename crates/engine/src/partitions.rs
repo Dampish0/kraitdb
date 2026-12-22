@@ -82,6 +82,17 @@ fn edges(key: &Key, ends: &[End]) -> Result<Vec<Edge>,SqlError> {
     })).collect()
 }
 
+/// The first column in which two range bounds differ.
+fn differ(a: &[Edge], b: &[Edge]) -> Option<usize> { a.iter().zip(b).position(|(a,b)| a != b) }
+
+/// Where a column of a range's lower or upper bound is in the statement.
+fn bound_position(bound: &PartitionBound, column: usize, lower: bool) -> usize {
+    match bound {
+        PartitionBound::Range(from,to,_) => (if lower { from } else { to }).get(column).map_or(0,|e| e.position()),
+        _ => bound.position(),
+    }
+}
+
 fn shape(key: &Key, span: &Span) -> Result<Shape,SqlError> {
     Ok(match span {
         Span::Default => Shape::Default,
@@ -293,6 +304,52 @@ impl Node {
     }
 }
 
+/// Where the rows that a statement writes through one table may go.
+pub(super) struct Router {
+    /// The table, and the partitioned tables from it down.
+    start: u32,
+    nodes: BTreeMap<u32,Node>,
+    /// What holds for every row of the table, if it is itself a partition.
+    fences: Vec<(Node,u32)>,
+}
+
+impl Router {
+    pub fn partitioned(&self) -> bool { !self.nodes.is_empty() }
+
+    /// Whether the table's own bounds, if any, admit the row.
+    pub fn admits(&self, db: &Engine, row: &[Value]) -> Result<bool,SqlError> {
+        for (node,part) in &self.fences {
+            if node.find(db,row)? != Some(*part) { return Ok(false); }
+        }
+        Ok(true)
+    }
+
+    /// The table to store the row in, or the last one on the way there
+    /// that has no partition for it.
+    fn descend(&self, db: &Engine, row: &[Value]) -> Result<(u32,Option<&Node>),SqlError> {
+        let mut at = self.start;
+        while let Some(node) = self.nodes.get(&at) {
+            match node.find(db,row)? { Some(next) => at = next, None => return Ok((at,Some(node))) }
+        }
+        Ok((at,None))
+    }
+
+    /// Whether the row belongs in the partition `leaf`.
+    pub fn keeps(&self, db: &Engine, leaf: u32, row: &[Value]) -> Result<bool,SqlError> {
+        let (at,lost) = self.descend(db,row)?;
+        Ok(at == leaf && lost.is_none() && self.admits(db,row)?)
+    }
+
+    /// The table to store the row in.
+    pub fn home(&self, db: &Engine, row: &[Value], visible: &Visibility) -> Result<u32,SqlError> {
+        if !self.admits(db,row)? { return Err(db.outside(db.trigger_table(self.start)?,row,visible)); }
+        let (at,lost) = self.descend(db,row)?;
+        let Some(node) = lost else { return Ok(at); };
+        let shown = visible.key(&node.key.columns().into_iter().collect::<Vec<_>>());
+        Err(node.homeless(db,db.trigger_table(at)?,row,shown)?)
+    }
+}
+
 fn holds(op: CmpOp, order: Ordering) -> bool {
     match op {
         CmpOp::Eq => order.is_eq(),
@@ -332,6 +389,23 @@ fn key_columns(db: &Engine, t: &Table, key: &Key) -> Vec<String> {
     }).collect()
 }
 
+/// The row of `pg_partitioned_table`.
+pub(super) fn describe(db: &Engine, rows: &mut system::Rows, t: &Table, key: &Key) {
+    let id = |n: u32| Value::Int8(i64::from(n));
+    let vector = |ty: Type,all: Vec<String>| types::parse_text(Type::Array(ty.oid()),&format!("{{{}}}",all.join(",")))
+        .unwrap_or(Value::Null);
+    let word = match key.strategy { Strategy::Range => "r", Strategy::List => "l", Strategy::Hash => "h" };
+    let default = db.partitions(t).into_iter().find(|c| matches!(c.part.parent,Some((_,Span::Default)))).map_or(0,|c| c.oid);
+    let slots = key.parts.iter().map(|p| if p.expr.is_some() { "0".to_string() } else { p.slot.saturating_add(1).to_string() }).collect();
+    let exprs: Vec<_> = key.parts.iter().filter_map(|p| p.expr.as_ref()).filter_map(|e| system::expression(db,&e.0)).collect();
+    rows.push(&[("partrelid",id(t.oid)),("partstrat",Value::Text(word.to_string())),
+        ("partnatts",Value::Int4(i32::try_from(key.parts.len()).unwrap_or(0))),("partdefid",id(default)),
+        ("partattrs",vector(Type::Int2,slots)),
+        ("partclass",vector(Type::Int8,key.parts.iter().map(|p| system::relations::opclass(p.ty).to_string()).collect())),
+        ("partcollation",vector(Type::Int8,key.parts.iter().map(|p| if p.ty.is_text() { "100".to_string() } else { "0".to_string() }).collect())),
+        ("partexprs",if exprs.is_empty() { Value::Null } else { Value::Text(exprs.join(", ")) })]);
+}
+
 /// What `pg_get_partkeydef` shows.
 pub(super) fn key_text(db: &Engine, t: &Table, key: &Key) -> String {
     let word = match key.strategy { Strategy::Range => "RANGE", Strategy::List => "LIST", Strategy::Hash => "HASH" };
@@ -361,6 +435,11 @@ pub(super) fn span_text(db: &Engine, span: &Span) -> String {
     }
 }
 
+/// Conditions as PostgreSQL shows a list of them.
+fn list_text(all: &[String], word: &str) -> String {
+    if all.len() == 1 { all.concat() } else { format!("({})",all.join(word)) }
+}
+
 /// A constant with the cast PostgreSQL shows for all but integers.
 fn typed_text(db: &Engine, ty: Type, v: &Value) -> String {
     let text = literal_text(db,v);
@@ -372,10 +451,10 @@ fn typed_text(db: &Engine, ty: Type, v: &Value) -> String {
 }
 
 /// `lower`: the keys at or above the bound; otherwise those below it.
-fn side_text(db: &Engine, names: &[String], key: &Key, ends: &[End], lower: bool) -> Option<String> {
+fn side_text(db: &Engine, names: &[String], parts: &[KeyPart], ends: &[End], lower: bool) -> Option<String> {
     let mut arms = Vec::new();
     let mut equal: Vec<String> = Vec::new();
-    for (i,((name,p),e)) in names.iter().zip(&key.parts).zip(ends).enumerate() {
+    for (i,((name,p),e)) in names.iter().zip(parts).zip(ends).enumerate() {
         let End::At(v) = e else { break; };
         let v = typed_text(db,p.ty,v);
         let last = i.saturating_add(1) == ends.len() || !matches!(ends.get(i.saturating_add(1)),Some(End::At(_)));
@@ -446,6 +525,61 @@ impl Engine {
         all
     }
 
+    /// The parent of a partition or of a partition's index.
+    pub(super) fn up(&self, oid: u32) -> Option<u32> {
+        for t in self.tables.values() {
+            if t.oid == oid { return t.part.parent.as_ref().map(|p| p.0); }
+            if let Some(x) = t.indexes.iter().find(|x| x.oid == oid) {
+                let name = x.extra.parent.as_ref()?;
+                return self.parent(t)?.indexes.iter().find(|p| &p.spec.name == name).map(|p| p.oid);
+            }
+        }
+        None
+    }
+
+    /// Whether a relation is partitioned; `None` when there is none.
+    fn divided(&self, oid: u32) -> Option<bool> {
+        self.tables.values().find(|t| t.oid == oid || t.indexes.iter().any(|x| x.oid == oid)).map(|t| t.part.key.is_some())
+    }
+
+    /// What `pg_partition_ancestors` lists: `oid` first, the root last.
+    pub(super) fn lineage(&self, oid: u32) -> Vec<u32> {
+        if self.divided(oid) != Some(true) && self.up(oid).is_none() { return Vec::new(); }
+        std::iter::successors(Some(oid),|&o| self.up(o)).collect()
+    }
+
+    /// What `pg_partition_tree` lists: relation, parent, leaf, level.
+    pub(super) fn offspring(&self, oid: u32) -> Vec<(u32,Option<u32>,bool,i32)> {
+        if self.lineage(oid).is_empty() { return Vec::new(); }
+        let mut links: Vec<(u32,u32)> = Vec::new();
+        for t in self.tables.values().filter(|t| t.part.parent.is_some()) {
+            links.extend(self.up(t.oid).map(|p| (t.oid,p)));
+            for x in &t.indexes { links.extend(self.up(x.oid).map(|p| (x.oid,p))); }
+        }
+        links.sort_unstable();
+        let mut all = vec![(oid,self.up(oid),self.divided(oid) != Some(true),0)];
+        let mut layer = vec![oid];
+        let mut level = 0i32;
+        while !layer.is_empty() {
+            level = level.saturating_add(1);
+            let mut next = Vec::new();
+            for parent in layer {
+                for &(child,_) in links.iter().filter(|l| l.1 == parent) {
+                    all.push((child,Some(parent),self.divided(child) != Some(true),level));
+                    next.push(child);
+                }
+            }
+            layer = next;
+        }
+        all
+    }
+
+    /// Whether every partition has its part of this index.
+    pub(super) fn index_whole(&self, t: &Table, x: &index::Index) -> bool {
+        t.part.key.is_none() || self.partitions(t).into_iter().all(|c|
+            c.indexes.iter().any(|i| i.extra.parent.as_ref() == Some(&x.spec.name) && self.index_whole(c,i)))
+    }
+
     pub(super) fn node(&self, t: &Table) -> Result<Node,SqlError> {
         Node::new(t,t.part.key.as_ref().ok_or_else(no_transaction)?,&self.partitions(t))
     }
@@ -477,6 +611,31 @@ impl Engine {
         Ok(all)
     }
 
+    /// What writes to `t` need to know, unless it has nothing to do with partitions.
+    pub(super) fn router(&self, t: &Table) -> Result<Option<Router>,SqlError> {
+        if t.part.key.is_none() && t.part.parent.is_none() { return Ok(None); }
+        let mut nodes = BTreeMap::new();
+        for p in self.tree(t) {
+            if p.part.key.is_some() { nodes.insert(p.oid,self.node(p)?); }
+        }
+        Ok(Some(Router { start:t.oid,nodes,fences:self.fences(t)? }))
+    }
+
+    /// The index of `leaf` that belongs to the index `name` of `t`, a table above it.
+    pub(super) fn descended<'a>(&self, t: &Table, name: &str, leaf: &'a Table) -> Option<&'a index::Index> {
+        let mut name = name.to_string();
+        let between: Vec<_> = self.above(leaf).into_iter().take_while(|p| p.oid != t.oid).collect();
+        let below = |t: &Table, name: &str| t.indexes.iter().position(|x| x.extra.parent.as_deref() == Some(name));
+        for p in between.into_iter().rev() { name = p.indexes.get(below(p,&name)?)?.spec.name.clone(); }
+        leaf.indexes.get(below(leaf,&name)?)
+    }
+
+    /// Every table with rows that writing `t` can change or show.
+    pub(super) fn family(&self, t: &Table) -> Vec<u32> {
+        if t.part.key.is_none() && t.part.parent.is_none() { return vec![t.oid]; }
+        self.tree(t).into_iter().chain(self.above(t)).map(|t| t.oid).collect()
+    }
+
     /// The error for a row that is not the partition's.
     pub(super) fn outside(&self, t: &Table, row: &[Value], visible: &Visibility) -> SqlError {
         visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates partition constraint",t.name))
@@ -491,7 +650,7 @@ impl Engine {
             return Err(SqlError::at("54011","cannot partition using more than 32 columns".to_string(),by.position));
         }
         let mut parts = Vec::new();
-        for e in &by.keys {
+        for (e,_) in &by.keys {
             let part = if let ExprKind::Column { name, table: None } = &e.kind {
                 if crate::system_columns::is_name(name) {
                     return Err(SqlError::at("42P17",format!("cannot use system column \"{}\" in partition key",name),e.position));
@@ -501,7 +660,13 @@ impl Engine {
                 KeyPart { slot,expr:None,ty:t.columns.get(slot).ok_or_else(no_transaction)?.ty }
             } else {
                 let found = self.settled(t,e,"partition key expression").map_err(|e| {
-                    if e.code == "42P17" { SqlError::new("42P17","functions in partition key expression must be marked IMMUTABLE".to_string()) } else { e }
+                    // PostgreSQL gives no position within a key's expression.
+                    let mut e = SqlError { position:None,..e };
+                    if e.message.contains("not allowed in partition key") {
+                        e.message.push('s');
+                        e.hint = Some(String::new());
+                    }
+                    e
                 })?;
                 if constraints::references(&found.1).is_empty() {
                     return Err(SqlError::new("42P17","cannot use constant expression as partition key".to_string()));
@@ -518,9 +683,11 @@ impl Engine {
             parts.push(part);
         }
         let key = Key { strategy:by.strategy,parts };
-        for slot in key.columns() {
-            if let Some(c) = t.columns.get(slot).filter(|c| c.generated.is_some()) {
-                return Err(SqlError::at("42P17","cannot use generated column in partition key".to_string(),by.position)
+        for (p,(_,at)) in key.parts.iter().zip(&by.keys) {
+            let mut slots = p.expr.as_ref().map(|x| constraints::references(&x.1)).unwrap_or_default();
+            slots.insert(p.slot);
+            if let Some(c) = slots.iter().filter_map(|&i| t.columns.get(i)).find(|c| c.generated.is_some()) {
+                return Err(SqlError::at("42P17","cannot use generated column in partition key".to_string(),*at)
                     .with_detail(format!("Column \"{}\" is a generated column.",c.name)));
             }
         }
@@ -553,8 +720,8 @@ impl Engine {
         let mut ends: Vec<End> = Vec::new();
         for (p,e) in key.parts.iter().zip(list) {
             let end = match e {
-                RangeEnd::Min => End::Min,
-                RangeEnd::Max => End::Max,
+                RangeEnd::Min(_) => End::Min,
+                RangeEnd::Max(_) => End::Max,
                 RangeEnd::Value(e) => match self.bound_value(t,p,e)? {
                     Value::Null => return Err(SqlError::new("42P17","cannot specify NULL in range bound".to_string())),
                     v => End::At(v),
@@ -562,8 +729,8 @@ impl Engine {
             };
             match (ends.last(),&end) {
                 (Some(End::Min),End::Min) | (Some(End::Max),End::Max) | (Some(End::At(_)) | None,_) => {}
-                (Some(End::Min),_) => return Err(SqlError::new("42804","every bound following MINVALUE must also be MINVALUE".to_string())),
-                (Some(End::Max),_) => return Err(SqlError::new("42804","every bound following MAXVALUE must also be MAXVALUE".to_string())),
+                (Some(End::Min),_) => return Err(SqlError::at("42804","every bound following MINVALUE must also be MINVALUE".to_string(),e.position())),
+                (Some(End::Max),_) => return Err(SqlError::at("42804","every bound following MAXVALUE must also be MAXVALUE".to_string(),e.position())),
             }
             ends.push(end);
         }
@@ -576,10 +743,10 @@ impl Engine {
         let key = t.part.key.as_ref().ok_or_else(no_transaction)?;
         let word = match key.strategy { Strategy::Range => "range", Strategy::List => "list", Strategy::Hash => "hash" };
         let span = match (key.strategy,bound) {
-            (Strategy::Hash,PartitionBound::Default) =>
+            (Strategy::Hash,PartitionBound::Default(_)) =>
                 return Err(SqlError::new("42P16","a hash-partitioned table may not have a default partition".to_string())),
-            (_,PartitionBound::Default) => Span::Default,
-            (Strategy::Hash,PartitionBound::Hash(m,r)) => {
+            (_,PartitionBound::Default(_)) => Span::Default,
+            (Strategy::Hash,PartitionBound::Hash(m,r,_)) => {
                 let modulus = u32::try_from(*m).ok().filter(|m| *m > 0).ok_or_else(||
                     SqlError::new("42P16","modulus for hash partition must be an integer value greater than zero".to_string()))?;
                 let remainder = u32::try_from(*r).map_err(|_|
@@ -589,7 +756,7 @@ impl Engine {
                 }
                 Span::Hash(modulus,remainder)
             }
-            (Strategy::List,PartitionBound::List(list)) => {
+            (Strategy::List,PartitionBound::List(list,_)) => {
                 let p = key.parts.first().ok_or_else(no_transaction)?;
                 let mut values: Vec<Value> = Vec::new();
                 let mut seen = BTreeSet::new();
@@ -600,16 +767,18 @@ impl Engine {
                 }
                 Span::List(values)
             }
-            (Strategy::Range,PartitionBound::Range(from,to)) =>
+            (Strategy::Range,PartitionBound::Range(from,to,_)) =>
                 Span::Range(self.bound_ends(t,key,from,"FROM")?,self.bound_ends(t,key,to,"TO")?),
-            _ => return Err(SqlError::new("42P16",format!("invalid bound specification for a {} partition",word))),
+            _ => return Err(SqlError::at("42P16",format!("invalid bound specification for a {} partition",word),bound.position())),
         };
         let new = shape(key,&span)?;
         if let (Shape::Range(from,to),Span::Range(a,b)) = (&new,&span) {
             if from >= to {
                 let show = |e: &[End]| span_text(self,&Span::Range(e.to_vec(),Vec::new()))
                     .trim_start_matches("FOR VALUES FROM ").trim_end_matches(" TO ()").to_string();
-                return Err(SqlError::new("42P17",format!("empty range bound specified for partition \"{}\"",name))
+                let last = b.len().saturating_sub(1);
+                let at = bound_position(bound,differ(from,to).unwrap_or(last),true);
+                return Err(SqlError::at("42P17",format!("empty range bound specified for partition \"{}\"",name),at)
                     .with_detail(format!("Specified lower bound {} is greater than or equal to upper bound {}.",show(a),show(b))));
             }
         }
@@ -636,11 +805,27 @@ impl Engine {
         }
         for c in children {
             let Some((_,old)) = &c.part.parent else { continue; };
+            let mut at = bound.position();
             let overlaps = match (&new,shape(key,old)?) {
                 (Shape::Default,Shape::Default) =>
-                    return Err(SqlError::new("42P17",format!("partition \"{}\" conflicts with existing default partition \"{}\"",name,c.name))),
-                (Shape::List(a,x),Shape::List(b,y)) => *x && y || a.iter().any(|v| b.contains(v)),
-                (Shape::Range(a,b),Shape::Range(x,y)) => *a < y && x < *b,
+                    return Err(SqlError::at("42P17",format!("partition \"{}\" conflicts with existing default partition \"{}\"",name,c.name),at)),
+                (Shape::List(..),Shape::List(b,null)) => {
+                    let mut found = false;
+                    if let (PartitionBound::List(list,_),Some(p)) = (bound,key.parts.first()) {
+                        for e in list {
+                            let v = self.bound_value(t,p,e)?;
+                            if if v.is_null() { null } else { b.contains(&encoded(p.ty,&v)?) } { found = true; at = e.position; break; }
+                        }
+                    }
+                    found
+                }
+                // The error is at the first column that tells the new bound
+                // from the lower end of the old one.
+                (Shape::Range(a,b),Shape::Range(x,y)) => {
+                    let low = *a >= x;
+                    at = bound_position(bound,differ(if low { a } else { b },&x).unwrap_or(0),low);
+                    *a < y && x < *b
+                }
                 (Shape::Hash(m,r),Shape::Hash(n,s)) => {
                     let small = (*m).min(n);
                     r.checked_rem(small) == s.checked_rem(small)
@@ -648,7 +833,7 @@ impl Engine {
                 _ => false,
             };
             if overlaps {
-                return Err(SqlError::new("42P17",format!("partition \"{}\" would overlap partition \"{}\"",name,c.name)));
+                return Err(SqlError::at("42P17",format!("partition \"{}\" would overlap partition \"{}\"",name,c.name),at));
             }
         }
         Ok(span)
@@ -681,33 +866,45 @@ impl Engine {
         for parent in self.above(t) {
             let key = parent.part.key.as_ref()?;
             let (_,span) = child.part.parent.as_ref()?;
-            let text = if matches!(span,Span::Default) {
-                let others: Vec<_> = self.partitions(parent).into_iter().filter(|c| c.oid != child.oid)
-                    .filter_map(|c| c.part.parent.as_ref()).map(|(_,s)| self.span_check(parent,key,s)).collect();
-                // One list for every value that a sibling holds.
-                if key.strategy == Strategy::List {
-                    let mut values = Vec::new();
-                    for c in self.partitions(parent) {
-                        if let Some((_,Span::List(list))) = &c.part.parent { values.extend(list.iter().cloned()); }
-                    }
+            let mut own = Vec::new();
+            if matches!(span,Span::Default) {
+                let others = self.partitions(parent).into_iter().filter(|c| c.oid != child.oid).filter_map(|c| c.part.parent.as_ref());
+                let inner = if key.strategy == Strategy::List {
+                    // One list for every value that a sibling holds.
+                    let values: Vec<_> = others.filter_map(|(_,s)| match s { Span::List(list) => Some(list.clone()), _ => None }).flatten().collect();
                     if values.is_empty() { child = parent; continue; }
-                    format!("(NOT {})",self.span_check(parent,key,&Span::List(values)).join(" AND "))
-                } else if others.is_empty() { child = parent; continue; }
-                else {
-                    let arms: Vec<_> = others.iter().map(|c| if c.len() == 1 { c.concat() } else { format!("({})",c.join(" AND ")) }).collect();
-                    if arms.len() == 1 { format!("(NOT {})",arms.concat()) } else { format!("(NOT ({}))",arms.join(" OR ")) }
-                }
-            } else { self.span_check(parent,key,span).join(" AND ") };
-            all.push(text);
+                    self.span_check(parent,key,&Span::List(values))
+                } else {
+                    let arms: Vec<_> = others.map(|(_,s)| list_text(&self.span_tests(parent,key,s)," AND ")).collect();
+                    if arms.is_empty() { child = parent; continue; }
+                    let mut all = self.present_text(parent,key);
+                    all.push(list_text(&arms," OR "));
+                    all
+                };
+                own.push(format!("(NOT {})",list_text(&inner," AND ")));
+            } else { own = self.span_check(parent,key,span); }
+            all.push(own);
             child = parent;
         }
         all.reverse();
-        if all.is_empty() { return None; }
-        let text = all.join(" AND ");
-        Some(if text.starts_with("satisfies") || all.len() == 1 && !text.contains(" AND ") { text } else { format!("({})",text) })
+        let all = all.concat();
+        if all.is_empty() { None } else { Some(list_text(&all," AND ")) }
+    }
+
+    /// The keys of a range are never NULL, except in a default partition.
+    fn present_text(&self, t: &Table, key: &Key) -> Vec<String> {
+        key_columns(self,t,key).iter().map(|n| format!("({} IS NOT NULL)",n)).collect()
     }
 
     fn span_check(&self, t: &Table, key: &Key, span: &Span) -> Vec<String> {
+        let mut all = if matches!(span,Span::Range(..)) { self.present_text(t,key) } else { Vec::new() };
+        let tests = self.span_tests(t,key,span);
+        // A range without ends has the same tests again.
+        if tests != all { all.extend(tests); }
+        all
+    }
+
+    fn span_tests(&self, t: &Table, key: &Key, span: &Span) -> Vec<String> {
         let names = key_columns(self,t,key);
         let mut all: Vec<String> = Vec::new();
         match span {
@@ -729,9 +926,19 @@ impl Engine {
                 }
             }
             Span::Range(from,to) => {
-                for n in &names { all.push(format!("({} IS NOT NULL)",n)); }
-                all.extend(side_text(self,&names,key,from,true));
-                all.extend(side_text(self,&names,key,to,false));
+                // The columns that both ends fix are tested once.
+                let mut fixed = 0usize;
+                for ((name,p),(a,b)) in names.iter().zip(&key.parts).zip(from.iter().zip(to)) {
+                    let (End::At(a),End::At(b)) = (a,b) else { break; };
+                    if a != b { break; }
+                    all.push(format!("({} = {})",name,typed_text(self,p.ty,a)));
+                    fixed = fixed.saturating_add(1);
+                }
+                let rest = |list: &[End]| list.iter().skip(fixed).cloned().collect::<Vec<_>>();
+                let (names,parts) = (names.get(fixed..).unwrap_or_default(),key.parts.get(fixed..).unwrap_or_default());
+                all.extend(side_text(self,names,parts,&rest(from),true));
+                all.extend(side_text(self,names,parts,&rest(to),false));
+                if all.is_empty() { all = self.present_text(t,key); }
             }
         }
         all

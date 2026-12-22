@@ -70,6 +70,7 @@ impl Policy {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Filter {
     allow:Vec<Bound>,
     /// The restrictive ones, by name.

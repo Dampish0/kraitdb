@@ -1,0 +1,739 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+CREATE SCHEMA pddl;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+SET search_path = pddl;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE r (a int, b text, c int DEFAULT 7) PARTITION BY RANGE (a);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE r1 PARTITION OF r FOR VALUES FROM (1) TO (10);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE r2 PARTITION OF r FOR VALUES FROM (10) TO (20);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (15) TO (25);
+--
+ERROR 42P17 partition "rx" would overlap partition "r2" [position 49]
+
+=== #7 (line 8)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (20) TO (20);
+--
+ERROR 42P17 empty range bound specified for partition "rx" [position 49]
+
+=== #8 (line 9)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (NULL) TO (20);
+--
+ERROR 42P17 cannot specify NULL in range bound
+
+=== #9 (line 10)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (1, 2) TO (20);
+--
+ERROR 42P16 FROM must specify exactly one value per partitioning column
+
+=== #10 (line 11)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (1) TO (20, 3);
+--
+ERROR 42P16 TO must specify exactly one value per partitioning column
+
+=== #11 (line 12)
+CREATE TABLE rx PARTITION OF r FOR VALUES IN (1);
+--
+ERROR 42P16 invalid bound specification for a range partition [position 43]
+
+=== #12 (line 13)
+CREATE TABLE rx PARTITION OF r FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+--
+ERROR 42P16 invalid bound specification for a range partition [position 43]
+
+=== #13 (line 14)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM ('zz') TO (20);
+--
+ERROR 22P02 invalid input syntax for type integer: "zz" [position 49]
+
+=== #14 (line 15)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (a) TO (20);
+--
+ERROR 0A000 cannot use column reference in partition bound expression [position 49]
+
+=== #15 (line 16)
+CREATE TABLE rx PARTITION OF r FOR VALUES FROM (MINVALUE) TO (1);
+--
+tag: CREATE TABLE
+
+=== #16 (line 17)
+CREATE TABLE rd PARTITION OF r DEFAULT;
+--
+tag: CREATE TABLE
+
+=== #17 (line 18)
+CREATE TABLE rd2 PARTITION OF r DEFAULT;
+--
+ERROR 42P17 partition "rd2" conflicts with existing default partition "rd" [position 33]
+
+=== #18 (line 19)
+CREATE TABLE n (a int);
+--
+tag: CREATE TABLE
+
+=== #19 (line 20)
+CREATE TABLE nx PARTITION OF n FOR VALUES IN (1);
+--
+ERROR 42P17 "n" is not partitioned
+
+=== #20 (line 21)
+ALTER TABLE n ATTACH PARTITION r1 FOR VALUES IN (1);
+--
+ERROR 42P17 table "n" is not partitioned
+
+=== #21 (line 22)
+ALTER TABLE r ATTACH PARTITION r1 FOR VALUES FROM (30) TO (40);
+--
+ERROR 42809 "r1" is already a partition
+
+=== #22 (line 23)
+CREATE TABLE l (a int, b text) PARTITION BY LIST (b);
+--
+tag: CREATE TABLE
+
+=== #23 (line 24)
+CREATE TABLE l1 PARTITION OF l FOR VALUES IN ('a', 'b', NULL);
+--
+tag: CREATE TABLE
+
+=== #24 (line 25)
+CREATE TABLE l2 PARTITION OF l FOR VALUES IN ('c', 'c');
+--
+tag: CREATE TABLE
+
+=== #25 (line 26)
+CREATE TABLE lx PARTITION OF l FOR VALUES IN ('b');
+--
+ERROR 42P17 partition "lx" would overlap partition "l1" [position 47]
+
+=== #26 (line 27)
+CREATE TABLE h (a int, b int) PARTITION BY HASH (a);
+--
+tag: CREATE TABLE
+
+=== #27 (line 28)
+CREATE TABLE h1 PARTITION OF h FOR VALUES WITH (MODULUS 4, REMAINDER 0);
+--
+tag: CREATE TABLE
+
+=== #28 (line 29)
+CREATE TABLE hx PARTITION OF h FOR VALUES WITH (MODULUS 6, REMAINDER 1);
+--
+ERROR 42P17 every hash partition modulus must be a factor of the next larger modulus
+
+=== #29 (line 30)
+CREATE TABLE hx PARTITION OF h FOR VALUES WITH (MODULUS 4, REMAINDER 4);
+--
+ERROR 42P16 remainder for hash partition must be less than modulus
+
+=== #30 (line 31)
+CREATE TABLE hx PARTITION OF h FOR VALUES WITH (MODULUS 0, REMAINDER 0);
+--
+ERROR 42P16 modulus for hash partition must be an integer value greater than zero
+
+=== #31 (line 32)
+CREATE TABLE hx PARTITION OF h DEFAULT;
+--
+ERROR 42P16 a hash-partitioned table may not have a default partition
+
+=== #32 (line 33)
+CREATE TABLE x (a int, b int) PARTITION BY LIST (a, b);
+--
+ERROR 42P17 cannot use "list" partition strategy with more than one column
+
+=== #33 (line 34)
+CREATE TABLE x (a int, b int) PARTITION BY RANGE (ctid);
+--
+ERROR 42P17 cannot use system column "ctid" in partition key [position 51]
+
+=== #34 (line 35)
+CREATE TABLE x (a int, b int) PARTITION BY RANGE (zz);
+--
+ERROR 42703 column "zz" named in partition key does not exist [position 51]
+
+=== #35 (line 36)
+CREATE TABLE x (a int, b int) PARTITION BY RANGE ((1));
+--
+ERROR 42P17 cannot use constant expression as partition key
+
+=== #36 (line 37)
+CREATE TABLE x (a int, b int) PARTITION BY RANGE ((random()));
+--
+ERROR 42P17 functions in partition key expression must be marked IMMUTABLE
+
+=== #37 (line 38)
+CREATE TABLE x (a int, g int GENERATED ALWAYS AS (a + 1) STORED) PARTITION BY RANGE (g);
+--
+ERROR 42P17 cannot use generated column in partition key [position 86]
+
+=== #38 (line 39)
+CREATE TABLE x (a int, b json) PARTITION BY RANGE (b);
+--
+ERROR 42704 data type json has no default operator class for access method "btree"
+
+=== #39 (line 40)
+CREATE TABLE x (a int, b int, PRIMARY KEY (a)) PARTITION BY RANGE (b);
+--
+ERROR 0A000 unique constraint on partitioned table must include all partitioning columns
+
+=== #40 (line 41)
+CREATE TABLE x (a int UNIQUE, b int) PARTITION BY RANGE (b);
+--
+ERROR 0A000 unique constraint on partitioned table must include all partitioning columns
+
+=== #41 (line 42)
+ALTER TABLE r1 ADD COLUMN z int;
+--
+ERROR 42809 cannot add column to a partition
+
+=== #42 (line 43)
+ALTER TABLE r DROP COLUMN a;
+--
+ERROR 42P16 cannot drop column "a" because it is part of the partition key of relation "r"
+
+=== #43 (line 44)
+ALTER TABLE r ALTER COLUMN a TYPE bigint;
+--
+ERROR 42P16 cannot alter column "a" because it is part of the partition key of relation "r"
+
+=== #44 (line 45)
+ALTER TABLE r1 DROP COLUMN b;
+--
+ERROR 42P16 cannot drop inherited column "b"
+
+=== #45 (line 46)
+ALTER TABLE r1 ALTER COLUMN b TYPE varchar;
+--
+ERROR 42P16 cannot alter inherited column "b"
+
+=== #46 (line 47)
+ALTER TABLE r1 RENAME COLUMN b TO q;
+--
+ERROR 42P16 cannot rename inherited column "b"
+
+=== #47 (line 48)
+ALTER TABLE ONLY r ADD COLUMN z int;
+--
+ERROR 42P16 column must be added to child tables too
+
+=== #48 (line 49)
+ALTER TABLE ONLY r DROP COLUMN b;
+--
+ERROR 42P16 cannot drop column from only the partitioned table when partitions exist
+
+=== #49 (line 50)
+ALTER TABLE ONLY r RENAME COLUMN b TO q;
+--
+ERROR 42P16 inherited column "b" must be renamed in child tables too
+
+=== #50 (line 51)
+ALTER TABLE r ADD COLUMN d int DEFAULT 5;
+--
+tag: ALTER TABLE
+
+=== #51 (line 52)
+SELECT * FROM r1;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23) | d (int4 23)
+tag: SELECT 0
+
+=== #52 (line 53)
+ALTER TABLE r ADD CONSTRAINT ck CHECK (c > 0);
+--
+tag: ALTER TABLE
+
+=== #53 (line 54)
+ALTER TABLE r1 DROP CONSTRAINT ck;
+--
+ERROR 42P16 cannot drop inherited constraint "ck" of relation "r1"
+
+=== #54 (line 55)
+ALTER TABLE r ALTER COLUMN d SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #55 (line 56)
+ALTER TABLE r1 ALTER COLUMN d DROP NOT NULL;
+--
+ERROR 42P16 column "d" is marked NOT NULL in parent table
+
+=== #56 (line 57)
+INSERT INTO r1 (a, d) VALUES (3, NULL);
+--
+ERROR 23502 null value in column "d" of relation "r1" violates not-null constraint
+
+=== #57 (line 58)
+ALTER TABLE r RENAME COLUMN d TO dd;
+--
+tag: ALTER TABLE
+
+=== #58 (line 59)
+SELECT dd FROM r1;
+--
+columns: dd (int4 23)
+tag: SELECT 0
+
+=== #59 (line 60)
+CREATE INDEX ri ON r (b);
+--
+tag: CREATE INDEX
+
+=== #60 (line 61)
+SELECT c.relname, c.relkind, c.relispartition FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pddl' ORDER BY c.relname;
+--
+columns: relname (name 19) | relkind (char 18) | relispartition (bool 16)
+row: h | p | f
+row: h1 | r | t
+row: l | p | f
+row: l1 | r | t
+row: l2 | r | t
+row: n | r | f
+row: r | p | f
+row: r1 | r | t
+row: r1_b_idx | i | t
+row: r2 | r | t
+row: r2_b_idx | i | t
+row: rd | r | t
+row: rd_b_idx | i | t
+row: ri | I | f
+row: rx | r | t
+row: rx_b_idx | i | t
+tag: SELECT 16
+
+=== #61 (line 62)
+DROP INDEX r1_b_idx;
+--
+ERROR 2BP01 cannot drop index r1_b_idx because index ri requires it
+
+=== #62 (line 63)
+SELECT i.inhrelid::regclass, i.inhparent::regclass, i.inhseqno, i.inhdetachpending FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pddl' ORDER BY i.inhrelid::regclass::text, i.inhparent::regclass::text;
+--
+columns: inhrelid (? 2205) | inhparent (? 2205) | inhseqno (int4 23) | inhdetachpending (bool 16)
+row: h1 | h | 1 | f
+row: l1 | l | 1 | f
+row: l2 | l | 1 | f
+row: r1 | r | 1 | f
+row: r1_b_idx | ri | 1 | f
+row: r2 | r | 1 | f
+row: r2_b_idx | ri | 1 | f
+row: rd | r | 1 | f
+row: rd_b_idx | ri | 1 | f
+row: rx | r | 1 | f
+row: rx_b_idx | ri | 1 | f
+tag: SELECT 11
+
+=== #63 (line 64)
+SELECT c.relname, pg_get_expr(c.relpartbound, c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pddl' AND c.relispartition AND c.relkind IN ('r', 'p') ORDER BY 1;
+--
+columns: relname (name 19) | pg_get_expr (text 25)
+row: h1 | FOR VALUES WITH (modulus 4, remainder 0)
+row: l1 | FOR VALUES IN ('a', 'b', NULL)
+row: l2 | FOR VALUES IN ('c')
+row: r1 | FOR VALUES FROM (1) TO (10)
+row: r2 | FOR VALUES FROM (10) TO (20)
+row: rd | DEFAULT
+row: rx | FOR VALUES FROM (MINVALUE) TO (1)
+tag: SELECT 7
+
+=== #64 (line 65)
+SELECT p.partrelid::regclass, p.partstrat, p.partnatts, p.partdefid::regclass, p.partattrs, pg_get_partkeydef(p.partrelid) FROM pg_partitioned_table p JOIN pg_class c ON c.oid = p.partrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pddl' ORDER BY c.relname;
+--
+columns: partrelid (? 2205) | partstrat (char 18) | partnatts (int2 21) | partdefid (? 2205) | partattrs (? 22) | pg_get_partkeydef (text 25)
+row: h | h | 1 | - | 1 | HASH (a)
+row: l | l | 1 | - | 2 | LIST (b)
+row: r | r | 1 | rd | 1 | RANGE (a)
+tag: SELECT 3
+
+=== #65 (line 66)
+SELECT pg_get_partition_constraintdef('r1'::regclass), pg_get_partition_constraintdef('rd'::regclass);
+--
+columns: pg_get_partition_constraintdef (text 25) | pg_get_partition_constraintdef (text 25)
+row: "((a IS NOT NULL) AND (a >= 1) AND (a < 10))" | "(NOT ((a IS NOT NULL) AND ((a < 1) OR ((a >= 1) AND (a < 10)) OR ((a >= 10) AND (a < 20)))))"
+tag: SELECT 1
+
+=== #66 (line 67)
+SELECT pg_get_partition_constraintdef('l1'::regclass), pg_get_partition_constraintdef('l2'::regclass);
+--
+columns: pg_get_partition_constraintdef (text 25) | pg_get_partition_constraintdef (text 25)
+row: "((b IS NULL) OR (b = ANY (ARRAY['a'::text, 'b'::text])))" | "((b IS NOT NULL) AND (b = 'c'::text))"
+tag: SELECT 1
+
+=== #67 (line 68)
+SELECT pg_get_partition_constraintdef('r'::regclass), pg_get_partition_constraintdef('n'::regclass);
+--
+columns: pg_get_partition_constraintdef (text 25) | pg_get_partition_constraintdef (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #68 (line 69)
+SELECT * FROM pg_partition_tree('r');
+--
+columns: relid (? 2205) | parentrelid (? 2205) | isleaf (bool 16) | level (int4 23)
+row: r | NULL | f | 0
+row: r1 | r | t | 1
+row: r2 | r | t | 1
+row: rx | r | t | 1
+row: rd | r | t | 1
+tag: SELECT 5
+
+=== #69 (line 70)
+SELECT * FROM pg_partition_tree('n');
+--
+columns: relid (? 2205) | parentrelid (? 2205) | isleaf (bool 16) | level (int4 23)
+tag: SELECT 0
+
+=== #70 (line 71)
+SELECT * FROM pg_partition_ancestors('r1');
+--
+columns: relid (? 2205)
+row: r1
+row: r
+tag: SELECT 2
+
+=== #71 (line 72)
+SELECT pg_partition_root('r1'), pg_partition_root('r'), pg_partition_root('n');
+--
+columns: pg_partition_root (? 2205) | pg_partition_root (? 2205) | pg_partition_root (? 2205)
+row: r | r | NULL
+tag: SELECT 1
+
+=== #72 (line 73)
+CREATE TABLE at (a int, b text, c int DEFAULT 7, dd int DEFAULT 5);
+--
+tag: CREATE TABLE
+
+=== #73 (line 74)
+ALTER TABLE r DETACH PARTITION at;
+--
+ERROR 42P01 relation "at" is not a partition of relation "r"
+
+=== #74 (line 75)
+ALTER TABLE r ATTACH PARTITION at FOR VALUES FROM (30) TO (40);
+--
+ERROR 42804 column "dd" in child table must be marked NOT NULL
+
+=== #75 (line 76)
+ALTER TABLE at ALTER COLUMN dd SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #76 (line 77)
+ALTER TABLE r ATTACH PARTITION at FOR VALUES FROM (30) TO (40);
+--
+ERROR 42804 child table is missing constraint "ck"
+
+=== #77 (line 78)
+ALTER TABLE at ADD CONSTRAINT ck CHECK (c > 0);
+--
+tag: ALTER TABLE
+
+=== #78 (line 79)
+INSERT INTO at VALUES (50, 'x');
+--
+tag: INSERT 0 1
+
+=== #79 (line 80)
+ALTER TABLE r ATTACH PARTITION at FOR VALUES FROM (30) TO (40);
+--
+ERROR 23514 partition constraint of relation "at" is violated by some row
+
+=== #80 (line 81)
+UPDATE at SET a = 35;
+--
+tag: UPDATE 1
+
+=== #81 (line 82)
+ALTER TABLE r ATTACH PARTITION at FOR VALUES FROM (30) TO (40);
+--
+tag: ALTER TABLE
+
+=== #82 (line 83)
+SELECT tableoid::regclass, * FROM r;
+--
+columns: tableoid (? 2205) | a (int4 23) | b (text 25) | c (int4 23) | dd (int4 23)
+row: at | 35 | x | 7 | 5
+tag: SELECT 1
+
+=== #83 (line 84)
+SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indrelid IN ('at'::regclass, 'r'::regclass) ORDER BY indexrelid::regclass::text;
+--
+columns: indexrelid (? 2205) | indisvalid (bool 16)
+row: at_b_idx | t
+row: ri | t
+tag: SELECT 2
+
+=== #84 (line 85)
+CREATE TABLE ax (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #85 (line 86)
+ALTER TABLE r ATTACH PARTITION ax FOR VALUES FROM (50) TO (60);
+--
+ERROR 42804 child table is missing column "c"
+
+=== #86 (line 87)
+CREATE TABLE ay (a int, b text, c int, dd int NOT NULL, e int);
+--
+tag: CREATE TABLE
+
+=== #87 (line 88)
+ALTER TABLE r ATTACH PARTITION ay FOR VALUES FROM (50) TO (60);
+--
+ERROR 42804 table "ay" contains column "e" not found in parent "r"
+
+=== #88 (line 89)
+CREATE TABLE az (a int, b varchar, c int, dd int NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #89 (line 90)
+ALTER TABLE r ATTACH PARTITION az FOR VALUES FROM (50) TO (60);
+--
+ERROR 42804 child table "az" has different type for column "b"
+
+=== #90 (line 91)
+ALTER TABLE r DETACH PARTITION at;
+--
+tag: ALTER TABLE
+
+=== #91 (line 92)
+SELECT a FROM r;
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #92 (line 93)
+SELECT a, b FROM at;
+--
+columns: a (int4 23) | b (text 25)
+row: 35 | x
+tag: SELECT 1
+
+=== #93 (line 94)
+SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indrelid = 'at'::regclass;
+--
+columns: indexrelid (? 2205) | indisvalid (bool 16)
+row: at_b_idx | t
+tag: SELECT 1
+
+=== #94 (line 95)
+INSERT INTO r (a) VALUES (45);
+--
+tag: INSERT 0 1
+
+=== #95 (line 96)
+CREATE TABLE rn PARTITION OF r FOR VALUES FROM (40) TO (50);
+--
+ERROR 23514 updated partition constraint for default partition "rd" would be violated by some row
+
+=== #96 (line 97)
+DROP TABLE rd;
+--
+tag: DROP TABLE
+
+=== #97 (line 98)
+INSERT INTO r (a) VALUES (45);
+--
+ERROR 23514 no partition of relation "r" found for row
+
+=== #98 (line 99)
+CREATE TABLE sub PARTITION OF r FOR VALUES FROM (100) TO (200) PARTITION BY LIST (b);
+--
+tag: CREATE TABLE
+
+=== #99 (line 100)
+CREATE TABLE sub1 PARTITION OF sub FOR VALUES IN ('x');
+--
+tag: CREATE TABLE
+
+=== #100 (line 101)
+SELECT * FROM pg_partition_tree('r');
+--
+columns: relid (? 2205) | parentrelid (? 2205) | isleaf (bool 16) | level (int4 23)
+row: r | NULL | f | 0
+row: r1 | r | t | 1
+row: r2 | r | t | 1
+row: rx | r | t | 1
+row: sub | r | f | 1
+row: sub1 | sub | t | 2
+tag: SELECT 6
+
+=== #101 (line 102)
+SELECT * FROM pg_partition_ancestors('sub1');
+--
+columns: relid (? 2205)
+row: sub1
+row: sub
+row: r
+tag: SELECT 3
+
+=== #102 (line 103)
+SELECT pg_get_partition_constraintdef('sub1'::regclass);
+--
+columns: pg_get_partition_constraintdef (text 25)
+row: "((a IS NOT NULL) AND (a >= 100) AND (a < 200) AND (b IS NOT NULL) AND (b = 'x'::text))"
+tag: SELECT 1
+
+=== #103 (line 104)
+CREATE TABLE o PARTITION OF r (a NOT NULL, b DEFAULT 'zz', CONSTRAINT oc CHECK (a > 0)) FOR VALUES FROM (300) TO (400);
+--
+tag: CREATE TABLE
+
+=== #104 (line 105)
+CREATE TABLE ox PARTITION OF r (zz NOT NULL) FOR VALUES FROM (400) TO (500);
+--
+ERROR 42703 column "zz" does not exist
+
+=== #105 (line 106)
+INSERT INTO o (a) VALUES (301);
+--
+tag: INSERT 0 1
+
+=== #106 (line 107)
+INSERT INTO r (a) VALUES (302);
+--
+tag: INSERT 0 1
+
+=== #107 (line 108)
+SELECT tableoid::regclass, a, b, c, dd FROM r ORDER BY a;
+--
+columns: tableoid (? 2205) | a (int4 23) | b (text 25) | c (int4 23) | dd (int4 23)
+row: o | 301 | zz | 7 | 5
+row: o | 302 | NULL | 7 | 5
+tag: SELECT 2
+
+=== #108 (line 109)
+DROP TABLE r1;
+--
+tag: DROP TABLE
+
+=== #109 (line 110)
+SELECT count(*) FROM pg_partition_tree('r');
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #110 (line 111)
+TRUNCATE ONLY r;
+--
+ERROR 42809 cannot truncate only a partitioned table
+
+=== #111 (line 112)
+TRUNCATE r;
+--
+tag: TRUNCATE TABLE
+
+=== #112 (line 113)
+SELECT count(*) FROM r;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #113 (line 114)
+DROP TABLE r;
+--
+tag: DROP TABLE
+
+=== #114 (line 115)
+SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pddl' AND c.relkind IN ('r', 'p') ORDER BY 1;
+--
+columns: relname (name 19)
+row: at
+row: ax
+row: ay
+row: az
+row: h
+row: h1
+row: l
+row: l1
+row: l2
+row: n
+tag: SELECT 10
+
+=== #115 (line 116)
+CREATE TABLE cc (a int) PARTITION BY LIST (a);
+--
+tag: CREATE TABLE
+
+=== #116 (line 117)
+CREATE TABLE cc1 PARTITION OF cc FOR VALUES IN (1);
+--
+tag: CREATE TABLE
+
+=== #117 (line 118)
+CREATE TABLE cc2 PARTITION OF cc DEFAULT;
+--
+tag: CREATE TABLE
+
+=== #118 (line 119)
+CREATE INDEX CONCURRENTLY ON cc (a);
+--
+ERROR 0A000 cannot create index on partitioned table "cc" concurrently
+
+=== #119 (line 120)
+ALTER TABLE cc DETACH PARTITION cc1 CONCURRENTLY;
+--
+ERROR 55000 cannot detach partitions concurrently when a default partition exists
+
+=== #120 (line 121)
+DROP TABLE cc2;
+--
+tag: DROP TABLE
+
+=== #121 (line 122)
+ALTER TABLE cc DETACH PARTITION cc1 CONCURRENTLY;
+--
+tag: ALTER TABLE
+
+=== #122 (line 123)
+SELECT relname, relispartition FROM pg_class WHERE relname LIKE 'cc%' ORDER BY 1;
+--
+columns: relname (name 19) | relispartition (bool 16)
+row: cc | f
+row: cc1 | f
+tag: SELECT 2
+
+=== #123 (line 124)
+DROP TABLE cc, cc1;
+--
+tag: DROP TABLE
+
+=== #124 (line 125)
+CREATE TABLE gk (a int, g int GENERATED ALWAYS AS (a + 1) STORED) PARTITION BY RANGE ((g + 1));
+--
+ERROR 42P17 cannot use generated column in partition key [position 87]
+
+=== #125 (line 126)
+CREATE TABLE gk (a int) PARTITION BY RANGE ((generate_series(1, a)));
+--
+ERROR 0A000 set-returning functions are not allowed in partition key expressions
+
+=== #126 (line 128)
+-- setup
+DROP SCHEMA pddl CASCADE;
+--
+(setup: output not checked)

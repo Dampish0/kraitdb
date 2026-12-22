@@ -90,6 +90,11 @@ impl Engine {
                 let first = sql::TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None, system_columns:0, known: Vec::new(), only: false };
                 query.from.push(sql::FromItem { first, joins: Vec::new() });
                 let table = self.lookup(name)?;
+                if table.part.key.is_some() {
+                    let mut e = SqlError::new("42809",format!("cannot copy from partitioned table \"{}\"",table.name));
+                    e.hint = Some("Try the COPY (SELECT ...) TO variant.".to_string());
+                    return Err(e);
+                }
                 if let Some(list) = list {
                     let mut seen = BTreeSet::new();
                     for id in list {
