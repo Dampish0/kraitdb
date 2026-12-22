@@ -110,7 +110,11 @@ impl<'a> Session<'a> {
     }
 
     fn statement(&mut self, text: &str) -> Result<(Rows, Vec<String>), SqlError> {
-        let turn: Option<&mut dyn Turn> = match &mut self.turn { Some(t) => Some(&mut **t), None => None };
+        // Code called from an exception block can't end its transaction.
+        let turn: Option<&mut dyn Turn> = match &mut self.turn {
+            Some(t) if self.guard.subtransactions == 0 => Some(&mut **t),
+            _ => None,
+        };
         match sql::parse(text)?.pop() {
             Some(Statement::Call(e)) => {
                 self.db.settings.note_query();
@@ -182,7 +186,9 @@ impl Engine {
                 _ => None,
             });
             let source = named.or_else(|| sources.get(i));
-            targets.push(source.and_then(|s| self.variable(s)).ok_or_else(|| {
+            // A variable of another type would need a cast, and isn't a target.
+            let target = source.and_then(|s| self.variable(s)).filter(|(_,ty)| a.declared.poly != 0 || ty.map_or(true,|oid| oid == a.ty.oid()));
+            targets.push(target.map(|(name,_)| name).ok_or_else(|| {
                 let label = if a.name.is_empty() { i.saturating_add(1).to_string() } else { format!("\"{}\"", a.name) };
                 SqlError::new("42601", format!("procedure parameter {} is an output parameter but corresponding argument is not writable", label))
             })?);
@@ -191,15 +197,21 @@ impl Engine {
         Ok((Rows { columns, count: rows.len(), rows }, targets))
     }
 
-    /// The name of the PL/pgSQL variable, or field of one, that `e` is.
-    fn variable(&self, e: &sql::Expr) -> Option<String> {
+    /// The name of the PL/pgSQL variable, or field of one, that `e` is, and
+    /// the OID of its type.
+    fn variable(&self, e: &sql::Expr) -> Option<(String,Option<u32>)> {
         let name = match &e.kind {
             ExprKind::Column { table: Some(t), name } => format!("{}.{}", t, name),
             ExprKind::Column { table: None, name } => name.clone(),
             ExprKind::Param(n) => format!("${}", n),
             _ => return None,
         };
-        if matches!(e.kind, ExprKind::Param(_)) || self.locals.contains(&name) { Some(name) } else { None }
+        let place = match &e.kind {
+            ExprKind::Param(n) => Some((*n as usize).checked_sub(1)?),
+            _ => Some(self.locals.iter().position(|l| l == &name)?),
+        };
+        let ty = place.and_then(|i| self.params.as_ref()?.oid(i));
+        Some((name,ty))
     }
 
     /// Whether `statement` may end transactions, if the server lets it.

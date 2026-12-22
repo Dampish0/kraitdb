@@ -201,8 +201,7 @@ impl Engine {
         }
         if command == "SAVEPOINT" {
             let mark = self.tx()?.mark();
-            let mut timing = self.timing.clone();
-            timing.entered = exclusion::enter(self);
+            let timing = self.timing.moment(exclusion::enter(self));
             let marks = (self.temporary.cursors.mark(),self.temporary.signals.mark());
             self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing,marks));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
@@ -218,10 +217,9 @@ impl Engine {
         self.savepoints.truncate(i.saturating_add(1));
         self.temporary.cursors.rewind(cursors);
         self.temporary.signals.rewind(signals);
-        let entered = timing.entered;
-        self.timing = timing;
+        self.timing.rewind(&timing);
         // Work after ROLLBACK TO is still inside the savepoint.
-        exclusion::leave(self,entered,None);
+        exclusion::leave(self,timing.exclusion,None);
         self.settings = settings;
         self.settings.start()?;
         self.stale = true;

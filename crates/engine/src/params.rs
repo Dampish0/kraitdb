@@ -59,6 +59,11 @@ impl Parameters {
     pub(super) fn new(oids: Vec<u32>, values: Vec<Value>) -> Parameters {
         Parameters { oids: Mutex::new(oids), values }
     }
+
+    /// The type of `$i+1`.
+    pub(super) fn oid(&self, i: usize) -> Option<u32> {
+        self.oids.lock().unwrap_or_else(|e| e.into_inner()).get(i).copied()
+    }
 }
 
 /// Only relation definitions are needed for Parse. A client can prepare
