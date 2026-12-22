@@ -231,8 +231,9 @@ CASCADE, SET NULL and SET DEFAULT. DELETE actions may name a subset
 of columns for SET NULL or SET DEFAULT. Checks run at statement end.
 PRIMARY KEY, UNIQUE, btree exclusion and foreign keys support DEFERRABLE
 and SET CONSTRAINTS. INITIALLY DEFERRED allows a transaction to repair a
-violation before COMMIT or SET CONSTRAINTS IMMEDIATE. Savepoints preserve
-the modes and pending checks. Deferrable unique and exclusion checks
+violation before COMMIT or SET CONSTRAINTS IMMEDIATE. Rows that functions,
+procedures and triggers write are checked in the same way. Savepoints and
+exception blocks preserve the modes and pending checks. Deferrable unique and exclusion checks
 scan the affected table under the writer reservation. Deferred foreign
 keys recheck only keys touched by writes or parent removals. RESTRICT and cascading actions run immediately.
 UNIQUE NULLS NOT DISTINCT compares NULLs as equal. EXCLUDE supports

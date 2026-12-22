@@ -412,7 +412,10 @@ impl Cursor<'_> {
                 }
                 Ok(Op::End(commit, chain))
             }
-            "call" | "do" if !matches!(self.word(1), ":" | "=" | "[" | ".") => Ok(Op::Call(self.until(&[";"]))),
+            "call" | "do" if !matches!(self.word(1), ":" | "=" | "[" | ".") => {
+                let text = self.until(&[";","into"]);
+                if self.word(0) == "into" { Err(self.bad()) } else { Ok(Op::Call(text)) }
+            }
             _ if matches!(self.word(1), ":" | "=" | "." | "[") => {
                 let target = self.qualified()?;
                 let mut subs = Vec::new();

@@ -125,6 +125,21 @@ Known differences, kept out of those files:
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
 
+## Two-phase commit
+
+[`PREPARE TRANSACTION`](mvcc.md#two-phase-commit), `COMMIT PREPARED` and
+`ROLLBACK PREPARED` work with `max_prepared_transactions` above 0.
+
+| Case | PostgreSQL 17 | rattleDB |
+|---|---|---|
+| `PREPARE TRANSACTION` after DDL | accepted | 0A000, and rolls back |
+| A prepared transaction that fired a trigger, or ran `COPY FROM`, `TRUNCATE` or `MERGE` | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
+| Such a transaction's `xmin` after COMMIT PREPARED | `pg_prepared_xacts.transaction` | a newer ID |
+| A prepared transaction that wrote rows, then DDL, VACUUM FULL or a serialized write of the database | waits only on the tables it uses | waits for any table |
+| SSI conflicts of a prepared serializable transaction after a restart | still checked | forgotten; its row locks remain |
+| A standby read of a table a prepared transaction truncated | waits for its lock | reads the committed rows |
+| `DROP DATABASE` of one with prepared transactions and other sessions | names both in DETAIL | reports the sessions first |
+
 ## Concurrent transactions
 
 [Private writers](mvcc.md) use the committed statement cut in READ

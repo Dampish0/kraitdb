@@ -1017,6 +1017,7 @@ impl Engine {
         child.cancel = self.cancel.clone();
         child.stack = stack;
         child.event = self.event.clone();
+        child.timing = self.timing.share();
         child.runtime = self.runtime.clone();
         child.edits = self.edits;
         child.reading.nested = self.reading.nested;
@@ -1340,13 +1341,11 @@ impl Engine {
                 let plan = self.plan(s,None,None)?;
                 return self.spi_select(&plan);
             }
-            Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
-            Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
-                return Err(SqlError::new("0A000", match procedures::control(stmt) {
-                    Some(tag) if self.sql_arguments => format!("{} is not allowed in an SQL function",tag),
-                    _ => "unsupported transaction command in PL/pgSQL".to_string(),
-                })),
             _ => {}
+        }
+        if let Some(tag) = procedures::control(stmt) {
+            return Err(SqlError::new("0A000",if self.sql_arguments { format!("{} is not allowed in an SQL function",tag) }
+                else { "unsupported transaction command in PL/pgSQL".to_string() }));
         }
         self.advance()?;
         let result = self.run(stmt)?;
@@ -1368,7 +1367,8 @@ impl Engine {
             }
         }
         r.count = result.tag.split_whitespace().last().and_then(|s| s.parse().ok()).unwrap_or(r.rows.len());
-        for n in result.notices { self.notice(n.severity, n.error); }
+        // A routine always runs inside of a transaction, so that's no news.
+        for n in result.notices.into_iter().filter(|n| n.error.code != "25P01") { self.notice(n.severity, n.error); }
         Ok(r)
     }
 
@@ -1447,7 +1447,7 @@ impl Engine {
 impl Spi for Engine {
     fn portal(&mut self) { self.temporary.cursors.count_unnamed(); }
 
-    type Mark = (store::Mark, Settings, (Option<u64>,u64), (u64, signals::Mark));
+    type Mark = (store::Mark, Settings, constraints::Moment, (u64, signals::Mark));
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1507,11 +1507,12 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self),(self.temporary.cursors.mark(),self.temporary.signals.mark()))) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),self.timing.moment(exclusion::enter(self)),(self.temporary.cursors.mark(),self.temporary.signals.mark()))) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
         // The handler continues outside the exception block.
-        exclusion::leave(self,mark.2,mark.2.0);
+        self.timing.rewind(&mark.2);
+        exclusion::leave(self,mark.2.exclusion,mark.2.exclusion.0);
         self.settings = mark.1;
         self.temporary.cursors.rewind((mark.3).0);
         self.temporary.signals.rewind((mark.3).1);

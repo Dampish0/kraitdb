@@ -101,6 +101,40 @@ publication. A failed connection drops the batch and undoes its writes.
 The installer releases the gate before synchronous replication waits.
 Backup boundaries, standby replay and promotion use the same gate.
 
+## Two-phase commit
+
+`PREPARE TRANSACTION 'gid'` does everything COMMIT does up to the
+install: deferred constraints and triggers fire, a private write set is
+validated, and a serializable transaction passes its SSI checks. It then
+writes one durable record (see [the catalog](catalog.md)) in a small
+store transaction of its own: the gid, owner, database, time,
+transaction ID, the logical log of the write set and the locks held. The
+session is outside the transaction afterwards. `COMMIT PREPARED` replays
+the log into a store transaction, deletes the record in that same
+transaction and publishes it as an ordinary commit, so a crash, a standby
+or a restored backup sees either the record or its effects.
+`ROLLBACK PREPARED` deletes the record. The locks are released after
+either. Both need the owner or a superuser, connected to the database of
+the record. A standby shows records and cannot finish them.
+
+Nothing of a prepared transaction is in the heap, so no other transaction
+sees it, and the rows its log names by TID stay where they are because it
+holds their row locks. The records are read and their locks taken before
+the server accepts connections, and again when a standby is promoted.
+
+A transaction on the private path keeps its log as it is. One that went
+to the serialized path (a trigger fired, `COPY FROM`, `MERGE`, `TRUNCATE`) has its
+physical changes undone at PREPARE and keeps the same logical log, built
+from its command journal. It holds exclusive writer admission until it
+is finished, so every other writer of the database waits. It also gets a
+new transaction ID at COMMIT PREPARED: the rows' `xmin` differs from
+`pg_prepared_xacts.transaction`. A transaction that changed definitions
+cannot be prepared (`0A000`).
+
+Serializable predicate locks are kept in memory. After a restart a
+prepared serializable transaction keeps its row and table locks, but new
+serializable transactions no longer check conflicts against its reads.
+
 ## Snapshot bridge
 
 There is no durable format change. A quiescent startup scan gives each

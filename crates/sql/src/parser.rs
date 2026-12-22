@@ -125,6 +125,14 @@ impl<'a> Parser<'a> {
         self.tokens.get(self.pos).unwrap_or(&self.eof)
     }
 
+    /// The global transaction identifier that ends a two-phase statement.
+    fn two_phase(&mut self, what: TwoPhase) -> Result<Statement, SqlError> {
+        let TokenKind::String(gid) = &self.peek().kind else { return Err(self.unexpected()); };
+        let gid = gid.clone();
+        self.bump();
+        Ok(Statement::TwoPhase(what, gid))
+    }
+
     fn peek_n(&self, n: usize) -> &Token {
         self.tokens.get(self.pos.saturating_add(n)).unwrap_or(&self.eof)
     }
@@ -590,6 +598,11 @@ impl<'a> Parser<'a> {
             "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
+            "prepare" if self.keyword_n(1) == Some("transaction") && matches!(self.peek_n(2).kind, TokenKind::String(_)) => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Prepare)
+            }
             "prepare" => {
                 self.bump();
                 let name = self.col_id()?.name;
@@ -760,6 +773,16 @@ impl<'a> Parser<'a> {
                     }));
                 }
                 Ok(begin)
+            }
+            "commit" if self.keyword_n(1) == Some("prepared") => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Commit)
+            }
+            "rollback" if self.keyword_n(1) == Some("prepared") => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Rollback)
             }
             "commit" | "end" => {
                 self.bump();

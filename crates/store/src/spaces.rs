@@ -257,7 +257,7 @@ impl Txn {
         self.put_row(&db, &mut s, partition, key, old, value)
     }
 
-    fn put_row(&mut self, db: &Shared, s: &mut State, partition: u32, key: u32, old: Option<Tid>, value: &[u8])
+    pub(crate) fn put_row(&mut self, db: &Shared, s: &mut State, partition: u32, key: u32, old: Option<Tid>, value: &[u8])
         -> Result<(), SqlError> {
         self.touched(partition);
         self.edit(db, s, SYSTEM, SYSTEM, old, Some(&catalog_row(partition, key, value)))?;

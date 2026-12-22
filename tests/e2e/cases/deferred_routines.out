@@ -1,0 +1,468 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA defr;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path = defr;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE d(a int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE e(a int CONSTRAINT e_fk REFERENCES d DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE u(a int CONSTRAINT u_key UNIQUE DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE FUNCTION f(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN INSERT INTO e VALUES (n); RETURN n; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 8)
+CREATE FUNCTION s(n int) RETURNS int LANGUAGE sql AS $$ INSERT INTO e VALUES (n) RETURNING a $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 9)
+CREATE FUNCTION twice(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN INSERT INTO u VALUES (n),(n); RETURN n; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 10)
+CREATE FUNCTION outer_f(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN f(n); END $$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 11)
+SELECT f(1);
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #11 (line 12)
+SELECT s(2);
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #12 (line 13)
+SELECT twice(3);
+--
+ERROR 23505 duplicate key value violates unique constraint "u_key" [DETAIL: Key (a)=(3) already exists.]
+
+=== #13 (line 14)
+SELECT outer_f(4);
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #14 (line 15)
+DO $$ BEGIN PERFORM f(5); END $$;
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #15 (line 16)
+DO $$ BEGIN INSERT INTO e VALUES (6); END $$;
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #16 (line 17)
+SELECT (SELECT count(*) FROM e), (SELECT count(*) FROM u);
+--
+columns: count (int8 20) | count (int8 20)
+row: 0 | 0
+tag: SELECT 1
+
+=== #17 (line 18)
+CREATE FUNCTION mend(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN INSERT INTO e VALUES (n); INSERT INTO d VALUES (n); RETURN n; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #18 (line 19)
+SELECT mend(10);
+--
+columns: mend (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #19 (line 20)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #20 (line 21)
+SELECT f(11);
+--
+columns: f (int4 23)
+row: 11
+tag: SELECT 1
+transaction status: T
+
+=== #21 (line 22)
+INSERT INTO d VALUES (11);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #22 (line 23)
+COMMIT;
+--
+tag: COMMIT
+
+=== #23 (line 24)
+SELECT * FROM e ORDER BY a;
+--
+columns: a (int4 23)
+row: 10
+row: 11
+tag: SELECT 2
+
+=== #24 (line 25)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 26)
+SELECT f(12);
+--
+columns: f (int4 23)
+row: 12
+tag: SELECT 1
+transaction status: T
+
+=== #26 (line 27)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+transaction status: E
+
+=== #27 (line 28)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #28 (line 29)
+CREATE FUNCTION now_all() RETURNS int LANGUAGE plpgsql AS $$ BEGIN SET CONSTRAINTS ALL IMMEDIATE; RETURN 1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #29 (line 30)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 31)
+INSERT INTO e VALUES (13);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #31 (line 32)
+SELECT now_all();
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+transaction status: E
+
+=== #32 (line 33)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #33 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #34 (line 35)
+SELECT now_all();
+--
+columns: now_all (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #35 (line 36)
+INSERT INTO e VALUES (14);
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+transaction status: E
+
+=== #36 (line 37)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #37 (line 38)
+SELECT now_all();
+--
+columns: now_all (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #38 (line 39)
+DO $$ BEGIN SET CONSTRAINTS ALL IMMEDIATE; END $$;
+--
+tag: DO
+
+=== #39 (line 40)
+DO $$ BEGIN SET LOCAL work_mem = '1MB'; END $$;
+--
+tag: DO
+
+=== #40 (line 42)
+DO $$ BEGIN INSERT INTO e VALUES (15); BEGIN INSERT INTO d VALUES (15); SET CONSTRAINTS ALL IMMEDIATE; RAISE EXCEPTION 'undo'; EXCEPTION WHEN raise_exception THEN RAISE NOTICE '%', sqlerrm; END; END $$;
+--
+notice: NOTICE 00000 undo
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #41 (line 43)
+DO $$ BEGIN BEGIN INSERT INTO e VALUES (16); PERFORM f(17); RAISE EXCEPTION 'undo'; EXCEPTION WHEN raise_exception THEN NULL; END; END $$;
+--
+tag: DO
+
+=== #42 (line 44)
+DO $$ BEGIN BEGIN SET CONSTRAINTS ALL IMMEDIATE; RAISE EXCEPTION 'undo'; EXCEPTION WHEN raise_exception THEN NULL; END; INSERT INTO e VALUES (18); INSERT INTO d VALUES (18); END $$;
+--
+tag: DO
+
+=== #43 (line 45)
+DO $$ BEGIN INSERT INTO e VALUES (19); BEGIN SET CONSTRAINTS ALL IMMEDIATE; EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE '%', sqlerrm; END; INSERT INTO d VALUES (19); END $$;
+--
+notice: NOTICE 00000 insert or update on table "e" violates foreign key constraint "e_fk"
+tag: DO
+
+=== #44 (line 46)
+SELECT * FROM e ORDER BY a;
+--
+columns: a (int4 23)
+row: 10
+row: 11
+row: 18
+row: 19
+tag: SELECT 4
+
+=== #45 (line 47)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #46 (line 48)
+SELECT f(20);
+--
+columns: f (int4 23)
+row: 20
+tag: SELECT 1
+transaction status: T
+
+=== #47 (line 49)
+SAVEPOINT x;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #48 (line 50)
+INSERT INTO d VALUES (20);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #49 (line 51)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #50 (line 52)
+ROLLBACK TO x;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #51 (line 53)
+COMMIT;
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #52 (line 54)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #53 (line 55)
+SAVEPOINT x;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #54 (line 56)
+SELECT f(21);
+--
+columns: f (int4 23)
+row: 21
+tag: SELECT 1
+transaction status: T
+
+=== #55 (line 57)
+ROLLBACK TO x;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #56 (line 58)
+COMMIT;
+--
+tag: COMMIT
+
+=== #57 (line 59)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #58 (line 60)
+SAVEPOINT x;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #59 (line 61)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #60 (line 62)
+ROLLBACK TO x;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #61 (line 63)
+SELECT mend(22);
+--
+columns: mend (int4 23)
+row: 22
+tag: SELECT 1
+transaction status: T
+
+=== #62 (line 64)
+COMMIT;
+--
+tag: COMMIT
+
+=== #63 (line 66)
+CREATE TABLE t(a int);
+--
+tag: CREATE TABLE
+
+=== #64 (line 67)
+CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO e VALUES (NEW.a); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #65 (line 68)
+CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION tf();
+--
+tag: CREATE TRIGGER
+
+=== #66 (line 69)
+INSERT INTO t VALUES (22),(30);
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #67 (line 70)
+INSERT INTO t VALUES (22),(22);
+--
+tag: INSERT 0 2
+
+=== #68 (line 71)
+CREATE FUNCTION gone(n int) RETURNS void LANGUAGE sql AS $$ DELETE FROM d WHERE a = n $$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 72)
+SELECT gone(22);
+--
+ERROR 23503 update or delete on table "d" violates foreign key constraint "e_fk" on table "e"
+
+=== #70 (line 73)
+SELECT count(*) FROM t;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #71 (line 74)
+SELECT * FROM e ORDER BY a;
+--
+columns: a (int4 23)
+row: 10
+row: 11
+row: 18
+row: 19
+row: 22
+row: 22
+row: 22
+tag: SELECT 7
+
+=== #72 (line 76)
+CREATE PROCEDURE p(n int) LANGUAGE plpgsql AS $$ BEGIN INSERT INTO e VALUES (n); COMMIT; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #73 (line 77)
+CALL p(40);
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #74 (line 78)
+CALL p(22);
+--
+tag: CALL
+
+=== #75 (line 79)
+CREATE PROCEDURE q() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO e VALUES (41); INSERT INTO d VALUES (41); COMMIT; INSERT INTO e VALUES (42); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #76 (line 80)
+CALL q();
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_fk"
+
+=== #77 (line 81)
+SELECT * FROM e ORDER BY a;
+--
+columns: a (int4 23)
+row: 10
+row: 11
+row: 18
+row: 19
+row: 22
+row: 22
+row: 22
+row: 22
+row: 41
+tag: SELECT 9
+
+=== #78 (line 82)
+DROP SCHEMA defr CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 14 other objects
+tag: DROP SCHEMA

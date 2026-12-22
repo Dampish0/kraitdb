@@ -128,6 +128,7 @@ impl Shared {
         // Every database is loaded at start, so a login never waits for
         // the installer to read a catalog.
         shared.sync(&list, true)?;
+        shared.restore_prepared()?;
         Ok(shared)
     }
 
@@ -311,7 +312,8 @@ impl Shared {
             self.rebuild_space(&space)?;
         }
         let list = self.root.lock().schema.databases();
-        self.sync(&list, false)
+        self.sync(&list, false)?;
+        self.restore_prepared()
     }
 
     pub(super) fn rebuild_space(&self, space: &Space) -> Result<(),SqlError> {

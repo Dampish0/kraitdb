@@ -46,6 +46,23 @@ pub(super) fn pair(rel: u32, spec: &Spec, key: &[Value], tid: Tid, restore: bool
     Ok(bytes)
 }
 
+/// Relation, address, whether the edit added the pair, and the key.
+pub(super) type PairEdit = (u32, Tid, bool, Vec<Value>);
+
+/// Read back an undo payload that `pair` wrote.
+pub(super) fn parse_pair(bytes: &[u8]) -> Result<PairEdit, SqlError> {
+    let mut input = Input(bytes);
+    let added = match input.byte()? { 3 => true, 4 => false, _ => return Err(corrupt()) };
+    let rel = input.word()?;
+    let tid = (input.word()?, input.short()?);
+    input.byte()?;
+    for _ in 0..input.byte()? {
+        input.word()?;
+        input.byte()?;
+    }
+    Ok((rel, tid, added, decode_row(input.0)?))
+}
+
 pub(super) fn relation(bytes: &[u8]) -> Result<u32, SqlError> {
     let mut input = Input(bytes);
     if !matches!(input.byte()?, 3 | 4) { return Err(corrupt()); }

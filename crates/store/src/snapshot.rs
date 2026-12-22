@@ -397,6 +397,27 @@ impl SnapshotGuard {
         self.0.image.rows.get(&rel)?.get(&tid).map(|r| r.0)
     }
 
+    /// The addresses of the rows of `rel` whose identities, as (generation,
+    /// slot), are in `wanted`, each with the value given there.
+    pub(crate) fn places(&self, rel: u32, wanted: &BTreeMap<(u64,u64),u8>) -> Vec<(Tid,u8)> {
+        let Some(rows) = self.0.image.rows.get(&rel) else { return Vec::new(); };
+        rows.entries().filter_map(|(tid,row)| wanted.get(&(row.0.generation,row.0.slot)).map(|m| (*tid,*m))).collect()
+    }
+
+    /// The encoded keys under which `index` holds the rows at `tids`.
+    pub(crate) fn keys_of(&self, index: u32, tids: &BTreeSet<Tid>) -> Vec<(Tid,Vec<u8>)> {
+        let Some(index) = self.0.image.indexes.get(&index) else { return Vec::new(); };
+        index.pairs.entries().filter(|((_,tid),_)| tids.contains(tid)).map(|((key,tid),_)| (*tid,key.clone())).collect()
+    }
+
+    /// The address that `index` holds under the encoded key.
+    pub(crate) fn key_tid(&self, index: u32, key: &[u8]) -> Option<Tid> {
+        let pairs = &self.0.image.indexes.get(&index)?.pairs;
+        let start = pairs.page(&(key.to_vec(),(0,0)));
+        pairs.0.iter().skip(start).flat_map(|p| p.items.iter()).map(|((k,tid),_)| (k,*tid))
+            .find(|(k,_)| k.as_slice() >= key).filter(|(k,_)| k.as_slice() == key).map(|(_,tid)| tid)
+    }
+
     /// A new meter for one transaction's private write set.
     pub(crate) fn private_meter(&self) -> Arc<Meter> {
         Arc::new(Meter { parent: Some(self.0.image.private.clone()), ..Meter::default() })

@@ -9,6 +9,10 @@ mod spaces;
 pub mod locks;
 pub mod ssi;
 mod private;
+mod prepared;
+mod prepared_codec;
+pub use prepared::{export_locks, Claim, Info as PreparedInfo, Lock as PreparedLock, Log as PreparedLog, Record as PreparedRecord, Reservation};
+pub use private::Change;
 mod sequence;
 mod steps;
 pub use sequence::{Change as SequenceChange, Counter, Sequencer};
@@ -25,6 +29,7 @@ pub use codec::{decode_row, encode_row};
 pub use storage::Tid;
 pub use txn::{Mark, Txn};
 use spaces::Names;
+use codec::Input;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -111,6 +116,7 @@ struct Shared {
     checkpointer: Mutex<()>,
     /// The directory was initialized by this open.
     created: bool,
+    prepared: Mutex<prepared::Registry>,
 }
 
 impl Shared {
@@ -281,6 +287,7 @@ impl Store {
         let store = Store { inner: Arc::new(Shared {
             dir: dir.to_string(), options, managed, pool, wal, state: Mutex::new(state),
             available: Condvar::new(), checkpointer: Mutex::new(()), created: control.is_none(),
+            prepared: Mutex::default(),
         }), space: DEFAULT_SPACE };
         store.inner.sync_base()?;
         // Never admit a new writer until every deferred pair has been installed
