@@ -94,11 +94,11 @@ impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
         Schema(Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
-            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),literals:RefCell::new(None),
+            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),literals:RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)), zone_memo: Mutex::new(None),
             spaces: self.spaces.clone(), virtuals: self.virtuals.clone(), started: self.started,
-            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, counters: self.counters.share(), batch: RefCell::new(None), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false,
+            tables: self.tables.clone(), objects: self.objects.clone(), store: None, replication: None, reserved:self.reserved.clone(), admin: false, changed_catalog:false, counters: self.counters.share(), batch: RefCell::new(None), changes:RefCell::new(changes::Changes::default()),images:RefCell::default(),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false,
             runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(), locals: Vec::new(), sql_arguments: false, plans: Plans::default(),
             stale: false, dirty: false, params: None, cancel: None,
         })

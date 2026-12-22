@@ -286,17 +286,30 @@ impl<'a> Parser<'a> {
                 self.bump(); self.bump(); Some("sets")
             } else if matches!(self.keyword(),Some("rollup"|"cube")) && self.peek_n(1).kind == TokenKind::LParen {
                 if self.eat_kw("cube") { Some("cube") } else { self.bump(); Some("rollup") }
-            } else if self.is(&TokenKind::LParen) { Some("product") } else { None };
+            } else { None };
             let mut next = if let Some(kind) = nested {
                 self.expect(&TokenKind::LParen)?;
                 let v = if self.is(&TokenKind::RParen) { vec![Vec::new()] }
                     else { self.group_list(keys,kind,depth + 1)? };
                 self.expect(&TokenKind::RParen)?;
                 v
+            } else if self.is(&TokenKind::LParen) && self.peek_n(1).kind == TokenKind::RParen {
+                self.bump(); self.bump();
+                vec![Vec::new()]
             } else {
-                if keys.len() >= 512 { return Err(too_deep(self.start())); }
-                keys.push(self.expr()?);
-                vec![vec![keys.len().saturating_sub(1)]]
+                // `(a, b)` is a list of keys; `(a + b) / 2` is one.
+                let mut set = Vec::new();
+                let mut stack = vec![self.expr()?];
+                while let Some(mut e) = stack.pop() {
+                    if !matches!(&e.kind, ExprKind::Function { name, .. } if name == "row") || !self.opens(e.position) {
+                        if keys.len() >= 512 { return Err(too_deep(self.start())); }
+                        set.push(keys.len());
+                        keys.push(e);
+                    } else if let ExprKind::Function { args, .. } = &mut e.kind {
+                        stack.extend(std::mem::take(args).into_iter().rev());
+                    }
+                }
+                vec![set]
             };
             match mode {
                 "sets" => out.extend(next),
@@ -324,6 +337,12 @@ impl<'a> Parser<'a> {
         }
         if mode == "rollup" { out.reverse(); }
         Ok(out)
+    }
+
+    /// Whether a parenthesis starts at `position`.
+    fn opens(&self, position: usize) -> bool {
+        self.tokens.binary_search_by_key(&position, |t| t.start).ok()
+            .and_then(|i| self.tokens.get(i)).map_or(false, |t| t.kind == TokenKind::LParen)
     }
 
     /// The upper tier consumes only INTERSECT. Each tier folds to the left.

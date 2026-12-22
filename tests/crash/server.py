@@ -189,6 +189,12 @@ def objects(root):
                        low text generated always as (lib.slug(name)) stored);
                    create unique index pins_low on pins (lib.slug(name)) where lib.big(n);
                    create policy pins_read on pins using (lib.slug(name) = 'shown');
+                   create table words(word text);
+                   insert into words values ('shown'),('hidden');
+                   create policy pins_words on pins as restrictive
+                       using (exists (select from words where word = lib.slug(pins.name) and word <> 'hidden'));
+                   alter table words rename to vocabulary;
+                   grant select on vocabulary to object_reader;
                    alter table pins enable row level security;
                    insert into pins(name) values ('Shown'),('Hidden');
                    grant usage on schema lib to object_reader;
@@ -223,6 +229,10 @@ def objects(root):
         error(c, "insert into pins(name,b) values('x',1)", "23514")
         query(c, "set role object_reader")
         assert query(c, "select name from pins").rows == [["Shown"]]
+        query(c, "reset role")
+        error(c, "drop table vocabulary", "2BP01")
+        query(c, "delete from vocabulary where word='shown'; set role object_reader")
+        assert query(c, "select name from pins").rows == []
         assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
         assert query(c, "select i from snapshot order by i").rows == [["1"], ["2"]]
         assert query(c, "select n from invoke_feed order by n").rows == [["1"], ["2"]]

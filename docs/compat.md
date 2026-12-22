@@ -59,7 +59,6 @@ Known differences, kept out of those files:
 |---|---|---|
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
 | Function parameters of a table or composite type | accepted | 42704 (PL/pgSQL and SQL functions take built-in types) |
-| `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | PL/pgSQL `NEW`, `OLD` or a record variable used as a whole value (`to_jsonb(NEW)`) | row value | 42703 or 42704 |
 | View over `t.*` after `ALTER TABLE t ADD COLUMN` | keeps its columns | `*` is read again, so later items shift (`SELECT t.*, 1 k`) |

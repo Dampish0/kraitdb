@@ -396,9 +396,12 @@ impl Engine {
                 let column = |add: &mut dyn FnMut(u32,Dependent,String,&str)| {
                     let label = format!("column {} of table {}",c.name,table);
                     add(t.oid,Dependent::Column { table: t.oid,column: c.name.clone() },label.clone(),on);
+                    let mut relations = Vec::new();
                     for (oid,label,parent) in self.view_dependents(t.oid,label,Some(&c.name)) {
+                        relations.push((oid,label.clone()));
                         add(t.oid,Dependent::View { oid },label,&parent);
                     }
+                    for (id,label,parent) in self.policy_dependents(&relations) { add(t.oid,Dependent::Policy { id },label,&parent); }
                 };
                 if typed(&c.ty) || c.domain != 0 && wanted(c.domain) {
                     if t.view.is_none() { column(&mut add); } else { reads = true; }
@@ -432,18 +435,21 @@ impl Engine {
             if reads || t.view.as_ref().map_or(false,|v| v.calls.iter().any(|&id| wanted(id))) {
                 let label = format!("{} {}",t.kind(),table);
                 add(t.oid,Dependent::View { oid: t.oid },label.clone(),on);
+                let mut relations = vec![(t.oid,label.clone())];
                 for (oid,label,parent) in self.view_dependents(t.oid,label,None) {
+                    relations.push((oid,label.clone()));
                     add(t.oid,Dependent::View { oid },label,&parent);
                 }
+                for (id,label,parent) in self.policy_dependents(&relations) { add(t.oid,Dependent::Policy { id },label,&parent); }
             }
         }
         for (&id,p) in &self.sec().policies {
             let Some(t) = self.tables.values().find(|t| t.oid == p.table) else { continue; };
             if gone.objects.contains(&t.oid) { continue; }
             let mut hit = false;
-            for src in [&p.using,&p.check] {
-                if src.is_empty() { continue; }
-                hit |= names(&policies::stored_expression(src)?)?;
+            for c in p.clauses() {
+                if c.is_empty() { continue; }
+                hit |= c.calls.iter().any(|&id| wanted(id)) || names(&policies::stored_expression(&c.src)?)?;
             }
             if hit {
                 add(id,Dependent::Policy { id },format!("policy {} on table {}",p.name,self.reg_name(2205,t.oid)),on);
@@ -549,7 +555,7 @@ impl Engine {
                 })?,
                 Dependent::Check { table,rule } => self.edit_table(table,|t| t.rules.retain(|r| r.name != rule))?,
                 Dependent::Policy { id } => {
-                    if self.objects.security.policies.remove(&id).is_some() { self.forget_security(id)?; }
+                    self.remove_policy(id)?;
                 }
                 Dependent::Column { table,column } => {
                     let Some(t) = self.tables.values().find(|t| t.oid == table) else { continue; };

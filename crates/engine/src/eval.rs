@@ -136,8 +136,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             Ok(three_valued(compare(&lv, &rv)?.map(|o| matches_order(*op, o))))
         }
         Kind::ArrayQuery(plan) => {
-            let values: Vec<_> = plan.subquery(engine,row,aggregates)?.into_iter()
-                .map(|r| r.into_iter().next().unwrap_or(Value::Null)).collect();
+            let values: Vec<_> = plan.subquery(engine,row,aggregates)?.iter()
+                .map(|r| r.first().cloned().unwrap_or(Value::Null)).collect();
             let nested = plan.targets.first().map_or(false,|t| t.bound.ty.element().is_some());
             crate::arrays::construct(b.ty,&values,nested)
         }
@@ -152,8 +152,18 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Quantified { left, op, ty, all, plan } => {
             let lhs = eval(engine, left, row, aggregates)?;
             let from = plan.targets.first().map_or(*ty, |t| t.bound.ty);
+            let equality = matches!((op, all), (CmpOp::Eq, false) | (CmpOp::NotEq, true));
+            if equality && left.ty == *ty && !matches!(ty, Type::Named(_)) {
+                if let Some(members) = plan.members(engine, from, *ty)? {
+                    return Ok(match members.contains(&lhs) {
+                        Some(true) => Value::Bool(!*all),
+                        Some(false) => Value::Bool(*all),
+                        None => Value::Null,
+                    });
+                }
+            }
             let mut answer = Value::Bool(*all);
-            for r in plan.subquery(engine,row,aggregates)? {
+            for r in plan.subquery(engine,row,aggregates)?.iter() {
                 let rhs = types::cast_in(r.first().unwrap_or(&Value::Null), from, *ty, engine.engine.clock()?)?;
                 match compare(&lhs, &rhs)? {
                     None => answer = Value::Null,

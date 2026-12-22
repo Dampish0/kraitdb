@@ -214,7 +214,7 @@ impl Engine {
             scope.visible = visible;
             let mut select = Select::default();
             select.items = s.returning.clone();
-            Some(self.merge_returning(&select,scope)?)
+            Some(self.between_writes(table,|| self.merge_returning(&select,scope))?)
         };
         Ok(MergePlan { table: table.clone(), width: source_width, inputs, on, clauses, projection, written })
     }
@@ -295,8 +295,8 @@ impl Engine {
             let Some(kind) = action.kind() else { return Ok(true); };
             if state.touched.contains(&i) { return Err(second_time()); }
             if let Some(Some(f)) = state.using.get(kind) {
-                if !f.passes(self,&old)? {
-                    return Err(roles::denied(format!("target row violates row-level security policy (USING expression) for table \"{}\"",plan.table.name)));
+                if let Some(name) = f.refusal(self,&old)? {
+                    return Err(roles::denied(format!("target row violates row-level security policy {}(USING expression) for table \"{}\"",name,plan.table.name)));
                 }
             }
             if let (false,None,Some(t)) = (locked,&plan.table.view,tid) {
@@ -324,7 +324,7 @@ impl Engine {
                 }
             }
             let (new,name) = match action {
-                Action::Update(set) => (Some(self.assigned(set,&old,&row)?),"UPDATE"),
+                Action::Update(set) => (Some(self.assigned(&Execution::new(self),set,&old,&row)?),"UPDATE"),
                 _ => (None,"DELETE"),
             };
             let mut extra = source.to_vec();
@@ -371,6 +371,10 @@ impl Engine {
     }
 
     pub(super) fn merge(&mut self, s: &Merge) -> Result<QueryResult,SqlError> {
+        self.writing(false,|db| db.merge_rows(s))
+    }
+
+    fn merge_rows(&mut self, s: &Merge) -> Result<QueryResult,SqlError> {
         let plan = self.bind_merge(s)?;
         self.merge_view_check(&plan)?;
         let mut actions: [Option<Events>;3] = [None,None,None];

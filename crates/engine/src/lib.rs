@@ -153,6 +153,8 @@ pub struct Engine {
     defining_view: std::cell::Cell<bool>,
     bindings: RefCell<Option<views::Bindings>>,
     literals: RefCell<Option<literals::Literals>>,
+    reach: RefCell<query::Reach>,
+    subplans: std::cell::Cell<u64>,
     spaces: namespace::Spaces,
     virtuals: std::sync::Arc<BTreeMap<String,Table>>,
     started: i64,
@@ -174,6 +176,7 @@ pub struct Engine {
     /// The statement is one of several in a simple Query message.
     implicit_block: bool,
     changes: RefCell<changes::Changes>,
+    images: RefCell<changes::Images>,
     timing: constraints::Timing,
     savepoints: Vec<(String, store::Mark, Settings, constraints::Timing, (u64, signals::Mark))>,
     /// Rebuild the derived catalog before another statement after undo.

@@ -206,7 +206,7 @@ impl Definition {
         Ok(s)
     }
 
-    fn uses(&self, column: &str) -> bool {
+    pub(super) fn uses(&self, column: &str) -> bool {
         sql::lexer::tokenize(&self.source).map_or(true,|tokens| tokens.iter().any(|t|
             matches!(&t.kind,sql::lexer::TokenKind::Word { text,.. } if text == column) ||
             self.source.get(t.start..t.end) == Some("*")))
@@ -237,7 +237,7 @@ impl Engine {
         self.view_role.get().unwrap_or_else(|| self.uid())
     }
 
-    fn view_principal(&self,id:u32,v:&Definition) -> Result<u32,SqlError> {
+    pub(super) fn view_principal(&self,id:u32,v:&Definition) -> Result<u32,SqlError> {
         let role=if v.invoker { self.uid() } else { self.owner_id(id) };
         if role==0 || !self.sec().roles.contains_key(&role) {
             return Err(roles::denied("view owner is unavailable".to_string()));
@@ -483,10 +483,19 @@ impl Engine {
             Some(c) => format!("column {} of table {}",c,t.name),
             None => format!("{} {}",t.kind(),t.name),
         };
+        // The policies that read the column itself are the caller's to find.
+        let mut relations = if col.is_some() { Vec::new() } else { vec![(t.oid,root.clone())] };
         for (oid,label,parent) in self.view_dependents(t.oid,root,col) {
             if gone.objects.contains(&oid) { continue; }
+            relations.push((oid,label.clone()));
             out.add_at(oid,label,&parent);
             if cascade { self.drop_view(oid)?; }
+        }
+        for (id,label,parent) in self.policy_dependents(&relations) {
+            let Some(p) = self.sec().policies.get(&id) else { continue; };
+            if gone.objects.contains(&p.table) { continue; }
+            out.add_at(id,label,&parent);
+            if cascade { self.remove_policy(id)?; }
         }
         Ok(())
     }

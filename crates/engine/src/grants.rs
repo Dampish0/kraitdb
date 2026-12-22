@@ -271,7 +271,7 @@ impl Engine {
     pub(super) fn remove_acl(&mut self,id:u32) -> Result<(),SqlError> {
         if let Some(a)=self.objects.security.acls.remove(&id) { self.forget_security(a.id)?; }
         let policies:Vec<_>=self.sec().policies.iter().filter(|(_,p)| p.table==id).map(|(&n,_)|n).collect();
-        for n in policies { self.objects.security.policies.remove(&n); self.forget_security(n)?; }
+        for n in policies { self.remove_policy(n)?; }
         let defaults:Vec<_>=self.sec().acls.values().filter(|a|a.defaults && a.schema==id).map(|a|a.id).collect();
         for n in defaults { self.objects.security.acls.remove(&n); self.forget_security(n)?; }
         Ok(())
@@ -601,7 +601,7 @@ impl Engine {
             for (id,mut p) in self.sec().policies.clone() {
                 if !p.roles.contains(&old) { continue; }
                 p.roles.retain(|&r|r!=old);
-                if p.roles.is_empty() { self.objects.security.policies.remove(&id); self.forget_security(id)?; }
+                if p.roles.is_empty() { self.remove_policy(id)?; }
                 else { self.put_policy(id,p)?; }
             }
         }

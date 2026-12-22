@@ -145,7 +145,7 @@ impl Bound {
 
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
-        matches!(self.kind, Kind::User(..) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. })
+        matches!(self.kind, Kind::User(..) | Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. })
             || self.children().iter().any(|b| b.can_call())
     }
 
@@ -859,6 +859,7 @@ impl<'a> Binder<'a> {
             .map(|f| f.into_iter().map(|p| p.0).collect::<Vec<_>>())
             .filter(|n| n.len() == slots.len())
             .unwrap_or_else(|| slots.iter().filter_map(|&i| scope.columns.get(i)).map(|c| c.name.clone()).collect());
+        if let (Some(i), Some(db)) = (whole.present, self.engine) { db.reached(scope.columns.len().saturating_sub(i))?; }
         let present = match whole.present {
             Some(i) => Kind::Column(i),
             None => Kind::Const(Value::Bool(true)),
@@ -920,6 +921,7 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
+        if let Some(db) = self.engine { db.reached(scope.columns.len().saturating_sub(index))?; }
         if let (Some(db),Some((oid,n)))=(self.engine,column.origin) {
             if !db.defining_view.get() && !db.sec().admin(db.relation_role()) && oid>=16384 {
                 if let Some(t)=db.tables.values().find(|t|t.oid==oid) {

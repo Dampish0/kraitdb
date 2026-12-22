@@ -213,10 +213,10 @@ impl Engine {
             "pg_policies"|"pg_policy" => for (&oid,p) in &self.sec().policies {
                 let t=self.trigger_table(p.table)?;
                 let cmd=match p.command.as_str() { "select"=>"r","update"=>"w","insert"=>"a","delete"=>"d",_=>"*" };
-                let expr=|s:&str| if s.is_empty() { N } else if matches!(s,"true"|"false") { text(s) }
+                let expr=|c:&policies::Clause| if c.is_empty() { N } else if matches!(c.src.as_str(),"true"|"false") { text(&c.src) }
                     else {
-                        let sql=policies::stored_expression(s).ok().and_then(|e|expression(self,&e));
-                        sql.map_or_else(||text(&format!("({})",s)),Value::Text)
+                        let sql=policies::stored_expression(&c.src).ok().and_then(|e|expression(self,&e));
+                        sql.map_or_else(||text(&format!("({})",c.src)),Value::Text)
                     };
                 rows.push(&[("oid",id(oid)),("polrelid",id(t.oid)),("polname",text(&p.name)),("polcmd",text(cmd)),
                     ("polpermissive",B(p.permissive)),("polroles",types::arrays::vector(Type::Int8,p.roles.iter().map(|&r|id(r)).collect())?),
