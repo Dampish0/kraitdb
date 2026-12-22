@@ -685,6 +685,8 @@ struct Pending {
     // Parent removals and child writes need different diagnostics. Keep
     // keys instead of TIDs so later updates and repairs are visible.
     foreign:BTreeMap<u32,Vec<(bool,Row)>>,
+    /// Unlike the checks, each of these has to fire exactly once.
+    queue:constraint_triggers::Queue,
 }
 
 /// The deferred constraints of a transaction, which the routines that a
@@ -700,6 +702,7 @@ pub(super) struct Timing {
 #[derive(Clone)]
 pub struct Moment {
     modes:Modes,
+    queue:constraint_triggers::QueueMark,
     pub exclusion:(Option<u64>,u64),
 }
 
@@ -710,9 +713,43 @@ impl Timing {
     pub fn share(&self) -> Timing { Timing { state:self.state.clone(),exclusion:Default::default() } }
 
     /// `exclusion` is what `exclusion::enter` returned.
-    pub fn moment(&self,exclusion:(Option<u64>,u64)) -> Moment { Moment { modes:self.state().modes.clone(),exclusion } }
+    pub fn moment(&self,exclusion:(Option<u64>,u64)) -> Moment {
+        let state = self.state();
+        Moment { modes:state.modes.clone(),queue:state.queue.mark(),exclusion }
+    }
 
-    pub fn rewind(&self,to:&Moment) { self.state().modes = to.modes.clone(); }
+    pub fn rewind(&self,to:&Moment) {
+        let mut state = self.state();
+        state.modes = to.modes.clone();
+        state.queue.rewind(to.queue);
+    }
+
+    /// For a statement that fails, which leaves the modes as they were.
+    pub fn queue_mark(&self) -> constraint_triggers::QueueMark { self.state().queue.mark() }
+
+    pub fn rewind_queue(&self,to:constraint_triggers::QueueMark) { self.state().queue.rewind(to); }
+
+    pub fn queued(&self) -> usize { self.state().queue.len() }
+
+    pub fn waiting(&self) -> bool { self.state().queue.waiting() }
+
+    pub fn holds(&self,wanted:impl Fn(&constraint_triggers::Deferral) -> bool) -> bool { self.state().queue.holds(wanted) }
+
+    /// Queue an event of a trigger that is deferred now. Gives the variables
+    /// back when it is not.
+    pub fn defer(&self,of:constraint_triggers::Deferral,function:u32,vars:Vec<plpgsql::Var>) -> Option<Vec<plpgsql::Var>> {
+        let mut state = self.state();
+        if !state.modes.deferred(of.trigger,of.initial) { return Some(vars); }
+        state.queue.push(of,function,vars);
+        None
+    }
+
+    /// See `Queue::take`. The event has left the lock when its function runs.
+    pub fn next_event(&self,from:usize,to:usize,commit:bool) -> Option<(usize,u32,u32,Vec<plpgsql::Var>)> {
+        let mut state = self.state();
+        let Pending { modes,queue,.. } = &mut *state;
+        queue.take(from,to,|id,initial| commit || !modes.deferred(id,initial))
+    }
 
     pub fn mark(&self,id:u32,initial:bool) { self.state().constraints.insert(id,initial); }
 
@@ -745,6 +782,7 @@ impl Timing {
         let mut state = self.state();
         state.constraints.clear();
         state.foreign.clear();
+        state.queue = Default::default();
     }
 
     /// A replacement tree has already validated every existing key. The old
@@ -790,11 +828,18 @@ impl Engine {
                 }
             }
         }
+        for (t,_) in self.objects.triggers.values() {
+            let name = t.constraint_name();
+            if !t.constraint || !ids.iter().any(|id|id.name==*name) { continue; }
+            found.insert(name.clone());
+            if t.mode.is_some() { next.each.insert(t.oid,mode); }
+            else if mode { return Err(SqlError::new("42809",format!("constraint \"{}\" is not deferrable",name))); }
+        }
         for id in ids {
             if !found.contains(&id.name) { return Err(SqlError::new("42704",format!("constraint \"{}\" does not exist",id.name))); }
         }
         let saved = std::mem::replace(&mut self.timing.state().modes,next);
-        if let Err(e) = self.recheck(false) { self.timing.state().modes = saved; return Err(e); }
+        if let Err(e) = self.recheck(false).and_then(|_| self.fire_events(false)) { self.timing.state().modes = saved; return Err(e); }
         let mut result = QueryResult::command("SET CONSTRAINTS".to_string());
         if !self.explicit {
             result = result.with_notice("WARNING",SqlError::new("25P01","SET CONSTRAINTS can only be used in transaction blocks".to_string()));
@@ -804,10 +849,20 @@ impl Engine {
 
     /// Validate under logical locks before claiming the installer. A
     /// successful check retains the row and key grants until publication.
+    /// Deferred triggers fire here too, so what they write is part of the
+    /// transaction. One that does what a private writer can't leaves
+    /// `snapshot_denied` set and all of the work for the installer.
     pub fn validate_private(&mut self,client:locks::Client) -> Result<(),SqlError> {
-        if self.timing.due(true).is_empty() { return Ok(()); }
+        let events = self.timing.waiting();
+        if !events && self.timing.due(true).is_empty() { return Ok(()); }
         self.participate(client,false)?;
-        let result = self.recheck(true);
+        let mark = if events { Some(plpgsql::Spi::mark(self)?) } else { None };
+        let mut result = self.recheck(true);
+        if let Some(mark) = mark.filter(|_| self.snapshot_denied()) {
+            drop(self.runtime.take_notices());
+            plpgsql::Spi::rollback(self,mark)?;
+            if result.is_ok() { result = Err(SqlError::new("25006","cannot execute a write in a snapshot reader".to_string())); }
+        }
         self.clear_probe();
         result
     }
@@ -815,13 +870,22 @@ impl Engine {
     /// The transaction sees the final state after a swap or repair. A
     /// constraint dropped before the check no longer appears in the catalog.
     pub(super) fn recheck(&mut self,commit:bool) -> Result<(),SqlError> {
+        loop {
+            self.recheck_rows(commit)?;
+            // The functions may have written rows that need another look.
+            if !commit || !self.fire_events(true)? { break; }
+        }
+        if commit && !self.snapshot_denied() { self.timing.clear(); }
+        Ok(())
+    }
+
+    fn recheck_rows(&mut self,commit:bool) -> Result<(),SqlError> {
         for oid in self.timing.due(commit) {
             let keys = self.timing.lend(oid);
             let result = self.recheck_one(oid,&keys);
             self.timing.give_back(oid,keys);
             result?;
         }
-        if commit { self.timing.clear(); }
         Ok(())
     }
 

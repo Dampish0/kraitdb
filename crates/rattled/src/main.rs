@@ -538,7 +538,7 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
     wire::Notice {
         severity,
         code: error.state(),
-        message: &error.message,
+        message: session::ended_early(&error.message, text, error.position).unwrap_or(&error.message),
         detail: error.detail.as_deref(),
         // An empty hint says that PostgreSQL gives none here.
         hint: if error.hint.is_some() { error.hint.as_deref().filter(|hint| !hint.is_empty()) } else if error.code == "42883" && error.message.starts_with("function ") {

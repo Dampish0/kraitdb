@@ -8,6 +8,13 @@ pub fn character_position(text: &str, offset: usize) -> u32 {
     prefix.chars().count().saturating_add(1).min(u32::MAX as usize) as u32
 }
 
+/// Some statements are parsed without the semicolon that ends them, which is
+/// where PostgreSQL places the error when they stop too early.
+pub fn ended_early(message: &str, text: &str, position: Option<usize>) -> Option<&'static str> {
+    let rest = text.get(position?..)?;
+    if message == "syntax error at end of input" && rest.starts_with(';') { Some("syntax error at or near \";\"") } else { None }
+}
+
 pub fn supports_encoding(value: &str) -> bool {
     value.eq_ignore_ascii_case("UTF8")
         || value.eq_ignore_ascii_case("UTF-8")
@@ -53,6 +60,16 @@ pub fn parameter_status<'a>(user: &'a str) -> [(&'static str, &'a str); 13] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_semicolon_ends_a_statement_early() {
+        let end = "syntax error at end of input";
+        assert!(ended_early(end, "DO;", Some(2)).is_some());
+        assert!(ended_early(end, "DO", Some(2)).is_none());
+        assert!(ended_early(end, "DO", Some(9)).is_none());
+        assert!(ended_early(end, "DO;", None).is_none());
+        assert!(ended_early("other", "DO;", Some(2)).is_none());
+    }
 
     #[test]
     fn positions_count_characters_from_one() {

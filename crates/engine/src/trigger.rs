@@ -25,7 +25,7 @@ pub(super) struct Events {
     instead: bool,
     op: &'static str,
     triggers: Vec<(Trigger,Option<Bound>)>,
-    after: Vec<(u32,Vec<Var>,Option<transition::Wants>)>,
+    after: Vec<(u32,Vec<Var>,Option<transition::Wants>,Option<constraint_triggers::Deferral>)>,
     /// Whether transition tables need the old and the new rows.
     keep: (bool,bool),
     captured: transition::Captured,
@@ -741,7 +741,7 @@ impl Events {
         for (t,condition) in triggers {
             if !t.row || t.before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,op,old.as_ref(),new.as_ref())? {
-                self.after.push((t.function_oid,vars,transition::Wants::of(t,op)));
+                self.after.push((t.function_oid,vars,transition::Wants::of(t,op),constraint_triggers::deferral(t)));
             }
         }
         if let Some(p) = &self.projection {
@@ -776,7 +776,11 @@ impl Events {
         db.foreign_changes(&std::mem::take(&mut self.edits))?;
         db.recheck(false)?;
         let mut made: BTreeMap<transition::Wants,transition::Relations> = BTreeMap::new();
-        for (function,vars,wants) in std::mem::take(&mut self.after) {
+        for (function,vars,wants,deferral) in std::mem::take(&mut self.after) {
+            let vars = match deferral {
+                Some(of) => match db.timing.defer(of,function,vars) { Some(vars) => vars, None => continue },
+                None => vars,
+            };
             let relations = wants.map(|w| made.entry(w.clone()).or_insert_with(|| w.relations(&self.captured)).clone())
                 .unwrap_or_default();
             db.invoke_with(function,Vec::new(),Vec::new(),vars,relations)?;

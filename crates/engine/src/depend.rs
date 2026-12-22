@@ -39,6 +39,8 @@ const HOLDER: &str = "S";
 struct Edges<'a> {
     db: &'a Engine,
     found: BTreeSet<(Object, Object, &'static str)>,
+    /// What PostgreSQL records a second time.
+    again: Vec<(Object, Object, &'static str)>,
 }
 
 impl Edges<'_> {
@@ -294,11 +296,24 @@ impl Edges<'_> {
         for (&oid, (tr, _)) in &db.objects.triggers {
             let trigger = (TRIGGER, oid, 0);
             self.add(trigger, (RELATION, tr.table_oid, 0), AUTO);
+            if tr.constraint {
+                let constraint = (CONSTRAINT, constraint_triggers::constraint_oid(oid), 0);
+                self.add(constraint, (RELATION, tr.table_oid, 0), AUTO);
+                self.add(constraint, trigger, INTERNAL);
+            }
+            if tr.from_oid != 0 { self.add(trigger, (RELATION, tr.from_oid, 0), AUTO); }
             self.calls(trigger, &[tr.function_oid]);
             self.calls(trigger, &tr.bindings);
             let Some(t) = table(tr.table_oid) else { continue; };
             self.columns(trigger, t, tr.columns.iter().filter_map(|c| t.column_index(c)), NORMAL);
-            if !tr.condition.is_empty() { self.written(trigger, t, &tr.condition, NORMAL); }
+            if !tr.condition.is_empty() {
+                self.written(trigger, t, &tr.condition, NORMAL);
+                // `UPDATE OF` and `WHEN` each record the columns they name.
+                let words = views::words(&tr.condition);
+                for c in tr.columns.iter().filter(|c| words.as_ref().map_or(true, |w| w.contains(*c))) {
+                    if let Some(i) = t.column_index(c) { self.again.push((trigger, (RELATION, t.oid, i.saturating_add(1)), NORMAL)); }
+                }
+            }
         }
         for t in db.objects.events.values() { self.calls((event_triggers::CLASS, t.oid, 0), &[t.function]); }
         for (&oid, p) in &db.sec().policies {
@@ -330,7 +345,7 @@ impl Edges<'_> {
 
 impl Engine {
     pub(super) fn depend_rows(&self, rows: &mut Rows) -> Result<(), SqlError> {
-        let mut edges = Edges { db: self, found: BTreeSet::new() };
+        let mut edges = Edges { db: self, found: BTreeSet::new(), again: Vec::new() };
         for t in self.tables.values() {
             self.check_cancel()?;
             edges.relation(t)?;
@@ -339,7 +354,7 @@ impl Engine {
         edges.types()?;
         edges.routines();
         edges.attached()?;
-        for ((class, object, sub), (to, other, column), kind) in edges.found {
+        for ((class, object, sub), (to, other, column), kind) in edges.found.into_iter().chain(edges.again) {
             rows.push(&[("classid", id(class)), ("objid", id(object)), ("objsubid", num(sub)), ("refclassid", id(to)),
                 ("refobjid", id(other)), ("refobjsubid", num(column)), ("deptype", text(kind))]);
         }

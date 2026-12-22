@@ -169,7 +169,7 @@ impl Engine {
 
     /// Every trigger with its OID, that of the trigger it comes from, and its
     /// table. Partitions have a row trigger of the table above them too.
-    fn placed_triggers(&self) -> Result<Vec<(u32,u32,&plpgsql::Trigger,&Table)>,SqlError> {
+    pub(crate) fn placed_triggers(&self) -> Result<Vec<(u32,u32,&plpgsql::Trigger,&Table)>,SqlError> {
         let mut all = Vec::new();
         for (&oid,(t,_)) in &self.objects.triggers {
             let table = self.trigger_table(t.table_oid)?;
@@ -206,7 +206,14 @@ impl Engine {
             if let Some(name) = name { referencing.push_str(&format!("{} TABLE AS {} ",clause,quote(name))); }
         }
         if !referencing.is_empty() { referencing.insert_str(0,"REFERENCING "); }
-        Some(format!("CREATE TRIGGER {} {} {} ON {} {}FOR EACH {}{} {}",quote(&t.name),
+        if t.constraint {
+            if let Ok(from) = self.trigger_table(t.from_oid) {
+                referencing = format!("FROM {} ",self.reg_name(2205,from.oid));
+            }
+            referencing.push_str(constraint_triggers::timing(t.mode));
+            referencing.push(' ');
+        }
+        Some(format!("CREATE {}TRIGGER {} {} {} ON {} {}FOR EACH {}{} {}",if t.constraint { "CONSTRAINT " } else { "" },quote(&t.name),
             if t.before {"BEFORE"} else {"AFTER"},events.join(" OR "),rel,referencing,if t.row {"ROW"} else {"STATEMENT"},
             condition,self.trigger_action(t)))
     }
@@ -216,6 +223,17 @@ impl Engine {
         for (oid,parent,t,table) in self.placed_triggers()? {
             self.check_cancel()?;
             let schema = self.space_name(table.schema);
+            let constraint = if t.constraint { constraint_triggers::constraint_oid(oid) } else { 0 };
+            if rows.table.name=="pg_constraint" {
+                if !t.constraint { continue; }
+                rows.push(&[("oid",id(constraint)),("conname",text(t.constraint_name())),("connamespace",id(table.schema)),("contype",text("t")),
+                    ("condeferrable",B(t.mode.is_some())),("condeferred",B(t.mode==Some(true))),("convalidated",B(true)),
+                    ("conrelid",id(table.oid)),("contypid",id(0)),("conindid",id(0)),("confrelid",id(0)),
+                    ("conparentid",id(if parent==0 {0} else {constraint_triggers::constraint_oid(parent)})),
+                    ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
+                    ("conislocal",B(true)),("coninhcount",num(0)),("connoinherit",B(true))]);
+                continue;
+            }
             let mut kind = i32::from(t.row) | (i32::from(t.before)<<1);
             for event in &t.events {
                 kind |= match event.as_str() { "INSERT"=>4,"DELETE"=>8,"UPDATE"=>16,"TRUNCATE"=>32,_=>0 };
@@ -236,7 +254,8 @@ impl Engine {
                 let keys: Vec<_> = t.columns.iter().filter_map(|s| table.column_index(s).map(|i| i.saturating_add(1).to_string())).collect();
                 rows.push(&[("oid",id(oid)),("tgname",text(&t.name)),("tgrelid",id(table.oid)),("tgfoid",id(t.function_oid)),
                     ("tgtype",I(kind)),("tgenabled",text(if t.enabled {"O"} else {"D"})),("tgparentid",id(parent)),
-                    ("tgconstrrelid",id(0)),("tgconstrindid",id(0)),("tgconstraint",id(0)),("tgnargs",num(t.args.len())),
+                    ("tgconstrrelid",id(t.from_oid)),("tgconstrindid",id(0)),("tgconstraint",id(constraint)),
+                    ("tgdeferrable",B(t.mode.is_some())),("tginitdeferred",B(t.mode==Some(true))),("tgnargs",num(t.args.len())),
                     ("tgoldtable",t.old_table().map_or(N,text)),("tgnewtable",t.new_table().map_or(N,text)),
                     ("tgattr",vector(Type::Int2,&keys.join(" "))),("tgargs",Value::Bytea(args))]);
             }

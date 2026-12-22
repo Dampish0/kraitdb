@@ -1,0 +1,1312 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA ctrg;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path = ctrg;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE r(a int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE t(a int CONSTRAINT pos CHECK (a > 0), b int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE seen(id serial, what text);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE VIEW v AS SELECT * FROM t;
+--
+tag: CREATE VIEW
+
+=== #7 (line 8)
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '% % % % %', tg_name, tg_op, tg_when, tg_level, CASE WHEN tg_op = 'DELETE' THEN old.a ELSE new.a END; INSERT INTO seen(what) VALUES (tg_name || ' ' || tg_op); RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+CREATE OR REPLACE CONSTRAINT TRIGGER c1 AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 0A000 CREATE OR REPLACE CONSTRAINT TRIGGER is not supported
+
+=== #9 (line 11)
+CREATE CONSTRAINT TRIGGER c1 BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 syntax error at or near "BEFORE" [position 30]
+
+=== #10 (line 12)
+CREATE CONSTRAINT TRIGGER c1 INSTEAD OF INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 syntax error at or near "INSTEAD" [position 30]
+
+=== #11 (line 13)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t FOR EACH STATEMENT EXECUTE FUNCTION f();
+--
+ERROR 42601 syntax error at or near "STATEMENT" [position 57]
+
+=== #12 (line 14)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t EXECUTE FUNCTION f();
+--
+ERROR 42601 syntax error at or near "EXECUTE" [position 48]
+
+=== #13 (line 15)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t REFERENCING NEW TABLE AS n FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 syntax error at or near "REFERENCING" [position 48]
+
+=== #14 (line 16)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t NOT DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 constraint declared INITIALLY DEFERRED must be DEFERRABLE [position 63]
+
+=== #15 (line 17)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t INITIALLY DEFERRED NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 constraint declared INITIALLY DEFERRED must be DEFERRABLE [position 67]
+
+=== #16 (line 18)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t DEFERRABLE NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 conflicting constraint properties [position 59]
+
+=== #17 (line 19)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t INITIALLY IMMEDIATE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42601 conflicting constraint properties [position 68]
+
+=== #18 (line 20)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t NOT VALID FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 0A000 TRIGGER constraints cannot be marked NOT VALID
+
+=== #19 (line 21)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t NO INHERIT FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 0A000 TRIGGER constraints cannot be marked NO INHERIT
+
+=== #20 (line 22)
+CREATE CONSTRAINT TRIGGER c1 AFTER TRUNCATE ON t FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 0A000 TRUNCATE FOR EACH ROW triggers are not supported
+
+=== #21 (line 23)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON v FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42809 "v" is a view
+
+=== #22 (line 24)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t FROM nosuch FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42P01 relation "nosuch" does not exist
+
+=== #23 (line 25)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON nosuch FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42P01 relation "nosuch" does not exist
+
+=== #24 (line 26)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION nosuch();
+--
+ERROR 42883 function nosuch() does not exist
+
+=== #25 (line 27)
+DO $$ BEGIN CREATE CONSTRAINT TRIGGER pos AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f(); EXCEPTION WHEN unique_violation THEN RAISE NOTICE '%', sqlerrm; END $$;
+--
+notice: NOTICE 00000 duplicate key value violates unique constraint "pg_constraint_conrelid_contypid_conname_index"
+tag: DO
+
+=== #26 (line 29)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT OR UPDATE OF a ON t INITIALLY DEFERRED FOR EACH ROW WHEN (new.a > 1) EXECUTE FUNCTION f();
+--
+tag: CREATE TRIGGER
+
+=== #27 (line 30)
+CREATE CONSTRAINT TRIGGER c2 AFTER INSERT OR DELETE ON t DEFERRABLE FOR EACH ROW EXECUTE PROCEDURE f();
+--
+tag: CREATE TRIGGER
+
+=== #28 (line 31)
+CREATE CONSTRAINT TRIGGER c3 AFTER INSERT ON t FROM r FOR EACH ROW EXECUTE FUNCTION f('x');
+--
+tag: CREATE TRIGGER
+
+=== #29 (line 32)
+CREATE CONSTRAINT TRIGGER c1 AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42710 trigger "c1" for relation "t" already exists
+
+=== #30 (line 33)
+CREATE OR REPLACE TRIGGER c1 AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();
+--
+ERROR 42710 trigger "c1" for relation "t" is a constraint trigger
+
+=== #31 (line 34)
+ALTER TABLE t ADD CONSTRAINT c2 CHECK (b > 0);
+--
+ERROR 42710 constraint "c2" for relation "t" already exists
+
+=== #32 (line 35)
+SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 't'::regclass ORDER BY 1;
+--
+columns: tgname (name 19) | pg_get_triggerdef (text 25)
+row: c1 | CREATE CONSTRAINT TRIGGER c1 AFTER INSERT OR UPDATE OF a ON ctrg.t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((new.a > 1)) EXECUTE FUNCTION f()
+row: c2 | CREATE CONSTRAINT TRIGGER c2 AFTER INSERT OR DELETE ON ctrg.t DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION f()
+row: c3 | CREATE CONSTRAINT TRIGGER c3 AFTER INSERT ON ctrg.t FROM r NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION f('x')
+tag: SELECT 3
+
+=== #33 (line 36)
+SELECT tgname, pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 't'::regclass ORDER BY 1;
+--
+columns: tgname (name 19) | pg_get_triggerdef (text 25)
+row: c1 | CREATE CONSTRAINT TRIGGER c1 AFTER INSERT OR UPDATE OF a ON t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (new.a > 1) EXECUTE FUNCTION f()
+row: c2 | CREATE CONSTRAINT TRIGGER c2 AFTER INSERT OR DELETE ON t DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION f()
+row: c3 | CREATE CONSTRAINT TRIGGER c3 AFTER INSERT ON t FROM r NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION f('x')
+tag: SELECT 3
+
+=== #34 (line 37)
+SELECT tgname, tgconstraint <> 0 AS con, tgconstrrelid::regclass, tgconstrindid, tgdeferrable, tginitdeferred, tgisinternal
+  FROM pg_trigger WHERE tgrelid = 't'::regclass ORDER BY 1;
+--
+columns: tgname (name 19) | con (bool 16) | tgconstrrelid (? 2205) | tgconstrindid (oid 26) | tgdeferrable (bool 16) | tginitdeferred (bool 16) | tgisinternal (bool 16)
+row: c1 | t | - | 0 | t | t | f
+row: c2 | t | - | 0 | t | f | f
+row: c3 | t | r | 0 | f | f | f
+tag: SELECT 3
+
+=== #35 (line 39)
+SELECT conname, contype, condeferrable, condeferred, convalidated, confrelid, conkey, conislocal, coninhcount, connoinherit, conindid,
+    pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 't'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | contype (char 18) | condeferrable (bool 16) | condeferred (bool 16) | convalidated (bool 16) | confrelid (oid 26) | conkey (? 1005) | conislocal (bool 16) | coninhcount (int2 21) | connoinherit (bool 16) | conindid (oid 26) | pg_get_constraintdef (text 25)
+row: c1 | t | t | t | t | 0 | NULL | t | 0 | t | 0 | TRIGGER DEFERRABLE INITIALLY DEFERRED
+row: c2 | t | t | f | t | 0 | NULL | t | 0 | t | 0 | TRIGGER DEFERRABLE
+row: c3 | t | f | f | t | 0 | NULL | t | 0 | t | 0 | TRIGGER
+row: pos | c | f | f | t | 0 | {1} | t | 0 | f | 0 | CHECK ((a > 0))
+tag: SELECT 4
+
+=== #36 (line 41)
+SELECT c.conname, g.tgname FROM pg_constraint c JOIN pg_trigger g ON g.tgconstraint = c.oid WHERE c.conrelid = 't'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | tgname (name 19)
+row: c1 | c1
+row: c2 | c2
+row: c3 | c3
+tag: SELECT 3
+
+=== #37 (line 42)
+SELECT constraint_name, constraint_type FROM information_schema.table_constraints WHERE table_schema = 'ctrg' AND table_name = 't' ORDER BY 1;
+--
+columns: constraint_name (name 19) | constraint_type (varchar 1043)
+row: pos | CHECK
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT g.tgname, d.refclassid::regclass, d.refobjsubid, d.deptype, count(*) FROM pg_depend d JOIN pg_trigger g ON g.oid = d.objid AND d.classid = 'pg_trigger'::regclass
+  WHERE g.tgrelid = 't'::regclass GROUP BY 1,2,3,4 ORDER BY 1,2,3,4;
+--
+columns: tgname (name 19) | refclassid (? 2205) | refobjsubid (int4 23) | deptype (char 18) | count (int8 20)
+row: c1 | pg_proc | 0 | n | 1
+row: c1 | pg_class | 0 | a | 1
+row: c1 | pg_class | 1 | n | 2
+row: c2 | pg_proc | 0 | n | 1
+row: c2 | pg_class | 0 | a | 1
+row: c3 | pg_proc | 0 | n | 1
+row: c3 | pg_class | 0 | a | 2
+tag: SELECT 7
+
+=== #39 (line 45)
+SELECT c.conname, d.refclassid::regclass, d.deptype FROM pg_depend d JOIN pg_constraint c ON c.oid = d.objid AND d.classid = 'pg_constraint'::regclass
+  WHERE c.conrelid = 't'::regclass AND c.contype = 't' ORDER BY 1,2,3;
+--
+columns: conname (name 19) | refclassid (? 2205) | deptype (char 18)
+row: c1 | pg_class | a
+row: c1 | pg_trigger | i
+row: c2 | pg_class | a
+row: c2 | pg_trigger | i
+row: c3 | pg_class | a
+row: c3 | pg_trigger | i
+tag: SELECT 6
+
+=== #40 (line 47)
+COMMENT ON CONSTRAINT c1 ON t IS 'waits';
+--
+tag: COMMENT
+
+=== #41 (line 48)
+SELECT obj_description(oid, 'pg_constraint') FROM pg_constraint WHERE conrelid = 't'::regclass AND conname = 'c1';
+--
+columns: obj_description (text 25)
+row: waits
+tag: SELECT 1
+
+=== #42 (line 50)
+INSERT INTO t VALUES (1), (2);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 1
+notice: NOTICE 00000 c3 INSERT AFTER ROW 1
+notice: NOTICE 00000 c2 INSERT AFTER ROW 2
+notice: NOTICE 00000 c3 INSERT AFTER ROW 2
+notice: NOTICE 00000 c1 INSERT AFTER ROW 2
+tag: INSERT 0 2
+
+=== #43 (line 51)
+SELECT * FROM seen ORDER BY id;
+--
+columns: id (int4 23) | what (text 25)
+row: 1 | c2 INSERT
+row: 2 | c3 INSERT
+row: 3 | c2 INSERT
+row: 4 | c3 INSERT
+row: 5 | c1 INSERT
+tag: SELECT 5
+
+=== #44 (line 53)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #45 (line 54)
+INSERT INTO t VALUES (3), (4);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 3
+notice: NOTICE 00000 c3 INSERT AFTER ROW 3
+notice: NOTICE 00000 c2 INSERT AFTER ROW 4
+notice: NOTICE 00000 c3 INSERT AFTER ROW 4
+tag: INSERT 0 2
+transaction status: T
+
+=== #46 (line 55)
+UPDATE t SET a = 5 WHERE a = 4;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #47 (line 56)
+UPDATE t SET b = 1;
+--
+tag: UPDATE 4
+transaction status: T
+
+=== #48 (line 57)
+SELECT count(*) FROM seen;
+--
+columns: count (int8 20)
+row: 9
+tag: SELECT 1
+transaction status: T
+
+=== #49 (line 58)
+COMMIT;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 3
+notice: NOTICE 00000 c1 INSERT AFTER ROW 4
+notice: NOTICE 00000 c1 UPDATE AFTER ROW 5
+tag: COMMIT
+
+=== #50 (line 59)
+SELECT count(*) FROM seen;
+--
+columns: count (int8 20)
+row: 12
+tag: SELECT 1
+
+=== #51 (line 61)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #52 (line 62)
+INSERT INTO t VALUES (6);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 6
+notice: NOTICE 00000 c3 INSERT AFTER ROW 6
+tag: INSERT 0 1
+transaction status: T
+
+=== #53 (line 63)
+SET CONSTRAINTS c1 IMMEDIATE;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 6
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #54 (line 64)
+INSERT INTO t VALUES (7);
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 7
+notice: NOTICE 00000 c2 INSERT AFTER ROW 7
+notice: NOTICE 00000 c3 INSERT AFTER ROW 7
+tag: INSERT 0 1
+transaction status: T
+
+=== #55 (line 65)
+SET CONSTRAINTS ALL DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #56 (line 66)
+INSERT INTO t VALUES (8);
+--
+notice: NOTICE 00000 c3 INSERT AFTER ROW 8
+tag: INSERT 0 1
+transaction status: T
+
+=== #57 (line 67)
+DELETE FROM t WHERE a = 8;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #58 (line 68)
+COMMIT;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 8
+notice: NOTICE 00000 c2 INSERT AFTER ROW 8
+notice: NOTICE 00000 c2 DELETE AFTER ROW 8
+tag: COMMIT
+
+=== #59 (line 69)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #60 (line 70)
+SET CONSTRAINTS c3 DEFERRED;
+--
+ERROR 42809 constraint "c3" is not deferrable
+transaction status: E
+
+=== #61 (line 71)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #62 (line 72)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #63 (line 73)
+SET CONSTRAINTS c3 IMMEDIATE;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #64 (line 74)
+SET CONSTRAINTS pos DEFERRED;
+--
+ERROR 42809 constraint "pos" is not deferrable
+transaction status: E
+
+=== #65 (line 75)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #66 (line 76)
+SET CONSTRAINTS c1 IMMEDIATE;
+--
+notice: WARNING 25P01 SET CONSTRAINTS can only be used in transaction blocks
+tag: SET CONSTRAINTS
+
+=== #67 (line 78)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #68 (line 79)
+INSERT INTO t VALUES (10);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 10
+notice: NOTICE 00000 c3 INSERT AFTER ROW 10
+tag: INSERT 0 1
+transaction status: T
+
+=== #69 (line 80)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #70 (line 81)
+INSERT INTO t VALUES (11);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 11
+notice: NOTICE 00000 c3 INSERT AFTER ROW 11
+tag: INSERT 0 1
+transaction status: T
+
+=== #71 (line 82)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #72 (line 83)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #73 (line 84)
+SET CONSTRAINTS ALL IMMEDIATE;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 10
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #74 (line 85)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #75 (line 86)
+INSERT INTO t VALUES (12);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 12
+notice: NOTICE 00000 c3 INSERT AFTER ROW 12
+tag: INSERT 0 1
+transaction status: T
+
+=== #76 (line 87)
+COMMIT;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 10
+notice: NOTICE 00000 c1 INSERT AFTER ROW 12
+tag: COMMIT
+
+=== #77 (line 88)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #78 (line 89)
+INSERT INTO t VALUES (13);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 13
+notice: NOTICE 00000 c3 INSERT AFTER ROW 13
+tag: INSERT 0 1
+transaction status: T
+
+=== #79 (line 90)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #80 (line 91)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #81 (line 92)
+INSERT INTO t VALUES (14);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 14
+notice: NOTICE 00000 c3 INSERT AFTER ROW 14
+tag: INSERT 0 1
+transaction status: T
+
+=== #82 (line 93)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #83 (line 94)
+INSERT INTO t VALUES (15), (0);
+--
+ERROR 23514 new row for relation "t" violates check constraint "pos"
+transaction status: E
+
+=== #84 (line 95)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #85 (line 96)
+COMMIT;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 14
+tag: COMMIT
+
+=== #86 (line 97)
+DO $$ BEGIN INSERT INTO t VALUES (16); BEGIN INSERT INTO t VALUES (17); RAISE EXCEPTION 'undo'; EXCEPTION WHEN raise_exception THEN RAISE NOTICE 'undone'; END; END $$;
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 16
+notice: NOTICE 00000 c3 INSERT AFTER ROW 16
+notice: NOTICE 00000 c2 INSERT AFTER ROW 17
+notice: NOTICE 00000 c3 INSERT AFTER ROW 17
+notice: NOTICE 00000 undone
+notice: NOTICE 00000 c1 INSERT AFTER ROW 16
+tag: DO
+
+=== #87 (line 99)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #88 (line 100)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #89 (line 101)
+TRUNCATE t;
+--
+ERROR 55006 cannot TRUNCATE "t" because it has pending trigger events
+transaction status: E
+
+=== #90 (line 102)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #91 (line 103)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #92 (line 104)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #93 (line 105)
+DROP TABLE t;
+--
+ERROR 2BP01 cannot drop table t because other objects depend on it
+transaction status: E
+
+=== #94 (line 106)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #95 (line 107)
+DROP VIEW v;
+--
+tag: DROP VIEW
+
+=== #96 (line 108)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #97 (line 109)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #98 (line 110)
+DROP TABLE t;
+--
+ERROR 55006 cannot DROP TABLE "t" because it has pending trigger events
+transaction status: E
+
+=== #99 (line 111)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #100 (line 112)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #101 (line 113)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #102 (line 114)
+ALTER TABLE t ADD x int;
+--
+ERROR 55006 cannot ALTER TABLE "t" because it has pending trigger events
+transaction status: E
+
+=== #103 (line 115)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #104 (line 116)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #105 (line 117)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #106 (line 118)
+ALTER TABLE t DISABLE TRIGGER c1;
+--
+ERROR 55006 cannot ALTER TABLE "t" because it has pending trigger events
+transaction status: E
+
+=== #107 (line 119)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #108 (line 120)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #109 (line 121)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #110 (line 122)
+CREATE INDEX ON t(a);
+--
+ERROR 55006 cannot CREATE INDEX "t" because it has pending trigger events
+transaction status: E
+
+=== #111 (line 123)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #112 (line 124)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #113 (line 125)
+INSERT INTO t VALUES (20);
+--
+notice: NOTICE 00000 c2 INSERT AFTER ROW 20
+notice: NOTICE 00000 c3 INSERT AFTER ROW 20
+tag: INSERT 0 1
+transaction status: T
+
+=== #114 (line 126)
+CREATE TABLE t2 AS SELECT * FROM t WHERE a = 20;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #115 (line 127)
+COMMIT;
+--
+notice: NOTICE 00000 c1 INSERT AFTER ROW 20
+tag: COMMIT
+
+=== #116 (line 129)
+ALTER TABLE t DROP CONSTRAINT c1;
+--
+ERROR 2BP01 cannot drop constraint c1 on table t because trigger c1 on table t requires it
+
+=== #117 (line 130)
+ALTER TABLE t VALIDATE CONSTRAINT c1;
+--
+ERROR 42809 constraint "c1" of relation "t" is not a foreign key or check constraint
+
+=== #118 (line 131)
+ALTER TABLE t DISABLE TRIGGER c2;
+--
+tag: ALTER TABLE
+
+=== #119 (line 132)
+INSERT INTO t VALUES (21);
+--
+notice: NOTICE 00000 c3 INSERT AFTER ROW 21
+notice: NOTICE 00000 c1 INSERT AFTER ROW 21
+tag: INSERT 0 1
+
+=== #120 (line 133)
+ALTER TABLE t ENABLE TRIGGER c2;
+--
+tag: ALTER TABLE
+
+=== #121 (line 135)
+CREATE FUNCTION even() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF (SELECT count(*) FROM r) % 2 = 1 THEN RAISE EXCEPTION 'odd number of rows'; END IF; RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #122 (line 136)
+CREATE CONSTRAINT TRIGGER pairs AFTER INSERT OR DELETE ON r DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION even();
+--
+tag: CREATE TRIGGER
+
+=== #123 (line 137)
+INSERT INTO r VALUES (1);
+--
+ERROR P0001 odd number of rows
+
+=== #124 (line 138)
+INSERT INTO r VALUES (1), (2);
+--
+tag: INSERT 0 2
+
+=== #125 (line 139)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #126 (line 140)
+INSERT INTO r VALUES (3);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #127 (line 141)
+INSERT INTO r VALUES (4);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #128 (line 142)
+COMMIT;
+--
+tag: COMMIT
+
+=== #129 (line 143)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #130 (line 144)
+INSERT INTO r VALUES (5);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #131 (line 145)
+SET CONSTRAINTS pairs IMMEDIATE;
+--
+ERROR P0001 odd number of rows
+transaction status: E
+
+=== #132 (line 146)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #133 (line 147)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #134 (line 148)
+INSERT INTO r VALUES (5);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #135 (line 149)
+COMMIT;
+--
+ERROR P0001 odd number of rows
+
+=== #136 (line 150)
+SELECT * FROM r ORDER BY a;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+tag: SELECT 4
+
+=== #137 (line 152)
+CREATE TABLE chain(n int);
+--
+tag: CREATE TABLE
+
+=== #138 (line 153)
+CREATE FUNCTION next() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'at %', new.n; IF new.n < 4 THEN INSERT INTO chain VALUES (new.n + 1); END IF; RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #139 (line 154)
+CREATE CONSTRAINT TRIGGER link AFTER INSERT ON chain INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION next();
+--
+tag: CREATE TRIGGER
+
+=== #140 (line 155)
+INSERT INTO chain VALUES (1);
+--
+notice: NOTICE 00000 at 1
+notice: NOTICE 00000 at 2
+notice: NOTICE 00000 at 3
+notice: NOTICE 00000 at 4
+tag: INSERT 0 1
+
+=== #141 (line 156)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #142 (line 157)
+INSERT INTO chain VALUES (3);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #143 (line 158)
+SET CONSTRAINTS link IMMEDIATE;
+--
+notice: NOTICE 00000 at 3
+notice: NOTICE 00000 at 4
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #144 (line 159)
+SELECT count(*) FROM chain;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+transaction status: T
+
+=== #145 (line 160)
+COMMIT;
+--
+tag: COMMIT
+
+=== #146 (line 161)
+SELECT n, count(*) FROM chain GROUP BY n ORDER BY n;
+--
+columns: n (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 2
+tag: SELECT 4
+
+=== #147 (line 163)
+CREATE FUNCTION makes() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN CREATE TABLE made(a int); INSERT INTO made VALUES (new.a); RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #148 (line 164)
+CREATE TABLE w(a int);
+--
+tag: CREATE TABLE
+
+=== #149 (line 165)
+CREATE CONSTRAINT TRIGGER mk AFTER INSERT ON w INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION makes();
+--
+tag: CREATE TRIGGER
+
+=== #150 (line 166)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #151 (line 167)
+INSERT INTO w VALUES (9);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #152 (line 168)
+COMMIT;
+--
+tag: COMMIT
+
+=== #153 (line 169)
+SELECT * FROM made;
+--
+columns: a (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #154 (line 170)
+SELECT * FROM w;
+--
+columns: a (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #155 (line 171)
+INSERT INTO w VALUES (10);
+--
+ERROR 42P07 relation "made" already exists
+
+=== #156 (line 172)
+SELECT * FROM w;
+--
+columns: a (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #157 (line 174)
+CREATE TABLE p(a int) PARTITION BY RANGE (a);
+--
+tag: CREATE TABLE
+
+=== #158 (line 175)
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (100);
+--
+tag: CREATE TABLE
+
+=== #159 (line 176)
+CREATE CONSTRAINT TRIGGER pc AFTER INSERT ON p INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f();
+--
+tag: CREATE TRIGGER
+
+=== #160 (line 177)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #161 (line 178)
+INSERT INTO p VALUES (30);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #162 (line 179)
+INSERT INTO p1 VALUES (31);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #163 (line 180)
+SELECT 'before the commit';
+--
+columns: ?column? (text 25)
+row: before the commit
+tag: SELECT 1
+transaction status: T
+
+=== #164 (line 181)
+COMMIT;
+--
+notice: NOTICE 00000 pc INSERT AFTER ROW 30
+notice: NOTICE 00000 pc INSERT AFTER ROW 31
+tag: COMMIT
+
+=== #165 (line 182)
+SELECT tgrelid::regclass, tgname, tgconstraint <> 0, tgdeferrable, tginitdeferred, tgparentid <> 0 FROM pg_trigger WHERE tgname = 'pc' ORDER BY 1;
+--
+columns: tgrelid (? 2205) | tgname (name 19) | ?column? (bool 16) | tgdeferrable (bool 16) | tginitdeferred (bool 16) | ?column? (bool 16)
+row: p | pc | t | t | t | f
+row: p1 | pc | t | t | t | t
+tag: SELECT 2
+
+=== #166 (line 184)
+CREATE TABLE n(a int CHECK (a > 0));
+--
+tag: CREATE TABLE
+
+=== #167 (line 185)
+CREATE TRIGGER n1 AFTER INSERT ON n FOR EACH ROW EXECUTE FUNCTION f();
+--
+tag: CREATE TRIGGER
+
+=== #168 (line 186)
+CREATE TRIGGER "N 2" AFTER INSERT ON n FOR EACH ROW EXECUTE FUNCTION f();
+--
+tag: CREATE TRIGGER
+
+=== #169 (line 187)
+CREATE CONSTRAINT TRIGGER n3 AFTER INSERT ON n INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f();
+--
+tag: CREATE TRIGGER
+
+=== #170 (line 188)
+COMMENT ON CONSTRAINT n3 ON n IS 'kept';
+--
+tag: COMMENT
+
+=== #171 (line 189)
+ALTER TRIGGER n1 ON n RENAME TO "n One";
+--
+tag: ALTER TRIGGER
+
+=== #172 (line 190)
+ALTER TRIGGER nosuch ON n RENAME TO x;
+--
+ERROR 42704 trigger "nosuch" for table "n" does not exist
+
+=== #173 (line 191)
+ALTER TRIGGER "n One" ON n RENAME TO "N 2";
+--
+ERROR 42710 trigger "N 2" for relation "n" already exists
+
+=== #174 (line 192)
+ALTER TRIGGER "N 2" ON n RENAME TO "N 2";
+--
+tag: ALTER TRIGGER
+
+=== #175 (line 193)
+ALTER TRIGGER n1 ON nosuch RENAME TO x;
+--
+ERROR 42P01 relation "nosuch" does not exist
+
+=== #176 (line 194)
+ALTER TRIGGER "N 2" ON n RENAME TO;
+--
+ERROR 42601 syntax error at or near ";" [position 35]
+
+=== #177 (line 195)
+ALTER TRIGGER n3 ON n RENAME TO n4;
+--
+tag: ALTER TRIGGER
+
+=== #178 (line 196)
+SELECT g.tgname, c.conname, obj_description(c.oid, 'pg_constraint'), pg_get_triggerdef(g.oid)
+  FROM pg_trigger g LEFT JOIN pg_constraint c ON c.oid = g.tgconstraint WHERE g.tgrelid = 'n'::regclass ORDER BY 1;
+--
+columns: tgname (name 19) | conname (name 19) | obj_description (text 25) | pg_get_triggerdef (text 25)
+row: N 2 | NULL | NULL | "CREATE TRIGGER \"N 2\" AFTER INSERT ON ctrg.n FOR EACH ROW EXECUTE FUNCTION f()"
+row: n One | NULL | NULL | "CREATE TRIGGER \"n One\" AFTER INSERT ON ctrg.n FOR EACH ROW EXECUTE FUNCTION f()"
+row: n4 | n3 | kept | CREATE CONSTRAINT TRIGGER n4 AFTER INSERT ON ctrg.n DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f()
+tag: SELECT 3
+
+=== #179 (line 198)
+ALTER TABLE n DROP CONSTRAINT n3;
+--
+ERROR 2BP01 cannot drop constraint n3 on table n because trigger n4 on table n requires it
+
+=== #180 (line 199)
+ALTER TABLE n DROP CONSTRAINT n4;
+--
+ERROR 42704 constraint "n4" of relation "n" does not exist
+
+=== #181 (line 200)
+ALTER TABLE n RENAME CONSTRAINT n3 TO n_a_check;
+--
+ERROR 42710 constraint "n_a_check" for relation "n" already exists
+
+=== #182 (line 201)
+ALTER TABLE n RENAME CONSTRAINT n_a_check TO n3;
+--
+ERROR 42710 constraint "n3" for relation "n" already exists
+
+=== #183 (line 202)
+ALTER TABLE n RENAME CONSTRAINT n3 TO n5;
+--
+tag: ALTER TABLE
+
+=== #184 (line 203)
+SELECT c.conname, g.tgname, obj_description(c.oid, 'pg_constraint') FROM pg_constraint c JOIN pg_trigger g ON g.tgconstraint = c.oid WHERE c.conrelid = 'n'::regclass;
+--
+columns: conname (name 19) | tgname (name 19) | obj_description (text 25)
+row: n5 | n4 | kept
+tag: SELECT 1
+
+=== #185 (line 204)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #186 (line 205)
+INSERT INTO n VALUES (1);
+--
+notice: NOTICE 00000 N 2 INSERT AFTER ROW 1
+notice: NOTICE 00000 n One INSERT AFTER ROW 1
+tag: INSERT 0 1
+transaction status: T
+
+=== #187 (line 206)
+ALTER TRIGGER n4 ON n RENAME TO n6;
+--
+tag: ALTER TRIGGER
+transaction status: T
+
+=== #188 (line 207)
+SET CONSTRAINTS n5 IMMEDIATE;
+--
+notice: NOTICE 00000 n6 INSERT AFTER ROW 1
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #189 (line 208)
+SET CONSTRAINTS n6 IMMEDIATE;
+--
+ERROR 42704 constraint "n6" does not exist
+transaction status: E
+
+=== #190 (line 209)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #191 (line 210)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #192 (line 211)
+INSERT INTO n VALUES (2);
+--
+notice: NOTICE 00000 N 2 INSERT AFTER ROW 2
+notice: NOTICE 00000 n One INSERT AFTER ROW 2
+tag: INSERT 0 1
+transaction status: T
+
+=== #193 (line 212)
+ALTER TRIGGER n4 ON n RENAME TO n6;
+--
+tag: ALTER TRIGGER
+transaction status: T
+
+=== #194 (line 213)
+COMMIT;
+--
+notice: NOTICE 00000 n6 INSERT AFTER ROW 2
+tag: COMMIT
+
+=== #195 (line 214)
+ALTER TRIGGER pc ON p1 RENAME TO x;
+--
+ERROR XX000 cannot rename trigger "pc" on table "p1"
+
+=== #196 (line 215)
+ALTER TRIGGER pc ON p RENAME TO pd;
+--
+tag: ALTER TRIGGER
+
+=== #197 (line 216)
+SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tgname IN ('pc', 'pd') ORDER BY 1;
+--
+columns: tgrelid (? 2205) | tgname (name 19)
+row: p | pd
+row: p1 | pd
+tag: SELECT 2
+
+=== #198 (line 218)
+DROP TRIGGER c2 ON t;
+--
+tag: DROP TRIGGER
+
+=== #199 (line 219)
+SELECT conname FROM pg_constraint WHERE conrelid = 't'::regclass ORDER BY 1;
+--
+columns: conname (name 19)
+row: c1
+row: c3
+row: pos
+tag: SELECT 3
+
+=== #200 (line 220)
+DROP TABLE r;
+--
+tag: DROP TABLE
+
+=== #201 (line 221)
+SELECT tgname FROM pg_trigger WHERE tgrelid = 't'::regclass ORDER BY 1;
+--
+columns: tgname (name 19)
+row: c1
+tag: SELECT 1
+
+=== #202 (line 222)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #203 (line 223)
+INSERT INTO t VALUES (40);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #204 (line 224)
+DROP TRIGGER c1 ON t;
+--
+tag: DROP TRIGGER
+transaction status: T
+
+=== #205 (line 225)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #206 (line 226)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #207 (line 227)
+INSERT INTO t VALUES (41);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #208 (line 228)
+DROP FUNCTION f() CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP FUNCTION
+transaction status: T
+
+=== #209 (line 229)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #210 (line 230)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #211 (line 231)
+DROP SCHEMA ctrg CASCADE;
+--
+tag: DROP SCHEMA

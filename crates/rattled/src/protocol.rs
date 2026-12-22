@@ -271,7 +271,9 @@ impl<'a> Session<'a> {
 
     fn finish(&mut self, stream:&Arc<TcpStream>, commit: bool, out: &mut Vec<u8>) -> Result<(), SqlError> {
         self.portals.clear();
-        self.batch.finish(commit,Some(stream))?;
+        let done = self.batch.finish(commit,Some(stream));
+        if let Some(db) = self.batch.engine() { error_notices(out,db,&self.text); }
+        done?;
         self.replication_warning(out);
         Ok(())
     }

@@ -104,6 +104,11 @@ impl<'a> Batch<'a> {
                     client.acquire(Resource::Writers, locks::EXCLUSIVE, locks::WAIT, "writers")?;
                 }
             }
+            // The record is only made from what a private writer did.
+            if db.deferred_events() {
+                return Err(SqlError::new("0A000",
+                    "cannot PREPARE a transaction whose deferred triggers need the serialized path".to_string()));
+            }
             self.lease = Some(self.shared.gate.enter(|| client.check.as_ref().map_or(Ok(()), |c| c.check()))?);
         }
         let prior = {

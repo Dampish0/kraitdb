@@ -449,6 +449,7 @@ impl Engine {
                 }
             }
         }
+        if name == "pg_constraint" { self.trigger_rows(&mut rows)?; }
         Ok(rows.rows)
     }
 }

@@ -23,6 +23,7 @@ impl Engine {
         let opened = self.temporary.cursors.mark();
         let signalled = self.temporary.signals.mark();
         let descriptors = self.temporary.large.mark();
+        let queued = self.timing.queue_mark();
         // A reader's write denial reruns the statement, fetches and all.
         let positions = if self.tx()?.read_view() { self.temporary.cursors.save() } else { None };
         let offsets = if self.tx()?.read_view() { self.temporary.large.offsets() } else { Vec::new() };
@@ -67,6 +68,7 @@ impl Engine {
                 return Err(e);
             }
             exclusion::rewind(self,announced);
+            self.timing.rewind_queue(queued);
             self.temporary.cursors.rewind(opened);
             self.temporary.signals.rewind(signalled);
             self.temporary.large.rewind(descriptors);

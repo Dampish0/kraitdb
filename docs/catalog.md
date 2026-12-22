@@ -64,8 +64,8 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 246 | Column statistics target from `SET STATISTICS`, version 1 |
 | 247 | Installed extension (name, version), version 1 |
 | 241 | Routine, versions 1 through 3 |
-| 242 | Enabled trigger, versions 1 through 3 |
-| 243 | Disabled trigger, versions 1 through 3 |
+| 242 | Enabled trigger, versions 1 through 4 |
+| 243 | Disabled trigger, versions 1 through 4 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
 
 A column's modifier for `time`, `timetz`, `timestamp`, `timestamptz` and
@@ -206,6 +206,12 @@ can change namespaces. Version 3 adds a u16 word count followed by u32
 bindings between the two OIDs and the SQL. A trigger stores one complete
 list for WHEN. A routine stores a zero followed by a u32 count and complete
 list for each argument default and each SQL-standard body statement.
+Version 4 is only written for a constraint trigger with a FROM table or a
+constraint that has another name than the trigger. That table's OID or zero
+follows the function OID, then the constraint's name (a length byte and UTF-8,
+empty when it is the trigger's). The rest is as in version 3, and the count can
+be zero. Older servers refuse version 4, and a constraint trigger's
+SQL in any version.
 Quoted bodies use runtime resolution. Recreate legacy conditional triggers
 to record the intended bindings. They use the bootstrap namespace until then.
 Record size limits still apply. There is no downgrade.

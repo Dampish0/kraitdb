@@ -420,6 +420,9 @@ impl<'a> Batch<'a> {
         self.db.take().ok_or_else(missing)
     }
 
+    /// The engine, which still has the notices of triggers that a commit fired.
+    pub fn engine(&self) -> Option<&Engine> { self.db.as_ref() }
+
     pub fn lent(&self) -> bool { self.db.is_none() }
 
     pub fn give_back(&mut self, db: Engine) { self.db = Some(db); }
@@ -485,6 +488,7 @@ impl<'a> Batch<'a> {
     /// Also returns the WAL position covering the batch's counter values.
     fn decide(&mut self, commit: bool, stream:Option<&Arc<TcpStream>>) -> Result<(u64,u64),SqlError> {
         let client = stream.map(|s| self.client(s));
+        let late = client.clone();
         let serializable = self.settings.isolation() == "serializable";
         if let Some(gid) = self.two_phase.preparing.take().filter(|_| commit) {
             return self.decide_prepare(&gid, stream);
@@ -500,6 +504,14 @@ impl<'a> Batch<'a> {
             }
             let installed = (|| {
                 let client = client.ok_or_else(missing)?;
+                // A deferred trigger reads what has been committed by now,
+                // unless the transaction keeps the snapshot it has.
+                if db.deferred_events() && !client.repeatable {
+                    let root = self.space.lock();
+                    let view = if root.version == self.version { root.image.clone() } else { None };
+                    drop(root);
+                    if let Some(view) = view { db.pin(view)?; }
+                }
                 // Deferred FK checks may need to wait for an uncommitted
                 // parent delete. Let that owner enter the installer first.
                 if let Err(e) = db.validate_private(client.clone()) {
@@ -508,7 +520,10 @@ impl<'a> Batch<'a> {
                     if !db.snapshot_denied() { return Err(e); }
                     client.acquire(Resource::Writers,locks::EXCLUSIVE,locks::WAIT,"writers")?;
                 }
-                let writes = if serializable { Some(db.ssi_write_set(None)) } else { None };
+                let writes = if !serializable { None }
+                    // What a trigger that has yet to fire writes is unknown.
+                    else if db.deferred_events() { Some(store::ssi::WriteSet::everything()) }
+                    else { Some(db.ssi_write_set(None)) };
                 // Nothing is installed yet, so a cancel or disconnect
                 // while queued for the installer simply rolls back.
                 self.lease = Some(self.shared.gate.enter(|| client.check.as_ref().map_or(Ok(()),|c|c.check()))?);
@@ -528,6 +543,11 @@ impl<'a> Batch<'a> {
                 db.install(view)
             })();
             if let Err(e) = installed { db.end_batch(false)?; return Err(e); }
+        }
+        // Before the image is made: what the triggers write belongs in it.
+        if commit && self.lease.is_some() && db.deferred_events() {
+            let fired = late.ok_or_else(missing).and_then(|client| db.validate_private(client));
+            if let Err(e) = fired { db.end_batch(false)?; return Err(e); }
         }
         let covered = db.take_sequence_lsn();
         if self.lease.is_none() {

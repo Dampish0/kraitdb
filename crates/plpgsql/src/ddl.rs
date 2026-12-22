@@ -16,6 +16,8 @@ pub enum Utility {
     Trigger(Trigger),
     DropTrigger(bool, String, String),
     Enable(String, String, bool),
+    /// `ALTER TRIGGER name ON table RENAME TO new`.
+    RenameTrigger(String, String, String),
     /// `ALTER FUNCTION` (`Some(false)`), `PROCEDURE` (`Some(true)`) or
     /// `ROUTINE`, with the argument list if one was written.
     Alter(Option<bool>, String, Option<Vec<Argument>>, Alteration),
@@ -200,6 +202,20 @@ pub struct Trigger {
     pub replace: bool,
     /// The REFERENCING clause: whether NEW, whether TABLE, and the name.
     pub referencing: Vec<(bool,bool,String)>,
+    /// CREATE CONSTRAINT TRIGGER.
+    pub constraint: bool,
+    /// None when it is not deferrable, else whether it starts out deferred.
+    pub mode: Option<bool>,
+    /// The table after FROM, or an empty name.
+    pub from: String,
+    pub from_oid: u32,
+    pub oid: u32,
+    /// The name of its constraint, or empty while that is the trigger's own.
+    pub renamed: String,
+}
+
+impl Trigger {
+    pub fn constraint_name(&self) -> &String { if self.renamed.is_empty() { &self.name } else { &self.renamed } }
 }
 
 impl Trigger {
@@ -377,9 +393,49 @@ impl Cursor<'_> {
         Ok(f)
     }
 
-    fn trigger(&mut self, replace: bool) -> Result<Trigger> {
-        let mut t = Trigger { name: self.id()?, before: self.eat("before"), enabled: true, replace, ..Trigger::default() };
-        if !t.before && self.eat("instead") {
+    /// The attributes of a constraint trigger, in any order. Returns its mode.
+    fn constraint_attributes(&mut self) -> Result<Option<bool>> {
+        let (mut deferrable, mut deferred) = (None, None);
+        let mut refused = None;
+        loop {
+            let at = self.at(self.i);
+            let clash = |code, message| {
+                let mut e = err(code, message);
+                e.position = Some(at);
+                e
+            };
+            let conflict = "conflicting constraint properties";
+            let impossible = "constraint declared INITIALLY DEFERRED must be DEFERRABLE";
+            if self.eat("not") {
+                if self.eat("valid") { refused = refused.or(Some("NOT VALID")); continue; }
+                self.need("deferrable")?;
+                if deferred == Some(true) { return Err(clash("42601", impossible)); }
+                if deferrable == Some(true) { return Err(clash("42601", conflict)); }
+                deferrable = Some(false);
+            } else if self.eat("deferrable") {
+                if deferrable == Some(false) { return Err(clash("42601", conflict)); }
+                deferrable = Some(true);
+            } else if self.eat("initially") {
+                let now = self.eat("deferred");
+                if !now { self.need("immediate")?; }
+                if now && deferrable == Some(false) { return Err(clash("42601", impossible)); }
+                if deferred == Some(!now) { return Err(clash("42601", conflict)); }
+                deferred = Some(now);
+            } else if self.eat("no") {
+                self.need("inherit")?;
+                refused = refused.or(Some("NO INHERIT"));
+            } else { break; }
+        }
+        if let Some(what) = refused {
+            return Err(err("0A000", &format!("TRIGGER constraints cannot be marked {}", what)));
+        }
+        let deferred = deferred == Some(true);
+        Ok(if deferred || deferrable == Some(true) { Some(deferred) } else { None })
+    }
+
+    fn trigger(&mut self, replace: bool, constraint: bool) -> Result<Trigger> {
+        let mut t = Trigger { name: self.id()?, before: !constraint && self.eat("before"), enabled: true, replace, constraint, ..Trigger::default() };
+        if !t.before && !constraint && self.eat("instead") {
             self.need("of")?;
             t.instead = true;
             t.before = true;
@@ -397,7 +453,11 @@ impl Cursor<'_> {
         }
         self.need("on")?;
         t.table = self.object()?;
-        if self.eat("referencing") {
+        if constraint {
+            if self.eat("from") { t.from = self.object()?; }
+            t.mode = self.constraint_attributes()?;
+            if self.word(0) != "for" || self.word(1) != "each" && self.word(1) != "row" { return Err(self.bad()); }
+        } else if self.eat("referencing") {
             while t.referencing.is_empty() || matches!(self.word(0), "old" | "new") {
                 let new = self.eat("new");
                 if !new { self.need("old")?; }
@@ -410,6 +470,7 @@ impl Cursor<'_> {
         if self.eat("for") {
             self.eat("each");
             t.row = self.eat("row");
+            if !t.row && constraint { return Err(self.bad()); }
             if !t.row { self.need("statement")?; }
         }
         if t.instead && !t.row { return Err(err("0A000","INSTEAD OF triggers must be FOR EACH ROW")); }
@@ -481,6 +542,13 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
             let args = if p.word(0) == "(" { Some(p.arguments()?) } else { None };
             let action = p.alteration()?;
             Utility::Alter(procedure, name, args, action)
+        } else if p.eat("trigger") {
+            let name = p.id()?;
+            p.need("on")?;
+            let table = p.object()?;
+            p.need("rename")?;
+            p.need("to")?;
+            Utility::RenameTrigger(name, table, p.id()?)
         } else {
             p.need("table")?;
             p.eat("only");
@@ -495,12 +563,18 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
         if !create { p.need("drop")?; }
         let replace = create && p.eat("or");
         if replace { p.need("replace")?; }
+        let constraint = create && p.eat("constraint");
+        if constraint && p.word(0) != "trigger" { return Err(p.bad()); }
         let trigger = p.eat("trigger");
         let procedure = !trigger && p.eat("procedure");
         let routine = !create && !trigger && !procedure && p.eat("routine");
         if !trigger && !procedure && !routine { p.need("function")?; }
         if create {
-            if trigger { Utility::Trigger(p.trigger(replace)?) }
+            if trigger {
+                let t = p.trigger(replace, constraint)?;
+                if replace && constraint { return Err(err("0A000", "CREATE OR REPLACE CONSTRAINT TRIGGER is not supported")); }
+                Utility::Trigger(t)
+            }
             else { Utility::Create(p.routine(procedure, replace)?) }
         } else {
             let missing = p.eat("if");

@@ -153,6 +153,8 @@ impl Engine {
         self.drop_dependencies(s, &mut others)?;
         let mut found = views::Cascade::default();
         self.drop_dependents(&owned,&gone,s.cascade,&mut found)?;
+        // As in PostgreSQL, what depends on the table is reported first.
+        let mut held = Ok(());
         for name in &s.names {
             if let Some(schema) = &name.schema {
                 if self.space_id(schema).is_none() {
@@ -179,6 +181,7 @@ impl Engine {
                     }
                     if table.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",table.name,kind))); }
                     self.dependents(&table,None,s.cascade,&gone,&mut others)?;
+                    if held.is_ok() { held = self.guard_events(&table,"DROP TABLE"); }
                     self.row_type_dependents(&table,s.cascade,&gone,&mut others)?;
                     self.remove_acl(table.oid)?;
                     self.drop_owned_sequences(&table.key(),None)?;
@@ -214,6 +217,7 @@ impl Engine {
         others.sort();
         found.append(others);
         found.finish(s.cascade,root.as_deref(),&mut result)?;
+        held?;
         Ok(result)
     }
 }

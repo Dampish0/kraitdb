@@ -62,14 +62,20 @@ create trigger iso_row after insert or update or delete on iso_fire for each row
 create table iso_parent(k int primary key, v int);
 create table iso_cascade(id int primary key, k int references iso_parent on delete cascade on update cascade, v int);
 create table iso_null(id int primary key, k int references iso_parent on delete set null on update set null, v int);
-create trigger iso_row after update or delete on iso_cascade for each row execute function iso_note()
+create trigger iso_row after update or delete on iso_cascade for each row execute function iso_note();
+create table iso_end(k int primary key, v int);
+create function iso_finish() returns trigger language plpgsql as $$ declare c int; n int; begin
+c := iso_calm(); if new.v > 0 then update iso_a set v=v+new.v where k=1; end if;
+select v into n from iso_a where k=1;
+insert into iso_log values (new.k,tg_op,(select count(*) from iso_log)::text,c,n); return null; end $$;
+create constraint trigger iso_end after insert on iso_end initially deferred for each row execute function iso_finish()
 """
-CLEAN = ("drop table iso_cascade; drop table iso_null; drop table iso_parent; drop table iso_fire; drop table iso_log; "
+CLEAN = ("drop table iso_end; drop function iso_finish(); drop table iso_cascade; drop table iso_null; drop table iso_parent; drop table iso_fire; drop table iso_log; "
          "drop function iso_note(); drop function iso_calm(); drop view iso_view; drop view iso_over; drop table iso_part; drop table iso_trig; drop function iso_bump(); drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
          "drop table iso_pair; drop sequence iso_counter; drop role iso_reader; drop sequence iso_seq; "
          "drop table iso_serial; drop table iso_ident; drop table iso_room; drop table iso_hash; drop table iso_late; "
          "drop table iso_a; drop table iso_b; drop table iso_c")
-RESET = ("delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); "
+RESET = ("delete from iso_end; delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); "
          "delete from iso_cascade; delete from iso_null; delete from iso_parent; delete from iso_fire; "
          "delete from iso_defer; delete from iso_child; delete from iso_pair; "
          "insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden'); "
@@ -284,6 +290,7 @@ def schedules():
     yield from merges()
     yield from layers()
     yield from fires()
+    yield from finishes()
     yield from cascades()
     yield from cursors()
     yield from xids()
@@ -526,6 +533,31 @@ def fires():
                 ("r", log), ("w", "update iso_a set v=43 where k=1"), ("r", "commit"), ("w", log)]
             yield f"fire/{label}/{name}/same", [("r", level), ("s", level), ("s", log), ("r", first), ("s", "@wait " + first),
                 ("r", "commit"), ("s", "@drain"), ("s", "commit"), ("w", log), ("w", "select * from iso_fire order by k")]
+
+
+def finishes():
+    """Deferred triggers fire at the commit, with the snapshot and the locks
+    that a last statement would have."""
+    log = "select k,op,by,calm,v from iso_log order by k,op,by"
+    look = "select v from iso_a where k=1"
+    levels = {"rc": "begin", "rr": RR, "sr": "begin isolation level serializable"}
+    for label, level in levels.items():
+        for kind, v in (("reads", 0), ("writes", 5)):
+            first, second = f"insert into iso_end values (5,{v})", f"insert into iso_end values (6,{v})"
+            yield f"finish/{label}/{kind}/newest", [("r", level), ("r", look), ("r", first),
+                ("w", "update iso_a set v=41 where k=1"), ("r", "commit"), ("w", log), ("w", look)]
+            yield f"finish/{label}/{kind}/during", [("s", "begin"), ("s", "select pg_advisory_xact_lock(4243,1)"),
+                ("r", level), ("r", first), ("r", "@wait commit"), ("s", "update iso_a set v=42 where k=1"), ("s", "commit"),
+                ("r", "@drain"), ("w", log), ("w", look)]
+            yield f"finish/{label}/{kind}/beside", [("r", level), ("s", level), ("r", first), ("s", second),
+                ("r", log), ("s", log), ("r", "commit"), ("s", "commit"), ("w", log), ("w", look)]
+        for decision in ("commit", "rollback"):
+            yield f"finish/{label}/waits/{decision}", [("w", "begin"), ("w", "update iso_a set v=43 where k=1"),
+                ("r", level), ("r", "insert into iso_end values (5,5)"), ("r", "@wait commit"), ("w", decision),
+                ("r", "@drain"), ("w", log), ("w", look), ("w", "select * from iso_end")]
+        yield f"finish/{label}/early", [("r", level), ("r", "insert into iso_end values (5,5)"),
+            ("r", "set constraints iso_end immediate"), ("s", "@wait update iso_a set v=v+1 where k=1"), ("r", "commit"),
+            ("s", "@drain"), ("w", log), ("w", look)]
 
 
 def cascades():

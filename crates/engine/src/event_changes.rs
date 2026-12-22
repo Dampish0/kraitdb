@@ -118,7 +118,7 @@ impl Engine {
             Utility::Drop(procedure, _, targets, _) =>
                 return targets.into_iter().filter_map(|(name, args)| routine(procedure, &name, args)).collect(),
             Utility::Trigger(t) => part(TRIGGER, &t.table, &t.name),
-            Utility::DropTrigger(_, name, table) => part(TRIGGER, &table, &name),
+            Utility::DropTrigger(_, name, table) | Utility::RenameTrigger(name, table, _) => part(TRIGGER, &table, &name),
             Utility::Enable(table, ..) => self.named_text(&table, all),
             Utility::Do(_) => None,
             Utility::Object(command) => match command {

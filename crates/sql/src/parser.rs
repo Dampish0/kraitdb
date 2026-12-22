@@ -608,10 +608,12 @@ impl<'a> Parser<'a> {
                 Err(unsupported("changing text search parsers, templates, dictionaries or configurations", position)),
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
+            "create" if (self.is_kw_n(1,"constraint") && self.is_kw_n(2,"trigger")) ||
+                (self.is_kw_n(1,"or") && self.is_kw_n(3,"constraint") && self.is_kw_n(4,"trigger")) => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
                 Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast" | "collation")) => self.utility(),
             "create" | "alter" | "drop" if self.is_kw_n(1,"event") && self.is_kw_n(2,"trigger") => self.utility(),
-            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator"|"collation")) => self.utility(),
+            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"trigger"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
             "prepare" if self.keyword_n(1) == Some("transaction") && matches!(self.peek_n(2).kind, TokenKind::String(_)) => {

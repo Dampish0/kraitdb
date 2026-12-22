@@ -9,6 +9,7 @@ fn generated(name:&str) -> SqlError {
 pub struct CopyTarget {
     mark: store::Mark,
     announced: u64,
+    queued: constraint_triggers::QueueMark,
     events: trigger::Events,
     defaults: Vec<Option<Bound>>,
     pub columns: Vec<(String, Type)>,
@@ -46,9 +47,10 @@ impl Engine {
         let written:Vec<_>=slots.iter().filter_map(|&i|table.columns.get(i)).map(|c|c.name.clone()).collect();
         let mark = self.tx()?.mark();
         let announced = exclusion::mark(self);
+        let queued = self.timing.queue_mark();
         self.dirty = true;
         let events = self.writing(false,|db| db.events(name, "INSERT", &written))?;
-        Ok(CopyTarget { mark, announced, events, defaults, columns, slots,domains,invalid_field: None })
+        Ok(CopyTarget { mark, announced, queued, events, defaults, columns, slots,domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
@@ -56,6 +58,7 @@ impl Engine {
         self.stale = true;
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(target.mark)?;
         exclusion::rewind(self,target.announced);
+        self.timing.rewind_queue(target.queued);
         Ok(())
     }
 

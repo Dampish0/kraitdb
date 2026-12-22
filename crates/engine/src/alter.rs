@@ -67,6 +67,7 @@ impl Engine {
             if t.kind() != "table" {
                 return Err(SqlError::new("42809",format!("\"{}\" is not a table",t.name)));
             }
+            self.guard_events(t,"TRUNCATE")?;
             if !covered.contains(&t.oid) { self.require(t.oid,"table",&t.name,"truncate")?; }
         }
         // BEFORE triggers can have nontransactional effects (e.g. nextval).
@@ -139,6 +140,10 @@ impl Engine {
         self.alter_kind(name,action)?;
         let mut table = self.ddl_table(name)?.clone();
         if owner { self.require_owner(table.oid,"table",&table.name)?; }
+        self.guard_alter(&table,action)?;
+        if let Alter::RenameConstraint(old,new) = action {
+            if self.rename_trigger_constraint(&table,&old.name,&new.name)? { return Ok(QueryResult::command("ALTER TABLE".to_string())); }
+        }
         if let Alter::Statistics(id,n) = action {
             table.required_column(&id.name)?;
             return self.set_statistics(table.oid,&id.name,*n);

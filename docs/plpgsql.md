@@ -264,6 +264,35 @@ database has an event trigger. Without one it costs a look at an empty map.
 The record has catalog tag 150, the name, event, function, owner, state
 and tags.
 
+## Constraint triggers
+
+`CREATE CONSTRAINT TRIGGER name AFTER events ON table [FROM other] [timing] FOR
+EACH ROW [WHEN (...)] EXECUTE FUNCTION f()` makes a row trigger whose time
+`SET CONSTRAINTS` can change. `timing` is `NOT DEFERRABLE` (the default),
+`DEFERRABLE` or `INITIALLY DEFERRED`.
+
+* A deferred event keeps its rows and the result of WHEN. It fires at `SET
+  CONSTRAINTS ... IMMEDIATE` or at the commit, in the order the events
+  happened. Events that those functions cause fire in the same commit.
+* `ROLLBACK TO` forgets the events since the savepoint, and those that fired
+  since it wait again.
+* An error in a function at the commit rolls the transaction back. Notices
+  arrive before the answer to `COMMIT`.
+* The functions run while the transaction is still private, so other sessions
+  keep writing. If one does what a private transaction can't, such as `CREATE
+  TABLE`, all of them run again on the serialized path. Only that second run
+  has any effect.
+* `TRUNCATE`, `DROP TABLE`, `ALTER TABLE` and `CREATE INDEX` fail with 55006
+  while events of the table wait.
+* `pg_constraint` has a row of type `t` for each. Only `DROP TRIGGER` removes it.
+
+`ALTER TRIGGER ... RENAME TO` and `ALTER TABLE ... RENAME CONSTRAINT` change
+only the name they say. On a partitioned table the new constraint name also
+shows for the partitions, where PostgreSQL keeps the old one.
+
+Not supported: `PREPARE TRANSACTION` when a waiting function needs the
+serialized path (0A000).
+
 ## Limits
 
 * LEAKPROOF, PARALLEL, COST and ROWS are recorded and have no effect on
@@ -271,7 +300,7 @@ and tags.
 * Not supported: `RETURNS SETOF record` called with a column definition list,
   named notation for built-in functions, and the field
   names of a multi-OUT row that has passed through a subquery (42809).
-* No constraint triggers and no `login` event triggers.
+* No `login` event triggers.
 * A record variable's pg_typeof is `record`. `VALUES (NEW.*)` expands, with
   the fields' names where PostgreSQL has `column1`, and `t.f` doesn't call
   `f(t)`. No lateral table functions or full

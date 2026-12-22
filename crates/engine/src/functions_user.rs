@@ -127,6 +127,7 @@ impl Catalog {
         if event_triggers::load(&mut self.events,oid,bytes)? { return Ok(true); }
         if statistics_objects::load(&mut self.extended,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
+        let (mut from,mut renamed)=(0,String::new());
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
                 let mut tail=rest;
@@ -136,6 +137,20 @@ impl Catalog {
                     tail=more;
                 }
                 if bindings.first()!=Some(&0) { return Err(invalid()); }
+                (*tag,u32::from_le_bytes([*a,*b,*c,*d]),u32::from_le_bytes([*e,*f,*g,*h]),tail)
+            }
+            [tag @ (ENABLED | DISABLED), 4, a,b,c,d, e,f,g,h, k,l,m,n, length, rest @ ..] => {
+                let length=usize::from(*length);
+                renamed=rest.get(..length).and_then(|s| std::str::from_utf8(s).ok()).ok_or_else(invalid)?.to_string();
+                let Some([i,j, tail @ ..])=rest.get(length..) else { return Err(invalid()); };
+                let mut tail=tail;
+                for _ in 0..u16::from_le_bytes([*i,*j]) {
+                    let [k,l,m,n, more @ ..]=tail else { return Err(invalid()); };
+                    bindings.push(u32::from_le_bytes([*k,*l,*m,*n]));
+                    tail=more;
+                }
+                if bindings.first().map_or(false,|&b| b!=0) { return Err(invalid()); }
+                from=u32::from_le_bytes([*k,*l,*m,*n]);
                 (*tag,u32::from_le_bytes([*a,*b,*c,*d]),u32::from_le_bytes([*e,*f,*g,*h]),tail)
             }
             [tag @ (ROUTINE | ENABLED | DISABLED), 1, src @ ..] => (*tag, 2200, 0, src),
@@ -174,6 +189,10 @@ impl Catalog {
             Utility::Trigger(mut t) if tag != ROUTINE => {
                 t.enabled = tag == ENABLED;
                 t.bindings=bindings;
+                t.oid = oid;
+                t.from_oid = from;
+                t.renamed = renamed;
+                if t.from.is_empty() != (from == 0) { return Err(invalid()); }
                 if function != 0 { t.table_oid = parent; t.function_oid = function; }
                 else if bytes.get(1) != Some(&1) { return Err(invalid()); }
                 else { self.legacy.push(oid); }
@@ -199,6 +218,7 @@ impl Catalog {
                     f.name == qualified(&t.function).name && f.args.is_empty()).map(|(&id,_)| id).ok_or_else(invalid)?;
             }
             let builtin = matches!(t.function_oid, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN);
+            if t.from_oid != 0 && !tables.values().any(|r| r.oid == t.from_oid) { return Err(invalid()); }
             if !tables.values().any(|r| r.oid == t.table_oid) ||
                 !builtin && !self.functions.get(&t.function_oid).map_or(false, |f| f.trigger) { return Err(invalid()); }
         }
@@ -230,8 +250,7 @@ impl Engine {
     pub(super) fn upgrade_triggers(&mut self) -> Result<(),SqlError> {
         for oid in std::mem::take(&mut self.objects.legacy) {
             let (t,source) = self.objects.triggers.get(&oid).cloned().ok_or_else(invalid)?;
-            let kind = if t.enabled { ENABLED } else { DISABLED };
-            self.save_object(Some(oid),kind,t.table_oid,t.function_oid,&source,&t.bindings)?;
+            self.save_trigger(Some(oid),&t,&source)?;
         }
         Ok(())
     }
@@ -415,8 +434,30 @@ impl Engine {
         Ok(oid)
     }
 
+    /// The record of a trigger. Only a constraint trigger with a FROM table or
+    /// a constraint name of its own needs version 4, which has those.
+    pub(super) fn save_trigger(&mut self, id: Option<u32>, t: &Trigger, src: &str) -> Result<u32, SqlError> {
+        let kind = if t.enabled { ENABLED } else { DISABLED };
+        if t.from_oid == 0 && t.renamed.is_empty() { return self.save_object(id,kind,t.table_oid,t.function_oid,src,&t.bindings); }
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        let id = match id { Some(n) => n, None => tx.catalog_oid()? };
+        let count = u16::try_from(t.bindings.len()).map_err(|_| SqlError::new("54000","too many stored expression dependencies".to_string()))?;
+        let mut bytes = vec![kind,4];
+        for part in [t.table_oid,t.function_oid,t.from_oid] { bytes.extend_from_slice(&part.to_le_bytes()); }
+        let length = u8::try_from(t.renamed.len()).map_err(|_| SqlError::new("42622","constraint name is too long".to_string()))?;
+        bytes.push(length);
+        bytes.extend_from_slice(t.renamed.as_bytes());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        for part in &t.bindings { bytes.extend_from_slice(&part.to_le_bytes()); }
+        bytes.extend_from_slice(src.as_bytes());
+        tx.catalog_put(id,&bytes)?;
+        Ok(id)
+    }
+
+    /// Without a name, a dropped table takes the triggers that are FROM it too.
     pub(super) fn remove_triggers(&mut self, table: u32, name: Option<&str>) -> Result<(), SqlError> {
-        let ids: Vec<_> = self.objects.triggers.iter().filter(|(_, (t,_))| t.table_oid == table && name.map_or(true, |s| s == t.name))
+        let ids: Vec<_> = self.objects.triggers.iter().filter(|(_, (t,_))| t.table_oid == table && name.map_or(true, |s| s == t.name)
+                || name.is_none() && t.from_oid == table)
             .map(|(&id,_)| id).collect();
         for id in ids {
             self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
@@ -449,10 +490,11 @@ impl Engine {
             let Utility::Trigger(mut now)=parse_utility(&out)? else { return Err(invalid()); };
             now.table_oid=t.table_oid; now.function_oid=t.function_oid; now.table=t.table.clone();
             now.enabled=t.enabled; now.bindings=t.bindings.clone();
+            now.oid=id; now.from_oid=t.from_oid; now.renamed=t.renamed.clone();
             changed.push((id,now,out));
         }
         for (id,t,src) in changed {
-            self.save_object(Some(id),if t.enabled { ENABLED } else { DISABLED },table,t.function_oid,&src,&t.bindings)?;
+            self.save_trigger(Some(id),&t,&src)?;
             self.objects.triggers.insert(id,(t,src));
         }
         Ok(())
@@ -556,6 +598,7 @@ impl Engine {
             Utility::Trigger(_) => "CREATE TRIGGER",
             Utility::DropTrigger(..) => "DROP TRIGGER",
             Utility::Enable(..) => "ALTER TABLE",
+            Utility::RenameTrigger(..) => "ALTER TRIGGER",
             Utility::Alter(proc_,..) => match proc_ {
                 Some(true) => "ALTER PROCEDURE", Some(false) => "ALTER FUNCTION", None => "ALTER ROUTINE",
             },
@@ -613,14 +656,18 @@ impl Engine {
                     trigger::check_condition(table,&t)?;
                     t.bindings=self.bind_when(table,&t,None)?.1;
                 }
-                let id = self.objects.triggers.iter().find(|(_, (other,_))| t.name == other.name && t.table_oid == other.table_oid)
-                    .map(|(&id,_)| id);
-                if id.is_some() && !t.replace {
-                    return Err(SqlError::new("42710", format!("trigger \"{}\" for relation \"{}\" already exists", t.name, t.table)));
+                let old = self.objects.triggers.iter().find(|(_, (other,_))| t.name == other.name && t.table_oid == other.table_oid)
+                    .map(|(&id,(other,_))| (id,other.constraint));
+                if let Some((_,constraint)) = old.filter(|(_,constraint)| *constraint || !t.replace) {
+                    return Err(SqlError::new("42710", format!("trigger \"{}\" for relation \"{}\" {}", t.name, t.table,
+                        if constraint && t.replace { "is a constraint trigger" } else { "already exists" })));
                 }
+                let id = old.map(|(id,_)| id);
+                self.settle_constraint_trigger(&mut t,table)?;
                 let below: Vec<u32> = if t.row { self.tree(table).into_iter().map(|t| t.oid).collect() } else { vec![table.oid] };
                 self.guard_trigger_name(&t.name,table,t.row,&below)?;
-                let id = self.save_object(id, ENABLED, t.table_oid, t.function_oid, src,&t.bindings)?;
+                t.oid = self.save_trigger(id,&t,src)?;
+                let id = t.oid;
                 self.objects.triggers.insert(id, (t, src.to_string()));
                 Ok(QueryResult::command("CREATE TRIGGER".to_string()))
             }
@@ -642,9 +689,11 @@ impl Engine {
                 Ok(result)
             }
             Utility::Alter(proc_,name,args,action) => self.alter_routine(proc_,&name,args,action),
+            Utility::RenameTrigger(name, table, new) => self.rename_trigger(&name, &table, &new),
             Utility::Enable(table, name, enabled) => {
                 let relation = self.ddl_table(&qualified(&table))?.oid;
                 self.require_owner(relation,"table",&table)?;
+                self.guard_events(self.trigger_table(relation)?,"ALTER TABLE")?;
                 let all = matches!(name.as_str(), "all" | "user");
                 let handed = self.objects.triggers.values().find(|(t,_)| (all || t.name == name) && self.trigger_above(relation,&t.name) == Some(t.table_oid));
                 if let Some((t,_)) = handed {
@@ -655,13 +704,13 @@ impl Engine {
                 for (&id,(t,source)) in &mut self.objects.triggers {
                     if t.table_oid == relation && (all || t.name == name) {
                         t.enabled = enabled;
-                        changed.push((id,t.function_oid,source.clone(),t.bindings.clone()));
+                        changed.push((id,t.clone(),source.clone()));
                     }
                 }
                 if !all && changed.is_empty() {
                     return Err(SqlError::new("42704", format!("trigger \"{}\" for table \"{}\" does not exist", name, table)));
                 }
-                for (id,fid,source,bindings) in changed { self.save_object(Some(id), if enabled { ENABLED } else { DISABLED }, relation, fid, &source,&bindings)?; }
+                for (id,t,source) in changed { self.save_trigger(Some(id),&t,&source)?; }
                 Ok(QueryResult::command("ALTER TABLE".to_string()))
             }
         }
@@ -670,7 +719,7 @@ impl Engine {
 
 impl Engine {
     /// The table that a partition has the row trigger `name` from.
-    fn trigger_above(&self, oid: u32, name: &str) -> Option<u32> {
+    pub(super) fn trigger_above(&self, oid: u32, name: &str) -> Option<u32> {
         let table = self.trigger_table(oid).ok()?;
         self.above(table).into_iter().map(|t| t.oid)
             .find(|oid| self.objects.triggers.values().any(|(t,_)| t.row && t.name == name && t.table_oid == *oid))
@@ -678,7 +727,7 @@ impl Engine {
 
     /// A partition has the row triggers of the tables above it under their
     /// own names, so `below` must not have the name of a new one.
-    fn guard_trigger_name(&self, name: &str, table: &Table, row: bool, below: &[u32]) -> Result<(),SqlError> {
+    pub(super) fn guard_trigger_name(&self, name: &str, table: &Table, row: bool, below: &[u32]) -> Result<(),SqlError> {
         let taken = if self.trigger_above(table.oid,name).is_some() { Some(table.oid) } else if row {
             self.objects.triggers.values().find(|(t,_)| t.name == name && t.table_oid != table.oid && below.contains(&t.table_oid)).map(|t| t.0.table_oid)
         } else { None };

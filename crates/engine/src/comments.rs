@@ -235,6 +235,8 @@ impl Engine {
         let table = self.tables.values().find(|t| t.oid == owner)?;
         table.rules.iter().map(|r| (r.oid, &r.name))
             .chain(table.indexes.iter().filter(|x| x.owner != index::Owner::None).map(|x| (x.oid, &x.spec.name)))
+            .chain(self.objects.triggers.values().map(|(t, _)| t).filter(|t| t.constraint && t.table_oid == owner)
+                .map(|t| (constraint_triggers::constraint_oid(t.oid), t.constraint_name())))
             .find(|(_, name)| hash(name) == sub).map(|(oid, name)| (oid, name.clone()))
     }
 
@@ -405,7 +407,10 @@ impl Engine {
                 if self.constraint(owner, target.2).is_some() { continue; }
                 let Some(table) = self.tables.values().find(|t| t.oid == owner) else { continue; };
                 let renamed = table.rules.iter().map(|r| (r.oid, &r.name))
-                    .chain(table.indexes.iter().map(|x| (x.oid, &x.spec.name))).find(|(oid, _)| *oid == number);
+                    .chain(table.indexes.iter().map(|x| (x.oid, &x.spec.name)))
+                    .chain(self.objects.triggers.values().filter(|(t, _)| t.constraint)
+                        .map(|(t, _)| (constraint_triggers::constraint_oid(t.oid), t.constraint_name())))
+                    .find(|(oid, _)| *oid == number);
                 renamed.map(|(_, new)| (class, owner, hash(new)))
             } else {
                 let Some(named::Data::Composite(f)) = self.objects.types.get(&owner).map(|t| &t.kind) else { continue; };
