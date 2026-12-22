@@ -1388,6 +1388,12 @@ impl<'a> Binder<'a> {
             (Float4,Float4) => Float4,
             (Float4,t) | (t,Float4) if t.is_numeric() => Float8,
             (a,b) if a.is_numeric() && b.is_numeric() => unify(a,b).unwrap_or(a),
+            // Either one could become the interval.
+            (Time,Time) | (Date,Unknown) | (Unknown,Date) if op == ArithmeticOp::Add => {
+                let mut e = SqlError::at("42725",format!("operator is not unique: {} + {}",l.ty.name(),r.ty.name()),at);
+                e.hint = Some("Could not choose a best candidate operator. You might need to add explicit type casts.".to_string());
+                return Err(e);
+            }
             _ => return Err(not_exist_operator(l.ty,symbol,r.ty,at)),
         };
         if op == ArithmeticOp::Mod && matches!(result,Float4 | Float8) {
@@ -2067,7 +2073,7 @@ impl<'a> Binder<'a> {
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Citext | Date | Timestamp | Timestamptz | Interval | Time | Tid => arg,
+                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Citext | Date | Timestamp | Timestamptz | Interval | Time | Timetz | Tid => arg,
                     Cidr => self.coerce_implicit(arg,Inet)?,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),

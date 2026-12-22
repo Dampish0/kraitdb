@@ -130,6 +130,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 }
                 (Value::Bpchar(s), Some(n)) => types::bpchar(&s, *n, true)?,
                 (Value::Text(s), Some(n)) => Value::Text(s.chars().take(*n).collect()),
+                (Value::Bit(s), Some(n)) => Value::Bit(types::fit_bits(&s, *n, false, true)?),
+                (Value::Varbit(s), Some(n)) => Value::Varbit(types::fit_bits(&s, *n, true, true)?),
                 (Value::Temporal(t), Some(n)) => Value::Temporal(types::interval_modify(&t, i32::try_from(*n).unwrap_or(-1))?),
                 (v, _) => v,
             })
