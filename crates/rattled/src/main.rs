@@ -481,7 +481,12 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                     Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
                     Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
                 }
-                let result = welcome(stream, pid, secret, user, engine.node.standby(),admin,&settings)
+                // Asked once: a promotion between the greeting and the session's
+                // start would otherwise never be reported to the client.
+                let standby = engine.node.standby();
+                settings.begin(standby);
+                settings.leave();
+                let result = welcome(stream, pid, secret, user, standby,admin,&settings)
                     .and_then(|_| {
                         if replicate {
                             let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;

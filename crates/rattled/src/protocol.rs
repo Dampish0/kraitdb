@@ -766,8 +766,6 @@ pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<
     session.batch.settings.database = database.to_string();
     session.batch.settings.pid = pid;
     session.batch.settings.port = stream.local_addr()?.port() as i32;
-    session.batch.settings.begin(shared.node.standby());
-    session.batch.settings.leave();
     // Batch::drop aborts on Terminate, EOF and short writes, even in COPY.
     let ended = session.exchange(stream);
     session.leave(stream);
