@@ -288,6 +288,9 @@ impl Group {
     }
 }
 
+/// Why a view that only DELETE can write is refused.
+pub(super) const NO_COLUMNS: &str = "Views that have no updatable columns are not automatically updatable.";
+
 /// A group retains one representative row. Binding proves every non-aggregate
 /// expression has the same value throughout the group.
 #[derive(Debug, Clone, PartialEq)]
@@ -332,7 +335,7 @@ impl Plan {
         if !self.aggregates.is_empty() { return Some("Views that return aggregate functions are not automatically updatable."); }
         if self.inputs.len() != 1 { return Some("Views that do not select from a single table or view are not automatically updatable."); }
         if !self.targets.iter().any(|t| matches!(t.bound.kind,Kind::Column(_))) {
-            return Some("Views that have no updatable columns are not automatically updatable.");
+            return Some(NO_COLUMNS);
         }
         None
     }
@@ -1016,8 +1019,10 @@ impl Engine {
                         }
                         _ => scope.visible.clone(),
                     };
+                    self.note_star(*position, scope, &slots);
                     for i in slots {
                         if let Some(column) = scope.columns.get(i) {
+                            if column.name == join::UNSEEN { continue; }
                             let bound = binder.column_at(i, *position)?;
                             let wire = column.origin.and_then(|(id,n)| system::wire(id,n));
                             targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire });

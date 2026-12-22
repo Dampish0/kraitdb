@@ -493,7 +493,21 @@ impl Engine {
             let stored = self.pin_types(src)?;
             ty.history.push(stored);
         }
+        // A view's text holds the attribute's name, which nothing rewrites.
+        let users: Vec<(u32,String)> = match a {
+            TypeAction::RenameAttribute(old,_) => self.tables.values().filter(|t| t.view.as_ref()
+                    .map_or(false,|v| v.source.to_lowercase().contains(&old.to_lowercase()) && self.expand(t.oid,v).is_ok()))
+                .map(|t| (t.oid,t.name.clone())).collect(),
+            _ => Vec::new(),
+        };
         self.objects.types.insert(id,ty.clone());
+        for (oid,view) in users {
+            if let Some(v) = self.tables.values().find(|t| t.oid == oid).and_then(|t| t.view.as_ref()) {
+                if self.expand(oid,v).is_err() {
+                    return Err(SqlError::new("0A000",format!("cannot rename an attribute of type \"{}\" because view {} uses it",ty.name,view)));
+                }
+            }
+        }
         if let Data::Domain(d) = &ty.kind {
             for e in d.checks.values() { bind_check(d,e,None)?; }
         }

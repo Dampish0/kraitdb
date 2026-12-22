@@ -329,6 +329,39 @@ impl Engine {
 
     /// `DROP FUNCTION | PROCEDURE | ROUTINE`. Every entry is looked up before
     /// any is dropped, so the statement is all or nothing.
+    /// Let the triggers on `table` name its column `old` as `new`.
+    pub(super) fn rename_trigger_column(&mut self,table:u32,old:&str,new:&str) -> Result<(),SqlError> {
+        use sql::lexer::TokenKind::{Word,Dot};
+        let mut changed=Vec::new();
+        for (&id,(t,src)) in &self.objects.triggers {
+            if t.table_oid!=table { continue; }
+            let tokens=sql::lexer::tokenize(src)?;
+            let word=|i:Option<usize>| match i.and_then(|i|tokens.get(i)).map(|t|&t.kind) { Some(Word { text,.. }) => text.as_str(),_ => "" };
+            let (mut out,mut at)=(String::new(),0);
+            let mut listed=false;
+            for (i,token) in tokens.iter().enumerate() {
+                let Word { text,.. }=&token.kind else { continue; };
+                match text.as_str() { "of" if word(i.checked_sub(1))=="update" => listed=true,"on" => listed=false,"execute" => break,_ => {} }
+                let of=i.checked_sub(1).and_then(|i|tokens.get(i)).map_or(false,|t|t.kind==Dot) && matches!(word(i.checked_sub(2)),"new"|"old");
+                if text!=old || !(listed || of) { continue; }
+                out.push_str(src.get(at..token.start).ok_or_else(invalid)?);
+                out.push_str(&system::quote(new));
+                at=token.end;
+            }
+            if at==0 { continue; }
+            out.push_str(src.get(at..).ok_or_else(invalid)?);
+            let Utility::Trigger(mut now)=parse_utility(&out)? else { return Err(invalid()); };
+            now.table_oid=t.table_oid; now.function_oid=t.function_oid; now.table=t.table.clone();
+            now.enabled=t.enabled; now.bindings=t.bindings.clone();
+            changed.push((id,now,out));
+        }
+        for (id,t,src) in changed {
+            self.save_object(Some(id),if t.enabled { ENABLED } else { DISABLED },table,t.function_oid,&src,&t.bindings)?;
+            self.objects.triggers.insert(id,(t,src));
+        }
+        Ok(())
+    }
+
     fn drop_routine(&mut self, proc_: Option<bool>, missing: bool, targets: Vec<(String,Option<Vec<plpgsql::Argument>>)>,
                     cascade: bool) -> Result<QueryResult, SqlError> {
         let kind = match proc_ { Some(true) => "procedure", Some(false) => "function", None => "routine" };

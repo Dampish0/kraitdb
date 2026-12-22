@@ -4,6 +4,10 @@
 use super::*;
 use sql::{JoinCondition, JoinKind, TableRef};
 
+/// The name of a column that a stored definition doesn't know. Only the
+/// whole row of its table has it.
+pub(crate) const UNSEEN: &str = "\0new";
+
 #[derive(Clone)]
 pub(crate) struct Slot {
     /// Some computed columns have a PostgreSQL wire type distinct
@@ -84,8 +88,9 @@ impl Scope {
         let name = r.alias.as_ref().unwrap_or(&t.name).clone();
         let mut columns = Vec::new();
         for (i, c) in t.columns.iter().enumerate() {
+            let seen = if r.known.is_empty() { c.name.clone() } else { r.known.get(i).map_or_else(|| UNSEEN.to_string(), |n| n.clone()) };
             columns.push(Slot { wire: None,
-                name: c.name.clone(), table: name.clone(), ty: c.ty, typmod: c.typmod(),
+                name: seen, table: name.clone(), ty: c.ty, typmod: c.typmod(),
                 origin: Some((t.oid, column_number(i))),
             });
         }
@@ -95,6 +100,10 @@ impl Scope {
         scope.primary.push((0, t.columns.len().saturating_add(system.len()), t.primary_key.clone()));
         if r.alias.is_none() { scope.relations.insert(name.clone(), (t.schema, t.oid)); }
         scope.add(name.clone(), r, columns)?;
+        if !r.known.is_empty() {
+            let columns = &scope.columns;
+            scope.visible.retain(|&i| columns.get(i).map_or(false, |c| c.name != UNSEEN));
+        }
         // After `add`, so that neither `*` nor the FROM entry lists them.
         scope.columns.extend(system);
         scope.set_kind(&name, RowKind::Table(system::relations::row_type(t.oid)));

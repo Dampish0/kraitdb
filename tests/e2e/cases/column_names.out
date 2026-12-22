@@ -1,0 +1,979 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_names CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP ROLE IF EXISTS cn_role;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+CREATE SCHEMA w18_names;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 7)
+SET search_path = w18_names;
+--
+tag: SET
+
+=== #5 (line 8)
+CREATE TABLE cn_a (id int PRIMARY KEY, name text, qty int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 9)
+CREATE TABLE cn_b (id int PRIMARY KEY, a_id int, note text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 10)
+INSERT INTO cn_a VALUES (1, 'one', 10), (2, 'two', 20);
+--
+tag: INSERT 0 2
+
+=== #8 (line 11)
+INSERT INTO cn_b VALUES (1, 1, 'x'), (2, 2, 'y'), (3, 1, 'z');
+--
+tag: INSERT 0 3
+
+=== #9 (line 13)
+CREATE VIEW cn_star AS SELECT * FROM cn_a;
+--
+tag: CREATE VIEW
+
+=== #10 (line 14)
+CREATE VIEW cn_alias AS SELECT t.*, 1 AS one FROM cn_a t WHERE t.qty > 5;
+--
+tag: CREATE VIEW
+
+=== #11 (line 15)
+CREATE VIEW cn_join AS SELECT a.*, b.note FROM cn_a a JOIN cn_b b ON b.a_id = a.id;
+--
+tag: CREATE VIEW
+
+=== #12 (line 16)
+CREATE VIEW cn_using AS SELECT * FROM cn_a JOIN cn_b USING (id);
+--
+tag: CREATE VIEW
+
+=== #13 (line 17)
+CREATE VIEW cn_natural AS SELECT * FROM cn_a NATURAL JOIN cn_b;
+--
+tag: CREATE VIEW
+
+=== #14 (line 18)
+CREATE VIEW cn_sub AS SELECT s.* FROM (SELECT * FROM cn_a) s;
+--
+tag: CREATE VIEW
+
+=== #15 (line 19)
+CREATE VIEW cn_cte AS WITH w AS (SELECT * FROM cn_a) SELECT * FROM w;
+--
+tag: CREATE VIEW
+
+=== #16 (line 20)
+CREATE VIEW cn_top AS SELECT * FROM cn_star WHERE qty > 5;
+--
+tag: CREATE VIEW
+
+=== #17 (line 21)
+CREATE VIEW cn_count AS SELECT count(*) AS n, sum(qty * 2) AS s FROM cn_a;
+--
+tag: CREATE VIEW
+
+=== #18 (line 22)
+CREATE VIEW cn_whole AS SELECT to_json(cn_a) AS j FROM cn_a;
+--
+tag: CREATE VIEW
+
+=== #19 (line 23)
+CREATE MATERIALIZED VIEW cn_mat AS SELECT * FROM cn_a;
+--
+tag: SELECT 2
+
+=== #20 (line 24)
+ALTER TABLE cn_a ADD COLUMN note text DEFAULT 'new';
+--
+tag: ALTER TABLE
+
+=== #21 (line 25)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #22 (line 26)
+SELECT * FROM cn_alias ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | one (int4 23)
+row: 1 | one | 10 | 1
+row: 2 | two | 20 | 1
+tag: SELECT 2
+
+=== #23 (line 27)
+SELECT * FROM cn_join ORDER BY 1, 4;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | note (text 25)
+row: 1 | one | 10 | x
+row: 1 | one | 10 | z
+row: 2 | two | 20 | y
+tag: SELECT 3
+
+=== #24 (line 28)
+SELECT * FROM cn_using ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #25 (line 29)
+SELECT * FROM cn_natural ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #26 (line 30)
+SELECT * FROM cn_sub ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #27 (line 31)
+SELECT * FROM cn_cte ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #28 (line 32)
+SELECT * FROM cn_top ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #29 (line 33)
+SELECT * FROM cn_whole;
+--
+columns: j (? 114)
+row: "{\"id\":1,\"name\":\"one\",\"qty\":10,\"note\":\"new\"}"
+row: "{\"id\":2,\"name\":\"two\",\"qty\":20,\"note\":\"new\"}"
+tag: SELECT 2
+
+=== #30 (line 35)
+ALTER TABLE cn_a RENAME COLUMN name TO title;
+--
+tag: ALTER TABLE
+
+=== #31 (line 36)
+ALTER TABLE cn_a RENAME COLUMN qty TO amount;
+--
+tag: ALTER TABLE
+
+=== #32 (line 37)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #33 (line 38)
+SELECT * FROM cn_alias ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | one (int4 23)
+row: 1 | one | 10 | 1
+row: 2 | two | 20 | 1
+tag: SELECT 2
+
+=== #34 (line 39)
+SELECT * FROM cn_join ORDER BY 1, 4;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | note (text 25)
+row: 1 | one | 10 | x
+row: 1 | one | 10 | z
+row: 2 | two | 20 | y
+tag: SELECT 3
+
+=== #35 (line 40)
+SELECT * FROM cn_using ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #36 (line 41)
+SELECT * FROM cn_natural ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #37 (line 42)
+SELECT * FROM cn_sub ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #38 (line 43)
+SELECT * FROM cn_cte ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #39 (line 44)
+SELECT * FROM cn_top ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #40 (line 45)
+SELECT * FROM cn_count;
+--
+columns: n (int8 20) | s (int8 20)
+row: 2 | 60
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT * FROM cn_whole;
+--
+columns: j (? 114)
+row: "{\"id\":1,\"title\":\"one\",\"amount\":10,\"note\":\"new\"}"
+row: "{\"id\":2,\"title\":\"two\",\"amount\":20,\"note\":\"new\"}"
+tag: SELECT 2
+
+=== #42 (line 47)
+SELECT pg_get_viewdef('cn_star'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    title AS name,\n    amount AS qty\n   FROM cn_a;"
+tag: SELECT 1
+
+=== #43 (line 48)
+SELECT pg_get_viewdef('cn_alias'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    title AS name,\n    amount AS qty,\n    1 AS one\n   FROM cn_a t\n  WHERE (amount > 5);"
+tag: SELECT 1
+
+=== #44 (line 49)
+REFRESH MATERIALIZED VIEW cn_mat;
+--
+tag: REFRESH MATERIALIZED VIEW
+
+=== #45 (line 50)
+SELECT * FROM cn_mat ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #46 (line 52)
+ALTER TABLE cn_a ADD COLUMN name int DEFAULT 7;
+--
+tag: ALTER TABLE
+
+=== #47 (line 53)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #48 (line 54)
+SELECT * FROM cn_using ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #49 (line 55)
+SELECT name FROM cn_a ORDER BY id;
+--
+columns: name (int4 23)
+row: 7
+row: 7
+tag: SELECT 2
+
+=== #50 (line 57)
+INSERT INTO cn_star (id, name, qty) VALUES (3, 'three', 30);
+--
+tag: INSERT 0 1
+
+=== #51 (line 58)
+UPDATE cn_star SET name = 'THREE', qty = qty + 1 WHERE name = 'three';
+--
+tag: UPDATE 1
+
+=== #52 (line 59)
+SELECT * FROM cn_a ORDER BY id;
+--
+columns: id (int4 23) | title (text 25) | amount (int4 23) | note (text 25) | name (int4 23)
+row: 1 | one | 10 | new | 7
+row: 2 | two | 20 | new | 7
+row: 3 | THREE | 31 | new | 7
+tag: SELECT 3
+
+=== #53 (line 60)
+UPDATE cn_alias SET qty = 99 WHERE id = 3 RETURNING *;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | one (int4 23)
+row: 3 | THREE | 99 | 1
+tag: UPDATE 1
+
+=== #54 (line 61)
+DELETE FROM cn_star WHERE qty = 99 RETURNING name, qty;
+--
+columns: name (text 25) | qty (int4 23)
+row: THREE | 99
+tag: DELETE 1
+
+=== #55 (line 63)
+ALTER TABLE cn_a DROP COLUMN name;
+--
+tag: ALTER TABLE
+
+=== #56 (line 64)
+ALTER TABLE cn_a RENAME COLUMN title TO tmp;
+--
+tag: ALTER TABLE
+
+=== #57 (line 65)
+ALTER TABLE cn_a RENAME COLUMN note TO title;
+--
+tag: ALTER TABLE
+
+=== #58 (line 66)
+ALTER TABLE cn_a RENAME COLUMN tmp TO note;
+--
+tag: ALTER TABLE
+
+=== #59 (line 67)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #60 (line 68)
+SELECT * FROM cn_natural ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #61 (line 69)
+SELECT * FROM cn_a ORDER BY 1;
+--
+columns: id (int4 23) | note (text 25) | amount (int4 23) | title (text 25)
+row: 1 | one | 10 | new
+row: 2 | two | 20 | new
+tag: SELECT 2
+
+=== #62 (line 70)
+ALTER TABLE cn_a DROP COLUMN note;
+--
+ERROR 2BP01 cannot drop column note of table cn_a because other objects depend on it
+
+=== #63 (line 71)
+ALTER TABLE cn_a DROP COLUMN amount;
+--
+ERROR 2BP01 cannot drop column amount of table cn_a because other objects depend on it
+
+=== #64 (line 73)
+ALTER TABLE cn_a DROP COLUMN title;
+--
+tag: ALTER TABLE
+
+=== #65 (line 74)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #66 (line 75)
+SELECT * FROM cn_join ORDER BY 1, 4;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | note (text 25)
+row: 1 | one | 10 | x
+row: 1 | one | 10 | z
+row: 2 | two | 20 | y
+tag: SELECT 3
+
+=== #67 (line 76)
+SELECT * FROM cn_natural ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23) | a_id (int4 23) | note (text 25)
+row: 1 | one | 10 | 1 | x
+row: 2 | two | 20 | 2 | y
+tag: SELECT 2
+
+=== #68 (line 78)
+CREATE VIEW cn_over AS SELECT id, qty FROM cn_star;
+--
+tag: CREATE VIEW
+
+=== #69 (line 79)
+ALTER VIEW cn_star RENAME COLUMN qty TO total;
+--
+tag: ALTER VIEW
+
+=== #70 (line 80)
+SELECT * FROM cn_over ORDER BY 1;
+--
+columns: id (int4 23) | qty (int4 23)
+row: 1 | 10
+row: 2 | 20
+tag: SELECT 2
+
+=== #71 (line 81)
+SELECT * FROM cn_top ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | qty (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #72 (line 82)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | total (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #73 (line 83)
+ALTER TABLE cn_a RENAME COLUMN nope TO x;
+--
+ERROR 42703 column "nope" does not exist
+
+=== #74 (line 84)
+ALTER TABLE cn_a RENAME COLUMN note TO amount;
+--
+ERROR 42701 column "amount" of relation "cn_a" already exists
+
+=== #75 (line 86)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #76 (line 87)
+ALTER TABLE cn_a RENAME COLUMN note TO gone;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #77 (line 88)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | total (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+transaction status: T
+
+=== #78 (line 89)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #79 (line 90)
+SELECT * FROM cn_star ORDER BY 1;
+--
+columns: id (int4 23) | name (text 25) | total (int4 23)
+row: 1 | one | 10
+row: 2 | two | 20
+tag: SELECT 2
+
+=== #80 (line 91)
+SELECT note FROM cn_a ORDER BY id;
+--
+columns: note (text 25)
+row: one
+row: two
+tag: SELECT 2
+
+=== #81 (line 93)
+CREATE VIEW cn_list AS SELECT x, z FROM cn_a AS t (x, y, z);
+--
+tag: CREATE VIEW
+
+=== #82 (line 94)
+ALTER TABLE cn_a RENAME COLUMN amount TO total;
+--
+tag: ALTER TABLE
+
+=== #83 (line 95)
+SELECT * FROM cn_list ORDER BY 1;
+--
+columns: x (int4 23) | z (int4 23)
+row: 1 | 10
+row: 2 | 20
+tag: SELECT 2
+
+=== #84 (line 97)
+CREATE VIEW cn_two AS SELECT l.*, r.id AS rid FROM cn_b l JOIN cn_b r ON l.id = r.id;
+--
+tag: CREATE VIEW
+
+=== #85 (line 98)
+ALTER TABLE cn_b ADD COLUMN extra int;
+--
+tag: ALTER TABLE
+
+=== #86 (line 99)
+SELECT * FROM cn_two ORDER BY 1;
+--
+columns: id (int4 23) | a_id (int4 23) | note (text 25) | rid (int4 23)
+row: 1 | 1 | x | 1
+row: 2 | 2 | y | 2
+row: 3 | 1 | z | 3
+tag: SELECT 3
+
+=== #87 (line 101)
+CREATE TABLE cn_check (lo int, hi int, CONSTRAINT ok CHECK (lo < hi), CHECK (lo > 0));
+--
+tag: CREATE TABLE
+
+=== #88 (line 102)
+ALTER TABLE cn_check RENAME COLUMN lo TO "from";
+--
+tag: ALTER TABLE
+
+=== #89 (line 103)
+SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'cn_check'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: cn_check_lo_check | "CHECK ((\"from\" > 0))"
+row: ok | "CHECK ((\"from\" < hi))"
+tag: SELECT 2
+
+=== #90 (line 104)
+INSERT INTO cn_check VALUES (5, 4);
+--
+ERROR 23514 new row for relation "cn_check" violates check constraint "ok"
+
+=== #91 (line 105)
+INSERT INTO cn_check VALUES (3, 4);
+--
+tag: INSERT 0 1
+
+=== #92 (line 106)
+ALTER TABLE cn_check RENAME TO cn_checked;
+--
+tag: ALTER TABLE
+
+=== #93 (line 107)
+UPDATE cn_checked SET "from" = 9;
+--
+ERROR 23514 new row for relation "cn_checked" violates check constraint "ok"
+
+=== #94 (line 109)
+CREATE TABLE cn_p (a int, b int, PRIMARY KEY (a, b));
+--
+tag: CREATE TABLE
+
+=== #95 (line 110)
+CREATE TABLE cn_c (x int, y int, FOREIGN KEY (x, y) REFERENCES cn_p (a, b) ON UPDATE CASCADE ON DELETE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #96 (line 111)
+CREATE TABLE cn_self (id int PRIMARY KEY, up int REFERENCES cn_self);
+--
+tag: CREATE TABLE
+
+=== #97 (line 112)
+INSERT INTO cn_p VALUES (1, 2);
+--
+tag: INSERT 0 1
+
+=== #98 (line 113)
+INSERT INTO cn_c VALUES (1, 2);
+--
+tag: INSERT 0 1
+
+=== #99 (line 114)
+INSERT INTO cn_self VALUES (1, NULL), (2, 1);
+--
+tag: INSERT 0 2
+
+=== #100 (line 115)
+ALTER TABLE cn_p RENAME COLUMN a TO a2;
+--
+tag: ALTER TABLE
+
+=== #101 (line 116)
+ALTER TABLE cn_c RENAME COLUMN x TO x2;
+--
+tag: ALTER TABLE
+
+=== #102 (line 117)
+ALTER TABLE cn_self RENAME COLUMN id TO key;
+--
+tag: ALTER TABLE
+
+=== #103 (line 118)
+ALTER TABLE cn_self RENAME COLUMN up TO parent;
+--
+tag: ALTER TABLE
+
+=== #104 (line 119)
+SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('cn_c'::regclass, 'cn_self'::regclass) ORDER BY 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: cn_c_x_y_fkey | FOREIGN KEY (x2, y) REFERENCES cn_p(a2, b) ON UPDATE CASCADE ON DELETE CASCADE
+row: cn_self_pkey | PRIMARY KEY (key)
+row: cn_self_up_fkey | FOREIGN KEY (parent) REFERENCES cn_self(key)
+tag: SELECT 3
+
+=== #105 (line 120)
+INSERT INTO cn_c VALUES (1, 3);
+--
+ERROR 23503 insert or update on table "cn_c" violates foreign key constraint "cn_c_x_y_fkey"
+
+=== #106 (line 121)
+UPDATE cn_p SET a2 = 5;
+--
+tag: UPDATE 1
+
+=== #107 (line 122)
+SELECT * FROM cn_c;
+--
+columns: x2 (int4 23) | y (int4 23)
+row: 5 | 2
+tag: SELECT 1
+
+=== #108 (line 123)
+DELETE FROM cn_p;
+--
+tag: DELETE 1
+
+=== #109 (line 124)
+SELECT * FROM cn_c;
+--
+columns: x2 (int4 23) | y (int4 23)
+tag: SELECT 0
+
+=== #110 (line 125)
+INSERT INTO cn_self VALUES (3, 9);
+--
+ERROR 23503 insert or update on table "cn_self" violates foreign key constraint "cn_self_up_fkey"
+
+=== #111 (line 126)
+DELETE FROM cn_self WHERE key = 1;
+--
+ERROR 23503 update or delete on table "cn_self" violates foreign key constraint "cn_self_up_fkey" on table "cn_self"
+
+=== #112 (line 128)
+CREATE TABLE cn_t (id int, val int, other int);
+--
+tag: CREATE TABLE
+
+=== #113 (line 129)
+CREATE FUNCTION cn_f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '%', TG_NAME; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #114 (line 130)
+CREATE TRIGGER cn_of BEFORE UPDATE OF val ON cn_t FOR EACH ROW EXECUTE FUNCTION cn_f();
+--
+tag: CREATE TRIGGER
+
+=== #115 (line 131)
+CREATE TRIGGER cn_when BEFORE UPDATE ON cn_t FOR EACH ROW WHEN (OLD.val IS DISTINCT FROM NEW.val) EXECUTE FUNCTION cn_f();
+--
+tag: CREATE TRIGGER
+
+=== #116 (line 132)
+INSERT INTO cn_t VALUES (1, 1, 1);
+--
+tag: INSERT 0 1
+
+=== #117 (line 133)
+ALTER TABLE cn_t RENAME COLUMN val TO "new val";
+--
+tag: ALTER TABLE
+
+=== #118 (line 134)
+SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 'cn_t'::regclass ORDER BY tgname;
+--
+columns: pg_get_triggerdef (text 25)
+row: "CREATE TRIGGER cn_of BEFORE UPDATE OF \"new val\" ON w18_names.cn_t FOR EACH ROW EXECUTE FUNCTION cn_f()"
+row: "CREATE TRIGGER cn_when BEFORE UPDATE ON w18_names.cn_t FOR EACH ROW WHEN ((old.\"new val\" IS DISTINCT FROM new.\"new val\")) EXECUTE FUNCTION cn_f()"
+tag: SELECT 2
+
+=== #119 (line 135)
+UPDATE cn_t SET other = 2;
+--
+tag: UPDATE 1
+
+=== #120 (line 136)
+UPDATE cn_t SET "new val" = 1;
+--
+notice: NOTICE 00000 cn_of
+tag: UPDATE 1
+
+=== #121 (line 137)
+UPDATE cn_t SET "new val" = 2;
+--
+notice: NOTICE 00000 cn_of
+notice: NOTICE 00000 cn_when
+tag: UPDATE 1
+
+=== #122 (line 139)
+CREATE TABLE cn_docs (id int, owner text, team int);
+--
+tag: CREATE TABLE
+
+=== #123 (line 140)
+CREATE TABLE cn_team (team int, member text);
+--
+tag: CREATE TABLE
+
+=== #124 (line 141)
+INSERT INTO cn_docs VALUES (1, 'a', 1), (2, 'b', 2), (3, 'c', 1);
+--
+tag: INSERT 0 3
+
+=== #125 (line 142)
+INSERT INTO cn_team VALUES (1, 'cn_role');
+--
+tag: INSERT 0 1
+
+=== #126 (line 143)
+CREATE ROLE cn_role;
+--
+tag: CREATE ROLE
+
+=== #127 (line 144)
+GRANT USAGE ON SCHEMA w18_names TO cn_role;
+--
+tag: GRANT
+
+=== #128 (line 145)
+GRANT SELECT ON cn_docs, cn_team TO cn_role;
+--
+tag: GRANT
+
+=== #129 (line 146)
+ALTER TABLE cn_docs ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #130 (line 147)
+CREATE POLICY cn_member ON cn_docs FOR SELECT USING (EXISTS (SELECT * FROM cn_team t WHERE t.team = cn_docs.team AND member = current_user));
+--
+tag: CREATE POLICY
+
+=== #131 (line 148)
+CREATE POLICY cn_owner ON cn_docs FOR SELECT USING (owner = 'b');
+--
+tag: CREATE POLICY
+
+=== #132 (line 149)
+ALTER TABLE cn_docs RENAME COLUMN team TO squad;
+--
+tag: ALTER TABLE
+
+=== #133 (line 150)
+ALTER TABLE cn_docs RENAME COLUMN owner TO holder;
+--
+tag: ALTER TABLE
+
+=== #134 (line 151)
+ALTER TABLE cn_team RENAME COLUMN team TO squad;
+--
+tag: ALTER TABLE
+
+=== #135 (line 152)
+ALTER TABLE cn_team RENAME COLUMN member TO person;
+--
+tag: ALTER TABLE
+
+=== #136 (line 153)
+ALTER TABLE cn_team ADD COLUMN holder text;
+--
+tag: ALTER TABLE
+
+=== #137 (line 154)
+SET ROLE cn_role;
+--
+tag: SET
+
+=== #138 (line 155)
+SELECT * FROM cn_docs ORDER BY 1;
+--
+columns: id (int4 23) | holder (text 25) | squad (int4 23)
+row: 1 | a | 1
+row: 2 | b | 2
+row: 3 | c | 1
+tag: SELECT 3
+
+=== #139 (line 156)
+RESET ROLE;
+--
+tag: RESET
+
+=== #140 (line 157)
+ALTER TABLE cn_team DROP COLUMN squad;
+--
+ERROR 2BP01 cannot drop column squad of table cn_team because other objects depend on it
+
+=== #141 (line 158)
+ALTER TABLE cn_docs DROP COLUMN squad;
+--
+ERROR 2BP01 cannot drop column squad of table cn_docs because other objects depend on it
+
+=== #142 (line 159)
+ALTER TABLE cn_team DROP COLUMN holder;
+--
+tag: ALTER TABLE
+
+=== #143 (line 160)
+ALTER TABLE cn_docs DROP COLUMN id;
+--
+tag: ALTER TABLE
+
+=== #144 (line 161)
+SET ROLE cn_role;
+--
+tag: SET
+
+=== #145 (line 162)
+SELECT * FROM cn_docs ORDER BY 1;
+--
+columns: holder (text 25) | squad (int4 23)
+row: a | 1
+row: b | 2
+row: c | 1
+tag: SELECT 3
+
+=== #146 (line 163)
+RESET ROLE;
+--
+tag: RESET
+
+=== #147 (line 164)
+CREATE TABLE cn_up(k int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #148 (line 165)
+CREATE TABLE cn_down(k int REFERENCES cn_up(k) ON DELETE SET NULL (k), v int);
+--
+tag: CREATE TABLE
+
+=== #149 (line 166)
+ALTER TABLE cn_down RENAME k TO pk;
+--
+tag: ALTER TABLE
+
+=== #150 (line 167)
+ALTER TABLE cn_up RENAME k TO kk;
+--
+tag: ALTER TABLE
+
+=== #151 (line 168)
+INSERT INTO cn_up VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #152 (line 169)
+INSERT INTO cn_down VALUES (1, 2);
+--
+tag: INSERT 0 1
+
+=== #153 (line 170)
+DELETE FROM cn_up;
+--
+tag: DELETE 1
+
+=== #154 (line 171)
+SELECT * FROM cn_down;
+--
+columns: pk (int4 23) | v (int4 23)
+row: NULL | 2
+tag: SELECT 1
+
+=== #155 (line 172)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'cn_down'::regclass;
+--
+columns: pg_get_constraintdef (text 25)
+row: FOREIGN KEY (pk) REFERENCES cn_up(kk) ON DELETE SET NULL (pk)
+tag: SELECT 1
+
+=== #156 (line 173)
+CREATE TYPE cn_pair AS (m int, n int);
+--
+tag: CREATE TYPE
+
+=== #157 (line 174)
+CREATE VIEW cn_field AS SELECT (row(1, 2)::cn_pair).m;
+--
+tag: CREATE VIEW
+
+=== #158 (line 176)
+-- expect: ERROR 0A000
+ALTER TYPE cn_pair RENAME ATTRIBUTE m TO mm;
+--
+ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #159 (line 177)
+ALTER TYPE cn_pair RENAME ATTRIBUTE n TO nn;
+--
+tag: ALTER TYPE
+
+=== #160 (line 178)
+SELECT * FROM cn_field;
+--
+columns: m (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #161 (line 179)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #162 (line 180)
+DROP SCHEMA w18_names CASCADE;
+--
+tag: DROP SCHEMA
+
+=== #163 (line 181)
+DROP ROLE cn_role;
+--
+tag: DROP ROLE

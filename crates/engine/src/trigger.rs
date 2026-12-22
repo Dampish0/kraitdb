@@ -135,7 +135,7 @@ impl Engine {
         for alias in ["old","new"] {
             let name=QualifiedName { name:table.name.clone(),schema:None,position:0 };
             let r=sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:Some(alias.to_string()),
-                function:None,derived:None,columns:Vec::new(),system_columns:0 };
+                function:None,derived:None,columns:Vec::new(),system_columns:0, known: Vec::new() };
             scope.append(Scope::table(table,&r)?)?;
         }
         let prefix="SELECT (";
@@ -304,7 +304,7 @@ impl Events {
         Ok(())
     }
 
-    fn project_change(db:&Engine, view:Option<(&views::Projection,&[usize])>, new:&Option<Row>)
+    fn project_change(db:&Engine, view:Option<(&views::Projection,&[Option<usize>])>, new:&Option<Row>)
         -> Result<Option<Row>,SqlError> {
         match (view,new) {
             (Some((projection,_)),Some(row))=>projection.project(db,row.clone(),true),
@@ -316,7 +316,7 @@ impl Events {
     /// and WHERE in the original (possibly projected) target namespace.
     fn insert_row(&mut self, db:&mut Engine,row:Row,conflict:Option<&conflict::Conflict>,
         update:Option<&mut Events>,affected:&mut BTreeSet<store::Tid>,
-        view:Option<(&views::Projection,&[usize])>) -> Result<Option<Row>,SqlError> {
+        view:Option<(&views::Projection,&[Option<usize>])>) -> Result<Option<Row>,SqlError> {
         let mut candidate = Some(row);
         if !self.before(db,&None,&mut candidate)? { return Ok(None); }
         // PostgreSQL's speculative insertion: wait for any in-progress
@@ -371,9 +371,7 @@ impl Events {
                 let old = db.tx()?.get(oid,id)?.ok_or_else(no_transaction)?;
                 let mut input = Vec::new();
                 for row in [&old,excluded] {
-                    if let Some((_,mapping))=view {
-                        for i in mapping { input.push(row.get(*i).ok_or_else(no_transaction)?.clone()); }
-                    } else { input.extend(row.iter().cloned()); }
+                    if let Some((projection,_))=view { input.extend(projection.image(db,row)?); } else { input.extend(row.iter().cloned()); }
                 }
                 let execution = Execution::new(db);
                 if let Some(f) = &c.filter {
@@ -389,7 +387,7 @@ impl Events {
                 }
                 let mut next = old.clone();
                 for (i,b) in &c.assignments {
-                    let slot=match view { Some((_,map))=>*map.get(*i).ok_or_else(no_transaction)?,None=>*i };
+                    let slot=match view { Some((_,map))=>map.get(*i).copied().flatten().ok_or_else(no_transaction)?,None=>*i };
                     *next.get_mut(slot).ok_or_else(no_transaction)? = eval(&execution,b,&input,&[])?;
                 }
                 let mut new = Some(next);

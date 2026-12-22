@@ -48,10 +48,10 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_stat_statements_reset",0..=4) => Timestamptz,
         ("pg_my_temp_schema",0) => Int8,
         ("ssl_is_used",0) => Bool,
-        ("pg_backend_pid"|"inet_server_port",0) => Int4,
+        ("pg_backend_pid"|"inet_server_port",0) | ("pg_relation_is_updatable",2) => Int4,
         ("pg_postmaster_start_time",0) => Timestamptz,
         ("has_column_privilege",3|4) | ("pg_has_role"|"has_type_privilege"|"has_function_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
-        ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
+        ("pg_column_is_updatable",3) | ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
         _ => return None,
     })
 }
@@ -318,6 +318,12 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_viewdef" => {
             let id = if oid == 0 { db.reg_oid("regclass",&s).unwrap_or(0) } else { oid };
             db.tables.values().find(|t| t.oid == id && t.view.is_some()).map_or(N,|t| S(db.view_sql(t,a.get(1)==Some(&B(true)))))
+        }
+        "pg_relation_is_updatable" => I(db.updatable_oid(oid,a.get(1)==Some(&B(true))).0),
+        "pg_column_is_updatable" => {
+            let at = a.get(1).and_then(number).and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1));
+            let (events,columns) = db.updatable_oid(oid,a.get(2)==Some(&B(true)));
+            B(events & 20 == 20 && at.map_or(false,|i| columns.map_or(true,|c| c.contains(&i))))
         }
         "pg_get_triggerdef" => db.trigger_definition(oid,a.get(1)==Some(&B(true))).map_or(N,S),
         "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments" if db.objects.functions.contains_key(&oid) =>

@@ -344,9 +344,12 @@ impl Engine {
         // whether SELECT policies check the new row.
         let reads = if kind == INSERT { Vec::new() } else { plan.reads() };
         self.projected_events(&s.table.name,command,columns,plan.projection.clone(),reads,None).map_err(|mut e| {
-            if e.code == "55000" && plan.table.view.is_some() && e.hint.is_none() {
+            if e.code == "55000" && plan.table.view.is_some() && e.hint.as_ref().map_or(true,|h| h.contains(" DO INSTEAD rule")) {
                 let action = ["inserting into","updating","deleting from"].get(kind).copied().unwrap_or("updating");
                 e.hint = Some(format!("To enable {} the view using MERGE, provide an INSTEAD OF {} trigger.",action,command));
+            }
+            if let Some(rest) = e.message.strip_prefix("cannot insert into column ").or_else(|| e.message.strip_prefix("cannot update column ")) {
+                e.message = format!("cannot merge into column {}",rest);
             }
             e
         })

@@ -18,20 +18,28 @@ creating the view. Planning rebinds the query and pushes simple comparisons
 on projected columns into eligible inputs. The outer query rechecks its
 predicate. A view chain has an independent limit of 16 expansions.
 
-INSERT, UPDATE and DELETE on direct column projections preserve the base
-tuple locator. Each layer checks visibility against its own input. LOCAL
+INSERT, UPDATE, DELETE and MERGE on a view over one relation go to that
+relation. Columns that are expressions, subqueries included, can be read
+and returned but not written (0A000). The base tuple locator is preserved. Each layer checks visibility against its own input. LOCAL
 checks the current filter and any underlying explicit checks. CASCADED
 also checks the underlying filters. A matching row-level INSTEAD OF
 trigger takes precedence over automatic rewriting. Returning NULL skips
 that row. DROP checks transitive dependencies on recorded FROM entries.
 
-The deparser handles simple projections and predicates. Other shapes
-fall back to the original SELECT. Column dependencies use conservative
+`*` and `t.*` are stored as the columns they stand for, so a column added
+later doesn't join in. When an input column is renamed, the view keeps its
+old names for that relation and finds the columns by position: the view's
+output and its other expressions don't change, and a new column may take the
+old name. CHECK constraints, foreign keys, triggers (`UPDATE OF`, `WHEN`) and
+row policies follow a rename too.
+
+`pg_get_viewdef` prints simple projections and predicates as PostgreSQL does.
+Other shapes print the original SELECT, with renamed inputs written as
+`table AS alias(old, names)`. Column dependencies use conservative
 identifier matching. Rebinding checks the original input and routine OIDs.
 See [privileges through views](roles.md#privileges-through-views).
-A projected expression can make the whole view read-only.
-Renaming input columns or changing the shape of SELECT * may require
-replacing the view. Security barriers and rewrite rules are unsupported.
+A view that shows system columns such as `ctid` can't be written.
+Security barriers and rewrite rules are unsupported.
 
 ## Materialized views
 

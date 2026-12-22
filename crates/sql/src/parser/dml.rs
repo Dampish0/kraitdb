@@ -338,7 +338,7 @@ impl<'a> Parser<'a> {
             else if matches!(self.peek().kind, TokenKind::Word { .. }) && !self.is_kw("using") { Some(self.col_id()?.name) }
             else { None };
         let table = TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, derived: None,
-            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new(), system_columns: self.system_columns };
+            name: QualifiedName { position: at, ..name }, alias, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new() };
         self.expect_kw("using")?;
         self.eat_kw("only");
         let from = vec![self.from_item()?];

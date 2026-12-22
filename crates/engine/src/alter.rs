@@ -2,7 +2,7 @@
 //! Preserve the heap OID so column origins stay stable across schema changes.
 
 use super::*;
-use sql::Alter;
+use sql::{Action,Alter};
 use plpgsql::Spi;
 
 pub(super) fn validate_default(column: &ColumnDef) -> Result<(), SqlError> {
@@ -156,6 +156,8 @@ impl Engine {
             Alter::Rename(old,new) => {
                 self.column_changed(table.oid,&old.name,Some(&new.name))?;
                 self.rename_policy_column(table.oid,&old.name,&new.name)?;
+                self.rename_trigger_column(table.oid,&old.name,&new.name)?;
+                self.keep_columns(&table,views::Change::Names)?;
             }
             _ => {}
         }
@@ -268,6 +270,7 @@ impl Engine {
             }
             Alter::Add(c) => {
                 table.check_new_name(&c.name.name)?;
+                self.keep_columns(&table,views::Change::Names)?;
                 if table.columns.len() >= MAX_COLUMNS {
                     return Err(SqlError::new(codes::TOO_MANY_COLUMNS, format!("tables can have at most {} columns", MAX_COLUMNS)));
                 }
@@ -299,7 +302,21 @@ impl Engine {
                 let i = table.column_index(&old.name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
                     format!("column \"{}\" does not exist", old.name)))?;
                 table.check_new_name(&new.name)?;
-                self.guard_column(&table,&old.name)?;
+                for (child,rule,_) in self.incoming(&old_key) {
+                    let t = if child==old_key { &mut table } else { self.tables.get_mut(&child).ok_or_else(no_transaction)? };
+                    if let Some(r) = t.rules.iter_mut().find(|r|r.name==rule) {
+                        if let constraints::Test::Foreign(f) = &mut r.test { rename(&mut f.keys,&old.name,&new.name); }
+                    }
+                    if child!=old_key { t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?; }
+                }
+                for r in &mut table.rules {
+                    if let constraints::Test::Foreign(f) = &mut r.test {
+                        rename(&mut f.columns,&old.name,&new.name);
+                        if let Action::SetNull(ids) | Action::SetDefault(ids) = &mut f.delete {
+                            for id in ids.iter_mut().filter(|id| id.name == old.name) { id.name = new.name.clone(); }
+                        }
+                    }
+                }
                 for mut seq in self.owned_sequences(&old_key,Some(&old.name)) {
                     seq.owner = Some((old_key.clone(),new.name.clone()));
                     seq.save(self)?;
@@ -364,6 +381,7 @@ impl Engine {
                     result.notices.extend(inner.notices);
                     return Ok(result.with_notice("NOTICE",SqlError::new("00000",format!("drop cascades to column {} of table {}",col,table.name))));
                 }
+                self.keep_columns(&table,views::Change::Drop(index))?;
                 self.drop_owned_sequences(&old_key,Some(&old.name))?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) || x.extra.include.contains(&index) ||
@@ -404,6 +422,10 @@ impl Engine {
         self.tables.insert(table.key(), table);
         Ok(result)
     }
+}
+
+fn rename(names: &mut [String], old: &str, new: &str) {
+    for n in names.iter_mut().filter(|n| *n == old) { *n = new.to_string(); }
 }
 
 impl Table {
@@ -494,6 +516,9 @@ impl Table {
         let mut pending:Vec<_> = self.columns.iter_mut().filter_map(|c|c.generated.as_mut()).collect();
         for x in &mut self.indexes {
             pending.extend(x.extra.expressions.values_mut().chain(x.extra.predicate.iter_mut()).map(|(e,_)|e));
+        }
+        for r in &mut self.rules {
+            if let constraints::Test::Check(e) = &mut r.test { pending.push(e); }
         }
         while let Some(e) = pending.pop() {
             if let ExprKind::Column { table,name } = &mut e.kind {

@@ -16,6 +16,10 @@ pub(super) struct Clause {
     /// [`views::Definition`]. A clause without them has none.
     pub dependencies:Vec<u32>,
     pub calls:Vec<u32>,
+    pub known:views::Known,
+    /// As `known`, for the policy's own table. A clause without subqueries
+    /// has its text changed instead.
+    pub own:Vec<String>,
 }
 
 const PREFIX:&str="SELECT (";
@@ -26,14 +30,15 @@ impl Clause {
 
     pub fn queries(&self) -> bool { !self.calls.is_empty() }
 
-    /// Whether it may read the column of a relation in its subqueries.
-    fn reads(&self,table:u32,column:&str) -> bool {
-        self.dependencies.contains(&table) && self.definition().uses(column)
+    /// Whether it may use the column, of its own table or one that it reads.
+    fn reads(&self,table:&Table,column:&str,own:bool) -> bool {
+        let name=table.column_index(column).and_then(|i|self.own.get(i)).map_or(column,|n|n.as_str());
+        self.queries() && (self.definition().uses(table,column) || own && self.definition().mentions(name))
     }
 
     fn definition(&self) -> views::Definition {
         views::Definition { materialized:false,invoker:false,populated:true,source:format!("{}{})",PREFIX,self.src),
-            check:String::new(),dependencies:self.dependencies.clone(),calls:self.calls.clone() }
+            check:String::new(),dependencies:self.dependencies.clone(),calls:self.calls.clone(),known:self.known.clone() }
     }
 }
 
@@ -50,6 +55,19 @@ pub(super) struct Policy {
 
 impl Policy {
     pub fn clauses(&self) -> [&Clause;2] { [&self.using,&self.check] }
+
+    pub fn keep_columns(&mut self,t:&Table,change:views::Change) -> bool {
+        let mut changed=false;
+        for c in [&mut self.using,&mut self.check] {
+            if !c.queries() { continue; }
+            changed|=views::follow(t,&c.dependencies,&mut c.known,change);
+            if self.table==t.oid {
+                views::follow_names(t,&mut c.own,change);
+                changed=true;
+            }
+        }
+        changed
+    }
 }
 
 pub(super) struct Filter {
@@ -88,7 +106,7 @@ impl Filter {
 }
 
 /// The table's columns under the name that it had when the clause was written.
-fn scope(t:&Table,alias:&str) -> Result<Scope,SqlError> {
+fn scope(t:&Table,alias:&str,own:&[String]) -> Result<Scope,SqlError> {
     let name=if alias.is_empty() { &t.name } else { alias };
     let renamed;
     let t=if t.name==name { t } else {
@@ -96,14 +114,14 @@ fn scope(t:&Table,alias:&str) -> Result<Scope,SqlError> {
         &renamed
     };
     let name=QualifiedName { name:name.to_string(),schema:None,position:0 };
-    let mut scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None,system_columns:0 })?;
+    let mut scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None,system_columns:0,known:own.to_vec() })?;
     // A policy reads its table's columns whether or not the user may.
     for c in &mut scope.columns { c.origin=None; }
     Ok(scope)
 }
 
 fn bind(t:&Table,alias:&str,expr:&sql::Expr,db:literals::Session) -> Result<Bound,SqlError> {
-    let scope=scope(t,alias)?;
+    let scope=scope(t,alias,&[])?;
     let mut binder=Binder::new(Some(&scope),CLAUSE);
     binder.engine=db;
     let b=binder.bind(expr)?;
@@ -168,10 +186,11 @@ impl Engine {
     /// The policies on `table` that use its column `column`, by OID.
     pub(super) fn column_policies(&self,table:u32,column:&str) -> Result<Vec<(u32,String)>,SqlError> {
         let mut found=Vec::new();
+        let Some(t)=self.tables.values().find(|t|t.oid==table) else { return Ok(found); };
         for (&id,p) in &self.sec().policies {
             let mut hit=false;
             for c in p.clauses() {
-                hit|=c.reads(table,column) || p.table==table && !mentions(&c.src,column)?.is_empty();
+                hit|=if c.queries() { c.reads(t,column,p.table==table) } else { p.table==table && !mentions(&c.src,column)?.is_empty() };
             }
             if hit {
                 found.push((id,format!("policy {} on table {}",p.name,self.reg_name(2205,p.table))));
@@ -196,7 +215,10 @@ impl Engine {
     pub(super) fn rename_policy_column(&mut self,table:u32,old:&str,new:&str) -> Result<(),SqlError> {
         for (id,_) in self.column_policies(table,old)? {
             let Some(mut p)=self.sec().policies.get(&id).cloned() else { continue; };
-            for src in [&mut p.using.src,&mut p.check.src] {
+            if p.table!=table { continue; }
+            for c in [&mut p.using,&mut p.check] {
+                if c.queries() { continue; }
+                let src=&mut c.src;
                 for (start,end) in mentions(src,old)?.into_iter().rev() {
                     let (head,tail)=(src.get(..start),src.get(end..));
                     let (Some(head),Some(tail))=(head,tail) else { return Err(no_transaction()); };
@@ -224,13 +246,13 @@ impl Engine {
         if !c.queries() { return bind(t,&c.alias,&stored_expression(&c.src)?,None).map(Some); }
         let e=only(c.definition().query(self)?)?;
         let previous=self.view_role.replace(Some(who));
-        let bound=self.nested(||self.noting(false,||self.stored(Some(&c.calls),||self.policy_query(t,&c.alias,&e))));
+        let bound=self.nested(||self.noting(false,||self.stored(Some(&c.calls),||self.policy_query(t,&c.alias,&c.own,&e))));
         self.view_role.set(previous);
         bound.map(|((b,_),_)|Some(b))
     }
 
-    fn policy_query(&self,t:&Table,alias:&str,e:&sql::Expr) -> Result<Bound,SqlError> {
-        let scope=scope(t,alias)?;
+    fn policy_query(&self,t:&Table,alias:&str,own:&[String],e:&sql::Expr) -> Result<Bound,SqlError> {
+        let scope=scope(t,alias,own)?;
         let mut binder=Binder::query(self,Some(&scope),CLAUSE);
         let b=binder.bind(e)?;
         binder.require_bool(b,"POLICY")
@@ -248,16 +270,16 @@ impl Engine {
         }
         let e=only(std::mem::take(&mut s))?;
         let outer=self.defining_view.replace(true);
-        let bound=self.noting(true,||self.stored(None,||self.policy_query(t,&t.name,&e)));
+        let bound=self.noting(true,||self.stored(None,||self.policy_query(t,&t.name,&[],&e)));
         let source=bound.and_then(|((_,calls),literals)| {
             let full=format!("{}{})",PREFIX,src);
-            let source=self.settle_view(&full,literals,|s|self.stored(None,||self.policy_query(t,&t.name,&only(s.clone())?)).map(|_|()))?;
+            let source=self.settle_view(&full,literals,|s|self.stored(None,||self.policy_query(t,&t.name,&[],&only(s.clone())?)).map(|_|()))?;
             Ok((source,calls))
         });
         self.defining_view.set(outer);
         let (source,calls)=source?;
         let src=source.strip_prefix(PREFIX).and_then(|s|s.strip_suffix(')')).ok_or_else(no_transaction)?.to_string();
-        Ok(Clause { src,alias:t.name.clone(),dependencies,calls })
+        Ok(Clause { src,alias:t.name.clone(),dependencies,calls,..Clause::default() })
     }
 
     fn policy_clause(&self,t:&Table,c:&mut Cursor) -> Result<Clause,SqlError> {

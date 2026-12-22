@@ -650,6 +650,8 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2079|pg_table_is_visible|26|16|f|s|t|f|pg_table_is_visible
 2080|pg_type_is_visible|26|16|f|s|t|f|pg_type_is_visible
 2081|pg_function_is_visible|26|16|f|s|t|f|pg_function_is_visible
+3842|pg_relation_is_updatable|2205 16|23|f|s|t|f|pg_relation_is_updatable
+3843|pg_column_is_updatable|2205 21 16|16|f|s|t|f|pg_column_is_updatable
 2085|substr|17 23 23|17|f|i|t|f|bytea_substr
 2086|substr|17 23|17|f|i|t|f|bytea_substr_no_len
 2087|replace|25 25 25|25|f|i|t|f|replace_text

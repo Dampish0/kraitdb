@@ -1,0 +1,588 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS uv CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA uv;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path = uv;
+--
+tag: SET
+
+=== #4 (line 6)
+create table b(id int primary key, a text default 'da', n int default 5);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+create view v1 as select id, upper(a) u, n+1 as m, a, 1 as one from b;
+--
+tag: CREATE VIEW
+
+=== #6 (line 8)
+insert into v1(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #7 (line 9)
+insert into v1(id,a) values (2,'x') returning *;
+--
+columns: id (int4 23) | u (text 25) | m (int4 23) | a (text 25) | one (int4 23)
+row: 2 | X | 6 | x | 1
+tag: INSERT 0 1
+
+=== #8 (line 10)
+insert into v1(id,u) values (3,'x');
+--
+ERROR 0A000 cannot insert into column "u" of view "v1"
+
+=== #9 (line 11)
+insert into v1 values (3);
+--
+tag: INSERT 0 1
+
+=== #10 (line 12)
+insert into v1 values (3,'x');
+--
+ERROR 0A000 cannot insert into column "u" of view "v1"
+
+=== #11 (line 13)
+insert into v1 values (3,default,default,'y',default);
+--
+ERROR 0A000 cannot insert into column "u" of view "v1"
+
+=== #12 (line 14)
+insert into v1 values (4,default) returning m;
+--
+ERROR 0A000 cannot insert into column "u" of view "v1"
+
+=== #13 (line 15)
+update v1 set u='q';
+--
+ERROR 0A000 cannot update column "u" of view "v1"
+
+=== #14 (line 16)
+update v1 set a='q' where u='X' returning *;
+--
+columns: id (int4 23) | u (text 25) | m (int4 23) | a (text 25) | one (int4 23)
+row: 2 | Q | 6 | q | 1
+tag: UPDATE 1
+
+=== #15 (line 17)
+update v1 set one=default;
+--
+ERROR 0A000 cannot update column "one" of view "v1"
+
+=== #16 (line 18)
+update v1 set a = u || m where one = 1;
+--
+tag: UPDATE 3
+
+=== #17 (line 19)
+delete from v1 where m=6 and id=1;
+--
+tag: DELETE 1
+
+=== #18 (line 20)
+insert into v1(id,a) values (2,'zz') on conflict (id) do update set a=excluded.a||excluded.id returning *;
+--
+columns: id (int4 23) | u (text 25) | m (int4 23) | a (text 25) | one (int4 23)
+row: 2 | ZZ2 | 6 | zz2 | 1
+tag: INSERT 0 1
+
+=== #19 (line 21)
+insert into v1(id,a) values (2,'zz') on conflict (id) do update set a=excluded.u;
+--
+tag: INSERT 0 1
+
+=== #20 (line 22)
+insert into v1(id,a) values (2,'zz') on conflict (id) do update set m=3;
+--
+ERROR 0A000 cannot insert into column "m" of view "v1"
+
+=== #21 (line 23)
+insert into v1(id,a) values (2,'zz') on conflict (u) do nothing;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #22 (line 24)
+create view v2 as select id, m, a as x from v1 with check option;
+--
+tag: CREATE VIEW
+
+=== #23 (line 25)
+update v2 set x='new' where m > 3;
+--
+tag: UPDATE 2
+
+=== #24 (line 26)
+update v2 set m=1;
+--
+ERROR 0A000 cannot update column "m" of view "v1"
+
+=== #25 (line 27)
+insert into v2(id,x) values (9,'nine');
+--
+tag: INSERT 0 1
+
+=== #26 (line 28)
+create view v3 as select id, id as id2, a from b;
+--
+tag: CREATE VIEW
+
+=== #27 (line 29)
+insert into v3 values (10,10,'t');
+--
+ERROR 42601 multiple assignments to same column "id"
+
+=== #28 (line 30)
+update v3 set id=11, id2=12 where id=9;
+--
+ERROR 42601 multiple assignments to same column "id"
+
+=== #29 (line 31)
+update v3 set id2=12 where id=9;
+--
+tag: UPDATE 1
+
+=== #30 (line 32)
+update b set a='k' where a='new';
+--
+tag: UPDATE 2
+
+=== #31 (line 33)
+create view v5 as select upper(a) u from b;
+--
+tag: CREATE VIEW
+
+=== #32 (line 34)
+update v5 set u='x';
+--
+ERROR 55000 cannot update view "v5"
+
+=== #33 (line 35)
+delete from v5 where u='K';
+--
+tag: DELETE 2
+
+=== #34 (line 36)
+insert into v5 values('x');
+--
+ERROR 55000 cannot insert into view "v5"
+
+=== #35 (line 37)
+insert into v5 default values;
+--
+ERROR 55000 cannot insert into view "v5"
+
+=== #36 (line 38)
+create view v6 as select a, sum(n) from b group by a;
+--
+tag: CREATE VIEW
+
+=== #37 (line 39)
+update v6 set a='1';
+--
+ERROR 55000 cannot update view "v6"
+
+=== #38 (line 40)
+create view v7 as select distinct a from b;
+--
+tag: CREATE VIEW
+
+=== #39 (line 41)
+delete from v7;
+--
+ERROR 55000 cannot delete from view "v7"
+
+=== #40 (line 42)
+create view v8 as select a from b limit 1;
+--
+tag: CREATE VIEW
+
+=== #41 (line 43)
+insert into v8 values('q');
+--
+ERROR 55000 cannot insert into view "v8"
+
+=== #42 (line 44)
+create view v9 as select b.a from b, b c;
+--
+tag: CREATE VIEW
+
+=== #43 (line 45)
+delete from v9;
+--
+ERROR 55000 cannot delete from view "v9"
+
+=== #44 (line 46)
+create view va as select a, row_number() over () from b;
+--
+tag: CREATE VIEW
+
+=== #45 (line 47)
+delete from va;
+--
+ERROR 55000 cannot delete from view "va"
+
+=== #46 (line 48)
+create view vb as select a, generate_series(1,2) from b;
+--
+tag: CREATE VIEW
+
+=== #47 (line 49)
+delete from vb;
+--
+ERROR 55000 cannot delete from view "vb"
+
+=== #48 (line 50)
+create view vc as select a, (select max(id) from b x) mx from b;
+--
+tag: CREATE VIEW
+
+=== #49 (line 51)
+update vc set a='sub';
+--
+tag: UPDATE 1
+
+=== #50 (line 52)
+update vc set mx=1;
+--
+ERROR 0A000 cannot update column "mx" of view "vc"
+
+=== #51 (line 53)
+merge into v1 using (values (1,'m')) s(i,t) on v1.id=s.i when matched then update set u='1';
+--
+ERROR 0A000 cannot merge into column "u" of view "v1"
+
+=== #52 (line 54)
+merge into v1 using (values (2,'m')) s(i,t) on v1.id=s.i when matched then update set a=u||t when not matched then insert (id,a) values(i,t);
+--
+tag: MERGE 1
+
+=== #53 (line 55)
+select * from b order by 1;
+--
+columns: id (int4 23) | a (text 25) | n (int4 23)
+row: 2 | m | 5
+row: 12 | sub | 5
+tag: SELECT 2
+
+=== #54 (line 56)
+select table_name,is_updatable,is_insertable_into from information_schema.views where table_schema='uv' order by 1;
+--
+columns: table_name (name 19) | is_updatable (varchar 1043) | is_insertable_into (varchar 1043)
+row: v1 | YES | YES
+row: v2 | YES | YES
+row: v3 | YES | YES
+row: v5 | NO | NO
+row: v6 | NO | NO
+row: v7 | NO | NO
+row: v8 | NO | NO
+row: v9 | NO | NO
+row: va | NO | NO
+row: vb | NO | NO
+row: vc | YES | YES
+tag: SELECT 11
+
+=== #55 (line 57)
+select table_name,column_name,is_updatable from information_schema.columns where table_schema='uv' and table_name like 'v%' order by 1,ordinal_position;
+--
+columns: table_name (name 19) | column_name (name 19) | is_updatable (varchar 1043)
+row: v1 | id | YES
+row: v1 | u | NO
+row: v1 | m | NO
+row: v1 | a | YES
+row: v1 | one | NO
+row: v2 | id | YES
+row: v2 | m | NO
+row: v2 | x | YES
+row: v3 | id | YES
+row: v3 | id2 | YES
+row: v3 | a | YES
+row: v5 | u | NO
+row: v6 | a | NO
+row: v6 | sum | NO
+row: v7 | a | NO
+row: v8 | a | NO
+row: v9 | a | NO
+row: va | a | NO
+row: va | row_number | NO
+row: vb | a | NO
+row: vb | generate_series | NO
+row: vc | a | YES
+row: vc | mx | NO
+tag: SELECT 23
+
+=== #56 (line 58)
+select relname, pg_relation_is_updatable(oid,false) from pg_class where relnamespace='uv'::regnamespace and relkind='v' order by 1;
+--
+columns: relname (name 19) | pg_relation_is_updatable (int4 23)
+row: v1 | 28
+row: v2 | 28
+row: v3 | 28
+row: v5 | 16
+row: v6 | 0
+row: v7 | 0
+row: v8 | 0
+row: v9 | 0
+row: va | 0
+row: vb | 0
+row: vc | 28
+tag: SELECT 11
+
+=== #57 (line 59)
+select column_name, pg_column_is_updatable('v1'::regclass, ordinal_position::int2, false) from information_schema.columns where table_schema='uv' and table_name='v1' order by ordinal_position;
+--
+columns: column_name (name 19) | pg_column_is_updatable (bool 16)
+row: id | t
+row: u | f
+row: m | f
+row: a | t
+row: one | f
+tag: SELECT 5
+
+=== #58 (line 61)
+create view w1 as select id, a, (select count(*) from b) as total, now() is not null as t from b;
+--
+tag: CREATE VIEW
+
+=== #59 (line 62)
+insert into w1 (id, a) values (20, 'w') returning *;
+--
+columns: id (int4 23) | a (text 25) | total (int8 20) | t (bool 16)
+row: 20 | w | 2 | t
+tag: INSERT 0 1
+
+=== #60 (line 63)
+update w1 set a = a || total returning *;
+--
+columns: id (int4 23) | a (text 25) | total (int8 20) | t (bool 16)
+row: 12 | sub3 | 3 | t
+row: 2 | m3 | 3 | t
+row: 20 | w3 | 3 | t
+tag: UPDATE 3
+
+=== #61 (line 64)
+delete from w1 where id = 20 returning *;
+--
+columns: id (int4 23) | a (text 25) | total (int8 20) | t (bool 16)
+row: 20 | w3 | 3 | t
+tag: DELETE 1
+
+=== #62 (line 66)
+create view w2 as select id, n * 2 as twice, n from b where n < 100 with local check option;
+--
+tag: CREATE VIEW
+
+=== #63 (line 67)
+insert into w2 (id, n) values (21, 50) returning *;
+--
+columns: id (int4 23) | twice (int4 23) | n (int4 23)
+row: 21 | 100 | 50
+tag: INSERT 0 1
+
+=== #64 (line 68)
+insert into w2 (id, n) values (22, 500);
+--
+ERROR 44000 new row violates check option for view "w2"
+
+=== #65 (line 69)
+update w2 set n = twice + 50 where id = 21;
+--
+ERROR 44000 new row violates check option for view "w2"
+
+=== #66 (line 70)
+create view w3 as select id, twice, twice + 1 as more, n as k from w2 where twice < 90 with cascaded check option;
+--
+tag: CREATE VIEW
+
+=== #67 (line 71)
+update w3 set k = 20 where id = 21;
+--
+tag: UPDATE 0
+
+=== #68 (line 72)
+insert into w3 (id, k) values (23, 7) returning *;
+--
+columns: id (int4 23) | twice (int4 23) | more (int4 23) | k (int4 23)
+row: 23 | 14 | 15 | 7
+tag: INSERT 0 1
+
+=== #69 (line 73)
+insert into w3 (id, k) values (24, 70);
+--
+ERROR 44000 new row violates check option for view "w3"
+
+=== #70 (line 74)
+update w3 set k = k + more returning *;
+--
+columns: id (int4 23) | twice (int4 23) | more (int4 23) | k (int4 23)
+row: 12 | 32 | 33 | 16
+row: 2 | 32 | 33 | 16
+row: 23 | 44 | 45 | 22
+tag: UPDATE 3
+
+=== #71 (line 75)
+insert into w3 (id, k) values (23, 7) on conflict (id) do update set k = excluded.more + w3.twice returning *;
+--
+ERROR 44000 new row violates check option for view "w3"
+
+=== #72 (line 76)
+insert into w3 (id, twice) values (1, 2);
+--
+ERROR 0A000 cannot insert into column "twice" of view "w2"
+
+=== #73 (line 78)
+create role uv_role;
+--
+tag: CREATE ROLE
+
+=== #74 (line 79)
+grant usage on schema uv to uv_role;
+--
+tag: GRANT
+
+=== #75 (line 80)
+create view w4 as select id, a, upper(a) as up from b;
+--
+tag: CREATE VIEW
+
+=== #76 (line 81)
+alter view w4 owner to uv_role;
+--
+tag: ALTER VIEW
+
+=== #77 (line 82)
+grant select (id), update (a) on b to uv_role;
+--
+tag: GRANT
+
+=== #78 (line 83)
+set role uv_role;
+--
+tag: SET
+
+=== #79 (line 84)
+update w4 set a = 'p' where id = 21;
+--
+ERROR 42501 permission denied for table b
+
+=== #80 (line 85)
+update w4 set a = up where id = 21;
+--
+ERROR 42501 permission denied for table b
+
+=== #81 (line 86)
+reset role;
+--
+tag: RESET
+
+=== #82 (line 87)
+grant select on b to uv_role;
+--
+tag: GRANT
+
+=== #83 (line 88)
+set role uv_role;
+--
+tag: SET
+
+=== #84 (line 89)
+update w4 set a = up || '!' where id = 21 returning *;
+--
+columns: id (int4 23) | a (text 25) | up (text 25)
+row: 21 | DA! | DA!
+tag: UPDATE 1
+
+=== #85 (line 90)
+reset role;
+--
+tag: RESET
+
+=== #86 (line 92)
+create function uv_f() returns trigger language plpgsql as $$ begin raise notice '% %', tg_op, new; return new; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #87 (line 93)
+create trigger ins instead of insert on v1 for each row execute function uv_f();
+--
+tag: CREATE TRIGGER
+
+=== #88 (line 94)
+insert into v1 (id, u) values (30, 'free') returning *;
+--
+notice: NOTICE 00000 INSERT (30,free,,,)
+columns: id (int4 23) | u (text 25) | m (int4 23) | a (text 25) | one (int4 23)
+row: 30 | free | NULL | NULL | NULL
+tag: INSERT 0 1
+
+=== #89 (line 95)
+select pg_relation_is_updatable('v1'::regclass, false), pg_relation_is_updatable('v1'::regclass, true);
+--
+columns: pg_relation_is_updatable (int4 23) | pg_relation_is_updatable (int4 23)
+row: 28 | 28
+tag: SELECT 1
+
+=== #90 (line 96)
+create trigger upd instead of update or delete on v6 for each row execute function uv_f();
+--
+tag: CREATE TRIGGER
+
+=== #91 (line 97)
+select pg_relation_is_updatable('v6'::regclass, false), pg_relation_is_updatable('v6'::regclass, true), pg_column_is_updatable('v6'::regclass, 1::int2, true);
+--
+columns: pg_relation_is_updatable (int4 23) | pg_relation_is_updatable (int4 23) | pg_column_is_updatable (bool 16)
+row: 0 | 20 | t
+tag: SELECT 1
+
+=== #92 (line 98)
+update v1 set a = 'plain' where id = 21;
+--
+tag: UPDATE 1
+
+=== #93 (line 99)
+select table_name, is_insertable_into from information_schema.tables where table_schema = 'uv' order by 1;
+--
+columns: table_name (name 19) | is_insertable_into (varchar 1043)
+row: b | YES
+row: v1 | YES
+row: v2 | YES
+row: v3 | YES
+row: v5 | NO
+row: v6 | NO
+row: v7 | NO
+row: v8 | NO
+row: v9 | NO
+row: va | NO
+row: vb | NO
+row: vc | YES
+row: w1 | YES
+row: w2 | YES
+row: w3 | YES
+row: w4 | YES
+tag: SELECT 16
+
+=== #94 (line 100)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #95 (line 101)
+DROP SCHEMA uv CASCADE;
+--
+tag: DROP SCHEMA
+
+=== #96 (line 102)
+drop role uv_role;
+--
+tag: DROP ROLE

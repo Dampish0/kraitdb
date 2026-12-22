@@ -2,10 +2,26 @@
 
 use super::*;
 
+/// The keywords that PostgreSQL 17 quotes as names: all but the unreserved ones.
+const KEYWORDS: &str = "all analyse analyze and any array as asc asymmetric authorization between bigint binary bit \
+    boolean both case cast char character check coalesce collate collation column concurrently \
+    constraint create cross current_catalog current_date current_role current_schema current_time \
+    current_timestamp current_user dec decimal default deferrable desc distinct do else end except \
+    exists extract false fetch float for foreign freeze from full grant greatest group grouping \
+    having ilike in initially inner inout int integer intersect interval into is isnull join json \
+    json_array json_arrayagg json_exists json_object json_objectagg json_query json_scalar \
+    json_serialize json_table json_value lateral leading least left like limit localtime \
+    localtimestamp merge_action national natural nchar none normalize not notnull null nullif \
+    numeric offset on only or order out outer overlaps overlay placing position precision primary \
+    real references returning right row select session_user setof similar smallint some substring \
+    symmetric system_user table tablesample then time timestamp to trailing treat trim true union \
+    unique user using values varchar variadic verbose when where window with xmlattributes xmlconcat \
+    xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable";
+
 pub(crate) fn quote(s: &str) -> String {
     if s.as_bytes().first().map_or(false, |c| c.is_ascii_lowercase() || *c == b'_') &&
         s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') &&
-        !matches!(s,"user"|"table"|"select"|"from"|"where"|"order"|"group"|"index"|"constraint"|"primary"|"default"|"column"|"limit"|"null"|"check"|"unique"|"references"|"as"|"and"|"or"|"not"|"case"|"end") {
+        !KEYWORDS.split(' ').any(|w| w == s) {
         return s.to_string();
     }
     format!("\"{}\"",s.replace('"',"\"\""))
@@ -97,7 +113,8 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
     Some(match &e.kind {
         Null => "NULL".to_string(), Bool(b) => b.to_string(), Number(n) => n.clone(),
         String(s) => format!("'{}'",s.replace('\'',"''")),
-        Column {name,..} => quote(name),
+        // `trigger_condition` names a column of OLD or NEW this way.
+        Column {name,..} => name.strip_prefix('\0').map_or_else(|| quote(name),|n| n.to_string()),
         IsNull {operand,negated} => format!("({} IS {}NULL)",expression(db,operand)?,if *negated {"NOT "} else {""}),
         Unary {op,operand} => format!("{}{}",match op {
             sql::UnaryOp::Not=>"NOT ",sql::UnaryOp::Minus=>"-",sql::UnaryOp::Plus=>"+",sql::UnaryOp::Other(op)=>op.as_str()
@@ -164,6 +181,29 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// A trigger's WHEN condition. PostgreSQL always names the row.
+pub(crate) fn trigger_condition(db: &Engine,src: &str) -> Option<String> {
+    let mut statement = sql::parse(&format!("SELECT ({})",src)).ok()?.pop();
+    let Some(Statement::Select(s)) = &mut statement else { return None; };
+    let Some(SelectItem::Expr {expr,..}) = s.items.first_mut() else { return None; };
+    {
+        let mut pending = vec![&mut *expr];
+        let mut queries = Vec::new();
+        while let Some(e) = pending.pop() {
+            if let ExprKind::Column {table,name} = &mut e.kind {
+                let named = match table {
+                    Some(t) => format!("\0{}.{}",quote(t),quote(name)),
+                    None => format!("\0{}.*",quote(name)),
+                };
+                *name = named;
+            }
+            views::children(e,&mut pending,&mut queries);
+        }
+        if !queries.is_empty() { return None; }
+    }
+    expression(db,expr)
 }
 
 pub(crate) fn default_sql(db:&Engine,c: &ColumnDef) -> Option<String> {

@@ -15,6 +15,8 @@ const VERSION: u8 = 6;
 const EXTENDED: u8 = 160;
 /// Access method envelope (hash, GIN, GiST indexes); see docs/catalog.md.
 const ACCESS: u8 = 220;
+/// Precedes the column names that a view knows.
+const KNOWN: u8 = 119;
 
 fn timing(mode:Option<bool>) -> u8 {
     match mode { None=>0,Some(false)=>1,Some(true)=>2 }
@@ -160,6 +162,10 @@ impl Table {
                 w.0.push(0);
                 w.short(view.calls.len())?;
                 for &id in &view.calls { w.oid(id); }
+            }
+            if !view.known.is_empty() {
+                w.0.push(KNOWN);
+                w.known(&view.known)?;
             }
         }
         // OID extensions live outside the base format, including on views.
@@ -448,6 +454,16 @@ impl<'a> Reader<'a> {
         Ok(u16::from_le_bytes(buf) as usize)
     }
 
+    fn known(&mut self) -> Result<Vec<Vec<String>>, SqlError> {
+        let mut lists = Vec::new();
+        for _ in 0..self.short()? {
+            let mut names = Vec::new();
+            for _ in 0..self.short()? { names.push(self.text()?); }
+            lists.push(names);
+        }
+        Ok(lists)
+    }
+
     fn text(&mut self) -> Result<String, SqlError> {
         let n = self.short()?;
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| invalid())
@@ -499,7 +515,12 @@ impl<'a> Reader<'a> {
                 for _ in 0..self.short()? { calls.push(self.word()?); }
                 version=self.byte()?;
             }
-            Some(crate::views::Definition { materialized,invoker,populated,check,source,dependencies,calls })
+            let mut known=Vec::new();
+            if version==KNOWN {
+                known=self.known()?;
+                version=self.byte()?;
+            }
+            Some(crate::views::Definition { materialized,invoker,populated,check,source,dependencies,calls,known })
         } else { None };
         let mut types = Vec::new();
         if version == 123 {
@@ -838,6 +859,16 @@ use super::{Engine,grants::{Acl,Grant},roles::{Role,Member,Security},policies::{
 
 impl Writer {
     fn oid(&mut self,id:u32) { self.0.extend_from_slice(&id.to_le_bytes()); }
+
+    /// The column names that a stored definition knows, relation by relation.
+    fn known(&mut self,lists:&[Vec<String>]) -> Result<(),SqlError> {
+        self.short(lists.len())?;
+        for names in lists {
+            self.short(names.len())?;
+            for n in names { self.text(n)?; }
+        }
+        Ok(())
+    }
 }
 
 /// Whether an encoded ACL entry (tag 142) protects a database.
@@ -857,7 +888,7 @@ impl Security {
         if matches!(tag,DATABASE|DB_SETTING) { return self.load_database(id,tag,r).map(|_| true); }
         if !(140..=144).contains(&tag) { return Ok(false); }
         let version=r.byte()?;
-        if version!=1 && !(matches!(tag,140|143) && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
+        if version!=1 && !(matches!(tag,140|143) && version==2 || tag==143 && version==3) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
         match tag {
             140 => {
                 let mut role=Role { external:version==2,name:r.text()?,login:r.flag()?,admin:r.flag()?,createdb:r.flag()?,
@@ -892,6 +923,9 @@ impl Security {
                     c.alias=r.text()?;
                     for _ in 0..r.short()? { c.dependencies.push(r.word()?); }
                     for _ in 0..r.short()? { c.calls.push(r.word()?); }
+                    if version==2 { continue; }
+                    c.known=r.known()?;
+                    c.own=r.known()?.pop().unwrap_or_default();
                 }
                 for _ in 0..r.short()? { p.roles.push(r.word()?); }
                 self.policies.insert(id,p);
@@ -1003,13 +1037,18 @@ impl Engine {
     }
 
     pub(super) fn put_policy(&mut self,id:u32,p:Policy) -> Result<(),SqlError> {
-        let mut w=Writer(vec![143,2]);
+        let named=p.clauses().iter().any(|c|!c.known.is_empty() || !c.own.is_empty());
+        let mut w=Writer(vec![143,if named { 3 } else { 2 }]);
         w.oid(p.table); w.text(&p.name)?; w.text(&p.command)?; w.flag(p.permissive);
         for c in p.clauses() {
             w.text(&c.src)?; w.text(&c.alias)?;
             for ids in [&c.dependencies,&c.calls] {
                 w.short(ids.len())?;
                 for &id in ids { w.oid(id); }
+            }
+            if named {
+                w.known(&c.known)?;
+                w.known(std::slice::from_ref(&c.own))?;
             }
         }
         w.short(p.roles.len())?;

@@ -11,6 +11,37 @@ pub(crate) struct Definition {
     pub check: String,
     pub dependencies: Vec<u32>,
     pub calls: Vec<u32>,
+    /// For each dependency, the names that its columns had before one was
+    /// renamed or added: what the source calls them. Nothing where they
+    /// haven't changed; no lists at all where none have.
+    pub known: Known,
+}
+
+pub(super) type Known = Vec<Vec<String>>;
+
+/// What an ALTER TABLE does to a column that stored definitions may use.
+#[derive(Clone, Copy)]
+pub(super) enum Change {
+    /// A column gets a new name, or one is added at the end.
+    Names,
+    Drop(usize),
+}
+
+/// Follow a change of `table` in the names that a definition knows.
+/// Returns whether the definition has to be saved.
+pub(super) fn follow(table:&Table,dependencies:&[u32],known:&mut Known,change:Change) -> bool {
+    if !dependencies.contains(&table.oid) || known.is_empty() && matches!(change,Change::Drop(_)) { return false; }
+    known.resize(dependencies.len(),Vec::new());
+    for (names,_) in known.iter_mut().zip(dependencies).filter(|(_,&d)|d==table.oid) { follow_names(table,names,change); }
+    true
+}
+
+pub(super) fn follow_names(table:&Table,names:&mut Vec<String>,change:Change) {
+    match change {
+        Change::Names if names.is_empty() => names.extend(table.columns.iter().map(|c|c.name.clone())),
+        Change::Drop(i) if i<names.len() => { names.remove(i); }
+        _ => {}
+    }
 }
 
 fn invalid() -> SqlError { SqlError::new("XX001","invalid view definition".to_string()) }
@@ -165,6 +196,7 @@ impl Definition {
             _ => return Err(invalid()),
         };
         let mut ids = self.dependencies.iter();
+        let mut known = self.known.iter();
         let (refs,qualifiers) = walk(&mut s);
         // Unaliased relations sharing a name in one FROM list (`public.t, s.t`)
         // are told apart only by schema.
@@ -178,6 +210,7 @@ impl Definition {
         let mut moved: Vec<(Option<String>,String,String)> = Vec::new();
         for (level,r) in refs {
             let id = ids.next().ok_or_else(invalid)?;
+            if let Some(names) = known.next() { r.known = names.clone(); }
             let t = db.tables.values().chain(db.virtuals.values()).find(|t| t.oid == *id).ok_or_else(invalid)?;
             let space = db.space_name(t.schema).to_string();
             let changed = r.name.name != t.name || r.name.schema.as_ref().map_or(false,|s| *s != space);
@@ -206,10 +239,38 @@ impl Definition {
         Ok(s)
     }
 
-    pub(super) fn uses(&self, column: &str) -> bool {
-        sql::lexer::tokenize(&self.source).map_or(true,|tokens| tokens.iter().any(|t|
-            matches!(&t.kind,sql::lexer::TokenKind::Word { text,.. } if text == column) ||
-            self.source.get(t.start..t.end) == Some("*")))
+    /// Whether it may use the column of a dependency.
+    pub(super) fn uses(&self, table: &Table, column: &str) -> bool {
+        let i = table.column_index(column);
+        self.dependencies.iter().enumerate().filter(|(_,&d)| d == table.oid).any(|(n,_)| {
+            let names = self.known.get(n).filter(|names| !names.is_empty());
+            match (names,i) {
+                (Some(names),Some(i)) => names.get(i).map_or(false,|name| self.mentions(name)),
+                _ => self.mentions(column),
+            }
+        })
+    }
+
+    pub(super) fn mentions(&self, column: &str) -> bool {
+        use sql::lexer::TokenKind::{Word,Dot,RParen,Op};
+        let Ok(tokens) = sql::lexer::tokenize(&self.source) else { return true; };
+        let mut last: Option<&sql::lexer::TokenKind> = None;
+        for t in &tokens {
+            let hit = match &t.kind {
+                Word { text,.. } if text == column => true,
+                Word { text,quoted: false } => text == "natural",
+                // Not one that multiplies, nor that of count(*).
+                Op(op) if op == "*" => match last {
+                    Some(Word { text,.. }) => matches!(text.as_str(),"select"|"distinct"|"all"),
+                    Some(Dot | RParen | sql::lexer::TokenKind::Comma) => true,
+                    _ => false,
+                },
+                _ => false,
+            };
+            if hit { return true; }
+            last = Some(&t.kind);
+        }
+        false
     }
 }
 
@@ -378,7 +439,7 @@ impl Engine {
         self.defining_view.set(true);
         let source=self.settle_view(&v.source,literals,|s|self.view_plan(s,None,None,None).map(|_|()));
         self.defining_view.set(false);
-        table.view = Some(Definition { source: source?,dependencies,calls,check: v.check.clone(),
+        table.view = Some(Definition { source: source?,known: Vec::new(),dependencies,calls,check: v.check.clone(),
             materialized: v.materialized,invoker: v.invoker,populated: v.populated });
         let tag = if populate {
             format!("SELECT {}",self.populate(&table,&plan)?)
@@ -453,17 +514,37 @@ impl Engine {
         Ok(QueryResult::command("ALTER VIEW".to_string()))
     }
 
+    /// Let the definitions that read `t` keep their columns when its change.
+    pub(super) fn keep_columns(&mut self, t: &Table, change: Change) -> Result<(),SqlError> {
+        let mut views = Vec::new();
+        for x in self.tables.values() {
+            let Some(v) = x.view.as_ref().filter(|v| v.dependencies.contains(&t.oid)) else { continue; };
+            let mut v = v.clone();
+            if follow(t,&v.dependencies,&mut v.known,change) { views.push(Table { view: Some(v),..x.clone() }); }
+        }
+        for x in views {
+            x.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
+            self.tables.insert(x.key(),x);
+        }
+        let policies: Vec<_> = self.sec().policies.iter().map(|(&id,p)| (id,p.clone())).collect();
+        for (id,mut p) in policies {
+            if p.keep_columns(t,change) { self.put_policy(id,p)?; }
+        }
+        Ok(())
+    }
+
     /// The views that read the relation `id` (or one of its columns),
     /// transitively: each view, its label and the label of what it reads.
     pub(super) fn view_dependents(&self, id: u32, label: String, col: Option<&str>) -> Vec<(u32,String,String)> {
         let mut work = vec![(id,label)];
         let mut seen = BTreeSet::new();
         let mut found = Vec::new();
+        let column = col.and_then(|c| self.tables.values().find(|t| t.oid == id).map(|t| (t,c)));
         while let Some((from,parent)) = work.pop() {
             let mut children = Vec::new();
             for x in self.tables.values() {
                 if let Some(v) = &x.view {
-                    if !v.dependencies.contains(&from) || (from == id && col.map_or(false,|c| !v.uses(c))) { continue; }
+                    if !v.dependencies.contains(&from) || (from == id && column.map_or(false,|(t,c)| !v.uses(t,c))) { continue; }
                     if seen.insert(x.oid) { children.push((x.oid,format!("{} {}",x.kind(),x.name))); }
                 }
             }
@@ -564,6 +645,14 @@ impl Cascade {
     }
 }
 
+/// Whether a view reads one relation and nothing else in FROM: the first of
+/// its dependencies.
+fn simple(s: &Select) -> bool {
+    let [item] = s.from.as_slice() else { return false; };
+    item.joins.is_empty() && item.first.derived.is_none() && item.first.function.is_none() &&
+        item.first.rows_from.is_empty() && s.ctes.is_empty() && s.set.is_none()
+}
+
 /// Keep the original tuple locator through all projections. CHECK OPTION
 /// runs in the input namespace of each view, including hidden columns.
 pub(super) struct Route {
@@ -571,7 +660,8 @@ pub(super) struct Route {
     oid: u32,
     pub projection: Projection,
     policies: Vec<policies::Filter>,
-    pub mapping: Vec<usize>,
+    /// The base table's column behind each of the view's, if it is one.
+    pub mapping: Vec<Option<usize>>,
     written: BTreeSet<usize>,
     defaults: Vec<Bound>,
 }
@@ -589,10 +679,9 @@ impl Engine {
         -> Result<(&'a Table,BTreeSet<usize>),SqlError> {
         for _ in 0..16 {
             let Some(v)=&table.view else { break; };
-            let [id]=v.dependencies.as_slice() else { break; };
+            let Some(id)=v.dependencies.first() else { break; };
             let s=v.query(self)?;
-            let [item]=s.from.as_slice() else { break; };
-            if !item.joins.is_empty() || item.first.derived.is_some() || !s.ctes.is_empty() { break; }
+            if !simple(&s) { break; }
             let input=self.trigger_table(*id)?;
             let who=self.view_principal(table.oid,v)?;
             let plan=self.view_plan(&s,Some(who),Some(&v.calls),Some(input))?.0;
@@ -605,10 +694,52 @@ impl Engine {
         Ok((table,keys))
     }
 
+    /// The events that a relation takes, as bits of 1 << CmdType, and which
+    /// of its columns UPDATE can write, or None for all.
+    pub(super) fn updatable_oid(&self, oid: u32, triggers: bool) -> (i32,Option<BTreeSet<usize>>) {
+        match self.tables.values().find(|t| t.oid == oid) {
+            Some(t) if t.view.is_some() => {
+                let (events,columns) = self.updatable(t,triggers,16);
+                (events,Some(columns))
+            }
+            Some(_) => (28,None),
+            _ if self.virtuals.values().any(|t| t.oid == oid) => (28,None),
+            _ => (0,None),
+        }
+    }
+
+    /// `triggers` counts INSTEAD OF triggers, which take any column.
+    pub(super) fn updatable(&self, t: &Table, triggers: bool, depth: usize) -> (i32,BTreeSet<usize>) {
+        let all = || (0..t.columns.len()).collect::<BTreeSet<_>>();
+        let Some(v) = &t.view else { return (28,all()); };
+        let mut events = 0;
+        if triggers {
+            for (tr,_) in self.objects.triggers.values().filter(|(tr,_)| tr.table_oid == t.oid && tr.instead) {
+                for e in &tr.events { events |= match e.as_str() { "UPDATE" => 4,"INSERT" => 8,"DELETE" => 16,_ => 0 }; }
+            }
+        }
+        let instead = events & 20 == 20;
+        let mut columns = BTreeSet::new();
+        if let Some((plan,base)) = self.updatable_plan(t.oid,v).filter(|_| depth > 0 && events != 28) {
+            let (below,open) = self.updatable(base,triggers,depth.saturating_sub(1));
+            columns = plan.targets.iter().enumerate()
+                .filter(|(_,t)| matches!(t.bound.kind,Kind::Column(n) if open.contains(&n))).map(|(i,_)| i).collect();
+            events |= below & if columns.is_empty() { 16 } else { 28 };
+        }
+        (events,if instead { all() } else { columns })
+    }
+
+    fn updatable_plan(&self, id: u32, v: &Definition) -> Option<(query::Plan,&Table)> {
+        if v.materialized || !simple(&v.query(self).ok()?) { return None; }
+        let plan = self.expand(id,v).ok()?;
+        if plan.read_only().map_or(false,|r| r != query::NO_COLUMNS) || plan.system_columns() > 0 { return None; }
+        Some((plan,self.trigger_table(*v.dependencies.first()?).ok()?))
+    }
+
     pub(super) fn route(&mut self, mut table: Table, op: &'static str, cols: &[String], mut selected:BTreeSet<usize>) -> Result<Route,SqlError> {
         let mut layers = Vec::new();
         let mut cascade = false;
-        let mut mapping: Vec<_> = (0..table.columns.len()).collect();
+        let mut mapping: Vec<_> = (0..table.columns.len()).map(Some).collect();
         let written = cols.iter().filter_map(|n|table.column_index(n)).collect();
         let mut changed = cols.to_vec();
         let mut who=self.uid();
@@ -619,34 +750,56 @@ impl Engine {
             if layers.len() >= 16 { return Err(invalid()); }
             who=self.view_principal(table.oid,v)?;
             let s=v.query(self)?;
-            let plan = match (s.from.as_slice(),v.dependencies.as_slice()) {
-                ([item],[id]) if item.joins.is_empty() && item.first.derived.is_none() &&
-                    item.first.function.is_none() && s.ctes.is_empty() && s.set.is_none() => {
+            let source = v.dependencies.first().filter(|_| simple(&s));
+            let plan = match source {
+                Some(id) => {
                     let input=self.trigger_table(*id)?;
                     self.view_plan(&s,Some(who),Some(&v.calls),Some(input))?.0
                 }
                 _ => self.expand(table.oid,v)?,
             };
-            let reject = |reason: &str| SqlError::new("55000",format!("cannot {} view \"{}\"",
-                match op { "INSERT" => "insert into", "DELETE" => "delete from", _ => "update" },table.name)).with_detail(reason.to_string());
-            if let Some(reason) = plan.read_only() { return Err(reject(reason)); }
-            let base = match v.dependencies.as_slice() {
-                [id] => self.trigger_table(*id)?.clone(),
+            let reject = |reason: &str| {
+                let (verb,doing) = match op { "INSERT" => ("insert into","inserting into"), "DELETE" => ("delete from","deleting from"), _ => ("update","updating") };
+                let mut e = SqlError::new("55000",format!("cannot {} view \"{}\"",verb,table.name)).with_detail(reason.to_string());
+                e.hint = Some(format!("To enable {} the view, provide an INSTEAD OF {} trigger or an unconditional ON {} DO INSTEAD rule.",doing,op,op));
+                e
+            };
+            if let Some(reason) = plan.read_only() {
+                if op != "DELETE" || reason != query::NO_COLUMNS { return Err(reject(reason)); }
+            }
+            let base = match source {
+                Some(id) => self.trigger_table(*id)?.clone(),
                 _ => return Err(reject("Views that do not select from a single table or view are not automatically updatable.")),
             };
+            if plan.system_columns() > 0 { return Err(reject("Views that refer to system columns are not updatable in rattleDB.")); }
             let slot = |i: usize| match plan.targets.get(i).map(|t| &t.bound.kind) {
-                Some(Kind::Column(n)) => Ok(*n),
-                _ => Err(reject("View columns that are not columns of their base relation are not updatable.")),
+                Some(Kind::Column(n)) => Some(*n),
+                _ => None,
             };
-            for i in &mut mapping { *i = slot(*i)?; }
+            for i in &mut mapping { *i = i.and_then(slot); }
             let visible=self.visibility(&table,&changed);
             for c in &mut changed {
-                let i = slot(table.column_index(c).ok_or_else(invalid)?)?;
+                let Some(i) = slot(table.column_index(c).ok_or_else(invalid)?) else {
+                    return Err(SqlError::new("0A000",format!("cannot {} column \"{}\" of view \"{}\"",
+                        if op == "INSERT" { "insert into" } else { "update" },c,table.name))
+                        .with_detail("View columns that are not columns of their base relation are not updatable.".to_string()));
+                };
                 *c = base.columns.get(i).ok_or_else(invalid)?.name.clone();
+            }
+            for (i,c) in changed.iter().enumerate() {
+                if changed.iter().take(i).any(|x| x == c) {
+                    return Err(SqlError::new("42601",format!("multiple assignments to same column \"{}\"",c)));
+                }
             }
             let slots = changed.iter().map(|name|base.column_index(name).ok_or_else(invalid)).collect::<Result<Vec<_>,_>>()?;
             self.table_right_as(who,&base,&op.to_ascii_lowercase(),&slots)?;
-            selected=selected.iter().map(|&i|slot(i)).collect::<Result<_,_>>()?;
+            let mut below=BTreeSet::new();
+            // Reading any column of the view takes the right to read all
+            // that the view does.
+            if !selected.is_empty() {
+                for b in plan.targets.iter().map(|t|&t.bound).chain(plan.filter.iter()) { b.read_columns(base.columns.len(),&mut below); }
+            }
+            selected=below;
             if !selected.is_empty() {
                 let read:Vec<_>=selected.iter().copied().collect();
                 self.table_right_as(who,&base,"select",&read)?;
@@ -673,6 +826,17 @@ impl Engine {
 }
 
 impl Projection {
+    /// What the view shows for a row of the base table, whether or not its
+    /// filters pass.
+    pub fn image(&self, db: &Engine, row: &Row) -> Result<Row,SqlError> {
+        let exec = Execution::new(db);
+        let mut row = row.clone();
+        for (_,plan,..) in self.layers.iter().rev() {
+            row = plan.targets.iter().map(|t| eval(&exec,&t.bound,&row,&[])).collect::<Result<Row,_>>()?;
+        }
+        Ok(row)
+    }
+
     pub fn project(&self, db: &Engine, mut row: Row, writing: bool) -> Result<Option<Row>,SqlError> {
         let exec = Execution::new(db);
         for (id,plan,check,visible) in self.layers.iter().rev() {
@@ -711,7 +875,7 @@ impl Route {
     pub fn candidate(&self, db:&Engine, input:&[Value]) -> Result<Row,SqlError> {
         let mut row=Vec::new();
         for (i,b) in self.defaults.iter().enumerate() {
-            let at=self.mapping.iter().enumerate().find(|(j,k)| **k==i && self.written.contains(j));
+            let at=self.mapping.iter().enumerate().find(|(j,k)| **k==Some(i) && self.written.contains(j));
             row.push(match at {
                 Some((j,_))=>input.get(j).ok_or_else(invalid)?.clone(),
                 None=>eval(&Execution::new(db),b,&[],&[])?,
@@ -729,8 +893,9 @@ impl Route {
                 None => self.candidate(db,values)?,
             };
             if old.is_some() {
-                for (j,(&i,v)) in self.mapping.iter().zip(values.iter()).enumerate() {
-                    if self.written.contains(&j) { *row.get_mut(i).ok_or_else(invalid)? = v.clone(); }
+                for (j,(i,v)) in self.mapping.iter().zip(values.iter()).enumerate() {
+                    let Some(i) = i.filter(|_| self.written.contains(&j)) else { continue; };
+                    *row.get_mut(i).ok_or_else(invalid)? = v.clone();
                 }
             }
             replacement = Some(row);
@@ -742,16 +907,69 @@ impl Route {
 impl Engine {
     pub(super) fn view_sql(&self, t: &Table, pretty: bool) -> String {
         match &t.view {
-            Some(v) => self.deparse(t,v,pretty).unwrap_or_else(|| format!("{};",v.source)),
+            Some(v) => self.deparse(t,v,pretty).unwrap_or_else(|| format!("{};",self.current_source(v).unwrap_or_else(|| v.source.clone()))),
             None => String::new(),
         }
+    }
+
+    /// The source of `v` with the relations' present names. Where their
+    /// columns have new names too, a list of the old ones follows the alias.
+    fn current_source(&self, v: &Definition) -> Option<String> {
+        use system::quote;
+        let mut old = match sql::parse(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
+        let mut new = v.query(self).ok()?;
+        let mut edits = BTreeMap::new();
+        for (a,b) in references(&mut old).into_iter().zip(references(&mut new)) {
+            let plain = a.alias.is_none();
+            let moved = a.name.name != b.name.name || a.name.schema.is_some() && a.name.schema != b.name.schema;
+            if !moved && b.known.is_empty() { continue; }
+            let mut name = match &b.name.schema {
+                Some(s) if s != "pg_catalog" => format!("{}.{}",quote(s),quote(&b.name.name)),
+                _ => quote(&b.name.name),
+            };
+            let mut list = String::new();
+            if !b.known.is_empty() {
+                let names: Vec<_> = b.known.iter().enumerate().map(|(i,n)| quote(b.columns.get(i).map_or(n,|c| &c.name))).collect();
+                list = format!("({})",names.join(", "));
+            }
+            let alias = b.alias.as_ref().unwrap_or(&a.name.name);
+            if plain { name = format!("{} AS {}{}",name,quote(alias),list); list = String::new(); }
+            edits.insert(a.name.position,(name,list));
+        }
+        if edits.is_empty() { return None; }
+        let mut out = String::new();
+        let mut at = 0;
+        let tokens = sql::lexer::tokenize(&v.source).ok()?;
+        let dot = |i: usize| tokens.get(i).map_or(false,|t| t.kind == sql::lexer::TokenKind::Dot);
+        for (i,t) in tokens.iter().enumerate() {
+            let Some((name,list)) = edits.remove(&t.start) else { continue; };
+            let mut last = i;
+            while dot(last.saturating_add(1)) { last = last.saturating_add(2); }
+            out.push_str(v.source.get(at..t.start)?);
+            out.push_str(&name);
+            at = tokens.get(last)?.end;
+            if list.is_empty() { continue; }
+            // An alias, and perhaps its own list, follow the name.
+            let mut next = last.saturating_add(1);
+            if matches!(&tokens.get(next)?.kind,sql::lexer::TokenKind::Word { text,quoted: false } if text == "as") { next = next.saturating_add(1); }
+            let end = tokens.get(next)?.end;
+            out.push_str(v.source.get(at..end)?);
+            out.push_str(&list);
+            at = end;
+            if tokens.get(next.saturating_add(1)).map_or(false,|t| t.kind == sql::lexer::TokenKind::LParen) {
+                while tokens.get(next).map_or(false,|t| t.kind != sql::lexer::TokenKind::RParen) { next = next.saturating_add(1); }
+                at = tokens.get(next)?.end;
+            }
+        }
+        out.push_str(v.source.get(at..)?);
+        Some(out)
     }
 
     /// PostgreSQL's one-relation form elides table qualifiers. Preserve the
     /// defining SQL when the expression printer cannot represent the query.
     fn deparse(&self, t: &Table, v: &Definition, pretty: bool) -> Option<String> {
         use system::{quote,expression};
-        let s = v.query(self).ok()?;
+        let mut s = v.query(self).ok()?;
         if s.from.len() > 1 || s.set.is_some() || !s.ctes.is_empty() || s.distinct.is_some() ||
             !s.group_by.is_empty() || s.having.is_some() || s.limit.is_some() || s.offset.is_some() || !s.order_by.is_empty() {
             return None;
@@ -767,6 +985,10 @@ impl Engine {
             from = format!("\n   FROM {}{}",schema,quote(&b.name));
             if let Some(alias) = &f.first.alias { from.push_str(&format!(" {}",quote(alias))); }
         }
+        if let Some(b) = base {
+            let known = s.from.first().map(|f| f.first.known.clone()).unwrap_or_default();
+            if !known.is_empty() && !present(&mut s,&known,b) { return None; }
+        }
         for item in &s.items {
             match item {
                 SelectItem::Expr { expr,.. } => {
@@ -775,6 +997,7 @@ impl Engine {
                     if column_name(expr) != *name { sql.push_str(&format!(" AS {}",quote(name))); }
                     parts.push(sql);
                 }
+                _ if !v.known.is_empty() => return None,
                 _ => for c in &base?.columns {
                     let name = &t.columns.get(parts.len())?.name;
                     let mut sql = quote(&c.name);
@@ -790,4 +1013,22 @@ impl Engine {
         }
         Some(format!(" SELECT {}{};",parts.join(",\n    "),from))
     }
+}
+
+/// Give the columns of the one table that `s` reads their present names.
+/// A subquery's columns could be another table's: false.
+fn present(s: &mut Select, known: &[String], table: &Table) -> bool {
+    let mut pending: Vec<&mut sql::Expr> = Vec::new();
+    for item in &mut s.items {
+        if let SelectItem::Expr { expr,.. } = item { pending.push(expr); }
+    }
+    pending.extend(s.filter.iter_mut());
+    let mut queries = Vec::new();
+    while let Some(e) = pending.pop() {
+        if let sql::ExprKind::Column { name,.. } = &mut e.kind {
+            if let Some(c) = known.iter().position(|k| k == name).and_then(|i| table.columns.get(i)) { *name = c.name.clone(); }
+        }
+        children(e,&mut pending,&mut queries);
+    }
+    queries.is_empty()
 }
