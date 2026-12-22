@@ -12,6 +12,7 @@ mod partition;
 mod ddl;
 mod define;
 mod dml;
+mod explain;
 mod expr;
 mod json;
 mod query;
@@ -530,6 +531,11 @@ impl<'a> Parser<'a> {
         if let Statement::Prepare(name, types, inner) = statement {
             return Ok(Statement::Prepare(name, types, Box::new(self.apply_into(*inner)?)));
         }
+        if let Statement::Explain(e) = statement {
+            let Explain { analyze, timing, summary, generic, format, statement } = *e;
+            let statement = self.apply_into(statement)?;
+            return Ok(Statement::Explain(Box::new(Explain { analyze, timing, summary, generic, format, statement })));
+        }
         let Some(target) = self.into.take() else { return Ok(statement) };
         let Statement::Select(query) = statement else { return Err(into_refused(target.name.position)) };
         let table = CreateTable { unlogged: target.unlogged, name: target.name, into: true, ..CreateTable::default() };
@@ -722,23 +728,7 @@ impl<'a> Parser<'a> {
             }
             "vacuum" | "analyze" | "analyse" => self.maintenance(word == "vacuum"),
             "drop" => self.drop(),
-            "explain" => {
-                self.bump();
-                if self.eat(&TokenKind::LParen) {
-                    self.expect_kw("costs")?;
-                    if !self.eat_kw("off") { self.expect_kw("false")?; }
-                    self.expect(&TokenKind::RParen)?;
-                }
-                let inner = match self.keyword() {
-                    Some("select" | "with" | "values" | "table") => Statement::Select(self.select()?),
-                    Some("update") => Statement::Update(self.update()?),
-                    Some("delete") => Statement::Delete(self.delete()?),
-                    Some("merge") => Statement::Merge(self.merge()?),
-                    Some("discard") => return Err(self.unexpected()),
-                    _ => return Err(unsupported("EXPLAIN statement", self.start())),
-                };
-                Ok(Statement::Explain(Box::new(inner)))
-            }
+            "explain" => self.explain(),
             "begin" | "start" => {
                 self.bump();
                 if word == "start" {

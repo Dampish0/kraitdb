@@ -357,6 +357,25 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// The statement that `EXECUTE id(args)` names, and the text that tells
+    /// what running it may do.
+    fn executed(&self, id: &str, args: &[sql::Expr], source: &str) -> Result<(Arc<Prepared>, String), SqlError> {
+        use sql::lexer::TokenKind;
+        let p = Arc::clone(self.statements.get(id).ok_or_else(|| absent(id))?);
+        let count = p.desc.parameters.len();
+        if args.len() != count {
+            return Err(SqlError::new("42601", format!("wrong number of parameters for prepared statement \"{}\"", id))
+                .with_detail(format!("Expected {} parameters but got {}.", count, args.len())));
+        }
+        // Include argument expressions in the effect check, but
+        // omit the EXECUTE keyword itself (dynamic in PL/pgSQL).
+        let start = sql::lexer::tokenize(source)?.into_iter()
+            .skip_while(|t| !matches!(&t.kind,TokenKind::Word { text, .. } if text == "execute"))
+            .find(|t| matches!(t.kind,TokenKind::LParen)).map_or(source.len(),|t|t.start);
+        let sql = format!("{} {}",p.text,source.get(start..).unwrap_or_default());
+        Ok((p, sql))
+    }
+
     /// Utility statements and SQL PREPARE share this path with simple Query.
     /// Runs one statement and, while `pg_stat_statements` is installed, records
     /// it with its time and row count. Failed statements are not recorded.
@@ -479,22 +498,23 @@ impl<'a> Session<'a> {
                 self.statements.retain(|name, _| name.is_empty());
                 return Ok(result);
             }
+            // Plans of a prepared statement: of its execution with these values.
+            Statement::Explain(e) if matches!(e.statement, Statement::Execute(..)) => {
+                let Statement::Execute(id, args) = &e.statement else { return Err(absent("").into()); };
+                let (p, sql) = self.executed(id, args, source)?;
+                let inner = p.statement.clone().ok_or_else(|| absent(id))?;
+                let explain = Statement::Explain(Box::new(sql::Explain { statement: inner, ..(**e).clone() }));
+                let oids = p.desc.parameters.as_slice();
+                let (result,_) = self.execute(stream, out, &explain, &sql, None, Some(args), Some((oids, Vec::new())))?;
+                return Ok(result);
+            }
             Statement::Execute(id, args) => {
-                let p = Arc::clone(self.statements.get(id).ok_or_else(|| absent(id))?);
+                let (p, sql) = self.executed(id, args, source)?;
                 let oids = &p.desc.parameters;
-                if args.len() != oids.len() {
-                    return Err(SqlError::new("42601", String::from("wrong number of parameters for prepared statement"))
-                        .with_detail(format!("Expected {} parameters but got {}.", oids.len(), args.len())).into());
-                }
                 let inner = p.statement.as_ref().ok_or_else(|| absent(id))?;
                 if matches!(inner, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback | Statement::Chain(_)) {
                     return Err(SqlError::new("0A000", String::from("cannot EXECUTE transaction control")).into());
                 }
-                // Include argument expressions in the effect check, but
-                // omit the EXECUTE keyword itself (dynamic in PL/pgSQL).
-                let start = sql::lexer::tokenize(source)?.into_iter().find(|t|
-                    matches!(t.kind,sql::lexer::TokenKind::LParen)).map_or(source.len(),|t|t.start);
-                let sql = format!("{} {}",p.text,source.get(start..).unwrap_or_default());
                 let (result,_) = self.execute(stream, out, inner, &sql, None, Some(args), Some((oids.as_slice(), Vec::new())))?;
                 p.check_columns(&result.columns)?;
                 return Ok(result);

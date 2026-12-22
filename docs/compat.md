@@ -234,8 +234,9 @@ SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
 - CONCURRENTLY takes the ordinary locks. CLUSTER moves no rows and, with
   VERBOSE, sends no INFO. REINDEX SYSTEM does nothing, and REINDEX DATABASE
   skips tables the role does not own.
-- A parenthesized `(SELECT ... INTO t) UNION ...` and EXPLAIN SELECT INTO are
-  refused.
+- A parenthesized `(SELECT ... INTO t) UNION ...` is refused.
+- [EXPLAIN](explain.md) takes every option and format, but has no costs and
+  counts rows only for the whole statement.
 - `xmin` is per transaction, not per subtransaction. `ctid` stays where an
   update fits in place. `cmin` and `cmax` are 0, `xmax` is 0 outside DELETE and
   ON CONFLICT DO UPDATE RETURNING, and `pg_typeof(cmin)` says `xid`.

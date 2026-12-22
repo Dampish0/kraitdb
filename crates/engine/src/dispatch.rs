@@ -34,7 +34,7 @@ impl Engine {
             return Ok(result.with_notice("WARNING",
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
-        let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite
+        let writes = !matches!(explained::acting(statement), Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite
             | Statement::Fetch { .. } | Statement::CloseCursor(_) | Statement::Checkpoint
             | Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..)
             | Statement::Discard(sql::Discard::Plans | sql::Discard::Sequences));
@@ -112,7 +112,7 @@ impl Engine {
             self.invalidate();
         }
         let standby = self.replication.as_ref().map_or(false, |node| node.standby());
-        self.check_write(match statement {
+        self.check_write(match explained::acting(statement) {
             Statement::Start(Some(false)) | Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
                 "cannot set transaction read-write mode during recovery".to_string())),
             Statement::Insert(_) => "INSERT",
@@ -231,7 +231,7 @@ impl Engine {
             Statement::CloseCursor(name) => self.close_cursor(name.as_deref()),
             Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
                 Err(SqlError::new("0A000", String::from("statement needs a session"))),
-            Statement::Explain(inner) => self.explain(inner),
+            Statement::Explain(e) => self.explain(e),
             Statement::CreateIndex(s) => self.create_index_statement(s),
             Statement::DropIndex(s, concurrently) => self.drop_index_statement(s, *concurrently),
             Statement::Reindex(s) => self.reindex(s),

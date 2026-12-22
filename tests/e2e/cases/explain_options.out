@@ -1,0 +1,562 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE SCHEMA e2e_explain;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+SET search_path = e2e_explain;
+--
+tag: SET
+
+=== #3 (line 5)
+CREATE TABLE big(id int PRIMARY KEY, name text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+INSERT INTO big SELECT g, 'n' || g FROM generate_series(1, 5000) g;
+--
+tag: INSERT 0 5000
+
+=== #5 (line 7)
+CREATE TABLE small(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+INSERT INTO small VALUES (1, 1), (2, 2);
+--
+tag: INSERT 0 2
+
+=== #7 (line 9)
+ANALYZE big;
+--
+tag: ANALYZE
+
+=== #8 (line 10)
+EXPLAIN (COSTS OFF) SELECT * FROM big WHERE id = 7;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big
+row: "  Index Cond: (id = 7)"
+tag: EXPLAIN
+
+=== #9 (line 11)
+EXPLAIN (COSTS FALSE) SELECT * FROM small WHERE b = 2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+row: "  Filter: (b = 2)"
+tag: EXPLAIN
+
+=== #10 (line 12)
+EXPLAIN (COSTS 0, VERBOSE OFF, BUFFERS, FORMAT TEXT) SELECT * FROM small WHERE b = 2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+row: "  Filter: (b = 2)"
+tag: EXPLAIN
+
+=== #11 (line 13)
+EXPLAIN (COSTS 'off', "verbose" 'false', TIMING off, SUMMARY 0) SELECT * FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+tag: EXPLAIN
+
+=== #12 (line 14)
+EXPLAIN (COSTS ON, COSTS OFF) SELECT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Result
+tag: EXPLAIN
+
+=== #13 (line 15)
+EXPLAIN (COSTS OFF) (SELECT * FROM small);
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+tag: EXPLAIN
+
+=== #14 (line 16)
+EXPLAIN (COSTS OFF) VALUES (1);
+--
+columns: "QUERY PLAN" (text 25)
+row: Result
+tag: EXPLAIN
+
+=== #15 (line 17)
+EXPLAIN (COSTS OFF) VALUES (1), (2);
+--
+columns: "QUERY PLAN" (text 25)
+row: "Values Scan on \"*VALUES*\""
+tag: EXPLAIN
+
+=== #16 (line 18)
+EXPLAIN (COSTS OFF) WITH w AS (SELECT 1) SELECT * FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+tag: EXPLAIN
+
+=== #17 (line 19)
+EXPLAIN (COSTS OFF) INSERT INTO small VALUES (3, 3);
+--
+columns: "QUERY PLAN" (text 25)
+row: Insert on small
+row: "  ->  Result"
+tag: EXPLAIN
+
+=== #18 (line 20)
+EXPLAIN (COSTS OFF) INSERT INTO small VALUES (3, 3), (4, 4);
+--
+columns: "QUERY PLAN" (text 25)
+row: Insert on small
+row: "  ->  Values Scan on \"*VALUES*\""
+tag: EXPLAIN
+
+=== #19 (line 21)
+EXPLAIN (COSTS OFF) INSERT INTO small DEFAULT VALUES;
+--
+columns: "QUERY PLAN" (text 25)
+row: Insert on small
+row: "  ->  Result"
+tag: EXPLAIN
+
+=== #20 (line 22)
+EXPLAIN (COSTS OFF) INSERT INTO big SELECT a, 'x' FROM small WHERE b = 2 ON CONFLICT DO NOTHING;
+--
+columns: "QUERY PLAN" (text 25)
+row: Insert on big
+row: "  Conflict Resolution: NOTHING"
+row: "  ->  Seq Scan on small"
+row: "        Filter: (b = 2)"
+tag: EXPLAIN
+
+=== #21 (line 23)
+EXPLAIN (COSTS OFF) INSERT INTO big AS x VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET name = 'z' WHERE x.name = 'n1';
+--
+columns: "QUERY PLAN" (text 25)
+row: Insert on big x
+row: "  Conflict Resolution: UPDATE"
+row: "  Conflict Arbiter Indexes: big_pkey"
+row: "  Conflict Filter: (x.name = 'n1'::text)"
+row: "  ->  Result"
+tag: EXPLAIN
+
+=== #22 (line 24)
+EXPLAIN (COSTS OFF) INSERT INTO big VALUES (1, 'x') ON CONFLICT ON CONSTRAINT big_pkey DO UPDATE SET name = excluded.name WHERE excluded.id > big.id;
+--
+columns: "QUERY PLAN" (text 25)
+row: Insert on big
+row: "  Conflict Resolution: UPDATE"
+row: "  Conflict Arbiter Indexes: big_pkey"
+row: "  Conflict Filter: (excluded.id > big.id)"
+row: "  ->  Result"
+tag: EXPLAIN
+
+=== #23 (line 25)
+EXPLAIN (COSTS OFF) CREATE TABLE copied AS SELECT * FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+tag: EXPLAIN
+
+=== #24 (line 26)
+EXPLAIN (COSTS OFF) SELECT * INTO copied FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+tag: EXPLAIN
+
+=== #25 (line 27)
+EXPLAIN (COSTS OFF) CREATE MATERIALIZED VIEW copied AS SELECT * FROM small WHERE b = 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+row: "  Filter: (b = 1)"
+tag: EXPLAIN
+
+=== #26 (line 28)
+EXPLAIN (COSTS OFF) DECLARE c CURSOR FOR SELECT * FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small
+tag: EXPLAIN
+
+=== #27 (line 29)
+SELECT count(*) FROM small;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT to_regclass('copied');
+--
+columns: to_regclass (? 2205)
+row: NULL
+tag: SELECT 1
+
+=== #29 (line 32)
+EXPLAIN (COSTS OFF, FORMAT JSON) SELECT * FROM big WHERE id = 7;
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Index Scan\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Scan Direction\": \"Forward\",\n      \"Index Name\": \"big_pkey\",\n      \"Relation Name\": \"big\",\n      \"Alias\": \"big\",\n      \"Index Cond\": \"(id = 7)\"\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #30 (line 33)
+EXPLAIN (COSTS OFF, FORMAT XML) SELECT * FROM big WHERE id = 7;
+--
+columns: "QUERY PLAN" (? 142)
+row: "<explain xmlns=\"http://www.postgresql.org/2009/explain\">\n  <Query>\n    <Plan>\n      <Node-Type>Index Scan</Node-Type>\n      <Parallel-Aware>false</Parallel-Aware>\n      <Async-Capable>false</Async-Capable>\n      <Scan-Direction>Forward</Scan-Direction>\n      <Index-Name>big_pkey</Index-Name>\n      <Relation-Name>big</Relation-Name>\n      <Alias>big</Alias>\n      <Index-Cond>(id = 7)</Index-Cond>\n    </Plan>\n  </Query>\n</explain>"
+tag: EXPLAIN
+
+=== #31 (line 34)
+EXPLAIN (COSTS OFF, FORMAT YAML) SELECT * FROM big WHERE id = 7;
+--
+columns: "QUERY PLAN" (text 25)
+row: "- Plan: \n    Node Type: \"Index Scan\"\n    Parallel Aware: false\n    Async Capable: false\n    Scan Direction: \"Forward\"\n    Index Name: \"big_pkey\"\n    Relation Name: \"big\"\n    Alias: \"big\"\n    Index Cond: \"(id = 7)\""
+tag: EXPLAIN
+
+=== #32 (line 35)
+EXPLAIN (COSTS OFF, FORMAT JSON) SELECT * FROM big WHERE name = 'a"b<c>&\' ORDER BY id DESC, lower(name) LIMIT 1;
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Limit\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Plans\": [\n        {\n          \"Node Type\": \"Sort\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Sort Key\": [\"id DESC\", \"(lower(name))\"],\n          \"Plans\": [\n            {\n              \"Node Type\": \"Seq Scan\",\n              \"Parent Relationship\": \"Outer\",\n              \"Parallel Aware\": false,\n              \"Async Capable\": false,\n              \"Relation Name\": \"big\",\n              \"Alias\": \"big\",\n              \"Filter\": \"(name = 'a\\\"b<c>&\\\\'::text)\"\n            }\n          ]\n        }\n      ]\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #33 (line 36)
+EXPLAIN (COSTS OFF, FORMAT XML) SELECT * FROM big WHERE name = 'a"b<c>&\' ORDER BY id DESC, lower(name) LIMIT 1;
+--
+columns: "QUERY PLAN" (? 142)
+row: "<explain xmlns=\"http://www.postgresql.org/2009/explain\">\n  <Query>\n    <Plan>\n      <Node-Type>Limit</Node-Type>\n      <Parallel-Aware>false</Parallel-Aware>\n      <Async-Capable>false</Async-Capable>\n      <Plans>\n        <Plan>\n          <Node-Type>Sort</Node-Type>\n          <Parent-Relationship>Outer</Parent-Relationship>\n          <Parallel-Aware>false</Parallel-Aware>\n          <Async-Capable>false</Async-Capable>\n          <Sort-Key>\n            <Item>id DESC</Item>\n            <Item>(lower(name))</Item>\n          </Sort-Key>\n          <Plans>\n            <Plan>\n              <Node-Type>Seq Scan</Node-Type>\n              <Parent-Relationship>Outer</Parent-Relationship>\n              <Parallel-Aware>false</Parallel-Aware>\n              <Async-Capable>false</Async-Capable>\n              <Relation-Name>big</Relation-Name>\n              <Alias>big</Alias>\n              <Filter>(name = 'a\"b&lt;c&gt;&amp;\\'::text)</Filter>\n            </Plan>\n          </Plans>\n        </Plan>\n      </Plans>\n    </Plan>\n  </Query>\n</explain>"
+tag: EXPLAIN
+
+=== #34 (line 37)
+EXPLAIN (COSTS OFF, FORMAT YAML) SELECT * FROM big WHERE name = 'a"b<c>&\' ORDER BY id DESC, lower(name) LIMIT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: "- Plan: \n    Node Type: \"Limit\"\n    Parallel Aware: false\n    Async Capable: false\n    Plans: \n      - Node Type: \"Sort\"\n        Parent Relationship: \"Outer\"\n        Parallel Aware: false\n        Async Capable: false\n        Sort Key: \n          - \"id DESC\"\n          - \"(lower(name))\"\n        Plans: \n          - Node Type: \"Seq Scan\"\n            Parent Relationship: \"Outer\"\n            Parallel Aware: false\n            Async Capable: false\n            Relation Name: \"big\"\n            Alias: \"big\"\n            Filter: \"(name = 'a\\\"b<c>&\\\\'::text)\""
+tag: EXPLAIN
+
+=== #35 (line 38)
+EXPLAIN (COSTS OFF, FORMAT JSON) SELECT count(*) FROM small;
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Aggregate\",\n      \"Strategy\": \"Plain\",\n      \"Partial Mode\": \"Simple\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Plans\": [\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Relation Name\": \"small\",\n          \"Alias\": \"small\"\n        }\n      ]\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #36 (line 39)
+EXPLAIN (COSTS OFF, FORMAT JSON) VALUES (1), (2);
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Values Scan\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Alias\": \"*VALUES*\"\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #37 (line 40)
+EXPLAIN (COSTS OFF, FORMAT JSON) UPDATE small SET a = 1 WHERE b = 2;
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"ModifyTable\",\n      \"Operation\": \"Update\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Relation Name\": \"small\",\n      \"Alias\": \"small\",\n      \"Plans\": [\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Relation Name\": \"small\",\n          \"Alias\": \"small\",\n          \"Filter\": \"(b = 2)\"\n        }\n      ]\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #38 (line 41)
+EXPLAIN (COSTS OFF, FORMAT YAML) DELETE FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: "- Plan: \n    Node Type: \"ModifyTable\"\n    Operation: \"Delete\"\n    Parallel Aware: false\n    Async Capable: false\n    Relation Name: \"small\"\n    Alias: \"small\"\n    Plans: \n      - Node Type: \"Seq Scan\"\n        Parent Relationship: \"Outer\"\n        Parallel Aware: false\n        Async Capable: false\n        Relation Name: \"small\"\n        Alias: \"small\""
+tag: EXPLAIN
+
+=== #39 (line 42)
+EXPLAIN (COSTS OFF, FORMAT JSON) INSERT INTO big AS x VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET name = 'z' WHERE x.name = 'n1';
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"ModifyTable\",\n      \"Operation\": \"Insert\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Relation Name\": \"big\",\n      \"Alias\": \"x\",\n      \"Conflict Resolution\": \"UPDATE\",\n      \"Conflict Arbiter Indexes\": [\"big_pkey\"],\n      \"Conflict Filter\": \"(x.name = 'n1'::text)\",\n      \"Plans\": [\n        {\n          \"Node Type\": \"Result\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false\n        }\n      ]\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #40 (line 43)
+CREATE TABLE parts(a int, b int) PARTITION BY RANGE (a);
+--
+tag: CREATE TABLE
+
+=== #41 (line 44)
+CREATE TABLE parts_1 PARTITION OF parts FOR VALUES FROM (0) TO (5);
+--
+tag: CREATE TABLE
+
+=== #42 (line 45)
+CREATE TABLE parts_2 PARTITION OF parts FOR VALUES FROM (5) TO (9);
+--
+tag: CREATE TABLE
+
+=== #43 (line 46)
+EXPLAIN (COSTS OFF, FORMAT JSON) DELETE FROM parts;
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"ModifyTable\",\n      \"Operation\": \"Delete\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Relation Name\": \"parts\",\n      \"Alias\": \"parts\",\n      \"Target Tables\": [\n        {\n          \"Relation Name\": \"parts_1\",\n          \"Alias\": \"parts_1\"\n        },\n        {\n          \"Relation Name\": \"parts_2\",\n          \"Alias\": \"parts_2\"\n        }\n      ],\n      \"Plans\": [\n        {\n          \"Node Type\": \"Append\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Subplans Removed\": 0,\n          \"Plans\": [\n            {\n              \"Node Type\": \"Seq Scan\",\n              \"Parent Relationship\": \"Member\",\n              \"Parallel Aware\": false,\n              \"Async Capable\": false,\n              \"Relation Name\": \"parts_1\",\n              \"Alias\": \"parts_1\"\n            },\n            {\n              \"Node Type\": \"Seq Scan\",\n              \"Parent Relationship\": \"Member\",\n              \"Parallel Aware\": false,\n              \"Async Capable\": false,\n              \"Relation Name\": \"parts_2\",\n              \"Alias\": \"parts_2\"\n            }\n          ]\n        }\n      ]\n    }\n  }\n]"
+tag: EXPLAIN
+
+=== #44 (line 47)
+EXPLAIN (COSTS OFF, FORMAT XML) DELETE FROM parts;
+--
+columns: "QUERY PLAN" (? 142)
+row: "<explain xmlns=\"http://www.postgresql.org/2009/explain\">\n  <Query>\n    <Plan>\n      <Node-Type>ModifyTable</Node-Type>\n      <Operation>Delete</Operation>\n      <Parallel-Aware>false</Parallel-Aware>\n      <Async-Capable>false</Async-Capable>\n      <Relation-Name>parts</Relation-Name>\n      <Alias>parts</Alias>\n      <Target-Tables>\n        <Target-Table>\n          <Relation-Name>parts_1</Relation-Name>\n          <Alias>parts_1</Alias>\n        </Target-Table>\n        <Target-Table>\n          <Relation-Name>parts_2</Relation-Name>\n          <Alias>parts_2</Alias>\n        </Target-Table>\n      </Target-Tables>\n      <Plans>\n        <Plan>\n          <Node-Type>Append</Node-Type>\n          <Parent-Relationship>Outer</Parent-Relationship>\n          <Parallel-Aware>false</Parallel-Aware>\n          <Async-Capable>false</Async-Capable>\n          <Subplans-Removed>0</Subplans-Removed>\n          <Plans>\n            <Plan>\n              <Node-Type>Seq Scan</Node-Type>\n              <Parent-Relationship>Member</Parent-Relationship>\n              <Parallel-Aware>false</Parallel-Aware>\n              <Async-Capable>false</Async-Capable>\n              <Relation-Name>parts_1</Relation-Name>\n              <Alias>parts_1</Alias>\n            </Plan>\n            <Plan>\n              <Node-Type>Seq Scan</Node-Type>\n              <Parent-Relationship>Member</Parent-Relationship>\n              <Parallel-Aware>false</Parallel-Aware>\n              <Async-Capable>false</Async-Capable>\n              <Relation-Name>parts_2</Relation-Name>\n              <Alias>parts_2</Alias>\n            </Plan>\n          </Plans>\n        </Plan>\n      </Plans>\n    </Plan>\n  </Query>\n</explain>"
+tag: EXPLAIN
+
+=== #45 (line 48)
+EXPLAIN (COSTS OFF, FORMAT YAML) DELETE FROM parts;
+--
+columns: "QUERY PLAN" (text 25)
+row: "- Plan: \n    Node Type: \"ModifyTable\"\n    Operation: \"Delete\"\n    Parallel Aware: false\n    Async Capable: false\n    Relation Name: \"parts\"\n    Alias: \"parts\"\n    Target Tables: \n      - Relation Name: \"parts_1\"\n        Alias: \"parts_1\"\n      - Relation Name: \"parts_2\"\n        Alias: \"parts_2\"\n    Plans: \n      - Node Type: \"Append\"\n        Parent Relationship: \"Outer\"\n        Parallel Aware: false\n        Async Capable: false\n        Subplans Removed: 0\n        Plans: \n          - Node Type: \"Seq Scan\"\n            Parent Relationship: \"Member\"\n            Parallel Aware: false\n            Async Capable: false\n            Relation Name: \"parts_1\"\n            Alias: \"parts_1\"\n          - Node Type: \"Seq Scan\"\n            Parent Relationship: \"Member\"\n            Parallel Aware: false\n            Async Capable: false\n            Relation Name: \"parts_2\"\n            Alias: \"parts_2\""
+tag: EXPLAIN
+
+=== #46 (line 50)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) SELECT * FROM big WHERE id = 7;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big (actual rows=1 loops=1)
+row: "  Index Cond: (id = 7)"
+tag: EXPLAIN
+
+=== #47 (line 51)
+EXPLAIN (ANALYZE 1, COSTS OFF, TIMING 0, SUMMARY OFF) SELECT * FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on small (actual rows=2 loops=1)
+tag: EXPLAIN
+
+=== #48 (line 52)
+EXPLAIN (ANALYSE, COSTS OFF, TIMING OFF, SUMMARY OFF, WAL, SERIALIZE none, MEMORY OFF) SELECT * FROM big WHERE id < 0;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big (actual rows=0 loops=1)
+row: "  Index Cond: (id < 0)"
+tag: EXPLAIN
+
+=== #49 (line 53)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF, FORMAT JSON) SELECT 1;
+--
+columns: "QUERY PLAN" (? 114)
+row: "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Result\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Actual Rows\": 1,\n      \"Actual Loops\": 1\n    },\n    \"Triggers\": [\n    ]\n  }\n]"
+tag: EXPLAIN
+
+=== #50 (line 54)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF, FORMAT XML) SELECT 1;
+--
+columns: "QUERY PLAN" (? 142)
+row: "<explain xmlns=\"http://www.postgresql.org/2009/explain\">\n  <Query>\n    <Plan>\n      <Node-Type>Result</Node-Type>\n      <Parallel-Aware>false</Parallel-Aware>\n      <Async-Capable>false</Async-Capable>\n      <Actual-Rows>1</Actual-Rows>\n      <Actual-Loops>1</Actual-Loops>\n    </Plan>\n    <Triggers>\n    </Triggers>\n  </Query>\n</explain>"
+tag: EXPLAIN
+
+=== #51 (line 55)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF, FORMAT YAML) SELECT 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: "- Plan: \n    Node Type: \"Result\"\n    Parallel Aware: false\n    Async Capable: false\n    Actual Rows: 1\n    Actual Loops: 1\n  Triggers: "
+tag: EXPLAIN
+
+=== #52 (line 56)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) SELECT 1/0;
+--
+ERROR 22012 division by zero
+
+=== #53 (line 57)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) INSERT INTO big VALUES (1, 'again');
+--
+ERROR 23505 duplicate key value violates unique constraint "big_pkey" [DETAIL: Key (id)=(1) already exists.]
+
+=== #54 (line 58)
+DO $$ BEGIN EXECUTE 'EXPLAIN ANALYZE INSERT INTO small VALUES (3, 3)'; EXECUTE 'EXPLAIN ANALYZE UPDATE small SET a = 9 WHERE b = 2'; EXECUTE 'EXPLAIN DELETE FROM small'; END $$;
+--
+tag: DO
+
+=== #55 (line 59)
+SELECT * FROM small ORDER BY b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 9 | 2
+row: 3 | 3
+tag: SELECT 3
+
+=== #56 (line 60)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #57 (line 61)
+EXPLAIN (COSTS OFF) DELETE FROM small;
+--
+columns: "QUERY PLAN" (text 25)
+row: Delete on small
+row: "  ->  Seq Scan on small"
+tag: EXPLAIN
+transaction status: T
+
+=== #58 (line 62)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) DELETE FROM small;
+--
+ERROR 25006 cannot execute DELETE in a read-only transaction
+transaction status: E
+
+=== #59 (line 63)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #60 (line 65)
+PREPARE one(int) AS SELECT * FROM big WHERE id = $1;
+--
+tag: PREPARE
+
+=== #61 (line 66)
+EXPLAIN (COSTS OFF) EXECUTE one(3);
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big
+row: "  Index Cond: (id = 3)"
+tag: EXPLAIN
+
+=== #62 (line 67)
+EXPLAIN (COSTS OFF) EXECUTE one(1 + 3);
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big
+row: "  Index Cond: (id = 4)"
+tag: EXPLAIN
+
+=== #63 (line 68)
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) EXECUTE one(3);
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big (actual rows=1 loops=1)
+row: "  Index Cond: (id = 3)"
+tag: EXPLAIN
+
+=== #64 (line 69)
+EXPLAIN (COSTS OFF) EXECUTE one;
+--
+ERROR 42601 wrong number of parameters for prepared statement "one"
+
+=== #65 (line 70)
+EXPLAIN (COSTS OFF) EXECUTE missing(1);
+--
+ERROR 26000 prepared statement "missing" does not exist
+
+=== #66 (line 71)
+EXPLAIN (COSTS OFF, GENERIC_PLAN) SELECT * FROM big WHERE id = $1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using big_pkey on big
+row: "  Index Cond: (id = $1)"
+tag: EXPLAIN
+
+=== #67 (line 72)
+EXPLAIN (COSTS OFF) SELECT * FROM big WHERE id = $1;
+--
+ERROR 42P02 there is no parameter $1 [position 50]
+
+=== #68 (line 73)
+DEALLOCATE one;
+--
+tag: DEALLOCATE
+
+=== #69 (line 75)
+EXPLAIN (FORMAT foo) SELECT 1;
+--
+ERROR 22023 unrecognized value for EXPLAIN option "format": "foo" [position 10]
+
+=== #70 (line 76)
+EXPLAIN (FORMAT) SELECT 1;
+--
+ERROR 42601 format requires a parameter
+
+=== #71 (line 77)
+EXPLAIN (NOPE) SELECT 1;
+--
+ERROR 42601 unrecognized EXPLAIN option "nope" [position 10]
+
+=== #72 (line 78)
+EXPLAIN (COSTS maybe) SELECT 1;
+--
+ERROR 42601 costs requires a Boolean value
+
+=== #73 (line 79)
+EXPLAIN (COSTS 2) SELECT 1;
+--
+ERROR 42601 costs requires a Boolean value
+
+=== #74 (line 80)
+EXPLAIN (TIMING) SELECT 1;
+--
+ERROR 22023 EXPLAIN option TIMING requires ANALYZE
+
+=== #75 (line 81)
+EXPLAIN (WAL) SELECT 1;
+--
+ERROR 22023 EXPLAIN option WAL requires ANALYZE
+
+=== #76 (line 82)
+EXPLAIN (SERIALIZE foo) SELECT 1;
+--
+ERROR 22023 unrecognized value for EXPLAIN option "serialize": "foo" [position 10]
+
+=== #77 (line 83)
+EXPLAIN (SERIALIZE) SELECT 1;
+--
+ERROR 22023 EXPLAIN option SERIALIZE requires ANALYZE
+
+=== #78 (line 84)
+EXPLAIN (MEMORY, SERIALIZE binary) SELECT 1;
+--
+ERROR 22023 EXPLAIN option SERIALIZE requires ANALYZE
+
+=== #79 (line 85)
+EXPLAIN (GENERIC_PLAN, ANALYZE) SELECT 1;
+--
+ERROR 22023 EXPLAIN options ANALYZE and GENERIC_PLAN cannot be used together
+
+=== #80 (line 86)
+EXPLAIN () SELECT 1;
+--
+ERROR 42601 syntax error at or near ")" [position 10]
+
+=== #81 (line 87)
+EXPLAIN (COSTS OFF,) SELECT 1;
+--
+ERROR 42601 syntax error at or near ")" [position 20]
+
+=== #82 (line 88)
+EXPLAIN (COSTS OFF) DROP TABLE small;
+--
+ERROR 42601 syntax error at or near "DROP" [position 21]
+
+=== #83 (line 89)
+EXPLAIN (COSTS OFF) CREATE INDEX ON small(a);
+--
+ERROR 42601 syntax error at or near "INDEX" [position 28]
+
+=== #84 (line 90)
+EXPLAIN (COSTS OFF) EXPLAIN SELECT 1;
+--
+ERROR 42601 syntax error at or near "EXPLAIN" [position 21]
+
+=== #85 (line 91)
+EXPLAIN VERBOSE ANALYZE SELECT 1;
+--
+ERROR 42601 syntax error at or near "ANALYZE" [position 17]
+
+=== #86 (line 92)
+EXPLAIN (COSTS OFF) SELECT * FROM nowhere;
+--
+ERROR 42P01 relation "nowhere" does not exist [position 35]
+
+=== #87 (line 93)
+DROP SCHEMA e2e_explain CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA

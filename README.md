@@ -62,7 +62,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 
 | Area | What works today |
 |---|---|
-| **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts, `SELECT INTO`, [system columns](docs/query.md#system-columns) and [more](docs/query.md) |
+| **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts, `SELECT INTO`, [system columns](docs/query.md#system-columns), [EXPLAIN](docs/explain.md) and [more](docs/query.md) |
 | **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [partitioned tables](docs/partitioning.md), [table inheritance](docs/inheritance.md), [several databases per cluster](docs/databases.md) |
 | **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md), [network addresses](docs/net.md) |
 | **Indexes** | [B-tree, hash, GIN and GiST](docs/indexes.md), with partial, expression and exclusion support |

@@ -97,6 +97,12 @@ impl Conflict {
         Conflict { indexes,..self.clone() }
     }
 
+    /// The names of the arbiters that a conflict target chose.
+    pub fn arbiters(&self) -> Vec<&str> {
+        if self.every { return Vec::new(); }
+        self.indexes.iter().map(|x|x.spec.name.as_str()).collect()
+    }
+
     /// The row's key in each arbiter, made before the transaction is borrowed.
     pub fn keys(&self,db:&Engine,row:&[Value]) -> Result<Vec<Option<Row>>,SqlError> {
         self.indexes.iter().map(|x|x.key(db,row)).collect()

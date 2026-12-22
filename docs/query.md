@@ -26,7 +26,7 @@ are excluded from folding.
 Expression keys match the bound expression tree without source positions.
 For a partial index the planner requires every predicate conjunct in the
 query. A weaker filter falls back to another index or a sequential scan.
-EXPLAIN (COSTS OFF) uses the same path selection as execution.
+[EXPLAIN](explain.md) uses the same path selection as execution.
 FETCH FIRST or NEXT WITH TIES requires ORDER BY and extends the requested
 page through the last peer group using all sort keys and NULL ordering.
 

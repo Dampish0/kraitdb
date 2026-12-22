@@ -73,7 +73,8 @@ fn normalize(fields: &mut Vec<(String, Jsonb)>) {
     fields.dedup_by(|a, b| a.0 == b.0);
 }
 
-fn quote(out: &mut String, s: &str) {
+/// Appends `s` as a JSON string.
+pub fn quote(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
