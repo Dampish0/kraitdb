@@ -93,6 +93,14 @@ impl<'a> Batch<'a> {
             .or_else(|| self.db.as_ref().and_then(|db| db.xid_if_assigned()))
     }
 
+    /// The session's cursors, wherever its temporary state is at the moment.
+    pub fn cursors(&self) -> engine::Cursors {
+        match &self.db {
+            Some(db) if self.attached => db.cursors(),
+            _ => self.local.cursors(),
+        }
+    }
+
     pub fn standby(&self) -> bool { self.shared.node.standby() }
 
     pub fn check_cancel(&self) -> Result<(), SqlError> {
@@ -186,10 +194,12 @@ impl<'a> Batch<'a> {
         }
         let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) |
             Statement::LockTable(..) | Statement::With(..));
-        let data = dml || matches!(stmt,Statement::Select(_) | Statement::Explain(_));
+        let data = dml || matches!(stmt,Statement::Select(_) | Statement::Explain(_) | Statement::DeclareCursor(_));
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
-            Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..))
+            Statement::Release(_) | Statement::RollbackTo(_) | Statement::SetConstraints(..) |
+            // A cursor's rows were read when it was opened.
+            Statement::Fetch { .. } | Statement::CloseCursor(_))
             // A pooler's DISCARD ALL must not queue behind another writer.
             || matches!(stmt,Statement::Discard(_)) && !ddl;
         if self.lease.is_some() {

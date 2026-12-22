@@ -28,14 +28,14 @@ impl Engine {
             let mut writer = self.store()?.begin_as(early)?;
             let old = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if !old.read_view() { return Err(no_transaction()); }
-            let mut marks: Vec<_> = self.savepoints.iter().map(|(_,m,_,_)|*m).collect();
+            let mut marks: Vec<_> = self.savepoints.iter().map(|(_,m,_,_,_)|*m).collect();
             if let Err(e) = old.replay(&mut writer,&mut marks) {
                 writer.abort()?;
                 return Err(e);
             }
             writer.temp = std::mem::take(&mut old.temp);
             writer.attach_ssi(old.ssi_session());
-            for ((_,mark,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
+            for ((_,mark,_,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
             *old = writer;
         }
         Ok(())

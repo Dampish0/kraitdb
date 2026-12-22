@@ -197,6 +197,9 @@ impl Engine {
                 return Ok(self.settings.clone().run(command,name,None)?.columns),
             Statement::With(ctes,body) => return self.describe_changes(ctes,body),
             Statement::Call(expr) => return self.call_columns(expr),
+            // Plan the query so Parse infers its parameters.
+            Statement::DeclareCursor(d) => { self.analyze(&d.query)?; return Ok(None); }
+            Statement::Fetch { name, is_move: false, .. } => return Ok(self.temporary.cursors.columns(name)),
             Statement::Select(s) => return Ok(Some(self.result_columns(&self.plan(s, None, None)?))),
             Statement::Explain(inner) => {
                 self.analyze(inner)?;

@@ -59,6 +59,11 @@ pub trait Spi {
     type Mark;
     fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
     fn declare(&self, name: &str, spec: &str) -> Result<Var>;
+    /// Open a cursor over `sql`, in the server's namespace. `None` picks a name.
+    fn open(&mut self, name: Option<&str>, sql: &str, vars: &[Var], dynamic: bool, scroll: Option<bool>) -> Result<String>;
+    /// The rows passed by `direction`; `count` is how many, also for a move.
+    fn fetch(&mut self, name: &str, direction: sql::FetchDirection, is_move: bool) -> Result<Rows>;
+    fn close(&mut self, name: &str) -> Result<()>;
     fn domain(&self,id: u32,value: &Value) -> Result<()>;
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value>;
     fn format(&self, value: &Value) -> Option<String>;

@@ -1,0 +1,1903 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop schema if exists ref_cursors cascade;
+--
+notice: NOTICE 00000 schema "ref_cursors" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 3)
+create schema ref_cursors;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+set search_path = ref_cursors;
+--
+tag: SET
+
+=== #4 (line 5)
+create table t (a int primary key, b text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+insert into t values (3,'c'),(1,'a'),(5,'e'),(2,'b'),(4,'d');
+--
+tag: INSERT 0 5
+
+=== #6 (line 9)
+declare c cursor for select * from t;
+--
+ERROR 25P01 DECLARE CURSOR can only be used in transaction blocks
+
+=== #7 (line 10)
+fetch c;
+--
+ERROR 34000 cursor "c" does not exist
+
+=== #8 (line 11)
+move c;
+--
+ERROR 34000 cursor "c" does not exist
+
+=== #9 (line 12)
+close c;
+--
+ERROR 34000 cursor "c" does not exist
+
+=== #10 (line 13)
+close all;
+--
+tag: CLOSE CURSOR ALL
+
+=== #11 (line 14)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #12 (line 15)
+declare c cursor for select * from nope;
+--
+ERROR 42P01 relation "nope" does not exist [position 36]
+transaction status: E
+
+=== #13 (line 16)
+rollback;
+--
+tag: ROLLBACK
+
+=== #14 (line 17)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #15 (line 18)
+declare c cursor for select a, b from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #16 (line 19)
+declare c cursor for select 1;
+--
+ERROR 42P03 cursor "c" already exists
+transaction status: E
+
+=== #17 (line 20)
+rollback;
+--
+tag: ROLLBACK
+
+=== #18 (line 21)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 22)
+fetch 2 from nope;
+--
+ERROR 34000 cursor "nope" does not exist
+transaction status: E
+
+=== #20 (line 23)
+rollback;
+--
+tag: ROLLBACK
+
+=== #21 (line 24)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #22 (line 25)
+move in nope;
+--
+ERROR 34000 cursor "nope" does not exist
+transaction status: E
+
+=== #23 (line 26)
+rollback;
+--
+tag: ROLLBACK
+
+=== #24 (line 27)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 28)
+close nope;
+--
+ERROR 34000 cursor "nope" does not exist
+transaction status: E
+
+=== #26 (line 29)
+rollback;
+--
+tag: ROLLBACK
+
+=== #27 (line 30)
+declare scroll no scroll cursor for select 1;
+--
+ERROR 25P01 DECLARE CURSOR can only be used in transaction blocks
+
+=== #28 (line 31)
+declare no scroll scroll cursor for select 1;
+--
+ERROR 25P01 DECLARE CURSOR can only be used in transaction blocks
+
+=== #29 (line 32)
+declare asensitive insensitive cursor for select 1;
+--
+ERROR 25P01 DECLARE CURSOR can only be used in transaction blocks
+
+=== #30 (line 33)
+declare c cursor for insert into t values (9);
+--
+ERROR 42601 syntax error at or near "insert" [position 22]
+
+=== #31 (line 34)
+declare c cursor for with d as (delete from t returning *) select * from d;
+--
+ERROR 0A000 DECLARE CURSOR must not contain data-modifying statements in WITH
+
+=== #32 (line 35)
+declare all cursor for select 1;
+--
+ERROR 42601 syntax error at or near "all" [position 9]
+
+=== #33 (line 36)
+close;
+--
+ERROR 42601 syntax error at or near ";" [position 6]
+
+=== #34 (line 37)
+fetch absolute x from c;
+--
+ERROR 42601 syntax error at or near "x" [position 16]
+
+=== #35 (line 38)
+fetch next from;
+--
+ERROR 42601 syntax error at or near ";" [position 16]
+
+=== #36 (line 39)
+declare scroll cursor for select 1;
+--
+ERROR 25P01 DECLARE CURSOR can only be used in transaction blocks
+
+=== #37 (line 40)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #38 (line 41)
+declare c scroll cursor for select * from t for update;
+--
+ERROR 0A000 DECLARE SCROLL CURSOR ... FOR UPDATE is not supported
+transaction status: E
+
+=== #39 (line 42)
+rollback;
+--
+tag: ROLLBACK
+
+=== #40 (line 43)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #41 (line 44)
+declare c cursor with hold for select * from t for share;
+--
+ERROR 0A000 DECLARE CURSOR WITH HOLD ... FOR SHARE is not supported
+transaction status: E
+
+=== #42 (line 45)
+rollback;
+--
+tag: ROLLBACK
+
+=== #43 (line 46)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #44 (line 47)
+declare c insensitive cursor for select * from t for no key update;
+--
+ERROR 42P11 DECLARE INSENSITIVE CURSOR ... FOR NO KEY UPDATE is not valid
+transaction status: E
+
+=== #45 (line 48)
+rollback;
+--
+tag: ROLLBACK
+
+=== #46 (line 49)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #47 (line 50)
+declare c cursor for select 1/0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #48 (line 51)
+rollback;
+--
+tag: ROLLBACK
+
+=== #49 (line 54)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #50 (line 55)
+declare c scroll cursor for select a, b from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #51 (line 56)
+fetch c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #52 (line 57)
+fetch backward 1 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #53 (line 58)
+fetch prior from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #54 (line 59)
+fetch first from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #55 (line 60)
+fetch forward 0 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #56 (line 61)
+fetch relative 0 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #57 (line 62)
+fetch absolute 2 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | b
+tag: FETCH 1
+transaction status: T
+
+=== #58 (line 63)
+fetch forward all in c;
+--
+columns: a (int4 23) | b (text 25)
+row: 3 | c
+row: 4 | d
+row: 5 | e
+tag: FETCH 3
+transaction status: T
+
+=== #59 (line 64)
+fetch next from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #60 (line 65)
+fetch prior from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 5 | e
+tag: FETCH 1
+transaction status: T
+
+=== #61 (line 66)
+fetch backward all from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 4 | d
+row: 3 | c
+row: 2 | b
+row: 1 | a
+tag: FETCH 4
+transaction status: T
+
+=== #62 (line 67)
+fetch last from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 5 | e
+tag: FETCH 1
+transaction status: T
+
+=== #63 (line 68)
+fetch absolute -2 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 4 | d
+tag: FETCH 1
+transaction status: T
+
+=== #64 (line 69)
+fetch absolute 0 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #65 (line 70)
+fetch 0 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #66 (line 71)
+fetch -1 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #67 (line 72)
+fetch all from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+row: 2 | b
+row: 3 | c
+row: 4 | d
+row: 5 | e
+tag: FETCH 5
+transaction status: T
+
+=== #68 (line 73)
+move backward all in c;
+--
+tag: MOVE 5
+transaction status: T
+
+=== #69 (line 74)
+move 2 in c;
+--
+tag: MOVE 2
+transaction status: T
+
+=== #70 (line 75)
+move forward 0 in c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #71 (line 76)
+move 100 in c;
+--
+tag: MOVE 3
+transaction status: T
+
+=== #72 (line 77)
+move backward 0 in c;
+--
+tag: MOVE 0
+transaction status: T
+
+=== #73 (line 78)
+move absolute 0 in c;
+--
+tag: MOVE 0
+transaction status: T
+
+=== #74 (line 79)
+fetch forward 2 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+row: 2 | b
+tag: FETCH 2
+transaction status: T
+
+=== #75 (line 80)
+fetch forward -1 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #76 (line 81)
+fetch backward -2 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | b
+row: 3 | c
+tag: FETCH 2
+transaction status: T
+
+=== #77 (line 82)
+fetch relative -2 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #78 (line 83)
+fetch relative 3 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 4 | d
+tag: FETCH 1
+transaction status: T
+
+=== #79 (line 84)
+fetch relative 9 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #80 (line 85)
+fetch relative -1 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 5 | e
+tag: FETCH 1
+transaction status: T
+
+=== #81 (line 86)
+fetch absolute 9 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #82 (line 87)
+fetch absolute -9 from c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #83 (line 88)
+fetch absolute 4 from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 4 | d
+tag: FETCH 1
+transaction status: T
+
+=== #84 (line 89)
+fetch forward from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 5 | e
+tag: FETCH 1
+transaction status: T
+
+=== #85 (line 90)
+fetch backward from c;
+--
+columns: a (int4 23) | b (text 25)
+row: 4 | d
+tag: FETCH 1
+transaction status: T
+
+=== #86 (line 91)
+move last from c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #87 (line 92)
+move first from c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #88 (line 93)
+move absolute -1 in c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #89 (line 94)
+move relative -1 in c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #90 (line 95)
+move next in c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #91 (line 96)
+move prior in c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #92 (line 97)
+move all in c;
+--
+tag: MOVE 1
+transaction status: T
+
+=== #93 (line 98)
+fetch c;
+--
+columns: a (int4 23) | b (text 25)
+tag: FETCH 0
+transaction status: T
+
+=== #94 (line 99)
+close c;
+--
+tag: CLOSE CURSOR
+transaction status: T
+
+=== #95 (line 100)
+fetch c;
+--
+ERROR 34000 cursor "c" does not exist
+transaction status: E
+
+=== #96 (line 101)
+rollback;
+--
+tag: ROLLBACK
+
+=== #97 (line 104)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #98 (line 105)
+declare c no scroll cursor for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #99 (line 106)
+fetch 2 c;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+transaction status: T
+
+=== #100 (line 107)
+fetch 0 c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #101 (line 108)
+rollback;
+--
+tag: ROLLBACK
+
+=== #102 (line 109)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #103 (line 110)
+declare c no scroll cursor for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #104 (line 111)
+fetch 2 c;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+transaction status: T
+
+=== #105 (line 112)
+savepoint s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #106 (line 113)
+fetch backward 1 from c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #107 (line 114)
+rollback to s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #108 (line 115)
+fetch c;
+--
+ERROR 55000 portal "c" cannot be run
+transaction status: E
+
+=== #109 (line 116)
+rollback;
+--
+tag: ROLLBACK
+
+=== #110 (line 117)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #111 (line 118)
+declare c no scroll cursor for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #112 (line 119)
+fetch 0 c;
+--
+columns: a (int4 23)
+tag: FETCH 0
+transaction status: T
+
+=== #113 (line 120)
+fetch relative 0 c;
+--
+columns: a (int4 23)
+tag: FETCH 0
+transaction status: T
+
+=== #114 (line 121)
+fetch absolute 3 c;
+--
+columns: a (int4 23)
+row: 3
+tag: FETCH 1
+transaction status: T
+
+=== #115 (line 122)
+fetch relative 1 c;
+--
+columns: a (int4 23)
+row: 4
+tag: FETCH 1
+transaction status: T
+
+=== #116 (line 123)
+fetch absolute 1 c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #117 (line 124)
+rollback;
+--
+tag: ROLLBACK
+
+=== #118 (line 125)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #119 (line 126)
+declare c no scroll cursor for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #120 (line 127)
+fetch all c;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: FETCH 5
+transaction status: T
+
+=== #121 (line 128)
+fetch next c;
+--
+columns: a (int4 23)
+tag: FETCH 0
+transaction status: T
+
+=== #122 (line 129)
+move 0 in c;
+--
+tag: MOVE 0
+transaction status: T
+
+=== #123 (line 130)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #124 (line 131)
+rollback;
+--
+tag: ROLLBACK
+
+=== #125 (line 132)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #126 (line 133)
+declare c cursor for select a from t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #127 (line 134)
+fetch 3 c;
+--
+columns: a (int4 23)
+row: 3
+row: 1
+row: 5
+tag: FETCH 3
+transaction status: T
+
+=== #128 (line 135)
+fetch prior c;
+--
+columns: a (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #129 (line 136)
+rollback;
+--
+tag: ROLLBACK
+
+=== #130 (line 137)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #131 (line 138)
+declare c cursor for select a from t where b > 'a' limit 3;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #132 (line 139)
+fetch 3 c;
+--
+columns: a (int4 23)
+row: 3
+row: 5
+row: 2
+tag: FETCH 3
+transaction status: T
+
+=== #133 (line 140)
+fetch prior c;
+--
+columns: a (int4 23)
+row: 5
+tag: FETCH 1
+transaction status: T
+
+=== #134 (line 141)
+rollback;
+--
+tag: ROLLBACK
+
+=== #135 (line 142)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #136 (line 143)
+declare c cursor for select a from t order by b;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #137 (line 144)
+fetch 3 c;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+tag: FETCH 3
+transaction status: T
+
+=== #138 (line 145)
+fetch prior c;
+--
+columns: a (int4 23)
+row: 2
+tag: FETCH 1
+transaction status: T
+
+=== #139 (line 146)
+rollback;
+--
+tag: ROLLBACK
+
+=== #140 (line 147)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #141 (line 148)
+declare c cursor for select b, count(*) from t group by b order by b;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #142 (line 149)
+fetch 3 c;
+--
+columns: b (text 25) | count (int8 20)
+row: a | 1
+row: b | 1
+row: c | 1
+tag: FETCH 3
+transaction status: T
+
+=== #143 (line 150)
+fetch prior c;
+--
+columns: b (text 25) | count (int8 20)
+row: b | 1
+tag: FETCH 1
+transaction status: T
+
+=== #144 (line 151)
+rollback;
+--
+tag: ROLLBACK
+
+=== #145 (line 152)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #146 (line 153)
+declare c cursor for select count(*) from t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #147 (line 154)
+fetch c;
+--
+columns: count (int8 20)
+row: 5
+tag: FETCH 1
+transaction status: T
+
+=== #148 (line 155)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #149 (line 156)
+rollback;
+--
+tag: ROLLBACK
+
+=== #150 (line 157)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #151 (line 158)
+declare c cursor for select x.a from t x, t y where x.a = y.a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #152 (line 159)
+move 3 c;
+--
+tag: MOVE 3
+transaction status: T
+
+=== #153 (line 160)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #154 (line 161)
+rollback;
+--
+tag: ROLLBACK
+
+=== #155 (line 162)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #156 (line 163)
+declare c cursor for select distinct a from t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #157 (line 164)
+move 3 c;
+--
+tag: MOVE 3
+transaction status: T
+
+=== #158 (line 165)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #159 (line 166)
+rollback;
+--
+tag: ROLLBACK
+
+=== #160 (line 167)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #161 (line 168)
+declare c cursor for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #162 (line 169)
+fetch c;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #163 (line 170)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #164 (line 171)
+rollback;
+--
+tag: ROLLBACK
+
+=== #165 (line 172)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #166 (line 173)
+declare c cursor for values (1),(2),(3);
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #167 (line 174)
+fetch 3 c;
+--
+columns: column1 (int4 23)
+row: 1
+row: 2
+row: 3
+tag: FETCH 3
+transaction status: T
+
+=== #168 (line 175)
+fetch prior c;
+--
+columns: column1 (int4 23)
+row: 2
+tag: FETCH 1
+transaction status: T
+
+=== #169 (line 176)
+rollback;
+--
+tag: ROLLBACK
+
+=== #170 (line 177)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #171 (line 178)
+declare c cursor for select * from generate_series(1,3) g;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #172 (line 179)
+fetch 3 c;
+--
+columns: g (int4 23)
+row: 1
+row: 2
+row: 3
+tag: FETCH 3
+transaction status: T
+
+=== #173 (line 180)
+fetch prior c;
+--
+columns: g (int4 23)
+row: 2
+tag: FETCH 1
+transaction status: T
+
+=== #174 (line 181)
+rollback;
+--
+tag: ROLLBACK
+
+=== #175 (line 182)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #176 (line 183)
+declare c cursor for select q.a from (select a from t) q;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #177 (line 184)
+fetch 3 c;
+--
+columns: a (int4 23)
+row: 3
+row: 1
+row: 5
+tag: FETCH 3
+transaction status: T
+
+=== #178 (line 185)
+fetch prior c;
+--
+columns: a (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #179 (line 186)
+rollback;
+--
+tag: ROLLBACK
+
+=== #180 (line 187)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #181 (line 188)
+declare c cursor for with w as (select a from t) select * from w;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #182 (line 189)
+fetch 3 c;
+--
+columns: a (int4 23)
+row: 3
+row: 1
+row: 5
+tag: FETCH 3
+transaction status: T
+
+=== #183 (line 190)
+fetch prior c;
+--
+columns: a (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #184 (line 191)
+rollback;
+--
+tag: ROLLBACK
+
+=== #185 (line 192)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #186 (line 193)
+declare c cursor for select a from t union all select a from t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #187 (line 194)
+move 3 c;
+--
+tag: MOVE 3
+transaction status: T
+
+=== #188 (line 195)
+fetch prior c;
+--
+columns: a (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #189 (line 196)
+rollback;
+--
+tag: ROLLBACK
+
+=== #190 (line 197)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #191 (line 198)
+declare c cursor for select a from t union select a from t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #192 (line 199)
+move 3 c;
+--
+tag: MOVE 3
+transaction status: T
+
+=== #193 (line 200)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #194 (line 201)
+rollback;
+--
+tag: ROLLBACK
+
+=== #195 (line 202)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #196 (line 203)
+declare c cursor for select a, row_number() over () from t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #197 (line 204)
+move 3 c;
+--
+tag: MOVE 3
+transaction status: T
+
+=== #198 (line 205)
+fetch prior c;
+--
+ERROR 55000 cursor can only scan forward
+transaction status: E
+
+=== #199 (line 206)
+rollback;
+--
+tag: ROLLBACK
+
+=== #200 (line 209)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #201 (line 210)
+declare c cursor for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #202 (line 211)
+insert into t values (6,'f');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #203 (line 212)
+update t set a = 10 where a = 1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #204 (line 213)
+fetch all c;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: FETCH 5
+transaction status: T
+
+=== #205 (line 214)
+rollback;
+--
+tag: ROLLBACK
+
+=== #206 (line 215)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #207 (line 216)
+declare c cursor for select a from t order by a for update;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #208 (line 217)
+fetch 2 c;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+transaction status: T
+
+=== #209 (line 218)
+rollback;
+--
+tag: ROLLBACK
+
+=== #210 (line 221)
+declare h cursor with hold for select a from t order by a;
+--
+tag: DECLARE CURSOR
+
+=== #211 (line 222)
+fetch 2 h;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+
+=== #212 (line 223)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #213 (line 224)
+declare n cursor without hold for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #214 (line 225)
+declare h2 scroll cursor with hold for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #215 (line 226)
+fetch 2 h2;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+transaction status: T
+
+=== #216 (line 227)
+commit;
+--
+tag: COMMIT
+
+=== #217 (line 228)
+fetch h;
+--
+columns: a (int4 23)
+row: 3
+tag: FETCH 1
+
+=== #218 (line 229)
+fetch h2;
+--
+columns: a (int4 23)
+row: 3
+tag: FETCH 1
+
+=== #219 (line 230)
+fetch n;
+--
+ERROR 34000 cursor "n" does not exist
+
+=== #220 (line 231)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #221 (line 232)
+declare h3 cursor with hold for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #222 (line 233)
+fetch h;
+--
+columns: a (int4 23)
+row: 4
+tag: FETCH 1
+transaction status: T
+
+=== #223 (line 234)
+rollback;
+--
+tag: ROLLBACK
+
+=== #224 (line 235)
+fetch h;
+--
+columns: a (int4 23)
+row: 5
+tag: FETCH 1
+
+=== #225 (line 236)
+fetch h3;
+--
+ERROR 34000 cursor "h3" does not exist
+
+=== #226 (line 237)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #227 (line 238)
+declare x cursor for select a from t order by a;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #228 (line 239)
+savepoint s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #229 (line 240)
+declare y cursor for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #230 (line 241)
+declare z cursor with hold for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #231 (line 242)
+fetch 2 x;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+transaction status: T
+
+=== #232 (line 243)
+rollback to s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #233 (line 244)
+fetch x;
+--
+columns: a (int4 23)
+row: 3
+tag: FETCH 1
+transaction status: T
+
+=== #234 (line 245)
+fetch y;
+--
+ERROR 34000 cursor "y" does not exist
+transaction status: E
+
+=== #235 (line 246)
+rollback to s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #236 (line 247)
+fetch z;
+--
+ERROR 34000 cursor "z" does not exist
+transaction status: E
+
+=== #237 (line 248)
+rollback to s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #238 (line 249)
+close x;
+--
+tag: CLOSE CURSOR
+transaction status: T
+
+=== #239 (line 250)
+rollback to s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #240 (line 251)
+fetch x;
+--
+ERROR 34000 cursor "x" does not exist
+transaction status: E
+
+=== #241 (line 252)
+rollback;
+--
+tag: ROLLBACK
+
+=== #242 (line 253)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #243 (line 254)
+savepoint s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #244 (line 255)
+declare y cursor for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #245 (line 256)
+release s;
+--
+tag: RELEASE
+transaction status: T
+
+=== #246 (line 257)
+fetch y;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #247 (line 258)
+rollback;
+--
+tag: ROLLBACK
+
+=== #248 (line 259)
+close h;
+--
+tag: CLOSE CURSOR
+
+=== #249 (line 260)
+fetch h;
+--
+ERROR 34000 cursor "h" does not exist
+
+=== #250 (line 261)
+close h2;
+--
+tag: CLOSE CURSOR
+
+=== #251 (line 262)
+declare h cursor with hold for select 1;
+--
+tag: DECLARE CURSOR
+
+=== #252 (line 263)
+declare i cursor with hold for select 2;
+--
+tag: DECLARE CURSOR
+
+=== #253 (line 264)
+close all;
+--
+tag: CLOSE CURSOR ALL
+
+=== #254 (line 265)
+fetch i;
+--
+ERROR 34000 cursor "i" does not exist
+
+=== #255 (line 266)
+declare h cursor with hold for select 1;
+--
+tag: DECLARE CURSOR
+
+=== #256 (line 267)
+discard all;
+--
+tag: DISCARD ALL
+
+=== #257 (line 268)
+set search_path = ref_cursors;
+--
+tag: SET
+
+=== #258 (line 269)
+fetch h;
+--
+ERROR 34000 cursor "h" does not exist
+
+=== #259 (line 273)
+-- multi
+declare m cursor for select a from t order by a; fetch 2 m;
+-- end
+--
+tag: DECLARE CURSOR
+columns: a (int4 23)
+row: 1
+row: 2
+tag: FETCH 2
+
+=== #260 (line 275)
+fetch m;
+--
+ERROR 34000 cursor "m" does not exist
+
+=== #261 (line 278)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #262 (line 279)
+declare v scroll cursor with hold for select a from t where a < 3;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #263 (line 280)
+declare w binary cursor for select 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #264 (line 281)
+select name, statement, is_holdable, is_binary, is_scrollable, creation_time <= now() as before from pg_cursors order by name;
+--
+columns: name (text 25) | statement (text 25) | is_holdable (bool 16) | is_binary (bool 16) | is_scrollable (bool 16) | before (bool 16)
+row: v | declare v scroll cursor with hold for select a from t where a < 3; | t | f | t | f
+row: w | declare w binary cursor for select 1; | f | t | f | f
+tag: SELECT 2
+transaction status: T
+
+=== #265 (line 282)
+rollback;
+--
+tag: ROLLBACK
+
+=== #266 (line 283)
+select name from pg_catalog.pg_cursors;
+--
+columns: name (text 25)
+tag: SELECT 0
+
+=== #267 (line 286)
+create function walk() returns text language plpgsql as $$ declare c cursor for select a, b from t order by a; r record; out text := ''; begin open c; loop fetch c into r; exit when not found; out := out || r.a || r.b; end loop; close c; return out; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #268 (line 287)
+select walk();
+--
+columns: walk (text 25)
+row: 1a2b3c4d5e
+tag: SELECT 1
+
+=== #269 (line 288)
+create function ranged() returns text language plpgsql as $$ declare c cursor (lo int, hi int) for select a from t where a between lo and hi order by a; r record; out text := ''; begin for r in c(1, 3) loop out := out || r.a || ','; end loop; for r in c(hi := 3, lo := 2) loop out := out || r.a || ';'; end loop; return out; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #270 (line 289)
+select ranged();
+--
+columns: ranged (text 25)
+row: 1,2,3,2;3;
+tag: SELECT 1
+
+=== #271 (line 290)
+create function moves() returns text language plpgsql as $$ declare c scroll cursor for select a from t order by a; x int; out text := ''; n int := 2; begin open c; fetch c into x; out := out || x; fetch next from c into x; out := out || x; fetch prior from c into x; out := out || x; fetch last from c into x; out := out || x; fetch first from c into x; out := out || x; fetch absolute n from c into x; out := out || x; fetch relative n from c into x; out := out || x; fetch backward from c into x; out := out || x; fetch forward from c into x; out := out || x; fetch from c into x; out := out || x; fetch in c into x; out := out || coalesce(x::text,'-') || found::text; move all from c; out := out || found::text; move backward all from c; fetch c into x; out := out || x; move forward 2 from c; fetch c into x; out := out || x; move relative n from c; fetch c into x; out := out || coalesce(x::text,'-'); move backward all in c; fetch c into x; out := out || x; move last from c; move c; out := out || found::text; close c; return out; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #272 (line 291)
+select moves();
+--
+columns: moves (text 25)
+row: 1215124345-falsefalse14-1false
+tag: SELECT 1
+
+=== #273 (line 292)
+create function reader() returns text language plpgsql as $$ declare c refcursor; a int; b text; out text; begin out := ''; open c for select * from t order by t.a; fetch c into a, b; out := a || b; fetch c into a, b; out := out || a || b; close c; return out; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #274 (line 293)
+select reader();
+--
+columns: reader (text 25)
+row: 1a2b
+tag: SELECT 1
+
+=== #275 (line 294)
+create function hand(refcursor) returns refcursor language plpgsql as $$ begin open $1 for select a from t order by a; return $1; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #276 (line 295)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #277 (line 296)
+select hand('mine')::text;
+--
+columns: hand (text 25)
+row: mine
+tag: SELECT 1
+transaction status: T
+
+=== #278 (line 297)
+fetch all in mine;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: FETCH 5
+transaction status: T
+
+=== #279 (line 298)
+select hand('mine')::text;
+--
+ERROR 42P03 cursor "mine" already in use
+transaction status: E
+
+=== #280 (line 299)
+rollback;
+--
+tag: ROLLBACK
+
+=== #281 (line 300)
+create function anon() returns refcursor language plpgsql as $$ declare c refcursor; begin open c for execute 'select a from t where a > $1 order by a' using 2; return c; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #282 (line 301)
+create function two() returns setof refcursor language plpgsql as $$ declare p refcursor := 'ra'; q refcursor := 'rb'; begin open p for select 1; return next p; open q for values (2); return next q; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #283 (line 302)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #284 (line 303)
+select x::text from two() x;
+--
+columns: x (text 25)
+row: ra
+row: rb
+tag: SELECT 2
+transaction status: T
+
+=== #285 (line 304)
+fetch all from ra;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #286 (line 305)
+fetch all from rb;
+--
+columns: column1 (int4 23)
+row: 2
+tag: FETCH 1
+transaction status: T
+
+=== #287 (line 306)
+rollback;
+--
+tag: ROLLBACK
+
+=== #288 (line 307)
+do $$ declare c refcursor := 'zz'; begin open c for select 1; open c for select 2; end $$;
+--
+ERROR 42P03 cursor "zz" already in use
+
+=== #289 (line 308)
+do $$ declare c cursor for select 1; x int; begin fetch c into x; end $$;
+--
+ERROR 22004 cursor variable "c" is null
+
+=== #290 (line 309)
+do $$ declare c cursor for select 1; begin close c; end $$;
+--
+ERROR 22004 cursor variable "c" is null
+
+=== #291 (line 310)
+do $$ declare c refcursor; begin move c; end $$;
+--
+ERROR 22004 cursor variable "c" is null
+
+=== #292 (line 311)
+do $$ declare c cursor for select 1; r record; begin open c; for r in c loop end loop; end $$;
+--
+ERROR 42P03 cursor "<unnamed portal 6>" already in use
+
+=== #293 (line 312)
+do $$ declare c refcursor := 'gone'; x int; begin fetch c into x; end $$;
+--
+ERROR 34000 cursor "gone" does not exist
+
+=== #294 (line 313)
+do $$ declare c cursor for select a from t order by a; r t%rowtype; begin open c; move all from c; fetch c into r; raise notice '% %', r.a is null, found; end $$;
+--
+notice: NOTICE 00000 t f
+tag: DO
+
+=== #295 (line 314)
+do $$ declare c cursor for select 7 as v; x int; begin for r in c loop x := r.v; end loop; raise notice '% % %', x, c, found; end $$;
+--
+notice: NOTICE 00000 7 <NULL> t
+tag: DO
+
+=== #296 (line 315)
+do $$ declare c refcursor := 'sub'; begin begin open c for select 1; raise exception 'boom'; exception when others then raise notice 'caught %', sqlerrm; end; close c; end $$;
+--
+notice: NOTICE 00000 caught boom
+ERROR 34000 cursor "sub" does not exist
+
+=== #297 (line 316)
+do $$ declare c refcursor := 'kept'; x int; begin open c for select a from t order by a; begin fetch c into x; raise exception 'boom'; exception when others then null; end; fetch c into x; raise notice '%', x; end $$;
+--
+notice: NOTICE 00000 2
+tag: DO
+
+=== #298 (line 317)
+do $$ declare c cursor for select a from t where a = 1 for update; x int; begin open c; fetch c into x; raise notice '%', x; end $$;
+--
+notice: NOTICE 00000 1
+tag: DO
+
+=== #299 (line 318)
+do $$ declare c refcursor; begin open c for update t set b = b where a = 1 returning a; close c; end $$;
+--
+tag: DO
+
+=== #300 (line 319)
+drop schema ref_cursors cascade;
+--
+notice: NOTICE 00000 drop cascades to 8 other objects
+tag: DROP SCHEMA

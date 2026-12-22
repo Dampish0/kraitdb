@@ -712,6 +712,7 @@ impl Engine {
         child.stack = stack;
         child.runtime = self.runtime.clone();
         child.plans = self.plans.clone();
+        child.temporary.cursors = self.temporary.cursors.clone();
         let mut slot = self.batch.try_borrow_mut().map_err(|_| no_transaction())?;
         *child.batch.get_mut() = slot.take();
         let result = child.invoke_inner(id,values,extra);
@@ -927,7 +928,7 @@ impl Engine {
         self.plans.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
-    fn parameters(&mut self, vars: &[Var]) -> Vec<(String,u32)> {
+    pub(super) fn parameters(&mut self, vars: &[Var]) -> Vec<(String,u32)> {
         let mut shape = Vec::new();
         let mut values = Vec::new();
         for v in vars {
@@ -952,7 +953,7 @@ impl Engine {
         Ok(Rows { columns, count: rows.len(), rows })
     }
 
-    fn spi_statement(&mut self, stmt: &Statement) -> Result<Rows, SqlError> {
+    pub(super) fn spi_statement(&mut self, stmt: &Statement) -> Result<Rows, SqlError> {
         match stmt {
             Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
             Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
@@ -1049,7 +1050,7 @@ impl Engine {
 }
 
 impl Spi for Engine {
-    type Mark = (store::Mark, Settings, (Option<u64>,u64));
+    type Mark = (store::Mark, Settings, (Option<u64>,u64), u64);
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1059,6 +1060,26 @@ impl Spi for Engine {
         self.locals = names;
         result
     }
+
+    fn open(&mut self, name: Option<&str>, text: &str, vars: &[Var], dynamic: bool, scroll: Option<bool>) -> Result<String, SqlError> {
+        let saved = self.params.take();
+        let names = std::mem::take(&mut self.locals);
+        self.parameters(vars);
+        let result = sql::parse(text).and_then(|statements| match statements.as_slice() {
+            [statement] => self.open_query(name,text,statement,scroll),
+            _ => Err(SqlError::new("42P11", if dynamic { "cannot open multi-query plan as cursor" }
+                else { "syntax error in cursor query" }.to_string())),
+        });
+        self.params = saved;
+        self.locals = names;
+        result
+    }
+
+    fn fetch(&mut self, name: &str, direction: sql::FetchDirection, is_move: bool) -> Result<Rows, SqlError> {
+        self.temporary.cursors.step(name,direction,is_move)
+    }
+
+    fn close(&mut self, name: &str) -> Result<(), SqlError> { self.close_cursor(Some(name)).map(|_| ()) }
 
     fn declare(&self, name: &str, spec: &str) -> Result<Var, SqlError> {
         let s = spec.to_ascii_lowercase();
@@ -1099,12 +1120,13 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self))) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self),self.temporary.cursors.mark())) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
         // The handler continues outside the exception block.
         exclusion::leave(self,mark.2,mark.2.0);
         self.settings = mark.1;
+        self.temporary.cursors.rewind(mark.3);
         self.reload_transaction()
     }
     fn check(&self) -> Result<(), SqlError> { self.check_cancel() }

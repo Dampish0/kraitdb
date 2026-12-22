@@ -311,6 +311,10 @@ impl Engine {
                     }
                 }
             }
+            "pg_cursors" => for c in self.temporary.cursors.list() {
+                rows.push(&[("name",text(&c.name)),("statement",text(&c.statement)),("is_holdable",B(c.hold)),
+                    ("is_binary",B(c.binary)),("is_scrollable",B(c.scroll)),("creation_time",stamp(c.created))]);
+            }
             "pg_settings" => for (s,setting,reset,source) in self.settings.listed() {
                 let some = |t: &str| if t.is_empty() { N } else { text(t) };
                 let choices = if s.choices.is_empty() { N } else {

@@ -135,6 +135,36 @@ keep the precedence of other operators; a comparison operator written this
 way may be followed by ANY, SOME or ALL (`relkind OPERATOR(pg_catalog.=)
 ANY (array[...])`, as pg_dump and psql send).
 
+## Cursors
+
+`DECLARE name [BINARY] [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH |
+WITHOUT HOLD] FOR query`, `FETCH` and `MOVE` with every direction, `CLOSE
+name | ALL` and the `pg_cursors` view behave as in PostgreSQL 17.
+
+A cursor without HOLD ends with its transaction, and outside a transaction
+block DECLARE gives 25P01. A cursor WITH HOLD survives COMMIT. ROLLBACK drops
+what the transaction declared, and ROLLBACK TO what was declared after the
+savepoint; a closed cursor stays closed and positions are not undone. CLOSE
+ALL and DISCARD ALL close all.
+
+DECLARE runs the whole query and keeps the result in the session until the
+cursor closes, so the rows are those of DECLARE's snapshot. Consequences:
+
+- The whole result is in memory. There is no limit on it, as for any other
+  result, and `work_mem` does not apply.
+- An error in any row (`1/(a-1)`) is reported by DECLARE, not by the FETCH
+  that would reach it. Volatile functions have all run by then.
+- `FOR UPDATE` and `FOR SHARE` lock every row at DECLARE, not as it is
+  fetched. `WHERE CURRENT OF` gives 0A000.
+
+Without SCROLL or NO SCROLL, PostgreSQL allows backward fetches when its plan
+can run backwards. rattleDB decides from the query's shape: an ORDER BY can,
+and so can a plain read of one table, view, subquery or VALUES list. Joins,
+grouping, aggregates, DISTINCT, window functions, set-returning target lists,
+EXISTS and IN subqueries, set operations other than UNION ALL, and locking
+clauses can't. PostgreSQL's answer also depends on the plan it picks (an
+unsorted join can come out either way), so declare SCROLL to rely on it.
+
 ## Limits
 
 - Query nesting, expression height, set-operation height, and CTE count

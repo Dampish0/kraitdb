@@ -2,6 +2,8 @@
 //! errors out. They live apart from `engine` so that a change to the engine
 //! is proved once, not a second time together with its tests.
 #[cfg(test)]
+mod cursors;
+#[cfg(test)]
 mod databases;
 #[cfg(test)]
 mod sequences;

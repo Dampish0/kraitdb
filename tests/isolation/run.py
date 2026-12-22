@@ -229,6 +229,7 @@ def schedules():
     yield from counters()
     yield from upserts()
     yield from merges()
+    yield from cursors()
     yield from xids()
     yield from waits()
     yield from serializable()
@@ -375,6 +376,20 @@ def upserts():
         ("r", "insert into iso_pair values(1,5,'x') on conflict(k) do update set v=excluded.v+iso_pair.v where iso_pair.v<100 returning k,v,payload"),
         ("r", "insert into iso_pair values(1,5,'x') on conflict on constraint iso_pair_pkey do nothing"),
         ("r", PAIR)]
+
+
+def cursors():
+    """A cursor reads the snapshot of its DECLARE, whatever commits later."""
+    write = "update iso_pair set v=v+1 where k=1; delete from iso_pair where k=2; insert into iso_pair values(3,3,'n')"
+    for label, level in (("rc", "begin"), ("rr", RR)):
+        yield f"cursor/{label}/snapshot", [("r", level), ("r", "declare c scroll cursor for " + PAIR),
+            ("r", "fetch 1 in c"), ("w", write), ("r", "fetch all in c"), ("r", "fetch backward all in c"),
+            ("r", PAIR), ("r", "commit"), ("r", PAIR)]
+    yield "cursor/hold", [("r", "declare h cursor with hold for " + PAIR), ("w", write),
+        ("r", "fetch all in h"), ("r", "close h"), ("r", PAIR)]
+    yield "cursor/for-update", [("r", "begin"), ("r", "declare c cursor for select k,v from iso_pair where k=1 for update"),
+        ("r", "fetch all in c"), ("s", "@wait update iso_pair set v=v+1 where k=1"), ("r", "commit"),
+        ("s", "@drain"), ("w", PAIR)]
 
 
 def merges():

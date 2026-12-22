@@ -85,6 +85,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 12043|11|pg_indexes|v|schemaname:19 tablename:19 indexname:19 tablespace:19 indexdef:25
 12048|11|pg_sequences|v|schemaname:19 sequencename:19 sequenceowner:19 data_type:2206 start_value:20 min_value:20 max_value:20 increment_by:20 cycle:16 cache_size:20 last_value:20
 12073|11|pg_locks|v|locktype:25 database:26 relation:26 page:23 tuple:21 virtualxid:25 transactionid:28 classid:26 objid:26 objsubid:21 virtualtransaction:25 pid:23 mode:25 granted:16 fastpath:16 waitstart:1184
+12077|11|pg_cursors|v|name:25 statement:25 is_holdable:16 is_binary:16 is_scrollable:16 creation_time:1184
 12099|11|pg_seclabels|v|objoid:26 classoid:26 objsubid:23 objtype:25 objnamespace:26 objname:25 provider:25 label:25
 12122|11|pg_timezone_abbrevs|v|abbrev:25 utc_offset:1186 is_dst:16
 12126|11|pg_timezone_names|v|name:25 abbrev:25 utc_offset:1186 is_dst:16
@@ -949,6 +950,7 @@ pub const COMPOSITES: &str = "71|pg_type|1247|210
 12045|pg_indexes|12043|12044
 12050|pg_sequences|12048|12049
 12075|pg_locks|12073|12074
+12079|pg_cursors|12077|12078
 12101|pg_seclabels|12099|12100
 12124|pg_timezone_abbrevs|12122|12123
 12128|pg_timezone_names|12126|12127
