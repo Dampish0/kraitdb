@@ -64,7 +64,8 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
     if db.user_call(name,&values)? {
         let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
         let columns = db.function_columns(&call,alias)?;
-        return Ok((Function::user(call,expr.position),columns));
+        let record = db.function_record(&call);
+        return Ok((Function { record,..Function::user(call,expr.position) },columns));
     }
     resolve(&mut b,name,values,alias,expr.position)
 }
@@ -195,7 +196,13 @@ impl Function {
 
     pub fn rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
         if let Some(call) = &self.user {
-            return engine.engine.function_rows(engine,call,outer,finished);
+            let rows = engine.engine.function_rows(engine,call,outer,finished)?;
+            if self.record.is_empty() { return Ok(rows); }
+            // A composite result becomes a column for each field.
+            return Ok(rows.into_iter().map(|row| match row.into_iter().next() {
+                Some(Value::Record(_,parts,_)) => parts.into_iter().map(|p| p.1).collect(),
+                _ => vec![Value::Null;self.record.len()],
+            }).collect());
         }
         use Value::*;
         if matches!(self.name.as_str(),"json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset"

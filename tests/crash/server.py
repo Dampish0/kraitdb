@@ -201,6 +201,27 @@ def objects(root):
                    alter table loose cluster on loose_pkey;
                    insert into loose values (1,'kept')""")
         stamp = query(c, "select xmin::text, ctid::text from loose").rows
+        # Routines, a composite of a composite and a domain over an enum,
+        # before and after the types they use are renamed or moved.
+        query(c, """create schema ty;
+                   create type ty.mood as enum ('low','high');
+                   create domain ty.count as int check(value>0);
+                   create type ty.inner_t as (n ty.count, m ty.mood);
+                   create type ty.outer_t as (i ty.inner_t, all_m ty.mood[]);
+                   create domain ty.calm as ty.mood check(value='low');
+                   create table ty.item(id int, m ty.mood, o ty.outer_t);
+                   create table ty.seen(id int, m ty.mood, o ty.outer_t);
+                   create function ty.pick(m ty.mood, n ty.count, r ty.item) returns ty.mood
+                       language plpgsql as $$ begin return m; end $$;
+                   create function ty.wrap(v ty.outer_t) returns ty.inner_t language sql as 'select v.i';
+                   create function ty.keep() returns trigger language plpgsql as $$
+                       begin insert into ty.seen select new.*; return new; end $$;
+                   create trigger keep before insert on ty.item for each row execute function ty.keep();
+                   insert into ty.item values (1,'high','("(2,low)","{high}")')""")
+        query(c, """alter type ty.mood rename to feeling;
+                   alter domain ty.count rename to amount;
+                   alter type ty.inner_t rename to core;
+                   create schema ty2; alter type ty.outer_t set schema ty2""")
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
@@ -227,6 +248,13 @@ def objects(root):
         error(c, "insert into loose values (1,'again')", "23505")
         error(c, "insert into loose values (null,'none')", "23502")
         assert query(c, "select i,v from loose").rows == [["1","kept"]]
+        query(c, "insert into ty.item values (2,'low','(\"(3,high)\",\"{low}\")')")
+        assert query(c, "select id,m::text,(ty.wrap(o)).n,(ty.wrap(o)).m::text from ty.seen order by id").rows \
+            == [["1","high","2","low"],["2","low","3","high"]]
+        assert query(c, "select ty.pick(i.m,1,i)::text from ty.item i where id=1").rows == [["high"]]
+        error(c, "select ty.pick('low',0,null)", "23514")
+        error(c, "select 'high'::ty.calm", "23514")
+        assert query(c, "select pg_get_function_arguments('ty.wrap'::regproc)").rows == [["v ty2.outer_t"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.

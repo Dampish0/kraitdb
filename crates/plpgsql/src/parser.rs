@@ -20,6 +20,16 @@ impl<'a> Cursor<'a> {
         self.tokens.get(i).map_or(self.src.len(), |t| t.start)
     }
 
+    /// Where the token at `i` ends.
+    pub fn end_of(&self, i: usize) -> usize {
+        self.tokens.get(i).map_or(self.src.len(), |t| t.end)
+    }
+
+    /// Go to the first token at or after the byte `at`.
+    pub fn seek(&mut self, at: usize) {
+        while self.i < self.tokens.len() && self.at(self.i) < at { self.i = self.i.saturating_add(1); }
+    }
+
     pub fn kind(&self) -> &K {
         self.tokens.get(self.i).map_or(&K::Eof, |t| &t.kind)
     }

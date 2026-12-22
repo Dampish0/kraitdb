@@ -1,0 +1,245 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS td, td2 CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA td;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path = td, public;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TYPE mood AS ENUM ('sad', 'ok');
+--
+tag: CREATE TYPE
+
+=== #5 (line 7)
+CREATE DOMAIN pos AS int CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #6 (line 8)
+CREATE TABLE t (x int, y text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+CREATE FUNCTION feel(m mood) RETURNS mood LANGUAGE plpgsql AS $$ begin return m; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+CREATE FUNCTION p(x pos) RETURNS int LANGUAGE sql AS 'SELECT x';
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 11)
+CREATE FUNCTION q(x pos[]) RETURNS int LANGUAGE sql AS 'SELECT cardinality(x)';
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 12)
+CREATE FUNCTION f(r t) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 13)
+CREATE FUNCTION g() RETURNS SETOF t LANGUAGE sql AS 'SELECT * FROM td.t';
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 14)
+CREATE FUNCTION h(OUT a int, OUT r t) LANGUAGE sql AS 'SELECT 1, NULL::td.t';
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 15)
+DROP TYPE mood;
+--
+ERROR 2BP01 cannot drop type mood because other objects depend on it
+
+=== #14 (line 16)
+DROP DOMAIN pos;
+--
+ERROR 2BP01 cannot drop type pos because other objects depend on it
+
+=== #15 (line 17)
+DROP TABLE t;
+--
+ERROR 2BP01 cannot drop table t because other objects depend on it
+
+=== #16 (line 18)
+DROP FUNCTION p(int);
+--
+ERROR 42883 function p(integer) does not exist
+
+=== #17 (line 19)
+DROP TYPE mood CASCADE;
+--
+notice: NOTICE 00000 drop cascades to function feel(mood)
+tag: DROP TYPE
+
+=== #18 (line 20)
+DROP DOMAIN pos CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP DOMAIN
+
+=== #19 (line 21)
+DROP TABLE t CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP TABLE
+
+=== #20 (line 22)
+SELECT proname FROM pg_proc WHERE pronamespace = 'td'::regnamespace;
+--
+columns: proname (name 19)
+tag: SELECT 0
+
+=== #21 (line 23)
+CREATE TYPE mood AS ENUM ('sad', 'ok');
+--
+tag: CREATE TYPE
+
+=== #22 (line 24)
+CREATE TYPE pt AS (x int, m mood);
+--
+tag: CREATE TYPE
+
+=== #23 (line 25)
+CREATE DOMAIN happy AS mood;
+--
+tag: CREATE DOMAIN
+
+=== #24 (line 26)
+CREATE DOMAIN happier AS happy;
+--
+tag: CREATE DOMAIN
+
+=== #25 (line 27)
+CREATE TYPE crate_t AS (a pt, h happier[]);
+--
+tag: CREATE TYPE
+
+=== #26 (line 28)
+CREATE FUNCTION ub(b crate_t) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 29)
+DROP TYPE mood;
+--
+ERROR 2BP01 cannot drop type mood because other objects depend on it
+
+=== #28 (line 30)
+DROP DOMAIN happy;
+--
+ERROR 2BP01 cannot drop type happy because other objects depend on it
+
+=== #29 (line 31)
+DROP TYPE pt;
+--
+ERROR 2BP01 cannot drop type pt because other objects depend on it
+
+=== #30 (line 32)
+DROP TYPE pt CASCADE;
+--
+notice: NOTICE 00000 drop cascades to column a of composite type crate_t
+tag: DROP TYPE
+
+=== #31 (line 33)
+SELECT * FROM ub(row('{sad}')::crate_t);
+--
+columns: ub (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #32 (line 34)
+DROP DOMAIN happy CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP DOMAIN
+
+=== #33 (line 35)
+SELECT attname FROM pg_attribute WHERE attrelid = (SELECT typrelid FROM pg_type WHERE typname = 'crate_t') AND attname NOT LIKE '%dropped%' ORDER BY 1;
+--
+columns: attname (name 19)
+tag: SELECT 0
+
+=== #34 (line 36)
+CREATE TABLE u (a int);
+--
+tag: CREATE TABLE
+
+=== #35 (line 37)
+CREATE TYPE holds AS (r u);
+--
+tag: CREATE TYPE
+
+=== #36 (line 38)
+CREATE FUNCTION fu(x u[]) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+tag: CREATE FUNCTION
+
+=== #37 (line 39)
+DROP TABLE u;
+--
+ERROR 2BP01 cannot drop table u because other objects depend on it
+
+=== #38 (line 40)
+DROP TABLE u CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP TABLE
+
+=== #39 (line 41)
+CREATE DOMAIN d2 AS int;
+--
+tag: CREATE DOMAIN
+
+=== #40 (line 42)
+CREATE FUNCTION fd(a d2) RETURNS d2 LANGUAGE sql AS 'SELECT a';
+--
+tag: CREATE FUNCTION
+
+=== #41 (line 43)
+CREATE SCHEMA td2;
+--
+tag: CREATE SCHEMA
+
+=== #42 (line 44)
+CREATE FUNCTION td2.outer_f(a td.d2) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+tag: CREATE FUNCTION
+
+=== #43 (line 45)
+DROP SCHEMA td;
+--
+ERROR 2BP01 cannot drop schema td because other objects depend on it
+
+=== #44 (line 46)
+DROP SCHEMA td CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 7 other objects
+tag: DROP SCHEMA
+
+=== #45 (line 47)
+SELECT proname FROM pg_proc WHERE pronamespace = 'td2'::regnamespace;
+--
+columns: proname (name 19)
+tag: SELECT 0
+
+=== #46 (line 48)
+DROP SCHEMA td2;
+--
+tag: DROP SCHEMA

@@ -20,14 +20,90 @@ pub enum Utility {
 pub struct Argument {
     pub name: String,
     pub ty: Type,
+    pub declared: Declared,
     pub mode: String,
     pub default: String,
     pub bindings: Vec<u32>,
 }
 
+/// What a type in a signature is beyond its value type. A built-in type
+/// leaves all of it empty.
+#[derive(Default, Clone, PartialEq)]
+pub struct Declared {
+    /// The text of a user type that the engine still has to resolve.
+    pub name: String,
+    /// The domain whose base the value type is.
+    pub domain: u32,
+    /// An array of the type that was named.
+    pub array: bool,
+    /// The bytes of the statement that name the type.
+    pub span: (usize, usize),
+    /// Written as a [`TypePin`], which only a stored definition may hold.
+    pub pinned: bool,
+}
+
+/// Starts the word that stands for a user type in a stored definition. It
+/// holds the type's OID, so that renaming the type or moving it breaks
+/// nothing, and for a domain its base type and modifier, which never change.
+pub const TYPE_PIN: &str = "#type:";
+
+/// `#type:OID`, or `#type:OID:BASE:MODIFIER` for a domain. BASE is the OID of
+/// a type, after `_` for an array of it. `[]` follows the word, not in it.
+#[derive(Clone, Copy)]
+pub struct TypePin {
+    pub oid: u32,
+    pub base: Option<(Type, Option<usize>)>,
+}
+
+impl TypePin {
+    pub fn read(word: &str) -> Option<TypePin> {
+        let mut parts = word.strip_prefix(TYPE_PIN)?.split(':');
+        let oid = parts.next()?.parse().ok()?;
+        let base = match parts.next() {
+            None => None,
+            Some(ty) => {
+                let ty = match ty.strip_prefix('_') {
+                    Some(n) => Type::scalar(n.parse().ok()?)?.array(),
+                    None => Type::scalar(ty.parse().ok()?)?,
+                };
+                let modifier = parts.next()?;
+                Some((ty, if modifier.is_empty() { None } else { Some(modifier.parse().ok()?) }))
+            }
+        };
+        Some(TypePin { oid, base })
+    }
+
+    /// The quoted word.
+    pub fn write(&self) -> String {
+        let base = match self.base {
+            None => String::new(),
+            Some((ty, modifier)) => {
+                let ty = match ty { Type::Array(n) => format!("_{}", n), t => t.oid().to_string() };
+                format!(":{}:{}", ty, modifier.map(|n| n.to_string()).unwrap_or_default())
+            }
+        };
+        format!("\"{}{}{}\"", TYPE_PIN, self.oid, base)
+    }
+
+    /// The value type, and the domain that goes with it.
+    pub fn value(&self, array: bool) -> (Type, u32) {
+        let (ty, domain) = match self.base {
+            Some((ty, _)) => (ty, self.oid),
+            None => (Type::Named(self.oid), 0),
+        };
+        (if array { ty.array() } else { ty }, domain)
+    }
+}
+
+/// Where the type that starts at the byte `at` of `src` ends.
+pub fn type_end(src: &str, at: usize) -> Result<usize> {
+    let mut c = Cursor::new(src)?;
+    c.seek(at);
+    Ok(c.ty()?.1.span.1)
+}
+
 #[derive(Default, Clone)]
 pub struct Routine {
-    pub named_result: String,
     pub schema: u32,
     pub table_result: bool,
     pub sql_body: bool,
@@ -35,6 +111,8 @@ pub struct Routine {
     pub name: String,
     pub args: Vec<Argument>,
     pub outputs: Vec<(String, Type)>,
+    /// One for each output.
+    pub results: Vec<Declared>,
     pub procedure: bool,
     pub replace: bool,
     pub set: bool,
@@ -74,13 +152,20 @@ impl Cursor<'_> {
         Ok(format!("{}\0{}",n,self.id()?))
     }
 
-    fn ty(&mut self) -> Result<Type> {
+    /// One type of a signature. A user type keeps its text for the engine to
+    /// resolve, unless it's pinned already.
+    fn ty(&mut self) -> Result<(Type, Declared)> {
         // Find the end of the type, then let SQL resolve spellings,
         // float precision and array dimensions exactly as for locals.
         let start = self.i;
+        let pin = match self.kind() {
+            K::Word { text, quoted: true } => TypePin::read(text),
+            _ => None,
+        };
         let mut base = self.id()?;
-        if self.eat(".") { base = self.id()?; }
-        if base == "double" { self.need("precision")?; }
+        let qualified = self.eat(".");
+        if qualified { base = self.id()?; }
+        if base == "double" && !qualified { self.need("precision")?; }
         if matches!(base.as_str(),"character" | "char") { self.eat("varying"); }
         if self.eat("(") { self.until(&[")"]); self.need(")")?; }
         if matches!(base.as_str(), "time" | "timestamp") && matches!(self.word(0), "with" | "without") {
@@ -88,14 +173,26 @@ impl Cursor<'_> {
             self.need("time")?;
             self.need("zone")?;
         }
-        self.eat("array");
+        let mut array = self.eat("array");
         while self.eat("[") {
             if matches!(self.kind(),K::Number(_)) { self.bump(); }
             self.need("]")?;
+            array = true;
+        }
+        let span = (self.at(start), self.end_of(self.i.saturating_sub(1)));
+        if let Some(pin) = pin {
+            let (ty, domain) = pin.value(array);
+            return Ok((ty, Declared { domain, array, span, pinned: true, name: String::new() }));
         }
         // PostgreSQL discards typmods in routine signatures.
-        let name = sql::parse_type(&self.part(start,self.i))?.name;
-        types::lookup_type(if name == "refcursor" { "text" } else { &name })?.ok_or_else(|| err("42704", &format!("type \"{}\" does not exist", name)))
+        let text = self.part(start, self.i);
+        let name = sql::parse_type(&text)?.name;
+        let builtin = if name.contains('.') { None }
+            else { types::lookup_type(if name == "refcursor" { "text" } else { &name })? };
+        Ok(match builtin {
+            Some(ty) => (ty, Declared::default()),
+            None => (Type::Unknown, Declared { name: text, array, span, ..Declared::default() }),
+        })
     }
 
     pub fn arguments(&mut self) -> Result<Vec<Argument>> {
@@ -108,15 +205,15 @@ impl Cursor<'_> {
             let name = if matches!(self.word(1), "," | ")" | "(" | "=" | "default" | "." | "precision" | "varying" | "with" | "without" | "array" | "[") {
                 String::new()
             } else { self.id()? };
-            let ty = self.ty()?;
-            if mode == "variadic" && ty.element().is_none() {
+            let (ty, declared) = self.ty()?;
+            if mode == "variadic" && declared.name.is_empty() && ty.element().is_none() {
                 return Err(err("42P13", "VARIADIC parameter must be an array"));
             }
             if mode != "out" && args.iter().any(|a: &Argument| a.mode == "variadic") {
                 return Err(err("42P13", "VARIADIC parameter must be the last input parameter"));
             }
             let default = if self.eat("default") || self.eat("=") { self.expr(&[",",")"])? } else { String::new() };
-            args.push(Argument { name, ty, mode, default, bindings:Vec::new() });
+            args.push(Argument { name, ty, declared, mode, default, bindings:Vec::new() });
             if !self.eat(",") { break; }
         }
         self.need(")")?;
@@ -128,7 +225,10 @@ impl Cursor<'_> {
             volatility: "volatile".to_string(), ..Routine::default() };
         let mut optional = false;
         for a in &f.args {
-            if a.mode != "in" && a.mode != "variadic" { f.outputs.push((a.name.clone(), a.ty)); }
+            if a.mode != "in" && a.mode != "variadic" {
+                f.outputs.push((a.name.clone(), a.ty));
+                f.results.push(a.declared.clone());
+            }
             if a.mode == "out" { continue; }
             if optional && a.default.is_empty() {
                 return Err(err("42P13", "input parameters after one with a default value must also have defaults"));
@@ -140,20 +240,18 @@ impl Cursor<'_> {
             if self.eat("table") {
                 f.table_result = true;
                 f.set = true;
-                for a in self.arguments()? { f.outputs.push((a.name, a.ty)); }
+                for a in self.arguments()? {
+                    f.outputs.push((a.name, a.ty));
+                    f.results.push(a.declared);
+                }
             } else if self.eat("trigger") { f.trigger = true; }
             else if !self.eat("void") && !self.eat("record") {
-                let start = self.i;
-                let t = match self.ty() {
-                    Ok(t) => t,
-                    Err(e) if e.code == "42704" && f.outputs.is_empty() => {
-                        f.named_result = self.part(start,self.i);
-                        Type::Unknown
-                    }
-                    Err(e) => return Err(e),
-                };
-                if f.outputs.is_empty() { f.outputs.push((String::new(), t)); }
-                else if f.outputs.len() != 1 || f.outputs.first().map(|o| o.1) != Some(t) {
+                let (t, declared) = self.ty()?;
+                if f.outputs.is_empty() {
+                    f.outputs.push((String::new(), t));
+                    f.results.push(declared);
+                } else if f.outputs.len() != 1 || f.outputs.first().map(|o| o.1) != Some(t)
+                    || f.results.first().map_or(true, |o| o.array != declared.array || o.domain != declared.domain) {
                     return Err(err("42P13", "function result type must be consistent with OUT parameters"));
                 }
             }

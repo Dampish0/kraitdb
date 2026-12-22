@@ -130,6 +130,20 @@ impl<'a> Batch<'a> {
         if self.saved.is_some() {
             if let Some(db) = &mut self.db { return db.describe(stmt, types); }
         }
+        self.with_schema(|db| db.describe(stmt, types))
+    }
+
+    /// The OIDs of a `PREPARE`'s declared types, user types included.
+    pub fn parameter_oids(&mut self, types: &[sql::TypeName]) -> Result<Vec<u32>, SqlError> {
+        let each = |db: &mut Engine| types.iter().map(|t| db.prepare_oid(t)).collect();
+        if self.saved.is_some() {
+            if let Some(db) = &mut self.db { return each(db); }
+        }
+        self.with_schema(each)
+    }
+
+    /// Run `f` with the committed definitions, under this session's identity.
+    fn with_schema<T>(&mut self, f: impl FnOnce(&mut Engine) -> Result<T, SqlError>) -> Result<T, SqlError> {
         // Never install a caller's role, settings or temporary namespace
         // in the copy of the schema shared with other sessions.
         let root = self.space.lock();
@@ -144,7 +158,7 @@ impl<'a> Batch<'a> {
         db.settings = self.settings.clone();
         db.refresh_identity()?;
         db.attach(&mut self.local);
-        let result = db.describe(stmt, types);
+        let result = f(db);
         self.local = db.detach();
         result
     }

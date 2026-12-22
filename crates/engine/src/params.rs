@@ -25,7 +25,7 @@ pub(super) fn wire_alias(name: &str) -> Option<u32> {
     }
 }
 
-pub fn parameter_oid(t: &sql::TypeName) -> Result<u32, SqlError> {
+fn parameter_oid(t: &sql::TypeName) -> Result<u32, SqlError> {
     if let Some(oid) = wire_alias(&t.name) { return Ok(oid); }
     Ok(resolve_type(t)?.0.oid())
 }
@@ -143,7 +143,7 @@ impl Engine {
         let mut oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
         if n > oids.len() { oids.resize(n, 0); }
         let oid = *oids.get(i).ok_or_else(|| missing(n,pos))?;
-        let ty = if self.objects.types.contains_key(&oid) { Type::Named(oid) } else { parameter_type(oid)? };
+        let ty = match self.user_parameter(oid) { Some((ty,_)) => ty, None => parameter_type(oid)? };
         Ok(Bound::new(Kind::Param(n),ty,pos))
     }
 
@@ -163,22 +163,55 @@ impl Engine {
         let i = n.saturating_sub(1);
         let value = p.values.get(i).ok_or_else(|| missing(n,pos))?;
         let oid = p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(i).copied().unwrap_or(0);
-        if self.objects.types.contains_key(&oid) {
-            if let Value::Bytea(bytes) = value {
-                if matches!(self.objects.types.get(&oid).map(|t| &t.kind),Some(named::Data::Composite(_))) {
-                    return self.named_value(Type::Named(oid),&types::record(oid,bytes)?);
-                }
+        // A value from a client is still text or bytes; one that a routine
+        // passed down has its type already.
+        let Some((ty,domain)) = self.user_parameter(oid) else { return Ok(value.clone()); };
+        let value = match value {
+            Value::Bytea(bytes) if matches!(self.objects.types.get(&oid).map(|t| &t.kind),Some(named::Data::Composite(_))) =>
+                self.named_value(ty,&types::record(oid,bytes)?)?,
+            Value::Bytea(bytes) if matches!(ty,Type::Named(_)) => {
                 let s = std::str::from_utf8(bytes).map_err(|_| SqlError::new("22021","invalid enum encoding".to_string()))?;
-                return self.named_value(Type::Named(oid),&Value::Text(s.to_string()));
+                self.named_value(ty,&Value::Text(s.to_string()))?
             }
-            return self.named_value(Type::Named(oid),value);
-        }
-        Ok(value.clone())
+            Value::Text(_) if matches!(ty.element().unwrap_or(ty),Type::Named(_)) => self.named_value(ty,value)?,
+            Value::Text(s) if ty != Type::Text => types::parse_in(ty,s,self.clock()?)?,
+            _ => value.clone(),
+        };
+        self.check_typed(domain,ty,&value)?;
+        Ok(value)
+    }
+
+    /// The value type and domain of a parameter of a user type: `None` for a
+    /// built-in one.
+    pub(super) fn user_parameter(&self, oid: u32) -> Option<(Type,u32)> {
+        if oid == 2249 { return Some((Type::Named(oid),0)); }
+        if oid < 16384 { return None; }
+        let of = |id: u32| match self.objects.types.get(&id).map(|t| &t.kind) {
+            Some(named::Data::Domain(d)) => Some((d.ty,id)),
+            Some(_) => Some((Type::Named(id),0)),
+            None => None,
+        };
+        if let Some(found) = of(oid) { return Some(found); }
+        if self.row_columns(oid).is_some() { return Some((Type::Named(oid),0)); }
+        let element = oid.checked_sub(1)?;
+        if let Some((ty,domain)) = of(element) { return Some((ty.array(),domain)); }
+        self.row_columns(element).map(|_| (Type::Array(element),0))
+    }
+
+    /// The OID by which a `PREPARE` declares a parameter of the type `t`.
+    pub fn prepare_oid(&self, t: &sql::TypeName) -> Result<u32, SqlError> {
+        if let Ok(oid) = parameter_oid(t) { return Ok(oid); }
+        let (ty,_,domain) = match self.resolve_column(t) {
+            Ok(found) => found,
+            Err(e) => (Type::Named(self.relation_type(&t.name).ok_or(e)?),None,0),
+        };
+        let ty = if t.dimensions > 0 { ty.array() } else { ty };
+        Ok(if domain == 0 { ty.oid() } else { domain.saturating_add(u32::from(t.dimensions > 0)) })
     }
 
     /// Bind without evaluating even a constant or opening a scan.
     pub fn describe(&mut self, statement: &Statement, declared: &[u32]) -> Result<Description, SqlError> {
-        for &oid in declared { if !self.objects.types.contains_key(&oid) { parameter_type(oid)?; } }
+        for &oid in declared { if self.user_parameter(oid).is_none() { parameter_type(oid)?; } }
         self.params = Some(Parameters::new(declared.to_vec(), Vec::new()));
         let columns = self.analyze(statement);
         let params = self.params.take().ok_or_else(|| missing(0,0))?;
@@ -238,12 +271,14 @@ impl Engine {
         let mut values = Vec::new();
         for (i, (expr, &oid)) in args.iter().zip(oids).enumerate() {
             let b = binder.bind(expr)?;
-            let ty = parameter_type(oid)?;
+            let (ty,domain) = match self.user_parameter(oid) { Some(found) => found, None => (parameter_type(oid)?,0) };
             let from = b.ty;
             let cast = binder.try_coerce(b, ty, None, Coercion::Assignment, expr.position)?
                 .ok_or_else(|| SqlError::at("42804", format!("parameter ${} of type {} cannot be coerced to the expected type {}",
                     i.saturating_add(1), from.name(), ty.name()), expr.position))?;
-            values.push(eval(&Execution::new(self), &cast, &[], &[])?);
+            let value = eval(&Execution::new(self), &cast, &[], &[])?;
+            self.check_typed(domain, ty, &value)?;
+            values.push(value);
         }
         Ok(values)
     }
