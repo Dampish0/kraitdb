@@ -2,7 +2,7 @@
 //! Build only the requested relation, from the transaction's current definitions.
 mod activity;
 mod deparse;
-mod relations;
+pub(super) mod relations;
 mod routines;
 
 use super::*;

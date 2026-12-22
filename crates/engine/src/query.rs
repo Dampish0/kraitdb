@@ -100,6 +100,20 @@ fn check_key(b: &Bound,srfs:&[(usize,srf::Function)]) -> Result<(), SqlError> {
 fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: Option<usize>) -> Result<(), SqlError> {
     if offset.is_none() && keys.contains(b) { return Ok(()); }
     match &b.kind {
+        // A whole row is grouped as such, or through its table's primary key.
+        Kind::Call(name, parts) if crate::rows::whole_parts(name).is_some() => {
+            let first = parts.get(1).and_then(|p| match p.kind {
+                Kind::Column(i) | Kind::WireColumn(i, _) => i.checked_sub(offset.unwrap_or(0)).filter(|&i| i < width),
+                _ => None,
+            });
+            return match (first, crate::rows::whole_parts(name)) {
+                (Some(slot), Some((table, _))) if !scope.dependent(slot, keys) => Err(SqlError::at(codes::GROUPING_ERROR,
+                    if offset.is_some() { format!("subquery uses ungrouped column \"{}.*\" from outer query", table) }
+                    else { format!("column \"{}.*\" must appear in the GROUP BY clause or be used in an aggregate function", table) },
+                    b.pos)),
+                _ => Ok(()),
+            };
+        }
         Kind::WireColumn(i,_) | Kind::Column(i) => {
             let slot = match i.checked_sub(offset.unwrap_or(0)) {
                 Some(index) if index < width => index,
@@ -824,14 +838,10 @@ impl Engine {
                     if let ExprKind::Function { name,args,.. } = &expr.kind {
                         if name == "#field*" {
                             let row = binder.bind(args.first().ok_or_else(no_transaction)?)?;
-                            let ty = self.objects.types.get(&row.ty.oid()).ok_or_else(no_transaction)?;
-                            if let named::Data::Composite(fields) = &ty.kind {
-                                for (i,(name,t)) in fields.iter().enumerate() {
-                                    let bound = Bound::new(Kind::Call(format!("#attr{}",i),vec![row.clone()]),*t,expr.position);
-                                    targets.push(Target { bound,name:name.clone(),origin:None,wire:None });
-                                }
-                                continue;
+                            for (name, bound) in binder.fields(&row)? {
+                                targets.push(Target { bound, name, origin:None, wire:None });
                             }
+                            continue;
                         }
                     }
                     let bound = binder.bind(expr)?;

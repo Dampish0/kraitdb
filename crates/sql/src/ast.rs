@@ -148,6 +148,9 @@ pub struct View {
 }
 
 /// A name and where it appears.
+/// The column name of a whole-row reference `t.*` inside an expression.
+pub const WHOLE_ROW: &str = "\0*";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ident {
     pub name: String,
@@ -325,6 +328,9 @@ pub struct TableRef {
     pub name: QualifiedName,
     pub alias: Option<String>,
     pub columns: Vec<Ident>,
+    /// The types of a column definition list, `f() AS t(a int, b text)`: empty, or one
+    /// for each of `columns`.
+    pub column_types: Vec<TypeName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -120,6 +120,16 @@ entry's alias is visible, else the DETAIL `There is an entry for table
 are 42601 `improper qualified name (too many dotted names)`. There is no
 `table.column.field` fallback for composite columns, as in PostgreSQL.
 
+A name that is no column at any level but names a FROM entry is that
+entry's whole row (`SELECT t`, `count(t.*)`, `to_json(s)`); `t.*` as a
+function argument means the same, and inside `ROW(...)` it expands. A table
+or view gives its row type, so `pg_typeof(t)` is `t`; a subquery, CTE,
+VALUES or join alias gives `record`; a function with one scalar column
+gives that scalar. The unmatched side of an outer join gives NULL, not a
+row of NULLs. System and dropped columns are left out. `(t).col` and
+`(t).*` read it back. The functional form `t.col_function` is not
+supported.
+
 Stored views keep their source text and bind relations by OID. A relation
 renamed or moved since is read with its original name as an alias, and
 qualified references to it (matched by schema and name) name that alias.
@@ -145,6 +155,8 @@ ANY (array[...])`, as pg_dump and psql send).
 - SEARCH and CYCLE compare typed record fields and paths. General
   composite operations remain limited. Record, record array and regtype
   results support text output only.
+- A subquery in FROM, inside a subquery expression, cannot refer to the
+  outer query (`(SELECT ... FROM (SELECT ... WHERE x = outer.y) s)`).
 - Multi-column hypothetical ranks, arrays of percentile fractions and
   interval interpolation are outside the current ordered-set support.
 - Top-level SRFs return a single column. Nested SRF levels and record

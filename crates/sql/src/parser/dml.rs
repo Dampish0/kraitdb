@@ -335,7 +335,7 @@ impl<'a> Parser<'a> {
         let alias = if self.eat_kw("as") { Some(self.col_id()?.name) }
             else if matches!(self.peek().kind, TokenKind::Word { .. }) && !self.is_kw("using") { Some(self.col_id()?.name) }
             else { None };
-        let table = TableRef { lateral: false, rows_from: Vec::new(), function: None, derived: None,
+        let table = TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, derived: None,
             name: QualifiedName { position: at, ..name }, alias, columns: Vec::new() };
         self.expect_kw("using")?;
         self.eat_kw("only");

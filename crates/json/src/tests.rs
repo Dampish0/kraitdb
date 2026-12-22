@@ -67,7 +67,7 @@ fn constructors(op: &str, binary: bool) -> Res<String> {
     let mut o = ObjectAgg::default();
     if op != "empty" {
         for (k, v) in [(T("b"), D("1")), (T("a"), D("2")), (T("b"), N)] {
-            arr.add(v)?;
+            arr.add(v,false)?;
             if binary { o.add_jsonb(k, v)?; } else { o.add(k, v)?; }
         }
     }

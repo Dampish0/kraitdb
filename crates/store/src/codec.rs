@@ -34,7 +34,7 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(label.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(label.as_bytes());
             }
-            Value::Record(id,_) => {
+            Value::Record(id,..) => {
                 let bytes = types::send(v)?;
                 out.push(31);
                 out.extend_from_slice(&id.to_le_bytes());

@@ -48,11 +48,11 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::TypeOf(arg) => {
             eval(engine,arg,row,aggregates)?;
-            let name = match arg.wire() {
-                Some(2206) => "regtype", Some(2249) => "record", Some(2287) => "record[]",
-                _ => arg.ty.name(),
-            };
-            Ok(Value::Text(name.to_string()))
+            Ok(Value::Text(match arg.wire() {
+                Some(2206) => "regtype".to_string(), Some(2249) => "record".to_string(),
+                Some(2287) => "record[]".to_string(),
+                _ => engine.engine.type_name(arg.ty),
+            }))
         }
         Kind::Call(name,args) => {
             let mut values = Vec::new();
@@ -65,10 +65,13 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             }
             if name == "#row" {
                 let fields = args.iter().zip(values).map(|(a,v)| (if a.ty == Type::Unknown { Type::Text } else { a.ty },v)).collect();
-                return Ok(Value::Record(2249,fields));
+                return Ok(Value::Record(2249,fields,None));
+            }
+            if crate::rows::whole_parts(name).is_some() {
+                return Ok(crate::rows::whole_value(name,b.ty,values,args.iter().map(|a| a.ty)));
             }
             if let Some(n) = name.strip_prefix("#attr") {
-                if let Some(Value::Record(_,fields)) = values.first() {
+                if let Some(Value::Record(_,fields,_)) = values.first() {
                     return Ok(n.parse::<usize>().ok().and_then(|i| fields.get(i)).map_or(Value::Null,|p| p.1.clone()));
                 }
                 return Ok(Value::Null);
@@ -211,7 +214,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::IsNull { operand, negated } => {
             let v = eval(engine, operand, row, aggregates)?;
-            if let Value::Record(_,fields) = &v {
+            if let Value::Record(_,fields,_) = &v {
                 return Ok(Value::Bool(fields.iter().all(|(_,f)| f.is_null() != *negated)));
             }
             Ok(Value::Bool(v.is_null() != *negated))
@@ -449,12 +452,15 @@ impl AggState {
                 }
                 return a.push(types::arrays::item(value));
             }
-            Accumulator::Array(a,_) => return a.add(crate::scalar::input(&value,&types::format_json(&value,zone).unwrap_or_default())),
+            Accumulator::Array(a,_) => {
+                let datum = engine.engine.datum(&value)?;
+                return a.add(datum.input(&value),crate::rows::composite_value(&value));
+            }
             Accumulator::Object(a,b) => {
-                let k = types::format_json(&value,zone).unwrap_or_default();
-                let v = types::format_json(&sep,zone).unwrap_or_default();
-                let key = crate::scalar::input(&value,&k);
-                let item = crate::scalar::input(&sep,&v);
+                let k = engine.engine.datum(&value)?;
+                let v = engine.engine.datum(&sep)?;
+                let key = k.input(&value);
+                let item = v.input(&sep);
                 return if *b { a.add_jsonb(key,item) } else { a.add(key,item) };
             }
             _ => {}

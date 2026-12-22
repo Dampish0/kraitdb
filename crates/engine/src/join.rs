@@ -16,8 +16,30 @@ pub(crate) struct Slot {
     pub origin: Option<(u32, i16)>,
 }
 
+/// What a FROM item's name denotes where it is used as a value.
+#[derive(Clone, Copy)]
+pub(crate) enum RowKind {
+    /// A table or view row, of the relation's row type.
+    Table(u32),
+    /// A subquery, CTE, join alias or function row: `record`.
+    Record,
+    /// A function with one scalar column: that column.
+    Scalar,
+}
+
+/// A FROM item as a whole-row value.
+#[derive(Clone, Copy)]
+pub(crate) struct Whole {
+    pub kind: RowKind,
+    /// The hidden slot that is true where the item is not the padded side of
+    /// an outer join; `None` where it is never padded.
+    pub present: Option<usize>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
+    /// Each named FROM item as a value.
+    rows: BTreeMap<String, Whole>,
     pub plan_depth: usize,
     pub columns: Vec<Slot>,
     pub visible: Vec<usize>,
@@ -69,8 +91,13 @@ impl Scope {
         }
         scope.primary.push((0, t.columns.len(), t.primary_key.clone()));
         if r.alias.is_none() { scope.relations.insert(name.clone(), (t.schema, t.oid)); }
-        scope.add(name, r, columns)?;
+        scope.add(name.clone(), r, columns)?;
+        scope.set_kind(&name, RowKind::Table(system::relations::row_type(t.oid)));
         Ok(scope)
+    }
+
+    fn set_kind(&mut self, name: &str, kind: RowKind) {
+        if let Some(whole) = self.rows.get_mut(name) { whole.kind = kind; }
     }
 
     fn add(&mut self, name: String, r: &TableRef, mut columns: Vec<Slot>) -> Result<(), SqlError> {
@@ -84,7 +111,10 @@ impl Scope {
             if !name.is_empty() { self.aliased.insert(r.name.name.clone(), name.clone()); }
         }
         self.visible = (0..columns.len()).collect();
-        if !name.is_empty() { self.names.insert(name, self.visible.clone()); }
+        if !name.is_empty() {
+            self.rows.insert(name.clone(), Whole { kind: RowKind::Record, present: None });
+            self.names.insert(name, self.visible.clone());
+        }
         self.columns = columns;
         Ok(())
     }
@@ -99,6 +129,7 @@ impl Scope {
         for name in names {
             scope.names.remove(&name);
             scope.relations.remove(&name);
+            scope.rows.remove(&name);
             scope.hidden.insert(name.clone(), (name, false));
         }
         scope
@@ -122,6 +153,9 @@ impl Scope {
                 }
             }
             if let Some(r) = rhs.relations.get(&name) { self.relations.insert(name.clone(), *r); }
+            if let Some(w) = rhs.rows.get(&name) {
+                self.rows.insert(name.clone(), Whole { kind: w.kind, present: w.present.map(shift) });
+            }
             self.names.insert(name, slots.into_iter().map(shift).collect());
         }
         for (name, schema, slots) in rhs.twins {
@@ -153,7 +187,36 @@ impl Scope {
     /// holding `None` if that schema does not exist; it then matches only an
     /// unaliased relation of that schema.
     pub fn entry(&self, schema: Option<Option<u32>>, table: &str, at: usize) -> Result<Option<Vec<usize>>, SqlError> {
-        let local = match schema {
+        if let Some(local) = self.local_entry(schema, table, at)? { return Ok(Some(local)); }
+        match &self.outer {
+            Some(outer) => {
+                let offset = self.columns.len().saturating_sub(outer.columns.len());
+                Ok(outer.entry(schema, table, at)?.map(|v| v.into_iter().map(|i| offset.saturating_add(i)).collect()))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// [`Scope::entry`] with the entry's value as a whole row.
+    pub fn whole(&self, schema: Option<Option<u32>>, table: &str, at: usize) -> Result<Option<(Vec<usize>, Whole)>, SqlError> {
+        if let Some(slots) = self.local_entry(schema, table, at)? {
+            // A second relation of a taken name has only its slots to go by.
+            let whole = match self.rows.get(table) {
+                Some(w) if self.names.get(table) == Some(&slots) => *w,
+                _ => Whole { kind: slots.first().and_then(|&i| self.columns.get(i)).and_then(|c| c.origin)
+                    .map_or(RowKind::Record, |(oid, _)| RowKind::Table(system::relations::row_type(oid))), present: None },
+            };
+            return Ok(Some((slots, whole)));
+        }
+        let Some(outer) = &self.outer else { return Ok(None); };
+        let offset = self.columns.len().saturating_sub(outer.columns.len());
+        let shift = |i: usize| offset.saturating_add(i);
+        Ok(outer.whole(schema, table, at)?.map(|(slots, w)|
+            (slots.into_iter().map(shift).collect(), Whole { kind: w.kind, present: w.present.map(shift) })))
+    }
+
+    fn local_entry(&self, schema: Option<Option<u32>>, table: &str, at: usize) -> Result<Option<Vec<usize>>, SqlError> {
+        Ok(match schema {
             None if self.ambiguous.contains(table) => return Err(SqlError::at("42P09",
                 format!("table reference \"{}\" is ambiguous", table), at)),
             None => self.names.get(table).cloned(),
@@ -166,15 +229,27 @@ impl Scope {
                 }
                 found
             }
-        };
-        if local.is_some() { return Ok(local); }
-        match &self.outer {
-            Some(outer) => {
-                let offset = self.columns.len().saturating_sub(outer.columns.len());
-                Ok(outer.entry(schema, table, at)?.map(|v| v.into_iter().map(|i| offset.saturating_add(i)).collect()))
+        })
+    }
+
+    /// A hidden slot that says whether an outer join padded the FROM items
+    /// `names`, for those whose whole row would otherwise be a row of NULLs.
+    fn mark(&mut self, names: &[String]) -> bool {
+        let slot = self.columns.len();
+        let mut used = false;
+        for name in names {
+            if let Some(w) = self.rows.get_mut(name) {
+                if w.present.is_none() && !matches!(w.kind, RowKind::Scalar) {
+                    w.present = Some(slot);
+                    used = true;
+                }
             }
-            None => Ok(None),
         }
+        if used {
+            self.columns.push(Slot { wire: None, name: "\0present".to_string(), table: String::new(),
+                ty: Type::Bool, typmod: -1, origin: None });
+        }
+        used
     }
 
     /// PostgreSQL's errorMissingRTE for a reference to `table` that matched
@@ -272,14 +347,19 @@ impl Source {
             let mut columns = Vec::new();
             for e in std::iter::once(expr).chain(r.rows_from.iter()) {
                 let alias = if r.rows_from.is_empty() { name.clone() } else { column_name(e) };
-                let (func,mut cols) = srf::bind(engine,hidden,e,&alias)?;
+                let definitions: Vec<_> = if r.rows_from.is_empty() {
+                    r.columns.iter().cloned().zip(r.column_types.iter().cloned()).collect()
+                } else { Vec::new() };
+                let (func,mut cols) = srf::bind(engine,hidden,e,&alias,&definitions)?;
                 f.parts.push((func,cols.len()));
                 for c in &mut cols { c.table = name.clone(); }
                 columns.extend(cols);
             }
             if *ord { columns.push(Slot { wire: None, name:"ordinality".to_string(),table:name.clone(),ty:Type::Int8,typmod:-1,origin:None }); }
+            let kind = srf::row_kind(&f.parts);
             let mut scope = Scope::default();
-            scope.add(name,r,columns)?;
+            scope.add(name.clone(),r,columns)?;
+            scope.set_kind(&name, kind);
             return Ok((scope,Source::Function(f)));
         }
         if let Some(s) = &r.derived {
@@ -401,7 +481,13 @@ struct Step {
     right_width: usize,
     on: Option<Bound>,
     pairs: Vec<(Bound, Bound, bool)>,
+    /// The sides that have a presence slot, in the order [`Scope::mark`] added them.
+    marks: Vec<Side>,
 }
+
+/// An input of a join.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Side { Left, Right }
 
 fn sides(b: &Bound,width: usize) -> u8 {
     if let Kind::Column(i) = b.kind { return if i < width { 1 } else { 2 }; }
@@ -412,13 +498,30 @@ impl Step {
     fn bind(engine: &Engine, scope: &mut Scope, outer: Option<&Scope>, rhs: Scope, right: Source, join: &sql::Join) -> Result<Step, SqlError> {
         let mut step = Step {
             kind: join.kind, right, left_width: scope.columns.len(),
-            right_width: rhs.columns.len(), on: None, pairs: Vec::new(),
+            right_width: rhs.columns.len(), on: None, pairs: Vec::new(), marks: Vec::new(),
         };
         let left = scope.visible.clone();
         let right: Vec<usize> = (0..rhs.columns.len()).map(|i| i.saturating_add(step.left_width)).collect();
+        let before: Vec<String> = scope.names.keys().cloned().collect();
+        let added: Vec<String> = rhs.names.keys().cloned().collect();
         scope.append(rhs)?;
+        step.merge(engine, scope, outer, &left, &right, join)?;
+        // The presence slots follow the merged USING columns.
+        for (side, padded, names) in [
+            (Side::Left, matches!(join.kind, JoinKind::Right | JoinKind::Full), &before),
+            (Side::Right, matches!(join.kind, JoinKind::Left | JoinKind::Full), &added),
+        ] {
+            if padded && scope.mark(names) { step.marks.push(side); }
+        }
+        Ok(step)
+    }
+
+    /// Bind the join condition and, for USING, the columns it merges.
+    fn merge(&mut self, engine: &Engine, scope: &mut Scope, outer: Option<&Scope>, left: &[usize], right: &[usize],
+        join: &sql::Join) -> Result<(), SqlError> {
+        let step = self;
         let names: Vec<String> = match &join.condition {
-            JoinCondition::Cross => return Ok(step),
+            JoinCondition::Cross => return Ok(()),
             JoinCondition::On(e) => {
                 let mut on_scope = scope.clone();
                 on_scope.enclose(outer, None);
@@ -436,12 +539,12 @@ impl Step {
                 }) {
                     return Err(SqlError::new("0A000","FULL JOIN is only supported with merge-joinable or hash-joinable join conditions".to_string()));
                 }
-                return Ok(step);
+                return Ok(());
             }
             JoinCondition::Using(ids) => ids.iter().map(|id| id.name.clone()).collect(),
             JoinCondition::Natural => {
                 let mut names = Vec::new();
-                for &i in &left {
+                for &i in left {
                     if let Some(c) = scope.columns.get(i) {
                         if right.iter().any(|&k| scope.columns.get(k).map_or(false, |r| r.name == c.name)) {
                             names.push(c.name.clone());
@@ -454,8 +557,8 @@ impl Step {
         let mut used = BTreeSet::new();
         let mut visible = Vec::new();
         for name in names {
-            let a = scope.using(&left, &name, "left")?;
-            let b = scope.using(&right, &name, "right")?;
+            let a = scope.using(left, &name, "left")?;
+            let b = scope.using(right, &name, "right")?;
             if !used.insert(a) {
                 return Err(SqlError::new(codes::DUPLICATE_COLUMN,
                     format!("column name \"{}\" appears more than once in USING clause", name)));
@@ -482,7 +585,7 @@ impl Step {
         }
         visible.extend(scope.visible.iter().copied().filter(|i| !used.contains(i)));
         scope.visible = visible;
-        Ok(step)
+        Ok(())
     }
 
     /// A direct equality can drive the right relation. Keep the full
@@ -542,22 +645,23 @@ impl Step {
                     engine.engine.check_cancel()?;
                     let mut joined = row.clone();
                     joined.extend(access::fetch(&tx, table, tid)?);
-                    if let Some(r) = self.combine(engine, outer, joined, false)? { engine.charge(&r)?; output.push(r); }
+                    if let Some(r) = self.combine(engine, outer, joined, None)? { engine.charge(&r)?; output.push(r); }
                     Ok(true)
                 })?;
             }
             if self.kind == JoinKind::Left && output.len() == start {
                 let mut padded = row.clone();
                 padded.extend(std::iter::repeat(Value::Null).take(self.right_width));
-                if let Some(r) = self.combine(engine, outer, padded, true)? { engine.charge(&r)?; output.push(r); }
+                if let Some(r) = self.combine(engine, outer, padded, Some(Side::Right))? { engine.charge(&r)?; output.push(r); }
             }
         }
         Ok(output)
     }
 
-    /// A padded row has already failed the match test and only needs the merged columns.
-    fn combine(&self, engine: &Execution, outer: &[Value], mut row: Row, padded: bool) -> Result<Option<Row>, SqlError> {
-        if !padded {
+    /// A padded row has already failed the match test and only needs the merged
+    /// and presence columns. `padded` is the side that is all NULLs.
+    fn combine(&self, engine: &Execution, outer: &[Value], mut row: Row, padded: Option<Side>) -> Result<Option<Row>, SqlError> {
+        if padded.is_none() {
             if let Some(on) = &self.on {
                 let width = row.len();
                 row.extend_from_slice(outer);
@@ -568,9 +672,10 @@ impl Step {
         for (a, b, merge) in &self.pairs {
             let x = eval(engine, a, &row, &[])?;
             let y = eval(engine, b, &row, &[])?;
-            if !padded && types::compare(&x, &y)? != Some(Ordering::Equal) { return Ok(None); }
+            if padded.is_none() && types::compare(&x, &y)? != Some(Ordering::Equal) { return Ok(None); }
             if *merge { row.push(if x.is_null() { y } else { x }); }
         }
+        for side in &self.marks { row.push(Value::Bool(padded != Some(*side))); }
         Ok(Some(row))
     }
 
@@ -583,7 +688,7 @@ impl Step {
                 engine.engine.check_cancel()?;
                 let mut row = a.clone();
                 row.extend_from_slice(b);
-                if let Some(row) = self.combine(engine, outer, row, false)? {
+                if let Some(row) = self.combine(engine, outer, row, None)? {
                     found = true;
                     *hit = true;
                     engine.charge(&row)?;
@@ -593,7 +698,7 @@ impl Step {
             if !found && matches!(self.kind, JoinKind::Left | JoinKind::Full) {
                 let mut row = a.clone();
                 row.extend(std::iter::repeat(Value::Null).take(self.right_width));
-                if let Some(row) = self.combine(engine, outer, row, true)? { engine.charge(&row)?; output.push(row); }
+                if let Some(row) = self.combine(engine, outer, row, Some(Side::Right))? { engine.charge(&row)?; output.push(row); }
             }
         }
         if matches!(self.kind, JoinKind::Right | JoinKind::Full) {
@@ -601,7 +706,7 @@ impl Step {
                 if !hit {
                     let mut row = vec![Value::Null; self.left_width];
                     row.extend_from_slice(b);
-                    if let Some(row) = self.combine(engine, outer, row, true)? { engine.charge(&row)?; output.push(row); }
+                    if let Some(row) = self.combine(engine, outer, row, Some(Side::Left))? { engine.charge(&row)?; output.push(row); }
                 }
             }
         }
@@ -644,7 +749,7 @@ impl Input {
         let mut row = parts.next().ok_or_else(no_transaction)?.1.clone();
         for step in &self.steps {
             row.extend_from_slice(&parts.next().ok_or_else(no_transaction)?.1);
-            let Some(joined) = step.combine(engine,outer,row,false)? else { return Ok(None); };
+            let Some(joined) = step.combine(engine,outer,row,None)? else { return Ok(None); };
             row = joined;
         }
         Ok(Some(row))
@@ -682,7 +787,7 @@ impl Input {
                             if !keep(at,&right)? { return Ok(true); }
                             let mut joined = row.clone();
                             joined.extend_from_slice(&right);
-                            if let Some(r) = step.combine(e,outer,joined,false)? {
+                            if let Some(r) = step.combine(e,outer,joined,None)? {
                                 e.charge(&r)?;
                                 let mut p = parts.clone();
                                 p.push((tid,right));
@@ -699,7 +804,7 @@ impl Input {
                             db.check_cancel()?;
                             let mut joined = row.clone();
                             joined.extend_from_slice(values);
-                            if let Some(r) = step.combine(e,outer,joined,false)? {
+                            if let Some(r) = step.combine(e,outer,joined,None)? {
                                 e.charge(&r)?;
                                 let mut p = parts.clone();
                                 p.push((*tid,values.clone()));

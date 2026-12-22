@@ -55,7 +55,7 @@ fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
 
 pub(super) fn check(table: &Table, expr: &sql::Expr) -> Result<Bound,SqlError> {
     let name = QualifiedName { name:table.name.clone(),schema:None,position:0 };
-    let r = sql::TableRef { lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
+    let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
     let scope = Scope::table(table,&r)?;
     let mut binder = Binder::new(Some(&scope),"check constraint");
     let b = binder.bind(expr)?;

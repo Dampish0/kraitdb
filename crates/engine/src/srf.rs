@@ -9,6 +9,8 @@ pub(super) struct Function {
     pub args: Vec<Bound>,
     pub name: String,
     pub user: Option<Bound>,
+    /// The columns JSON fills, for the functions that make rows of it.
+    pub record: Vec<rows::Field>,
 }
 
 pub fn supported(name: &str) -> bool {
@@ -18,7 +20,22 @@ pub fn supported(name: &str) -> bool {
         "jsonb_array_elements" | "jsonb_array_elements_text")
 }
 
-pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str)
+/// The value a FROM item of functions has where its name stands for it.
+pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
+    match parts {
+        [(f,n)] => match f.name.as_str() {
+            "json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset" => join::RowKind::Record,
+            "json_populate_record" | "jsonb_populate_record" | "json_populate_recordset" | "jsonb_populate_recordset" =>
+                join::RowKind::Table(f.args.first().map_or(2249,|a| a.ty.oid())),
+            _ if *n == 1 => join::RowKind::Scalar,
+            _ => join::RowKind::Record,
+        },
+        _ => join::RowKind::Record,
+    }
+}
+
+/// `definitions` are the names and types of the FROM item's column definition list.
+pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, definitions: &[(sql::Ident,sql::TypeName)])
     -> Result<(Function,Vec<join::Slot>),SqlError> {
     let (name,args) = match &expr.kind {
         ExprKind::Function { name,args,star:false,distinct:false } => (name,args),
@@ -27,12 +44,58 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str)
     let mut b = Binder::query(db,Some(scope),"functions in FROM");
     let mut values = Vec::new();
     for a in args { values.push(b.bind(a)?); }
+    let untyped = matches!(name.as_str(),"json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset");
+    if untyped && values.len() == 1 {
+        if definitions.is_empty() {
+            return Err(SqlError::at("42601","a column definition list is required for functions returning \"record\"".to_string(),expr.position));
+        }
+        return record_function(db,&mut b,name,values,definitions,alias,expr.position);
+    }
+    if let Some((first,_)) = definitions.first() {
+        let message = if matches!(name.as_str(),"json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text") {
+            "a column definition list is redundant for a function with OUT parameters"
+        } else { "a column definition list is only allowed for functions returning \"record\"" };
+        return Err(SqlError::at("42601",message.to_string(),first.position));
+    }
+    if matches!(name.as_str(),"json_populate_record" | "jsonb_populate_record" | "json_populate_recordset"
+        | "jsonb_populate_recordset") && matches!(values.len(),2 | 3) {
+        return record_function(db,&mut b,name,values,definitions,alias,expr.position);
+    }
     if db.user_call(name,&values)? {
         let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
         let columns = db.function_columns(&call,alias)?;
         return Ok((Function::user(call,expr.position),columns));
     }
     resolve(&mut b,name,values,alias,expr.position)
+}
+
+/// `json[b]_to_record(set)` and `json[b]_populate_record(set)`.
+fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,definitions: &[(sql::Ident,sql::TypeName)],
+    alias: &str,pos: usize) -> Result<(Function,Vec<join::Slot>),SqlError> {
+    let populate = name.contains("populate");
+    let record = if populate {
+        let base = values.first().map_or(Type::Unknown,|a| a.ty);
+        db.row_columns(base.oid()).filter(|_| matches!(base,Type::Named(_))).ok_or_else(||
+            SqlError::new("42804",format!("first argument of {} must be a row type",name)))?
+    } else {
+        definitions.iter().map(|(id,ty)| {
+            let (ty,modifier,domain) = db.expression_type(ty)?;
+            Ok(rows::Field { name: id.name.clone(),ty,modifier,domain })
+        }).collect::<Result<Vec<_>,SqlError>>()?
+    };
+    let json = if name.starts_with("jsonb") { Type::Jsonb } else { Type::Json };
+    let mut args = Vec::new();
+    for (i,a) in values.into_iter().enumerate() {
+        args.push(match (populate,i) {
+            (true,0) => a,
+            (true,2) => b.coerce_implicit(a,Type::Bool)?,
+            _ => b.coerce_implicit(a,json)?,
+        });
+    }
+    let columns = record.iter().map(|f| join::Slot { wire: None, name: f.name.clone(), table: alias.to_string(), ty: f.ty,
+        typmod: f.modifier.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(4)).unwrap_or(-1), origin: None,
+    }).collect();
+    Ok((Function { pos,name: name.to_string(),args,user:None,record },columns))
 }
 
 pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,pos: usize)
@@ -83,12 +146,12 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         name: name.to_string(), table: alias.to_string(), ty, typmod: -1, origin: None,
     };
     let columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
-    Ok((Function { pos,name: name.to_string(),args,user:None },columns))
+    Ok((Function { pos,name: name.to_string(),args,user:None,record:Vec::new() },columns))
 }
 
 impl Function {
     pub fn user(call: Bound,pos: usize) -> Function {
-        Function { pos, name:String::new(), args:Vec::new(), user:Some(call) }
+        Function { pos, name:String::new(), args:Vec::new(), user:Some(call), record:Vec::new() }
     }
 
     pub fn arguments(&self) -> &[Bound] {
@@ -96,6 +159,33 @@ impl Function {
             Some(Bound { kind: Kind::User(_,args), .. }) => args,
             _ => &self.args,
         }
+    }
+
+    /// The rows JSON makes. These functions aren't strict: a NULL document
+    /// gives one row of the base value, or no rows of a set.
+    fn record_rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
+        let db = engine.engine;
+        let populate = self.name.contains("populate");
+        let mut args = Vec::new();
+        for b in &self.args { args.push(eval(engine,b,outer,finished)?); }
+        let base = match args.first() { Some(Value::Record(_,parts,_)) if populate => Some(parts.as_slice()), _ => None };
+        let doc = match args.get(usize::from(populate)) {
+            Some(Value::Json(j)) => Some(j.clone()),
+            Some(Value::Jsonb(j)) => Some(json::Json::parse(&j.to_string())?),
+            _ => None,
+        };
+        let set = self.name.ends_with("set");
+        let Some(doc) = doc else {
+            let row = |i: usize| base.and_then(|b| b.get(i)).map_or(Value::Null,|p| p.1.clone());
+            return Ok(if set { Vec::new() } else { vec![(0..self.record.len()).map(row).collect()] });
+        };
+        let docs = if set { rows::recordset(&self.name,&doc)? } else { vec![doc] };
+        let mut out = Vec::new();
+        for doc in &docs {
+            db.check_cancel()?;
+            out.push(db.populate_row(doc,&self.record,base)?);
+        }
+        Ok(out)
     }
 
     pub fn can_call(&self) -> bool {
@@ -107,6 +197,10 @@ impl Function {
             return engine.engine.function_rows(engine,call,outer,finished);
         }
         use Value::*;
+        if matches!(self.name.as_str(),"json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset"
+            | "json_populate_record" | "jsonb_populate_record" | "json_populate_recordset" | "jsonb_populate_recordset") {
+            return self.record_rows(engine,outer,finished);
+        }
         let mut args = Vec::new();
         for b in &self.args {
             let v = eval(engine,b,outer,finished)?;

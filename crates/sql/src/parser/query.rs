@@ -29,7 +29,13 @@ impl<'a> Parser<'a> {
             }
             let wildcard = self.peek_n(n).kind == TokenKind::Dot
                 && self.peek_n(n.saturating_add(1)).kind == TokenKind::Op(String::from("*"));
-            if wildcard && (quoted || !is_reserved(&text)) {
+            let after = self.peek_n(n.saturating_add(2)).kind.clone();
+            let continued = match &after {
+                TokenKind::Op(_) | TokenKind::DoubleColon | TokenKind::LBracket => true,
+                TokenKind::Word { text, quoted: false } => matches!(text.as_str(), "is" | "isnull" | "notnull"),
+                _ => false,
+            };
+            if wildcard && !continued && (quoted || !is_reserved(&text)) {
                 let mut parts = Vec::new();
                 for _ in 0..n.saturating_add(2) {
                     if let TokenKind::Word { text, .. } = self.bump().kind { parts.push(text); }
@@ -101,13 +107,36 @@ impl<'a> Parser<'a> {
                 _ => None,
             }
         };
+        let mut column_types = Vec::new();
         let columns = if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
-            self.name_list()?
+            if function.is_some() && self.typed_columns() {
+                self.column_definitions(&mut column_types)?
+            } else {
+                self.name_list()?
+            }
         } else {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, derived, function })
+        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function })
+    }
+
+    /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.
+    fn typed_columns(&mut self) -> bool {
+        matches!(self.peek_n(1).kind, TokenKind::Word { .. })
+            && !matches!(self.peek_n(2).kind, TokenKind::Comma | TokenKind::RParen)
+    }
+
+    fn column_definitions(&mut self, types: &mut Vec<TypeName>) -> Result<Vec<Ident>, SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut names = Vec::new();
+        loop {
+            names.push(self.col_id()?);
+            types.push(self.type_name()?);
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok(names)
     }
 
     pub(super) fn from_item(&mut self) -> Result<FromItem, SqlError> {

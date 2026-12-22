@@ -1,0 +1,700 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP VIEW IF EXISTS jr_v;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+DROP TABLE IF EXISTS jr_t, jr_u;
+--
+notice: NOTICE 00000 table "jr_t" does not exist, skipping
+notice: NOTICE 00000 table "jr_u" does not exist, skipping
+tag: DROP TABLE
+
+=== #3 (line 4)
+DROP TYPE IF EXISTS jr_c;
+--
+notice: NOTICE 00000 type "jr_c" does not exist, skipping
+tag: DROP TYPE
+
+=== #4 (line 5)
+DROP DOMAIN IF EXISTS jr_d;
+--
+notice: NOTICE 00000 type "jr_d" does not exist, skipping
+tag: DROP DOMAIN
+
+=== #5 (line 6)
+CREATE TABLE jr_t (a int, b text, c timestamp);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+INSERT INTO jr_t VALUES (1, 'x y', '2024-03-02 1:2'), (2, NULL, NULL);
+--
+tag: INSERT 0 2
+
+=== #7 (line 8)
+CREATE TABLE jr_u (id int, v varchar(5));
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+INSERT INTO jr_u VALUES (1, 'one');
+--
+tag: INSERT 0 1
+
+=== #9 (line 10)
+CREATE TYPE jr_c AS (p int, q text);
+--
+tag: CREATE TYPE
+
+=== #10 (line 11)
+CREATE DOMAIN jr_d AS int CHECK (VALUE > 0);
+--
+tag: CREATE DOMAIN
+
+=== #11 (line 13)
+SELECT row_to_json(t) FROM jr_t t ORDER BY a;
+--
+columns: row_to_json (? 114)
+row: "{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}"
+row: "{\"a\":2,\"b\":null,\"c\":null}"
+tag: SELECT 2
+
+=== #12 (line 14)
+SELECT row_to_json(t, true) FROM jr_t t WHERE a = 1;
+--
+columns: row_to_json (? 114)
+row: "{\"a\":1,\n \"b\":\"x y\",\n \"c\":\"2024-03-02T01:02:00\"}"
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT to_json(t), to_jsonb(t.*) FROM jr_t t ORDER BY a;
+--
+columns: to_json (? 114) | to_jsonb (? 3802)
+row: "{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}" | "{\"a\": 1, \"b\": \"x y\", \"c\": \"2024-03-02T01:02:00\"}"
+row: "{\"a\":2,\"b\":null,\"c\":null}" | "{\"a\": 2, \"b\": null, \"c\": null}"
+tag: SELECT 2
+
+=== #14 (line 16)
+SELECT row_to_json(x) FROM (SELECT a, b AS "A b", a AS "A b", NULL AS n, 's"\' AS q FROM jr_t WHERE a = 1) x;
+--
+columns: row_to_json (? 114)
+row: "{\"a\":1,\"A b\":\"x y\",\"A b\":1,\"n\":null,\"q\":\"s\\\"\\\\\"}"
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT row_to_json(v) FROM (VALUES (1, 2)) v(p, q);
+--
+columns: row_to_json (? 114)
+row: "{\"p\":1,\"q\":2}"
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT row_to_json(x) FROM jr_t AS x(p) ORDER BY p;
+--
+columns: row_to_json (? 114)
+row: "{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}"
+row: "{\"a\":2,\"b\":null,\"c\":null}"
+tag: SELECT 2
+
+=== #17 (line 19)
+SELECT row_to_json(row(1, '2024-03-02 1:2'::timestamp));
+--
+columns: row_to_json (? 114)
+row: "{\"f1\":1,\"f2\":\"2024-03-02T01:02:00\"}"
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT row_to_json(row(1, row(2, ARRAY[row(3, 'a')]), '{"z":1}'::json, '{"y": [1,2]}'::jsonb), true);
+--
+columns: row_to_json (? 114)
+row: "{\"f1\":1,\n \"f2\":{\"f1\":2,\"f2\":[{\"f1\":3,\"f2\":\"a\"}]},\n \"f3\":{\"z\":1},\n \"f4\":{\"y\": [1, 2]}}"
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT row_to_json(row(ARRAY[1, 2], ARRAY[]::int[], NULL, 'NaN'::numeric, true, false), true);
+--
+columns: row_to_json (? 114)
+row: "{\"f1\":[1,2],\n \"f2\":[],\n \"f3\":null,\n \"f4\":\"NaN\",\n \"f5\":true,\n \"f6\":false}"
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT to_json(ARRAY[ARRAY[1, 2], ARRAY[3, 4]]), to_jsonb(ARRAY[ARRAY[1, 2], ARRAY[3, 4]]);
+--
+columns: to_json (? 114) | to_jsonb (? 3802)
+row: [[1,2],[3,4]] | [[1, 2], [3, 4]]
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT array_to_json(ARRAY[1, 2, NULL]), array_to_json(ARRAY[1, 2], true);
+--
+columns: array_to_json (? 114) | array_to_json (? 114)
+row: [1,2,null] | "[1,\n 2]"
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT array_to_json(ARRAY[ARRAY[1, 2], ARRAY[3, 4]], true);
+--
+columns: array_to_json (? 114)
+row: "[[1,2],\n [3,4]]"
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT array_to_json(ARRAY(SELECT t FROM jr_t t ORDER BY a), true);
+--
+columns: array_to_json (? 114)
+row: "[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"},\n {\"a\":2,\"b\":null,\"c\":null}]"
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT array_to_json(ARRAY[row(1, 2), row(3, 4)], false);
+--
+columns: array_to_json (? 114)
+row: "[{\"f1\":1,\"f2\":2},{\"f1\":3,\"f2\":4}]"
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT to_json('NaN'::float8), to_json('Infinity'::numeric), to_json(1.50), to_json('-infinity'::float4), to_json(true);
+--
+columns: to_json (? 114) | to_json (? 114) | to_json (? 114) | to_json (? 114) | to_json (? 114)
+row: "\"NaN\"" | "\"Infinity\"" | 1.50 | "\"-Infinity\"" | true
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT to_json(NULL::int), to_json(ARRAY[]::int[]), array_to_json(NULL::int[]);
+--
+columns: to_json (? 114) | to_json (? 114) | array_to_json (? 114)
+row: NULL | [] | NULL
+tag: SELECT 1
+
+=== #27 (line 29)
+SELECT to_jsonb('2024-01-01 00:00:00+00'::timestamptz);
+--
+columns: to_jsonb (? 3802)
+row: "\"2024-01-01T00:00:00+00:00\""
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT to_json(row(1, 'x')::jr_c), row_to_json(row(1, 'x')::jr_c), to_json(1::jr_d);
+--
+columns: to_json (? 114) | row_to_json (? 114) | to_json (? 114)
+row: "{\"p\":1,\"q\":\"x\"}" | "{\"p\":1,\"q\":\"x\"}" | 1
+tag: SELECT 1
+
+=== #29 (line 31)
+SET datestyle = 'sql, dmy';
+--
+tag: SET
+
+=== #30 (line 32)
+SELECT to_json(ARRAY['2024-03-02'::date]), row_to_json(row('2024-03-02'::date, '2024-03-02 01:02:03+00'::timestamptz, '1 day'::interval, '\x01'::bytea));
+--
+columns: to_json (? 114) | row_to_json (? 114)
+row: "[\"2024-03-02\"]" | "{\"f1\":\"2024-03-02\",\"f2\":\"2024-03-02T01:02:03+00:00\",\"f3\":\"1 day\",\"f4\":\"\\\\x01\"}"
+tag: SELECT 1
+
+=== #31 (line 33)
+RESET datestyle;
+--
+tag: RESET
+
+=== #32 (line 34)
+CREATE VIEW jr_v AS SELECT row_to_json(t) AS r, t.* FROM jr_t t;
+--
+tag: CREATE VIEW
+
+=== #33 (line 35)
+SELECT r FROM jr_v ORDER BY a;
+--
+columns: r (? 114)
+row: "{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}"
+row: "{\"a\":2,\"b\":null,\"c\":null}"
+tag: SELECT 2
+
+=== #34 (line 36)
+SELECT row_to_json(g) FROM generate_series(1, 2) g;
+--
+ERROR 42883 function row_to_json(integer) does not exist [position 8]
+
+=== #35 (line 37)
+SELECT row_to_json(1);
+--
+ERROR 42883 function row_to_json(integer) does not exist [position 8]
+
+=== #36 (line 38)
+SELECT row_to_json('(1,2)');
+--
+ERROR 0A000 input of anonymous composite types is not implemented [position 20]
+
+=== #37 (line 39)
+SELECT array_to_json(1);
+--
+ERROR 42883 function array_to_json(integer) does not exist [position 8]
+
+=== #38 (line 40)
+SELECT row_to_json(row(1), 2);
+--
+ERROR 42883 function row_to_json(record, integer) does not exist [position 8]
+
+=== #39 (line 41)
+SELECT to_json('x');
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #40 (line 42)
+SELECT to_json(g) FROM generate_series(1, 1) g;
+--
+columns: to_json (? 114)
+row: 1
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT json_agg(x) FROM (SELECT a, b FROM jr_t ORDER BY a) x;
+--
+columns: json_agg (? 114)
+row: "[{\"a\":1,\"b\":\"x y\"}, \n {\"a\":2,\"b\":null}]"
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT json_agg(t ORDER BY a DESC) FROM jr_t t;
+--
+columns: json_agg (? 114)
+row: "[{\"a\":2,\"b\":null,\"c\":null}, \n {\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}]"
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT jsonb_agg(t ORDER BY a) FROM jr_t t;
+--
+columns: jsonb_agg (? 3802)
+row: "[{\"a\": 1, \"b\": \"x y\", \"c\": \"2024-03-02T01:02:00\"}, {\"a\": 2, \"b\": null, \"c\": null}]"
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT json_agg(t.*) FILTER (WHERE a > 5), coalesce(json_agg(t) FILTER (WHERE a > 1), '[]') FROM jr_t t;
+--
+columns: json_agg (? 114) | coalesce (? 114)
+row: NULL | "[{\"a\":2,\"b\":null,\"c\":null}]"
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT json_agg(DISTINCT t) FROM jr_t t;
+--
+columns: json_agg (? 114)
+row: "[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \n {\"a\":2,\"b\":null,\"c\":null}]"
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT json_agg(t.b ORDER BY a) FROM jr_t t;
+--
+columns: json_agg (? 114)
+row: "[\"x y\", null]"
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT json_agg(ARRAY[a, a] ORDER BY a) FROM jr_t;
+--
+columns: json_agg (? 114)
+row: "[[1,1], \n [2,2]]"
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT json_agg(v) FROM (VALUES (NULL::int[]), (ARRAY[1]), (NULL), (ARRAY[2])) g(v);
+--
+columns: json_agg (? 114)
+row: "[null, \n [1], null, \n [2]]"
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT json_agg(v) FROM (VALUES ('{"a":1}'::json), ('[2]')) g(v);
+--
+columns: json_agg (? 114)
+row: "[{\"a\":1}, [2]]"
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT json_agg(v) FROM (VALUES (row(1, 'x')::jr_c), (NULL), (row(2, 'y')::jr_c)) g(v);
+--
+columns: json_agg (? 114)
+row: "[{\"p\":1,\"q\":\"x\"}, null, \n {\"p\":2,\"q\":\"y\"}]"
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT json_agg(t) OVER () FROM jr_t t;
+--
+columns: json_agg (? 114)
+row: "[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \n {\"a\":2,\"b\":null,\"c\":null}]"
+row: "[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \n {\"a\":2,\"b\":null,\"c\":null}]"
+tag: SELECT 2
+
+=== #52 (line 55)
+SELECT json_agg(x) FROM (SELECT NULL::int AS a) x;
+--
+columns: json_agg (? 114)
+row: "[{\"a\":null}]"
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT json_agg(t) FROM jr_t t WHERE false;
+--
+columns: json_agg (? 114)
+row: NULL
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT json_object_agg(a, t ORDER BY a) FROM jr_t t;
+--
+columns: json_object_agg (? 114)
+row: "{ \"1\" : {\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \"2\" : {\"a\":2,\"b\":null,\"c\":null} }"
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT jsonb_object_agg(a, t ORDER BY a) FROM jr_t t;
+--
+columns: jsonb_object_agg (? 3802)
+row: "{\"1\": {\"a\": 1, \"b\": \"x y\", \"c\": \"2024-03-02T01:02:00\"}, \"2\": {\"a\": 2, \"b\": null, \"c\": null}}"
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT json_object_agg(t, 1) FROM jr_t t;
+--
+ERROR 22023 key value must be scalar, not array, composite, or json
+
+=== #57 (line 60)
+SELECT json_build_object('a', t, 'b', ARRAY[t]) FROM jr_t t WHERE a = 1;
+--
+columns: json_build_object (? 114)
+row: "{\"a\" : {\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \"b\" : [{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}]}"
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT jsonb_build_object('a', t, 'b', ARRAY[t]) FROM jr_t t WHERE a = 1;
+--
+columns: jsonb_build_object (? 3802)
+row: "{\"a\": {\"a\": 1, \"b\": \"x y\", \"c\": \"2024-03-02T01:02:00\"}, \"b\": [{\"a\": 1, \"b\": \"x y\", \"c\": \"2024-03-02T01:02:00\"}]}"
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT json_build_array(t, row(1, 2), ARRAY['a']) FROM jr_t t WHERE a = 1;
+--
+columns: json_build_array (? 114)
+row: "[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, {\"f1\":1,\"f2\":2}, [\"a\"]]"
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT json_build_object(ARRAY[1], 1);
+--
+ERROR 22023 key value must be scalar, not array, composite, or json
+
+=== #61 (line 64)
+SELECT u.id, json_agg(t ORDER BY t.a) FROM jr_u u JOIN jr_t t ON true GROUP BY u.id;
+--
+columns: id (int4 23) | json_agg (? 114)
+row: 1 | "[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \n {\"a\":2,\"b\":null,\"c\":null}]"
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT u.id, k.kids FROM jr_u u LEFT JOIN LATERAL (SELECT coalesce(json_agg(t.a), '[]') AS kids FROM jr_t t WHERE t.a = u.id) k ON true;
+--
+columns: id (int4 23) | kids (? 114)
+row: 1 | [1]
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT u.id, row_to_json(c) FROM jr_u u LEFT JOIN LATERAL (SELECT u.v AS name) c ON true;
+--
+columns: id (int4 23) | row_to_json (? 114)
+row: 1 | "{\"name\":\"one\"}"
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT row_to_json(r) FROM (SELECT u.id, t AS first FROM jr_u u LEFT JOIN jr_t t ON t.a = 9) r;
+--
+columns: row_to_json (? 114)
+row: "{\"id\":1,\"first\":null}"
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT row_to_json(x) FROM (SELECT json_agg(t ORDER BY a) AS items, count(t) AS n FROM jr_t t) x;
+--
+columns: row_to_json (? 114)
+row: "{\"items\":[{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}, \n {\"a\":2,\"b\":null,\"c\":null}],\"n\":2}"
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT row_to_json(t) FROM jr_t t WHERE row_to_json(t)->>'a' = '1';
+--
+columns: row_to_json (? 114)
+row: "{\"a\":1,\"b\":\"x y\",\"c\":\"2024-03-02T01:02:00\"}"
+tag: SELECT 1
+
+=== #67 (line 71)
+SELECT * FROM json_populate_record(NULL::jr_t, '{"a":"7","b":[1,2],"z":3}');
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+row: 7 | [1,2] | NULL
+tag: SELECT 1
+
+=== #68 (line 72)
+SELECT * FROM json_populate_record(row(9, 'base', NULL)::jr_t, '{"a":8}');
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+row: 8 | base | NULL
+tag: SELECT 1
+
+=== #69 (line 73)
+SELECT * FROM jsonb_populate_record(NULL::jr_t, '{"a":null,"b":{"k":1}}');
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+row: NULL | "{\"k\": 1}" | NULL
+tag: SELECT 1
+
+=== #70 (line 74)
+SELECT * FROM json_populate_recordset(NULL::jr_t, '[{"a":1},{"b":"q"}]');
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+row: 1 | NULL | NULL
+row: NULL | q | NULL
+tag: SELECT 2
+
+=== #71 (line 75)
+SELECT * FROM jsonb_populate_recordset(NULL::jr_t, '[{"a":1},{"b":true,"c":"2024-01-01"}]');
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+row: 1 | NULL | NULL
+row: NULL | true | 2024-01-01 00:00:00
+tag: SELECT 2
+
+=== #72 (line 76)
+SELECT * FROM json_populate_record(NULL::jr_c, '{"p":1,"q":"r"}');
+--
+columns: p (int4 23) | q (text 25)
+row: 1 | r
+tag: SELECT 1
+
+=== #73 (line 77)
+SELECT json_populate_record(NULL::jr_t, '{"a":1}')::text;
+--
+columns: json_populate_record (text 25)
+row: "(1,,)"
+tag: SELECT 1
+
+=== #74 (line 78)
+SELECT (jsonb_populate_record(NULL::jr_c, '{"p":2}')).*;
+--
+columns: p (int4 23) | q (text 25)
+row: 2 | NULL
+tag: SELECT 1
+
+=== #75 (line 79)
+SELECT p, pg_typeof(p) FROM json_populate_record(NULL::jr_c, '{"p":1}') p;
+--
+columns: p (int4 23) | pg_typeof (? 2206)
+row: 1 | integer
+tag: SELECT 1
+
+=== #76 (line 80)
+SELECT * FROM json_to_record('{"a":1,"b":[1,2],"c":{"d":1},"e":"x"}') AS x(a int, b int[], c json, e text, z int);
+--
+columns: a (int4 23) | b (? 1007) | c (? 114) | e (text 25) | z (int4 23)
+row: 1 | {1,2} | "{\"d\":1}" | x | NULL
+tag: SELECT 1
+
+=== #77 (line 81)
+SELECT * FROM json_to_recordset('[{"a":1},{"a":2,"b":"z"}]') AS x(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | NULL
+row: 2 | z
+tag: SELECT 2
+
+=== #78 (line 82)
+SELECT * FROM jsonb_to_record('{"a":"2024-01-01","b":"{1,2}"}') AS x(a date, b int[]);
+--
+columns: a (date 1082) | b (? 1007)
+row: 2024-01-01 | {1,2}
+tag: SELECT 1
+
+=== #79 (line 83)
+SELECT * FROM jsonb_to_recordset('[{"a":1.5}]') AS x(a numeric(5,2));
+--
+columns: a (numeric 1700)
+row: 1.50
+tag: SELECT 1
+
+=== #80 (line 84)
+SELECT x, pg_typeof(x), row_to_json(x) FROM json_to_record('{"a":1}') AS x(a int);
+--
+columns: x (? 2249) | pg_typeof (? 2206) | row_to_json (? 114)
+row: "(1)" | record | "{\"a\":1}"
+tag: SELECT 1
+
+=== #81 (line 85)
+SELECT x::text, y::text, z::text, j, k, l, m, n FROM json_to_record('{"x":{"p":1,"q":"r"},"y":[{"p":2}],"z":"(3,s)","j":"abc","k":"{\"a\":1}","l":[[1,2],[3,4]],"m":true,"n":1.5}') AS r(x jr_c, y jr_c[], z jr_c, j json, k jsonb, l int[], m text, n text);
+--
+columns: x (text 25) | y (text 25) | z (text 25) | j (? 114) | k (? 3802) | l (? 1007) | m (text 25) | n (text 25)
+row: "(1,r)" | "{\"(2,)\"}" | "(3,s)" | "\"abc\"" | "\"{\\\"a\\\":1}\"" | {{1,2},{3,4}} | true | 1.5
+tag: SELECT 1
+
+=== #82 (line 86)
+SELECT * FROM json_to_record('{"A":1,"a":2,"a":3}') AS r(a int, "A" int);
+--
+columns: a (int4 23) | A (int4 23)
+row: 3 | 1
+tag: SELECT 1
+
+=== #83 (line 87)
+SELECT * FROM json_to_record(NULL) AS x(a int);
+--
+columns: a (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #84 (line 88)
+SELECT * FROM json_to_recordset(NULL) AS x(a int);
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #85 (line 89)
+SELECT * FROM json_populate_record(NULL::jr_t, NULL);
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+row: NULL | NULL | NULL
+tag: SELECT 1
+
+=== #86 (line 90)
+SELECT * FROM json_populate_recordset(NULL::jr_t, '[]');
+--
+columns: a (int4 23) | b (text 25) | c (timestamp 1114)
+tag: SELECT 0
+
+=== #87 (line 91)
+SELECT * FROM jsonb_to_record('{"v":"toolong"}') AS r(v varchar(3));
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #88 (line 92)
+SELECT * FROM json_to_record('{"a":[1,[2]]}') AS r(a int[]);
+--
+ERROR 22P02 invalid input syntax for type integer: "[2]"
+
+=== #89 (line 93)
+SELECT * FROM json_to_record('{"a":[[1],[2,3]]}') AS r(a int[]);
+--
+ERROR 22P02 malformed JSON array
+
+=== #90 (line 94)
+SELECT * FROM json_to_record('{"a":1}') AS r(a int[]);
+--
+ERROR 22P02 expected JSON array
+
+=== #91 (line 95)
+SELECT * FROM json_to_record('{"a":"zz"}') AS x(a int);
+--
+ERROR 22P02 invalid input syntax for type integer: "zz"
+
+=== #92 (line 96)
+SELECT * FROM json_to_record('{"a":-1}') AS r(a jr_d);
+--
+ERROR 23514 value for domain jr_d violates check constraint "jr_d_check"
+
+=== #93 (line 97)
+SELECT * FROM json_to_record('{"a":1}');
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #94 (line 98)
+SELECT * FROM json_to_record('[1]') AS x(a int);
+--
+ERROR 22023 cannot call populate_composite on an array
+
+=== #95 (line 99)
+SELECT * FROM json_to_record('1') AS x(a int);
+--
+ERROR 22023 cannot call populate_composite on a scalar
+
+=== #96 (line 100)
+SELECT * FROM json_to_recordset('{"a":1}') AS x(a int);
+--
+ERROR 22023 cannot call json_to_recordset on an object
+
+=== #97 (line 101)
+SELECT * FROM json_to_recordset('1') AS x(a int);
+--
+ERROR 22023 cannot call json_to_recordset on a scalar
+
+=== #98 (line 102)
+SELECT * FROM jsonb_to_recordset('{"a":1}') AS x(a int);
+--
+ERROR 22023 cannot call jsonb_to_recordset on a non-array
+
+=== #99 (line 103)
+SELECT * FROM json_to_recordset('[1]') AS x(a int);
+--
+ERROR 22023 argument of json_to_recordset must be an array of objects
+
+=== #100 (line 104)
+SELECT * FROM jsonb_populate_record(NULL::jr_t, '[1]');
+--
+ERROR 22023 cannot call populate_composite on an array
+
+=== #101 (line 105)
+SELECT * FROM json_populate_recordset(NULL::jr_t, '{}');
+--
+ERROR 22023 cannot call json_populate_recordset on an object
+
+=== #102 (line 106)
+SELECT * FROM jsonb_populate_recordset(NULL::jr_t, '1');
+--
+ERROR 22023 cannot call jsonb_populate_recordset on a non-array
+
+=== #103 (line 107)
+SELECT * FROM json_populate_record(NULL::int, '{}');
+--
+ERROR 42804 first argument of json_populate_record must be a row type
+
+=== #104 (line 108)
+SELECT * FROM generate_series(1, 2) AS x(a int);
+--
+ERROR 42601 a column definition list is only allowed for functions returning "record" [position 42]
+
+=== #105 (line 109)
+SELECT * FROM json_each('{"a":1}') AS x(k text, v json);
+--
+ERROR 42601 a column definition list is redundant for a function with OUT parameters [position 41]
+
+=== #106 (line 110)
+SELECT * FROM jr_t AS x(a int);
+--
+ERROR 42601 syntax error at or near "int" [position 27]
+
+=== #107 (line 111)
+SELECT row_to_json(s) FROM jsonb_each('{"a":1}') s;
+--
+columns: row_to_json (? 114)
+row: "{\"key\":\"a\",\"value\":1}"
+tag: SELECT 1
+
+=== #108 (line 112)
+DROP VIEW jr_v;
+--
+tag: DROP VIEW
+
+=== #109 (line 113)
+DROP TABLE jr_t, jr_u;
+--
+tag: DROP TABLE
+
+=== #110 (line 114)
+DROP TYPE jr_c;
+--
+tag: DROP TYPE
+
+=== #111 (line 115)
+DROP DOMAIN jr_d;
+--
+tag: DROP DOMAIN

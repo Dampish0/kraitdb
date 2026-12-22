@@ -725,12 +725,22 @@ impl<'a> Parser<'a> {
         }
         // `schema.table.column` and longer: the qualifier keeps every part,
         // joined by NUL, and the binder applies PostgreSQL's rules to it.
+        // `t.*` is the whole row; its column name is [`WHOLE_ROW`].
         let mut parts = vec![text];
-        let mut name = self.label()?;
-        while self.eat(&TokenKind::Dot) {
+        let mut name = self.column_label()?;
+        while name != crate::WHOLE_ROW && self.eat(&TokenKind::Dot) {
             parts.push(name);
-            name = self.label()?;
+            name = self.column_label()?;
         }
         self.node(ExprKind::Column { table: Some(parts.join("\0")), name }, position)
+    }
+
+    /// The part of a column reference after a dot.
+    fn column_label(&mut self) -> Result<String, SqlError> {
+        if self.is_op("*") {
+            self.bump();
+            return Ok(String::from(crate::WHOLE_ROW));
+        }
+        self.label()
     }
 }

@@ -14,6 +14,7 @@ mod definition;
 mod views;
 mod literals;
 mod named;
+mod rows;
 mod temporary;
 pub use temporary::Temporary;
 mod roles;

@@ -141,19 +141,22 @@ impl Named {
                     SqlError::new("22P02",format!("invalid input value for enum {}: \"{}\"",self.name,text)))?;
                 Ok(Value::Enum(oid,u32::try_from(i).map_err(|_| invalid())?,text.to_string()))
             }
-            Data::Composite(fields) => {
-                let parts = parse_record(text)?;
-                if fields.len() != parts.len() { return Err(malformed(text)); }
-                let mut values = Vec::new();
-                for ((_,ty),s) in fields.iter().zip(parts) {
-                    let value = match s { None => Value::Null,Some(s) => types::parse_text(*ty,&s)? };
-                    values.push((*ty,value));
-                }
-                Ok(Value::Record(oid,values))
-            }
+            Data::Composite(fields) => composite(oid,fields,text),
             _ => Err(invalid()),
         }
     }
+}
+
+/// A composite value from its literal form, `(a,b)`.
+fn composite(oid: u32,fields: &[(String,Type)],text: &str) -> Result<Value,SqlError> {
+    let parts = parse_record(text)?;
+    if fields.len() != parts.len() { return Err(malformed(text)); }
+    let mut values = Vec::new();
+    for ((_,ty),s) in fields.iter().zip(parts) {
+        let value = match s { None => Value::Null,Some(s) => types::parse_text(*ty,&s)? };
+        values.push((*ty,value));
+    }
+    Ok(Value::Record(oid,values,None))
 }
 
 fn malformed(s: &str) -> SqlError { SqlError::new("22P02",format!("malformed record literal: \"{}\"",s)) }
@@ -229,8 +232,27 @@ impl Engine {
         bind_default(c)
     }
 
+    /// The fields of a composite type or of a relation's row type.
+    pub(super) fn row_fields(&self,oid: u32) -> Option<Vec<(String,Type)>> {
+        if let Some(Named { kind:Data::Composite(fields),.. }) = self.objects.types.get(&oid) { return Some(fields.clone()); }
+        let table = self.tables.values().find(|t| oid != 0 && system::relations::row_type(t.oid) == oid)?;
+        Some(table.columns.iter().map(|c| (c.name.clone(),c.ty)).collect())
+    }
+
+    /// The row type a relation's name denotes. Casts and literals use it;
+    /// columns can't be declared with one.
+    fn relation_type(&self,name: &str) -> Option<u32> {
+        let table = self.lookup(&crate::builtin::object(name)?).ok()?;
+        Some(system::relations::row_type(table.oid)).filter(|&oid| oid != 0)
+    }
+
     pub(super) fn expression_type(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
         if let Ok((ty,m))=resolve_type(t) { return Ok((ty,m,0)); }
+        if self.named(&t.name).is_none() {
+            if let Some(id) = self.relation_type(&t.name) {
+                return Ok((if t.dimensions>0 { Type::Array(id) } else { Type::Named(id) },None,0));
+            }
+        }
         if let Some(id)=self.pinned()? {
             let n=self.objects.types.get(&id).ok_or_else(invalid)?;
             self.record_binding(id,false)?;
@@ -407,7 +429,19 @@ impl Engine {
         if v.is_null() { return Ok(Value::Null); }
         let elem = ty.element().unwrap_or(ty);
         let id = elem.oid();
-        let n = self.objects.types.get(&id).ok_or_else(invalid)?;
+        let Some(n) = self.objects.types.get(&id) else {
+            let fields = self.row_fields(id).ok_or_else(invalid)?;
+            let row = |x: &Value| composite(id,&fields,&display(x));
+            return match v {
+                Value::Array(_,a) if ty.element().is_some() => types::arrays::map(a,elem,row),
+                _ if ty.element().is_some() => match types::parse_text(Type::Text.array(),&display(v))? {
+                    Value::Array(_,a) => types::arrays::map(&a,elem,row),
+                    _ => Err(invalid()),
+                },
+                Value::Record(_,parts,_) => self.record_as(id,&self.type_name(elem),&fields,parts),
+                _ => row(v),
+            };
+        };
         if ty.element().is_some() {
             if let Value::Array(_,a) = v {
                 return types::arrays::map(a,elem,|x| n.scalar(id,&display(x)));
@@ -416,15 +450,23 @@ impl Engine {
             if let Value::Array(_,a) = raw { return types::arrays::map(&a,elem,|x| n.scalar(id,&display(x))); }
             return Err(invalid());
         }
-        if let (Value::Record(_,parts),Data::Composite(fields)) = (v,&n.kind) {
-            if parts.len() != fields.len() { return Err(SqlError::new("42846",format!("cannot cast type record to {}",n.name))); }
-            let mut out = Vec::new();
-            for ((from,value),(_,to)) in parts.iter().zip(fields) {
-                out.push((*to,types::cast_in(value,*from,*to,self.clock()?)?));
-            }
-            return Ok(Value::Record(id,out));
+        if let (Value::Record(_,parts,_),Data::Composite(fields)) = (v,&n.kind) {
+            return self.record_as(id,&n.name,fields,parts);
         }
         n.scalar(id,&display(v))
+    }
+
+    /// A record converted field by field to the composite type `id`.
+    fn record_as(&self,id: u32,name: &str,fields: &[(String,Type)],parts: &[(Type,Value)]) -> Result<Value,SqlError> {
+        if parts.len() != fields.len() {
+            let detail = if parts.len() < fields.len() { "Input has too few columns." } else { "Input has too many columns." };
+            return Err(SqlError::new("42846",format!("cannot cast type record to {}",name)).with_detail(detail.to_string()));
+        }
+        let mut out = Vec::new();
+        for ((from,value),(_,to)) in parts.iter().zip(fields) {
+            out.push((*to,types::cast_in(value,*from,*to,self.clock()?)?));
+        }
+        Ok(Value::Record(id,out,None))
     }
 
     /// Rebuild ranks, labels and index keys in one transaction on enum ALTER.

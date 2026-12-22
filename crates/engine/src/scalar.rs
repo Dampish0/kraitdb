@@ -108,6 +108,8 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("to_char",2) => (vec![match ty(0) { Date => Timestamptz, Int4 | Int8 => Numeric, t => t },Text],Text),
         ("justify_interval" | "justify_hours" | "justify_days",1) => (vec![Interval],Interval),
         ("isfinite",1) if ty(0).temporal().is_some() => (vec![ty(0)],Bool),
+        ("row_to_json",1 | 2) if matches!(ty(0),Named(_)) => (optional(vec![Unknown,Bool],Json)),
+        ("array_to_json",1 | 2) if ty(0).element().is_some() => (optional(vec![Unknown,Bool],Json)),
         ("json_build_object" | "json_build_array",_) | ("to_json",1) => (vec![],Json),
         ("jsonb_build_object" | "jsonb_build_array",_) | ("to_jsonb",1) => (vec![],Jsonb),
         ("json_object" | "jsonb_object",1..=2) => (vec![Array(25);n],if name == "json_object" { Json } else { Jsonb }),
@@ -130,9 +132,22 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
     use Value::*;
     if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty,db.settings.zone); }
     if matches!(name,"array" | "#matrix") { return crate::arrays::apply(name,a,ty); }
+    if let ("json_populate_record" | "jsonb_populate_record",[base,doc,..]) = (name,a) {
+        // Not strict: a NULL row type value is how the columns are named.
+        let parsed;
+        let doc = match doc {
+            Json(j) => j,
+            Jsonb(j) => { parsed = json::Json::parse(&j.to_string())?; &parsed }
+            _ => return Ok(base.clone()),
+        };
+        let columns = db.row_columns(ty.oid()).ok_or_else(bad)?;
+        let base = match base { Record(_,parts,_) => Some(parts.as_slice()), _ => None };
+        let values = db.populate_row(doc,&columns,base)?;
+        return Ok(Record(ty.oid(),columns.iter().map(|c| c.ty).zip(values).collect(),None));
+    }
     if name.starts_with("json_build_") || name.starts_with("jsonb_build_") {
-        let strings: Vec<String> = a.iter().map(|v| types::format_json(v,db.settings.zone).unwrap_or_default()).collect();
-        let items: Vec<_> = a.iter().zip(&strings).map(|(v,s)| input(v,s)).collect();
+        let data = a.iter().map(|v| db.datum(v)).collect::<Result<Vec<_>,_>>()?;
+        let items: Vec<_> = a.iter().zip(&data).map(|(v,d)| d.input(v)).collect();
         return Ok(match name {
             "json_build_array" => Json(json::Json::build_array(&items)?),
             "json_build_object" => Json(json::Json::build_object(&items)?),
@@ -180,7 +195,8 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
         ("to_char",[Number(x),Text(fmt)]) => Ok(Text(x.to_char(fmt)?)),
         ("~" | "~*" | "!~" | "!~*" | "similar" | "!similar" | "substring",_) => pattern(db,name,a),
         _ if name.starts_with("regexp_") => pattern(db,name,a),
-        _ if name.starts_with("json") || name.starts_with("to_json") || matches!(a.first(),Some(Json(_) | Jsonb(_))) =>
+        _ if name.starts_with("json") || name.starts_with("to_json") || matches!(name,"row_to_json" | "array_to_json")
+            || matches!(a.first(),Some(Json(_) | Jsonb(_))) =>
             document(db,name,a),
         _ => temporal(db,name,a,ty),
     }
@@ -262,10 +278,9 @@ fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
     let keys: Vec<&str> = path.iter().filter_map(|s| *s).collect();
     let option = |i: usize,default| match a.get(i) { Some(Bool(v)) => *v, _ => default };
     Ok(match (name,a) {
-        ("to_json" | "to_jsonb",[v]) => {
-            let s = types::format_json(v,db.settings.zone).unwrap_or_default();
-            if name == "to_json" { Json(input(v,&s).to_json()?) } else { Jsonb(input(v,&s).to_jsonb()?) }
-        }
+        ("to_json",[v]) => Json(db.json_value(v,false)?),
+        ("to_jsonb",[v]) => Jsonb(json::Jsonb::parse(db.json_value(v,false)?.as_str())?),
+        ("row_to_json" | "array_to_json",[v,..]) => Json(db.json_value(v,option(1,false))?),
         ("json_object" | "jsonb_object",[Array(_,k),..]) => {
             let values = if a.len() == 2 { Some(path.as_slice()) } else { None };
             if name == "json_object" { Json(json::Json::object(&refs(k),values)?) }
