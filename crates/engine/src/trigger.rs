@@ -202,7 +202,7 @@ impl Events {
         for (t,condition) in &self.triggers {
             if t.row || t.before != before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,self.op,None,None)? {
-                db.invoke(t.function_oid,Vec::new(),vars)?;
+                db.invoke(t.function_oid,Vec::new(),Vec::new(),vars)?;
             }
         }
         Ok(())
@@ -225,7 +225,7 @@ impl Events {
         for (t,condition) in &self.triggers {
             if !t.row || !t.before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,self.op,old.as_ref(),new.as_ref())? {
-                let mut rows = db.invoke(t.function_oid,Vec::new(),vars)?;
+                let mut rows = db.invoke(t.function_oid,Vec::new(),Vec::new(),vars)?;
                 let row = match rows.pop() { Some(r) => r, None => return Ok(false) };
                 if row.len() != db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.len() {
                     return Err(SqlError::new("42804","returned row structure does not match the structure of the triggering table".to_string()));
@@ -473,7 +473,7 @@ impl Events {
         db.foreign_changes(&self.table,&std::mem::take(&mut self.edits))?;
         db.recheck(false)?;
         for (function,vars) in std::mem::take(&mut self.after) {
-            db.invoke(function,Vec::new(),vars)?;
+            db.invoke(function,Vec::new(),Vec::new(),vars)?;
         }
         Ok(())
     }

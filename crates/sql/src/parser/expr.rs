@@ -457,13 +457,13 @@ impl<'a> Parser<'a> {
                 // argument, even for NULL and unknown string literals.
                 if self.eat_kw("variadic") {
                     let at = self.start();
-                    let arg = self.expr()?;
+                    let arg = self.argument()?;
                     args.push(self.node(ExprKind::Function { name: "\0variadic".to_string(),
                         args: vec![arg], star: false, distinct: false }, at)?);
                     self.expect(&TokenKind::RParen)?;
                     break;
                 }
-                args.push(self.expr()?);
+                args.push(self.argument()?);
                 if self.eat(&TokenKind::Comma) {
                     continue;
                 }
@@ -493,6 +493,22 @@ impl<'a> Parser<'a> {
         }
         if options.order.is_empty() && options.filter.is_none() && options.over.is_none() { return Ok(call); }
         self.node(ExprKind::Modified(Box::new(call), Box::new(options)), position)
+    }
+
+    /// One argument of a call: an expression, or `name => expression`, which
+    /// is a call of `\0named:name` here.
+    fn argument(&mut self) -> Result<Expr, SqlError> {
+        let at = self.start();
+        let TokenKind::Word { text, quoted } = self.peek().kind.clone() else { return self.expr(); };
+        let named = |n: usize| matches!(&self.peek_n(n).kind, TokenKind::Op(o) if o == "=");
+        // `:=` is two tokens that touch.
+        let width = if matches!(&self.peek_n(1).kind, TokenKind::Op(o) if o == "=>") { 2 }
+            else if self.peek_n(1).kind == TokenKind::Colon && named(2) && self.peek_n(1).end == self.peek_n(2).start { 3 }
+            else { 0 };
+        if width == 0 || !quoted && is_reserved(&text) { return self.expr(); }
+        for _ in 0..width { self.bump(); }
+        let value = self.expr()?;
+        self.node(ExprKind::Function { name: format!("\0named:{}", text), args: vec![value], star: false, distinct: false }, at)
     }
 
     pub(super) fn edge(&mut self) -> Result<Edge, SqlError> {

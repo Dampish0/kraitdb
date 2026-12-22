@@ -1,0 +1,320 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS w18_fn CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA w18_fn;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = w18_fn, public;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE FUNCTION f(a int, b int DEFAULT 2, c text DEFAULT 'z') RETURNS text LANGUAGE sql AS 'select a::text || b::text || c';
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 6)
+SELECT f(1), f(a => 5), f(b => 3, a => 4), f(a := 4, c := 'q'), f(1, c => 'w'), f(1, 9, c => 'w'), f(c => 'p', b => 7, a => 8);
+--
+columns: f (text 25) | f (text 25) | f (text 25) | f (text 25) | f (text 25) | f (text 25) | f (text 25)
+row: 12z | 52z | 43z | 42q | 12w | 19w | 87p
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT f(b => 3);
+--
+ERROR 42883 function f(b => integer) does not exist [position 8]
+
+=== #7 (line 8)
+SELECT f(a => 1, 2);
+--
+ERROR 42601 positional argument cannot follow named argument [position 18]
+
+=== #8 (line 9)
+SELECT f(a => 1, a => 2);
+--
+ERROR 42601 argument name "a" used more than once [position 18]
+
+=== #9 (line 10)
+SELECT f(1, a => 2);
+--
+ERROR 42883 function f(integer, a => integer) does not exist [position 8]
+
+=== #10 (line 11)
+SELECT f(d => 1);
+--
+ERROR 42883 function f(d => integer) does not exist [position 8]
+
+=== #11 (line 12)
+SELECT f(1, d => 1);
+--
+ERROR 42883 function f(integer, d => integer) does not exist [position 8]
+
+=== #12 (line 13)
+SELECT f(a => 'x'::text);
+--
+ERROR 42883 function f(a => text) does not exist [position 8]
+
+=== #13 (line 14)
+CREATE FUNCTION g(a int, b int DEFAULT 0) RETURNS int LANGUAGE sql AS 'select a - b';
+--
+tag: CREATE FUNCTION
+
+=== #14 (line 15)
+CREATE FUNCTION g(b int, c int DEFAULT 0) RETURNS int LANGUAGE sql AS 'select 1';
+--
+ERROR 42723 function "g" already exists with same argument types
+
+=== #15 (line 16)
+CREATE FUNCTION h(a int) RETURNS text LANGUAGE sql AS $$select 'int'$$;
+--
+tag: CREATE FUNCTION
+
+=== #16 (line 17)
+CREATE FUNCTION h(a text) RETURNS text LANGUAGE sql AS $$select 'text'$$;
+--
+tag: CREATE FUNCTION
+
+=== #17 (line 18)
+SELECT h(a => 1), h(a => 'x'), h(a => 'x'::text);
+--
+columns: h (text 25) | h (text 25) | h (text 25)
+row: int | text | text
+tag: SELECT 1
+
+=== #18 (line 19)
+CREATE FUNCTION amb(x int, y int DEFAULT 0) RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 20)
+CREATE FUNCTION amb(x int, z text DEFAULT '') RETURNS int LANGUAGE sql AS 'select 2';
+--
+tag: CREATE FUNCTION
+
+=== #20 (line 21)
+SELECT amb(x => 1);
+--
+ERROR 42725 function amb(x => integer) is not unique [position 8]
+
+=== #21 (line 22)
+SELECT amb(x => 1, z => 'a'), amb(y => 2, x => 1);
+--
+columns: amb (int4 23) | amb (int4 23)
+row: 2 | 1
+tag: SELECT 1
+
+=== #22 (line 23)
+CREATE FUNCTION v(sep text, VARIADIC items int[]) RETURNS text LANGUAGE sql AS 'select array_to_string(items, sep)';
+--
+tag: CREATE FUNCTION
+
+=== #23 (line 24)
+SELECT v(',', 1, 2), v(sep => '-', VARIADIC items => ARRAY[3,4]), v('+', VARIADIC items => ARRAY[5,6]);
+--
+columns: v (text 25) | v (text 25) | v (text 25)
+row: 1,2 | 3-4 | 5+6
+tag: SELECT 1
+
+=== #24 (line 25)
+SELECT v(sep => ',', items => ARRAY[1,2]);
+--
+ERROR 42883 function v(sep => unknown, items => integer[]) does not exist [position 8]
+
+=== #25 (line 26)
+SELECT v(VARIADIC items => ARRAY[1], sep => '');
+--
+ERROR 42601 syntax error at or near "," [position 36]
+
+=== #26 (line 27)
+CREATE FUNCTION o(a int, OUT s int, b int DEFAULT 10, OUT p int) LANGUAGE sql AS 'select a + b, a * b';
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 28)
+SELECT * FROM o(b => 2, a => 3);
+--
+columns: s (int4 23) | p (int4 23)
+row: 5 | 6
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT * FROM o(a => 3);
+--
+columns: s (int4 23) | p (int4 23)
+row: 13 | 30
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT * FROM o(b => 4, a => 3) AS t;
+--
+columns: s (int4 23) | p (int4 23)
+row: 7 | 12
+tag: SELECT 1
+
+=== #30 (line 31)
+CREATE FUNCTION s(lo int DEFAULT 1, hi int DEFAULT 3) RETURNS SETOF int LANGUAGE sql AS 'select generate_series(lo, hi)';
+--
+tag: CREATE FUNCTION
+
+=== #31 (line 32)
+SELECT * FROM s(hi => 2);
+--
+columns: s (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #32 (line 33)
+SELECT s(lo => 2);
+--
+columns: s (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #33 (line 34)
+CREATE TABLE log(msg text, n int);
+--
+tag: CREATE TABLE
+
+=== #34 (line 35)
+CREATE PROCEDURE p(msg text, n int DEFAULT 1) LANGUAGE sql AS 'insert into log values (msg, n)';
+--
+tag: CREATE PROCEDURE
+
+=== #35 (line 36)
+CALL p(n => 5, msg => 'five');
+--
+tag: CALL
+
+=== #36 (line 37)
+CALL p(msg => 'one');
+--
+tag: CALL
+
+=== #37 (line 38)
+CALL p(n => 5);
+--
+ERROR 42883 procedure p(n => integer) does not exist [position 6]
+
+=== #38 (line 39)
+CALL p(n => 5, 'x');
+--
+ERROR 42601 positional argument cannot follow named argument [position 16]
+
+=== #39 (line 40)
+SELECT * FROM log ORDER BY n;
+--
+columns: msg (text 25) | n (int4 23)
+row: one | 1
+row: five | 5
+tag: SELECT 2
+
+=== #40 (line 41)
+CREATE PROCEDURE q(IN a int, INOUT b int, OUT c int) LANGUAGE plpgsql AS $$ BEGIN b := a - b; c := a; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #41 (line 42)
+CALL q(b => 1, a => 10, c => NULL);
+--
+columns: b (int4 23) | c (int4 23)
+row: 9 | 10
+tag: CALL
+
+=== #42 (line 43)
+CREATE FUNCTION pl(x int) RETURNS text LANGUAGE plpgsql AS $$ DECLARE r text; BEGIN r := f(b := x, a := x); PERFORM f(c => r, a => 1); CALL p(n => x, msg => r); RETURN r; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #43 (line 44)
+SELECT pl(3);
+--
+columns: pl (text 25)
+row: 33z
+tag: SELECT 1
+
+=== #44 (line 45)
+CREATE TABLE d(i int, t text DEFAULT f(c => 'd', b => 4, a => 3), CHECK (length(f(b => i, a => i)) > 0));
+--
+tag: CREATE TABLE
+
+=== #45 (line 46)
+INSERT INTO d(i) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #46 (line 47)
+SELECT * FROM d;
+--
+columns: i (int4 23) | t (text 25)
+row: 1 | 34d
+tag: SELECT 1
+
+=== #47 (line 48)
+CREATE VIEW vw AS SELECT f(c => 'v', a => i) AS x FROM d;
+--
+tag: CREATE VIEW
+
+=== #48 (line 49)
+SELECT * FROM vw;
+--
+columns: x (text 25)
+row: 12v
+tag: SELECT 1
+
+=== #49 (line 50)
+SELECT length(x => 'a');
+--
+ERROR 42883 function length(x => unknown) does not exist [position 8]
+
+=== #50 (line 51)
+SELECT * FROM generate_series(start => 1, stop => 2);
+--
+ERROR 42883 function generate_series(start => integer, stop => integer) does not exist [position 15]
+
+=== #51 (line 52)
+SELECT nothing(a => 1);
+--
+ERROR 42883 function nothing(a => integer) does not exist [position 8]
+
+=== #52 (line 53)
+ALTER FUNCTION f(int, int, text) RENAME TO f2;
+--
+tag: ALTER FUNCTION
+
+=== #53 (line 54)
+SELECT * FROM vw;
+--
+columns: x (text 25)
+row: 12v
+tag: SELECT 1
+
+=== #54 (line 55)
+INSERT INTO d(i) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #55 (line 56)
+SELECT * FROM d ORDER BY i;
+--
+columns: i (int4 23) | t (text 25)
+row: 1 | 34d
+row: 2 | 34d
+tag: SELECT 2
+
+=== #56 (line 57)
+DROP SCHEMA w18_fn CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 15 other objects
+tag: DROP SCHEMA

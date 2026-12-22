@@ -34,6 +34,9 @@ pub(super) struct Pin {
     pub result: Type,
     pub arguments: Vec<Type>,
     pub pack: Option<usize>,
+    /// For named notation: which written argument each parameter takes, and
+    /// none for one that's left to its default. Empty for positional calls.
+    pub order: Vec<Option<usize>>,
 }
 
 impl Pin {
@@ -49,14 +52,24 @@ impl Pin {
         let list=parts.next()?;
         let arguments=if list.is_empty() { Vec::new() } else { list.split(',').map(read).collect::<Option<_>>()? };
         let pack=parts.next()?;
-        Some(Pin { oid,result,arguments,pack:if pack.is_empty() { None } else { Some(pack.parse().ok()?) } })
+        let order=match parts.next() {
+            Some(list) => list.split(',').map(|s| if s=="_" { Some(None) } else { s.parse().ok().map(Some) }).collect::<Option<_>>()?,
+            None => Vec::new(),
+        };
+        Some(Pin { oid,result,arguments,pack:if pack.is_empty() { None } else { Some(pack.parse().ok()?) },order })
     }
 
     pub fn write(&self) -> String {
         let ty=|t:&Type| match t { Type::Array(n) => format!("_{}",n),t => t.oid().to_string() };
-        format!("{}{}:{}:{}:{}",PIN,self.oid,ty(&self.result),
+        let mut out=format!("{}{}:{}:{}:{}",PIN,self.oid,ty(&self.result),
             self.arguments.iter().map(ty).collect::<Vec<_>>().join(","),
-            self.pack.map(|n|n.to_string()).unwrap_or_default())
+            self.pack.map(|n|n.to_string()).unwrap_or_default());
+        if !self.order.is_empty() {
+            let order:Vec<String>=self.order.iter().map(|n|n.map_or_else(||"_".to_string(),|n|n.to_string())).collect();
+            out.push(':');
+            out.push_str(&order.join(","));
+        }
+        out
     }
 }
 
@@ -135,7 +148,7 @@ impl Engine {
 
     /// The pin that a name spells, if it still names its function.
     pub(super) fn fitting(&self,name:&str) -> Option<Pin> {
-        Pin::read(name).filter(|p|self.objects.functions.get(&p.oid).map_or(false,|f|functions_user::fits(f,p)))
+        Pin::read(name).filter(|p|self.objects.functions.get(&p.oid).map_or(false,|f|functions_user::fits(self,f,p)))
     }
 
     /// Whether an expression may call a user function. Pins of an expression
@@ -167,6 +180,10 @@ impl Engine {
             let bound=self.noting(true,||bind(e,Some(self)));
             self.defining_view.set(outer);
             let calls=bound?.1.calls;
+            if calls.values().any(|c|Pin::read(c).map_or(false,|p|p.order.contains(&None))) {
+                return Err(SqlError::new("0A000",
+                    "a stored expression can't skip a parameter by naming a later one".to_string()));
+            }
             let mut pending=vec![&mut *e];
             while let Some(e)=pending.pop() {
                 if let ExprKind::Function { name,.. }=&mut e.kind {

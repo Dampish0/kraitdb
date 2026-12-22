@@ -1,6 +1,7 @@
 //! Parse catalog utilities from their original text. The same grammar reads
 //! stored definitions during recovery and freshly submitted DDL.
 use super::*;
+use options::Options;
 use parser::Cursor;
 use sql::lexer::TokenKind as K;
 
@@ -13,7 +14,16 @@ pub enum Utility {
     Trigger(Trigger),
     DropTrigger(bool, String, String),
     Enable(String, String, bool),
-    Owner(bool,String,Vec<Argument>,String),
+    /// `ALTER FUNCTION` (`Some(false)`), `PROCEDURE` (`Some(true)`) or
+    /// `ROUTINE`, with the argument list if one was written.
+    Alter(Option<bool>, String, Option<Vec<Argument>>, Alteration),
+}
+
+pub enum Alteration {
+    Owner(String),
+    Rename(String),
+    Schema(String),
+    Options(Options),
 }
 
 #[derive(Clone)]
@@ -26,10 +36,26 @@ pub struct Argument {
     pub bindings: Vec<u32>,
 }
 
+const POLYMORPHIC: [(u32, &str); 11] = [
+    (2283, "anyelement"), (2277, "anyarray"), (2776, "anynonarray"), (3500, "anyenum"), (3831, "anyrange"),
+    (4537, "anymultirange"), (5077, "anycompatible"), (5078, "anycompatiblearray"),
+    (5079, "anycompatiblenonarray"), (5080, "anycompatiblerange"), (4538, "anycompatiblemultirange"),
+];
+
+fn polymorphic_oid(name: &str) -> u32 {
+    POLYMORPHIC.iter().find(|p| p.1 == name).map_or(0, |p| p.0)
+}
+
+pub fn polymorphic_name(oid: u32) -> &'static str {
+    POLYMORPHIC.iter().find(|p| p.0 == oid).map_or("", |p| p.1)
+}
+
 /// What a type in a signature is beyond its value type. A built-in type
 /// leaves all of it empty.
 #[derive(Default, Clone, PartialEq)]
 pub struct Declared {
+    /// The OID of a polymorphic type, whose value type each call decides.
+    pub poly: u32,
     /// The text of a user type that the engine still has to resolve.
     pub name: String,
     /// The domain whose base the value type is.
@@ -121,8 +147,33 @@ pub struct Routine {
     pub body: String,
     pub strict: bool,
     pub definer: bool,
-    pub path: Option<String>,
     pub volatility: String,
+    pub leakproof: bool,
+    pub parallel: String,
+    pub cost: Option<String>,
+    pub rows: Option<String>,
+    /// The settings that each call starts with, which the engine works out
+    /// from the clauses in `options`.
+    pub config: Vec<(String, String)>,
+    pub options: Options,
+    /// The stored statement, which ALTER rewrites.
+    pub source: String,
+    /// The bytes of the name, and where the option clauses start.
+    pub name_span: (usize, usize),
+    pub options_at: usize,
+}
+
+impl Routine {
+    /// Take each attribute that was written.
+    pub fn apply(&mut self, o: &Options) {
+        if let Some((v, _)) = &o.volatility { self.volatility = v.clone(); }
+        if let Some((v, _)) = o.strict { self.strict = v; }
+        if let Some((v, _)) = o.definer { self.definer = v; }
+        if let Some((v, _)) = o.leakproof { self.leakproof = v; }
+        if let Some((v, _)) = &o.parallel { self.parallel = v.clone(); }
+        if let Some((v, _)) = &o.cost { self.cost = Some(v.clone()); }
+        if let Some((v, _)) = &o.rows { self.rows = Some(v.clone()); }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -165,6 +216,18 @@ impl Cursor<'_> {
         let mut base = self.id()?;
         let qualified = self.eat(".");
         if qualified { base = self.id()?; }
+        // `[schema.]table.column%TYPE`
+        let mut parts = 1usize;
+        if qualified {
+            parts = 2;
+            if self.eat(".") { base = self.id()?; parts = 3; }
+        }
+        if parts > 1 && self.eat("%") {
+            self.need("type")?;
+            let span = (self.at(start), self.end_of(self.i.saturating_sub(1)));
+            return Ok((Type::Unknown, Declared { name: self.part(start, self.i), span, ..Declared::default() }));
+        }
+        if parts > 2 { return Err(self.bad()); }
         if base == "double" && !qualified { self.need("precision")?; }
         if matches!(base.as_str(),"character" | "char") { self.eat("varying"); }
         if self.eat("(") { self.until(&[")"]); self.need(")")?; }
@@ -182,11 +245,13 @@ impl Cursor<'_> {
         let span = (self.at(start), self.end_of(self.i.saturating_sub(1)));
         if let Some(pin) = pin {
             let (ty, domain) = pin.value(array);
-            return Ok((ty, Declared { domain, array, span, pinned: true, name: String::new() }));
+            return Ok((ty, Declared { domain, array, span, pinned: true, name: String::new(), poly: 0 }));
         }
         // PostgreSQL discards typmods in routine signatures.
         let text = self.part(start, self.i);
         let name = sql::parse_type(&text)?.name;
+        let poly = polymorphic_oid(name.strip_prefix("pg_catalog.").unwrap_or(&name));
+        if poly != 0 { return Ok((Type::Unknown, Declared { poly, ..Declared::default() })); }
         let builtin = if name.contains('.') { None }
             else { types::lookup_type(if name == "refcursor" { "text" } else { &name })? };
         Ok(match builtin {
@@ -206,7 +271,8 @@ impl Cursor<'_> {
                 String::new()
             } else { self.id()? };
             let (ty, declared) = self.ty()?;
-            if mode == "variadic" && declared.name.is_empty() && ty.element().is_none() {
+            if mode == "variadic" && declared.name.is_empty() && ty.element().is_none()
+                && !matches!(declared.poly, 2277 | 5078) {
                 return Err(err("42P13", "VARIADIC parameter must be an array"));
             }
             if mode != "out" && args.iter().any(|a: &Argument| a.mode == "variadic") {
@@ -216,13 +282,16 @@ impl Cursor<'_> {
             args.push(Argument { name, ty, declared, mode, default, bindings:Vec::new() });
             if !self.eat(",") { break; }
         }
-        self.need(")")?;
+        self.need(")").map_err(|mut e| { e.position = Some(self.at(self.i)); e })?;
         Ok(args)
     }
 
     fn routine(&mut self, procedure: bool, replace: bool) -> Result<Routine> {
-        let mut f = Routine { name: self.object()?, args: self.arguments()?, procedure, replace,
-            volatility: "volatile".to_string(), ..Routine::default() };
+        let start = self.i;
+        let name = self.object()?;
+        let name_span = (self.at(start), self.end_of(self.i.saturating_sub(1)));
+        let mut f = Routine { name, name_span, args: self.arguments()?, procedure, replace,
+            volatility: "volatile".to_string(), parallel: "unsafe".to_string(), ..Routine::default() };
         let mut optional = false;
         for a in &f.args {
             if a.mode != "in" && a.mode != "variadic" {
@@ -251,38 +320,18 @@ impl Cursor<'_> {
                     f.outputs.push((String::new(), t));
                     f.results.push(declared);
                 } else if f.outputs.len() != 1 || f.outputs.first().map(|o| o.1) != Some(t)
-                    || f.results.first().map_or(true, |o| o.array != declared.array || o.domain != declared.domain) {
+                    || f.results.first().map_or(true, |o| o.array != declared.array || o.domain != declared.domain || o.poly != declared.poly) {
                     return Err(err("42P13", "function result type must be consistent with OUT parameters"));
                 }
             }
         } else if !procedure && f.outputs.is_empty() { return Err(err("42P13", "function result type must be specified")); }
+        f.options_at = self.at(self.i);
+        let mut options = Options::default();
         while self.word(0) != "" {
+            if self.option(&mut options, false)? { continue; }
             match self.word(0) {
                 "as" => { self.bump(); f.body = self.string()?; }
                 "language" => { self.bump(); f.language = self.id()?; }
-                "immutable" | "stable" | "volatile" => f.volatility = self.id()?,
-                "strict" => { self.bump(); f.strict = true; }
-                "returns" | "called" => {
-                    f.strict = self.eat("returns");
-                    if f.strict { self.need("null")?; } else { self.need("called")?; }
-                    self.need("on")?; self.need("null")?; self.need("input")?;
-                }
-                "set" => {
-                    self.bump();
-                    self.need("search_path")?;
-                    if !self.eat("=") { self.need("to")?; }
-                    let mut path = Vec::new();
-                    loop {
-                        let name = if matches!(self.kind(),sql::lexer::TokenKind::String(_)) { self.string()? } else { self.id()? };
-                        path.push(format!("\"{}\"",name.replace('"',"\"\"")));
-                        if !self.eat(",") { break; }
-                    }
-                    f.path = Some(path.join(", "));
-                }
-                "security" => { self.bump(); f.definer = self.eat("definer"); if !f.definer { self.need("invoker")?; } }
-                "parallel" | "cost" | "rows" => { self.bump(); if self.word(0) == "" { return Err(self.bad()); } self.bump(); }
-                "not" => { self.bump(); self.need("leakproof")?; }
-                "leakproof" => self.bump(),
                 "return" => {
                     f.sql_body = true;
                     if f.language.is_empty() { f.language = "sql".to_string(); }
@@ -303,6 +352,13 @@ impl Cursor<'_> {
                 _ => return Err(self.bad()),
             }
         }
+        if procedure {
+            if let Some(at) = options.function_only() {
+                return Err(SqlError::at("42P13", "invalid attribute in procedure definition".to_string(), at));
+            }
+        }
+        f.apply(&options);
+        f.options = options;
         if !matches!(f.language.as_str(), "sql" | "plpgsql") {
             return Err(err("42704", &format!("language \"{}\" does not exist", f.language)));
         }
@@ -363,6 +419,24 @@ impl Cursor<'_> {
     }
 }
 
+impl Cursor<'_> {
+    /// What follows the routine in ALTER: one change of its name, schema or
+    /// owner, or any number of options.
+    fn alteration(&mut self) -> Result<Alteration> {
+        if self.eat("rename") { self.need("to")?; return Ok(Alteration::Rename(self.id()?)); }
+        if self.eat("owner") { self.need("to")?; return Ok(Alteration::Owner(self.id()?)); }
+        if self.word(0) == "set" && self.word(1) == "schema" {
+            self.bump(); self.bump();
+            return Ok(Alteration::Schema(self.id()?));
+        }
+        let mut options = Options::default();
+        while self.option(&mut options, true)? {}
+        if options.spans.is_empty() { return Err(self.bad()); }
+        self.eat("restrict");
+        Ok(Alteration::Options(options))
+    }
+}
+
 pub fn parse_utility(src: &str) -> Result<Utility> {
     let mut p = Cursor::new(src)?;
     let result = if p.eat("do") {
@@ -373,14 +447,16 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
         if lang != "plpgsql" { return Err(err("0A000", "only plpgsql supports inline code execution")); }
         Utility::Do(body)
     } else if p.eat("alter") {
-        if matches!(p.word(0),"function"|"procedure") {
-            let procedure = p.eat("procedure");
-            if !procedure { p.need("function")?; }
+        if matches!(p.word(0),"function"|"procedure"|"routine") {
+            let procedure = if p.eat("routine") { None } else {
+                let procedure = p.eat("procedure");
+                if !procedure { p.need("function")?; }
+                Some(procedure)
+            };
             let name = p.object()?;
-            let args = p.arguments()?;
-            p.need("owner")?;
-            p.need("to")?;
-            Utility::Owner(procedure,name,args,p.id()?)
+            let args = if p.word(0) == "(" { Some(p.arguments()?) } else { None };
+            let action = p.alteration()?;
+            Utility::Alter(procedure, name, args, action)
         } else {
             p.need("table")?;
             p.eat("only");
@@ -425,6 +501,6 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
             }
         }
     };
-    p.need("")?;
+    p.need("").map_err(|mut e| { e.position = Some(p.at(p.i)); e })?;
     Ok(result)
 }
