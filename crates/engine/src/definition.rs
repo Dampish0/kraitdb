@@ -614,7 +614,7 @@ impl<'a> Reader<'a> {
                     }
                     if self.flag()? {
                         let e = self.expr(sql::MAX_HEIGHT)?;
-                        let b = base.stored(&e,"index predicate",None).map_err(|_|invalid())?;
+                        let b = base.stored(&e,"index predicate",None,None).map_err(|_|invalid())?;
                         extra.predicate = Some((e,b));
                     }
                     loop {
@@ -622,7 +622,7 @@ impl<'a> Reader<'a> {
                         if n==255 { break; }
                         if n>=32 { return Err(invalid()); }
                         let e = self.expr(sql::MAX_HEIGHT)?;
-                        let b = base.stored(&e,"index expression",None).map_err(|_|invalid())?;
+                        let b = base.stored(&e,"index expression",None,None).map_err(|_|invalid())?;
                         if extra.expressions.insert(n,(e,b)).is_some() { return Err(invalid()); }
                     }
                 }

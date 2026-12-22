@@ -366,11 +366,11 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
                 }
                 if let Some(x) = t.indexes.iter().find(|x| x.oid==oid) {
                     if name == "pg_get_constraintdef" {
-                        return Ok(if x.owner == index::Owner::None { N } else { S(system::constraint(t,x,a.get(1)==Some(&B(true)))) });
+                        return Ok(if x.owner == index::Owner::None { N } else { S(system::constraint(db,t,x,a.get(1)==Some(&B(true)))) });
                     }
                     let n = a.get(1).and_then(number).unwrap_or(0);
                     if n > 0 {
-                        let mut names = system::index_columns(t,x,false);
+                        let mut names = system::index_columns(db,t,x,false);
                         names.extend(x.extra.include.iter().filter_map(|&i| t.columns.get(i).map(|c| system::quote(&c.name))));
                         return Ok(S(names.get((n-1) as usize).cloned().unwrap_or_default()));
                     }
@@ -381,7 +381,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             if let (true, Some((domain,i))) = (name == "pg_get_constraintdef", system::domain_check_of(oid)) {
                 if let Some(named::Data::Domain(d)) = db.objects.types.get(&domain).map(|t| &t.kind) {
                     if let Some((_,check)) = d.checks.iter().nth(i) {
-                        return Ok(system::domain_check(check,a.get(1)==Some(&B(true))).map_or(N,S));
+                        return Ok(system::domain_check(db,check,a.get(1)==Some(&B(true))).map_or(N,S));
                     }
                 }
             }

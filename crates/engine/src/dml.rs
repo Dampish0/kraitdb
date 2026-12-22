@@ -61,7 +61,7 @@ impl Engine {
                     let source = targets.iter().position(|&slot| slot == i)
                         .and_then(|n| plan.targets.get_mut(n).map(|t| (n, t)));
                     if source.is_some() && self.override_identity(column, s.overriding)? {
-                        projection.push(bind_default(column)?);
+                        projection.push(bind_default(column,None)?);
                     } else if let Some((n, target)) = source {
                         // Only unknown literals and parameters borrow the destination
                         // type. Other coercions must happen after DISTINCT and LIMIT.
@@ -166,7 +166,7 @@ impl Engine {
                 None => continue,
             };
             let b = match expr {
-                Some(_) if self.override_identity(column, overriding)? => bind_default(column)?,
+                Some(_) if self.override_identity(column, overriding)? => bind_default(column,None)?,
                 Some(b) => binder.assign(b, column)?,
                 None => self.column_default(column)?,
             };
@@ -351,6 +351,7 @@ impl Engine {
             assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
         let policy = self.row_filter(table,op,false)?;
         let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
+        let calls = calls || policy.iter().chain(&read).any(|f| f.can_call());
         let key_change = assignments.map_or(true,|values|table.indexes.iter().any(|ix|
             ix.unique() && ix.eligible() && values.iter().any(|(i,_)|ix.keys.contains(i))));
         let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };

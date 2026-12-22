@@ -40,7 +40,7 @@ impl Engine {
         if !engine.replication.as_ref().map_or(false, |node| node.standby()) { engine.drop_dangling_temporary()?; }
         if std::env::var("RATTLEDB_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
-                for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }
+                for index in &table.indexes { index.check(table, &engine)?; }
             }
         }
         // The upgraded objects belong to `rattledb`; `postgres` starts empty.

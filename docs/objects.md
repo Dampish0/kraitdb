@@ -96,8 +96,10 @@ quoting and length-framed binary fields. Field access and expansion work
 on named results, including SQL functions, and on table row types
 ([whole rows](query.md#qualified-names)). Functions cannot take a
 composite or table row type as a parameter. Nested user types, attribute
-typmods, composite indexes, general row-variable assignment and type
-dependency cascades are incomplete. DROP of a referenced type is rejected.
+typmods, composite indexes and general row-variable assignment are
+incomplete. Dropping a type follows the [dependency rules](dml.md#sequences)
+of sequences and functions, but CASCADE can't yet remove a field of a
+composite type (0A000).
 
 ## Reproduction
 

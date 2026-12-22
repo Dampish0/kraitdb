@@ -436,12 +436,12 @@ impl Source {
                 let db = engine.engine;
                 let table = db.input_table(*id)?;
                 let filter = db.row_filter_as(table,"select",false,*who)?;
-                let frame = db.changes.try_borrow().map_err(|_|no_transaction())?;
+                let prior = db.changes.try_borrow().map_err(|_|no_transaction())?.prior.get(id).ok_or_else(no_transaction)?.clone();
                 let mut rows = Vec::new();
-                for row in frame.prior.get(id).ok_or_else(no_transaction)? {
+                for row in prior {
                     db.check_cancel()?;
-                    if let Some(f) = &filter { if !f.passes(db,row)? { continue; } }
-                    rows.push(row.clone());
+                    if let Some(f) = &filter { if !f.passes(db,&row)? { continue; } }
+                    rows.push(row);
                 }
                 Ok(rows)
             }
@@ -460,7 +460,8 @@ impl Source {
                 let table = db.input_table(*id)?;
                 if table.oid < 16384 { return db.system_rows(table); }
                 let filter=db.row_filter_as(table,"select",false,*who)?;
-                for (_, row) in table.scan(&db.tx()?, db.cancel.as_deref())? {
+                let stored = table.scan(&db.tx()?, db.cancel.as_deref())?;
+                for (_, row) in stored {
                     db.check_cancel()?;
                     if let Some(f)=&filter { if !f.passes(db,&row)? { continue; } }
                     engine.charge(&row)?;

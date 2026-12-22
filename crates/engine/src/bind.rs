@@ -358,7 +358,7 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             }
             let name = match lookup_type(&type_name.name) {
                 Ok(Some(ty)) => String::from(ty.element().unwrap_or(ty).internal_name()),
-                _ => type_name.name.clone(),
+                _ => crate::builtin::object(&type_name.name).map_or_else(|| type_name.name.clone(),|n| n.name),
             };
             (Some(name), 1)
         }
@@ -381,7 +381,7 @@ pub(crate) fn column_name(expr: &Expr) -> String {
 use crate::join::{RowKind, Scope};
 
 pub(crate) struct Binder<'a> {
-    engine: Option<&'a crate::Engine>,
+    pub engine: Option<&'a crate::Engine>,
     pub scope: Option<&'a Scope>,
     /// The clause being bound, for messages: `WHERE`, `UPDATE`, `VALUES`, `LIMIT`.
     pub clause: &'static str,
@@ -1276,6 +1276,19 @@ impl<'a> Binder<'a> {
         Ok(Bound::new(Kind::Call(name.to_string(),items),ty.array(),at))
     }
 
+    /// A call of the user function that overload resolution chose. Pack after
+    /// it: STRICT tests the array itself, so a null element must not
+    /// short-circuit an expanded call.
+    pub fn pinned_call(&mut self, pin: &crate::literals::Pin, args: Vec<Bound>, at: usize) -> Result<Bound,SqlError> {
+        let mut bound = Vec::new();
+        for (arg,&t) in args.into_iter().zip(&pin.arguments) { bound.push(self.coerce_implicit(arg,t)?); }
+        if let (Some(i),Some(last)) = (pin.pack,pin.arguments.last()) {
+            let items = bound.split_off(i.min(bound.len()));
+            bound.push(Bound::new(Kind::Call("array".to_string(),items),last.array(),at));
+        }
+        Ok(Bound::new(Kind::User(pin.oid,bound),pin.result,at))
+    }
+
     fn set_target(&mut self, f: crate::srf::Function, ty: Type, pos: usize) -> Result<Bound,SqlError> {
         if self.in_aggregate || self.in_window {
             let what = if self.in_aggregate { "aggregate" } else { "window" };
@@ -1301,6 +1314,10 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
+        if let Some(pin) = self.engine.map_or_else(||crate::literals::Pin::read(name),|db|db.fitting(name)) {
+            let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
+            return self.pinned_call(&pin,args,at);
+        }
         if name=="random" && args.is_empty() && matches!(self.clause,
             "column generation expression"|"index expression"|"index predicate") {
             return Err(crate::stored::volatility_error(self.clause));

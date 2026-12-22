@@ -1,5 +1,6 @@
-//! Row-local policies are bound without a user-function namespace. This
-//! prevents a changed search_path from substituting code into a policy.
+//! Row-local policies are bound without a user-function namespace: the
+//! functions that they call are pinned when they are defined. This prevents
+//! a changed search_path from substituting code into a policy.
 use super::*;
 use plpgsql::Cursor;
 use roles::{qualified,names};
@@ -21,6 +22,9 @@ pub(super) struct Filter {
 }
 
 impl Filter {
+    /// Whether a policy may call a function, which needs the transaction.
+    pub fn can_call(&self) -> bool { self.allow.iter().chain(&self.require).any(Bound::can_call) }
+
     pub fn passes(&self,db:&Engine,row:&Row) -> Result<bool,SqlError> {
         let exec=Execution::new(db);
         let test=|b:&Bound| eval(&exec,b,row,&[]).map(|v|is_true(&v));
@@ -32,14 +36,16 @@ impl Filter {
 
 fn expression(t:&Table,src:&str) -> Result<Option<Bound>,SqlError> {
     if src.is_empty() { return Ok(None); }
-    let stmts=sql::parse(&format!("SELECT ({})",src))?;
-    let Some(Statement::Select(s))=stmts.first() else { return Err(no_transaction()); };
-    let Some(SelectItem::Expr { expr,.. })=s.items.first() else { return Err(no_transaction()); };
+    bind(t,&stored_expression(src)?,None).map(Some)
+}
+
+fn bind(t:&Table,expr:&sql::Expr,db:literals::Session) -> Result<Bound,SqlError> {
     let name=QualifiedName { name:t.name.clone(),schema:None,position:0 };
     let scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None })?;
     let mut binder=Binder::new(Some(&scope),"POLICY");
+    binder.engine=db;
     let b=binder.bind(expr)?;
-    binder.require_bool(b,"POLICY").map(Some)
+    binder.require_bool(b,"POLICY")
 }
 
 fn clause(c:&mut Cursor) -> Result<String,SqlError> {
@@ -56,7 +62,62 @@ pub(super) fn stored_expression(src:&str) -> Result<sql::Expr,SqlError> {
     Ok(expr)
 }
 
+/// The parts of `src` that name the table's column `column`.
+fn mentions(src:&str,column:&str) -> Result<Vec<(usize,usize)>,SqlError> {
+    const PREFIX:usize=8; // of the SELECT that `stored_expression` parses
+    let mut found=Vec::new();
+    if src.is_empty() { return Ok(found); }
+    let mut root=stored_expression(src)?;
+    let mut starts=BTreeSet::new();
+    let (mut stack,mut queries)=(vec![&mut root],Vec::new());
+    while let Some(e)=stack.pop() {
+        if let ExprKind::Column { name,.. }=&e.kind {
+            if name==column { starts.insert(e.position.checked_sub(PREFIX).ok_or_else(no_transaction)?); }
+        }
+        views::children(e,&mut stack,&mut queries);
+    }
+    let tokens=sql::lexer::tokenize(src)?;
+    for (i,t) in tokens.iter().enumerate() {
+        if !starts.contains(&t.start) { continue; }
+        // The last part of a qualified name is the column's.
+        let mut last=t;
+        let mut rest=tokens.iter().skip(i.saturating_add(1));
+        while let (Some(dot),Some(part))=(rest.next(),rest.next()) {
+            if dot.kind!=sql::lexer::TokenKind::Dot { break; }
+            last=part;
+        }
+        found.push((last.start,last.end));
+    }
+    Ok(found)
+}
+
 impl Engine {
+    /// The policies on `table` that use its column `column`, by OID.
+    pub(super) fn column_policies(&self,table:u32,column:&str) -> Result<Vec<(u32,String)>,SqlError> {
+        let mut found=Vec::new();
+        for (&id,p) in self.sec().policies.iter().filter(|(_,p)|p.table==table) {
+            if !mentions(&p.using,column)?.is_empty() || !mentions(&p.check,column)?.is_empty() {
+                found.push((id,format!("policy {} on table {}",p.name,self.reg_name(2205,table))));
+            }
+        }
+        Ok(found)
+    }
+
+    pub(super) fn rename_policy_column(&mut self,table:u32,old:&str,new:&str) -> Result<(),SqlError> {
+        for (id,_) in self.column_policies(table,old)? {
+            let Some(mut p)=self.sec().policies.get(&id).cloned() else { continue; };
+            for src in [&mut p.using,&mut p.check] {
+                for (start,end) in mentions(src,old)?.into_iter().rev() {
+                    let (head,tail)=(src.get(..start),src.get(end..));
+                    let (Some(head),Some(tail))=(head,tail) else { return Err(no_transaction()); };
+                    *src=format!("{}{}{}",head,system::quote(new),tail);
+                }
+            }
+            self.put_policy(id,p)?;
+        }
+        Ok(())
+    }
+
     fn policy_clause(&self,t:&Table,c:&mut Cursor) -> Result<String,SqlError> {
         let src=clause(c)?;
         let prefix="SELECT (";
@@ -64,7 +125,7 @@ impl Engine {
         let Some(SelectItem::Expr { expr,.. })=s.items.first_mut() else { return Err(no_transaction()); };
         let mut edits=BTreeMap::new();
         let mut found=self.pin_literals(expr)?;
-        if let Ok(Some(b))=expression(t,&src) { found.extend(self.settle_expr(expr,|_|Ok(b))?); }
+        found.extend(self.settle_expr(expr,|e,db|bind(t,e,db))?);
         for (pos,text) in found {
             edits.insert(pos.checked_sub(prefix.len()).ok_or_else(no_transaction)?,text);
         }

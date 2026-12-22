@@ -30,8 +30,12 @@ DISCARD TEMP and the end of a session remove, without a notice, what depends
 on a temporary sequence, so a permanent column loses that default. If the
 server stops first, loading the database removes it.
 
-Generated column and index expressions don't pin their literals yet, so
-they are not dependencies and fail when the sequence is gone. When several
+The same rules apply to the user functions and types that stored definitions
+use, and to generated columns, index expressions and index predicates that
+call a function.
+
+Generated column and index expressions don't pin sequence literals yet, so
+they don't depend on those and fail when the sequence is gone. When several
 objects are dropped at once, the lines of the detail can be in another order
 than PostgreSQL's.
 pg_sequence, pg_sequences, pg_class and information_schema.sequences expose

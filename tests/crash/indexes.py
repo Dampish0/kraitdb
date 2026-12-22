@@ -301,7 +301,8 @@ def amcrash(root, n):
     for i in range(n):
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             work = Path(tmp)
-            with server(work) as proc, connect() as c:
+            # The server checks each index after every statement, so a loaded machine needs time.
+            with server(work) as proc, connect(120) as c:
                 for t in ("t", "plain"):
                     query(c, f"create table {t}(i int, k text, j jsonb, arr int[], r int4range, pad text); "
                              f"insert into {t} values " + am_rows(0, 400, "x"))
@@ -313,7 +314,7 @@ def amcrash(root, n):
                 else:
                     query(c, "insert into t values " + am_rows(400, 3000, "y"), "T")
                     splits += kill_at(work, proc, c, "commit", 38 if i % 3 == 1 else 35)
-            with server(work), connect() as c:
+            with server(work), connect(120) as c:
                 assert query(c, "select count(*) from t").rows == [["400"]]
                 for probe in AM_PROBES:
                     rows = [query(c, f"select i from {t} where {probe} order by i").rows for t in ("t", "plain")]

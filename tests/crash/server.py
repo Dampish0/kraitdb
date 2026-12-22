@@ -28,8 +28,8 @@ CMD = [str(ROOT / "bazel-bin/crates/rattled/rattled"), "--listen", ADDR,
        "--buffers", "2", "--data"]
 
 
-def connect():
-    return pgclient.connect("127.0.0.1", PORT, timeout=30)
+def connect(timeout=30):
+    return pgclient.connect("127.0.0.1", PORT, timeout=timeout)
 
 
 @contextmanager
@@ -179,7 +179,20 @@ def objects(root):
                    grant insert,select on audit_input to object_reader;
                    grant select on feed,caller_feed,snapshot,invoke_feed to object_reader;
                    revoke usage on type state,positive,point_pair from public;
-                   grant usage on type state to object_reader""")
+                   grant usage on type state to object_reader;
+                   create schema lib;
+                   create function lib.slug(t text) returns text language sql immutable as $$ select lower(t) $$;
+                   create function lib.big(n int) returns boolean language plpgsql immutable as $$ begin return n > 1; end $$;
+                   create function lib.next(n int) returns int language plpgsql as $$ begin return n + 1; end $$;
+                   create domain public.big as int check (lib.big(value));
+                   create table pins(n int default lib.next(4) check (lib.big(n)), name text, b big,
+                       low text generated always as (lib.slug(name)) stored);
+                   create unique index pins_low on pins (lib.slug(name)) where lib.big(n);
+                   create policy pins_read on pins using (lib.slug(name) = 'shown');
+                   alter table pins enable row level security;
+                   insert into pins(name) values ('Shown'),('Hidden');
+                   grant usage on schema lib to object_reader;
+                   grant select on pins to object_reader""")
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
@@ -204,7 +217,12 @@ def objects(root):
         query(c, "delete from parent")
         assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","rattledb"]]
         error(c, "insert into source(i) values(0)", "23514")
+        assert query(c, "insert into pins(name,b) values('Third',2) returning n,low").rows == [["5","third"]]
+        error(c, "insert into pins(name) values('SHOWN')", "23505")
+        error(c, "insert into pins(name,n) values('x',1)", "23514")
+        error(c, "insert into pins(name,b) values('x',1)", "23514")
         query(c, "set role object_reader")
+        assert query(c, "select name from pins").rows == [["Shown"]]
         assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
         assert query(c, "select i from snapshot order by i").rows == [["1"], ["2"]]
         assert query(c, "select n from invoke_feed order by n").rows == [["1"], ["2"]]

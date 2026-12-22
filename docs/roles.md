@@ -207,9 +207,10 @@ written columns. A duplicate key requires read access to every key column.
 
 ## Boundaries
 
-- Row policies support row-local expressions. Subqueries and user routines
-  in policies, extended dependency tracking and exact expression deparsing
-  remain incomplete. Remove policies before renaming or dropping columns.
+- Row policies support row-local expressions, which can call user
+  functions. Subqueries in policies and exact expression deparsing remain
+  incomplete. A policy follows a renamed column and depends on the columns
+  and functions it uses.
   Combined SELECT and write-policy checks cover common predicates and
   RETURNING. Complex write expressions can differ from PostgreSQL.
 - Physical database creation and temporary sequences remain unsupported.

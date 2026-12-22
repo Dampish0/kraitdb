@@ -2,10 +2,73 @@
 //! into a value when the definition is written. Definitions are stored as SQL
 //! here, so a literal that another session could read differently, by its
 //! DateStyle, IntervalStyle, TimeZone or clock, is replaced by exact text.
+//! Calls of user functions in expressions of tables and domains are replaced
+//! by pins in the same way.
 use super::*;
 
-/// By position: a literal's text and the text that replaces it.
-pub(super) type Literals = BTreeMap<usize,(String,String)>;
+/// What binding a definition with a session notes, by position.
+#[derive(Default)]
+pub(super) struct Literals {
+    /// A literal's text and the text that replaces it.
+    text: BTreeMap<usize,(String,String)>,
+    /// The pin of each user function that's called.
+    calls: BTreeMap<usize,String>,
+}
+
+/// How an expression of a table or domain is bound. Loading a definition and
+/// writing rows bind it without a session; only its own text counts then.
+/// The session comes in when the definition is written.
+pub(super) type Session<'a> = Option<&'a Engine>;
+
+use sql::lexer::PIN;
+
+/// A user function in a stored expression, spelled as the call's name:
+/// `#user:OID:RESULT:ARGUMENT,…:PACK`. The types are those that overload
+/// resolution chose, so binding needs no catalog, and neither a new
+/// search_path nor a new overload can put another function in its place.
+/// Arguments from the position PACK on become the VARIADIC array.
+pub(super) struct Pin {
+    pub oid: u32,
+    pub result: Type,
+    pub arguments: Vec<Type>,
+    pub pack: Option<usize>,
+}
+
+impl Pin {
+    pub fn read(name:&str) -> Option<Pin> {
+        let mut parts=name.strip_prefix(PIN)?.split(':');
+        // An array is `_` and its element, as arrays of user types have no OID.
+        let read=|s:&str| match s.strip_prefix('_') {
+            Some(n) => n.parse().ok().and_then(Type::scalar).map(Type::array),
+            None => s.parse().ok().and_then(Type::scalar),
+        };
+        let oid=parts.next()?.parse().ok()?;
+        let result=read(parts.next()?)?;
+        let list=parts.next()?;
+        let arguments=if list.is_empty() { Vec::new() } else { list.split(',').map(read).collect::<Option<_>>()? };
+        let pack=parts.next()?;
+        Some(Pin { oid,result,arguments,pack:if pack.is_empty() { None } else { Some(pack.parse().ok()?) } })
+    }
+
+    pub fn write(&self) -> String {
+        let ty=|t:&Type| match t { Type::Array(n) => format!("_{}",n),t => t.oid().to_string() };
+        format!("{}{}:{}:{}:{}",PIN,self.oid,ty(&self.result),
+            self.arguments.iter().map(ty).collect::<Vec<_>>().join(","),
+            self.pack.map(|n|n.to_string()).unwrap_or_default())
+    }
+}
+
+/// The user functions that a stored expression calls.
+pub(super) fn calls(e:&sql::Expr) -> Vec<u32> {
+    let mut e=e.clone();
+    let mut found=Vec::new();
+    let mut pending=vec![&mut e];
+    while let Some(e)=pending.pop() {
+        if let ExprKind::Function { name,.. }=&e.kind { found.extend(Pin::read(name).map(|p|p.oid)); }
+        views::children(e,&mut pending,&mut Vec::new());
+    }
+    found
+}
 
 impl Engine {
     /// The text that means the same as `src` in any session, if `src` doesn't.
@@ -19,54 +82,108 @@ impl Engine {
         if self.literals.try_borrow().map_err(|_|no_transaction())?.is_none() { return Ok(()); }
         if let Some(text)=self.exact(ty,src,pos)? {
             if let Some(found)=self.literals.try_borrow_mut().map_err(|_|no_transaction())?.as_mut() {
-                found.insert(pos,(src.to_string(),text));
+                found.text.insert(pos,(src.to_string(),text));
             }
         }
         Ok(())
+    }
+
+    /// Note a call of a user function in the definition that's being written.
+    pub(super) fn note_call(&self,pos:usize,pin:&Pin) {
+        if let Ok(mut slot)=self.literals.try_borrow_mut() {
+            if let Some(found)=slot.as_mut() { found.calls.insert(pos,pin.write()); }
+        }
     }
 
     /// Run `bind` and return the literals that it noted. Definitions inside
     /// others have texts of their own, so they pass `false`.
     pub(super) fn noting<T>(&self,on:bool,bind:impl FnOnce() -> Result<T,SqlError>) -> Result<(T,Literals),SqlError> {
         let saved=std::mem::replace(&mut *self.literals.try_borrow_mut().map_err(|_|no_transaction())?,
-            if on { Some(Literals::new()) } else { None });
+            if on { Some(Literals::default()) } else { None });
         let result=bind();
         let found=std::mem::replace(&mut *self.literals.try_borrow_mut().map_err(|_|no_transaction())?,saved);
         Ok((result?,found.unwrap_or_default()))
     }
 
-    /// Replace the literals of a stored expression, which `bind` binds without
-    /// a session, and return the edits for its source. An expression that
-    /// doesn't bind is left for the caller to report.
-    pub(super) fn settle_expr(&self,e:&mut sql::Expr,bind:impl FnOnce(&sql::Expr) -> Result<Bound,SqlError>)
+    /// The name of the function that a stored call names, without its schema.
+    pub(super) fn called_name(&self,name:&str) -> String {
+        match Pin::read(name).and_then(|p|self.objects.functions.get(&p.oid)) {
+            Some(f) => f.name.clone(),
+            None => name.rsplit('\0').next().unwrap_or(name).to_string(),
+        }
+    }
+
+    /// The pin that a name spells, if it still names its function.
+    pub(super) fn fitting(&self,name:&str) -> Option<Pin> {
+        Pin::read(name).filter(|p|self.objects.functions.get(&p.oid).map_or(false,|f|functions_user::fits(f,p)))
+    }
+
+    /// Whether an expression may call a user function. Pins of an expression
+    /// that's stored already must still fit, since nothing else checks them.
+    fn calls_user(&self,e:&sql::Expr) -> Result<bool,SqlError> {
+        let mut e=e.clone();
+        let mut found=false;
+        let mut pending=vec![&mut e];
+        while let Some(e)=pending.pop() {
+            if let ExprKind::Function { name,.. }=&e.kind {
+                if name.starts_with(PIN) {
+                    if self.fitting(name).is_none() { return Err(bind::not_exist_function(name,&[],e.position)); }
+                } else { found |= name.contains('\0') || self.objects.functions.values().any(|f|f.name==*name); }
+            }
+            views::children(e,&mut pending,&mut Vec::new());
+        }
+        Ok(found)
+    }
+
+    /// Replace the literals of a stored expression and the names of the user
+    /// functions in it, and return the edits for its source. An expression
+    /// that doesn't bind is left for the caller to report, unless it calls
+    /// a user function: the caller wouldn't find that.
+    pub(super) fn settle_expr(&self,e:&mut sql::Expr,bind:impl Fn(&sql::Expr,Session) -> Result<Bound,SqlError>)
         -> Result<BTreeMap<usize,String>,SqlError> {
         let mut edits=BTreeMap::new();
-        let Ok(bound)=bind(e) else { return Ok(edits); };
+        if self.calls_user(e)? {
+            let outer=self.defining_view.replace(true);
+            let bound=self.noting(true,||bind(e,Some(self)));
+            self.defining_view.set(outer);
+            let calls=bound?.1.calls;
+            let mut pending=vec![&mut *e];
+            while let Some(e)=pending.pop() {
+                if let ExprKind::Function { name,.. }=&mut e.kind {
+                    if let Some(pin)=calls.get(&e.position) { *name=pin.clone(); }
+                }
+                views::children(e,&mut pending,&mut Vec::new());
+            }
+            edits.extend(calls);
+        }
+        let mut texts=BTreeMap::new();
+        let Ok(bound)=bind(e,None) else { return Ok(edits); };
         let mut nodes=vec![&bound];
         while let Some(b)=nodes.pop() {
             if let Kind::Cast { operand,.. }=&b.kind {
                 if let (Kind::Const(Value::Text(s)),Type::Unknown)=(&operand.kind,operand.ty) {
-                    if let Some(text)=self.exact(b.ty,s,operand.pos)? { edits.insert(operand.pos,text); }
+                    if let Some(text)=self.exact(b.ty,s,operand.pos)? { texts.insert(operand.pos,text); }
                 }
             }
             nodes.extend(b.children());
         }
-        if edits.is_empty() { return Ok(edits); }
+        if texts.is_empty() { return Ok(edits); }
         let mut pending=vec![e];
         while let Some(e)=pending.pop() {
             if let ExprKind::String(raw)=&mut e.kind {
-                if let Some(text)=edits.get(&e.position) { *raw=text.clone(); }
+                if let Some(text)=texts.get(&e.position) { *raw=text.clone(); }
             }
             views::children(e,&mut pending,&mut Vec::new());
         }
+        edits.extend(texts);
         Ok(edits)
     }
 
     /// An index's expression or predicate, as it's stored and bound.
     pub(super) fn settled(&self,t:&Table,e:&sql::Expr,clause:&'static str) -> Result<(sql::Expr,Bound),SqlError> {
         let mut e=e.clone();
-        self.settle_expr(&mut e,|e|t.stored(e,clause,None))?;
-        let bound=t.stored(&e,clause,None)?;
+        self.settle_expr(&mut e,|e,db|t.stored(e,clause,None,db))?;
+        let bound=t.stored(&e,clause,None,None)?;
         Ok((e,bound))
     }
 
@@ -74,7 +191,7 @@ impl Engine {
         let mut done=Vec::new();
         for (i,c) in t.columns.iter().enumerate() {
             let Some(mut e)=c.generated.clone() else { continue; };
-            if !self.settle_expr(&mut e,|e|t.stored(e,"column generation expression",Some(c)))?.is_empty() { done.push((i,e)); }
+            if !self.settle_expr(&mut e,|e,db|t.stored(e,"column generation expression",Some(c),db))?.is_empty() { done.push((i,e)); }
         }
         for (i,e) in done {
             if let Some(c)=t.columns.get_mut(i) { c.generated=Some(e); }
@@ -86,12 +203,12 @@ impl Engine {
     /// the whole statement, whose positions aren't those of the source.
     pub(super) fn settle_view(&self,src:&str,noted:Literals,bind:impl FnOnce(&sql::Select) -> Result<(),SqlError>)
         -> Result<String,SqlError> {
-        if noted.is_empty() { return Ok(src.to_string()); }
+        if noted.text.is_empty() { return Ok(src.to_string()); }
         let Some(Statement::Select(s))=sql::parse(src)?.pop() else { return Err(no_transaction()); };
         let ((),found)=self.noting(true,||bind(&s))?;
         let mut edits=BTreeMap::new();
         for token in sql::lexer::tokenize(src)? {
-            if let (Some((old,new)),sql::lexer::TokenKind::String(s))=(found.get(&token.start),&token.kind) {
+            if let (Some((old,new)),sql::lexer::TokenKind::String(s))=(found.text.get(&token.start),&token.kind) {
                 if old==s { edits.insert(token.start,new.clone()); }
             }
         }

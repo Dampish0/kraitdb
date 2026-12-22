@@ -28,12 +28,22 @@ pub(super) struct Domain {
 }
 
 impl Domain {
-    fn bind_default(&self,e:&sql::Expr) -> Result<Bound,SqlError> {
-        let mut binder=default_binder();
+    fn bind_default(&self,e:&sql::Expr,db:literals::Session) -> Result<Bound,SqlError> {
+        let mut binder=default_binder(db);
         let b=binder.bind(e)?;
         let pos=b.pos;
         binder.try_coerce(b,self.ty,self.modifier,Coercion::Assignment,pos)?.ok_or_else(invalid)
     }
+}
+
+fn bind_check(d: &Domain,e: &sql::Expr,db: literals::Session) -> Result<Bound,SqlError> {
+    let mut scope = Scope::default();
+    scope.columns.push(join::Slot { wire:None,name:"value".to_string(),table:String::new(),ty:d.ty,typmod:-1,origin:None });
+    scope.visible.push(0);
+    let mut binder = Binder::new(Some(&scope),"CHECK");
+    binder.engine = db;
+    let b = binder.bind(e)?;
+    binder.require_bool(b,"CHECK")
 }
 
 fn invalid() -> SqlError { SqlError::new("XX001","invalid type definition".to_string()) }
@@ -226,10 +236,10 @@ impl Engine {
             if let Some(Named { kind:Data::Domain(d),.. }) = self.objects.types.get(&c.domain) {
                 let mut column = c.clone();
                 column.default = d.default.clone();
-                return bind_default(&column);
+                return bind_default(&column,None);
             }
         }
-        bind_default(c)
+        bind_default(c,None)
     }
 
     /// The fields of a composite type or of a relation's row type.
@@ -340,11 +350,11 @@ impl Engine {
                 match op {
                     DomainAction::Check(_,e) => {
                         edits.extend(self.pin_literals(e)?);
-                        edits.extend(self.settle_expr(e,|e|self.bind_check(d,e))?);
+                        edits.extend(self.settle_expr(e,|e,db|bind_check(d,e,db))?);
                     }
                     DomainAction::Default(Some(e)) => {
                         edits.extend(self.pin_literals(e)?);
-                        edits.extend(self.settle_expr(e,|e|d.bind_default(e))?);
+                        edits.extend(self.settle_expr(e,|e,db|d.bind_default(e,db))?);
                     }
                     _ => {}
                 }
@@ -353,16 +363,16 @@ impl Engine {
             let base=d.clone();
             if let Some(e)=&mut d.default {
                 self.pin_literals(e)?;
-                self.settle_expr(e,|e|base.bind_default(e))?;
+                self.settle_expr(e,|e,db|base.bind_default(e,db))?;
             }
             for e in d.checks.values_mut() {
                 self.pin_literals(e)?;
-                self.settle_expr(e,|e|self.bind_check(&base,e))?;
+                self.settle_expr(e,|e,db|bind_check(&base,e,db))?;
             }
         } else { ty.history.push(src.to_string()); }
         self.objects.types.insert(id,ty.clone());
         if let Data::Domain(d) = &ty.kind {
-            for e in d.checks.values() { self.bind_check(d,e)?; }
+            for e in d.checks.values() { bind_check(d,e,None)?; }
         }
         if create { self.initial_acl(id,"type",ty.schema,self.uid())?; }
         else { self.revalidate(id,a)?; }
@@ -372,6 +382,7 @@ impl Engine {
 
     pub(super) fn drop_type(&mut self,d: &DropTable,domain: bool) -> Result<QueryResult,SqlError> {
         let mut result = QueryResult::command(if domain { "DROP DOMAIN" } else { "DROP TYPE" }.to_string());
+        let mut ids = Vec::new();
         for n in &d.names {
             let name = namespace::display_name(n);
             let id = match self.named(&name) {
@@ -383,29 +394,21 @@ impl Engine {
                 None => return Err(SqlError::new("42704",format!("type \"{}\" does not exist",name))),
             };
             self.require_owner(id,"type",&name)?;
-            if self.objects.functions.values().any(|f| f.outputs.iter().any(|(_,ty)| *ty == Type::Named(id))) {
-                return Err(SqlError::new("2BP01",format!("cannot drop type {} because other objects depend on it",name)));
-            }
-            for t in self.tables.values() {
-                if let Some(c) = t.columns.iter().find(|c| uses(c,id)) {
-                    return Err(SqlError::new("2BP01",format!("cannot drop type {} because other objects depend on it",name))
-                        .with_detail(format!("column {} of table {} depends on type {}",c.name,t.name,name)));
-                }
-            }
-            self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
-            self.objects.types.remove(&id);
-            self.remove_acl(id)?;
+            if !ids.contains(&id) { ids.push(id); }
         }
+        let root = match ids.as_slice() { [id] => Some(format!("type {}",self.reg_name(2206,*id))), _ => None };
+        let gone = sequence::Gone { objects: ids.iter().copied().collect(),column: None };
+        let mut found = views::Cascade::default();
+        self.drop_dependents(&ids,&gone,d.cascade,&mut found)?;
+        found.finish(d.cascade,root.as_deref(),&mut result)?;
+        for id in ids { self.delete_type(id)?; }
         Ok(result)
     }
 
-    fn bind_check(&self,d: &Domain,e: &sql::Expr) -> Result<Bound,SqlError> {
-        let mut scope = Scope::default();
-        scope.columns.push(join::Slot { wire:None,name:"value".to_string(),table:String::new(),ty:d.ty,typmod:-1,origin:None });
-        scope.visible.push(0);
-        let mut binder = Binder::new(Some(&scope),"CHECK");
-        let b = binder.bind(e)?;
-        binder.require_bool(b,"CHECK")
+    pub(super) fn delete_type(&mut self,id: u32) -> Result<(),SqlError> {
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
+        self.objects.types.remove(&id);
+        self.remove_acl(id)
     }
 
     pub(super) fn check_domain(&self,id: u32,v: &Value) -> Result<(),SqlError> {
@@ -416,7 +419,7 @@ impl Engine {
                 return Err(SqlError::new("23502",format!("domain {} does not allow null values",ty.name)));
             }
             for (name,e) in &d.checks {
-                let b = self.bind_check(d,e)?;
+                let b = bind_check(d,e,None)?;
                 if eval(&Execution::new(self),&b,std::slice::from_ref(v),&[])? == Value::Bool(false) {
                     return Err(SqlError::new("23514",format!("value for domain {} violates check constraint \"{}\"",ty.name,name)));
                 }
@@ -496,11 +499,15 @@ impl Engine {
                 // Array equality uses enum ranks. A rename changes only the
                 // stored label, so compare the representation on that path.
                 if old != row || (matches!(a,TypeAction::RenameValue(..)) && old.iter().zip(&row).any(|(x,y)| display(x) != display(y))) {
+                    let old = table.keyed(self,&old)?;
                     table.delete(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,tid,&old)?;
                     replacements.push(row);
                 }
             }
-            for row in replacements { table.insert(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,row,&Visibility::default())?; }
+            for row in replacements {
+                let row = table.keyed(self,&row)?;
+                table.insert(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,&row,&Visibility::default())?;
+            }
         }
         Ok(())
     }

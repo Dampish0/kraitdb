@@ -214,7 +214,10 @@ impl Engine {
                 let t=self.trigger_table(p.table)?;
                 let cmd=match p.command.as_str() { "select"=>"r","update"=>"w","insert"=>"a","delete"=>"d",_=>"*" };
                 let expr=|s:&str| if s.is_empty() { N } else if matches!(s,"true"|"false") { text(s) }
-                    else { text(&format!("({})",s)) };
+                    else {
+                        let sql=policies::stored_expression(s).ok().and_then(|e|expression(self,&e));
+                        sql.map_or_else(||text(&format!("({})",s)),Value::Text)
+                    };
                 rows.push(&[("oid",id(oid)),("polrelid",id(t.oid)),("polname",text(&p.name)),("polcmd",text(cmd)),
                     ("polpermissive",B(p.permissive)),("polroles",types::arrays::vector(Type::Int8,p.roles.iter().map(|&r|id(r)).collect())?),
                     ("polqual",expr(&p.using)),("polwithcheck",expr(&p.check)),("schemaname",text(self.space_name(t.schema))),
@@ -379,7 +382,7 @@ impl Engine {
                 "pg_class" => class(self,&mut rows,t,None),
                 "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
-                    if let Some(expr) = c.generated.as_ref().and_then(expression).or_else(||default_sql(self,c)) {
+                    if let Some(expr) = c.generated.as_ref().and_then(|e|expression(self,e)).or_else(||default_sql(self,c)) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
                         rows.push(&[("oid",id(oid)),("adrelid",id(t.oid)),("adnum",num(n.saturating_add(1))),("adbin",text(&expr))]);
                     }
@@ -440,7 +443,7 @@ impl Engine {
                     ("e","E",0,4,false,N)
                 }
                 Data::Domain(d) => {
-                    let default = d.default.as_ref().and_then(expression).map_or(N,Value::Text);
+                    let default = d.default.as_ref().and_then(|e|expression(self,e)).map_or(N,Value::Text);
                     if name == "domains" {
                         rows.push(&[("domain_catalog",text(&self.settings.database)),("domain_schema",text(self.space_name(t.schema))),
                             ("domain_name",text(&t.name)),("data_type",text(d.ty.name())),
@@ -451,7 +454,7 @@ impl Engine {
                         for (i,(key,e)) in d.checks.iter().enumerate() {
                             rows.push(&[("oid",id(domain_check_oid(oid,i).unwrap_or(0))),("conname",text(key)),
                                 ("connamespace",id(t.schema)),("contype",text("c")),("convalidated",B(true)),("conrelid",id(0)),
-                                ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(e).map_or(N,Value::Text))]);
+                                ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(self,e).map_or(N,Value::Text))]);
                         }
                     }
                     ("d",if d.ty.is_numeric() { "N" } else { "S" },d.ty.oid(),i32::from(d.ty.size()),d.required,default)

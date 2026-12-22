@@ -1,5 +1,5 @@
-//! Bind stored expressions once per table definition. Evaluation never
-//! consults a user-defined function or a second relation during tree edits.
+//! Bind stored expressions once per table definition. A user function runs
+//! statements of its own, so keys are computed before a tree is edited.
 use super::*;
 
 pub(super) fn write_error(c:&ColumnDef,insert:bool) -> SqlError {
@@ -19,7 +19,7 @@ pub(super) fn volatility_error(clause:&str) -> SqlError {
 
 /// Index deletion may happen in a different session from insertion.
 /// Reject conversions that consult the current clock or time zone.
-fn mutable(b:&Bound) -> bool {
+fn mutable(b:&Bound,db:literals::Session) -> bool {
     use Type::*;
     match &b.kind {
         Kind::Cast {operand,..} => {
@@ -39,23 +39,34 @@ fn mutable(b:&Bound) -> bool {
             matches!(name.as_str(),"+"|"-"|"age"|"date_part"|"extract"|"date_trunc") && args.len()==2
                 && args.iter().any(|a|a.ty==Timestamptz) ||
             builtin::signature(name,args.len()).is_some(),
-        Kind::User(..) | Kind::Param(_) | Kind::Stable(..) | Kind::Extra(_) |
+        // Checked when the definition is written, as PostgreSQL does.
+        Kind::User(oid,_) => db.map_or(false,|db|db.objects.functions.get(oid).map_or(true,|f|f.volatility!="immutable")),
+        Kind::Param(_) | Kind::Stable(..) | Kind::Extra(_) |
         Kind::Func(bind::Func::Replication(_) | bind::Func::Version,_) => true,
         _ => false,
     }
 }
 
 impl Table {
-    pub fn stored(&self,e:&sql::Expr,clause:&'static str,column:Option<&ColumnDef>) -> Result<Bound,SqlError> {
+    /// The expressions that writing a row evaluates.
+    pub fn expressions(&self) -> impl Iterator<Item=&sql::Expr> {
+        self.columns.iter().flat_map(|c| c.default.iter().chain(&c.generated))
+            .chain(self.rules.iter().filter_map(|r| match &r.test { constraints::Test::Check(e) => Some(e),_ => None }))
+            .chain(self.indexes.iter().flat_map(|x| x.extra.expressions.values().chain(&x.extra.predicate).map(|(e,_)| e)))
+    }
+
+    pub fn stored(&self,e:&sql::Expr,clause:&'static str,column:Option<&ColumnDef>,db:literals::Session)
+        -> Result<Bound,SqlError> {
         let name = QualifiedName { name:self.name.clone(),schema:None,position:0 };
         let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
         let scope = Scope::table(self,&r)?;
         let mut binder = Binder::new(Some(&scope),clause);
+        binder.engine = db;
         let mut b = binder.bind(e)?;
         if let Some(c) = column { b = binder.assign(b,c)?; }
         let mut stack = vec![&b];
         while let Some(node) = stack.pop() {
-            if clause!="transform expression" && mutable(node) { return Err(volatility_error(clause)); }
+            if clause!="transform expression" && mutable(node,db) { return Err(volatility_error(clause)); }
             if column.is_some() {
                 if let Kind::Column(i) | Kind::WireColumn(i,_) = node.kind {
                     let source = self.columns.get(i).ok_or_else(no_transaction)?;
@@ -75,7 +86,7 @@ impl Table {
         let mut generated = Vec::new();
         for (i,c) in self.columns.iter().enumerate() {
             if let Some(e) = &c.generated {
-                generated.push((i,self.stored(e,"column generation expression",Some(c))?));
+                generated.push((i,self.stored(e,"column generation expression",Some(c),None)?));
             }
         }
         self.generated = generated;

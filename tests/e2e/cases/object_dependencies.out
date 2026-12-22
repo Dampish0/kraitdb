@@ -1,0 +1,501 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists sg cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+drop schema if exists sh cascade;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+create schema sg;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 7)
+set search_path=sg;
+--
+tag: SET
+
+=== #5 (line 8)
+create function lib(t text) returns text language plpgsql immutable as $$ begin return lower(t); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 9)
+create function ok(n int) returns boolean language plpgsql immutable as $$ begin return n > 0; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 10)
+create function mk() returns int language plpgsql as $$ begin return 7; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 11)
+create table a(id int default mk(), name text, n int constraint n_ok check (ok(n)), low text generated always as (lib(name)) stored);
+--
+tag: CREATE TABLE
+
+=== #9 (line 12)
+create index a_i on a (lib(name));
+--
+tag: CREATE INDEX
+
+=== #10 (line 13)
+create index a_p on a (n) where ok(n);
+--
+tag: CREATE INDEX
+
+=== #11 (line 14)
+create view av as select lib(name) as l from a;
+--
+tag: CREATE VIEW
+
+=== #12 (line 15)
+create view av2 as select l from av;
+--
+tag: CREATE VIEW
+
+=== #13 (line 16)
+create view al as select low from a;
+--
+tag: CREATE VIEW
+
+=== #14 (line 17)
+create policy ap on a using (ok(n)) with check (lib(name) <> 'x');
+--
+tag: CREATE POLICY
+
+=== #15 (line 18)
+create domain dp as int check (ok(value));
+--
+tag: CREATE DOMAIN
+
+=== #16 (line 19)
+create domain dd as int default mk();
+--
+tag: CREATE DOMAIN
+
+=== #17 (line 20)
+create table b(x dd, y dp);
+--
+tag: CREATE TABLE
+
+=== #18 (line 21)
+create function trg() returns trigger language plpgsql as $$ begin return new; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 22)
+create trigger tr before insert on a for each row execute function trg();
+--
+tag: CREATE TRIGGER
+
+=== #20 (line 23)
+drop function lib(text);
+--
+ERROR 2BP01 cannot drop function lib(text) because other objects depend on it
+
+=== #21 (line 24)
+drop function lib;
+--
+ERROR 2BP01 cannot drop function lib(text) because other objects depend on it
+
+=== #22 (line 25)
+drop function ok(int);
+--
+ERROR 2BP01 cannot drop function ok(integer) because other objects depend on it
+
+=== #23 (line 26)
+drop function mk();
+--
+ERROR 2BP01 cannot drop function mk() because other objects depend on it
+
+=== #24 (line 27)
+drop function trg();
+--
+ERROR 2BP01 cannot drop function trg() because other objects depend on it
+
+=== #25 (line 28)
+drop function lib(text), ok(int);
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #26 (line 29)
+drop function mk() cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP FUNCTION
+
+=== #27 (line 30)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sg' and table_name='a' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | integer | NULL | NULL
+row: name | text | NULL | NULL
+row: n | integer | NULL | NULL
+row: low | text | NULL | lib(name)
+tag: SELECT 4
+
+=== #28 (line 31)
+select conname from pg_constraint where conrelid='sg.a'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+row: n_ok
+tag: SELECT 1
+
+=== #29 (line 32)
+select indexname from pg_indexes where schemaname='sg' and tablename='a' order by 1;
+--
+columns: indexname (name 19)
+row: a_i
+row: a_p
+tag: SELECT 2
+
+=== #30 (line 33)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sg' and table_name='b' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: y | integer | NULL | NULL
+tag: SELECT 1
+
+=== #31 (line 34)
+select conname from pg_constraint where conrelid='sg.b'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #32 (line 35)
+select indexname from pg_indexes where schemaname='sg' and tablename='b' order by 1;
+--
+columns: indexname (name 19)
+tag: SELECT 0
+
+=== #33 (line 36)
+drop function lib(text) cascade;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP FUNCTION
+
+=== #34 (line 37)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sg' and table_name='a' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | integer | NULL | NULL
+row: name | text | NULL | NULL
+row: n | integer | NULL | NULL
+tag: SELECT 3
+
+=== #35 (line 38)
+select conname from pg_constraint where conrelid='sg.a'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+row: n_ok
+tag: SELECT 1
+
+=== #36 (line 39)
+select indexname from pg_indexes where schemaname='sg' and tablename='a' order by 1;
+--
+columns: indexname (name 19)
+row: a_p
+tag: SELECT 1
+
+=== #37 (line 40)
+drop function ok(int), trg() cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP FUNCTION
+
+=== #38 (line 41)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sg' and table_name='a' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | integer | NULL | NULL
+row: name | text | NULL | NULL
+row: n | integer | NULL | NULL
+tag: SELECT 3
+
+=== #39 (line 42)
+select conname from pg_constraint where conrelid='sg.a'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #40 (line 43)
+select indexname from pg_indexes where schemaname='sg' and tablename='a' order by 1;
+--
+columns: indexname (name 19)
+tag: SELECT 0
+
+=== #41 (line 44)
+select t.typname from pg_type t join pg_namespace n on n.oid=t.typnamespace where n.nspname='sg' and t.typtype in ('d','e') order by 1;
+--
+columns: typname (name 19)
+row: dp
+tag: SELECT 1
+
+=== #42 (line 45)
+create type mood as enum ('sad','ok');
+--
+tag: CREATE TYPE
+
+=== #43 (line 46)
+create table c(id int primary key, m mood default 'sad', ms mood[]);
+--
+tag: CREATE TABLE
+
+=== #44 (line 47)
+create index c_m on c (m);
+--
+tag: CREATE INDEX
+
+=== #45 (line 48)
+create view cv as select id, m from c;
+--
+tag: CREATE VIEW
+
+=== #46 (line 49)
+create view cw as select 'sad'::mood as s;
+--
+tag: CREATE VIEW
+
+=== #47 (line 50)
+drop type mood;
+--
+ERROR 2BP01 cannot drop type mood because other objects depend on it
+
+=== #48 (line 51)
+drop type mood cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP TYPE
+
+=== #49 (line 52)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sg' and table_name='c' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | integer | NULL | NULL
+tag: SELECT 1
+
+=== #50 (line 53)
+select conname from pg_constraint where conrelid='sg.c'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #51 (line 54)
+select indexname from pg_indexes where schemaname='sg' and tablename='c' order by 1;
+--
+columns: indexname (name 19)
+row: c_pkey
+tag: SELECT 1
+
+=== #52 (line 55)
+create type mood as enum ('sad','ok');
+--
+tag: CREATE TYPE
+
+=== #53 (line 56)
+create function base(m int) returns int language plpgsql immutable as $$ begin return m; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #54 (line 57)
+create schema sh;
+--
+tag: CREATE SCHEMA
+
+=== #55 (line 58)
+create table sh.t(id int default sg.base(3), m sg.mood, k int check (sg.base(k) > 0));
+--
+tag: CREATE TABLE
+
+=== #56 (line 59)
+create index on sh.t (sg.base(id));
+--
+tag: CREATE INDEX
+
+=== #57 (line 60)
+create domain sh.d as int check (sg.base(value) > 0);
+--
+tag: CREATE DOMAIN
+
+=== #58 (line 61)
+drop schema sg;
+--
+ERROR 2BP01 cannot drop schema sg because other objects depend on it
+
+=== #59 (line 62)
+drop schema sg cascade;
+--
+notice: NOTICE 00000 drop cascades to 11 other objects
+tag: DROP SCHEMA
+
+=== #60 (line 63)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sh' and table_name='t' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | integer | NULL | NULL
+row: k | integer | NULL | NULL
+tag: SELECT 2
+
+=== #61 (line 64)
+select conname from pg_constraint where conrelid='sh.t'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #62 (line 65)
+select indexname from pg_indexes where schemaname='sh' and tablename='t' order by 1;
+--
+columns: indexname (name 19)
+tag: SELECT 0
+
+=== #63 (line 66)
+select 5::sh.d, (-1)::sh.d;
+--
+columns: d (int4 23) | d (int4 23)
+row: 5 | -1
+tag: SELECT 1
+
+=== #64 (line 67)
+drop schema sh;
+--
+ERROR 2BP01 cannot drop schema sh because other objects depend on it
+
+=== #65 (line 68)
+drop schema sh cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA
+
+=== #66 (line 69)
+create schema sg;
+--
+tag: CREATE SCHEMA
+
+=== #67 (line 70)
+create type sg.solo as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #68 (line 71)
+drop schema sg;
+--
+ERROR 2BP01 cannot drop schema sg because other objects depend on it
+
+=== #69 (line 72)
+drop schema sg cascade;
+--
+notice: NOTICE 00000 drop cascades to type solo
+tag: DROP SCHEMA
+
+=== #70 (line 73)
+create schema sg;
+--
+tag: CREATE SCHEMA
+
+=== #71 (line 74)
+create schema if not exists sg;
+--
+notice: NOTICE 42P06 schema "sg" already exists, skipping
+tag: CREATE SCHEMA
+
+=== #72 (line 76)
+create table sg.pc(a int, b text, c int);
+--
+tag: CREATE TABLE
+
+=== #73 (line 77)
+create policy p1 on sg.pc using (a > 1 and pc.b is not null) with check (b is null);
+--
+tag: CREATE POLICY
+
+=== #74 (line 78)
+create policy p2 on sg.pc using (c = 1);
+--
+tag: CREATE POLICY
+
+=== #75 (line 79)
+alter table sg.pc rename b to "B b";
+--
+tag: ALTER TABLE
+
+=== #76 (line 80)
+alter table sg.pc rename a to a2;
+--
+tag: ALTER TABLE
+
+=== #77 (line 81)
+select policyname, qual, with_check from pg_policies where tablename='pc' order by 1;
+--
+columns: policyname (name 19) | qual (text 25) | with_check (text 25)
+row: p1 | "((a2 > 1) AND (\"B b\" IS NOT NULL))" | "(\"B b\" IS NULL)"
+row: p2 | "(c = 1)" | NULL
+tag: SELECT 2
+
+=== #78 (line 82)
+alter table sg.pc alter column c type bigint;
+--
+ERROR 0A000 cannot alter type of a column used in a policy definition
+
+=== #79 (line 83)
+alter table sg.pc drop column "B b";
+--
+ERROR 2BP01 cannot drop column B b of table pc because other objects depend on it
+
+=== #80 (line 84)
+alter table sg.pc drop column c cascade;
+--
+notice: NOTICE 00000 drop cascades to policy p2 on table pc
+tag: ALTER TABLE
+
+=== #81 (line 85)
+alter table sg.pc drop column a2 cascade;
+--
+notice: NOTICE 00000 drop cascades to policy p1 on table pc
+tag: ALTER TABLE
+
+=== #82 (line 86)
+select policyname, qual, with_check from pg_policies where tablename='pc' order by 1;
+--
+columns: policyname (name 19) | qual (text 25) | with_check (text 25)
+tag: SELECT 0
+
+=== #83 (line 87)
+select column_name,data_type,column_default,generation_expression from information_schema.columns where table_schema='sg' and table_name='pc' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: B b | text | NULL | NULL
+tag: SELECT 1
+
+=== #84 (line 88)
+select conname from pg_constraint where conrelid='sg.pc'::regclass and contype='c' order by 1;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #85 (line 89)
+select indexname from pg_indexes where schemaname='sg' and tablename='pc' order by 1;
+--
+columns: indexname (name 19)
+tag: SELECT 0
+
+=== #86 (line 91)
+-- setup
+drop schema if exists sg cascade;
+--
+(setup: output not checked)
+
+=== #87 (line 93)
+-- setup
+drop schema if exists sh cascade;
+--
+(setup: output not checked)

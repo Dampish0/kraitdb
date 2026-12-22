@@ -393,7 +393,8 @@ impl Engine {
         let count = rows.len();
         for row in rows {
             self.check_cancel()?;
-            table.insert(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,row,&Visibility::default())?;
+            let row = table.keyed(self,&row)?;
+            table.insert(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,&row,&Visibility::default())?;
         }
         Ok(count)
     }
@@ -434,6 +435,7 @@ impl Engine {
         let old = table.scan(&self.tx()?,self.cancel.as_deref())?;
         for (tid,row) in old {
             self.check_cancel()?;
+            let row = table.keyed(self,&row)?;
             table.delete(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,tid,&row)?;
         }
         if let Some(plan)=plan { self.populate(&table,&plan)?; }
@@ -687,7 +689,8 @@ impl Projection {
 impl Route {
     pub fn rows(&self, db: &Engine) -> Result<Vec<(Option<store::Tid>,Row)>,SqlError> {
         let mut rows = Vec::new();
-        'scan: for (tid,row) in db.trigger_table(self.oid)?.scan(&db.tx()?,db.cancel.as_deref())? {
+        let stored = db.trigger_table(self.oid)?.scan(&db.tx()?,db.cancel.as_deref())?;
+        'scan: for (tid,row) in stored {
             for f in &self.policies { if !f.passes(db,&row)? { continue 'scan; } }
             if let Some(r) = self.projection.project(db,row,false)? { rows.push((Some(tid),r)); }
         }
@@ -758,7 +761,7 @@ impl Engine {
         for item in &s.items {
             match item {
                 SelectItem::Expr { expr,.. } => {
-                    let mut sql = expression(expr)?;
+                    let mut sql = expression(self,expr)?;
                     let name = &t.columns.get(parts.len())?.name;
                     if column_name(expr) != *name { sql.push_str(&format!(" AS {}",quote(name))); }
                     parts.push(sql);
@@ -772,7 +775,7 @@ impl Engine {
             }
         }
         if let Some(filter) = &s.filter {
-            let sql = expression(filter)?;
+            let sql = expression(self,filter)?;
             let body = if pretty { sql.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&sql) } else { &sql };
             from.push_str(&format!("\n  WHERE {}",body));
         }

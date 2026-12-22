@@ -11,13 +11,13 @@ pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"",s.replace('"',"\"\""))
 }
 
-pub(crate) fn index_columns(t: &Table,x: &Index,order: bool) -> Vec<String> {
+pub(crate) fn index_columns(db: &Engine,t: &Table,x: &Index,order: bool) -> Vec<String> {
     let mut keys = Vec::new();
     let plain = btree::Column::new(Type::Int4,false);
     for (n,&k) in x.keys.iter().enumerate() {
         let col = if x.extra.access.is_some() { &plain } else { x.spec.columns.get(n).unwrap_or(&plain) };
         let mut name = if let Some((e,_)) = x.extra.expressions.get(&n) {
-            let sql = expression(e).unwrap_or_default();
+            let sql = expression(db,e).unwrap_or_default();
             if matches!(e.kind,ExprKind::Function {..}) { sql } else { format!("({})",sql) }
         } else { t.columns.get(k).map(|c|quote(&c.name)).unwrap_or_default() };
         if order {
@@ -34,15 +34,15 @@ pub(crate) fn timing(mode:Option<bool>) -> &'static str {
     match mode { None=>"",Some(false)=>" DEFERRABLE",Some(true)=>" DEFERRABLE INITIALLY DEFERRED" }
 }
 
-pub(crate) fn constraint(t: &Table,x: &Index,pretty: bool) -> String {
+pub(crate) fn constraint(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     let opts = &x.extra.options;
     if !opts.exclude {
         let kind = if x.owner == Owner::Primary { "PRIMARY KEY" }
             else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
-        return format!("{} ({}){}",kind,index_columns(t,x,false).join(", "),timing(opts.mode));
+        return format!("{} ({}){}",kind,index_columns(db,t,x,false).join(", "),timing(opts.mode));
     }
     let access = x.extra.access.as_deref();
-    let mut keys = index_columns(t,x,true);
+    let mut keys = index_columns(db,t,x,true);
     for (n,k) in keys.iter_mut().enumerate() {
         let op = access.and_then(|a| a.operators.get(n)).map_or("=",|o| o.as_str());
         k.push_str(" WITH ");
@@ -50,7 +50,7 @@ pub(crate) fn constraint(t: &Table,x: &Index,pretty: bool) -> String {
     }
     let mut out = format!("EXCLUDE USING {} ({})",access.map_or("btree",|a| a.method.name()),keys.join(", "));
     out.push_str(&storage(x));
-    if let Some(p) = x.extra.predicate.as_ref().and_then(|(e,_)| expression(e)) {
+    if let Some(p) = x.extra.predicate.as_ref().and_then(|(e,_)| expression(db,e)) {
         if pretty && p.starts_with('(') { out.push_str(&format!(" WHERE {}",p)); }
         else { out.push_str(&format!(" WHERE ({})",p)); }
     }
@@ -72,7 +72,7 @@ pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
         else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
     let method = x.extra.access.as_ref().map_or("btree",|a| a.method.name());
     let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
-        quote(&x.spec.name),table,method,index_columns(t,x,true).join(", "));
+        quote(&x.spec.name),table,method,index_columns(db,t,x,true).join(", "));
     if !x.extra.include.is_empty() {
         let cols:Vec<_> = x.extra.include.iter().filter_map(|&i|t.columns.get(i).map(|c|quote(&c.name))).collect();
         out.push_str(&format!(" INCLUDE ({})",cols.join(", ")));
@@ -80,7 +80,7 @@ pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     if x.extra.options.nulls_equal { out.push_str(" NULLS NOT DISTINCT"); }
     out.push_str(&storage(x));
     if let Some((e,_)) = &x.extra.predicate {
-        if let Some(p) = expression(e) {
+        if let Some(p) = expression(db,e) {
             let clause = if pretty && matches!(e.kind,ExprKind::Binary {..} | ExprKind::IsNull {..} | ExprKind::IsBool {..}) {
                 p.strip_prefix('(').and_then(|s|s.strip_suffix(')')).unwrap_or(&p)
             } else { p.as_str() };
@@ -92,63 +92,74 @@ pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
 }
 
 /// Stored expressions have already passed the parser and catalog depth checks.
-pub(crate) fn expression(e: &sql::Expr) -> Option<String> {
+pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
     use ExprKind::*;
     Some(match &e.kind {
         Null => "NULL".to_string(), Bool(b) => b.to_string(), Number(n) => n.clone(),
         String(s) => format!("'{}'",s.replace('\'',"''")),
         Column {name,..} => quote(name),
-        IsNull {operand,negated} => format!("({} IS {}NULL)",expression(operand)?,if *negated {"NOT "} else {""}),
+        IsNull {operand,negated} => format!("({} IS {}NULL)",expression(db,operand)?,if *negated {"NOT "} else {""}),
         Unary {op,operand} => format!("{}{}",match op {
             sql::UnaryOp::Not=>"NOT ",sql::UnaryOp::Minus=>"-",sql::UnaryOp::Plus=>"+",sql::UnaryOp::Other(op)=>op.as_str()
-        },expression(operand)?),
-        Binary {op,left,right} => format!("({} {} {})",expression(left)?,op.symbol(),expression(right)?),
-        Cast {operand,type_name} => format!("{}::{}",expression(operand)?,type_name.name),
-        IsBool {operand,value,negated} => format!("({} IS {}{})",expression(operand)?,
+        },expression(db,operand)?),
+        Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,op.symbol(),expression(db,right)?),
+        Cast {operand,type_name} => format!("{}::{}",expression(db,operand)?,type_name.name),
+        IsBool {operand,value,negated} => format!("({} IS {}{})",expression(db,operand)?,
             if *negated {"NOT "} else {""},match value { Some(true)=>"TRUE",Some(false)=>"FALSE",None=>"UNKNOWN" }),
         IsDistinctFrom {left,right,negated} => format!("({} IS {}DISTINCT FROM {})",
-            expression(left)?,if *negated {"NOT "} else {""},expression(right)?),
+            expression(db,left)?,if *negated {"NOT "} else {""},expression(db,right)?),
         Between {operand,low,high,negated,symmetric} => format!("({} {}BETWEEN {}{} AND {})",
-            expression(operand)?,if *negated {"NOT "} else {""},if *symmetric {"SYMMETRIC "} else {""},expression(low)?,expression(high)?),
+            expression(db,operand)?,if *negated {"NOT "} else {""},if *symmetric {"SYMMETRIC "} else {""},expression(db,low)?,expression(db,high)?),
         InList {operand,list,negated} => {
-            let items:Option<Vec<_>> = list.iter().map(expression).collect();
-            format!("({} {}IN ({}))",expression(operand)?,if *negated {"NOT "} else {""},items?.join(", "))
+            let items:Option<Vec<_>> = list.iter().map(|e|expression(db,e)).collect();
+            format!("({} {}IN ({}))",expression(db,operand)?,if *negated {"NOT "} else {""},items?.join(", "))
         }
         Like {operand,pattern,negated,case_insensitive,escape} => {
-            let mut s = format!("({} {}{}LIKE {}",expression(operand)?,if *negated {"NOT "} else {""},
-                if *case_insensitive {"I"} else {""},expression(pattern)?);
-            if let Some(e) = escape { s.push_str(&format!(" ESCAPE {}",expression(e)?)); }
+            let mut s = format!("({} {}{}LIKE {}",expression(db,operand)?,if *negated {"NOT "} else {""},
+                if *case_insensitive {"I"} else {""},expression(db,pattern)?);
+            if let Some(e) = escape { s.push_str(&format!(" ESCAPE {}",expression(db,e)?)); }
             s.push(')');
             s
         }
         Case {operand,whens,else_result} => {
             let mut s = "CASE".to_string();
-            if let Some(e) = operand { s.push_str(&format!(" {}",expression(e)?)); }
-            for w in whens { s.push_str(&format!(" WHEN {} THEN {}",expression(&w.condition)?,expression(&w.result)?)); }
-            if let Some(e) = else_result { s.push_str(&format!(" ELSE {}",expression(e)?)); }
+            if let Some(e) = operand { s.push_str(&format!(" {}",expression(db,e)?)); }
+            for w in whens { s.push_str(&format!(" WHEN {} THEN {}",expression(db,&w.condition)?,expression(db,&w.result)?)); }
+            if let Some(e) = else_result { s.push_str(&format!(" ELSE {}",expression(db,e)?)); }
             s.push_str(" END");
             s
         }
         Function {name,star:true,..} => format!("{}(*)",name),
+        Function {name,args,..} if name=="\0variadic" => format!("VARIADIC {}",expression(db,args.first()?)?),
         Function {name,args,..} => {
             if name == "array" {
-                let items:Option<Vec<_>> = args.iter().map(expression).collect();
+                let items:Option<Vec<_>> = args.iter().map(|e|expression(db,e)).collect();
                 format!("ARRAY[{}]",items?.join(", "))
             } else if let Some(axes) = name.strip_prefix("#get") {
                 let mut it = args.iter();
-                let mut out = expression(it.next()?)?;
+                let mut out = expression(db,it.next()?)?;
                 for axis in axes.chars() {
                     out.push('[');
-                    if matches!(axis,'i'|'b'|'l') { out.push_str(&expression(it.next()?)?); }
+                    if matches!(axis,'i'|'b'|'l') { out.push_str(&expression(db,it.next()?)?); }
                     if axis!='i' { out.push(':'); }
-                    if matches!(axis,'r'|'b') { out.push_str(&expression(it.next()?)?); }
+                    if matches!(axis,'r'|'b') { out.push_str(&expression(db,it.next()?)?); }
                     out.push(']');
                 }
                 out
             } else if name.starts_with("current_") { name.to_ascii_uppercase() }
             else {
-                let args: Option<Vec<_>> = args.iter().map(expression).collect();
-                format!("{}({})",name,args?.join(", "))
+                let mut args = args.iter().map(|e|expression(db,e)).collect::<Option<Vec<_>>>()?;
+                let name = match literals::Pin::read(name) {
+                    Some(p) => {
+                        if let Some(n) = p.pack {
+                            let last = args.split_off(n.min(args.len())).join(", ");
+                            args.push(format!("VARIADIC ARRAY[{}]",last));
+                        }
+                        db.reg_name(24,p.oid)
+                    }
+                    None => name.split('\0').map(|n|if name.contains('\0') { quote(n) } else { n.to_string() }).collect::<Vec<_>>().join("."),
+                };
+                format!("{}({})",name,args.join(", "))
             }
         }
         _ => return None,
@@ -166,7 +177,7 @@ pub(crate) fn default_sql(db:&Engine,c: &ColumnDef) -> Option<String> {
             }
         }
     }
-    let mut s = expression(e)?;
+    let mut s = expression(db,e)?;
     if matches!(e.kind,ExprKind::String(_)) { s.push_str("::"); s.push_str(c.ty.name()); }
     Some(s)
 }
@@ -189,7 +200,7 @@ pub(crate) fn domain_check_of(oid: u32) -> Option<(u32, usize)> {
 
 /// A domain CHECK as pg_get_constraintdef shows it: the domain value is the
 /// keyword VALUE, and parentheses follow the table CHECK rule below.
-pub(crate) fn domain_check(check: &sql::Expr, pretty: bool) -> Option<String> {
+pub(crate) fn domain_check(db: &Engine,check: &sql::Expr, pretty: bool) -> Option<String> {
     const MARK: &str = "\u{1}";
     let mut e = check.clone();
     let mut pending = vec![&mut e];
@@ -206,7 +217,7 @@ pub(crate) fn domain_check(check: &sql::Expr, pretty: bool) -> Option<String> {
         let mut subqueries = Vec::new();
         views::children(x, &mut pending, &mut subqueries);
     }
-    let clause = expression(&e)?.replace(&quote(MARK), "VALUE");
+    let clause = expression(db,&e)?.replace(&quote(MARK), "VALUE");
     Some(if pretty && matches!(e.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
         format!("CHECK {}",clause)
     } else { format!("CHECK ({})",clause) })
@@ -215,7 +226,7 @@ pub(crate) fn domain_check(check: &sql::Expr, pretty: bool) -> Option<String> {
 pub(crate) fn rule_sql(db:&Engine,r:&constraints::Rule,pretty:bool) -> Option<String> {
     let mut out = match &r.test {
         constraints::Test::Check(expr) => {
-            let clause = expression(expr)?;
+            let clause = expression(db,expr)?;
             if pretty && matches!(expr.kind,ExprKind::Binary {..}|ExprKind::IsNull {..}) {
                 format!("CHECK {}",clause)
             } else { format!("CHECK ({})",clause) }

@@ -37,11 +37,25 @@ matches, preferred types and the string category for unknown literals.
 Ties report 42725. Resolution covers rattleDB's scalar types and omits
 polymorphic argument types and named call notation.
 Use explicit casts to disambiguate. DROP FUNCTION, PROCEDURE and ROUTINE
-take a comma-separated list, look up every entry before dropping any, check
-trigger dependencies and support CASCADE. DROP AGGREGATE is not supported.
+take a comma-separated list, look up every entry before dropping any, and
+restrict or cascade to triggers and [stored expressions](#functions-in-stored-expressions).
+DROP AGGREGATE is not supported.
 The IF EXISTS notice names types by their SQL names (`integer`), where
 PostgreSQL prints `pg_catalog.int4`. Replacement preserves the routine OID
 and requires a compatible result.
+
+## Functions in stored expressions
+
+Column defaults, CHECK constraints, generated columns, index expressions and
+predicates, domains and row policies can call user functions. The overload is
+resolved when the definition is written and stored by OID, so a later
+search_path, overload or rename of a schema doesn't change it, while CREATE
+OR REPLACE does take effect. Generated columns and indexes require IMMUTABLE
+functions.
+
+PostgreSQL inlines simple SQL functions before it checks that; here the
+declared volatility decides. Exclusion constraints can't call user functions
+(0A000).
 
 ## Procedural language
 
@@ -177,7 +191,7 @@ DROP TABLE removes the table's triggers.
 * Validation of embedded SQL can be deferred until execution. Error
   positions, nested context stacks and diagnostics for unsupported
   constructs can differ. The condition table covers common rattleDB
-  errors. SQL bodies do not track dependencies beyond trigger links.
+  errors. Function bodies are not dependencies, except SQL-standard ones.
 * Execution materializes results and queued trigger rows in memory.
   Scans can materialize input before invoking a writer in an expression.
   Avoid changing the active table's definition from inside a routine.
