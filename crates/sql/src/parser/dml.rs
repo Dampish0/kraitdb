@@ -309,10 +309,15 @@ impl<'a> Parser<'a> {
         if !self.is_kw("where") {
             return Ok(None);
         }
-        if self.is_kw_n(1, "current") && self.is_kw_n(2, "of") {
-            return Err(unsupported("WHERE CURRENT OF", self.start()));
-        }
         self.bump();
+        // The engine knows the column of this made-up table as the cursor.
+        if self.is_kw("current") && self.is_kw_n(1, "of") {
+            self.bump();
+            self.bump();
+            let position = self.start();
+            let name = self.col_id()?.name;
+            return Ok(Some(self.node(ExprKind::Column { table: Some("\0current of".to_string()), name }, position)?));
+        }
         Ok(Some(self.expr()?))
     }
 

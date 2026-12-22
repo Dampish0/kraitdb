@@ -318,7 +318,8 @@ schema, and dropping several schemas gives one notice for each.
 SQL cursors and PL/pgSQL cursors are in; see [queries](query.md#cursors) and
 [routines](plpgsql.md#cursors). Differences from PostgreSQL:
 
-- `WHERE CURRENT OF` gives 0A000: a cursor keeps no row identity.
+- `WHERE CURRENT OF` works for [simple queries](query.md#where-current-of),
+  not through views.
 - Results are materialized at DECLARE: errors and locks come then, and the
   memory is held until the cursor closes.
 - Backward fetches without SCROLL are decided by the query's shape.

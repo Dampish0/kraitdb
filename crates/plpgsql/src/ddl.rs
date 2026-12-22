@@ -196,6 +196,13 @@ pub struct Trigger {
     pub args: Vec<String>,
     pub enabled: bool,
     pub replace: bool,
+    /// The REFERENCING clause: whether NEW, whether TABLE, and the name.
+    pub referencing: Vec<(bool,bool,String)>,
+}
+
+impl Trigger {
+    pub fn old_table(&self) -> Option<&str> { self.referencing.iter().find(|r| !r.0).map(|r| r.2.as_str()) }
+    pub fn new_table(&self) -> Option<&str> { self.referencing.iter().find(|r| r.0).map(|r| r.2.as_str()) }
 }
 
 impl Cursor<'_> {
@@ -387,6 +394,16 @@ impl Cursor<'_> {
         }
         self.need("on")?;
         t.table = self.object()?;
+        if self.eat("referencing") {
+            while t.referencing.is_empty() || matches!(self.word(0), "old" | "new") {
+                let new = self.eat("new");
+                if !new { self.need("old")?; }
+                let table = self.eat("table");
+                if !table { self.need("row")?; }
+                self.eat("as");
+                t.referencing.push((new, table, self.id()?));
+            }
+        }
         if self.eat("for") {
             self.eat("each");
             t.row = self.eat("row");

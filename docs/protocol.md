@@ -88,6 +88,13 @@ to it is closed. One transaction may raise 64 MB of notifications.
 
 ## Transactions
 
+`COMMIT` or `ROLLBACK AND CHAIN` (also `END` and `ABORT`) starts a new block
+with the old one's isolation level, read-only and deferrable flags. In a failed
+block it rolls back and chains. Outside a block, including in an implicit batch
+of several statements or a pipeline, it gives 25P01. `CHECKPOINT` (superuser
+or `pg_checkpoint`) runs the store's fuzzy checkpoint, as the server does by
+itself when the log has grown.
+
 A simple Query or an extended series through Sync is one implicit batch.
 BEGIN extends the batch across Sync and Query boundaries. ReadyForQuery
 reports I outside a transaction, T in a transaction and E after a failure.

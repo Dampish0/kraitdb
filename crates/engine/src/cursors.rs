@@ -25,6 +25,7 @@ struct Answer {
     types: Vec<Type>,
     values: Vec<Row>,
     text: Vec<Vec<Option<String>>>,
+    updatable: Option<Arc<current_of::Updatable>>,
 }
 
 #[derive(Clone)]
@@ -223,6 +224,14 @@ impl Cursors {
         })
     }
 
+    /// Where `WHERE CURRENT OF` finds the cursor.
+    pub(super) fn place(&self, name: &str) -> Result<current_of::Place, SqlError> {
+        let state = self.lock();
+        let c = state.open.get(name).ok_or_else(|| unknown(name))?;
+        let row = c.at.row.checked_sub(1).filter(|&i| i < c.at.len);
+        Ok(current_of::Place { held: c.hold && !c.current, row, updatable: c.answer.updatable.clone() })
+    }
+
     pub fn close(&self, name: &str) -> bool { self.lock().open.remove(name).is_some() }
 
     pub fn close_all(&self) { self.lock().open.clear(); }
@@ -291,13 +300,33 @@ impl Engine {
     pub fn cursors(&self) -> Cursors { self.temporary.cursors.clone() }
 
     fn result_of(&self, s: &Select) -> Result<(Answer, bool), SqlError> {
-        let plan = self.plan(s, None, None)?;
-        let values = plan.execute(&query::Execution::new(self), &[])?;
-        let columns = self.result_columns(&plan);
-        let text = self.text_rows(&columns, &values);
-        let types = plan.targets.iter().map(|t| t.bound.ty).collect();
+        // A query that cannot also say where its rows are is not updatable.
+        let found = self.updatable_query(s)?.and_then(|(augmented, tables, locked)| {
+            let plan = self.plan(&augmented, None, None).ok()?;
+            if !plan.scans_only() { return None; }
+            Some((plan, tables, locked))
+        });
+        let (plan, extra) = match found {
+            Some((plan, tables, locked)) => (plan, Some((tables, locked))),
+            None => (self.plan(s, None, None)?, None),
+        };
+        let mut values = plan.execute(&query::Execution::new(self), &[])?;
+        let mut columns = self.result_columns(&plan);
+        let mut text = self.text_rows(&columns, &values);
+        let mut types: Vec<Type> = plan.targets.iter().map(|t| t.bound.ty).collect();
         let backward = s.locks.is_empty() && (is_values(s) || plan.backward());
-        Ok((Answer { columns, types, values, text }, backward))
+        let updatable = extra.map(|(tables, locked)| {
+            let width = columns.len().saturating_sub(tables.len().saturating_mul(2));
+            let rows = text.iter_mut().map(|r| {
+                let hidden = r.split_off(width.min(r.len()));
+                hidden.chunks(2).map(|p| (p.first().cloned().flatten(), p.get(1).cloned().flatten())).collect()
+            }).collect();
+            for r in &mut values { r.truncate(width); }
+            columns.truncate(width);
+            types.truncate(width);
+            Arc::new(current_of::Updatable { tables, locked, rows })
+        });
+        Ok((Answer { columns, types, values, text, updatable }, backward))
     }
 
     pub(super) fn declare_cursor(&mut self, d: &DeclareCursor) -> Result<QueryResult, SqlError> {
@@ -369,7 +398,7 @@ impl Engine {
                     type_oid: ty.oid(), type_size: ty.size(), type_modifier: -1, table_oid: 0, column_number: 0 }).collect();
                 let types = rows.columns.iter().map(|c| c.1).collect();
                 let text = self.text_rows(&columns, &rows.rows);
-                (Answer { columns, types, values: rows.rows, text }, false)
+                (Answer { columns, types, values: rows.rows, text, updatable: None }, false)
             }
         };
         let name = name.map_or_else(|| self.temporary.cursors.unnamed(), str::to_string);

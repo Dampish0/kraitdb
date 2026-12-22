@@ -73,6 +73,9 @@ pub enum Statement {
     BeginReadOnly,
     Commit,
     Rollback,
+    /// `COMMIT AND CHAIN` (true) or `ROLLBACK AND CHAIN`.
+    Chain(bool),
+    Checkpoint,
 }
 
 /// The parts of a `DECLARE CURSOR` statement.

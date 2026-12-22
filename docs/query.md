@@ -190,8 +190,7 @@ cursor closes, so the rows are those of DECLARE's snapshot. Consequences:
 - An error in any row (`1/(a-1)`) is reported by DECLARE, not by the FETCH
   that would reach it. Volatile functions have all run by then.
 - `FOR UPDATE` and `FOR SHARE` lock every row at DECLARE, not as it is
-  fetched. `WHERE CURRENT OF` gives 0A000: the
-  materialized result keeps no row identity.
+  fetched.
 
 Without SCROLL or NO SCROLL, PostgreSQL allows backward fetches when its plan
 can run backwards. rattleDB decides from the query's shape: an ORDER BY can,
@@ -200,6 +199,19 @@ grouping, aggregates, DISTINCT, window functions, set-returning target lists,
 EXISTS and IN subqueries, set operations other than UNION ALL, and locking
 clauses can't. PostgreSQL's answer also depends on the plan it picks (an
 unsorted join can come out either way), so declare SCROLL to rely on it.
+
+### WHERE CURRENT OF
+
+The cursor of a simple query also keeps each row's table and tid, and
+`UPDATE` or `DELETE ... WHERE CURRENT OF` compares `tableoid` and `ctid` with
+them. Without `FOR UPDATE` the query reads one table, has no grouping,
+DISTINCT, aggregates, window or set functions, and orders, if at all, by a
+prefix of an index. With it, the named tables of a join are remembered. The
+errors are PostgreSQL's. A row that changed since the cursor was opened is left
+alone (`UPDATE 0`), also when another transaction changed it, where PostgreSQL
+under READ COMMITTED may follow it to its new version. A cursor over a view
+is not updatable, and PostgreSQL may refuse or accept an `ORDER BY` query
+differently, as its plan decides.
 
 ## Limits
 

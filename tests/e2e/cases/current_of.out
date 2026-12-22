@@ -1,0 +1,559 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS cof CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA cof;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = cof;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE TABLE t (id int PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d');
+--
+tag: INSERT 0 4
+
+=== #6 (line 7)
+CREATE TABLE u (id int PRIMARY KEY, v text) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+CREATE TABLE u1 PARTITION OF u FOR VALUES FROM (0) TO (10);
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+CREATE TABLE u2 PARTITION OF u FOR VALUES FROM (10) TO (20);
+--
+tag: CREATE TABLE
+
+=== #9 (line 10)
+INSERT INTO u VALUES (1,'a'),(2,'b'),(11,'c');
+--
+tag: INSERT 0 3
+
+=== #10 (line 11)
+CREATE VIEW vw AS SELECT * FROM t;
+--
+tag: CREATE VIEW
+
+=== #11 (line 12)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #12 (line 13)
+DECLARE c CURSOR FOR SELECT v FROM t ORDER BY id;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #13 (line 14)
+UPDATE t SET v = 'z' WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is not positioned on a row
+transaction status: E
+
+=== #14 (line 15)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #15 (line 16)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #16 (line 17)
+DECLARE c CURSOR FOR SELECT v FROM t ORDER BY id;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #17 (line 18)
+FETCH c;
+--
+columns: v (text 25)
+row: a
+tag: FETCH 1
+transaction status: T
+
+=== #18 (line 19)
+UPDATE t SET v = 'A' WHERE CURRENT OF c RETURNING *;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | A
+tag: UPDATE 1
+transaction status: T
+
+=== #19 (line 20)
+UPDATE t SET v = 'AA' WHERE CURRENT OF c;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #20 (line 21)
+FETCH c;
+--
+columns: v (text 25)
+row: b
+tag: FETCH 1
+transaction status: T
+
+=== #21 (line 22)
+DELETE FROM t AS x WHERE CURRENT OF c RETURNING x.*;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | b
+tag: DELETE 1
+transaction status: T
+
+=== #22 (line 23)
+DELETE FROM t WHERE CURRENT OF c;
+--
+tag: DELETE 0
+transaction status: T
+
+=== #23 (line 24)
+FETCH ALL c;
+--
+columns: v (text 25)
+row: c
+row: d
+tag: FETCH 2
+transaction status: T
+
+=== #24 (line 25)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is not positioned on a row
+transaction status: E
+
+=== #25 (line 26)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #26 (line 27)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #27 (line 28)
+DECLARE c CURSOR FOR SELECT * FROM u1 WHERE id > 0;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #28 (line 29)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #29 (line 30)
+UPDATE u SET v = 'via parent' WHERE CURRENT OF c RETURNING *;
+--
+ERROR 24000 cursor "c" is not a simply updatable scan of table "u2"
+transaction status: E
+
+=== #30 (line 31)
+DELETE FROM u2 WHERE CURRENT OF c;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #31 (line 32)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #32 (line 33)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #33 (line 34)
+DELETE FROM t WHERE CURRENT OF nope;
+--
+ERROR 34000 cursor "nope" does not exist
+transaction status: E
+
+=== #34 (line 35)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #35 (line 36)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #36 (line 37)
+DECLARE c CURSOR FOR SELECT count(*) FROM t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #37 (line 38)
+FETCH c;
+--
+columns: count (int8 20)
+row: 4
+tag: FETCH 1
+transaction status: T
+
+=== #38 (line 39)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is not a simply updatable scan of table "t"
+transaction status: E
+
+=== #39 (line 40)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #40 (line 41)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #41 (line 42)
+DECLARE c CURSOR FOR SELECT * FROM t a, u b;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #42 (line 43)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25) | id (int4 23) | v (text 25)
+row: 1 | a | 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #43 (line 44)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is not a simply updatable scan of table "t"
+transaction status: E
+
+=== #44 (line 45)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #45 (line 46)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #46 (line 47)
+DECLARE c CURSOR FOR SELECT DISTINCT id FROM t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #47 (line 48)
+FETCH c;
+--
+columns: id (int4 23)
+row: 1
+tag: FETCH 1
+transaction status: T
+
+=== #48 (line 49)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is not a simply updatable scan of table "t"
+transaction status: E
+
+=== #49 (line 50)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #50 (line 51)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #51 (line 52)
+DECLARE c CURSOR FOR SELECT * FROM t a, u1 b WHERE a.id = b.id FOR UPDATE;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #52 (line 53)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25) | id (int4 23) | v (text 25)
+row: 1 | a | 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #53 (line 54)
+DELETE FROM t WHERE CURRENT OF c RETURNING *;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+tag: DELETE 1
+transaction status: T
+
+=== #54 (line 55)
+DELETE FROM u1 WHERE CURRENT OF c RETURNING *;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+tag: DELETE 1
+transaction status: T
+
+=== #55 (line 56)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #56 (line 57)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #57 (line 58)
+DECLARE c CURSOR FOR SELECT * FROM t FOR UPDATE;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #58 (line 59)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #59 (line 60)
+DELETE FROM u1 WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" does not have a FOR UPDATE/SHARE reference to table "u1"
+transaction status: E
+
+=== #60 (line 61)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #61 (line 62)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #62 (line 63)
+DECLARE c CURSOR FOR SELECT * FROM t a, t b FOR UPDATE;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #63 (line 64)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25) | id (int4 23) | v (text 25)
+row: 1 | a | 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #64 (line 65)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" has multiple FOR UPDATE/SHARE references to table "t"
+transaction status: E
+
+=== #65 (line 66)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #66 (line 67)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #67 (line 68)
+DECLARE c CURSOR WITH HOLD FOR SELECT * FROM t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #68 (line 69)
+COMMIT;
+--
+tag: COMMIT
+
+=== #69 (line 70)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+tag: FETCH 1
+
+=== #70 (line 71)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is held from a previous transaction
+
+=== #71 (line 72)
+CLOSE c;
+--
+tag: CLOSE CURSOR
+
+=== #72 (line 73)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #73 (line 74)
+DECLARE c CURSOR FOR SELECT * FROM t;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #74 (line 75)
+FETCH c;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+tag: FETCH 1
+transaction status: T
+
+=== #75 (line 76)
+DELETE FROM vw WHERE CURRENT OF c;
+--
+ERROR 0A000 WHERE CURRENT OF on a view is not implemented
+transaction status: E
+
+=== #76 (line 77)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #77 (line 78)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #78 (line 79)
+DECLARE c CURSOR FOR SELECT * FROM t WHERE id = 1;
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #79 (line 80)
+DELETE FROM t WHERE CURRENT OF c;
+--
+ERROR 24000 cursor "c" is not positioned on a row
+transaction status: E
+
+=== #80 (line 81)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #81 (line 82)
+DO $$ DECLARE c CURSOR FOR SELECT * FROM t ORDER BY id FOR UPDATE; r record; BEGIN OPEN c; LOOP FETCH c INTO r; EXIT WHEN NOT FOUND; UPDATE t SET v = r.v || '!' WHERE CURRENT OF c; END LOOP; CLOSE c; END $$;
+--
+tag: DO
+
+=== #82 (line 83)
+SELECT * FROM t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a!
+row: 2 | b!
+row: 3 | c!
+row: 4 | d!
+tag: SELECT 4
+
+=== #83 (line 84)
+DO $$ DECLARE c refcursor; r record; BEGIN OPEN c FOR SELECT * FROM t WHERE id = 1; FETCH c INTO r; DELETE FROM t WHERE CURRENT OF c; RAISE NOTICE '%', r; END $$;
+--
+notice: NOTICE 00000 (1,a!)
+tag: DO
+
+=== #84 (line 85)
+DO $$ DECLARE c CURSOR FOR SELECT * FROM t ORDER BY id; r record; BEGIN FOR r IN c LOOP UPDATE t SET v = 'loop' || r.id WHERE CURRENT OF c; END LOOP; END $$;
+--
+tag: DO
+
+=== #85 (line 86)
+SELECT * FROM t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | loop2
+row: 3 | loop3
+row: 4 | loop4
+tag: SELECT 3
+
+=== #86 (line 87)
+CREATE FUNCTION bump(k int) RETURNS void LANGUAGE plpgsql AS $$ DECLARE cur CURSOR (x int) FOR SELECT * FROM t WHERE id = x FOR UPDATE; r record; BEGIN OPEN cur(k); FETCH cur INTO r; UPDATE t SET v = 'bumped ' || k WHERE CURRENT OF cur; CLOSE cur; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #87 (line 88)
+SELECT bump(2);
+--
+columns: bump (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #88 (line 89)
+SELECT bump(3);
+--
+columns: bump (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #89 (line 90)
+SELECT * FROM t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | bumped 2
+row: 3 | bumped 3
+row: 4 | loop4
+tag: SELECT 3
+
+=== #90 (line 91)
+DROP SCHEMA cof CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA

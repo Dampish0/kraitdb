@@ -141,7 +141,12 @@ transaction ends, and a name not given is `<unnamed portal n>`.
 variable can name a cursor. A bound cursor's query sees the variables declared
 up to the cursor. Mistakes that PostgreSQL finds when it compiles a body (wrong
 cursor arguments, `FETCH ALL ... INTO`, an unknown cursor variable) are raised
-when the statement runs, without a position. `WHERE CURRENT OF` gives 0A000.
+when the statement runs, without a position.
+
+`UPDATE` and `DELETE ... WHERE CURRENT OF` take a cursor's name or a
+`refcursor` variable; see [queries](query.md#where-current-of). A null
+variable gives 42704 `cursor variable "c" is null`, where PostgreSQL says
+`no value found for parameter N`.
 
 ## Engine interface and rollback
 
@@ -221,6 +226,14 @@ before AFTER STATEMENT. Within an event triggers run in name order.
 TRUNCATE uses statement triggers. A nested write has its own queue.
 COPY keeps its queue across frames and fires it on CopyDone.
 
+`REFERENCING OLD TABLE AS o NEW TABLE AS n` gives an AFTER trigger's
+function the rows that the statement removed and added, as relations named `o`
+and `n`, in static and dynamic SQL, for statement and row triggers. They are
+kept only for a statement with such a trigger, in memory. Each action of an
+upsert or a MERGE, and each referential action, has its own. A row that moves
+between partitions counts as updated. The refusals are PostgreSQL's. Only the
+function itself sees the relations, not the functions that it calls.
+
 Triggers receive OLD and NEW fields, TG_OP, TG_NAME, TG_WHEN, TG_LEVEL,
 TG_TABLE_NAME, TG_TABLE_SCHEMA, TG_NARGS and zero-based TG_ARGV subscripts.
 Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER.
@@ -233,8 +246,8 @@ DROP TABLE removes the table's triggers.
 * Not supported: `RETURNS SETOF record` called with a column definition list,
   named notation for built-in functions, and the field
   names of a multi-OUT row that has passed through a subquery (42809).
-* Procedure transaction control returns 0A000. No
-  constraint triggers, transition tables or INSTEAD OF triggers.
+* Procedure transaction control returns 0A000. No constraint triggers and no
+  event triggers.
 * A record variable's pg_typeof is `record`. `VALUES (NEW.*)` expands, with
   the fields' names where PostgreSQL has `column1`, and `t.f` doesn't call
   `f(t)`. No lateral table functions or full

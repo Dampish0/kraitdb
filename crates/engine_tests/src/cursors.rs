@@ -53,6 +53,7 @@ fn held_cursor_outlives_its_rows() {
         declare h cursor with hold for select i from t order by i; commit").is_ok());
     assert!(run(&mut db, "fetch all h").map_or(false, |r| r.rows.len() == 2 && r.tag == "FETCH 2"));
     assert!(run(&mut db, "update pg_cursors set name='x'").is_err());
-    assert!(run(&mut db, "delete from gone where current of h").err().map_or(false, |e| e.code == "0A000"));
+    // The table went with its transaction; the cursor did not.
+    assert!(run(&mut db, "delete from gone where current of h").err().map_or(false, |e| e.code == "42P01"));
     assert!(db.close().is_ok());
 }

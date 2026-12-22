@@ -549,6 +549,7 @@ impl Engine {
                 }
                 t.table_oid = table.oid;
                 t.table = table.name.clone();
+                self.check_referencing(&t,table)?;
                 for col in &t.columns {
                     if table.column_index(col).is_none() {
                         return Err(SqlError::new("42703", format!("column \"{}\" of relation \"{}\" does not exist", col, table.name)));
@@ -646,6 +647,10 @@ impl Engine {
     /// Whether `child` can take on the row triggers of its new parent.
     pub(super) fn guard_triggers(&self, parent: &Table, child: &Table) -> Result<(),SqlError> {
         let below: Vec<u32> = self.tree(child).into_iter().map(|t| t.oid).collect();
+        if let Some((t,_)) = self.objects.triggers.values().find(|(t,_)| t.row && !t.referencing.is_empty() && t.table_oid == child.oid) {
+            return Err(SqlError::new("0A000",format!("trigger \"{}\" prevents table \"{}\" from becoming a partition",t.name,child.name))
+                .with_detail("ROW triggers with transition tables are not supported on partitions.".to_string()));
+        }
         let mut over: Vec<u32> = self.above(parent).into_iter().map(|t| t.oid).collect();
         over.push(parent.oid);
         let from = |name: &str| self.objects.triggers.values().any(|(t,_)| t.row && t.name == name && over.contains(&t.table_oid));
@@ -913,6 +918,12 @@ impl Engine {
     /// Relinquish the writer during the call, including on errors. The frame
     /// gets an independent parameter vector and shares the same undo chain.
     pub(super) fn invoke(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>) -> Result<Vec<Row>, SqlError> {
+        self.invoke_with(id,values,types,extra,Default::default())
+    }
+
+    /// `invoke` for a trigger that has transition tables.
+    pub(super) fn invoke_with(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
+        transitions: transition::Relations) -> Result<Vec<Row>, SqlError> {
         if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
             return crate::search_triggers::run(self, id, &extra);
         }
@@ -929,6 +940,7 @@ impl Engine {
         child.admin = self.admin;
         child.cancel = self.cancel.clone();
         child.stack = stack;
+        child.transitions = transitions;
         child.runtime = self.runtime.clone();
         child.plans = self.plans.clone();
         child.temporary.cursors = self.temporary.cursors.clone();
@@ -1236,7 +1248,7 @@ impl Engine {
         match stmt {
             Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
             Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
-            Statement::Commit | Statement::Rollback | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
+            Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
                 return Err(SqlError::new("0A000", "transaction control in procedures is not supported".to_string())),
             _ => {}
         }
@@ -1272,11 +1284,11 @@ impl Engine {
                 let plan = self.bind_insert(&s)?;
                 Prepared::Insert(s,plan)
             }
-            Statement::Update(s) => {
+            Statement::Update(s) if current_of::named(&s.filter).is_none() => {
                 let (filter,values) = self.bind_update(&s)?;
                 Prepared::Update(s,filter,values)
             }
-            Statement::Delete(s) => {
+            Statement::Delete(s) if current_of::named(&s.filter).is_none() => {
                 let filter = self.bind_delete(&s)?;
                 Prepared::Delete(s,filter)
             }
@@ -1286,7 +1298,7 @@ impl Engine {
 
     fn spi_query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let shape = self.parameters(vars);
-        let key = (self.runtime.generation.load(Order::Relaxed),format!("{}:{:?}\0{}",self.uid(),self.path_ids(true),text),shape);
+        let key = (self.runtime.generation.load(Order::Relaxed),format!("{}:{:?}:{}\0{}",self.uid(),self.path_ids(true),self.transitions.shape(),text),shape);
         let cached = if dynamic { None } else {
             self.plans.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
         };

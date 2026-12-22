@@ -640,6 +640,9 @@ impl Plan {
         Ok(output)
     }
 
+    /// Whether each result row is one row of each table that is scanned.
+    pub fn scans_only(&self) -> bool { self.windows.is_empty() && self.srfs.is_empty() && self.aggregates.is_empty() }
+
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut nested;
         let engine = if self.ctes.is_empty() && engine.missing.is_empty() {

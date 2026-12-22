@@ -114,7 +114,7 @@ impl Scope {
         if let Some(whole) = self.rows.get_mut(name) { whole.kind = kind; }
     }
 
-    fn add(&mut self, name: String, r: &TableRef, mut columns: Vec<Slot>) -> Result<(), SqlError> {
+    pub(super) fn add(&mut self, name: String, r: &TableRef, mut columns: Vec<Slot>) -> Result<(), SqlError> {
         if r.columns.len() > columns.len() {
             return Err(SqlError::new(codes::INVALID_COLUMN_REFERENCE, format!(
                 "table \"{}\" has {} columns available but {} columns specified", name, columns.len(), r.columns.len())));
@@ -343,6 +343,8 @@ impl Scope {
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
     Changed(String),
+    /// A transition table of the running trigger.
+    Transition(String),
     Prior(u32,u32,u8),
     /// A table that the statement is writing, as it was before.
     Before(u32,u32,u8,changes::Image),
@@ -413,6 +415,7 @@ impl Source {
                 return Ok((scope,Source::Changed(r.name.name.clone())));
             }
         }
+        if let Some(scope) = engine.transition_scope(r)? { return Ok((scope,Source::Transition(r.name.name.clone()))); }
         let space = engine.resolve_schema(&r.name);
         let key = namespace::key(space,&r.name.name);
         if let Some(seq) = engine.objects.sequences.get(&key) {
@@ -457,6 +460,7 @@ impl Source {
                 let frame = engine.engine.changes.try_borrow().map_err(|_|no_transaction())?;
                 Ok(frame.results.get(name).ok_or_else(no_transaction)?.1.clone())
             }
+            Source::Transition(name) => engine.engine.transitions.rows(name),
             Source::Prior(id,who,system) => {
                 let db = engine.engine;
                 let table = db.input_table(*id)?;
@@ -997,6 +1001,7 @@ impl Input {
                 Source::Function(_) => "Function Scan",
                 Source::Sequence(_) => "Sequence Scan",
                 Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan",
+                Source::Transition(_) => "Named Tuplestore Scan",
                 Source::Lateral(_) | Source::Derived(_) => "Subquery Scan",
             };
             explain::node(lines,depth,label);

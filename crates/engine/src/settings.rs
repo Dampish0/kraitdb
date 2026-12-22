@@ -187,6 +187,8 @@ impl Settings {
         self.queried = false;
         let isolation = self.value("default_transaction_isolation").unwrap_or("read committed").to_string();
         self.change("transaction_isolation",&isolation);
+        let deferrable = self.value("default_transaction_deferrable").unwrap_or("off").to_string();
+        self.change("transaction_deferrable",&deferrable);
         self.change("in_hot_standby",if standby { "on" } else { "off" });
         let read_only = standby || self.value("default_transaction_read_only") == Some("on");
         self.change("transaction_read_only",if read_only { "on" } else { "off" });
@@ -411,6 +413,22 @@ impl Settings {
 
     pub fn read_only(&self) -> bool {
         self.standby || self.set_or("transaction_read_only","off") == "on"
+    }
+
+    /// Outlives the statement, as what `begin` sets does.
+    pub fn set_deferrable(&mut self) { self.change("transaction_deferrable","on"); }
+
+    /// The isolation level, and whether read only and deferrable, of the
+    /// transaction, for `AND CHAIN`.
+    pub fn characteristics(&self) -> (String,bool,bool) {
+        (self.isolation().to_string(),self.read_only(),self.set_or("transaction_deferrable","off") == "on")
+    }
+
+    /// Those that a transaction starts with.
+    pub fn default_characteristics(&self) -> (String,bool,bool) {
+        (self.value("default_transaction_isolation").unwrap_or("read committed").to_string(),
+            self.standby || self.value("default_transaction_read_only") == Some("on"),
+            self.value("default_transaction_deferrable") == Some("on"))
     }
 
     pub fn note_query(&mut self) { self.queried = true; }

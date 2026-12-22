@@ -1,0 +1,384 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS chn CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA chn;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = chn;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE TABLE t (id int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+COMMIT AND CHAIN;
+--
+ERROR 25P01 COMMIT AND CHAIN can only be used in transaction blocks
+
+=== #6 (line 7)
+ROLLBACK AND CHAIN;
+--
+ERROR 25P01 ROLLBACK AND CHAIN can only be used in transaction blocks
+
+=== #7 (line 8)
+END AND NO CHAIN;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: COMMIT
+
+=== #8 (line 9)
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY DEFERRABLE;
+--
+tag: BEGIN
+transaction status: T
+
+=== #9 (line 10)
+SELECT 1 AS one;
+--
+columns: one (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #10 (line 11)
+COMMIT AND CHAIN;
+--
+tag: COMMIT
+transaction status: T
+
+=== #11 (line 12)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: repeatable read
+tag: SHOW
+transaction status: T
+
+=== #12 (line 13)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #13 (line 14)
+SHOW transaction_deferrable;
+--
+columns: transaction_deferrable (text 25)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #14 (line 15)
+ROLLBACK AND CHAIN;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #15 (line 16)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: repeatable read
+tag: SHOW
+transaction status: T
+
+=== #16 (line 17)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #17 (line 18)
+INSERT INTO t VALUES (1);
+--
+ERROR 25006 cannot execute INSERT in a read-only transaction
+transaction status: E
+
+=== #18 (line 19)
+ABORT AND CHAIN;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #19 (line 20)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #20 (line 21)
+ABORT;
+--
+tag: ROLLBACK
+
+=== #21 (line 22)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: read committed
+tag: SHOW
+
+=== #22 (line 23)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: off
+tag: SHOW
+
+=== #23 (line 24)
+SHOW transaction_deferrable;
+--
+columns: transaction_deferrable (text 25)
+row: off
+tag: SHOW
+
+=== #24 (line 25)
+BEGIN ISOLATION LEVEL SERIALIZABLE;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 26)
+SELECT 1/0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #26 (line 27)
+COMMIT AND CHAIN;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #27 (line 28)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: read committed
+tag: SHOW
+transaction status: T
+
+=== #28 (line 29)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #29 (line 30)
+START TRANSACTION READ WRITE;
+--
+tag: START TRANSACTION
+transaction status: T
+
+=== #30 (line 31)
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+--
+tag: SET
+transaction status: T
+
+=== #31 (line 32)
+INSERT INTO t VALUES (2);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #32 (line 33)
+ROLLBACK WORK AND CHAIN;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #33 (line 34)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: serializable
+tag: SHOW
+transaction status: T
+
+=== #34 (line 35)
+INSERT INTO t VALUES (3);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #35 (line 36)
+END TRANSACTION AND CHAIN;
+--
+tag: COMMIT
+transaction status: T
+
+=== #36 (line 37)
+INSERT INTO t VALUES (4);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #37 (line 38)
+COMMIT TRANSACTION AND NO CHAIN;
+--
+tag: COMMIT
+
+=== #38 (line 39)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: read committed
+tag: SHOW
+
+=== #39 (line 40)
+SELECT id FROM t ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+tag: SELECT 2
+
+=== #40 (line 42)
+-- multi
+INSERT INTO t VALUES (5); COMMIT AND CHAIN;
+-- end
+--
+tag: INSERT 0 1
+ERROR 25P01 COMMIT AND CHAIN can only be used in transaction blocks
+
+=== #41 (line 44)
+SELECT id FROM t ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+tag: SELECT 2
+
+=== #42 (line 46)
+-- multi
+BEGIN; INSERT INTO t VALUES (6); COMMIT AND CHAIN; INSERT INTO t VALUES (7); ROLLBACK;
+-- end
+--
+tag: BEGIN
+tag: INSERT 0 1
+tag: COMMIT
+tag: INSERT 0 1
+tag: ROLLBACK
+
+=== #43 (line 48)
+SELECT id FROM t ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 4
+row: 6
+tag: SELECT 3
+
+=== #44 (line 49)
+CHECKPOINT;
+--
+tag: CHECKPOINT
+
+=== #45 (line 50)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #46 (line 51)
+CHECKPOINT;
+--
+tag: CHECKPOINT
+transaction status: T
+
+=== #47 (line 52)
+COMMIT;
+--
+tag: COMMIT
+
+=== #48 (line 53)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #49 (line 54)
+CHECKPOINT;
+--
+tag: CHECKPOINT
+transaction status: T
+
+=== #50 (line 55)
+COMMIT;
+--
+tag: COMMIT
+
+=== #51 (line 56)
+DROP ROLE IF EXISTS chn_r;
+--
+notice: NOTICE 00000 role "chn_r" does not exist, skipping
+tag: DROP ROLE
+
+=== #52 (line 57)
+CREATE ROLE chn_r;
+--
+tag: CREATE ROLE
+
+=== #53 (line 58)
+SET ROLE chn_r;
+--
+tag: SET
+
+=== #54 (line 59)
+CHECKPOINT;
+--
+ERROR 42501 permission denied to execute CHECKPOINT command
+
+=== #55 (line 60)
+RESET ROLE;
+--
+tag: RESET
+
+=== #56 (line 61)
+GRANT pg_checkpoint TO chn_r;
+--
+tag: GRANT ROLE
+
+=== #57 (line 62)
+SET ROLE chn_r;
+--
+tag: SET
+
+=== #58 (line 63)
+CHECKPOINT;
+--
+tag: CHECKPOINT
+
+=== #59 (line 64)
+RESET ROLE;
+--
+tag: RESET
+
+=== #60 (line 65)
+DROP ROLE chn_r;
+--
+tag: DROP ROLE
+
+=== #61 (line 66)
+DROP SCHEMA chn CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table t
+tag: DROP SCHEMA
