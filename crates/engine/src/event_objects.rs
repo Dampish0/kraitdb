@@ -179,7 +179,7 @@ impl Engine {
                     || c.default.as_ref().map_or(false, |e| self.volatile(e));
                 if computed && table.column_index(&c.name.name).is_none() { 2 } else { 0 }
             }
-            A::ColumnType(column, to, using) => {
+            A::ColumnType(column, to, using, _) => {
                 let Some(old) = table.column_index(&column.name).and_then(|i| table.columns.get(i)) else { return Ok(0); };
                 let (ty, modifier, domain) = self.expression_type(to)?;
                 // Values of these keep their bytes.
