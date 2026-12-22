@@ -9,6 +9,7 @@ mod binary;
 mod ops;
 mod build;
 mod path;
+mod subscript;
 mod gin;
 pub use gin::fnv64;
 pub use build::{Input, ArrayAgg, ObjectAgg};

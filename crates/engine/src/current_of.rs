@@ -57,6 +57,7 @@ impl Engine {
         let mut tables = Vec::new();
         let mut list = Vec::new();
         for r in s.from.iter().flat_map(|f| std::iter::once(&f.first).chain(f.joins.iter().map(|j| &j.table))) {
+            if r.nested.is_some() { return Ok(None); }
             if r.function.is_some() || r.derived.is_some() || r.name.schema.is_none() && self.transitions.contains(&r.name.name) {
                 return Ok(None);
             }

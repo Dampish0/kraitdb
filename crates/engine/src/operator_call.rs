@@ -175,7 +175,7 @@ fn missing(db: &Engine, symbol: &str, left: Option<&Bound>, right: &Bound, at: u
         None => format!("{} {}", symbol, name(right)),
     };
     let mut e = SqlError::at("42883", format!("operator does not exist: {}", what), at);
-    e.hint = Some(format!("No operator matches the given name and argument {}. You might need to add explicit type \
-        casts.", if left.is_some() { "types" } else { "type" }));
+    e.hint = Some(if left.is_some() { "No operator matches the given name and argument types. You might need to add explicit type casts." }
+        else { "No operator matches the given name and argument type. You might need to add an explicit type cast." }.to_string());
     e
 }

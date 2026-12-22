@@ -274,25 +274,13 @@ impl Cursors {
     }
 }
 
-/// `VALUES` reaches here as a chain of `UNION ALL` of rows named `column1`, …
-/// PostgreSQL scans it as one list, which can be read backwards.
-fn is_values(s: &Select) -> bool {
-    let mut at = s;
-    loop {
-        let row = match &at.set {
-            Some(set) if set.all => &set.right,
-            Some(_) => return false,
-            None => at,
-        };
-        let named = row.from.is_empty() && row.items.iter().enumerate().all(|(i, item)|
-            matches!(item, SelectItem::Expr { alias: Some(a), .. } if a.strip_prefix("column")
-                .and_then(|n| n.parse::<usize>().ok()) == i.checked_add(1)));
-        if !named { return false; }
-        match &at.set {
-            Some(set) => at = &set.left,
-            None => return true,
-        }
-    }
+/// PostgreSQL scans `VALUES` as one list, which can be read backwards. A
+/// single row is a SELECT of `column1`, …
+pub(super) fn is_values(s: &Select) -> bool {
+    if let Some(set) = &s.set { return set.rows.is_some(); }
+    s.from.is_empty() && s.items.iter().enumerate().all(|(i, item)|
+        matches!(item, SelectItem::Expr { alias: Some(a), .. } if a.strip_prefix("column")
+            .and_then(|n| n.parse::<usize>().ok()) == i.checked_add(1)))
 }
 
 impl Engine {

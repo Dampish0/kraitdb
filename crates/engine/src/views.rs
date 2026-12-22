@@ -89,19 +89,23 @@ fn walk(query:&mut Select) -> (Vec<(usize,&mut sql::TableRef)>,Vec<&mut String>)
             names.insert(c.name.name.clone());
         }
         if let Some(set)=&mut s.set {
-            let sql::Compound { left,right,.. }=&mut **set;
+            let sql::Compound { left,right,rows,.. }=&mut **set;
             pending.push((left,names.clone()));
             pending.push((right,names.clone()));
+            for row in rows.iter_mut().flatten() { pending.push((row,names.clone())); }
         }
         let mut expressions=Vec::new();
-        for f in &mut s.from {
+        let mut items:std::collections::VecDeque<_>=s.from.iter_mut().collect();
+        while let Some(f)=items.pop_front() {
             let mut inputs=vec![&mut f.first];
             for j in &mut f.joins {
                 inputs.push(&mut j.table);
                 if let sql::JoinCondition::On(e)=&mut j.condition { expressions.push(e); }
             }
             for r in inputs {
-                if r.derived.is_some() {
+                if r.nested.is_some() {
+                    items.extend(r.nested.iter_mut().map(|inner|&mut **inner));
+                } else if r.derived.is_some() {
                     if let Some(q)=&mut r.derived { pending.push((&mut **q,names.clone())); }
                 } else if r.function.is_some() {
                     if let Some((e,_))=&mut r.function { expressions.push(e); }
@@ -361,15 +365,22 @@ impl Engine {
     }
 
     /// Each expansion adds native planner frames independently of SQL nesting.
-    pub(super) fn expand(&self, id:u32, v: &Definition) -> Result<query::Plan,SqlError> {
+    pub(super) fn expand(&self, id:u32, v: &Definition) -> Result<query::Plan,SqlError> { self.expand_locked(id,v,Vec::new()) }
+
+    /// The view's query, which also locks the rows that it reads.
+    pub(super) fn expand_locked(&self, id:u32, v: &Definition, locks:Vec<sql::RowLock>) -> Result<query::Plan,SqlError> {
         let depth = self.view_depth.get();
         if depth >= 16 { return Err(SqlError::new("54001","stack depth limit exceeded".to_string())); }
-        let s = v.query(self)?;
+        let mut s = v.query(self)?;
+        let pull = s.locks.is_empty() && !locks.is_empty();
+        if !cursors::is_values(&s) { s.locks.extend(locks); }
         let who=self.view_principal(id,v)?;
         self.view_depth.set(depth + 1);
         let plan = self.view_plan(&s,Some(who),Some(&v.calls),None);
         self.view_depth.set(depth);
-        plan.map(|(p,_)|p)
+        let mut plan = plan?.0;
+        if pull { plan.pull(); }
+        Ok(plan)
     }
 
     pub(super) fn create_view(&mut self, v: &sql::View) -> Result<QueryResult,SqlError> {
@@ -931,9 +942,37 @@ impl Route {
 impl Engine {
     pub(super) fn view_sql(&self, t: &Table, pretty: bool) -> String {
         match &t.view {
-            Some(v) => self.deparse(t,v,pretty).unwrap_or_else(|| format!("{};",self.current_source(v).unwrap_or_else(|| v.source.clone()))),
+            Some(v) => self.view_text(t,v,pretty).or_else(|| self.deparse(t,v,pretty)).unwrap_or_else(|| format!("{};",self.current_source(v).unwrap_or_else(|| v.source.clone()))),
             None => String::new(),
         }
+    }
+
+    /// The query of `v` as PostgreSQL prints it: with the casts that it adds,
+    /// each name as it is now, and in its layout.
+    fn view_text(&self, t: &Table, v: &Definition, pretty: bool) -> Option<String> {
+        let mut old = match sql::parse(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
+        let mut query = v.query(self).ok()?;
+        // Loading the definition gave these relations their former names.
+        let renamed: BTreeSet<usize> = references(&mut old).into_iter().zip(references(&mut query))
+            .filter(|(a,b)| a.alias.is_none() && b.alias.is_some()).map(|(_,b)| b.name.position).collect();
+        let who = self.view_principal(t.oid,v).ok()?;
+        let depth = self.view_depth.get();
+        if depth >= 16 { return None; }
+        self.view_depth.set(depth.saturating_add(1));
+        let defining = self.defining_view.replace(true);
+        let role = self.view_role.replace(Some(who));
+        let plan = self.noting(true,|| self.stored(Some(&v.calls),|| self.plan(&query,None,None)));
+        self.view_role.set(role);
+        self.defining_view.set(defining);
+        self.view_depth.set(depth);
+        let (_,facts) = plan.ok()?;
+        let tokens = sql::lexer::tokenize(&v.source).ok()?;
+        let tree = system::Reader::new(self,&facts,tokens,renamed).read(&query,true)?;
+        let names: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();
+        let mut printer = system::Printer::new(self,pretty);
+        printer.query(&tree,Some(&names),true)?;
+        printer.out.push(';');
+        Some(printer.out)
     }
 
     /// The source of `v` with the relations' present names. Where their

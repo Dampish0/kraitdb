@@ -768,7 +768,13 @@ impl Engine {
         let Some(mut e)=c.default.take() else { return Ok(()); };
         self.pin_literals(&mut e)?;
         self.settle_expr(&mut e,|e,db|bind_default(&ColumnDef { default:Some(e.clone()),..c.clone() },db))?;
-        c.default=Some(e);
+        // Over a domain it hides the domain's own default.
+        let nothing = match &e.kind {
+            sql::ExprKind::Null => true,
+            sql::ExprKind::Cast { operand, .. } => matches!(operand.kind,sql::ExprKind::Null),
+            _ => false,
+        };
+        c.default = if nothing && c.domain == 0 { None } else { Some(e) };
         Ok(())
     }
 

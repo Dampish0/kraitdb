@@ -674,3 +674,34 @@ tag: SELECT 1
 DROP TABLE tz_t;
 --
 tag: DROP TABLE
+
+=== #104 (line 107)
+select timezone('UTC', '10:00+02'::timetz), timezone(interval '3 hours', '10:00+02'::timetz), timezone('+05:30', '23:00-08'::timetz);
+--
+columns: timezone (? 1266) | timezone (? 1266) | timezone (? 1266)
+row: 08:00:00+00 | 11:00:00+03 | 01:30:00-05:30
+tag: SELECT 1
+
+=== #105 (line 108)
+select '10:00+02'::timetz at time zone 'UTC', '23:59:59.5+00'::timetz at time zone interval '-01:00';
+--
+columns: timezone (? 1266) | timezone (? 1266)
+row: 08:00:00+00 | 22:59:59.5-01
+tag: SELECT 1
+
+=== #106 (line 109)
+select pg_typeof('10:00'::time at time zone 'UTC'), timezone('UTC', null::timetz);
+--
+columns: pg_typeof (? 2206) | timezone (? 1266)
+row: time with time zone | NULL
+tag: SELECT 1
+
+=== #107 (line 110)
+select timezone(interval '1 day', '10:00+02'::timetz);
+--
+ERROR 22023 interval time zone "1 day" must not include months or days
+
+=== #108 (line 111)
+select timezone('nowhere', '10:00+02'::timetz);
+--
+ERROR 22023 time zone "nowhere" not recognized

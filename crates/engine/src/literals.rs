@@ -15,7 +15,20 @@ pub(super) struct Literals {
     calls: BTreeMap<usize,String>,
     /// The columns that each `*` or `t.*` stands for.
     stars: BTreeMap<usize,String>,
+    /// The columns of the functions in FROM, with their types' OIDs.
+    functions: BTreeMap<usize,Vec<(String,u32,i32)>>,
+    /// The types that casts to user types name.
+    types: BTreeMap<usize,(Type,Option<usize>,u32)>,
 }
+
+impl Literals {
+    pub fn call(&self,pos:usize) -> Option<&str> { self.calls.get(&pos).map(String::as_str) }
+    pub fn cast(&self,pos:usize) -> Option<(Type,Option<usize>,u32)> { self.types.get(&pos).copied() }
+    pub fn function(&self,pos:usize) -> Option<&[(String,u32,i32)]> { self.functions.get(&pos).map(Vec::as_slice) }
+}
+
+/// The built-in operator that a noted call stands for.
+pub(super) fn builtin(noted:&str) -> Option<&str> { noted.strip_prefix(BUILTIN) }
 
 /// How an expression of a table or domain is bound. Loading a definition and
 /// writing rows bind it without a session; only its own text counts then.
@@ -118,6 +131,30 @@ impl Engine {
     pub(super) fn note_operator(&self,pos:usize,symbol:&str) {
         if let Ok(mut slot)=self.literals.try_borrow_mut() {
             if let Some(found)=slot.as_mut() { found.calls.insert(pos,format!("{}{}",BUILTIN,symbol)); }
+        }
+    }
+
+    /// Note the type that a cast names. The search_path may find another one
+    /// later, and the stored definition's own order of names is gone by then.
+    fn note_type(&self,pos:usize,found:(Type,Option<usize>,u32)) {
+        if let Ok(mut slot)=self.literals.try_borrow_mut() {
+            if let Some(noted)=slot.as_mut() { noted.types.insert(pos,found); }
+        }
+    }
+
+    /// `expression_type` for a cast in a query, which is noted.
+    pub(super) fn cast_type(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+        let found=self.expression_type(t)?;
+        self.note_type(t.position,found);
+        Ok(found)
+    }
+
+    /// Note the columns of a function in FROM.
+    pub(super) fn note_function(&self,pos:usize,columns:&[join::Slot]) {
+        if let Ok(mut slot)=self.literals.try_borrow_mut() {
+            if let Some(found)=slot.as_mut() {
+                found.functions.insert(pos,columns.iter().map(|c|(c.name.clone(),c.wire.unwrap_or_else(||system::type_oid(c.ty)),c.typmod)).collect());
+            }
         }
     }
 

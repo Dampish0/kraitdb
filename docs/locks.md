@@ -42,7 +42,14 @@ deletes raise `23503`.
 LOCK TABLE supports PostgreSQL's eight table modes and NOWAIT in
 explicit transactions. The default is ACCESS EXCLUSIVE. Ordinary
 scans request ACCESS SHARE, locking scans ROW SHARE and modifications
-ROW EXCLUSIVE. Schema changes take a coarse database-wide barrier.
+ROW EXCLUSIVE. Schema changes take a coarse database-wide barrier: a
+transaction that altered or dropped something keeps out every other
+session's queries until it ends. One that only created tables, indexes,
+views, functions, sequences or schemas, set comments or used CALL lets
+READ COMMITTED and read-only queries go on, on the committed
+definitions. Two transactions can't both have open schema changes, even
+of unrelated objects: the second waits for the first, where PostgreSQL
+lets both go on.
 Serialized operations exclude private writers before claiming the
 physical installer. SERIALIZABLE runs on snapshots and private write
 sets with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolation),
@@ -157,9 +164,11 @@ operator can stop a session that queued DDL is waiting behind.
 ## Limits
 
 Locking SELECT materializes the joined candidates before locking.
-Joins without an index probe are nested loops. Outer joins, derived
-sources, grouped queries, windows, DISTINCT, set operations and WITH
-TIES in locking queries can raise `0A000`. A read-only transaction
+Joins without an index probe are nested loops. Locks reach through outer
+joins, parenthesized joins, subqueries in FROM and views, and a
+conflicting commit makes the whole join run again on the new row. WITH
+TIES in a locking query raises `0A000`, which PostgreSQL accepts with a
+plain lock and refuses with SKIP LOCKED. A read-only transaction
 cannot lock rows (`25006`). Some key assignments take a stronger
 mode than needed. Serialized statements (listed above) exclude every
 private writer for the rest of their transaction. A READ COMMITTED

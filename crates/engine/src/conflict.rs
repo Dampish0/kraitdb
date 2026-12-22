@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn target(s: &Insert) -> sql::TableRef {
-    sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None,system_columns:s.system_columns, known: Vec::new(), only: false }
+    sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name:s.table.clone(),alias:s.alias.clone(),columns:Vec::new(),derived:None,function:None,system_columns:s.system_columns, known: Vec::new(), only: false, nested: None }
 }
 
 #[derive(Clone)]

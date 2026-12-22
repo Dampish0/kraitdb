@@ -115,7 +115,7 @@ fn scope(t:&Table,alias:&str,own:&[String]) -> Result<Scope,SqlError> {
         &renamed
     };
     let name=QualifiedName { name:name.to_string(),schema:None,position:0 };
-    let mut scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None,system_columns:0,known:own.to_vec(),only:false })?;
+    let mut scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None,system_columns:0,known:own.to_vec(),only:false, nested: None })?;
     // A policy reads its table's columns whether or not the user may.
     for c in &mut scope.columns { c.origin=None; }
     Ok(scope)
@@ -250,6 +250,19 @@ impl Engine {
         let bound=self.nested(||self.noting(false,||self.stored(Some(&c.calls),||self.policy_query(t,&c.alias,&c.own,&e))));
         self.view_role.set(previous);
         bound.map(|((b,_),_)|Some(b))
+    }
+
+    /// A clause as PostgreSQL prints it.
+    pub(super) fn policy_text(&self,t:&Table,c:&Clause,pretty:bool) -> Option<String> {
+        let e=if c.queries() { only(c.definition().query(self).ok()?).ok()? } else { stored_expression(&c.src).ok()? };
+        let role=self.view_role.replace(Some(self.owner_id(t.oid)));
+        let defining=self.defining_view.replace(true);
+        let bound=self.nested(||self.noting(true,||self.stored(Some(&c.calls),||self.policy_query(t,&c.alias,&c.own,&e))));
+        self.defining_view.set(defining);
+        self.view_role.set(role);
+        let (_,facts)=bound.ok()?;
+        let tokens=sql::lexer::tokenize(&format!("{}{})",PREFIX,c.src)).ok()?;
+        system::settled(self,system::Place::Policy(t,&c.alias,&c.own),&e,&facts,tokens,pretty).map(|s|s.0)
     }
 
     fn policy_query(&self,t:&Table,alias:&str,own:&[String],e:&sql::Expr) -> Result<Bound,SqlError> {

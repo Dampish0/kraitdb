@@ -68,6 +68,7 @@ mod aggregates;
 mod aggregate_call;
 mod operators;
 mod operator_call;
+mod row_compare;
 mod casts;
 mod eval;
 mod query;

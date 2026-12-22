@@ -109,7 +109,7 @@ impl Engine {
     }
 
     /// The name with its schema, unless the search path finds it.
-    fn operator_shown(&self, o: &Operator) -> String {
+    pub(super) fn operator_shown(&self, o: &Operator) -> String {
         if self.path_ids(true).contains(&o.schema) { o.name.clone() }
         else { format!("{}.{}", quote(self.space_name(o.schema)), o.name) }
     }

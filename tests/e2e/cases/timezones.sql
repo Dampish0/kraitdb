@@ -104,3 +104,8 @@ SELECT count(*) FROM pg_timezone_names WHERE name IN ('America/Chicago', 'Europe
 SELECT * FROM pg_timezone_abbrevs WHERE abbrev IN ('EST', 'CEST', 'JST', 'UTC', 'NZDT', 'IST', 'ZULU', 'AEST', 'ACDT') ORDER BY abbrev;
 SELECT count(*) FROM pg_timezone_abbrevs;
 DROP TABLE tz_t;
+select timezone('UTC', '10:00+02'::timetz), timezone(interval '3 hours', '10:00+02'::timetz), timezone('+05:30', '23:00-08'::timetz);
+select '10:00+02'::timetz at time zone 'UTC', '23:59:59.5+00'::timetz at time zone interval '-01:00';
+select pg_typeof('10:00'::time at time zone 'UTC'), timezone('UTC', null::timetz);
+select timezone(interval '1 day', '10:00+02'::timetz);
+select timezone('nowhere', '10:00+02'::timetz);

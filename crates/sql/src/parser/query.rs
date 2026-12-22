@@ -95,19 +95,7 @@ impl<'a> Parser<'a> {
             if ord { self.expect_kw("ordinality")?; }
             Some((call, ord))
         } else { None };
-        let alias = if self.eat_kw("as") {
-            Some(self.col_id()?.name)
-        } else {
-            match self.peek().kind.clone() {
-                TokenKind::Word { text, quoted }
-                    if quoted || !(is_reserved(&text) || is_type_func_keyword(&text) || (dml && text == "set")) =>
-                {
-                    self.bump();
-                    Some(text)
-                }
-                _ => None,
-            }
-        };
+        let alias = self.table_alias(dml)?;
         let mut column_types = Vec::new();
         let columns = if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
             if function.is_some() && self.typed_columns() {
@@ -119,7 +107,20 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only })
+        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only, nested: None })
+    }
+
+    fn table_alias(&mut self, dml: bool) -> Result<Option<String>, SqlError> {
+        if self.eat_kw("as") { return Ok(Some(self.col_id()?.name)); }
+        Ok(match self.peek().kind.clone() {
+            TokenKind::Word { text, quoted }
+                if quoted || !(is_reserved(&text) || is_type_func_keyword(&text) || (dml && text == "set")) =>
+            {
+                self.bump();
+                Some(text)
+            }
+            _ => None,
+        })
     }
 
     /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.
@@ -141,9 +142,70 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn from_item(&mut self) -> Result<FromItem, SqlError> {
-        let first = self.table_ref(false)?;
-        let mut joins = Vec::new();
-        while matches!(self.keyword(), Some("join" | "natural" | "cross" | "inner" | "left" | "right" | "full")) {
+        let mut item = self.join_operand()?;
+        self.joins(&mut item)?;
+        Ok(item)
+    }
+
+    fn at_join(&self) -> bool {
+        matches!(self.keyword(), Some("join" | "natural" | "cross" | "inner" | "left" | "right" | "full"))
+    }
+
+    /// Whether the parenthesis here opens a joined table and not a query.
+    fn at_joined_table(&self) -> bool {
+        let mut leading = 0usize;
+        while self.peek_n(leading).kind == TokenKind::LParen { leading = leading.saturating_add(1); }
+        if leading == 0 { return false; }
+        let word = |n: usize, words: &[&str]| matches!(&self.peek_n(n).kind,
+            TokenKind::Word { text, quoted: false } if words.contains(&text.as_str()));
+        if !word(leading, &["select","with","values"]) { return true; }
+        // A query is in the innermost one. What follows its end says whether
+        // the next one out holds a longer query or a table made of it.
+        let mut open = leading;
+        let mut at = leading;
+        loop {
+            let next = at.saturating_add(1);
+            match self.peek_n(at).kind {
+                TokenKind::LParen => open = open.saturating_add(1),
+                TokenKind::RParen => {
+                    open = open.saturating_sub(1);
+                    if open == 0 { return false; }
+                    if open < leading && self.peek_n(next).kind != TokenKind::RParen &&
+                        !word(next, &["union","intersect","except","order","limit","offset","fetch","for"]) { return true; }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            at = next;
+        }
+    }
+
+    /// A table, or a joined table in parentheses. The joins of the latter
+    /// stay as they are when more joins follow, since those bind to the left.
+    fn join_operand(&mut self) -> Result<FromItem, SqlError> {
+        if !self.at_joined_table() { return Ok(FromItem { first: self.table_ref(false)?, joins: Vec::new() }); }
+        let position = self.start();
+        self.bump();
+        self.enter()?;
+        let inner = self.at_joined_table();
+        let item = self.from_item()?;
+        self.leave();
+        if item.joins.is_empty() && !inner { return Err(self.unexpected()); }
+        self.expect(&TokenKind::RParen)?;
+        let Some(alias) = self.table_alias(false)? else { return Ok(item); };
+        let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+        // Only the alias can be named from outside, as for a subquery.
+        let query = Select { items: vec![SelectItem::Wildcard { position }], from: vec![item], ..Select::default() };
+        Ok(FromItem { first: TableRef { derived: Some(Box::new(query)), alias: Some(alias), columns, ..Self::unnamed(position) }, joins: Vec::new() })
+    }
+
+    fn unnamed(position: usize) -> TableRef {
+        TableRef { lateral: false, rows_from: Vec::new(), function: None, derived: None, name: QualifiedName { schema: None, name: String::new(), position },
+            alias: None, columns: Vec::new(), column_types: Vec::new(), system_columns: 0, known: Vec::new(), only: false, nested: None }
+    }
+
+    fn joins(&mut self, item: &mut FromItem) -> Result<(), SqlError> {
+        while self.at_join() {
             let natural = self.eat_kw("natural");
             let cross = !natural && self.eat_kw("cross");
             let kind = if cross {
@@ -160,7 +222,17 @@ impl<'a> Parser<'a> {
             };
             if kind != JoinKind::Inner { self.eat_kw("outer"); }
             self.expect_kw("join")?;
-            let table = self.table_ref(false)?;
+            let position = self.start();
+            let mut right = self.join_operand()?;
+            // `a JOIN b JOIN c ON p ON q`: the joins before the condition are the operand's.
+            if !natural && !cross && self.at_join() {
+                self.enter()?;
+                self.joins(&mut right)?;
+                self.leave();
+            }
+            let table = if right.joins.is_empty() { right.first } else {
+                TableRef { nested: Some(Box::new(right)), ..Self::unnamed(position) }
+            };
             let condition = if natural {
                 JoinCondition::Natural
             } else if cross {
@@ -171,9 +243,9 @@ impl<'a> Parser<'a> {
                 self.expect_kw("on")?;
                 JoinCondition::On(self.expr()?)
             };
-            joins.push(Join { kind, table, condition });
+            item.joins.push(Join { kind, table, condition });
         }
-        Ok(FromItem { first, joins })
+        Ok(())
     }
 
     pub(super) fn query_start(&self) -> bool {
@@ -198,8 +270,7 @@ impl<'a> Parser<'a> {
         if self.eat(&TokenKind::LParen) { return Ok(*self.subquery()?); }
         if self.eat_kw("values") {
             // Small inline tables share UNION ALL's column coercions.
-            let mut rows: Option<Select> = None;
-            let mut height = 0usize;
+            let mut rows = Vec::new();
             loop {
                 self.expect(&TokenKind::LParen)?;
                 let mut row = Select::default();
@@ -215,17 +286,18 @@ impl<'a> Parser<'a> {
                     if !self.eat(&TokenKind::Comma) { break; }
                 }
                 self.expect(&TokenKind::RParen)?;
-                rows = Some(match rows {
-                    None => row,
-                    Some(left) => {
-                        height += 1;
-                        if height > 64 { return Err(too_deep(self.start())); }
-                        let set = Some(Box::new(Compound { op: SetOp::Union, all: true, left, right: row, height }));
-                        Select { set, ..Select::default() }
-                    }
-                });
-                if !self.eat(&TokenKind::Comma) { return rows.ok_or_else(|| self.unexpected()); }
+                rows.push(row);
+                if !self.eat(&TokenKind::Comma) { break; }
             }
+            let mut rows = rows.into_iter();
+            let left = rows.next().ok_or_else(|| self.unexpected())?;
+            return Ok(match rows.next() {
+                None => left,
+                Some(right) => {
+                    let set = Compound { op: SetOp::Union, all: true, left, right, rows: Some(rows.collect()), height: 1 };
+                    Select { set: Some(Box::new(set)), ..Select::default() }
+                }
+            });
         }
         self.expect_kw("select")?;
         if self.query_depth == 0 { self.branches = self.branches.saturating_add(1); }
@@ -262,11 +334,13 @@ impl<'a> Parser<'a> {
         let mut group_by = Vec::new();
         let mut group_distinct = false;
         let mut sets = Vec::new();
+        let mut grouping = Vec::new();
         if self.eat_kw("group") {
             self.expect_kw("by")?;
             group_distinct = self.eat_kw("distinct");
             if !group_distinct { self.eat_kw("all"); }
-            sets = self.group_list(&mut group_by, "product", 0)?;
+            sets = self.group_list(&mut group_by, "product", 0, &mut grouping)?;
+            if grouping.iter().all(|g| matches!(g, Grouping::Keys(k) if !k.is_empty())) { grouping.clear(); }
         }
         let having = if self.eat_kw("having") { Some(self.expr()?) } else { None };
         let mut windows = Vec::new();
@@ -278,7 +352,7 @@ impl<'a> Parser<'a> {
                 if !self.eat(&TokenKind::Comma) { break; }
             }
         }
-        Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, having, windows, ..Select::default() })
+        Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, grouping, having, windows, ..Select::default() })
     }
 
     /// The target of `SELECT .. INTO`, kept aside until the statement is
@@ -302,7 +376,7 @@ impl<'a> Parser<'a> {
 
     /// Expand alternatives as lists of key indexes. Cap both the number
     /// and width before taking a Cartesian product.
-    pub(super) fn group_list(&mut self, keys: &mut Vec<Expr>, mode: &str, depth: usize) -> Result<Vec<Vec<usize>>,SqlError> {
+    pub(super) fn group_list(&mut self, keys: &mut Vec<Expr>, mode: &str, depth: usize, shape: &mut Vec<Grouping>) -> Result<Vec<Vec<usize>>,SqlError> {
         if depth > 16 { return Err(too_deep(self.start())); }
         let mut out = if mode == "sets" { Vec::new() } else { vec![Vec::new()] };
         let mut prefix = Vec::new();
@@ -314,12 +388,15 @@ impl<'a> Parser<'a> {
             } else { None };
             let mut next = if let Some(kind) = nested {
                 self.expect(&TokenKind::LParen)?;
+                let mut inner = Vec::new();
                 let v = if self.is(&TokenKind::RParen) { vec![Vec::new()] }
-                    else { self.group_list(keys,kind,depth + 1)? };
+                    else { self.group_list(keys,kind,depth + 1,&mut inner)? };
+                shape.push(Grouping::Nested(kind,inner));
                 self.expect(&TokenKind::RParen)?;
                 v
             } else if self.is(&TokenKind::LParen) && self.peek_n(1).kind == TokenKind::RParen {
                 self.bump(); self.bump();
+                shape.push(Grouping::Keys(Vec::new()));
                 vec![Vec::new()]
             } else {
                 // `(a, b)` is a list of keys; `(a + b) / 2` is one.
@@ -334,6 +411,7 @@ impl<'a> Parser<'a> {
                         stack.extend(std::mem::take(args).into_iter().rev());
                     }
                 }
+                shape.push(Grouping::Keys(set.clone()));
                 vec![set]
             };
             match mode {
@@ -387,7 +465,7 @@ impl<'a> Parser<'a> {
             let height = left.set.as_ref().map_or(0, |s| s.height)
                 .max(right.set.as_ref().map_or(0, |s| s.height)).saturating_add(1);
             if height > 64 { return Err(too_deep(at)); }
-            let set = Some(Box::new(Compound { op, all, left, right, height }));
+            let set = Some(Box::new(Compound { op, all, left, right, rows: None, height }));
             left = Select { set, ..Select::default() };
         }
         Ok(left)
@@ -541,8 +619,15 @@ impl<'a> Parser<'a> {
                     else { self.expect_kw("update")?; 3 };
                 let mut targets = Vec::new();
                 if self.eat_kw("of") {
-                    targets.push(self.col_id()?);
-                    while self.eat(&TokenKind::Comma) { targets.push(self.col_id()?); }
+                    loop {
+                        let position = self.start();
+                        targets.push(self.col_id()?);
+                        if self.is(&TokenKind::Dot) {
+                            let clause = match strength { 0 => "FOR KEY SHARE", 1 => "FOR SHARE", 2 => "FOR NO KEY UPDATE", _ => "FOR UPDATE" };
+                            return Err(SqlError::at("42601",format!("{} must specify unqualified relation names",clause),position));
+                        }
+                        if !self.eat(&TokenKind::Comma) { break; }
+                    }
                 }
                 let nowait = self.eat_kw("nowait");
                 let skip = !nowait && self.eat_kw("skip");

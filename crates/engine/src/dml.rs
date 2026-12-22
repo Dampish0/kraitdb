@@ -162,10 +162,11 @@ impl Engine {
         -> Result<Vec<Bound>,SqlError> {
         let mut binder = Binder::query(self, scope, clause);
         let mut exprs: Vec<Option<Bound>> = Vec::new();
-        for e in values {
+        for (i, e) in values.iter().enumerate() {
             if matches!(e.kind, ExprKind::Default) {
                 exprs.push(None);
             } else {
+                binder.target = targets.get(i).and_then(|&n| table.columns.get(n)).map(|c| c.ty);
                 exprs.push(Some(binder.bind(e)?));
             }
         }

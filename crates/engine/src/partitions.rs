@@ -381,10 +381,7 @@ fn within(from: &[Edge], to: &[Edge], single: bool, limits: &[(CmpOp,Vec<u8>)]) 
 /// The key's columns and expressions as SQL.
 fn key_columns(db: &Engine, t: &Table, key: &Key) -> Vec<String> {
     key.parts.iter().map(|p| match &p.expr {
-        Some((e,_)) => {
-            let text = system::expression(db,e).unwrap_or_default();
-            if matches!(e.kind,ExprKind::Function {..}) { text } else { format!("({})",text) }
-        }
+        Some((e,_)) => system::wrapped(db,t,e,false),
         None => t.columns.get(p.slot).map(|c| system::quote(&c.name)).unwrap_or_default(),
     }).collect()
 }
@@ -397,7 +394,7 @@ pub(super) fn describe(db: &Engine, rows: &mut system::Rows, t: &Table, key: &Ke
     let word = match key.strategy { Strategy::Range => "r", Strategy::List => "l", Strategy::Hash => "h" };
     let default = db.partitions(t).into_iter().find(|c| matches!(c.part.parent,Some((_,Span::Default)))).map_or(0,|c| c.oid);
     let slots = key.parts.iter().map(|p| if p.expr.is_some() { "0".to_string() } else { p.slot.saturating_add(1).to_string() }).collect();
-    let exprs: Vec<_> = key.parts.iter().filter_map(|p| p.expr.as_ref()).filter_map(|e| system::expression(db,&e.0)).collect();
+    let exprs: Vec<_> = key.parts.iter().filter_map(|p| p.expr.as_ref()).filter_map(|e| system::part(db,t,&e.0)).collect();
     rows.push(&[("partrelid",id(t.oid)),("partstrat",Value::Text(word.to_string())),
         ("partnatts",Value::Int4(i32::try_from(key.parts.len()).unwrap_or(0))),("partdefid",id(default)),
         ("partattrs",vector(Type::Int2,slots)),

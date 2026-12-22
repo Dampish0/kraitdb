@@ -58,6 +58,52 @@ pub(super) struct Events {
     count: usize,
 }
 
+/// What `WHEN` may read of the old and the new row.
+pub(super) fn check_condition(table:&Table, t:&Trigger) -> Result<(),SqlError> {
+    let prefix = "SELECT (";
+    let mut stmts = sql::parse(&format!("{}{})",prefix,t.condition))?;
+    let Some(Statement::Select(s)) = stmts.first_mut() else { return Ok(()); };
+    let Some(SelectItem::Expr { expr,.. }) = s.items.first_mut() else { return Ok(()); };
+    let mut pending = vec![&mut *expr];
+    let mut queries = Vec::new();
+    let mut found: Option<SqlError> = None;
+    while let Some(e) = pending.pop() {
+        if let ExprKind::Column { table:row,name } = &e.kind {
+            let (row,column) = match row { Some(r) => (r.as_str(),name.as_str()), None => (name.as_str(),sql::WHOLE_ROW) };
+            let column = if column == sql::WHOLE_ROW { None } else { Some(column) };
+            if let Some(mut wrong) = refused(table,t,row,column) {
+                wrong.position = e.position.checked_sub(prefix.len()).and_then(|n| t.condition_at.checked_add(n));
+                if found.as_ref().map_or(true,|f| wrong.position < f.position) { found = Some(wrong); }
+            }
+        }
+        views::children(e,&mut pending,&mut queries);
+    }
+    found.map_or(Ok(()),Err)
+}
+
+/// Why the condition may not read `column` of `row`, or all of it.
+fn refused(table:&Table, t:&Trigger, row:&str, column:Option<&str>) -> Option<SqlError> {
+    let event = |name:&str| t.events.iter().any(|e| e == name);
+    let new = match row { "new" => true, "old" => false, _ => return None };
+    let system = column.map_or(false,|c| system_columns::is_name(c));
+    let known = column.and_then(|c| table.columns.iter().find(|d| d.name == c));
+    if column.is_some() && known.is_none() && !system { return None; }
+    let reason = |code:&'static str,kind:&str,what:&str|
+        Some(SqlError::new(code,format!("{} trigger's WHEN condition cannot reference {}",kind,what)));
+    if !t.row { return reason("42P17","statement","column values"); }
+    if !new { return if event("INSERT") { reason("42P17","INSERT","OLD values") } else { None }; }
+    if event("DELETE") { return reason("42P17","DELETE","NEW values"); }
+    if !t.before { return None; }
+    if system { return reason("0A000","BEFORE","NEW system columns"); }
+    let detail = match known {
+        Some(c) if c.generated.is_some() => format!("Column \"{}\" is a generated column.",c.name),
+        None if table.columns.iter().any(|c| c.generated.is_some()) =>
+            "A whole-row reference is used and the table contains generated columns.".to_string(),
+        _ => return None,
+    };
+    reason("42P17","BEFORE","NEW generated columns").map(|e| e.with_detail(detail))
+}
+
 impl Engine {
     fn unique_schema(&self, schema:u32, mut error:SqlError) -> SqlError {
         if let Some((s,_,_)) = &mut error.constraint { *s = self.space_name(schema).to_string(); }
@@ -225,7 +271,7 @@ impl Engine {
         for alias in ["old","new"] {
             let name=QualifiedName { name:table.name.clone(),schema:None,position:0 };
             let r=sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:Some(alias.to_string()),
-                function:None,derived:None,columns:Vec::new(),system_columns:0, known: Vec::new(), only: false };
+                function:None,derived:None,columns:Vec::new(),system_columns:0, known: Vec::new(), only: false, nested: None };
             scope.append(Scope::table(table,&r)?)?;
         }
         let prefix="SELECT (";

@@ -162,8 +162,16 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             if result.len() > 1 {
                 return Err(SqlError::new("21000", String::from("more than one row returned by a subquery used as an expression")));
             }
+            if plan.targets.len() > 1 {
+                return Ok(result.first().map_or(Value::Null,|r| Value::Record(2249,plan.targets.iter().map(|t| match t.bound.ty {
+                    Type::Unknown => Type::Text,
+                    ty => ty,
+                }).zip(r.iter().cloned()).collect(),None)));
+            }
             Ok(result.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null))
         }
+        Kind::Rows { left, test, keys, all, plan } =>
+            crate::row_compare::quantified(engine, (left, test, keys, *all), plan.as_deref(), row, aggregates),
         Kind::Exists(plan) => Ok(Value::Bool(!plan.subquery(engine,row,aggregates)?.is_empty())),
         Kind::Quantified { left, op, ty, all, plan } => {
             let lhs = eval(engine, left, row, aggregates)?;
