@@ -64,6 +64,10 @@ impl<'a> Parser<'a> {
                     self.expect_kw("from")?;
                     let right = self.comparison()?;
                     ExprKind::IsDistinctFrom { left: operand, right: Box::new(right), negated }
+                } else if self.eat_kw("json") {
+                    let test = self.is_json(*operand, position)?;
+                    left = if negated { self.node(ExprKind::Unary { op: UnaryOp::Not, operand: Box::new(test) }, position)? } else { test };
+                    continue;
                 } else {
                     return Err(self.unexpected());
                 };
@@ -464,6 +468,9 @@ impl<'a> Parser<'a> {
         }
         if matches!(name.as_str(), "extract" | "substring" | "trim" | "position" | "overlay") {
             return self.special_call(&name, position);
+        }
+        if name.starts_with("json") {
+            if let Some(e) = self.json_call(&name, position)? { return Ok(e); }
         }
         let mut args = Vec::new();
         let mut options = Options::default();

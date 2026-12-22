@@ -54,6 +54,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 _ => engine.engine.type_name(arg.ty),
             }))
         }
+        Kind::Call(name,args) if name.starts_with("#json") =>
+            crate::json_eval::eval_call(engine,name,args,b.ty,row,aggregates),
         Kind::Call(name,args) => {
             let mut values = Vec::new();
             for a in args { values.push(eval(engine,a,row,aggregates)?); }
@@ -443,7 +445,7 @@ impl AggState {
             Some(arg) => eval(engine, arg, row, finished)?,
             None => Value::Null,
         };
-        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::User | AggFunc::JsonArray(_) | AggFunc::JsonObject(_) | AggFunc::Ordered("rank"|"dense_rank"|"percent_rank"|"cume_dist")) {
+        if spec.arg.is_some() && value.is_null() && !matches!(spec.func,AggFunc::Collect | AggFunc::User | AggFunc::JsonArray(..) | AggFunc::JsonObject(..) | AggFunc::Ordered("rank"|"dense_rank"|"percent_rank"|"cume_dist")) {
             return Ok(());
         }
         let sep = match &spec.separator {
@@ -480,16 +482,30 @@ impl AggState {
                 }
                 return a.push(types::arrays::item(value));
             }
-            Accumulator::Array(a,_) => {
+            Accumulator::Array(a,_,strict) => {
+                if let Some(seen) = strict {
+                    *seen = true;
+                    if value.is_null() { return Ok(()); }
+                }
                 let datum = engine.engine.datum(&value)?;
                 return a.add(datum.input(&value),crate::rows::composite_value(&value));
             }
-            Accumulator::Object(a,b) => {
+            Accumulator::Object(a,b,strict,seen) => {
                 let k = engine.engine.datum(&value)?;
                 let v = engine.engine.datum(&sep)?;
                 let key = k.input(&value);
                 let item = v.input(&sep);
-                return if *b { a.add_jsonb(key,item) } else { a.add(key,item) };
+                if let Some(seen) = seen.as_mut().filter(|_| !matches!(key,json::Input::Null)) {
+                    let written = json::Json::build_object(&[key,json::Input::Null])?.as_str().to_string();
+                    let quoted = written.strip_prefix('{').and_then(|s| s.strip_suffix(" : null}")).unwrap_or("").to_string();
+                    if !seen.insert(quoted.clone()) {
+                        let message = if *b { "duplicate JSON object key value".to_string() }
+                            else { format!("duplicate JSON object key value: {}",quoted) };
+                        return Err(SqlError::new("22030",message));
+                    }
+                }
+                if *strict && sep.is_null() && !matches!(key,json::Input::Null) { return Ok(()); }
+                return Ok(if *b { a.add_jsonb(key,item)? } else { a.add(key,item)? });
             }
             _ => {}
         }
@@ -571,8 +587,10 @@ enum Accumulator {
     SumInt(Option<i64>),
     Numbers(numeric::Accumulator),
     FloatStats(&'static str,crate::stats::Moments),
-    Array(json::ArrayAgg,bool),
-    Object(json::ObjectAgg,bool),
+    /// The state, jsonb, strict; an empty strict group over rows is `[]`.
+    Array(json::ArrayAgg,bool,Option<bool>),
+    /// The state, jsonb, strict, and the keys seen where they must differ.
+    Object(json::ObjectAgg,bool,bool,Option<std::collections::BTreeSet<String>>),
     SumFloat(Option<f64>),
     Extreme(Value),
     User(Option<crate::aggregate_call::State>),
@@ -590,8 +608,9 @@ impl Accumulator {
             AggFunc::Ordered(_) => Accumulator::Extreme(Value::Null),
             AggFunc::FloatStats(op) => Accumulator::FloatStats(op,crate::stats::Moments::default()),
             AggFunc::Stats(op) => Accumulator::Numbers(numeric::Accumulator::new(op)),
-            AggFunc::JsonArray(b) => Accumulator::Array(json::ArrayAgg::default(),b),
-            AggFunc::JsonObject(b) => Accumulator::Object(json::ObjectAgg::default(),b),
+            AggFunc::JsonArray(b,strict) => Accumulator::Array(json::ArrayAgg::default(),b,strict.then_some(false)),
+            AggFunc::JsonObject(b,strict,unique) => Accumulator::Object(json::ObjectAgg::default(),b,strict,
+                unique.then(Default::default)),
             AggFunc::Sum | AggFunc::Avg => match spec.ty {
                 Type::Int8 => Accumulator::SumInt(None),
                 Type::Float4 => Accumulator::Fold("+",Value::Null),
@@ -721,10 +740,18 @@ impl Accumulator {
             Accumulator::SumInt(s) => s.map(Value::Int8).unwrap_or(Value::Null),
             Accumulator::FloatStats(op,a) => a.finish(op),
             Accumulator::Numbers(s) => s.finish()?.map(Value::Number).unwrap_or(Value::Null),
-            Accumulator::Array(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
-            Accumulator::Array(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
-            Accumulator::Object(a,true) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
-            Accumulator::Object(a,false) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
+            Accumulator::Array(a,true,seen) => match a.finish_jsonb()? {
+                Some(j) => Value::Jsonb(j),
+                None if seen == Some(true) => Value::Jsonb(json::Jsonb::parse("[]")?),
+                None => Value::Null,
+            },
+            Accumulator::Array(a,false,seen) => match a.finish()? {
+                Some(j) => Value::Json(j),
+                None if seen == Some(true) => Value::Json(json::Json::parse("[]")?),
+                None => Value::Null,
+            },
+            Accumulator::Object(a,true,..) => a.finish_jsonb()?.map(Value::Jsonb).unwrap_or(Value::Null),
+            Accumulator::Object(a,false,..) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
             Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
             Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
             Accumulator::Extreme(v) => v,

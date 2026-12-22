@@ -13,6 +13,7 @@ mod ddl;
 mod define;
 mod dml;
 mod expr;
+mod json;
 mod query;
 
 use crate::ast::*;

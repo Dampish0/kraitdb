@@ -160,6 +160,7 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
         Function {name,args,..} if name=="\0variadic" => format!("VARIADIC {}",expression(db,args.first()?)?),
         Function {name,args,..} if name.starts_with("\0named:") =>
             format!("{} => {}",quote(name.get(7..)?),expression(db,args.first()?)?),
+        Function {name,args,..} if name.starts_with("#json ") => crate::json_deparse::expression(db,name,args)?,
         Function {name,args,..} => {
             if name == "array" {
                 let items:Option<Vec<_>> = args.iter().map(|e|expression(db,e)).collect();

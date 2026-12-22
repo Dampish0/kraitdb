@@ -132,3 +132,21 @@ Comparison uses sign(jsonb_cmp). Row sets use string_agg with a vertical
 bar separator and NULL for missing text. Path variables use {"v":4}.
 The test harness also exercises round trips, ordering, containment,
 malformed payloads, nesting and large input.
+
+## SQL/JSON
+
+PostgreSQL 17's forms work: `JSON_OBJECT`, `JSON_ARRAY` (values or a query),
+`JSON`, `JSON_SCALAR`, `JSON_SERIALIZE`, `JSON_ARRAYAGG`, `JSON_OBJECTAGG`,
+`x IS [NOT] JSON`, `JSON_EXISTS`, `JSON_VALUE`, `JSON_QUERY` and `JSON_TABLE`,
+with the strict and unique forms of the older JSON aggregates. As in
+PostgreSQL 17 there is no `KEY k VALUE v` spelling of a pair.
+
+The parser (`sql/src/parser/json.rs`) writes each form as a call named
+`#json <form> [flag | key=value]...`, so stored definitions keep them with no
+new format and column renames reach the expressions inside. `json_sql.rs`
+binds the call, `json_eval.rs` runs it, `json_table.rs` makes JSON_TABLE's
+rows and `json_deparse.rs` prints stored expressions.
+
+Limits: JSON_TABLE returns at most 10,000,000 rows a call (54000).
+`WITH UNIQUE KEYS` follows 1000 levels of nesting (54001). Paths have the
+limits above. Gaps are listed in compat.md.

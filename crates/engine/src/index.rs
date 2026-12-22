@@ -427,7 +427,7 @@ impl Engine {
             if let Some((e,b)) = extra.expressions.get(&keys.len()) {
                 keys.push(EXPR);
                 columns.push(btree::Column {ty:b.ty,desc,nulls_first});
-                labels.push(match &e.kind { ExprKind::Function {name,..}=>self.called_name(name),_=>"expr".to_string() });
+                labels.push(match &e.kind { ExprKind::Function {name,..}=>crate::json_sql::label(name).map_or_else(|| self.called_name(name),String::from),_=>"expr".to_string() });
                 continue;
             }
             let c = table.columns.get(i).ok_or_else(invalid)?;
