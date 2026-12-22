@@ -117,7 +117,7 @@ impl Index {
             } else { SqlError::new("23505",message) };
             return err.with_constraint("",&table.name,&self.spec.name);
         }
-        let names = system::index_columns(db,table,self,false);
+        let names = system::index_columns(db,table,self,false,true);
         let values: Vec<_> = key.iter().map(|v| db.settings.format(v).unwrap_or_else(||"null".to_string())).collect();
         if self.extra.options.exclude {
             let item = format!("({})=({})",names.join(", "),values.join(", "));

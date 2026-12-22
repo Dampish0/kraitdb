@@ -218,8 +218,17 @@ impl<'a> Batch<'a> {
             if self.status != b'T' { self.settings.set_isolation(level)?; }
         }
         let client = self.client(stream);
+        let repeatable = client.repeatable;
         if ddl {
-            client.acquire(Resource::Schema,locks::EXCLUSIVE,locks::WAIT,"schema")?;
+            // A serializable transaction's DDL is not tracked for conflicts.
+            let mode = if beside_readers(stmt) && self.settings.isolation() != "serializable" { locks::DEFINE }
+                else { locks::EXCLUSIVE };
+            if !client.acquire(Resource::Schema,mode,locks::SKIP,"schema")? {
+                // Two sessions that have read and now want to change
+                // definitions would each wait for the other's reads.
+                if !repeatable && self.lease.is_none() { client.manager.forget(client.pid,&Resource::Schema); }
+                client.acquire(Resource::Schema,mode,locks::WAIT,"schema")?;
+            }
         }
         let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) |
             Statement::LockTable(..) | Statement::With(..));
@@ -250,15 +259,18 @@ impl<'a> Batch<'a> {
         // terminate) read only live session state, so they skip the schema
         // lock: an operator must be able to see and stop a session that a
         // queued DDL statement is waiting behind.
-        if data && !crate::activity::monitor(text) && !crate::activity::advisory(text) {
-            client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
-        }
+        let reads = data && !crate::activity::monitor(text) && !crate::activity::advisory(text);
+        // A transaction that keeps its snapshot could not write after a
+        // definition change, so it holds off all of them, not only those
+        // that readers can't run beside.
+        let reading = if repeatable && !self.settings.read_only() { locks::ROW_EXCLUSIVE } else { locks::ACCESS };
+        if reads { client.acquire(Resource::Schema,reading,locks::WAIT,"schema")?; }
         let force = std::mem::take(&mut self.force);
         let eligible = !force && (control || data);
         let mut root = self.space.lock();
         let mut read = eligible && (root.image.is_some() || self.pinned.is_some());
         let mut private = false;
-        if read && data {
+        while read && data {
             let version = root.version;
             let effects = self.pinned_effects.clone().unwrap_or_else(||root.effects.clone());
             drop(root);
@@ -267,18 +279,21 @@ impl<'a> Batch<'a> {
                 read = effects.private_safe(text);
                 if read {
                     self.entry = client.manager.mark(client.pid);
-                    client.acquire(Resource::Writers,locks::ACCESS,locks::WAIT,"writers")?;
+                    admit(&client,locks::ACCESS,reads,ddl)?;
                     // An earlier statement of the transaction took it.
                     self.joined = client.manager.mark(client.pid) == self.entry;
                 }
             }
             root = self.space.lock();
             if private && self.pinned.is_some() && self.version != root.version { return Err(locks::stale()); }
+            // Definitions changed since this statement was classified.
+            if !private && self.pinned.is_none() && version != root.version && root.image.is_some() { continue; }
             read &= version == root.version && (root.image.is_some() || !private && self.pinned.is_some());
+            break;
         }
         if !read {
             drop(root);
-            client.acquire(Resource::Writers,locks::EXCLUSIVE,locks::WAIT,"writers")?;
+            admit(&client,locks::EXCLUSIVE,reads,ddl)?;
             self.unregister();
             self.invalid = true;
             self.lease = Some(self.shared.gate.enter(|| self.wait_check(stream))?);
@@ -307,7 +322,6 @@ impl<'a> Batch<'a> {
             self.cluster = root.cluster;
         }
         let view = if keep { None } else { root.image.clone() };
-        let repeatable = matches!(self.settings.isolation(), "repeatable read" | "serializable");
         if read && data && repeatable && self.pinned.is_none() {
             self.charge = view.as_ref().ok_or_else(missing)?.bytes();
             root.rr_bytes = root.rr_bytes.checked_add(self.charge).ok_or_else(missing)?;
@@ -691,6 +705,40 @@ impl Drop for Batch<'_> {
         // Session locks and channels end with the session.
         self.space.hub.remove(self.settings.pid);
         self.space.locks.unlock_all(self.settings.pid);
+    }
+}
+
+/// Whether readers can go on while `stmt`'s transaction is open. They keep
+/// using the committed definitions, so this is where PostgreSQL locks no
+/// existing relation against reads. A routine may do more than that, but
+/// readers run on snapshots and never see it half done.
+fn beside_readers(stmt: &Statement) -> bool {
+    match stmt {
+        Statement::CreateTable(_) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateIndex(_) |
+        Statement::CreateSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_) |
+        Statement::Sequence { alter: false, .. } | Statement::Extension { create: true, .. } => true,
+        Statement::View(v) => !v.replace,
+        _ => false,
+    }
+}
+
+/// Wait for a place among the writers. A session that holds one may go on
+/// to change definitions, which waits for everyone reading them. So whoever
+/// waits here gives up its own hold on them and takes it again afterwards.
+/// A transaction that keeps its snapshot can't: its definitions must stay.
+fn admit(client: &Client, mode: u8, reads: bool, ddl: bool) -> Result<(),SqlError> {
+    if ddl || client.repeatable {
+        client.acquire(Resource::Writers,mode,locks::WAIT,"writers")?;
+        return Ok(());
+    }
+    loop {
+        if client.acquire(Resource::Writers,mode,locks::SKIP,"writers")? { return Ok(()); }
+        client.manager.forget(client.pid,&Resource::Schema);
+        let mark = client.manager.mark(client.pid);
+        client.acquire(Resource::Writers,mode,locks::WAIT,"writers")?;
+        if !reads || client.acquire(Resource::Schema,locks::ACCESS,locks::SKIP,"schema")? { return Ok(()); }
+        client.manager.rewind(client.pid,mark);
+        client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
     }
 }
 

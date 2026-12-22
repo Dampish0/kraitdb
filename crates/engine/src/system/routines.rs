@@ -200,7 +200,7 @@ impl Engine {
                 events.push(format!("UPDATE OF {}",t.columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ")));
             } else { events.push(event.to_string()); }
         }
-        let condition = if t.condition.is_empty() { String::new() } else { format!(" WHEN ({})",trigger_condition(self,&t.condition).unwrap_or_else(|| t.condition.clone())) };
+        let condition = if t.condition.is_empty() { String::new() } else { format!(" WHEN ({})",trigger_condition(self,table,&t.condition,pretty).unwrap_or_else(|| t.condition.clone())) };
         let mut referencing = String::new();
         for (clause,name) in [("OLD",t.old_table()),("NEW",t.new_table())] {
             if let Some(name) = name { referencing.push_str(&format!("{} TABLE AS {} ",clause,quote(name))); }
@@ -227,7 +227,7 @@ impl Engine {
                         ("event_object_table",text(&table.name)),("action_order",num(order)),("action_statement",text(&self.trigger_action(t))),
                         ("action_timing",text(if t.before {"BEFORE"} else {"AFTER"})),("action_orientation",text(if t.row {"ROW"} else {"STATEMENT"})),
                         ("action_reference_old_table",t.old_table().map_or(N,text)),("action_reference_new_table",t.new_table().map_or(N,text)),
-                        ("action_condition",if t.condition.is_empty() {N} else {Value::Text(trigger_condition(self,&t.condition).unwrap_or_else(|| t.condition.clone()))})]);
+                        ("action_condition",if t.condition.is_empty() {N} else {Value::Text(trigger_condition(self,table,&t.condition,false).unwrap_or_else(|| t.condition.clone()))})]);
                 }
             }
             if rows.table.name=="pg_trigger" {

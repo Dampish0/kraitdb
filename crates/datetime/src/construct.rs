@@ -78,6 +78,16 @@ impl Temporal {
         session.zone.at(utc.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
     }
 
+    /// The zone that an interval east of UTC stands for.
+    pub fn displacement(self) -> Res<Zone> {
+        let refuse = |what: &str| err("22023",&format!("interval time zone \"{}\" must {}",self.format(Zone::UTC),what));
+        match self.0 {
+            _ if !self.isfinite() => Err(refuse("be finite")),
+            I(0,0,us) => Zone::east(i32::try_from(us / SECOND).unwrap_or(i32::MAX)),
+            _ => Err(refuse("not include months or days")),
+        }
+    }
+
     /// AT TIME ZONE. Attach a zone to a local timestamp or render an instant in that zone.
     pub fn timezone(self, zone: Zone) -> Res<Self> {
         let (k,v,off) = match self.0 {
@@ -87,6 +97,14 @@ impl Temporal {
         };
         if !self.isfinite() { return infinite(k,v < 0); }
         stamp(k,v as i128 + off as i128)
+    }
+
+    /// AT TIME ZONE of a time with time zone, in the offset that the zone has now.
+    pub fn timetz_in(self, from: Zone, zone: Zone, session: Session) -> Res<(Self, Zone)> {
+        let T(t) = self.0 else { return Err(err("42883","expected time")); };
+        let zone = zone.at(session.now);
+        let moved = t as i128 - from.micros() as i128 + zone.micros() as i128;
+        Ok((Temporal(T(moved.rem_euclid(DAY as i128) as i64)),zone))
     }
 
     /// Explicit temporal casts. None is SQL NULL for an infinite timestamp cast to time.

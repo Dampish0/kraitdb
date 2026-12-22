@@ -89,6 +89,33 @@ READS = {
 }
 
 
+def joined_locks():
+    """Row locks over outer joins, subqueries and views."""
+    held = [("s", "select v from iso_a for update skip locked"), ("s", "select v from iso_b for update skip locked")]
+    probes = {
+        "left": "select a.v,b.v from iso_a a left join iso_b b on b.k=a.k and b.v<a.v+50 where a.v<100 for update of a",
+        "right": "select a.v,b.v from iso_b b right join iso_a a on b.k=a.k and b.v<a.v+50 where a.v<100 for update of a",
+        "reduced": "select a.v,b.v from iso_b b left join iso_a a on b.k=a.k and b.v<a.v+50 where a.v<100 for update",
+        "nested": "select a.v,b.v,c.v from iso_c c join (iso_a a left join iso_b b on b.k=a.k and b.v<a.v+50) on a.k=c.k for update of a",
+        "derived": "select b.v,s.w from iso_b b join (select k,v+1 as w from iso_a where v<100) s on s.k=b.k for update",
+        "derived_left": "select s.w,b.v from (select k,v+1 as w from iso_a where v<100) s left join iso_b b on b.v<s.w+50 for update of s",
+        "view": "select amount,b.v from iso_view x left join iso_b b on b.k=x.k for update of x",
+        "limited": "select s.v from (select v from iso_a where v<100 order by v limit 1) s for update",
+        "grouped": "select a.v,s.n from iso_a a join (select k,count(*) n from iso_b group by k) s on s.k=a.k where a.v<100 for update of a",
+        "lateral": "select a.v,s.v from iso_a a cross join lateral (select b.v from iso_b b where b.v<a.v+50) s for update",
+        "values": "select a.v,x from iso_a a join (values (1,7)) t(k,x) on t.k=a.k where a.v<100 for update",
+    }
+    changes = {"kept": "update iso_a set v=41 where k=1", "unmatched": "update iso_a set v=5 where k=1",
+               "dropped": "update iso_a set v=500 where k=1", "deleted": "delete from iso_a where k=1"}
+    for name, probe in probes.items():
+        yield f"joined/{name}/held", [("r", "begin"), ("r", probe), *held, ("r", "rollback")]
+        for label, change in changes.items():
+            yield f"joined/{name}/{label}", [("w", "begin"), ("w", change), ("r", "begin"), ("r", "@wait " + probe),
+                                             ("w", "commit"), ("r", "@drain"), *held, ("r", "rollback")]
+        yield f"joined/{name}/repeatable", [("r", RR), ("r", "select v from iso_a"), ("w", changes["kept"]), ("r", probe),
+                                            ("r", "rollback")]
+
+
 def schedules():
     for write, (first, second) in WRITES.items():
         for read, probe in READS.items():
@@ -191,6 +218,7 @@ def schedules():
         ("w","rollback"),("s",PAIR),("s","select k from iso_child")]
     yield "skip/limit", [("r","begin"),("r",row+"update"),
         ("s","select k from iso_pair order by k limit 1 for update skip locked"),("r","rollback")]
+    yield from joined_locks()
     yield "timeout", [("r","begin"),("r",change),("s","set lock_timeout='60ms'"),("s",change),("r","rollback")]
     yield "downgrade", [("r","begin"),("r",row+"share"),("r","savepoint x"),("r",row+"update"),
         ("r","rollback to x"),("s",row+"share nowait"),("s",row+"update nowait"),("r","rollback")]

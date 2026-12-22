@@ -76,7 +76,7 @@ fn violation(db: &Engine, table: &Table, index: &Index, key: &[Value], other: &[
         else { format!("conflicting key value violates exclusion constraint \"{}\"",name) };
     let err = SqlError::new("23P01",message).with_constraint("",&table.name,name);
     if !visible.key(&index.keys) { return err; }
-    let names = system::index_columns(db,table,index,false).join(", ");
+    let names = system::index_columns(db,table,index,false,true).join(", ");
     let show = |k: &[Value]| k.iter().map(|v| db.settings.format(v).unwrap_or_else(|| "null".to_string())).collect::<Vec<_>>().join(", ");
     let existing = if building { "key" } else { "existing key" };
     err.with_detail(format!("Key ({})=({}) conflicts with {} ({})=({}).",names,show(key),existing,names,show(other)))

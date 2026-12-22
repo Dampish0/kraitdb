@@ -642,11 +642,11 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only: false },
+                        first: TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only: false, nested: None },
                         joins: Vec::new(),
                     }],
                     filter: None,
-                    group_by: Vec::new(), sets: Vec::new(), group_distinct: false, windows: Vec::new(),
+                    group_by: Vec::new(), sets: Vec::new(), grouping: Vec::new(), group_distinct: false, windows: Vec::new(),
                     having: None,
                     order_by: Vec::new(),
                     limit: None,

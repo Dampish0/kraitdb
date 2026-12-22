@@ -674,3 +674,77 @@ tag: SELECT 1
 DROP TABLE tz_t;
 --
 tag: DROP TABLE
+
+=== #104 (line 107)
+select timezone('UTC', '10:00+02'::timetz), timezone(interval '3 hours', '10:00+02'::timetz), timezone('+05:30', '23:00-08'::timetz);
+--
+columns: timezone (? 1266) | timezone (? 1266) | timezone (? 1266)
+row: 08:00:00+00 | 11:00:00+03 | 01:30:00-05:30
+tag: SELECT 1
+
+=== #105 (line 108)
+select '10:00+02'::timetz at time zone 'UTC', '23:59:59.5+00'::timetz at time zone interval '-01:00';
+--
+columns: timezone (? 1266) | timezone (? 1266)
+row: 08:00:00+00 | 22:59:59.5-01
+tag: SELECT 1
+
+=== #106 (line 109)
+select pg_typeof('10:00'::time at time zone 'UTC'), timezone('UTC', null::timetz);
+--
+columns: pg_typeof (? 2206) | timezone (? 1266)
+row: time with time zone | NULL
+tag: SELECT 1
+
+=== #107 (line 110)
+select timezone(interval '1 day', '10:00+02'::timetz);
+--
+ERROR 22023 interval time zone "1 day" must not include months or days
+
+=== #108 (line 111)
+select timezone('nowhere', '10:00+02'::timetz);
+--
+ERROR 22023 time zone "nowhere" not recognized
+
+=== #109 (line 113)
+SELECT '10:00'::time = '10:00'::interval AS same, '10:00'::time < '11:00+00'::timetz AS less;
+--
+columns: same (bool 16) | less (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #110 (line 114)
+SELECT coalesce('10:00'::time, '1 hour'::interval);
+--
+ERROR 42804 COALESCE types time without time zone and interval cannot be matched [position 32]
+
+=== #111 (line 115)
+SELECT '10:00'::time + '10:00'::time;
+--
+ERROR 42725 operator is not unique: time without time zone + time without time zone [position 22]
+
+=== #112 (line 116)
+SELECT '10:00'::time - '09:30'::time, '10:00'::time - '1 hour'::interval, '10:00'::time + '1 hour'::interval, '2024-01-02'::date + '10:00'::time, '2024-01-02 01:00'::timestamp + '10:00'::time;
+--
+columns: ?column? (? 1186) | ?column? (time 1083) | ?column? (time 1083) | ?column? (timestamp 1114) | ?column? (timestamp 1114)
+row: 00:30:00 | 09:00:00 | 11:00:00 | 2024-01-02 10:00:00 | 2024-01-02 11:00:00
+tag: SELECT 1
+
+=== #113 (line 117)
+SELECT extract(hour FROM '10:20'::time), date_part('minute', '10:20'::time), '10:00'::time * 2, pg_typeof('10:00'::time * 2), justify_hours('10:00'::time);
+--
+columns: extract (numeric 1700) | date_part (float8 701) | ?column? (? 1186) | pg_typeof (? 2206) | justify_hours (? 1186)
+row: 10 | 20 | 20:00:00 | interval | 10:00:00
+tag: SELECT 1
+
+=== #114 (line 118)
+SELECT v FROM (VALUES ('10:00'::time), ('2 hours'::interval)) AS t (v) ORDER BY v;
+--
+ERROR 42804 VALUES types time without time zone and interval cannot be matched [position 41]
+
+=== #115 (line 119)
+SELECT max(v) FROM (SELECT '10:00'::time AS v UNION ALL SELECT '11:00+00'::timetz) AS t;
+--
+columns: max (? 1266)
+row: 11:00:00+00
+tag: SELECT 1

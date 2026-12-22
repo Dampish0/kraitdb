@@ -131,10 +131,10 @@ impl<'a> Parser<'a> {
         let left = self.other_expr()?;
         let negated = self.is_kw("not")
             && matches!(self.keyword_n(1), Some("like") | Some("ilike") | Some("between") | Some("in") | Some("similar"));
+        let position = self.start();
         if negated {
             self.bump();
         }
-        let position = self.start();
         let operand = Box::new(left);
         let kind = match self.keyword() {
             Some("like") | Some("ilike") => {

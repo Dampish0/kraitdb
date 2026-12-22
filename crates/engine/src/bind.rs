@@ -98,6 +98,10 @@ pub(crate) enum Kind {
     Scalar(Box<crate::query::Plan>),
     Exists(Box<crate::query::Plan>),
     Quantified { left: Box<Bound>, op: CmpOp, ty: Type, all: bool, plan: Box<crate::query::Plan> },
+    /// A row comparison: `test` is over the values of `left`, followed by a row of
+    /// `plan` if there is one. `all` is the quantifier; without it the plan returns
+    /// at most one row. `keys` are pairs that an equality can be looked up by.
+    Rows { left: Vec<Bound>, test: Box<Bound>, keys: Vec<(Bound, Bound)>, all: Option<bool>, plan: Option<Box<crate::query::Plan>> },
     /// A cast from the operand's type to this expression's type. `truncate` is the `n` of an
     /// explicit cast to `varchar(n)`, which cuts the string silently.
     Cast { operand: Box<Bound>, truncate: Option<usize> },
@@ -143,7 +147,7 @@ impl Bound {
         while let Some(b)=pending.pop() {
             match b.kind {
                 Kind::Column(i) | Kind::WireColumn(i,_) if i < width => { out.insert(i); }
-                Kind::Scalar(_)|Kind::Exists(_)|Kind::ArrayQuery(_)|Kind::Quantified { .. } => {
+                Kind::Scalar(_)|Kind::Exists(_)|Kind::ArrayQuery(_)|Kind::Quantified { .. }|Kind::Rows { plan: Some(_), .. } => {
                     out.extend(0..width);
                 }
                 _ => pending.extend(b.children()),
@@ -153,7 +157,7 @@ impl Bound {
 
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
-        matches!(self.kind, Kind::User(..) | Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. })
+        matches!(self.kind, Kind::User(..) | Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. } | Kind::Rows { plan: Some(_), .. })
             || self.children().iter().any(|b| b.can_call())
     }
 
@@ -175,7 +179,7 @@ impl Bound {
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
             | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } | Quantify { left: a, array: b, .. } => vec![a, b],
             Grouping(args) | Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
-            | Extreme { args, .. } => args.iter().collect(),
+            | Rows { left: args, .. } | Extreme { args, .. } => args.iter().collect(),
             Like { operand, pattern, escape, .. } => {
                 let mut v: Vec<&Bound> = vec![operand, pattern];
                 if let Some(e) = escape { v.push(e); }
@@ -211,7 +215,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
         (Int2,Int4 | Int8 | Numeric | Float4 | Float8) | (Int4 | Int8 | Numeric,Float4) |
         (Float4,Float8) | (Cidr,Inet) | (Macaddr,Macaddr8) | (Macaddr8,Macaddr) |
         (Int4, Int8) | (Int4, Float8) | (Int4, Numeric) | (Int8, Float8) | (Int8, Numeric) | (Numeric, Float8)
-            | (Date, Timestamp | Timestamptz) | (Timestamp, Timestamptz)
+            | (Date, Timestamp | Timestamptz) | (Timestamp, Timestamptz) | (Time, Interval | Timetz)
             | (Varchar, Text) | (Text, Varchar) | (Bpchar, Text | Varchar) | (Text | Varchar, Bpchar)
             | (Citext, Text | Varchar) | (Bit, Varbit) | (Varbit, Bit)
     )
@@ -222,7 +226,7 @@ fn assignment_cast(from: Type, to: Type) -> bool {
     if from.is_numeric() && to.is_numeric() || from == Inet && to == Cidr { return true; }
     // Any type converts to a string type in an assignment, through its text form.
     matches!((from, to), (Int8, Int4) | (Float8, Int4) | (Float8, Int8) | (Float8, Numeric) | (Numeric, Int4) | (Numeric, Int8))
-        || matches!((from,to), (Timestamp | Timestamptz, Date | Time | Timestamp) | (Time, Interval | Timetz) | (Timetz,Time) | (Timestamptz,Timetz)
+        || matches!((from,to), (Timestamp | Timestamptz, Date | Time | Timestamp) | (Timetz,Time) | (Timestamptz,Timetz)
             | (Interval, Time) | (Json, Jsonb) | (Jsonb, Json))
         || matches!(to, Text | Varchar | Bpchar | Citext) || from == Citext && to == Bpchar
 }
@@ -436,6 +440,8 @@ pub(crate) struct Binder<'a> {
     pub extra: usize,
     pub in_window: bool,
     pub grouping: Vec<Bound>,
+    /// The type of the column that INSERT writes a subscript's element of.
+    pub(super) target: Option<Type>,
 }
 
 fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
@@ -444,6 +450,12 @@ fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) ->
         format!("operator does not exist: {} {} {}", left.name(), symbol, right.name()),
         position,
     )
+    .with_hint("No operator matches the given name and argument types. You might need to add explicit type casts.".to_string())
+}
+
+fn not_exist_prefix(symbol: &str, ty: Type, position: usize) -> SqlError {
+    SqlError::at(codes::UNDEFINED_FUNCTION, format!("operator does not exist: {} {}", symbol, ty.name()), position)
+        .with_hint("No operator matches the given name and argument type. You might need to add an explicit type cast.".to_string())
 }
 
 pub(crate) fn not_exist_function(name: &str, args: &[Bound], position: usize) -> SqlError {
@@ -473,7 +485,8 @@ pub(super) fn unify(a: Type, b: Type) -> Option<Type> {
     }
     if let (Some(x),Some(y)) = (a.element(),b.element()) { return unify(x,y).map(Type::array); }
     if matches!((a,b),(Type::Inet,Type::Cidr) | (Type::Cidr,Type::Inet)) { return Some(Type::Inet); }
-    if a.temporal().is_some() && b.temporal().is_some() {
+    // An interval isn't one of the date and time types.
+    if (a.temporal().is_some() || b.temporal().is_some()) && a != Type::Interval && b != Type::Interval {
         if implicit_cast(a,b) { return Some(b); }
         if implicit_cast(b,a) { return Some(a); }
     }
@@ -497,7 +510,7 @@ impl<'a> Binder<'a> {
         b
     }
 
-    fn subplan(&mut self, q: &sql::Select, at: usize) -> Result<Box<crate::query::Plan>, SqlError> {
+    pub(super) fn subplan(&mut self, q: &sql::Select, at: usize) -> Result<Box<crate::query::Plan>, SqlError> {
         if self.clause=="DEFAULT expression" {
             return Err(SqlError::at("0A000","cannot use subquery in DEFAULT expression".to_string(),at));
         }
@@ -529,7 +542,7 @@ impl<'a> Binder<'a> {
             in_aggregate: false,
             aggregates: Vec::new(), lifted: Vec::new(),
             named: Vec::new(), windows: Vec::new(), srfs: Vec::new(),
-            extra: 0, in_window: false, grouping: Vec::new(),
+            extra: 0, in_window: false, grouping: Vec::new(), target: None,
         }
     }
 
@@ -560,6 +573,9 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Quantified { operand, op, all, query } => {
                 let left = self.bind(operand)?;
+                if let Some(cells) = crate::row_compare::cells(&left) {
+                    return self.row_query(cells.to_vec(), op, Some(*all), query, at, pos);
+                }
                 let plan = self.subplan(query, at)?;
                 let right = match plan.targets.first() {
                     Some(t) if plan.targets.len() == 1 => Bound::new(Kind::Column(0), t.bound.ty, at),
@@ -623,11 +639,7 @@ impl<'a> Binder<'a> {
                         let symbol = if *op == UnaryOp::Minus { "-" } else { "+" };
                         let b = if b.ty == Type::Unknown { self.coerce_implicit(b, Type::Float8)? } else { b };
                         if !b.ty.is_numeric() && b.ty != Type::Interval {
-                            return Err(SqlError::at(
-                                codes::UNDEFINED_FUNCTION,
-                                format!("operator does not exist: {} {}", symbol, b.ty.name()),
-                                at,
-                            ));
+                            return Err(not_exist_prefix(symbol, b.ty, at));
                         }
                         if *op == UnaryOp::Plus {
                             return Ok(Bound { pos, ..b });
@@ -648,16 +660,18 @@ impl<'a> Binder<'a> {
                         crate::search::negation(self,b,at),
                     UnaryOp::Other(symbol) if symbol == "@" && b.ty.is_numeric() =>
                         Ok(Bound::new(Kind::Func(Func::Abs,vec![b.clone()]),b.ty,pos)),
-                    UnaryOp::Other(symbol) => Err(SqlError::at(
-                        codes::UNDEFINED_FUNCTION,
-                        format!("operator does not exist: {} {}", symbol, b.ty.name()),
-                        at,
-                    )),
+                    UnaryOp::Other(symbol) if matches!(symbol.as_str(),"|/" | "||/") && (b.ty.is_numeric() || b.ty == Type::Unknown) =>
+                        crate::scalar::bind(self,&format!("#ext{}",symbol),vec![b],vec![Type::Float8],Type::Float8,at),
+                    UnaryOp::Other(symbol) => Err(not_exist_prefix(symbol, b.ty, at)),
                 }
             }
             ExprKind::Binary { op, left, right } => {
                 let l = self.bind(left)?;
+                if let (Some(cells), ExprKind::Scalar(query)) = (crate::row_compare::cells(&l), &right.kind) {
+                    return self.row_query(cells.to_vec(), op, None, query, at, pos);
+                }
                 let r = self.bind(right)?;
+                if let Some(found) = self.row_test(op.symbol(), &l, &r, at, pos)? { return Ok(found); }
                 if !matches!(op, BinaryOp::And | BinaryOp::Or) { crate::collations::conflict(left, right)?; }
                 self.binary(op, l, r, at, pos)
             }
@@ -682,6 +696,9 @@ impl<'a> Binder<'a> {
             ExprKind::IsDistinctFrom { left, right, negated } => {
                 let l = self.bind(left)?;
                 let r = self.bind(right)?;
+                if let (Some(a), Some(b)) = (crate::row_compare::cells(&l), crate::row_compare::cells(&r)) {
+                    return self.distinct_cells(a, b, *negated, at, pos);
+                }
                 let (l, r) = self.comparison_operands(l, r, "=", at)?;
                 Ok(Bound::new(Kind::Distinct { left: Box::new(l), right: Box::new(r), negated: *negated }, Type::Bool, pos))
             }
@@ -707,47 +724,22 @@ impl<'a> Binder<'a> {
                 let mut tests = Vec::new();
                 for item in list {
                     let b = self.bind(item)?;
-                    tests.push(self.compare(CmpOp::Eq, "=", a.clone(), b, at)?);
+                    let test = match self.row_test("=", &a, &b, at, pos) {
+                        Ok(None) => self.compare(CmpOp::Eq, "=", a.clone(), b, at),
+                        Ok(Some(test)) => Ok(test),
+                        Err(e) => Err(e),
+                    };
+                    tests.push(test.map_err(|mut e| {
+                        if *negated && e.code == "42883" { e.message = e.message.replacen(" = ", " <> ", 1); }
+                        e
+                    })?);
                 }
                 Ok(Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos))
             }
             ExprKind::Like { operand, pattern, escape, negated, case_insensitive } => {
-                let symbol = match (*negated, *case_insensitive) {
-                    (false, false) => "~~",
-                    (true, false) => "!~~",
-                    (false, true) => "~~*",
-                    (true, true) => "!~~*",
-                };
                 let a = self.bind(operand)?;
                 let p = self.bind(pattern)?;
-                if !a.ty.is_text() || !p.ty.is_text() {
-                    return Err(not_exist_operator(a.ty, symbol, p.ty, at));
-                }
-                // A citext operand folds case, unless the pattern has a type of its own.
-                let folded = a.ty == Type::Citext && matches!(p.ty, Type::Citext | Type::Unknown | Type::Text);
-                let a = self.coerce_implicit(a, Type::Text)?;
-                let p = self.coerce_implicit(p, Type::Text)?;
-                let escape = match escape {
-                    Some(e) => {
-                        let b = self.bind(e)?;
-                        if !b.ty.is_text() {
-                            return Err(not_exist_function("like_escape", &[p, b], at));
-                        }
-                        Some(Box::new(self.coerce_implicit(b, Type::Text)?))
-                    }
-                    None => None,
-                };
-                Ok(Bound::new(
-                    Kind::Like {
-                        operand: Box::new(a),
-                        pattern: Box::new(p),
-                        escape,
-                        negated: *negated,
-                        case_insensitive: *case_insensitive || folded,
-                    },
-                    Type::Bool,
-                    pos,
-                ))
+                self.like(a, p, escape.as_deref(), *negated, *case_insensitive, at, pos)
             }
             ExprKind::Cast { operand, type_name } => {
                 if let (ExprKind::Param(n), Some(engine)) = (&operand.kind, self.engine) {
@@ -766,7 +758,7 @@ impl<'a> Binder<'a> {
                     return Ok(Bound::new(Kind::Call(format!("cast_{}",type_name.name),vec![arg]),ty,pos));
                 }
                 let (ty,max_length,domain) = match self.engine {
-                    Some(db) => db.expression_type(type_name)?,
+                    Some(db) => db.cast_type(type_name)?,
                     None => { let (ty,m) = resolve_type(type_name)?; (ty,m,0) }
                 };
                 if domain != 0 {
@@ -839,8 +831,14 @@ impl<'a> Binder<'a> {
     }
 
     fn between(&mut self, a: Bound, lo: Bound, hi: Bound, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let ge = self.compare(CmpOp::GtEq, ">=", a.clone(), lo, at)?;
-        let le = self.compare(CmpOp::LtEq, "<=", a, hi, at)?;
+        let ge = match self.row_test(">=", &a, &lo, at, pos)? {
+            Some(test) => test,
+            None => self.compare(CmpOp::GtEq, ">=", a.clone(), lo, at)?,
+        };
+        let le = match self.row_test("<=", &a, &hi, at, pos)? {
+            Some(test) => test,
+            None => self.compare(CmpOp::LtEq, "<=", a, hi, at)?,
+        };
         Ok(Bound::new(Kind::And(Box::new(ge), Box::new(le)), Type::Bool, pos))
     }
 
@@ -1191,7 +1189,7 @@ impl<'a> Binder<'a> {
         }
     }
 
-    fn binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize) -> Result<Bound, SqlError> {
+    pub(super) fn binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize) -> Result<Bound, SqlError> {
         if !matches!(op, BinaryOp::And | BinaryOp::Or) {
             if let Some(found) = self.user_operator(op.symbol(), Some(&l), &r, at)? { return Ok(found); }
             let named = |t: Type| matches!(t, Type::Named(_));
@@ -1204,6 +1202,37 @@ impl<'a> Binder<'a> {
             }
         }
         self.builtin_binary(op, l, r, at, pos)
+    }
+
+    /// `LIKE`, `ILIKE` and the operators that they stand for.
+    fn like(&mut self, a: Bound, p: Bound, escape: Option<&Expr>, negated: bool, case_insensitive: bool, at: usize, pos: usize)
+        -> Result<Bound, SqlError> {
+        let symbol = match (negated, case_insensitive) {
+            (false, false) => "~~",
+            (true, false) => "!~~",
+            (false, true) => "~~*",
+            (true, true) => "!~~*",
+        };
+        if !a.ty.is_text() || !p.ty.is_text() {
+            return Err(not_exist_operator(a.ty, symbol, p.ty, at));
+        }
+        // A citext operand folds case, unless the pattern has a type of its own.
+        let folded = a.ty == Type::Citext && matches!(p.ty, Type::Citext | Type::Unknown | Type::Text);
+        let a = self.coerce_implicit(a, Type::Text)?;
+        let p = self.coerce_implicit(p, Type::Text)?;
+        let escape = match escape {
+            Some(e) => {
+                let b = self.bind(e)?;
+                if !b.ty.is_text() {
+                    return Err(not_exist_function("like_escape", &[p, b], at));
+                }
+                Some(Box::new(self.coerce_implicit(b, Type::Text)?))
+            }
+            None => None,
+        };
+        Ok(Bound::new(Kind::Like {
+            operand: Box::new(a), pattern: Box::new(p), escape, negated, case_insensitive: case_insensitive || folded,
+        }, Type::Bool, pos))
     }
 
     pub(super) fn builtin_binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize)
@@ -1219,6 +1248,9 @@ impl<'a> Binder<'a> {
             _ => None,
         };
         if let Some(found) = crate::hstore_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
+        if let symbol @ ("~~" | "!~~" | "~~*" | "!~~*") = op.symbol() {
+            return self.like(l, r, None, symbol.starts_with('!'), symbol.ends_with('*'), at, pos);
+        }
         if let Some((params,ty)) = crate::extras::operator(op.symbol(),l.ty,r.ty) {
             let name = match (op.symbol(),params.as_slice()) {
                 ("||",[Type::Array(_),Type::Array(_)]) => "array_cat",
@@ -1276,7 +1308,8 @@ impl<'a> Binder<'a> {
                 Ok(Bound::new(Kind::Pow(Box::new(l), Box::new(r)), Type::Float8, pos))
             }
             BinaryOp::Concat => {
-                if !l.ty.is_text() && !r.ty.is_text() {
+                // Text joins with anything but an array.
+                if !l.ty.is_text() && !r.ty.is_text() || l.ty.element().is_some() || r.ty.element().is_some() {
                     return Err(not_exist_operator(l.ty, "||", r.ty, at));
                 }
                 let l = self.to_text(l)?;
@@ -1344,7 +1377,7 @@ impl<'a> Binder<'a> {
     }
 
     /// Resolves the operand types of a comparison, PostgreSQL's way.
-    fn comparison_operands(&mut self, l: Bound, r: Bound, symbol: &str, at: usize) -> Result<(Bound, Bound), SqlError> {
+    pub(super) fn comparison_operands(&mut self, l: Bound, r: Bound, symbol: &str, at: usize) -> Result<(Bound, Bound), SqlError> {
         use Type::*;
         if matches!(l.ty, Json | JsonPath) || matches!(r.ty, Json | JsonPath) {
             return Err(not_exist_operator(l.ty,symbol,r.ty,at));
@@ -1469,6 +1502,9 @@ impl<'a> Binder<'a> {
             let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return self.pinned_call(&pin,args,at);
         }
+        if let (Some(place), [Expr { kind: ExprKind::Scalar(q), .. }]) = (name.strip_prefix("#item"), args) {
+            return self.assigned_cell(place, q, at);
+        }
         if name=="random" && args.is_empty() && matches!(self.clause,
             "column generation expression"|"index expression"|"index predicate"|"partition key expression") {
             return Err(crate::stored::volatility_error(self.clause));
@@ -1591,7 +1627,15 @@ impl<'a> Binder<'a> {
             let what = if filter.is_some() { "FILTER" } else { "ORDER BY" };
             return Err(SqlError::at("42809",format!("{} specified, but {} is not an aggregate function",what,name),at));
         }
+        if name.starts_with("#get") || name.starts_with("#set") {
+            // INSERT's subscripts start from no value.
+            if let (Some(ty), Some(ExprKind::Null), Some(base)) = (self.target, args.first().map(|a| &a.kind), bound.first_mut()) {
+                *base = Bound::new(Kind::Const(Value::Null), ty, base.pos);
+            }
+            if bound.first().map_or(false, |b| b.ty == Type::Jsonb) { return self.json_subscript(name, bound, at); }
+        }
         if let Some(found) = crate::hstore_ext::subscript(self,name,&bound,at)? { return Ok(found); }
+        let fixed = name.starts_with("#get") && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
         // The name type exposes zero-based byte subscripts (pg_dump).
         if name=="#geti" && bound.len()==2 {
             if let Some(Kind::Column(i)) = bound.first().map(|b| &b.kind) {
@@ -1601,6 +1645,9 @@ impl<'a> Binder<'a> {
                     return Ok(Bound::new(Kind::Call("catalog_byte".to_string(),bound),Type::Text,pos));
                 }
             }
+        }
+        if let (true,Some(b)) = (fixed,bound.first()) {
+            return Err(SqlError::at("42804",format!("cannot subscript type {} because it does not support subscripting",self.engine.map_or_else(|| b.ty.name().to_string(),|db| db.type_name(b.ty))),b.pos));
         }
         if let Some(symbol) = name.strip_prefix("#any").or_else(|| name.strip_prefix("#all")) {
             if let [left, array] = bound.as_slice() {

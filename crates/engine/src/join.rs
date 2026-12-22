@@ -66,6 +66,8 @@ pub(crate) struct Scope {
     ambiguous: BTreeSet<String>,
     /// Real name to alias of aliased FROM items, for PostgreSQL's hint.
     aliased: BTreeMap<String, String>,
+    /// The row locks of the query whose FROM clause is being bound.
+    pub locks: Vec<sql::RowLock>,
 }
 
 impl Scope {
@@ -359,10 +361,17 @@ enum Source {
     /// A table with `TABLESAMPLE`, and what the plan calls it.
     Sample(Box<sample::Sample>,String),
     Derived(Box<query::Plan>),
+    /// A joined table in parentheses.
+    Nested(Box<Input>),
 }
 
 impl Source {
     fn bind(engine: &Engine, r: &TableRef, hidden: &Scope) -> Result<(Scope, Source), SqlError> {
+        if let Some(item) = &r.nested {
+            let env = Scope { plan_depth: hidden.plan_depth, ctes: hidden.ctes.clone(), locks: hidden.locks.clone(), ..Scope::default() };
+            let (scope,mut inputs) = bind_from(engine,&env,std::slice::from_ref(&**item),hidden.outer.as_deref())?;
+            return Ok((scope,Source::Nested(Box::new(inputs.pop().ok_or_else(no_transaction)?))));
+        }
         if let Some((expr,ord)) = &r.function {
             let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
             let mut f = srf::Zip { parts: Vec::new(), ord: *ord };
@@ -381,11 +390,20 @@ impl Source {
             let kind = srf::row_kind(&f.parts);
             let mut scope = Scope::default();
             scope.add(name.clone(),r,columns)?;
+            engine.note_function(expr.position,&scope.columns);
             scope.set_kind(&name, kind);
             return Ok((scope,Source::Function(f)));
         }
         if let Some(s) = &r.derived {
-            let plan = engine.plan(s, if r.lateral { Some(hidden) } else { hidden.outer.as_deref() }, Some(hidden))?;
+            let locks = handed(&hidden.locks,r);
+            let around = if r.lateral { Some(hidden) } else { hidden.outer.as_deref() };
+            let plan = if locks.is_empty() || cursors::is_values(s) { engine.plan(s,around,Some(hidden))? } else {
+                let mut locked = (**s).clone();
+                locked.locks.extend(locks);
+                let mut plan = engine.plan(&locked,around,Some(hidden))?;
+                if s.locks.is_empty() { plan.pull(); }
+                plan
+            };
             let name = r.alias.clone().unwrap_or_default();
             let columns = plan.targets.iter().map(|t| Slot { wire: t.seen(),
                 name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
@@ -460,7 +478,11 @@ impl Source {
         }
         engine.table_right(t,"select",&[])?;
         if let Some(v) = &t.view {
-            if !v.materialized { return Ok((scope,Source::Derived(Box::new(engine.expand(t.oid,v)?)))); }
+            if !v.materialized {
+                let locks = handed(&hidden.locks,r);
+                if !locks.is_empty() { engine.table_right(t,"update",&[])?; }
+                return Ok((scope,Source::Derived(Box::new(engine.expand_locked(t.oid,v,locks)?))));
+            }
             if !v.populated { return Err(SqlError::new("55000",format!("materialized view \"{}\" has not been populated",t.name))); }
         }
         // A partitioned table has no rows of its own.
@@ -475,6 +497,38 @@ impl Source {
     }
 
     fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
+
+    /// How many parts a row of it has.
+    fn leaves(&self) -> usize {
+        match self {
+            Source::Nested(input) => input.leaves(),
+            Source::Derived(plan) | Source::Lateral(plan) if plan.pulled => plan.leaves(),
+            _ => 1,
+        }
+    }
+
+    /// Its rows with their parts. See [`Input::tracked`].
+    fn tracked(&self,e:&Execution,outer:&[Value],at:usize,filter:Option<&Bound>,load:Load,keep:Keep) -> Result<Tracked,SqlError> {
+        Ok(match self {
+            Source::Nested(input) => input.tracked(e,outer,at,None,load,keep)?,
+            Source::Derived(plan) if plan.pulled => plan.tracked(e,if plan.alone() { &[] } else { outer },at,load,keep)?,
+            Source::Lateral(plan) if plan.pulled => plan.tracked(e,outer,at,load,keep)?,
+            Source::Table(id,..) if *id >= FIRST_USER =>
+                load(at,filter)?.into_iter().map(|(spot,row)| (vec![Some((Some(spot),row.clone()))],row)).collect(),
+            _ => self.rows(e,outer)?.into_iter().map(|row| (vec![Some((None,row.clone()))],row)).collect(),
+        })
+    }
+
+    /// The row that these parts make, if they still do.
+    fn again(&self,e:&Execution,outer:&[Value],parts:&[Part]) -> Result<Option<Row>,SqlError> {
+        if parts.iter().all(Option::is_none) { return Ok(None); }
+        match self {
+            Source::Nested(input) => input.rejoin(e,outer,parts),
+            Source::Derived(plan) if plan.pulled => plan.again(e,if plan.alone() { &[] } else { outer },parts),
+            Source::Lateral(plan) if plan.pulled => plan.again(e,outer,parts),
+            _ => Ok(parts.first().and_then(|p| p.as_ref()).map(|p| p.1.clone())),
+        }
+    }
 
     fn rows(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         match self {
@@ -549,6 +603,7 @@ impl Source {
             Source::Sample(sample,_) => engine.engine.sample_rows(engine,sample,outer),
             // Without LATERAL it still sees the queries around this one.
             Source::Derived(plan) => plan.execute(engine, if plan.alone() { &[] } else { outer }),
+            Source::Nested(input) => scan(engine,std::slice::from_ref(&**input),outer,None,0),
         }
     }
 }
@@ -612,7 +667,7 @@ impl Step {
             right_width: rhs.columns.len(), on: None, pairs: Vec::new(), marks: Vec::new(),
         };
         let left = scope.visible.clone();
-        let right: Vec<usize> = (0..rhs.columns.len()).map(|i| i.saturating_add(step.left_width)).collect();
+        let right: Vec<usize> = rhs.visible.iter().map(|i| i.saturating_add(step.left_width)).collect();
         let before: Vec<String> = scope.names.keys().cloned().collect();
         let added: Vec<String> = rhs.names.keys().cloned().collect();
         scope.append(rhs)?;
@@ -787,6 +842,119 @@ impl Step {
         Ok(Some(row))
     }
 
+    /// Join at most one row of each side.
+    fn once(&self,e:&Execution,outer:&[Value],left:Option<Row>,right:Option<Row>) -> Result<Option<Row>,SqlError> {
+        if let (Some(a),Some(b)) = (&left,&right) {
+            let mut row = a.clone();
+            row.extend_from_slice(b);
+            if let Some(row) = self.combine(e,outer,row,None)? { return Ok(Some(row)); }
+        }
+        match (left,right) {
+            (Some(a),_) if matches!(self.kind,JoinKind::Left | JoinKind::Full) => self.padded(e,outer,&a,Side::Right),
+            (_,Some(b)) if matches!(self.kind,JoinKind::Right | JoinKind::Full) => self.padded(e,outer,&b,Side::Left),
+            _ => Ok(None),
+        }
+    }
+
+    /// A row that matches nothing, with NULLs for `side`.
+    fn padded(&self,e:&Execution,outer:&[Value],row:&[Value],side:Side) -> Result<Option<Row>,SqlError> {
+        let mut out = Vec::new();
+        if side == Side::Left { out.resize(self.left_width,Value::Null); }
+        out.extend_from_slice(row);
+        if side == Side::Right { out.extend(std::iter::repeat(Value::Null).take(self.right_width)); }
+        self.combine(e,outer,out,Some(side))
+    }
+
+    /// Join `left`, whose rows have `before` parts, to the right side.
+    fn tracked(&self,e:&Execution,outer:&[Value],left:Tracked,before:usize,at:usize,load:Load,keep:Keep) -> Result<Tracked,SqlError> {
+        let db = e.engine;
+        let mut out = Vec::new();
+        if self.right.lateral() {
+            for one in left {
+                let mut context = one.1.clone();
+                context.extend_from_slice(outer);
+                let right = self.right.tracked(e,&context,at,None,load,keep)?;
+                self.paired(e,outer,vec![one],right,before,&mut out)?;
+            }
+            return Ok(out);
+        }
+        let stored = matches!(&self.right,Source::Table(id,..) if *id >= FIRST_USER);
+        let probe = if stored { self.probe(db)? } else { None };
+        let Some(probe) = probe else {
+            let right = self.right.tracked(e,outer,at,None,load,keep)?;
+            self.paired(e,outer,left,right,before,&mut out)?;
+            return Ok(out);
+        };
+        let tx = db.tx()?;
+        for (parts,row) in &left {
+            db.check_cancel()?;
+            let start = out.len();
+            probe.find(db,&tx,row,|spot,right| {
+                if !keep(at,&right)? { return Ok(()); }
+                let mut joined = row.clone();
+                joined.extend_from_slice(&right);
+                if let Some(r) = self.combine(e,outer,joined,None)? {
+                    e.charge(&r)?;
+                    let mut p = parts.clone();
+                    p.push(Some((Some(spot),right)));
+                    out.push((p,r));
+                }
+                Ok(())
+            })?;
+            if out.len() == start && self.kind == JoinKind::Left {
+                if let Some(r) = self.padded(e,outer,row,Side::Right)? {
+                    let mut p = parts.clone();
+                    p.push(None);
+                    out.push((p,r));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn paired(&self,e:&Execution,outer:&[Value],left:Tracked,right:Tracked,before:usize,out:&mut Tracked) -> Result<(),SqlError> {
+        let (rights,rows): (Vec<Vec<Part>>,Vec<Row>) = right.into_iter().unzip();
+        let lookup = Lookup::new(e,self.on.as_ref(),&self.pairs,self.left_width,self.right_width,&rows)?;
+        let mut matched = vec![false; rows.len()];
+        for (parts,row) in &left {
+            e.engine.check_cancel()?;
+            let mut found = false;
+            for &n in lookup.of(e,row)? {
+                let (Some(b),Some(more),Some(hit)) = (rows.get(n),rights.get(n),matched.get_mut(n)) else { continue; };
+                e.engine.check_cancel()?;
+                let mut joined = row.clone();
+                joined.extend_from_slice(b);
+                if let Some(r) = self.combine(e,outer,joined,None)? {
+                    found = true;
+                    *hit = true;
+                    e.charge(&r)?;
+                    let mut p = parts.clone();
+                    p.extend(more.iter().cloned());
+                    out.push((p,r));
+                }
+            }
+            if !found && matches!(self.kind,JoinKind::Left | JoinKind::Full) {
+                if let Some(r) = self.padded(e,outer,row,Side::Right)? {
+                    let mut p = parts.clone();
+                    p.extend(std::iter::repeat(None).take(self.right.leaves()));
+                    out.push((p,r));
+                }
+            }
+        }
+        if matches!(self.kind,JoinKind::Right | JoinKind::Full) {
+            for ((b,more),hit) in rows.iter().zip(rights).zip(matched) {
+                if hit { continue; }
+                if let Some(r) = self.padded(e,outer,b,Side::Left)? {
+                    let mut p: Vec<Part> = Vec::new();
+                    p.extend(std::iter::repeat(None).take(before));
+                    p.extend(more);
+                    out.push((p,r));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn execute(&self, engine: &Execution, outer: &[Value], left: &[Row], right: &[Row]) -> Result<Vec<Row>, SqlError> {
         let mut output = Vec::new();
         let mut matched = vec![false; right.len()];
@@ -825,6 +993,69 @@ impl Step {
     }
 }
 
+/// One source's share of a joined row: where the row is stored, unless it
+/// can't be locked, and its values. None where an outer join padded it.
+pub(super) type Part = Option<(Option<partitions::Spot>,Row)>;
+
+/// Joined rows and the parts that they are made of.
+pub(super) type Tracked = Vec<(Vec<Part>,Row)>;
+
+/// The rows of a table that the policies let through, by the place of its row
+/// mark. The condition can drive the scan.
+pub(super) type Load<'a> = &'a dyn Fn(usize,Option<&Bound>) -> Result<Vec<(partitions::Spot,Row)>,SqlError>;
+
+/// Whether the policies let a row of that table through.
+pub(super) type Keep<'a> = &'a dyn Fn(usize,&Row) -> Result<bool,SqlError>;
+
+/// Tables below are the system catalogs, which have no stored rows.
+const FIRST_USER: u32 = 16384;
+
+/// The name of a locking clause.
+pub(super) fn strength(c: &sql::RowLock) -> &'static str {
+    match c.strength { 0 => "FOR KEY SHARE", 1 => "FOR SHARE", 2 => "FOR NO KEY UPDATE", _ => "FOR UPDATE" }
+}
+
+/// Whether a locking clause is about this FROM entry.
+fn applies(c: &sql::RowLock, r: &TableRef) -> bool {
+    c.targets.is_empty() || c.targets.iter().any(|id| &id.name == r.alias.as_ref().unwrap_or(&r.name.name))
+}
+
+/// The locks that a query puts on everything in a subquery or view.
+fn handed(locks: &[sql::RowLock], r: &TableRef) -> Vec<sql::RowLock> {
+    locks.iter().filter(|c| applies(c,r)).map(|c| sql::RowLock { targets: Vec::new(), ..c.clone() }).collect()
+}
+
+/// Collect columns that aren't NULL in any row for which `b` is true.
+pub(super) fn settled(b: &Bound, out: &mut BTreeSet<usize>) {
+    match &b.kind {
+        Kind::And(x,y) => { settled(x,out); settled(y,out); }
+        Kind::Or(x,y) => {
+            let (mut left,mut right) = (BTreeSet::new(),BTreeSet::new());
+            settled(x,&mut left);
+            settled(y,&mut right);
+            out.extend(left.intersection(&right).copied());
+        }
+        Kind::IsNull { operand, negated: true } | Kind::IsBool { operand, value: Some(_), negated: false } => carried(operand,out),
+        Kind::Not(x) => carried(x,out),
+        Kind::InList { tests, .. } => if let Some(test) = tests.first() {
+            // Each compares the same operand, on the left.
+            if let Kind::Cmp(_,x,_) = &test.kind { carried(x,out); }
+        },
+        Kind::Quantified { left, all: false, .. } => carried(left,out),
+        _ => carried(b,out),
+    }
+}
+
+/// Collect columns that make `b` NULL when they are.
+fn carried(b: &Bound, out: &mut BTreeSet<usize>) {
+    match &b.kind {
+        Kind::Column(i) | Kind::WireColumn(i,_) => { out.insert(*i); }
+        Kind::Cast { operand, .. } | Kind::Neg(operand) => carried(operand,out),
+        Kind::Cmp(_,x,y) | Kind::Arith(_,x,y) | Kind::Like { operand: x, pattern: y, .. } => { carried(x,out); carried(y,out); }
+        _ => {}
+    }
+}
+
 #[derive(Debug,Clone,PartialEq)]
 pub(super) struct RowMark {
     pub only: bool,
@@ -841,7 +1072,7 @@ pub(super) struct Input {
     first: Source,
     steps: Vec<Step>,
     /// How many columns its rows have.
-    width: usize,
+    pub(super) width: usize,
 }
 
 impl Input {
@@ -855,6 +1086,7 @@ impl Input {
 
     pub fn access(&self,db:&Engine) -> Result<(),SqlError> {
         for src in std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right)) {
+            if let Source::Nested(input) = src { input.access(db)?; }
             let read = match src {
                 Source::Table(id,_,_,only) => Some((id,*only)),
                 Source::Sample(s,_) => Some((&s.table,s.only)),
@@ -870,107 +1102,145 @@ impl Input {
         Ok(())
     }
 
-    /// Rebuild one inner join from its original inputs with any updated
-    /// lock targets substituted. USING projections are recomputed too.
-    pub fn rejoin<'a>(&self,engine:&Execution,outer:&[Value],parts:&mut impl Iterator<Item=&'a (partitions::Spot,Row)>)
-        -> Result<Option<Row>,SqlError> {
-        let mut row = parts.next().ok_or_else(no_transaction)?.1.clone();
+    /// The joined row that `parts` make, after some of them were replaced by
+    /// the rows' newer versions. None when they don't join any more.
+    pub fn rejoin(&self,e:&Execution,outer:&[Value],parts:&[Part]) -> Result<Option<Row>,SqlError> {
+        let n = self.first.leaves();
+        let mut row = self.first.again(e,outer,parts.get(..n).ok_or_else(no_transaction)?)?;
+        let mut rest = parts.get(n..).ok_or_else(no_transaction)?;
         for step in &self.steps {
-            row.extend_from_slice(&parts.next().ok_or_else(no_transaction)?.1);
-            let Some(joined) = step.combine(engine,outer,row,None)? else { return Ok(None); };
-            row = joined;
+            let n = step.right.leaves();
+            let now = rest.get(..n).ok_or_else(no_transaction)?;
+            rest = rest.get(n..).ok_or_else(no_transaction)?;
+            let right = if step.right.lateral() {
+                let mut context = row.clone().unwrap_or_else(|| vec![Value::Null; step.left_width]);
+                context.extend_from_slice(outer);
+                step.right.again(e,&context,now)?
+            } else { step.right.again(e,outer,now)? };
+            row = step.once(e,outer,row,right)?;
         }
-        Ok(Some(row))
+        Ok(row)
     }
 
-    /// Join base tables as ordinary execution does (index probes on a
-    /// direct equality, otherwise a nested loop under the join condition)
-    /// while keeping each source's TID and row. `load` yields the policy
-    /// filtered candidates of source `n` in FROM order, `keep` filters a
-    /// probed row the same way.
-    pub fn tracked(&self,e:&Execution,outer:&[Value],first:usize,
-        load:&dyn Fn(usize)->Result<Vec<(partitions::Spot,Row)>,SqlError>,
-        keep:&dyn Fn(usize,&Row)->Result<bool,SqlError>)
-        -> Result<Vec<(Vec<(partitions::Spot,Row)>,Row)>,SqlError> {
-        let db = e.engine;
-        let mut part: Vec<(Vec<(partitions::Spot,Row)>,Row)> = load(first)?.into_iter()
-            .map(|(tid,row)| (vec![(tid,row.clone())],row)).collect();
-        let mut at = first;
+    /// The joined rows as ordinary execution finds them, each with the parts
+    /// it is made of. `first` is the place of the first of them among the
+    /// query's row marks.
+    pub fn tracked(&self,e:&Execution,outer:&[Value],first:usize,filter:Option<&Bound>,load:Load,keep:Keep) -> Result<Tracked,SqlError> {
+        // Without a row that WHERE drops, an outer join could make another.
+        let filter = filter.filter(|_| !self.steps.iter().any(|s| matches!(s.kind,JoinKind::Right | JoinKind::Full)));
+        let mut done = self.first.tracked(e,outer,first,filter,load,keep)?;
+        let mut before = self.first.leaves();
         for step in &self.steps {
-            at = at.checked_add(1).ok_or_else(no_transaction)?;
-            let mut next = Vec::new();
-            match step.probe(db)? {
-                Some(probe) => {
-                    let tx = db.tx()?;
-                    for (parts,row) in &part {
-                        db.check_cancel()?;
-                        probe.find(db,&tx,row,|tid,right| {
-                            if !keep(at,&right)? { return Ok(()); }
-                            let mut joined = row.clone();
-                            joined.extend_from_slice(&right);
-                            if let Some(r) = step.combine(e,outer,joined,None)? {
-                                e.charge(&r)?;
-                                let mut p = parts.clone();
-                                p.push((tid,right));
-                                next.push((p,r));
-                            }
-                            Ok(())
-                        })?;
-                    }
-                }
-                None => {
-                    let right = load(at)?;
-                    for (parts,row) in &part {
-                        for (tid,values) in &right {
-                            db.check_cancel()?;
-                            let mut joined = row.clone();
-                            joined.extend_from_slice(values);
-                            if let Some(r) = step.combine(e,outer,joined,None)? {
-                                e.charge(&r)?;
-                                let mut p = parts.clone();
-                                p.push((*tid,values.clone()));
-                                next.push((p,r));
-                            }
-                        }
-                    }
-                }
+            done = step.tracked(e,outer,done,before,first.saturating_add(before),load,keep)?;
+            before = before.saturating_add(step.right.leaves());
+        }
+        Ok(done)
+    }
+
+    /// How many parts a row of it has.
+    pub fn leaves(&self) -> usize {
+        self.steps.iter().fold(self.first.leaves(),|n,s| n.saturating_add(s.right.leaves()))
+    }
+
+    /// Turn outer joins into simpler ones where a padded row can't get through,
+    /// because `held` has columns that aren't NULL in any row that does.
+    pub fn reduce(&mut self,mut held:BTreeSet<usize>) {
+        for step in self.steps.iter_mut().rev() {
+            let (left,end) = (step.left_width,step.left_width.saturating_add(step.right_width));
+            let (on_left,on_right) = (held.iter().any(|&i| i < left),held.iter().any(|&i| i >= left && i < end));
+            step.kind = match step.kind {
+                JoinKind::Left if on_right => JoinKind::Inner,
+                JoinKind::Right if on_left => JoinKind::Inner,
+                JoinKind::Full if on_left && on_right => JoinKind::Inner,
+                JoinKind::Full if on_left => JoinKind::Left,
+                JoinKind::Full if on_right => JoinKind::Right,
+                kind => kind,
+            };
+            let mut matched = BTreeSet::new();
+            if let Some(on) = &step.on { settled(on,&mut matched); }
+            for (a,b,_) in &step.pairs { carried(a,&mut matched); carried(b,&mut matched); }
+            let mut right: BTreeSet<usize> = held.iter().copied().collect();
+            if matches!(step.kind,JoinKind::Inner | JoinKind::Left) { right.extend(matched.iter().copied()); }
+            if matches!(step.kind,JoinKind::Inner | JoinKind::Right) { held.extend(matched); }
+            held.retain(|&i| i < left);
+            if let Source::Nested(input) = &mut step.right {
+                input.reduce(right.into_iter().filter(|&i| i < end).filter_map(|i| i.checked_sub(left)).collect());
             }
-            part = next;
         }
-        Ok(part)
+        if let Source::Nested(input) = &mut self.first { input.reduce(held); }
     }
 
-    /// Relations joined by this comma-separated item.
-    pub fn sources(&self) -> usize { self.steps.len().saturating_add(1) }
-
-    pub fn marks(&self,db:&Engine,item:&sql::FromItem,clauses:&[sql::RowLock],out:&mut Vec<RowMark>)
+    /// What the locking clauses do to each part of a row, in the order of
+    /// `leaves`. `padded` is whether an outer join around it can leave it out.
+    pub fn marks(&self,db:&Engine,item:&sql::FromItem,clauses:&[sql::RowLock],padded:bool,out:&mut Vec<RowMark>)
         -> Result<(),SqlError> {
         let sources = std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right));
         let refs = std::iter::once(&item.first).chain(item.joins.iter().map(|j|&j.table));
-        if self.steps.iter().any(|s| !matches!(s.kind,JoinKind::Inner)) {
-            return Err(SqlError::new("0A000","row locking is not supported on outer joins".to_string()));
-        }
-        for (src,r) in sources.zip(refs) {
-            let Source::Table(oid,who,system,only) = src else {
-                return Err(SqlError::new("0A000","row locking requires a base table".to_string()));
-            };
-            let t = db.input_table(*oid)?;
+        for (n,(src,r)) in sources.zip(refs).enumerate() {
+            let own = n.checked_sub(1).and_then(|i| self.steps.get(i)).map_or(false,|s| matches!(s.kind,JoinKind::Left | JoinKind::Full));
+            let padded = padded || own || self.steps.iter().skip(n).any(|s| matches!(s.kind,JoinKind::Right | JoinKind::Full));
             let alias = r.alias.as_ref().unwrap_or(&r.name.name);
-            let mut mode = 0;
-            let mut how = locks::WAIT;
-            for c in clauses {
-                if !c.targets.is_empty() && !c.targets.iter().any(|id|&id.name==alias) { continue; }
-                db.table_right_as(*who,t,"update",&[])?;
-                mode = mode.max(match c.strength {
-                    0 => locks::KEY_SHARE, 1 => locks::SHARE, 2 => locks::NO_KEY, _ => locks::UPDATE,
-                });
-                if c.nowait { how = locks::NOWAIT; }
-                else if c.skip && how == locks::WAIT { how = locks::SKIP; }
+            let named = clauses.iter().find_map(|c| c.targets.iter().find(|id| &id.name == alias).map(|id| (c,id)));
+            let refuse = |what:&str| named.map_or(Ok(()),|(c,id)|
+                Err(SqlError::at("0A000",format!("{} cannot be applied to {}",strength(c),what),id.position)));
+            if let (Source::Nested(input),Some(item)) = (src,&r.nested) {
+                if r.alias.is_some() { refuse("a join")?; }
+                input.marks(db,item,clauses,padded,out)?;
+                continue;
             }
-            out.push(RowMark { oid:*oid,who:*who,mode,how,system:*system,only:*only });
+            // The parser writes `(a JOIN b) j` as a subquery, with its star where the join begins.
+            let join = r.derived.as_ref().map_or(false,|s| matches!(s.items.as_slice(),
+                [SelectItem::Wildcard { position }] if *position == r.name.position));
+            if join { refuse("a join")?; }
+            let wanted: Vec<&sql::RowLock> = clauses.iter().filter(|c| applies(c,r)).collect();
+            let lockable = match src {
+                Source::Function(_) => { refuse("a function")?; false }
+                Source::Cte(_) | Source::Changed(_) => { refuse("a WITH query")?; false }
+                Source::Transition(_) => { refuse("a named tuplestore")?; false }
+                Source::Nested(_) => false,
+                _ => !wanted.is_empty(),
+            };
+            if let (true,true,Some(c)) = (lockable,padded,wanted.iter().max_by_key(|c| c.strength)) {
+                return Err(SqlError::new("0A000",format!("{} cannot be applied to the nullable side of an outer join",strength(c))));
+            }
+            let mut mark = RowMark { oid:0,who:0,mode:0,how:locks::WAIT,system:0,only:false };
+            match src {
+                Source::Derived(plan) | Source::Lateral(plan) if plan.pulled => { out.extend(plan.marks.iter().cloned()); continue; }
+                Source::Sample(..) if lockable => {
+                    return Err(SqlError::new("0A000","row locking of a table with TABLESAMPLE is not supported".to_string()));
+                }
+                Source::Sequence(oid) if lockable => {
+                    return Err(SqlError::new("42809",format!("cannot lock rows in sequence \"{}\"",db.reg_name(2205,*oid))));
+                }
+                Source::Prior(..) | Source::Before(..) if lockable => {
+                    return Err(SqlError::new("0A000","row locking of a table that the same statement writes is not supported".to_string()));
+                }
+                Source::Table(oid,who,system,only) => {
+                    let t = db.input_table(*oid)?;
+                    if lockable {
+                        db.table_right_as(*who,t,"update",&[])?;
+                        if t.view.is_some() {
+                            return Err(SqlError::new("42809",format!("cannot lock rows in materialized view \"{}\"",t.name)));
+                        }
+                    }
+                    if *oid >= FIRST_USER {
+                        mark = RowMark { oid:*oid,who:*who,mode:0,how:locks::WAIT,system:*system,only:*only };
+                        for c in &wanted {
+                            mark.mode = mark.mode.max(match c.strength {
+                                0 => locks::KEY_SHARE, 1 => locks::SHARE, 2 => locks::NO_KEY, _ => locks::UPDATE,
+                            });
+                            if c.nowait { mark.how = locks::NOWAIT; }
+                            else if c.skip && mark.how == locks::WAIT { mark.how = locks::SKIP; }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            out.push(mark);
         }
         Ok(())
     }
+
     pub fn plain(&self) -> bool {
         self.steps.is_empty() && matches!(self.first,Source::Table(..) | Source::Cte(_))
     }
@@ -1032,6 +1302,7 @@ impl Input {
                 Source::Cte(_) | Source::Changed(_) | Source::Prior(..) => "CTE Scan",
                 Source::Transition(_) => "Named Tuplestore Scan",
                 Source::Lateral(_) | Source::Derived(_) => "Subquery Scan",
+                Source::Nested(input) => return input.explain(engine,lines,depth),
             };
             explain::node(lines,depth,label);
             Ok(())
@@ -1095,6 +1366,7 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
     for item in from {
         let mut context = scope.clone();
         context.enclose(outer,None);
+        context.locks = env.locks.clone();
         let (mut local, first) = Source::bind(engine, &item.first, &context)?;
         local.plan_depth = env.plan_depth;
         local.ctes = env.ctes.clone();
@@ -1104,6 +1376,7 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
         for join in &item.joins {
             let mut context = local.clone();
             context.enclose(outer,None);
+            context.locks = env.locks.clone();
             let (rhs, right) = Source::bind(engine, &join.table, &context)?;
             steps.push(Step::bind(engine, &mut local, outer, rhs, right, join)?);
         }

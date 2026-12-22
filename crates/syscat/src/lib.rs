@@ -5,3 +5,4 @@ pub mod metadata;
 pub mod methods;
 pub mod opclasses;
 pub mod settings;
+pub mod signatures;

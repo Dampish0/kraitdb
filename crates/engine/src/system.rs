@@ -2,7 +2,10 @@
 //! Build only the requested relation, from the transaction's current definitions.
 mod activity;
 pub(crate) mod deparse;
+mod query_text;
+mod query_tree;
 pub(super) mod relations;
+mod resolve;
 mod routines;
 mod search;
 
@@ -18,11 +21,14 @@ pub(super) fn text_search_function(oid: u32) -> Option<&'static str> {
 
 use super::*;
 use index::{Index,Owner};
-pub(crate) use deparse::{constraint, domain_check, domain_check_of, domain_check_oid, expression, index_columns, indexdef, quote, rule_sql};
+pub(crate) use deparse::{constraint, domain_check, domain_check_of, domain_check_oid, expression, index_columns, indexdef, part, prettier, quote, rule_sql, settled, wrapped, Place};
 use deparse::*;
 use relations::*;
 use routines::*;
 use activity::*;
+pub(super) use resolve::oid as type_oid;
+pub(super) use query_text::Printer;
+pub(super) use query_tree::Reader;
 use Value::{Int4 as I, Bool as B, Null as N};
 
 pub(super) fn text(s: &str) -> Value { Value::Text(s.to_string()) }
@@ -229,7 +235,7 @@ impl Engine {
             "pg_policies"|"pg_policy" => for (&oid,p) in &self.sec().policies {
                 let t=self.trigger_table(p.table)?;
                 let cmd=match p.command.as_str() { "select"=>"r","update"=>"w","insert"=>"a","delete"=>"d",_=>"*" };
-                let expr=|c:&policies::Clause| if c.is_empty() { N } else if matches!(c.src.as_str(),"true"|"false") { text(&c.src) }
+                let expr=|c:&policies::Clause| if c.is_empty() { N } else if let Some(sql)=self.policy_text(t,c,false) { Value::Text(sql) }
                     else {
                         let sql=policies::stored_expression(&c.src).ok().and_then(|e|expression(self,&e));
                         sql.map_or_else(||text(&format!("({})",c.src)),Value::Text)
@@ -405,7 +411,7 @@ impl Engine {
                 }
                 "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,t.part.parent.is_some()); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
-                    if let Some(expr) = c.generated.as_ref().and_then(|e|expression(self,e)).or_else(||default_sql(self,c)) {
+                    if let Some(expr) = generated(self,t,c).or_else(||default_sql(self,t,n,c,false)) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
                         rows.push(&[("oid",id(oid)),("adrelid",id(t.oid)),("adnum",num(n.saturating_add(1))),("adbin",text(&expr))]);
                     }
@@ -466,7 +472,8 @@ impl Engine {
                     ("e","E",0,4,false,N)
                 }
                 Data::Domain(d) => {
-                    let default = d.default.as_ref().and_then(|e|expression(self,e)).map_or(N,Value::Text);
+                    let over = if d.parent != 0 { d.parent } else { d.ty.oid() };
+                    let default = d.default.as_ref().and_then(|e|stored(self,Place::Value(over),e,false)).map_or(N,|s|Value::Text(s.0));
                     if name == "domains" {
                         rows.push(&[("domain_catalog",text(&self.settings.database)),("domain_schema",text(self.space_name(t.schema))),
                             ("domain_name",text(&t.name)),("data_type",text(if matches!(d.ty,Type::Named(_)) {"USER-DEFINED"} else {d.ty.name()})),
@@ -477,10 +484,10 @@ impl Engine {
                         for (i,(key,e)) in d.checks.iter().enumerate() {
                             rows.push(&[("oid",id(domain_check_oid(oid,i).unwrap_or(0))),("conname",text(key)),
                                 ("connamespace",id(t.schema)),("contype",text("c")),("convalidated",B(true)),("conrelid",id(0)),
-                                ("contypid",id(oid)),("conindid",id(0)),("conbin",expression(self,e).map_or(N,Value::Text))]);
+                                ("contypid",id(oid)),("conindid",id(0)),("conbin",stored(self,Place::Domain(over),e,false).map_or(N,|s|Value::Text(s.0)))]);
                         }
                     }
-                    let base = if d.parent != 0 { d.parent } else { d.ty.oid() };
+                    let base = over;
                     ("d",if d.ty.is_numeric() { "N" } else { "S" },base,i32::from(d.ty.size()),d.required,default)
                 }
             };

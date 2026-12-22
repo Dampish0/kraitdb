@@ -80,14 +80,14 @@ Known differences, kept out of those files:
 | Columns and result types of a quoted SQL body | checked at CREATE | at the call |
 | `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
-| `pg_get_viewdef` of a join or subquery | prints the parsed query | prints the source text; renamed inputs get a column list |
+| `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause, a VARIADIC argument or `make_interval(days => 1)` | prints the parsed query | prints the source text |
+| `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
 | `CASE ... THEN NULL ELSE name_col END` | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
-| Deparsed implicit casts (`score > 0::numeric`, `qty::integer` for a domain) | shown | omitted |
-| Nested CHECK deparse `CHECK (a <> 7 AND a < 100)` | minimal parentheses | fully parenthesized |
-| Stored `IN (...)`, `LIKE` and typed literals, printed back | `= ANY (ARRAY[...])`, `~~`, `'x'::text` | as written |
+| LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
+| A chain of more than 64 written `UNION`s | accepted | 54001; a VALUES list has no such limit |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
 | tzdata | as built | host files under `--timezone-dir` |
@@ -102,6 +102,7 @@ Known differences, kept out of those files:
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
 | `DROP ROLE` of a role that owns an event trigger | refused (`2BP01`) | accepted |
 | `TABLESAMPLE` | its own row choice | another; the same seed still repeats |
+| `FOR UPDATE` on a table with `TABLESAMPLE` | locks the sampled rows | error `0A000` |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
 

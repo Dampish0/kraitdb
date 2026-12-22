@@ -528,6 +528,8 @@ pub struct TableRef {
     pub only: bool,
     /// `TABLESAMPLE`: only a part of the table's rows.
     pub sample: Option<Box<Sample>>,
+    /// A joined table in parentheses. Its tables are seen under their own names.
+    pub nested: Option<Box<FromItem>>,
 }
 
 /// `TABLESAMPLE method (args) [REPEATABLE (seed)]`.
@@ -561,6 +563,20 @@ pub struct Join {
 pub struct FromItem {
     pub first: TableRef,
     pub joins: Vec<Join>,
+}
+
+impl FromItem {
+    /// The tables that are joined, those of parenthesized joins included.
+    pub fn tables(&self) -> Vec<&TableRef> {
+        let mut out = Vec::new();
+        let mut pending = vec![self];
+        while let Some(item) = pending.pop() {
+            for r in std::iter::once(&item.first).chain(item.joins.iter().map(|j| &j.table)) {
+                match &r.nested { Some(inner) => pending.push(&**inner), None => out.push(r) }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -600,6 +616,9 @@ pub struct Compound {
     pub all: bool,
     pub left: Select,
     pub right: Select,
+    /// The rows of a VALUES list from the third on, all of them equals of the
+    /// first two; `None` for a written set operation.
+    pub rows: Option<Vec<Select>>,
     pub height: usize,
 }
 
@@ -653,6 +672,8 @@ pub struct Select {
     pub group_by: Vec<Expr>,
     /// Each set indexes group_by, before alias resolution.
     pub sets: Vec<Vec<usize>>,
+    /// GROUP BY as written, for printing it; empty without grouping sets.
+    pub grouping: Vec<Grouping>,
     pub group_distinct: bool,
     pub windows: Vec<(Ident, Window)>,
     pub having: Option<Expr>,
@@ -826,6 +847,13 @@ pub struct Window {
     pub partition: Vec<Expr>,
     pub order: Vec<OrderItem>,
     pub frame: Option<Frame>,
+}
+
+/// An item of GROUP BY: keys by their index, or `rollup`, `cube` or `sets`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Grouping {
+    Keys(Vec<usize>),
+    Nested(&'static str, Vec<Grouping>),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

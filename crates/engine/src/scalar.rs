@@ -90,7 +90,8 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("current_date",0) => (vec![],Date),
         ("localtime",0) => (vec![],Time),
         ("current_time",0) => (vec![],Timetz),
-        ("timezone",2) => (vec![Text,stamp(ty(1))],if ty(1) == Timestamp { Timestamptz } else { Timestamp }),
+        ("timezone",2) if matches!(ty(1),Time | Timetz) => (vec![if ty(0) == Interval { Interval } else { Text },Timetz],Timetz),
+        ("timezone",2) => (vec![if ty(0) == Interval { Interval } else { Text },stamp(ty(1))],if ty(1) == Timestamp { Timestamptz } else { Timestamp }),
         ("extract" | "date_part",2) => (vec![Text,ty(1)], if name == "extract" { Numeric } else { Float8 }),
         ("date_trunc",2..=3) => {
             let t = if ty(1) == Interval { Interval } else { stamp(ty(1)) };
@@ -228,7 +229,13 @@ fn temporal(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
         ("-",[Temporal(x),Temporal(y)]) => x.sub(*y,z)?,
         ("*",[Temporal(x),Float8(n)]) | ("*",[Float8(n),Temporal(x)]) => x.mul(*n)?,
         ("/",[Temporal(x),Float8(n)]) => x.div(*n)?,
+        ("timezone",[zone,Timetz(x,from)]) => {
+            let zone = match zone { Text(name) => named_zone(db,name)?, Temporal(step) => step.displacement()?, _ => return Err(bad()) };
+            let (x,zone) = x.timetz_in(*from,zone,db.clock()?)?;
+            return Ok(Timetz(x,zone));
+        }
         ("timezone",[Text(zone),Temporal(x)]) => x.timezone(named_zone(db,zone)?)?,
+        ("timezone",[Temporal(step),Temporal(x)]) => x.timezone(step.displacement()?)?,
         ("age",[Temporal(x)]) => db.clock()?.age(*x)?,
         ("age",[Temporal(x),Temporal(y)]) => x.age(*y,z)?,
         ("date_bin",[Temporal(step),Temporal(x),Temporal(origin)]) => x.date_bin(*step,*origin)?,

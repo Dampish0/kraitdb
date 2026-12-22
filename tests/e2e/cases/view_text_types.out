@@ -1,0 +1,181 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA vtt;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path = vtt;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE t (id int, a text COLLATE "C", b text, v varchar(5), h bit(3), w bit varying, w5 bit varying(5));
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE VIEW collations AS SELECT a COLLATE "C" AS x, b || 'x' COLLATE "POSIX" AS y, (b COLLATE "C") < 'q' AS z, collation for (b) AS c, max(a COLLATE "C") OVER () AS m, v COLLATE "C" AS vc, upper(b COLLATE "C") AS u FROM t ORDER BY a COLLATE "C" DESC;
+--
+tag: CREATE VIEW
+
+=== #5 (line 6)
+SELECT pg_get_viewdef('collations'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT (a COLLATE \"C\") AS x,\n    (b || ('x'::text COLLATE \"POSIX\")) AS y,\n    ((b COLLATE \"C\") < 'q'::text) AS z,\n    COLLATION FOR (b) AS c,\n    max((a COLLATE \"C\")) OVER () AS m,\n    (v COLLATE \"C\") AS vc,\n    upper((b COLLATE \"C\")) AS u\n   FROM t\n  ORDER BY (a COLLATE \"C\") DESC;"
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT pg_get_viewdef('collations'::regclass, true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a COLLATE \"C\" AS x,\n    b || ('x'::text COLLATE \"POSIX\") AS y,\n    (b COLLATE \"C\") < 'q'::text AS z,\n    COLLATION FOR (b) AS c,\n    max(a COLLATE \"C\") OVER () AS m,\n    v COLLATE \"C\" AS vc,\n    upper(b COLLATE \"C\") AS u\n   FROM t\n  ORDER BY (a COLLATE \"C\") DESC;"
+tag: SELECT 1
+
+=== #7 (line 8)
+CREATE VIEW compared AS SELECT id FROM t WHERE b COLLATE "C" IN ('a', 'b') AND v COLLATE "C" LIKE 'a%' AND b COLLATE "C" BETWEEN 'a' AND 'c' OR b COLLATE "C" IS NULL;
+--
+tag: CREATE VIEW
+
+=== #8 (line 9)
+SELECT pg_get_viewdef('compared'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id\n   FROM t\n  WHERE ((((b COLLATE \"C\") = ANY (ARRAY['a'::text, 'b'::text])) AND (((v)::text COLLATE \"C\") ~~ 'a%'::text) AND (((b COLLATE \"C\") >= 'a'::text) AND ((b COLLATE \"C\") <= 'c'::text))) OR ((b COLLATE \"C\") IS NULL));"
+tag: SELECT 1
+
+=== #9 (line 10)
+SELECT pg_get_viewdef('compared'::regclass, true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id\n   FROM t\n  WHERE ((b COLLATE \"C\") = ANY (ARRAY['a'::text, 'b'::text])) AND (v::text COLLATE \"C\") ~~ 'a%'::text AND (b COLLATE \"C\") >= 'a'::text AND (b COLLATE \"C\") <= 'c'::text OR (b COLLATE \"C\") IS NULL;"
+tag: SELECT 1
+
+=== #10 (line 11)
+CREATE VIEW bits AS SELECT b'101' AS plain, b'101'::bit(3) AS three, h & b'110' AS conj, x'1f' AS hex, '101'::varbit AS var, bit '11' AS typed, h::bit(5) AS wide, w::bit varying(2) AS cut, w5 || h AS both, h::int AS n, ~h AS inverse, h = '101' AS same FROM t;
+--
+tag: CREATE VIEW
+
+=== #11 (line 12)
+SELECT pg_get_viewdef('bits'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT '101'::\"bit\" AS plain,\n    '101'::bit(3) AS three,\n    (h & '110'::\"bit\") AS conj,\n    '00011111'::\"bit\" AS hex,\n    '101'::bit varying AS var,\n    '11'::\"bit\" AS typed,\n    (h)::bit(5) AS wide,\n    (w)::bit varying(2) AS cut,\n    (w5 || (h)::bit varying) AS \"both\",\n    (h)::integer AS n,\n    (~ h) AS inverse,\n    (h = '101'::\"bit\") AS same\n   FROM t;"
+tag: SELECT 1
+
+=== #12 (line 13)
+SELECT pg_get_viewdef('bits'::regclass, true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT '101'::\"bit\" AS plain,\n    '101'::bit(3) AS three,\n    h & '110'::\"bit\" AS conj,\n    '00011111'::\"bit\" AS hex,\n    '101'::bit varying AS var,\n    '11'::\"bit\" AS typed,\n    h::bit(5) AS wide,\n    w::bit varying(2) AS cut,\n    w5 || h::bit varying AS \"both\",\n    h::integer AS n,\n    ~ h AS inverse,\n    h = '101'::\"bit\" AS same\n   FROM t;"
+tag: SELECT 1
+
+=== #13 (line 14)
+CREATE VIEW samples AS SELECT s.id FROM t s TABLESAMPLE bernoulli (10.5) JOIN ONLY t u TABLESAMPLE pg_catalog.system (20) REPEATABLE (1 + 2) ON u.id = s.id;
+--
+tag: CREATE VIEW
+
+=== #14 (line 15)
+SELECT pg_get_viewdef('samples'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT s.id\n   FROM (t s TABLESAMPLE bernoulli (10.5)\n     JOIN ONLY t u TABLESAMPLE system (20) REPEATABLE ((1 + 2)) ON ((u.id = s.id)));"
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT pg_get_viewdef('samples'::regclass, true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT s.id\n   FROM t s TABLESAMPLE bernoulli (10.5)\n     JOIN ONLY t u TABLESAMPLE system (20) REPEATABLE ((1 + 2)) ON u.id = s.id;"
+tag: SELECT 1
+
+=== #16 (line 17)
+CREATE VIEW sample AS SELECT * FROM t TABLESAMPLE system (100);
+--
+tag: CREATE VIEW
+
+=== #17 (line 18)
+SELECT pg_get_viewdef('sample'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    a,\n    b,\n    v,\n    h,\n    w,\n    w5\n   FROM t TABLESAMPLE system (100);"
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT column_name, data_type, character_maximum_length FROM information_schema.columns WHERE table_schema = 'vtt' AND table_name = 'bits' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | character_maximum_length (int4 23)
+row: plain | bit | NULL
+row: three | bit | 3
+row: conj | bit | NULL
+row: hex | bit | NULL
+row: var | bit varying | NULL
+row: typed | bit | NULL
+row: wide | bit | 5
+row: cut | bit varying | 2
+row: both | bit varying | NULL
+row: n | integer | NULL
+row: inverse | bit | NULL
+row: same | boolean | NULL
+tag: SELECT 12
+
+=== #19 (line 20)
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'bits'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25)
+row: plain | "\"bit\""
+row: three | bit(3)
+row: conj | "\"bit\""
+row: hex | "\"bit\""
+row: var | bit varying
+row: typed | "\"bit\""
+row: wide | bit(5)
+row: cut | bit varying(2)
+row: both | bit varying
+row: n | integer
+row: inverse | "\"bit\""
+row: same | boolean
+tag: SELECT 12
+
+=== #20 (line 21)
+INSERT INTO t VALUES (1, 'a', 'b', 'v', '101', '11', '10101'), (2, 'b', 'a', 'w', '111', '1', '1');
+--
+tag: INSERT 0 2
+
+=== #21 (line 22)
+SELECT * FROM bits;
+--
+columns: plain (? 1560) | three (? 1560) | conj (? 1560) | hex (? 1560) | var (? 1562) | typed (? 1560) | wide (? 1560) | cut (? 1562) | both (? 1562) | n (int4 23) | inverse (? 1560) | same (bool 16)
+row: 101 | 101 | 100 | 00011111 | 101 | 11 | 10100 | 11 | 10101101 | 5 | 010 | t
+row: 101 | 101 | 110 | 00011111 | 101 | 11 | 11100 | 1 | 1111 | 7 | 000 | f
+tag: SELECT 2
+
+=== #22 (line 23)
+SELECT x, y, z, c, m, vc, u FROM collations;
+--
+columns: x (text 25) | y (text 25) | z (bool 16) | c (text 25) | m (text 25) | vc (varchar 1043) | u (text 25)
+row: b | ax | t | "\"default\"" | b | w | A
+row: a | bx | t | "\"default\"" | b | v | B
+tag: SELECT 2
+
+=== #23 (line 24)
+SELECT id FROM sample ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #24 (line 25)
+RESET search_path;
+--
+tag: RESET
+
+=== #25 (line 26)
+DROP SCHEMA vtt CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP SCHEMA

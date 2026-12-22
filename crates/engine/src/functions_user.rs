@@ -608,6 +608,7 @@ impl Engine {
                 };
                 t.function_oid = fid;
                 if !t.condition.is_empty() {
+                    trigger::check_condition(table,&t)?;
                     t.bindings=self.bind_when(table,&t,None)?.1;
                 }
                 let id = self.objects.triggers.iter().find(|(_, (other,_))| t.name == other.name && t.table_oid == other.table_oid)

@@ -1,0 +1,318 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+select row(1,null)=row(1,2), (1,2)<(1,null), (1,null::int)<(2,1), (1,null)=(2,3), (1,2)<>(1,null), (1,2)<>(2,null), (1,2.5)<(1,3), (1,2)>=(1,2);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: NULL | NULL | t | f | NULL | t | t | t
+tag: SELECT 1
+
+=== #2 (line 3)
+select (1,2)=(1,2,3);
+--
+ERROR 42601 unequal number of entries in row expressions [position 13]
+
+=== #3 (line 4)
+select (1,2) = row(1,'2'), (1,'x') is distinct from (1,'x');
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #4 (line 5)
+select (1,'x')=(1,2);
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 11]
+
+=== #5 (line 6)
+select (1,2) in ((1,2),(3,4)), (1,null) in ((1,2)), (1,null) in ((2,2)), (1,2) not in ((1,3),(null,2));
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | NULL | f | NULL
+tag: SELECT 1
+
+=== #6 (line 7)
+select row(1,2)=(select 1,2);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #7 (line 8)
+select (1,2) = (select 1,2 where false);
+--
+columns: ?column? (bool 16)
+row: NULL
+tag: SELECT 1
+
+=== #8 (line 9)
+select (1,2) < (select 1,3);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #9 (line 10)
+select (1,2) = (select 1,2 union all select 1,2);
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #10 (line 11)
+select (1,2)=(select 1);
+--
+ERROR 42601 subquery has too few columns [position 13]
+
+=== #11 (line 12)
+select (1,2) in (select 1);
+--
+ERROR 42601 subquery has too few columns [position 14]
+
+=== #12 (line 13)
+select 1 in (select 1,2);
+--
+ERROR 42601 subquery has too many columns [position 10]
+
+=== #13 (line 14)
+select (1,2) in (select 1,2), (1,2) not in (select 1,null::int), (1,2) not in (select 2,null::int), (1,2) < all (select 1,3), (1,2) < any (select 1,1 union all select 0,3), (1,2) <> any (select 1,2);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | NULL | t | t | f | f
+tag: SELECT 1
+
+=== #14 (line 15)
+select (1,'2') in (select 1,2), (1::int8,2) in (select 1,2.0);
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #15 (line 16)
+select (1,2) in (select 'a'::text,2);
+--
+ERROR 42883 operator does not exist: integer = text [position 14]
+
+=== #16 (line 17)
+select row(1) in (select 1);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #17 (line 18)
+select (1,2) between (1,1) and (1,3);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #18 (line 19)
+create temp table u(a int, b int, c int);
+--
+tag: CREATE TABLE
+
+=== #19 (line 20)
+insert into u values(1,2,3),(4,5,6);
+--
+tag: INSERT 0 2
+
+=== #20 (line 21)
+update u set (a,b)=(select 10,20);
+--
+tag: UPDATE 2
+
+=== #21 (line 22)
+select * from u order by c;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: 10 | 20 | 3
+row: 10 | 20 | 6
+tag: SELECT 2
+
+=== #22 (line 23)
+update u set (a,b)=(select u.a+x, u.b+y from (values(1,2)) v(x,y));
+--
+tag: UPDATE 2
+
+=== #23 (line 24)
+select * from u order by c;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: 11 | 22 | 3
+row: 11 | 22 | 6
+tag: SELECT 2
+
+=== #24 (line 25)
+update u set (a,b)=(select 1,2 where false), c=c+1;
+--
+tag: UPDATE 2
+
+=== #25 (line 26)
+select * from u order by c;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: NULL | NULL | 4
+row: NULL | NULL | 7
+tag: SELECT 2
+
+=== #26 (line 27)
+update u set (a,b)=(select 1);
+--
+ERROR 42601 number of columns does not match number of values [position 20]
+
+=== #27 (line 28)
+update u set (a,b)=(select 1,2,3);
+--
+ERROR 42601 number of columns does not match number of values [position 20]
+
+=== #28 (line 29)
+update u set (a,b)=row(7,default);
+--
+tag: UPDATE 2
+
+=== #29 (line 30)
+select * from u order by c;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: 7 | NULL | 4
+row: 7 | NULL | 7
+tag: SELECT 2
+
+=== #30 (line 31)
+update u set (a,b)=(7,8,9);
+--
+ERROR 42601 number of columns does not match number of values [position 20]
+
+=== #31 (line 32)
+update u set (a)=(7);
+--
+ERROR 0A000 source for a multiple-column UPDATE item must be a sub-SELECT or ROW() expression [position 19]
+
+=== #32 (line 33)
+update u set (a)=row(9);
+--
+tag: UPDATE 2
+
+=== #33 (line 34)
+select * from u order by c;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: 9 | NULL | 4
+row: 9 | NULL | 7
+tag: SELECT 2
+
+=== #34 (line 35)
+update u set (a,b)=(select a,b from u);
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #35 (line 36)
+update u set (a,b)=(1);
+--
+ERROR 0A000 source for a multiple-column UPDATE item must be a sub-SELECT or ROW() expression [position 21]
+
+=== #36 (line 37)
+insert into u values(1,1,1) on conflict do nothing;
+--
+tag: INSERT 0 1
+
+=== #37 (line 38)
+select (select 1,2);
+--
+ERROR 42601 subquery must return only one column [position 8]
+
+=== #38 (line 39)
+select * from u where (a,b) in (select a,b from u where c=1);
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: 1 | 1 | 1
+tag: SELECT 1
+
+=== #39 (line 40)
+select * from u o where (a,b) in (select a,b from u where c=o.c) order by c;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23)
+row: 1 | 1 | 1
+tag: SELECT 1
+
+=== #40 (line 41)
+prepare q as select ($1,$2) in (select 1,'x');
+--
+tag: PREPARE
+
+=== #41 (line 42)
+execute q(1,'x');
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #42 (line 43)
+select 1 = 'a'::text;
+--
+ERROR 42883 operator does not exist: integer = text [position 10]
+
+=== #43 (line 44)
+select 1 <> 'a'::text;
+--
+ERROR 42883 operator does not exist: integer <> text [position 10]
+
+=== #44 (line 45)
+select - 'a'::text;
+--
+ERROR 42883 operator does not exist: - text [position 8]
+
+=== #45 (line 46)
+select nofunc(1);
+--
+ERROR 42883 function nofunc(integer) does not exist [position 8]
+
+=== #46 (line 47)
+select lower(1);
+--
+ERROR 42883 function lower(integer) does not exist [position 8]
+
+=== #47 (line 48)
+select (1,2) in (select 'a'::text,2);
+--
+ERROR 42883 operator does not exist: integer = text [position 14]
+
+=== #48 (line 49)
+select 1 not in (1,'a'::text);
+--
+ERROR 42883 operator does not exist: integer <> text [position 10]
+
+=== #49 (line 50)
+select 1 between 'a'::text and 2;
+--
+ERROR 42883 operator does not exist: integer >= text [position 10]
+
+=== #50 (line 51)
+select (1,2) not in ((1,'a'::text));
+--
+ERROR 42883 operator does not exist: integer <> text [position 14]
+
+=== #51 (line 52)
+select 'a'::text like 1;
+--
+ERROR 42883 operator does not exist: text ~~ integer [position 18]
+
+=== #52 (line 53)
+select 'a'::text + 1;
+--
+ERROR 42883 operator does not exist: text + integer [position 18]
+
+=== #53 (line 54)
+select sum('a'::text);
+--
+ERROR 42883 function sum(text) does not exist [position 8]
+
+=== #54 (line 55)
+select date '2020-01-01' + true;
+--
+ERROR 42883 operator does not exist: date + boolean [position 26]
+
+=== #55 (line 56)
+select array[1] || 'x'::text;
+--
+ERROR 42883 operator does not exist: integer[] || text [position 17]

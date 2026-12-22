@@ -170,6 +170,7 @@ pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
         }
         return arrays::apply(name,&args,ty);
     }
+    if name.starts_with("#getj") || name.starts_with("#setj") { return crate::row_compare::json_apply(name.starts_with("#set"),a); }
     if name.starts_with("array_") || name.starts_with('#') && name != "#" ||
         matches!(name,"cardinality" | "trim_array" | "string_to_array") ||
         matches!(a.first(),Some(Array(..))) && matches!(name,"&&" | "@>" | "<@") {
@@ -196,6 +197,9 @@ pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
     }
     let count = |i: usize| match a.get(i) { Some(Int4(n)) => Some(*n), _ => None };
     Ok(match (name,a) {
+        ("|/",[Float8(x)]) if *x < 0.0 => return Err(SqlError::new("2201F","cannot take square root of a negative number".to_string())),
+        ("|/",[Float8(x)]) => Float8(x.sqrt()),
+        ("||/",[Float8(x)]) => Float8(x.cbrt()),
         ("gen_random_uuid",[]) => Uuid(builtins::uuid::gen_random_uuid()?),
         ("~",[x]) if integer(ty) => bits(name,x,&Null)?,
         ("&" | "|" | "#" | "<<" | ">>",[x,y]) if integer(ty) => bits(name,x,y)?,

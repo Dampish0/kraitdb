@@ -121,7 +121,7 @@ fn type_oid(s: &str) -> Option<u32> {
     None
 }
 
-fn fields(data: &'static str,oid: u32) -> Option<&'static str> {
+pub(super) fn fields(data: &'static str,oid: u32) -> Option<&'static str> {
     let key = oid.to_string();
     data.lines().find(|line| line.split('|').next() == Some(key.as_str()))
 }
@@ -434,7 +434,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_ts_template_is_visible" => if matches!(oid,3727|13260) { B(true) } else { N },
         "pg_relation_is_publishable" => B(db.tables.values().any(|t| t.oid == oid)),
         "format_type" => S(db.type_label(oid).or_else(|| format_type(oid,a.get(1).and_then(number))).unwrap_or_else(|| "???".to_string())),
-        "pg_get_expr" => v.clone(),
+        "pg_get_expr" => match (v,a.get(1).and_then(number),a.get(2)) {
+            (Value::Text(s),Some(relation),Some(B(true))) => system::prettier(db,u32::try_from(relation).unwrap_or(0),s).map_or_else(|| v.clone(),S),
+            _ => v.clone(),
+        },
         "pg_partition_root" => db.lineage(oid).last().map_or(N,|&o| L(i64::from(o))),
         "pg_get_partkeydef" => db.tables.values().find(|t| t.oid == oid)
             .and_then(|t| t.part.key.as_ref().map(|k| partitions::key_text(db,t,k))).map_or(N,S),
@@ -444,7 +447,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             for t in db.tables.values() {
                 if name=="pg_get_constraintdef" {
                     if let Some(rule) = t.rules.iter().find(|r| r.oid==oid) {
-                        return Ok(system::rule_sql(db,rule,a.get(1)==Some(&B(true))).map_or(N,S));
+                        return Ok(system::rule_sql(db,t,rule,a.get(1)==Some(&B(true))).map_or(N,S));
                     }
                 }
                 if let Some(x) = t.indexes.iter().find(|x| x.oid==oid) {
@@ -453,7 +456,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
                     }
                     let n = a.get(1).and_then(number).unwrap_or(0);
                     if n > 0 {
-                        let mut names = system::index_columns(db,t,x,false);
+                        let mut names = system::index_columns(db,t,x,false,matches!(a.get(2),Some(B(true))));
                         names.extend(x.extra.include.iter().filter_map(|&i| t.columns.get(i).map(|c| system::quote(&c.name))));
                         return Ok(S(names.get((n-1) as usize).cloned().unwrap_or_default()));
                     }
@@ -464,7 +467,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             if let (true, Some((domain,i))) = (name == "pg_get_constraintdef", system::domain_check_of(oid)) {
                 if let Some(named::Data::Domain(d)) = db.objects.types.get(&domain).map(|t| &t.kind) {
                     if let Some((_,check)) = d.checks.iter().nth(i) {
-                        return Ok(system::domain_check(db,check,a.get(1)==Some(&B(true))).map_or(N,S));
+                        return Ok(system::domain_check(db,if d.parent != 0 { d.parent } else { d.ty.oid() },check,a.get(1)==Some(&B(true))).map_or(N,S));
                     }
                 }
             }

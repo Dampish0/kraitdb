@@ -1,0 +1,295 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create schema jsonb_subscripts;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+set search_path=jsonb_subscripts;
+--
+tag: SET
+
+=== #3 (line 4)
+create table emp(id int, name varchar(20), si int, j jsonb, seen timestamptz, bp char(5), sal numeric(10,2));
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+create table dept(id int, name text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+insert into emp values(1,'ab',2,'{"k":{"x":[1,2,3]},"a":1}','2026-01-01 00:00+00','xy',2.5);
+--
+tag: INSERT 0 1
+
+=== #6 (line 7)
+insert into dept values(1,'ab');
+--
+tag: INSERT 0 1
+
+=== #7 (line 8)
+select id from emp where (id,name) in (select id,name from dept);
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #8 (line 9)
+select id from emp where (id,name) in (select id,name from dept) or id=5;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #9 (line 10)
+select id from emp where (id,name) in (select id,name from dept) or row(id,si) < row(3,4);
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #10 (line 11)
+select id from emp where (id,name) not in (select id,name from dept);
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #11 (line 12)
+select id from emp where (id,name) = any (select id,name from dept);
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #12 (line 13)
+select |/ 4, ||/ 27, @ (-5), |/ 4::numeric, |/ 4::bigint, ~ 5, !! 'a'::tsquery;
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (int4 23) | ?column? (float8 701) | ?column? (float8 701) | ?column? (int4 23) | ?column? (? 3615)
+row: 2 | 3 | 5 | 2 | 2 | -6 | !'a'
+tag: SELECT 1
+
+=== #13 (line 14)
+select j['k'], j['k']['x'], j['k']['x'][0], j['k']['x'][-1], j['a'], j['zz'] from emp;
+--
+columns: j (? 3802) | j (? 3802) | j (? 3802) | j (? 3802) | j (? 3802) | j (? 3802)
+row: "{\"x\": [1, 2, 3]}" | [1, 2, 3] | 1 | 3 | 1 | NULL
+tag: SELECT 1
+
+=== #14 (line 15)
+select ('{"a":1}'::jsonb)['a'], ('[1,2]'::jsonb)[1];
+--
+columns: jsonb (? 3802) | jsonb (? 3802)
+row: 1 | 2
+tag: SELECT 1
+
+=== #15 (line 16)
+select j[1:2] from emp;
+--
+ERROR 42804 jsonb subscript does not support slices [position 12]
+
+=== #16 (line 17)
+select j[1.5] from emp;
+--
+ERROR 42804 subscript type numeric is not supported [position 10]
+
+=== #17 (line 18)
+select j[null] from emp;
+--
+columns: j (? 3802)
+row: NULL
+tag: SELECT 1
+
+=== #18 (line 19)
+select j['k'::text] from emp;
+--
+columns: j (? 3802)
+row: "{\"x\": [1, 2, 3]}"
+tag: SELECT 1
+
+=== #19 (line 20)
+select j[id] from emp;
+--
+columns: j (? 3802)
+row: NULL
+tag: SELECT 1
+
+=== #20 (line 21)
+select pg_typeof(j['a']) from emp;
+--
+columns: pg_typeof (? 2206)
+row: jsonb
+tag: SELECT 1
+
+=== #21 (line 22)
+update emp set j['a'] = '5';
+--
+tag: UPDATE 1
+
+=== #22 (line 23)
+select j from emp;
+--
+columns: j (? 3802)
+row: "{\"a\": 5, \"k\": {\"x\": [1, 2, 3]}}"
+tag: SELECT 1
+
+=== #23 (line 24)
+update emp set j['q']['r'] = '"z"';
+--
+tag: UPDATE 1
+
+=== #24 (line 25)
+select j from emp;
+--
+columns: j (? 3802)
+row: "{\"a\": 5, \"k\": {\"x\": [1, 2, 3]}, \"q\": {\"r\": \"z\"}}"
+tag: SELECT 1
+
+=== #25 (line 26)
+update emp set j['k']['x'][5] = '9';
+--
+tag: UPDATE 1
+
+=== #26 (line 27)
+select j from emp;
+--
+columns: j (? 3802)
+row: "{\"a\": 5, \"k\": {\"x\": [1, 2, 3, null, null, 9]}, \"q\": {\"r\": \"z\"}}"
+tag: SELECT 1
+
+=== #27 (line 28)
+update emp set j['a']['b'] = '9';
+--
+ERROR 22023 cannot replace existing key
+
+=== #28 (line 29)
+insert into emp(id,j['a']) values (2,'7');
+--
+tag: INSERT 0 1
+
+=== #29 (line 30)
+select j from emp where id=2;
+--
+columns: j (? 3802)
+row: "{\"a\": 7}"
+tag: SELECT 1
+
+=== #30 (line 31)
+update emp set j['a'] = null where id=2;
+--
+tag: UPDATE 1
+
+=== #31 (line 32)
+select j from emp where id=2;
+--
+columns: j (? 3802)
+row: "{\"a\": null}"
+tag: SELECT 1
+
+=== #32 (line 33)
+create view w1 as select extract(epoch from seen) ep from emp;
+--
+tag: CREATE VIEW
+
+=== #33 (line 34)
+create view w2 as select seen at time zone 'UTC' z from emp;
+--
+tag: CREATE VIEW
+
+=== #34 (line 35)
+create view w3 as select position('a' in name) p from emp;
+--
+tag: CREATE VIEW
+
+=== #35 (line 36)
+create view w4 as select substring(name from 1 for 2) p from emp;
+--
+tag: CREATE VIEW
+
+=== #36 (line 37)
+create view w5 as select trim(leading 'x' from name) p from emp;
+--
+tag: CREATE VIEW
+
+=== #37 (line 38)
+create view w6 as select substr(name,2) p from emp;
+--
+tag: CREATE VIEW
+
+=== #38 (line 39)
+create view w7 as select substring(name,2) p from emp;
+--
+tag: CREATE VIEW
+
+=== #39 (line 40)
+create view w8 as select trim(name) a, trim(both from name) b, trim(trailing from name) c, btrim(name) d, overlay(name placing 'x' from 2 for 1) e, overlay(name placing 'x' from 2) f, substring(name from 'a.') g, substring(name from 2) h, substring(name for 2) i, substring(name similar 'a' escape '#') k from emp;
+--
+tag: CREATE VIEW
+
+=== #40 (line 41)
+create view w9 as select substring(name similar 'a%' escape '#') k from emp;
+--
+tag: CREATE VIEW
+
+=== #41 (line 42)
+create view w10 as select extract(year from seen) a, extract(day from seen::date) b, date_part('year', seen) c, seen at time zone interval '1 hour' d, timezone('UTC',seen) e, seen::timestamp at time zone 'UTC' f from emp;
+--
+tag: CREATE VIEW
+
+=== #42 (line 43)
+create view w11 as select |/ 4::float8 a, @ sal b, -sal c, - id d, +id e, ~id f from emp;
+--
+tag: CREATE VIEW
+
+=== #43 (line 44)
+select viewname, pg_get_viewdef(('jsonb_subscripts.'||viewname)::regclass) from pg_views where schemaname='jsonb_subscripts' order by 1;
+--
+columns: viewname (name 19) | pg_get_viewdef (text 25)
+row: w1 | " SELECT EXTRACT(epoch FROM seen) AS ep\n   FROM emp;"
+row: w10 | " SELECT EXTRACT(year FROM seen) AS a,\n    EXTRACT(day FROM (seen)::date) AS b,\n    date_part('year'::text, seen) AS c,\n    (seen AT TIME ZONE '01:00:00'::interval) AS d,\n    timezone('UTC'::text, seen) AS e,\n    ((seen)::timestamp without time zone AT TIME ZONE 'UTC'::text) AS f\n   FROM emp;"
+row: w11 | " SELECT (|/ (4)::double precision) AS a,\n    (@ sal) AS b,\n    (- sal) AS c,\n    (- id) AS d,\n    (+ id) AS e,\n    (~ id) AS f\n   FROM emp;"
+row: w2 | " SELECT (seen AT TIME ZONE 'UTC'::text) AS z\n   FROM emp;"
+row: w3 | " SELECT POSITION(('a'::text) IN (name)) AS p\n   FROM emp;"
+row: w4 | " SELECT SUBSTRING(name FROM 1 FOR 2) AS p\n   FROM emp;"
+row: w5 | " SELECT TRIM(LEADING 'x'::text FROM name) AS p\n   FROM emp;"
+row: w6 | " SELECT substr((name)::text, 2) AS p\n   FROM emp;"
+row: w7 | " SELECT \"substring\"((name)::text, 2) AS p\n   FROM emp;"
+row: w8 | " SELECT TRIM(BOTH FROM name) AS a,\n    TRIM(BOTH FROM name) AS b,\n    TRIM(TRAILING FROM name) AS c,\n    btrim((name)::text) AS d,\n    OVERLAY(name PLACING 'x'::text FROM 2 FOR 1) AS e,\n    OVERLAY(name PLACING 'x'::text FROM 2) AS f,\n    \"substring\"((name)::text, 'a.'::text) AS g,\n    SUBSTRING(name FROM 2) AS h,\n    SUBSTRING(name FROM 1 FOR 2) AS i,\n    SUBSTRING(name SIMILAR 'a'::text ESCAPE '#'::text) AS k\n   FROM emp;"
+row: w9 | " SELECT SUBSTRING(name SIMILAR 'a%'::text ESCAPE '#'::text) AS k\n   FROM emp;"
+tag: SELECT 11
+
+=== #44 (line 45)
+reset search_path;
+--
+tag: RESET
+
+=== #45 (line 46)
+drop schema jsonb_subscripts cascade;
+--
+notice: NOTICE 00000 drop cascades to 13 other objects
+tag: DROP SCHEMA
+
+=== #46 (line 47)
+select (1)[1];
+--
+ERROR 42804 cannot subscript type integer because it does not support subscripting [position 9]
+
+=== #47 (line 48)
+select (now())[1:2];
+--
+ERROR 42804 cannot subscript type timestamp with time zone because it does not support subscripting [position 9]
+
+=== #48 (line 49)
+select ('a'::text)[1];
+--
+ERROR 42804 cannot subscript type text because it does not support subscripting [position 9]
+
+=== #49 (line 50)
+select ('{1,2}'::int[])[2];
+--
+columns: int4 (int4 23)
+row: 2
+tag: SELECT 1
