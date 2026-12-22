@@ -262,7 +262,9 @@ pub(crate) fn leftmost(expr: &Expr) -> usize {
 /// A type name resolved to a type and, for `varchar(n)`, its length.
 pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>), SqlError> {
     let position = type_name.position;
-    let ty = match lookup_type(&type_name.name) {
+    // A refcursor is the cursor's name; it has no type of its own here.
+    let name = if type_name.name == "refcursor" { "text" } else { &type_name.name };
+    let ty = match lookup_type(name) {
         Ok(Some(ty)) => ty,
         Ok(None) => {
             return Err(SqlError::at(

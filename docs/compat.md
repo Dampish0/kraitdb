@@ -274,6 +274,22 @@ it, and DROP FUNCTION, PROCEDURE and ROUTINE accept lists. The
 `sequence_dependencies` case records both; [sequences](dml.md#sequences)
 and [routines](plpgsql.md) list what still differs.
 
+## Cursors
+
+SQL cursors and PL/pgSQL cursors are in; see [queries](query.md#cursors) and
+[routines](plpgsql.md#cursors). Differences from PostgreSQL:
+
+- `WHERE CURRENT OF` gives 0A000.
+- Results are materialized at DECLARE: errors and locks come then, and the
+  memory is held until the cursor closes.
+- Backward fetches without SCROLL are decided by the query's shape.
+- `FETCH`, `MOVE` and `CLOSE` reach SQL cursors, not protocol portals, and
+  `pg_cursors` does not list portals.
+- `refcursor` is `text`.
+
+The `cursors` case, the cursor transcripts and four isolation schedules cover
+them.
+
 ## DISCARD
 
 `DISCARD ALL | PLANS | SEQUENCES | TEMP` follows PostgreSQL 17, including

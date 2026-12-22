@@ -95,7 +95,7 @@ impl Cursor<'_> {
         }
         // PostgreSQL discards typmods in routine signatures.
         let name = sql::parse_type(&self.part(start,self.i))?.name;
-        types::lookup_type(&name)?.ok_or_else(|| err("42704", &format!("type \"{}\" does not exist", name)))
+        types::lookup_type(if name == "refcursor" { "text" } else { &name })?.ok_or_else(|| err("42704", &format!("type \"{}\" does not exist", name)))
     }
 
     pub fn arguments(&mut self) -> Result<Vec<Argument>> {

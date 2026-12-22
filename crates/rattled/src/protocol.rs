@@ -5,6 +5,7 @@ use engine::{Column, Description, QueryResult};
 use sql::Statement;
 use types::Value;
 use wire::Frontend;
+mod cursor;
 
 pub(super) enum Failure {
     Sql(SqlError),
@@ -290,6 +291,10 @@ impl<'a> Session<'a> {
             p.check_columns(&desc.columns)?;
             return Ok(desc.columns);
         }
+        // The cursor as it is now; there is no promised row type to keep.
+        if let Some(Statement::Fetch { name, is_move: false, .. }) = &p.statement {
+            return Ok(self.batch.cursors().columns(name));
+        }
         Ok(p.desc.columns.clone())
     }
 
@@ -323,8 +328,8 @@ impl<'a> Session<'a> {
     fn bind(&mut self, b: wire::Binding) -> Response {
         let p = self.statements.get(&b.statement).cloned().ok_or_else(|| absent(&b.statement))?;
         if let Some(stmt) = &p.statement { self.check(stmt)?; }
-        if !b.portal.is_empty() && self.portals.contains_key(&b.portal) {
-            return Err(SqlError::new("42P03", format!("cursor \"{}\" already exists", b.portal)).into());
+        if !b.portal.is_empty() && (self.portals.contains_key(&b.portal) || self.batch.cursors().contains(&b.portal)) {
+            return Err(cursor::duplicate(&b.portal).into());
         }
         let oids = &p.desc.parameters;
         if b.values.len() != oids.len() {
@@ -372,6 +377,9 @@ impl<'a> Session<'a> {
         self.check(stmt)?;
         self.batch.settings.start()?;
         let tag = match stmt {
+            Statement::DeclareCursor(d) if self.portals.contains_key(&d.name) => {
+                return Err(cursor::duplicate(&d.name).into());
+            }
             Statement::Commit | Statement::Rollback => {
                 if self.batch.status == b'I' {
                     let warning = SqlError::new("25P01", String::from("there is no transaction in progress"));
@@ -505,6 +513,8 @@ impl<'a> Session<'a> {
             wire::put_empty(out, b's');
         } else if !simple && result.columns.is_some() && result.tag.starts_with("SELECT ") {
             wire::put_command_complete(out, &format!("SELECT {}", count));
+        } else if !simple && result.tag.starts_with("FETCH ") {
+            wire::put_command_complete(out, &format!("FETCH {}", count));
         } else {
             wire::put_command_complete(out, &result.tag);
         }
@@ -547,7 +557,8 @@ impl<'a> Session<'a> {
                     self.batch.implicit_block = false;
                     let result = result?;
                     let mut next = 0;
-                    self.emit(stream, out, &result, &[], &mut next, 0, true, statements.peek().is_none() && deferred.is_none())?;
+                    let formats = self.simple_formats(stmt);
+                    self.emit(stream, out, &result, formats, &mut next, 0, true, statements.peek().is_none() && deferred.is_none())?;
                 }
                 if let Some(error) = deferred { return Err(error.into()); }
             }
@@ -572,13 +583,16 @@ impl<'a> Session<'a> {
                     let columns = self.columns(&p)?;
                     wire::put_parameters(out, &p.desc.parameters);
                     describe(out, &columns, &[]);
-                } else {
-                    let p = self.portals.get(&name).ok_or_else(|| no_portal(&name))?;
+                } else if let Some(p) = self.portals.get(&name) {
                     describe(out, &p.columns, &p.formats);
+                } else {
+                    self.describe_cursor(out, &name)?;
                 }
             }
             Frontend::Execute(name, limit) => {
-                let mut p = self.portals.remove(&name).ok_or_else(|| no_portal(&name))?;
+                let Some(mut p) = self.portals.remove(&name) else {
+                    return self.execute_cursor(stream, out, &name, limit);
+                };
                 let prepared = &p.prepared;
                 self.registry.running(self.batch.settings.pid, &prepared.text);
                 self.text = prepared.text.clone();
@@ -592,7 +606,7 @@ impl<'a> Session<'a> {
                         p.pin = self.batch.portal_pin.take();
                         let result = result?;
                         // DDL may also have run between Bind and Execute.
-                        prepared.check_columns(&result.columns)?;
+                        if !matches!(stmt, Statement::Fetch { .. }) { prepared.check_columns(&result.columns)?; }
                         p.result = Some(result);
                     }
                     if let Some(result) = &p.result {
@@ -606,7 +620,8 @@ impl<'a> Session<'a> {
                 if keep { self.portals.insert(name, p); }
             }
             Frontend::Close(statement, name) => {
-                if statement { self.statements.remove(&name); } else { self.portals.remove(&name); }
+                if statement { self.statements.remove(&name); }
+                else if self.portals.remove(&name).is_none() { self.batch.cursors().close(&name); }
                 wire::put_empty(out, b'3');
             }
             Frontend::Sync => {

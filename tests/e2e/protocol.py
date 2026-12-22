@@ -296,6 +296,55 @@ def cases():
     yield 'merge cleanup', simple('select * from proto_merge order by k; drop table proto_merge')
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
+    yield from cursors()
+
+
+def cursors():
+    """SQL cursors: one namespace with portals, binary FETCH and HOLD."""
+    def named(kind, name):
+        return b'D' if kind != 'close' else b'C', (b'S' if kind == 'statement' else b'P') + z(name)
+    yield 'cursor table', simple("create table proto_cur(a int primary key, b text); "
+                                 "insert into proto_cur values (1,'a'),(2,'b'),(3,'c'),(4,null)")
+    yield 'cursor begin', simple('begin')
+    yield 'declare with a parameter', parse('declare d cursor for select a, b from proto_cur where a >= $1 order by a', types=(23,)), \
+        describe, bind([b'2']), portal, execute(), sync
+    yield 'execute a cursor', named('portal', 'd'), execute('d', 1), execute('d', 1), execute('d'), execute('d'), sync
+    yield 'fetch binary', parse('fetch backward all from d'), describe, bind(results=[1]), portal, execute(), sync
+    yield 'fetch in parts', parse('fetch all from d', 'f'), named('statement', 'f'), bind(stmt='f', portal='fp', results=[1]), \
+        execute('fp', 1), execute('fp'), sync
+    yield 'move', parse('move backward all in d'), describe, bind(), execute(), sync
+    yield 'close portal', named('close', 'd'), execute('d'), sync
+    yield 'closed', simple('rollback')
+    yield 'portal over cursor', simple('begin; declare d cursor for select 1')
+    yield 'duplicate portal', parse('select 2'), bind(portal='d'), sync
+    yield 'rollback duplicate', simple('rollback')
+    yield 'cursor over portal', simple('begin')
+    yield 'open portal', parse('select a from proto_cur'), bind(portal='p'), sync
+    yield 'duplicate cursor', simple('declare p cursor for select 1')
+    yield 'rollback cursor', simple('rollback')
+    yield 'binary cursor', simple("begin; declare bc binary cursor for select a, b, a::numeric / 4, a > 1 from proto_cur order by a")
+    yield 'binary simple fetch', simple('fetch 2 in bc')
+    yield 'binary describe', named('portal', 'bc'), execute('bc', 1), sync
+    yield 'binary extended fetch', parse('fetch bc'), describe, bind(), portal, execute(), sync
+    yield 'binary done', simple('move bc; close bc; rollback')
+    yield 'hold', parse('declare h cursor with hold for select a from proto_cur order by a'), bind(), execute(), sync
+    yield 'held execute', named('portal', 'h'), execute('h', 1), sync
+    yield 'held fetch', simple('fetch h')
+    yield 'held close', parse('close h'), describe, bind(), execute(), sync
+    yield 'gone', named('portal', 'h'), sync
+    yield 'unknown fetch', parse('fetch nope'), describe, bind(), execute(), sync
+    yield 'unknown execute', execute('nope'), sync
+    yield 'declare outside', parse('declare o cursor for select 1'), bind(), execute(), sync
+    yield 'aborted', simple('begin; declare e cursor for select 1')
+    yield 'abort it', simple('select 1/0')
+    yield 'aborted execute', execute('e'), sync
+    yield 'aborted end', simple('rollback')
+    yield 'no scroll', simple('begin; declare n no scroll cursor for select a from proto_cur order by a; move 3 n')
+    yield 'backward', parse('fetch prior n'), bind(), execute(), sync
+    yield 'backward end', simple('rollback')
+    yield 'close all', simple('begin; declare x cursor for select 1; declare y cursor with hold for select 2; fetch x; close all; commit')
+    yield 'cursor cleanup', simple('drop table proto_cur')
+
 
 def transcript(conn, messages):
     for kind, body in messages:

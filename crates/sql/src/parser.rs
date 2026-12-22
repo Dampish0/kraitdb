@@ -6,6 +6,7 @@
 //! builds, since long operator chains like `1+1+...` are parsed by loops but evaluated and
 //! dropped recursively.
 
+mod cursor;
 mod ddl;
 mod define;
 mod dml;
@@ -58,9 +59,9 @@ fn is_bare_label_excluded(w: &str) -> bool {
 fn is_unsupported_statement(w: &str) -> bool {
     matches!(
         w,
-        "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "close" | "cluster" | "comment" | "copy"
-            | "deallocate" | "declare" | "discard" | "do" | "execute" | "explain" | "fetch" | "grant" | "import"
-            | "listen" | "load" | "lock" | "move" | "notify" | "prepare" | "reassign" | "refresh"
+        "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "cluster" | "comment" | "copy"
+            | "deallocate" | "discard" | "do" | "execute" | "explain" | "grant" | "import"
+            | "listen" | "load" | "lock" | "notify" | "prepare" | "reassign" | "refresh"
             | "reindex" | "release" | "reset" | "revoke" | "savepoint" | "security" | "set" | "show" | "truncate"
             | "unlisten" | "vacuum"
     )
@@ -524,6 +525,9 @@ impl<'a> Parser<'a> {
                 Ok(Statement::Discard(what))
             }
             "select" => self.select().map(Statement::Select),
+            "declare" => self.declare_cursor(),
+            "fetch" | "move" => self.fetch_cursor(word == "move"),
+            "close" => self.close_cursor(),
             "table" => {
                 self.bump();
                 let name = self.qualified_name()?;
@@ -716,7 +720,9 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
             return Ok(statements);
         }
         parser.cte_count = 0;
-        statements.push(parser.statement()?);
+        let mut statement = parser.statement()?;
+        if let Statement::DeclareCursor(c) = &mut statement { c.source = src.to_string(); }
+        statements.push(statement);
         if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
             return Err(parser.unexpected());
         }

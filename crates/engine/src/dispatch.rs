@@ -20,6 +20,9 @@ impl Engine {
         }
         let mark = self.tx()?.mark();
         let announced = exclusion::mark(self);
+        let opened = self.temporary.cursors.mark();
+        // A reader's write denial reruns the statement, fetches and all.
+        let positions = if self.tx()?.read_view() { self.temporary.cursors.save() } else { None };
         if matches!(statement, Statement::Commit | Statement::Rollback) {
             let commit = matches!(statement, Statement::Commit);
             let explicit = self.explicit;
@@ -31,6 +34,7 @@ impl Engine {
                 SqlError::new(codes::NO_ACTIVE_SQL_TRANSACTION, "there is no transaction in progress".to_string())));
         }
         let writes = !matches!(statement, Statement::Select(_) | Statement::LockTable(..) | Statement::Setting { .. } | Statement::Explain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite
+            | Statement::Fetch { .. } | Statement::CloseCursor(_)
             | Statement::Discard(sql::Discard::Plans | sql::Discard::Sequences));
         self.dirty |= writes;
         let mut result = self.run(statement).and_then(|result| {
@@ -57,6 +61,8 @@ impl Engine {
                 return Err(e);
             }
             exclusion::rewind(self,announced);
+            self.temporary.cursors.rewind(opened);
+            if let Some(saved) = positions.filter(|_| self.snapshot_denied()) { self.temporary.cursors.restore(saved); }
         }
         if standalone && !self.explicit { self.end_batch(result.is_ok())?; }
         result
@@ -105,7 +111,8 @@ impl Engine {
             _ => "",
         })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
-            | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) | Statement::With(..) | Statement::Copy(_) | Statement::Call(_) | Statement::Routine(_)) {
+            | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) | Statement::With(..) | Statement::Copy(_) | Statement::Call(_) | Statement::Routine(_)
+            | Statement::DeclareCursor(_) | Statement::Fetch { .. }) {
             self.settings.note_query();
         }
         match statement {
@@ -191,6 +198,9 @@ impl Engine {
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
             Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
             Statement::Discard(what) => self.discard(*what),
+            Statement::DeclareCursor(d) => self.declare_cursor(d),
+            Statement::Fetch { name, direction, is_move } => self.temporary.cursors.fetch(name, *direction, *is_move),
+            Statement::CloseCursor(name) => self.close_cursor(name.as_deref()),
             Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
                 Err(SqlError::new("0A000", String::from("statement needs a session"))),
             Statement::Explain(inner) => self.explain(inner),

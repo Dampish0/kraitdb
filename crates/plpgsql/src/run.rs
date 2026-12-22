@@ -1,6 +1,8 @@
 //! Interpret only procedural nodes. Each SQL expression is a one-column SELECT.
 use super::*;
 use parser::{Body, Decl, Iter, Op, Query, Stmt, Subscript};
+use std::sync::Arc;
+mod cursor;
 
 enum Flow { Next, Return, Jump(bool, String) }
 
@@ -14,13 +16,18 @@ pub(super) struct Frame<'a, S: Spi> {
     signature: &'a str,
     set: bool,
     trigger: bool,
+    /// Declarations of bound cursors, by their variable's index.
+    bound: Vec<(usize, Arc<parser::Bound>)>,
+    /// The line of the statement in progress.
+    line: usize,
 }
 
 pub fn execute<S: Spi>(spi: &mut S, program: &Program, mut vars: Vec<Var>, routine: &Routine,
                        signature: &str) -> Result<Vec<Vec<Value>>> {
     vars.push(Var::new("found", Type::Bool, Value::Bool(false)));
     let mut f = Frame { spi, vars, output: &routine.outputs, rows: Vec::new(), count: 0,
-        stacked: None, signature, set: routine.set, trigger: routine.trigger };
+        stacked: None, signature, set: routine.set, trigger: routine.trigger,
+        bound: Vec::new(), line: 0 };
     if !matches!(f.step(&program.0)?, Flow::Return) && !routine.set {
         if routine.trigger || routine.outputs.iter().any(|o| o.0.is_empty()) {
             return Err(err("2F005", "control reached end of function without RETURN"));
@@ -160,6 +167,7 @@ impl<S: Spi> Frame<'_, S> {
                 return Err(err("23502", &format!("variable \"{}\" must have a default value, since it's declared NOT NULL", v.name)));
             }
             v.constant = decl.constant;
+            if let Some(cursor) = &decl.cursor { self.bound.push((self.vars.len(), cursor.clone())); }
             self.vars.push(v);
         }
         if handlers.is_empty() { return self.body(body); }
@@ -287,6 +295,11 @@ impl<S: Spi> Frame<'_, S> {
                 range = Some((Some(start), end, if *reverse { -step } else { step }));
             }
             Iter::Query(names, q) => {
+                if !q.dynamic {
+                    if let Some((name,index,args)) = self.loop_cursor(&q.text)? {
+                        return self.cursor_loop(label,names,body,&name,index,&args);
+                    }
+                }
                 let r = self.query(q)?;
                 cursor = Some((names, r.columns, r.rows.into_iter()));
             }
@@ -319,14 +332,18 @@ impl<S: Spi> Frame<'_, S> {
 
     fn step(&mut self, s: &Stmt) -> Result<Flow> {
         let n = self.vars.len();
+        self.line = s.0;
         let result = self.op(&s.1);
         self.vars.truncate(n);
+        self.bound.retain(|b| b.0 < n);
         result.map_err(|mut e| {
             if e.context.is_none() {
                 let op = match s.1 {
                     Op::Raise(_) => "RAISE", Op::Assert(..) => "ASSERT", Op::Assign(..) => "assignment",
                     Op::Return(..) => "RETURN", Op::Branch(..) => "IF", Op::Loop(..) => "loop",
-                    Op::Block(..) => "statement block", _ => "SQL statement",
+                    Op::Block(..) => "statement block", Op::Open(..) => "OPEN", Op::Close(_) => "CLOSE",
+                    Op::Fetch(_,_,ref into) => if into.is_empty() { "MOVE" } else { "FETCH" },
+                    _ => "SQL statement",
                 };
                 e.context = Some(format!("PL/pgSQL function {} line {} at {}", self.signature, s.0, op));
             }
@@ -338,6 +355,9 @@ impl<S: Spi> Frame<'_, S> {
     fn op(&mut self, op: &Op) -> Result<Flow> {
         match op {
             Op::Null => {}
+            Op::Open(name, open) => self.open(name, open)?,
+            Op::Fetch(name, direction, into) => self.fetch(name, direction, into)?,
+            Op::Close(name) => self.close(name)?,
             Op::Assign(n, subs, s) if !subs.is_empty() => self.assign_array(n,subs,s)?,
             Op::Assign(n, _, s) => {
                 let x = self.expr(s)?;

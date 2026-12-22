@@ -20,6 +20,8 @@ pub struct Temporary {
     pub(super) counts: counters::Book,
     /// A stored definition was given the OID of a temporary relation.
     pub(super) referenced: std::cell::Cell<bool>,
+    /// Open cursors, which travel with the session like temporary objects.
+    pub(super) cursors: cursors::Cursors,
 }
 
 impl Temporary {
@@ -28,6 +30,7 @@ impl Temporary {
     /// Whether the session's end may have permanent definitions to drop, so
     /// that it has to run `DISCARD TEMP`.
     pub fn referenced(&self) -> bool { self.referenced.get() }
+    pub fn cursors(&self) -> cursors::Cursors { self.cursors.clone() }
 }
 
 /// The first session-private allocation is always the namespace.
@@ -120,11 +123,12 @@ impl Engine {
 
     /// `DISCARD`. There are no cached generic plans to drop, so `PLANS`
     /// has nothing to do. `ALL` also needs the session's prepared
-    /// statements and cursors gone, which the server does.
+    /// statements and portals gone, which the server does.
     pub(super) fn discard(&mut self,what: sql::Discard) -> Result<QueryResult,SqlError> {
         let tag = match what {
             sql::Discard::All => {
                 self.standalone("DISCARD ALL")?;
+                self.temporary.cursors.close_all();
                 self.reset_authorization();
                 self.settings.run("reset","all",None)?;
                 self.discard_sequences()?;

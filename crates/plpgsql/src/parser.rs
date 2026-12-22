@@ -1,7 +1,10 @@
 //! Reuse SQL token boundaries for strings, comments and quoted names.
 use super::*;
 use sql::lexer::{tokenize, Token, TokenKind as K};
+use std::sync::Arc;
+mod cursor;
 
+/// The parser's place in a body. (Not an SQL cursor.)
 pub struct Cursor<'a> {
     pub src: &'a str,
     tokens: Vec<Token>,
@@ -115,6 +118,23 @@ pub(super) struct Stmt(pub usize, pub Op);
 
 pub(super) struct Decl {
     pub name: String, pub spec: String, pub constant: bool, pub required: bool, pub init: String,
+    /// Set for a cursor declared with its query.
+    pub cursor: Option<Arc<Bound>>,
+}
+/// `CURSOR (args) FOR query`: each argument is a name and a type.
+pub(super) struct Bound {
+    pub args: Vec<(String, String)>, pub scroll: Option<bool>, pub query: String,
+}
+pub(super) enum Open {
+    Bound(Vec<(Option<String>, String)>),
+    Query(Option<bool>, Query),
+}
+/// The expressions are the counts; `None` is `ALL`.
+pub(super) enum Direction {
+    Forward(Option<String>),
+    Backward(Option<String>),
+    Absolute(String),
+    Relative(String),
 }
 pub(super) enum Iter {
     While(String),
@@ -141,6 +161,10 @@ pub(super) enum Op {
     Return(bool, String),
     Sql(Query, bool, bool),
     Diagnostics(bool, Vec<(String, String)>),
+    Open(String, Open),
+    /// `MOVE` when there are no targets.
+    Fetch(String, Direction, Vec<String>),
+    Close(String),
     Raise(String),
     Assert(String, String),
     Null,
@@ -178,12 +202,18 @@ impl Cursor<'_> {
             while self.word(0) != "begin" {
                 let name = self.id()?;
                 let constant = self.eat("constant");
+                if let Some(cursor) = self.cursor_declaration()? {
+                    self.need(";")?;
+                    decls.push(Decl { name, spec: "refcursor".to_string(), constant, required: false,
+                        init: String::new(), cursor: Some(Arc::from(cursor)) });
+                    continue;
+                }
                 let spec = self.expr(&["not", ":", "=", "default", ";"])?;
                 let required = self.eat("not");
                 if required { self.need("null")?; }
                 let init = if self.eat("default") || self.assignment()? { self.expr(&[";"])? } else { String::new() };
                 self.need(";")?;
-                decls.push(Decl { name, spec, constant, required, init });
+                decls.push(Decl { name, spec, constant, required, init, cursor: None });
             }
         }
         self.need("begin")?;
@@ -341,6 +371,13 @@ impl Cursor<'_> {
                 Ok(Op::Diagnostics(stacked, pairs))
             }
             "null" => { self.bump(); Ok(Op::Null) }
+            "open" | "fetch" | "move" | "close" if !matches!(self.word(1), ":" | "=" | "[" | ".") => {
+                match self.word(0) {
+                    "open" => self.open_statement(),
+                    "close" => { self.bump(); Ok(Op::Close(self.qualified()?)) }
+                    _ => self.fetch_statement(),
+                }
+            }
             _ if matches!(self.word(1), ":" | "=" | "." | "[") => {
                 let target = self.qualified()?;
                 let mut subs = Vec::new();

@@ -311,6 +311,10 @@ impl Engine {
                     }
                 }
             }
+            "pg_cursors" => for c in self.temporary.cursors.list() {
+                rows.push(&[("name",text(&c.name)),("statement",text(&c.statement)),("is_holdable",B(c.hold)),
+                    ("is_binary",B(c.binary)),("is_scrollable",B(c.scroll)),("creation_time",stamp(c.created))]);
+            }
             "pg_settings" => for (k,v) in self.settings.values.iter() {
                 rows.push(&[("name",text(k)),("setting",text(v)),("context",text("user")),("vartype",text("string"))]);
             }

@@ -1049,3 +1049,196 @@ D 0001000000023130
 C 53454c454354203100
 C 44524f50205441424c4500
 Z 49
+-- cursor table
+C 435245415445205441424c4500
+C 494e534552542030203400
+Z 49
+-- cursor begin
+C 424547494e00
+Z 54
+-- declare with a parameter
+1
+t 000100000017
+n
+2
+n
+C 4445434c41524520435552534f5200
+Z 54
+-- execute a cursor
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+D 000200000001320000000162
+s
+D 000200000001330000000163
+s
+D 00020000000134ffffffff
+C 53454c454354203100
+C 53454c454354203000
+Z 54
+-- fetch binary
+1
+t 0000
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 1), ('b', True, 2, 25, -1, -1, 1)]
+D 00020000000400000004ffffffff
+D 000200000004000000030000000163
+D 000200000004000000020000000162
+C 4645544348203300
+Z 54
+-- fetch in parts
+1
+t 0000
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+D 000200000004000000020000000162
+s
+D 000200000004000000030000000163
+D 00020000000400000004ffffffff
+C 4645544348203200
+Z 54
+-- move
+1
+t 0000
+n
+2
+C 4d4f5645203300
+Z 54
+-- close portal
+3
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "d" does not exist'}
+Z 45
+-- closed
+C 524f4c4c4241434b00
+Z 49
+-- portal over cursor
+C 424547494e00
+C 4445434c41524520435552534f5200
+Z 54
+-- duplicate portal
+1
+E {'S': 'ERROR', 'C': '42P03', 'M': 'cursor "d" already exists'}
+Z 45
+-- rollback duplicate
+C 524f4c4c4241434b00
+Z 49
+-- cursor over portal
+C 424547494e00
+Z 54
+-- open portal
+1
+2
+Z 54
+-- duplicate cursor
+E {'S': 'ERROR', 'C': '42P03', 'M': 'cursor "p" already exists'}
+Z 45
+-- rollback cursor
+C 524f4c4c4241434b00
+Z 49
+-- binary cursor
+C 424547494e00
+C 4445434c41524520435552534f5200
+Z 54
+-- binary simple fetch
+T [('a', True, 1, 23, 4, -1, 1), ('b', True, 2, 25, -1, -1, 1), ('?column?', False, 0, 1700, -1, -1, 1), ('?column?', False, 0, 16, 1, -1, 1)]
+D 0004000000040000000100000001610000000a0001ffff0000001409c40000000100
+D 0004000000040000000200000001620000000a0001ffff0000001413880000000101
+C 4645544348203200
+Z 54
+-- binary describe
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0), ('?column?', False, 0, 16, 1, -1, 0)]
+D 00040000000133000000016300000016302e37353030303030303030303030303030303030300000000174
+s
+Z 54
+-- binary extended fetch
+1
+t 0000
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0), ('?column?', False, 0, 16, 1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0), ('?column?', False, 0, 16, 1, -1, 0)]
+D 00040000000134ffffffff00000016312e30303030303030303030303030303030303030300000000174
+C 4645544348203100
+Z 54
+-- binary done
+C 4d4f5645203000
+C 434c4f534520435552534f5200
+C 524f4c4c4241434b00
+Z 49
+-- hold
+1
+2
+C 4445434c41524520435552534f5200
+Z 49
+-- held execute
+T [('a', True, 1, 23, 4, -1, 0)]
+D 00010000000131
+s
+Z 49
+-- held fetch
+T [('a', True, 1, 23, 4, -1, 0)]
+D 00010000000132
+C 4645544348203100
+Z 49
+-- held close
+1
+t 0000
+n
+2
+C 434c4f534520435552534f5200
+Z 49
+-- gone
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "h" does not exist'}
+Z 49
+-- unknown fetch
+1
+t 0000
+n
+2
+E {'S': 'ERROR', 'C': '34000', 'M': 'cursor "nope" does not exist'}
+Z 49
+-- unknown execute
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "nope" does not exist'}
+Z 49
+-- declare outside
+1
+2
+E {'S': 'ERROR', 'C': '25P01', 'M': 'DECLARE CURSOR can only be used in transaction blocks'}
+Z 49
+-- aborted
+C 424547494e00
+C 4445434c41524520435552534f5200
+Z 54
+-- abort it
+E {'S': 'ERROR', 'C': '22012', 'M': 'division by zero'}
+Z 45
+-- aborted execute
+E {'S': 'ERROR', 'C': '25P02', 'M': 'current transaction is aborted, commands ignored until end of transaction block'}
+Z 45
+-- aborted end
+C 524f4c4c4241434b00
+Z 49
+-- no scroll
+C 424547494e00
+C 4445434c41524520435552534f5200
+C 4d4f5645203300
+Z 54
+-- backward
+1
+2
+E {'S': 'ERROR', 'C': '55000', 'M': 'cursor can only scan forward'}
+Z 45
+-- backward end
+C 524f4c4c4241434b00
+Z 49
+-- close all
+C 424547494e00
+C 4445434c41524520435552534f5200
+C 4445434c41524520435552534f5200
+T [('?column?', False, 0, 23, 4, -1, 0)]
+D 00010000000131
+C 4645544348203100
+C 434c4f534520435552534f5220414c4c00
+C 434f4d4d495400
+Z 49
+-- cursor cleanup
+C 44524f50205441424c4500
+Z 49

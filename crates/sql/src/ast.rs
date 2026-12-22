@@ -48,6 +48,12 @@ pub enum Statement {
     Deallocate(Option<String>),
     /// `DISCARD`: forget part of the session's state.
     Discard(Discard),
+    /// SQL `DECLARE name ... CURSOR ... FOR query`.
+    DeclareCursor(Box<DeclareCursor>),
+    /// `FETCH`, or `MOVE` when `is_move`.
+    Fetch { name: String, direction: FetchDirection, is_move: bool },
+    /// `CLOSE name`, or `CLOSE ALL` for `None`.
+    CloseCursor(Option<String>),
     Copy(CopyStatement),
     Setting { command: String, name: String, value: Option<String> },
     Start(Option<bool>),
@@ -56,6 +62,31 @@ pub enum Statement {
     BeginReadOnly,
     Commit,
     Rollback,
+}
+
+/// The parts of a `DECLARE CURSOR` statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclareCursor {
+    pub name: String,
+    pub binary: bool,
+    /// `SCROLL` (true), `NO SCROLL` (false), or left to the query's plan.
+    pub scroll: Option<bool>,
+    pub insensitive: bool,
+    pub hold: bool,
+    /// A `SELECT`, or a `With` whose data-modifying CTEs the engine rejects.
+    pub query: Box<Statement>,
+    /// The text of the whole query string, as `pg_cursors.statement` shows it.
+    pub source: String,
+}
+
+/// Where `FETCH` and `MOVE` go, also in PL/pgSQL. `None` counts are `ALL`;
+/// a negative count turns `Forward` into `Backward` and back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FetchDirection {
+    Forward(Option<i64>),
+    Backward(Option<i64>),
+    Absolute(i64),
+    Relative(i64),
 }
 
 /// What `DISCARD` forgets. `TEMPORARY` is read as `Temp`.

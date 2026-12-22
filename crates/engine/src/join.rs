@@ -625,6 +625,14 @@ pub(super) struct Input {
 }
 
 impl Input {
+    /// Whether this is one source that can be read backwards, with no join.
+    pub(super) fn backward(&self) -> bool {
+        self.steps.is_empty() && match &self.first {
+            Source::Derived(plan) | Source::Lateral(plan) => plan.backward(),
+            _ => true,
+        }
+    }
+
     pub fn access(&self,db:&Engine) -> Result<(),SqlError> {
         for src in std::iter::once(&self.first).chain(self.steps.iter().map(|s|&s.right)) {
             if let Source::Table(id,_) = src {

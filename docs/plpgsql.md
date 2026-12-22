@@ -65,6 +65,21 @@ and requires a compatible result.
 * Nested EXCEPTION blocks with OR, OTHERS, SQLSTATE, SQLERRM and
   GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table and schema names.
 
+## Cursors
+
+Bound cursors (`c [[NO] SCROLL] CURSOR [(args)] {FOR | IS} query`), `refcursor`
+variables, arguments and results, `OPEN` (with positional or named arguments,
+`FOR query` and `FOR EXECUTE ... USING`), `FETCH`, `MOVE`, `CLOSE` and `FOR r IN
+cursor LOOP` follow PostgreSQL. A portal that a function opens is an ordinary
+[cursor](query.md#cursors): the caller can `FETCH ALL IN "name"` until its
+transaction ends, and a name not given is `<unnamed portal n>`.
+
+`refcursor` is stored and reported as `text` (OID 25, not 1790), so any text
+variable can name a cursor. A bound cursor's query sees the variables declared
+up to the cursor. Mistakes that PostgreSQL finds when it compiles a body (wrong
+cursor arguments, `FETCH ALL ... INTO`, an unknown cursor variable) are raised
+when the statement runs, without a position. `WHERE CURRENT OF` gives 0A000.
+
 ## Engine interface and rollback
 
 The plpgsql crate parses the control structure with the SQL lexer.
@@ -154,7 +169,7 @@ DROP TABLE removes the table's triggers.
   not switch identities. Volatility, LEAKPROOF, PARALLEL, COST and ROWS
   have no scheduling, snapshot or optimization effects. STRICT skips
   execution on null inputs.
-* Procedure transaction control returns 0A000. No cursors,
+* Procedure transaction control returns 0A000. No
   constraint triggers, transition tables or INSTEAD OF triggers.
 * Record support is field-oriented. No general composite type system,
   lateral table functions or full set-returning target-list expansion.

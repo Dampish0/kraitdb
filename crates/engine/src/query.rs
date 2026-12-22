@@ -258,6 +258,31 @@ impl Plan {
         None
     }
 
+    /// Whether PostgreSQL's usual plan for this shape can be read backwards,
+    /// which decides whether a cursor without SCROLL may fetch backwards. A
+    /// sort on top can; joins, grouping, windows and set operations can't.
+    pub(super) fn backward(&self) -> bool {
+        if !self.marks.is_empty() || !self.windows.is_empty() || self.recursive.is_some() { return false; }
+        if let Some(set) = &self.set {
+            return self.sort.is_empty() && set.all && matches!(set.op,sql::SetOp::Union)
+                && set.left.backward() && set.right.backward();
+        }
+        if !self.sort.is_empty() { return true; }
+        if self.distinct.is_some() || !self.group.is_empty() || !self.sets.is_empty() || !self.aggregates.is_empty()
+            || self.having.is_some() || !self.srfs.is_empty() || !self.group_srfs.is_empty() { return false; }
+        // EXISTS and IN subqueries usually become semi-joins.
+        let joined = access::terms(self.filter.as_ref()).iter().any(|term| match &term.kind {
+            Kind::Exists(_) => true,
+            Kind::Quantified { all, .. } => !*all,
+            Kind::Not(x) => matches!(x.kind,Kind::Exists(_)),
+            _ => false,
+        });
+        match self.inputs.as_slice() {
+            [input] if !joined => input.backward(),
+            _ => false,
+        }
+    }
+
     /// Push only simple comparisons on projected slots. Recheck the outer
     /// expression as usual and never cross a grouping or row-count boundary.
     fn push_filter(&mut self, outer: &Bound) {
@@ -993,11 +1018,9 @@ impl Engine {
         }).collect()
     }
 
-    pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
-        let plan = self.plan(s, None, None)?;
-        let values = plan.execute(&Execution::new(self), &[])?;
-        let columns = self.result_columns(&plan);
-        let rows: Vec<Vec<Option<String>>> = values.iter().map(|r| {
+    /// Rows in text format, with names for the `reg*` types and vectors.
+    pub(super) fn text_rows(&self, columns: &[Column], values: &[Row]) -> Vec<Vec<Option<String>>> {
+        values.iter().map(|r| {
             let mut out = format_row(r,&self.settings);
             for ((col,v),formatted) in columns.iter().zip(r).zip(&mut out) {
                 if matches!(col.type_oid,22|30) { *formatted = system::vector_text(v); }
@@ -1008,7 +1031,14 @@ impl Engine {
                 }
             }
             out
-        }).collect();
+        }).collect()
+    }
+
+    pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
+        let plan = self.plan(s, None, None)?;
+        let values = plan.execute(&Execution::new(self), &[])?;
+        let columns = self.result_columns(&plan);
+        let rows = self.text_rows(&columns, &values);
         let tag = format!("SELECT {}", rows.len());
         let typed_rows = if self.params.is_some() && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some()) {
             values

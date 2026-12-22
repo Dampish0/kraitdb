@@ -32,15 +32,26 @@ change result type). SQL EXECUTE checks the same result contract. Transaction
 control prepared over the wire must be run through Bind and Execute.
 Plan caching and constant folding at Bind remain future work.
 
+## Cursors and portals
+
+SQL cursors (see [queries](query.md#cursors)) and protocol portals share one
+namespace. Describe, Execute and Close Portal work on a SQL cursor by name,
+which is how psycopg3's `ServerCursor` reads one: Describe returns its columns
+in text format, Execute reads forward up to the row limit and Close closes it.
+Bind to the name of an open cursor, and DECLARE with the name of an open
+portal, give 42P03. `FETCH` itself can be prepared and bound like a query, and
+Bind chooses text or binary results. A simple-query `FETCH` from a `DECLARE
+BINARY` cursor returns binary rows.
+
 ## Session reset
 
 A pooler hands a session to its next client with `DISCARD ALL`. It returns
 the session to the login role (ending SET SESSION AUTHORIZATION and SET
 ROLE), does RESET ALL, drops every named prepared statement and portal and
-every temporary relation, and forgets `currval`, `lastval` and cached
+every temporary relation, closes every cursor, and forgets `currval`, `lastval` and cached
 sequence values. Permanent definitions that use a temporary sequence are
-dropped with it (see [sequences](dml.md#sequences)). It commits at once. There is no SQL LISTEN or cursor and
-there are no advisory locks, so none of those need releasing. It is refused
+dropped with it (see [sequences](dml.md#sequences)). It commits at once. There is no SQL LISTEN and there
+are no advisory locks, so neither needs releasing. It is refused
 with 25001 in a transaction block, a query of several statements, a
 function, and after another Execute in the same pipeline.
 
