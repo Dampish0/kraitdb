@@ -15,7 +15,16 @@ pub const NAME: &str = "pg_stat_statements";
 pub const VERSION: &str = "1.11";
 /// Extensions CREATE EXTENSION can install: name, version, trusted (a
 /// non-superuser with CREATE on the database may install it).
-pub const AVAILABLE: [(&str, &str, bool); 2] = [(NAME, VERSION, false), ("btree_gist", "1.7", true)];
+pub const AVAILABLE: [(&str, &str, bool, &str); 8] = [
+    ("btree_gist", "1.7", true, "support for indexing common datatypes in GiST"),
+    ("citext", "1.6", true, "data type for case-insensitive character strings"),
+    ("fuzzystrmatch", "1.2", true, "determine similarities and distance between strings"),
+    (NAME, VERSION, false, "track planning and execution statistics of all SQL statements executed"),
+    ("pg_trgm", "1.6", true, "text similarity measurement and index searching based on trigrams"),
+    ("pgcrypto", "1.3", true, "cryptographic functions"),
+    ("unaccent", "1.1", true, "text search dictionary that removes accents"),
+    ("uuid-ossp", "1.1", true, "generate universally unique identifiers (UUIDs)"),
+];
 /// Nesting of parentheses tracked while normalizing; deeper text is kept as is.
 const DEPTH: usize = 64;
 

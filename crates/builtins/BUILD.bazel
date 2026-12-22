@@ -2,6 +2,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "builtins",
+    # Blowfish's state is computed once, into a static OnceLock.
+    const_eval = True,
     large = True,
     visibility = ["//visibility:public"],
     deps = ["//crates/types/sqlbase", "@rattle//library/std"],

@@ -49,6 +49,7 @@ fn mismatch(op: &str, a: &Value, b: &Value) -> SqlError {
 pub fn type_of(value: &Value) -> Type {
     match value {
         Value::Bpchar(_) => Type::Bpchar,
+        Value::Citext(_) => Type::Citext,
         Value::Null | Value::Text(_) | Value::SearchRecord(_) => Type::Text,
         Value::Bool(_) => Type::Bool,
         Value::Int4(_) => Type::Int4,
@@ -277,6 +278,9 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bpchar(x), Value::Bpchar(y)) => x.trim_end_matches(' ').cmp(y.trim_end_matches(' ')),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
+        // The same folding as SQL's lower().
+        (Value::Citext(x), Value::Citext(y)) =>
+            x.bytes().map(|b| b.to_ascii_lowercase()).cmp(y.bytes().map(|b| b.to_ascii_lowercase())),
         (Value::Float8(_) | Value::Float4(_), _) | (_, Value::Float8(_) | Value::Float4(_)) => match (as_f64(a), as_f64(b)) {
             (Some(x), Some(y)) => compare_floats(x, y),
             _ => return Err(mismatch("=", a, b)),
@@ -328,10 +332,21 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
         }
     }
     if from == to || (from.is_text() && to.is_text()) {
-        return Ok(value.clone());
+        return Ok(match value {
+            Value::Citext(s) if to != Type::Citext => Value::Text(s.clone()),
+            Value::Text(s) if to == Type::Citext => Value::Citext(s.clone()),
+            other => other.clone(),
+        });
     }
-    if let Value::Text(s) = value {
+    if let Value::Text(s) | Value::Citext(s) = value {
         return crate::parse_in(to, s, clock);
+    }
+    if to == Type::Citext {
+        return Ok(Value::Citext(match value {
+            Value::Bool(b) => String::from(if *b { "true" } else { "false" }),
+            Value::Inet(x) | Value::Cidr(x) => x.text(),
+            other => crate::format_in(other, clock.zone).unwrap_or_default(),
+        }));
     }
     if to.is_text() {
         return Ok(Value::Text(match value {

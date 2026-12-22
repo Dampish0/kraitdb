@@ -43,7 +43,7 @@ live PostgreSQL 17 (`opclasses.rs`), with PG names and OIDs. The btree_gist
 scalar classes (`gist_int4_ops`, ...) have fixed OIDs: family 15000+2k and
 class 15001+2k. They exist in a database while `CREATE EXTENSION btree_gist`
 (version 1.7, trusted: CREATE on the database is enough) is installed
-there: the extension framework of [statistics](statistics.md#pg_stat_statements)
+there: the [extension](extensions.md) framework
 stores it as catalog tag 247, so it survives restarts and crashes and is
 copied by `CREATE DATABASE ... TEMPLATE`. Without it, `pg_opclass` and
 `pg_opfamily` omit the classes and a GiST index on a scalar gives `42704`.
@@ -70,6 +70,7 @@ constraint uses one of its classes (CASCADE over them gives `0A000`).
 | `jsonb_ops` (default) | `@>` `?` `?\|` `?&` | keys, string elements, scalar values with their paths' kinds |
 | `jsonb_path_ops` | `@>` | hashes of each scalar's full path |
 | `array_ops` (default for arrays) | `&&` `@>` `<@` `=` | distinct non-NULL elements |
+| `gin_trgm_ops` ([pg_trgm](extensions.md#pg_trgm)) | `~~` `~~*` `=` `%` `<%` `<<%` | distinct trigrams |
 
 - The physical key is `[int2 key column, bytea entry]`, one pair per
   distinct entry. A value with no entries (an empty array or object) gets

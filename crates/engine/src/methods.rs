@@ -7,7 +7,7 @@ use super::*;
 use am::Method;
 use index::Index;
 use store::Tid;
-pub(super) use syscat::methods::{btree_gist_class, catalog, class, default_class, gin_class, handler_name, handler_oid, operator_oid,
+pub(super) use syscat::methods::{Installed, catalog, extension_class, class, default_class, gin_class, handler_name, handler_oid, operator_oid,
     reloptions, resolve, stored, Access};
 
 /// A bitmap probe: the intersection of groups, each the union (or, if
@@ -47,12 +47,13 @@ impl Probe {
 
 /// Operators that probes can serve, as bound by the binder.
 pub(super) fn folds(name: &str) -> bool {
-    matches!(name,"#ext&&"|"#ext@>"|"#ext<@"|"#ext<<"|"#ext>>"|"#ext&<"|"#ext&>"|"#ext-|-"|"@>"|"<@"|"?"|"?|"|"?&")
+    crate::extensions::symbol(name).is_some() || matches!(name,"#ext&&"|"#ext@>"|"#ext<@"|"#ext<<"|"#ext>>"|"#ext&<"|"#ext&>"|"#ext-|-"|"@>"|"<@"|"?"|"?|"|"?&")
 }
 
 /// The operator with its operands swapped, if it has a commutator.
 fn commute(op: &str) -> Option<&'static str> {
-    Some(match op { "&&" => "&&", "@>" => "<@", "<@" => "@>", "<<" => ">>", ">>" => "<<", "-|-" => "-|-", "=" => "=", _ => return None })
+    Some(match op { "&&" => "&&", "@>" => "<@", "<@" => "@>", "<<" => ">>", ">>" => "<<", "-|-" => "-|-", "=" => "=",
+        "%" => "%", "<%" => "%>", "%>" => "<%", "<<%" => "%>>", "%>>" => "<<%", _ => return None })
 }
 
 /// `column OP value` for one term against key column `n`, with the
@@ -60,8 +61,10 @@ fn commute(op: &str) -> Option<&'static str> {
 fn term(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound) -> Option<(String,Value)> {
     let (op,l,r) = match &b.kind {
         Kind::Cmp(bind::CmpOp::Eq,l,r) => ("=".to_string(),&**l,&**r),
+        Kind::Like { operand, pattern, escape: None, negated: false, case_insensitive } =>
+            ((if *case_insensitive { "~~*" } else { "~~" }).to_string(),&**operand,&**pattern),
         Kind::Call(name,args) if folds(name) => match args.as_slice() {
-            [l,r] => (name.trim_start_matches("#ext").to_string(),l,r),
+            [l,r] => (crate::extensions::symbol(name).unwrap_or_else(|| name.trim_start_matches("#ext")).to_string(),l,r),
             _ => return None,
         },
         _ => return None,
@@ -181,9 +184,9 @@ pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
         Kind::Cmp(op,l,r) if swap(l,r) => out.kind = Kind::Cmp(*op,r.clone(),l.clone()),
         Kind::Call(name,args) if folds(name) => if let [l,r] = args.as_slice() {
             if swap(l,r) {
-                let op = name.trim_start_matches("#ext");
+                let op = crate::extensions::symbol(name).unwrap_or_else(|| name.trim_start_matches("#ext"));
                 if let Some(c) = commute(op) {
-                    let prefix = if name.starts_with("#ext") { "#ext" } else { "" };
+                    let prefix = name.strip_suffix(op).unwrap_or("");
                     out.kind = Kind::Call(format!("{}{}",prefix,c),vec![r.clone(),l.clone()]);
                 }
             }

@@ -17,12 +17,12 @@ fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
         }
         Kind::Param(n) => format!("${}", n),
         Kind::Column(i) => table.columns.get(*i).map(|c| c.name.clone()).unwrap_or_default(),
-        Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) =>
+        Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) | Kind::Const(Value::Citext(s)) =>
             format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
         Kind::Const(Value::Null) => "NULL".to_string(),
         Kind::Stable(original,_) => child(original),
         Kind::User(id,args) => format!("{}({})",db.reg_name(24,*id),args.iter().map(child).collect::<Vec<_>>().join(", ")),
-        Kind::Call(name,args) if args.is_empty() => format!("{}()",name),
+        Kind::Call(name,args) if args.is_empty() => format!("{}()",name.trim_start_matches("#x:")),
         Kind::Call(name,args) if crate::methods::folds(name) => match args.as_slice() {
             [a,c] => {
                 let operand = |x: &Bound| match &x.kind {
@@ -30,7 +30,7 @@ fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
                         format!("'{}'::{}",display(v).replace('\'',"''"),x.ty.name()),
                     _ => child(x),
                 };
-                format!("({} {} {})",operand(a),name.trim_start_matches("#ext"),operand(c))
+                format!("({} {} {})",operand(a),crate::extensions::symbol(name).unwrap_or_else(|| name.trim_start_matches("#ext")),operand(c))
             }
             _ => "(expression)".to_string(),
         },
@@ -52,6 +52,8 @@ fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
             };
             format!("({} {} {})", child(a), sign, child(c))
         }
+        Kind::Like { operand, pattern, negated, case_insensitive, .. } => format!("({} {}~~{} {})", child(operand),
+            if *negated { "!" } else { "" }, if *case_insensitive { "*" } else { "" }, child(pattern)),
         Kind::IsNull { operand, negated } =>
             format!("({} IS {}NULL)", child(operand), if *negated { "NOT " } else { "" }),
         Kind::InList { tests, negated } => {

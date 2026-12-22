@@ -68,14 +68,14 @@ pub(super) fn wire(oid: u32, n: i16) -> Option<(u32,i16)> {
     Some((wire,len))
 }
 
-struct Rows<'a> {
-    table: &'a Table,
+pub(super) struct Rows<'a> {
+    pub(super) table: &'a Table,
     rows: Vec<Row>,
 }
 
 impl Rows<'_> {
     /// Unknown optional metadata is NULL. Catalog flags default to false.
-    fn push(&mut self,fields: &[(&str,Value)]) {
+    pub(super) fn push(&mut self,fields: &[(&str,Value)]) {
         self.rows.push(self.table.columns.iter().map(|c| {
             if let Some((_,v)) = fields.iter().find(|(k,_)| *k == c.name) {
                 return match (c.ty,v) {
@@ -115,7 +115,7 @@ fn type_rows(rows: &mut Rows) {
 }
 
 /// int2vector and oidvector have a zero lower bound and space-delimited output.
-fn vector(ty: Type, s: &str) -> Value {
+pub(super) fn vector(ty: Type, s: &str) -> Value {
     let items: Vec<_> = s.split_whitespace().map(|n| types::parse_text(ty,n).ok()).collect();
     let n = i32::try_from(items.len()).unwrap_or(0);
     types::Array::new(if n==0 {Vec::new()} else {vec![(n,0)]},items)
@@ -147,10 +147,10 @@ impl Engine {
         let name = table.name.as_str();
         let db = &self.settings.database;
         match name {
-            "pg_type" => type_rows(&mut rows),
+            "pg_type" => { type_rows(&mut rows); self.extension_type_rows(&mut rows); }
             "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
             "pg_proc" | "routines" | "parameters" => {
-                if name=="pg_proc" { procs(&mut rows); }
+                if name=="pg_proc" { procs(&mut rows); self.extension_routine_rows(&mut rows)?; }
                 self.routine_rows(&mut rows)?;
             }
             "pg_trigger" | "triggers" => self.trigger_rows(&mut rows)?,
@@ -166,7 +166,7 @@ impl Engine {
                     ("rngcollation",id(0)),("rngsubopc",id(opc)),
                     ("rngcanonical",id(canonical)),("rngsubdiff",id(diff))]);
             }
-            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name,self.extension_installed("btree_gist")).unwrap_or_default() {
+            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name,self.class_extensions()).unwrap_or_default() {
                 rows.push(&row);
             }
             "pg_collation" => for (oid,coll) in [(100,"default"),(950,"C")] {
@@ -265,6 +265,7 @@ impl Engine {
                     rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(2200)),("extrelocatable",B(true)),("extversion",text(version))]);
                 }
             }
+            "pg_available_extensions" | "pg_available_extension_versions" => self.available_extension_rows(&mut rows),
             "pg_stat_statements" | "pg_stat_statements_info" => self.statement_rows(&mut rows),
             "pg_stat_ssl" => {
                 let suite = &self.settings.cipher;

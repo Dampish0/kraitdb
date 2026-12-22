@@ -65,6 +65,60 @@ pub fn md5(b: &[u8]) -> String {
     hex(&out)
 }
 
+/// SHA-1 (FIPS 180-4). Broken for signatures; pgcrypto and UUID version 5
+/// still name it.
+pub fn sha1(b: &[u8]) -> Vec<u8> {
+    let mut h: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+    let len = (b.len() as u64).wrapping_mul(8).to_be_bytes();
+    blocks(b, 64, &len, |block| {
+        let mut w = [0u32; 16];
+        for (slot, word) in w.iter_mut().zip(block.chunks_exact(4)) {
+            if let Ok(bytes) = word.try_into() { *slot = u32::from_be_bytes(bytes); }
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for i in 0..80usize {
+            let word = |n: usize| w.get(n & 15).copied().unwrap_or(0);
+            let next = if i < 16 { word(i) } else {
+                (word(i + 13) ^ word(i + 8) ^ word(i + 2) ^ word(i)).rotate_left(1)
+            };
+            if let Some(slot) = w.get_mut(i & 15) { *slot = next; }
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ed9eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc),
+                _ => (b ^ c ^ d, 0xca62c1d6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(next);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (v, x) in h.iter_mut().zip([a, b, c, d, e]) { *v = v.wrapping_add(x); }
+    });
+    h.iter().flat_map(|x| x.to_be_bytes()).collect()
+}
+
+/// MD5 as bytes, where `md5()` returns hex.
+pub fn md5_bytes(b: &[u8]) -> Vec<u8> {
+    let mut h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+    let len = (b.len() as u64).wrapping_mul(8).to_le_bytes();
+    blocks(b, 64, &len, |block| md5_block(&mut h, block));
+    h.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+/// HMAC (RFC 2104) over `digest`, whose block size is `block` bytes.
+pub fn hmac(digest: fn(&[u8]) -> Vec<u8>, block: usize, key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut pad = if key.len() > block { digest(key) } else { key.to_vec() };
+    pad.resize(block, 0);
+    let mut inner: Vec<u8> = pad.iter().map(|b| b ^ 0x36).collect();
+    inner.extend_from_slice(data);
+    let mut outer: Vec<u8> = pad.iter().map(|b| b ^ 0x5c).collect();
+    outer.extend_from_slice(&digest(&inner));
+    digest(&outer)
+}
+
 const K256: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
     0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

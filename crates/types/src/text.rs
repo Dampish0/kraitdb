@@ -79,7 +79,7 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Int8(n) => Some(n.to_string()),
         Value::Number(d) => Some(d.to_string()),
         Value::Float8(f) => Some(builtins::numbers::double_out(*f,zone.style().digits.into())),
-        Value::Text(s) | Value::Bpchar(s) => Some(s.clone()),
+        Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => Some(s.clone()),
     }
 }
 
@@ -251,6 +251,7 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
             clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),
         Type::Float8 => builtins::numbers::float8(input).map(Value::Float8),
         Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
+        Type::Citext => Ok(Value::Citext(String::from(input))),
         Type::Named(_) | Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
         _ => Err(invalid(ty,input)),
     }

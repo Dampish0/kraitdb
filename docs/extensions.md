@@ -1,0 +1,109 @@
+# Extensions
+
+`CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA public] [VERSION v]` installs
+one of the built-in extensions below. There are no extension files or shared
+libraries: the code is part of the server, and installing only makes it
+visible. Any other name gives `0A000 extension "x" is not available`.
+
+| Extension | Version | Trusted |
+|---|---|---|
+| `btree_gist` ([indexes](indexes.md)) | 1.7 | yes |
+| `citext` | 1.6 | yes |
+| `fuzzystrmatch` | 1.2 | yes |
+| `pg_stat_statements` ([statistics](statistics.md#pg_stat_statements)) | 1.11 | no (superuser) |
+| `pg_trgm` | 1.6 | yes |
+| `pgcrypto` | 1.3 | yes |
+| `unaccent` | 1.1 | yes |
+| `uuid-ossp` | 1.1 | yes |
+
+A trusted extension needs `CREATE` on the database. The installed state is
+catalog tag 247 in the database's own catalog, so extensions are per database,
+survive restarts, appear on standbys and are copied by
+`CREATE DATABASE ... TEMPLATE`.
+
+Until its extension is installed a function does not exist: a call gives
+`42883`. `DROP EXTENSION [IF EXISTS] name, ...` needs a superuser. It refuses
+with `2BP01`, naming each object in the DETAIL, while columns, defaults,
+generated columns, check constraints, indexes, views, functions, domains or
+composite types use what the extension provides.
+
+`pg_extension`, `pg_available_extensions`, `pg_available_extension_versions`
+and, for the functions of installed extensions, `pg_proc` describe them. All
+objects are in `public`.
+
+## uuid-ossp
+
+`uuid_nil`, `uuid_ns_dns`, `uuid_ns_url`, `uuid_ns_oid`, `uuid_ns_x500`,
+`uuid_generate_v1`, `v1mc`, `v3`, `v4` and `v5`. Version 1 and 1mc always use
+a random multicast node: the server's MAC address is never read, so `v1`
+behaves as `v1mc`.
+
+## pgcrypto
+
+- `digest` and `hmac` with `md5`, `sha1`, `sha224`, `sha256`, `sha384`,
+  `sha512`.
+- `gen_random_bytes` (`gen_random_uuid` is built in without the extension).
+- `crypt` and `gen_salt` for `bf` (`$2a$`, `$2x$`) and `md5` (`$1$`). `des`
+  and `xdes` give `0A000`, and so does a salt that would select DES.
+  `$2x$` with a non-ASCII password gives `0A000`.
+- `encrypt`, `decrypt`, `encrypt_iv`, `decrypt_iv` with AES, `cbc` (default)
+  or `ecb`, `pad:pkcs` (default) or `pad:none`. `bf` gives `0A000`.
+- `armor`, `dearmor` and every `pgp_*` function give `0A000`.
+
+## citext
+
+A type of its own (OID 15500, array 15501), in the database only while the
+extension is installed. Values are stored as written. `=`, ordering,
+`DISTINCT`, `GROUP BY`, joins, unique and hash indexes, `LIKE`, `~` and
+`replace`, `strpos`, `split_part`, `translate`, `regexp_match`,
+`regexp_replace` and `regexp_split_to_array` ignore case, folding as `lower()`
+does (ASCII letters). Other text functions take the value as `text` and return
+`text`. A comparison with a `text` or `varchar` value is case-sensitive.
+
+## unaccent
+
+`unaccent(text)` and `unaccent('unaccent', text)` with PostgreSQL's default
+rules (1,650 characters).
+
+## fuzzystrmatch
+
+`levenshtein`, `levenshtein_less_equal`, `soundex`, `text_soundex`,
+`difference`, `metaphone`, `dmetaphone` and `dmetaphone_alt`.
+`daitch_mokotoff` is not provided.
+
+## pg_trgm
+
+`similarity`, `word_similarity`, `strict_word_similarity`, `show_trgm`,
+`set_limit`, `show_limit`, the operators `%`, `<%`, `%>`, `<<%`, `%>>`,
+`<->`, `<<->`, `<->>`, `<<<->`, `<->>>`, and the settings
+`pg_trgm.similarity_threshold`, `pg_trgm.word_similarity_threshold` and
+`pg_trgm.strict_word_similarity_threshold`. Words are runs of ASCII letters
+and digits, lower-cased, as in PostgreSQL under the `C` locale.
+
+A GIN index with `gin_trgm_ops` serves `LIKE`, `ILIKE`, `=`, `%`, `<%` and
+`<<%` against a constant. A pattern that fixes no trigram (`'%ab%'`) is read
+sequentially.
+
+## Differences from PostgreSQL
+
+- Every object is in `public`; another `SCHEMA` is refused with `0A000`.
+- `DROP EXTENSION ... CASCADE` drops an unused extension. With dependent
+  objects it gives `0A000`: drop them first.
+- Dependencies are found from the stored definitions when `DROP EXTENSION`
+  runs, not from `pg_depend`. PL/pgSQL and quoted SQL function bodies are not
+  searched, as in PostgreSQL.
+- citext has no `citext_pattern_ops`, and `regexp_matches`,
+  `regexp_split_to_table` match it case-sensitively.
+- `unaccent` takes the dictionary's name as text; there is no `regdictionary`
+  type and no other text search dictionary.
+- A levenshtein distance over `levenshtein_less_equal`'s bound comes back as
+  the bound plus one.
+- pg_trgm has no `gist_trgm_ops` (`0A000`), so no index orders by distance.
+  `~` and `~*` are not served by the index. The `*_op` functions behind the
+  operators are not callable by name. The three thresholds are listed in
+  `pg_settings` before the extension is used.
+- `string_agg(c, ',' ORDER BY c)` over a citext column orders the values
+  ignoring case; PostgreSQL orders them as the `text` it converted them to.
+- A domain or composite type may name `citext` without the extension.
+- `ALTER EXTENSION` and `pg_depend` rows for members are absent, and `\dx+`
+  lists nothing.

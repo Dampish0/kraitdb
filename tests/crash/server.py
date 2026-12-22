@@ -220,6 +220,11 @@ def objects(root):
                    alter table loose add constraint loose_pkey primary key using index loose_key;
                    alter table loose cluster on loose_pkey;
                    insert into loose values (1,'kept')""")
+        # An installed extension and a unique index that ignores case.
+        query(c, """create extension citext; create extension "uuid-ossp";
+                   create table names(n citext);
+                   create unique index names_n on names(n);
+                   insert into names values ('Alice')""")
         stamp = query(c, "select xmin::text, ctid::text from loose").rows
         # Routines, a composite of a composite and a domain over an enum,
         # before and after the types they use are renamed or moved.
@@ -275,6 +280,10 @@ def objects(root):
         error(c, "select ty.pick('low',0,null)", "23514")
         error(c, "select 'high'::ty.calm", "23514")
         assert query(c, "select pg_get_function_arguments('ty.wrap'::regproc)").rows == [["v ty2.outer_t"]]
+        error(c, "insert into names values ('ALICE')", "23505")
+        assert query(c, "select n::text from names where n = 'aLiCe'").rows == [["Alice"]]
+        assert query(c, "select uuid_nil()::text").rows == [["00000000-0000-0000-0000-000000000000"]]
+        assert query(c, "select extname from pg_extension where extname <> 'plpgsql' order by 1").rows == [["citext"], ["uuid-ossp"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.

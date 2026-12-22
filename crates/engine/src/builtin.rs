@@ -111,6 +111,7 @@ pub(super) fn format_type(oid: u32,modifier: Option<i64>) -> Option<String> {
 }
 
 fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
+    if oid == Type::Citext.oid() { return Some("citext".to_string()); }
     if let Some(line) = fields(metadata::COMPOSITES,oid) { return Some(line.split('|').nth(1)?.to_string()); }
     let sql = fields(metadata::TYPES,oid)?.split('|').nth(2)?;
     if let Some(n) = modifier {
@@ -168,6 +169,14 @@ impl Engine {
 
     pub(super) fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
         if let Ok(n) = s.parse::<u32>() { return Some(n); }
+        if kind == "regtype" && self.extension_installed("citext") {
+            let lower = s.trim().to_ascii_lowercase();
+            match lower.strip_prefix("public.").unwrap_or(&lower) {
+                "citext" => return Some(Type::Citext.oid()),
+                "citext[]" | "_citext" => return Some(Type::Citext.array().oid()),
+                _ => {}
+            }
+        }
         if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
         let n = object(s)?;
         match kind {
@@ -326,7 +335,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             B(events & 20 == 20 && at.map_or(false,|i| columns.map_or(true,|c| c.contains(&i))))
         }
         "pg_get_triggerdef" => db.trigger_definition(oid,a.get(1)==Some(&B(true))).map_or(N,S),
-        "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments" if db.objects.functions.contains_key(&oid) =>
+        "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments"
+            if db.objects.functions.contains_key(&oid) || crate::extensions::OIDS.contains(&oid) =>
             db.function_definition(oid,name).map_or(N,S),
         "pg_get_function_result"|"pg_get_function_arguments" => {
             let mut f = fields(metadata::PROCS,oid).unwrap_or("").split('|');

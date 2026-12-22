@@ -1,0 +1,340 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS ci_t CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP TABLE IF EXISTS ci_u CASCADE;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP EXTENSION IF EXISTS citext CASCADE;
+--
+(setup: output not checked)
+
+=== #4 (line 8)
+CREATE TABLE ci_t (a citext);
+--
+ERROR 42704 type "citext" does not exist [position 22]
+
+=== #5 (line 9)
+SELECT 'x'::citext;
+--
+ERROR 42704 type "citext" does not exist [position 13]
+
+=== #6 (line 10)
+CREATE EXTENSION citext;
+--
+tag: CREATE EXTENSION
+
+=== #7 (line 11)
+SELECT extname, extversion FROM pg_extension WHERE extname = 'citext';
+--
+columns: extname (name 19) | extversion (text 25)
+row: citext | 1.6
+tag: SELECT 1
+
+=== #8 (line 12)
+SELECT typname, typtype, typcategory, typlen FROM pg_type WHERE typname IN ('citext', '_citext') ORDER BY typname;
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | typlen (int2 21)
+row: _citext | b | A | -1
+row: citext | b | S | -1
+tag: SELECT 2
+
+=== #9 (line 13)
+SELECT format_type('citext'::regtype, NULL), format_type('citext[]'::regtype, NULL);
+--
+columns: format_type (text 25) | format_type (text 25)
+row: citext | citext[]
+tag: SELECT 1
+
+=== #10 (line 14)
+SELECT opcname, amname, opcdefault FROM pg_opclass c JOIN pg_am a ON a.oid = c.opcmethod WHERE opcname = 'citext_ops' ORDER BY amname;
+--
+columns: opcname (name 19) | amname (name 19) | opcdefault (bool 16)
+row: citext_ops | btree | t
+row: citext_ops | hash | t
+tag: SELECT 2
+
+=== #11 (line 15)
+CREATE TABLE ci_t (id int PRIMARY KEY, a citext, tags citext[]);
+--
+tag: CREATE TABLE
+
+=== #12 (line 16)
+CREATE UNIQUE INDEX ci_t_a ON ci_t (a);
+--
+tag: CREATE INDEX
+
+=== #13 (line 17)
+INSERT INTO ci_t VALUES (1, 'Hello', '{One,two}'), (2, 'World', '{THREE}'), (3, 'apple', NULL), (4, 'Banana', '{}');
+--
+tag: INSERT 0 4
+
+=== #14 (line 18)
+INSERT INTO ci_t VALUES (5, 'HELLO', NULL);
+--
+ERROR 23505 duplicate key value violates unique constraint "ci_t_a" [DETAIL: Key (a)=(HELLO) already exists.]
+
+=== #15 (line 19)
+INSERT INTO ci_t VALUES (5, 'hELLo', NULL) ON CONFLICT (a) DO UPDATE SET a = excluded.a RETURNING id, a::text;
+--
+columns: id (int4 23) | a (text 25)
+row: 1 | hELLo
+tag: INSERT 0 1
+
+=== #16 (line 21)
+SELECT id, a::text, tags::text[] FROM ci_t ORDER BY a;
+--
+columns: id (int4 23) | a (text 25) | tags (? 1009)
+row: 4 | Banana | {}
+row: 2 | World | {THREE}
+row: 3 | apple | NULL
+row: 1 | hELLo | {One,two}
+tag: SELECT 4
+
+=== #17 (line 22)
+SELECT id FROM ci_t WHERE a = 'WORLD';
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #18 (line 23)
+SELECT id FROM ci_t WHERE a > 'APPLE' ORDER BY a DESC;
+--
+columns: id (int4 23)
+row: 2
+row: 1
+row: 4
+tag: SELECT 3
+
+=== #19 (line 24)
+SELECT a = 'HELLO', a = 'HELLO'::text, a = 'HELLO'::varchar, a = 'HELLO'::citext, a <> 'hello' FROM ci_t WHERE id = 1;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | f | t | f
+tag: SELECT 1
+
+=== #20 (line 25)
+SELECT a LIKE 'h%', a ILIKE 'H%', a NOT LIKE '%ELL%', a ~ '^h', a ~* '^H', a !~ 'ELL' FROM ci_t WHERE id = 1;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | t | t | f
+tag: SELECT 1
+
+=== #21 (line 26)
+SELECT a::text = 'hello', upper(a), lower(a), length(a), substr(a, 2, 3), a || '!', pg_typeof(a || '!'), pg_typeof(lower(a)) FROM ci_t WHERE id = 1;
+--
+columns: ?column? (bool 16) | upper (text 25) | lower (text 25) | length (int4 23) | substr (text 25) | ?column? (text 25) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: f | HELLO | hello | 5 | ELL | hELLo! | text | text
+tag: SELECT 1
+
+=== #22 (line 27)
+SELECT pg_typeof(coalesce(a, 'x')), pg_typeof(coalesce(a, 'x'::text)), pg_typeof(CASE WHEN true THEN a ELSE 'q'::text END), pg_typeof(max(a)) FROM ci_t GROUP BY a ORDER BY a LIMIT 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: citext | text | text | citext
+tag: SELECT 1
+
+=== #23 (line 28)
+SELECT replace(a, 'h', 'J'), strpos(a, 'h'), split_part(a, 'L', 1), translate(a, 'h', 'j'), position('L' in a) FROM ci_t WHERE id = 1;
+--
+columns: replace (text 25) | strpos (int4 23) | split_part (text 25) | translate (text 25) | position (int4 23)
+row: JELLo | 1 | hE | jELLo | 3
+tag: SELECT 1
+
+=== #24 (line 29)
+SELECT regexp_replace(a, 'h', 'J'), regexp_match(a, 'h'), regexp_split_to_array(a, 'L'), starts_with(a, 'h') FROM ci_t WHERE id = 1;
+--
+columns: regexp_replace (text 25) | regexp_match (? 1009) | regexp_split_to_array (? 1009) | starts_with (bool 16)
+row: JELLo | {h} | "{hE,\"\",o}" | t
+tag: SELECT 1
+
+=== #25 (line 30)
+SELECT a = ANY (ARRAY['HELLO']), a IN ('x', 'HELLO'), a BETWEEN 'h' AND 'i' FROM ci_t WHERE id = 1;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #26 (line 31)
+SELECT max(a)::text, min(a)::text, count(DISTINCT a) FROM ci_t;
+--
+columns: max (text 25) | min (text 25) | count (int8 20)
+row: World | apple | 4
+tag: SELECT 1
+
+=== #27 (line 32)
+SELECT string_agg(a::text, ',' ORDER BY a) FROM (VALUES ('b'::citext), ('A'), ('C'), ('d')) v(a);
+--
+columns: string_agg (text 25)
+row: A,b,C,d
+tag: SELECT 1
+
+=== #28 (line 33)
+SELECT lower(a), count(*) FROM (VALUES ('A'::citext), ('a'), ('b'), ('B'), ('b')) v(a) GROUP BY a ORDER BY a;
+--
+columns: lower (text 25) | count (int8 20)
+row: a | 2
+row: b | 3
+tag: SELECT 2
+
+=== #29 (line 34)
+SELECT count(*) FROM (SELECT DISTINCT a FROM (VALUES ('A'::citext), ('a'), ('b')) v(a)) d;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #30 (line 35)
+SELECT count(*) FROM (SELECT a FROM ci_t UNION SELECT 'HELLO'::citext) u;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #31 (line 36)
+SELECT tags @> '{ONE}', array_position(tags, 'TWO'), tags = '{one,TWO}', tags[1] = 'ONE' FROM ci_t WHERE id = 1;
+--
+columns: ?column? (bool 16) | array_position (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: t | 2 | t | t
+tag: SELECT 1
+
+=== #32 (line 37)
+SELECT array_agg(a ORDER BY a)::text[] FROM ci_t;
+--
+columns: array_agg (? 1009)
+row: {apple,Banana,hELLo,World}
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT 'ß'::citext = 'SS', 'É'::citext = 'é', 'abc'::citext < 'ABD';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | f | t
+tag: SELECT 1
+
+=== #34 (line 39)
+SELECT 'true'::citext::boolean, 1::int::citext::text, '42'::citext::int + 1, 'x  '::citext::char(4), pg_typeof('a'::citext::varchar);
+--
+columns: bool (bool 16) | text (text 25) | ?column? (int4 23) | bpchar (bpchar 1042) | pg_typeof (? 2206)
+row: t | 1 | 43 | "x   " | character varying
+tag: SELECT 1
+
+=== #35 (line 40)
+SELECT a = 1 FROM ci_t;
+--
+ERROR 42883 operator does not exist: citext = integer [position 10]
+
+=== #36 (line 41)
+SELECT json_build_object('k', a), to_json(tags), format('%s/%I', a, a), concat(a, 1) FROM ci_t WHERE id = 1;
+--
+columns: json_build_object (? 114) | to_json (? 114) | format (text 25) | concat (text 25)
+row: "{\"k\" : \"hELLo\"}" | "[\"One\",\"two\"]" | "hELLo/\"hELLo\"" | hELLo1
+tag: SELECT 1
+
+=== #37 (line 42)
+CREATE TABLE ci_u (name citext PRIMARY KEY, n int);
+--
+tag: CREATE TABLE
+
+=== #38 (line 43)
+INSERT INTO ci_u VALUES ('Alice', 1), ('bob', 2);
+--
+tag: INSERT 0 2
+
+=== #39 (line 44)
+INSERT INTO ci_u VALUES ('ALICE', 3);
+--
+ERROR 23505 duplicate key value violates unique constraint "ci_u_pkey" [DETAIL: Key (name)=(ALICE) already exists.]
+
+=== #40 (line 45)
+SELECT t.a::text, u.n FROM (VALUES ('ALICE'::citext), ('Bob')) t(a) JOIN ci_u u ON u.name = t.a ORDER BY t.a;
+--
+columns: a (text 25) | n (int4 23)
+row: ALICE | 1
+row: Bob | 2
+tag: SELECT 2
+
+=== #41 (line 46)
+SELECT n FROM ci_u WHERE name = 'aLiCe';
+--
+columns: n (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #42 (line 47)
+UPDATE ci_u SET name = 'ALICE' WHERE name = 'alice';
+--
+tag: UPDATE 1
+
+=== #43 (line 48)
+SELECT name::text FROM ci_u ORDER BY name;
+--
+columns: name (text 25)
+row: ALICE
+row: bob
+tag: SELECT 2
+
+=== #44 (line 49)
+ALTER TABLE ci_u ADD CONSTRAINT ci_u_n CHECK (name <> 'root');
+--
+tag: ALTER TABLE
+
+=== #45 (line 50)
+INSERT INTO ci_u VALUES ('ROOT', 9);
+--
+ERROR 23514 new row for relation "ci_u" violates check constraint "ci_u_n"
+
+=== #46 (line 51)
+CREATE INDEX ci_u_hash ON ci_u USING hash (name);
+--
+tag: CREATE INDEX
+
+=== #47 (line 52)
+SELECT pg_get_indexdef('ci_u_hash'::regclass), pg_get_indexdef('ci_t_a'::regclass);
+--
+columns: pg_get_indexdef (text 25) | pg_get_indexdef (text 25)
+row: CREATE INDEX ci_u_hash ON public.ci_u USING hash (name) | CREATE UNIQUE INDEX ci_t_a ON public.ci_t USING btree (a)
+tag: SELECT 1
+
+=== #48 (line 53)
+DROP EXTENSION citext;
+--
+ERROR 2BP01 cannot drop extension citext because other objects depend on it
+
+=== #49 (line 54)
+DROP TABLE ci_t;
+--
+tag: DROP TABLE
+
+=== #50 (line 55)
+DROP TABLE ci_u;
+--
+tag: DROP TABLE
+
+=== #51 (line 56)
+DROP EXTENSION citext;
+--
+tag: DROP EXTENSION
+
+=== #52 (line 57)
+SELECT 'x'::citext;
+--
+ERROR 42704 type "citext" does not exist [position 13]
+
+=== #53 (line 58)
+SELECT count(*) FROM pg_type WHERE typname = 'citext';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

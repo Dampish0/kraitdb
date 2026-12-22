@@ -1,0 +1,331 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS xt_t;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP EXTENSION IF EXISTS unaccent CASCADE;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP EXTENSION IF EXISTS fuzzystrmatch CASCADE;
+--
+(setup: output not checked)
+
+=== #4 (line 8)
+SELECT unaccent('é');
+--
+ERROR 42883 function unaccent(unknown) does not exist [position 8]
+
+=== #5 (line 9)
+SELECT soundex('a');
+--
+ERROR 42883 function soundex(unknown) does not exist [position 8]
+
+=== #6 (line 10)
+CREATE EXTENSION unaccent;
+--
+tag: CREATE EXTENSION
+
+=== #7 (line 11)
+CREATE EXTENSION fuzzystrmatch;
+--
+tag: CREATE EXTENSION
+
+=== #8 (line 12)
+SELECT unaccent('Hôtel de la Crème brûlée, Ærøskøbing, Straße, ﬁn, Œuvre, ½ © ® « x » ‘q’ “w” — … ×÷±');
+--
+columns: unaccent (text 25)
+row: "Hotel de la Creme brulee, AEroskobing, Strasse, fin, OEuvre,  1/2 (C) (R) << x >> 'q' \"w\" - ... */+/-"
+tag: SELECT 1
+
+=== #9 (line 13)
+SELECT unaccent('plain text'), unaccent(''), unaccent(NULL) IS NULL, unaccent(E'e\u0301'), unaccent('Ĳ ŉ Ǆ Ⅻ ㎒ Ａｂｃ');
+--
+columns: unaccent (text 25) | unaccent (text 25) | ?column? (bool 16) | unaccent (text 25) | unaccent (text 25)
+row: plain text | "" | t | e | IJ 'n DZ XII MHz Abc
+tag: SELECT 1
+
+=== #10 (line 14)
+SELECT unaccent('unaccent', 'ÀÉÎÕÜ'), unaccent('public.unaccent', 'ñ');
+--
+columns: unaccent (text 25) | unaccent (text 25)
+row: AEIOU | n
+tag: SELECT 1
+
+=== #11 (line 15)
+SELECT unaccent('nosuch', 'ñ');
+--
+ERROR 42704 text search dictionary "nosuch" does not exist [position 17]
+
+=== #12 (line 16)
+SELECT w, soundex(w), metaphone(w, 16), dmetaphone(w), dmetaphone_alt(w) FROM unnest(ARRAY['Anne', 'Andrew', 'Margaret', 'Tymczak', 'Pfister', 'Ashcraft', 'Thompson', 'Smith', 'Schmidt', 'Knight', 'Wright', 'Xavier', 'Philip', 'Gnome', 'thought', 'laugh', 'Hugh', 'bough', 'McHugh', 'Michael', 'chemistry', 'chorus', 'church', 'Arch', 'orchestra', 'Bacher', 'Caesar', 'chianti', 'Czerny', 'focaccia', 'bellocchio', 'bacchus', 'accident', 'succeed', 'edge', 'Edgar', 'ghost', 'ghislane', 'cagney', 'tagliaro', 'biaggi', 'danger', 'ranger', 'Jose', 'San Jacinto', 'Jankelowicz', 'bajador', 'cabrillo', 'gallegos', 'dumb', 'thumb', 'campbell', 'Rogier', 'Hochmeier', 'island', 'sugar', 'Sholz', 'snider', 'schooner', 'schenker', 'resnais', 'artois', 'nation', 'match', 'Thomas', 'Arnow', 'Wasserman', 'Filipowicz', 'breaux', 'Zhao', 'quartz', 'science', 'school', 'whisper', 'what', 'write', 'psalm', 'pneumonia', 'aero', 'x-ray', '123', '', 'O''Brien', 'van Gogh', 'signal', 'sign', 'signed', 'vision', 'judge', 'lodge', 'bomber', 'climbing', 'queue', 'rhythm', 'yacht', 'Yvonne', 'huge', 'gauge', 'rough', 'daughter', 'through', 'enough', 'ambassador', 'mission', 'special', 'ocean', 'cheese', 'character', 'scholar', 'scissors', 'muscle', 'listen', 'often', 'castle', 'knack', 'comb', 'plumber', 'debt', 'receipt', 'aisle', 'autumn', 'column', 'Schwarz', 'why', 'wha', 'whr', 'wrh', 'a1b', 'a-b', 'b2b', 'x1c2']) AS t(w) ORDER BY w;
+--
+columns: w (text 25) | soundex (text 25) | metaphone (text 25) | dmetaphone (text 25) | dmetaphone_alt (text 25)
+row: "" | "" | "" | "" | ""
+row: 123 | "" | "" | "" | ""
+row: Andrew | A536 | ANTR | ANTR | ANTR
+row: Anne | A500 | AN | AN | AN
+row: Arch | A620 | ARX | ARX | ARK
+row: Arnow | A650 | ARN | ARN | ARNF
+row: Ashcraft | A226 | AXKRFT | AXKR | AXKR
+row: Bacher | B260 | BXR | PKR | PKR
+row: Caesar | C260 | KSR | SSR | SSR
+row: Czerny | C650 | KSRN | SRN | XRN
+row: Edgar | E326 | ETKR | ATKR | ATKR
+row: Filipowicz | F412 | FLPWKS | FLPT | FLPF
+row: Gnome | G550 | NM | NM | NM
+row: Hochmeier | H256 | HXMR | HKMR | HKMR
+row: Hugh | H200 | HF | H | H
+row: Jankelowicz | J524 | JNKLWKS | JNKL | ANKL
+row: Jose | J200 | JS | HS | HS
+row: Knight | K523 | NFT | NT | NT
+row: Margaret | M626 | MRKRT | MRKR | MRKR
+row: McHugh | M220 | MXF | MK | MK
+row: Michael | M240 | MXL | MKL | MXL
+row: O'Brien | O165 | OBRN | APRN | APRN
+row: Pfister | P236 | PFSTR | PFST | PFST
+row: Philip | P410 | FLP | FLP | FLP
+row: Rogier | R260 | RJR | RJ | RJR
+row: San Jacinto | S522 | SNJSNT | SNHS | SNHS
+row: Schmidt | S530 | SKMTT | XMT | SMT
+row: Schwarz | S620 | XWRS | XRS | XFRT
+row: Sholz | S420 | XLS | SLS | SLS
+row: Smith | S530 | SM0 | SM0 | XMT
+row: Thomas | T520 | 0MS | TMS | TMS
+row: Thompson | T512 | 0MPSN | TMPS | TMPS
+row: Tymczak | T522 | TMKSK | TMSK | TMXK
+row: Wasserman | W265 | WSRMN | ASRM | FSRM
+row: Wright | W623 | RFT | RT | RT
+row: Xavier | X160 | SFR | SF | SFR
+row: Yvonne | Y150 | FN | AFN | AFN
+row: Zhao | Z000 | SH | J | J
+row: a-b | A100 | AB | AP | AP
+row: a1b | A000 | AB | AP | AP
+row: accident | A235 | AKSTNT | AKST | AKST
+row: aero | A600 | ER | AR | AR
+row: aisle | A240 | ASL | AL | AL
+row: ambassador | A512 | AMSTR | AMPS | AMPS
+row: artois | A632 | ARTS | ART | ARTS
+row: autumn | A350 | ATMN | ATMN | ATMN
+row: b2b | B100 | BB | PP | PP
+row: bacchus | B220 | BKXS | PKS | PKS
+row: bajador | B236 | BJTR | PJTR | PHTR
+row: bellocchio | B420 | BLKX | PLX | PLX
+row: biaggi | B200 | BK | PJ | PK
+row: bomber | B516 | BMR | PMPR | PMPR
+row: bough | B200 | B | P | P
+row: breaux | B620 | BRKS | PR | PR
+row: cabrillo | C164 | KBRL | KPRL | KPR
+row: cagney | C250 | KKN | KKN | KKN
+row: campbell | C514 | KMPBL | KMPL | KMPL
+row: castle | C234 | KSTL | KSTL | KSTL
+row: character | C623 | XRKTR | KRKT | KRKT
+row: cheese | C200 | XS | XS | XS
+row: chemistry | C523 | XMSTR | KMST | KMST
+row: chianti | C530 | XNT | KNT | KNT
+row: chorus | C620 | XRS | KRS | KRS
+row: church | C620 | XRX | XRX | XRK
+row: climbing | C451 | KLMNK | KLMP | KLMP
+row: column | C450 | KLMN | KLMN | KLMN
+row: comb | C510 | KM | KMP | KMP
+row: danger | D526 | TNJR | TNJR | TNKR
+row: daughter | D236 | TTR | TTR | TTR
+row: debt | D130 | TBT | TPT | TPT
+row: dumb | D510 | TM | TM | TM
+row: edge | E320 | EJ | AJ | AJ
+row: enough | E520 | ENF | ANK | ANK
+row: focaccia | F220 | FKKX | FKX | FKX
+row: gallegos | G422 | KLKS | KLKS | KKS
+row: gauge | G200 | KJ | KJ | KK
+row: ghislane | G245 | FSLN | JLN | JLN
+row: ghost | G230 | FST | KST | KST
+row: huge | H200 | HJ | HJ | HK
+row: island | I245 | ISLNT | ALNT | ALNT
+row: judge | J320 | JJ | JJ | AJ
+row: knack | K520 | NK | NK | NK
+row: laugh | L200 | LF | LF | LF
+row: listen | L235 | LSTN | LSTN | LSTN
+row: lodge | L320 | LJ | LJ | LJ
+row: match | M320 | MTX | MX | MX
+row: mission | M250 | MSN | MSN | MSN
+row: muscle | M240 | MSKL | MSK | MSK
+row: nation | N350 | NXN | NXN | NXN
+row: ocean | O250 | OSN | ASN | ASN
+row: often | O135 | OFTN | AFTN | AFTN
+row: orchestra | O622 | ORXSTR | ARKS | ARKS
+row: plumber | P451 | PLMR | PLMR | PLMR
+row: pneumonia | P555 | NMN | NMN | NMN
+row: psalm | P245 | PSLM | SLM | SLM
+row: quartz | Q632 | KRTS | KRTS | KRTS
+row: queue | Q000 | K | K | K
+row: ranger | R526 | RNJR | RNJR | RNKR
+row: receipt | R213 | RSPT | RSPT | RSPT
+row: resnais | R252 | RSNS | RSN | RSNS
+row: rhythm | R350 | R0M | R0M | RTM
+row: rough | R200 | RF | RF | RF
+row: schenker | S526 | SKNKR | XNKR | SKNK
+row: scholar | S460 | SKLR | XLR | XLR
+row: school | S400 | SKL | SKL | SKL
+row: schooner | S560 | SKNR | SKNR | SKNR
+row: science | S520 | SNS | SNS | SNS
+row: scissors | S262 | SSRS | SSRS | SSRS
+row: sign | S250 | SN | SN | SKN
+row: signal | S254 | SKNL | SNL | SKNL
+row: signed | S253 | SNT | SNT | SKNT
+row: snider | S536 | SNTR | SNTR | XNTR
+row: special | S124 | SPXL | SPSL | SPXL
+row: succeed | S230 | SKST | SKST | SKST
+row: sugar | S260 | SKR | XKR | SKR
+row: tagliaro | T246 | TKLR | TKLR | TLR
+row: thought | T230 | 0T | 0T | TT
+row: through | T620 | 0R | 0R | TR
+row: thumb | T510 | 0M | 0M | TM
+row: van Gogh | V522 | FNKF | FNKK | FNKK
+row: vision | V250 | FXN | FSN | FXN
+row: wha | W000 | H | A | A
+row: what | W300 | HT | AT | AT
+row: whisper | W216 | HSPR | ASPR | ASPR
+row: whr | W600 | HR | AR | AR
+row: why | W000 | H | A | A
+row: wrh | W600 | R | R | R
+row: write | W630 | RT | RT | RT
+row: x-ray | X600 | SR | SR | SR
+row: x1c2 | X200 | SK | SK | SK
+row: yacht | Y230 | YXT | AKT | AKT
+tag: SELECT 131
+
+=== #13 (line 17)
+SELECT difference('Anne', 'Ann'), difference('Anne', 'Andrew'), difference('Anne', 'Margaret'), difference('', ''), difference('a', '');
+--
+columns: difference (int4 23) | difference (int4 23) | difference (int4 23) | difference (int4 23) | difference (int4 23)
+row: 4 | 2 | 0 | 4 | 0
+tag: SELECT 1
+
+=== #14 (line 18)
+SELECT levenshtein('GUMBO', 'GAMBOL'), levenshtein('GUMBO', 'GAMBOL', 2, 1, 1), levenshtein('extensive', 'exhaustive'), levenshtein('', 'abc'), levenshtein('abc', ''), levenshtein('é', 'e'), levenshtein('abc', 'ABC');
+--
+columns: levenshtein (int4 23) | levenshtein (int4 23) | levenshtein (int4 23) | levenshtein (int4 23) | levenshtein (int4 23) | levenshtein (int4 23) | levenshtein (int4 23)
+row: 2 | 3 | 4 | 3 | 3 | 1 | 3
+tag: SELECT 1
+
+=== #15 (line 19)
+SELECT levenshtein_less_equal('extensive', 'exhaustive', 2), levenshtein_less_equal('extensive', 'exhaustive', 4), levenshtein_less_equal('extensive', 'exhaustive', 20), levenshtein_less_equal('extensive', 'exhaustive', -1), levenshtein_less_equal('a', 'abcdefgh', 0), levenshtein_less_equal('kitten', 'sitting', 1, 1, 1, 1), levenshtein_less_equal('same', 'same', 0);
+--
+columns: levenshtein_less_equal (int4 23) | levenshtein_less_equal (int4 23) | levenshtein_less_equal (int4 23) | levenshtein_less_equal (int4 23) | levenshtein_less_equal (int4 23) | levenshtein_less_equal (int4 23) | levenshtein_less_equal (int4 23)
+row: 3 | 4 | 4 | 4 | 1 | 2 | 0
+tag: SELECT 1
+
+=== #16 (line 20)
+SELECT levenshtein('ab', 'cd', 10, 1, 1), levenshtein('ab', 'cd', 1, 1, 10), levenshtein(repeat('a', 300), '');
+--
+columns: levenshtein (int4 23) | levenshtein (int4 23) | levenshtein (int4 23)
+row: 2 | 4 | 300
+tag: SELECT 1
+
+=== #17 (line 21)
+SELECT levenshtein(repeat('a', 300), 'b');
+--
+ERROR 22023 levenshtein argument exceeds maximum length of 255 characters
+
+=== #18 (line 22)
+SELECT metaphone('abc', 0);
+--
+ERROR 2200F output cannot be empty string
+
+=== #19 (line 23)
+SELECT metaphone('abc', 300);
+--
+ERROR 22023 output exceeds the maximum length of 255 bytes
+
+=== #20 (line 24)
+SELECT metaphone(repeat('a', 300), 4);
+--
+ERROR 22023 argument exceeds the maximum length of 255 bytes
+
+=== #21 (line 25)
+SELECT metaphone('Thompson', 3), text_soundex('hello world!'), soundex(''), soundex('123abc');
+--
+columns: metaphone (text 25) | text_soundex (text 25) | soundex (text 25) | soundex (text 25)
+row: 0MP | H464 | "" | A120
+tag: SELECT 1
+
+=== #22 (line 26)
+CREATE TABLE xt_t (name text);
+--
+tag: CREATE TABLE
+
+=== #23 (line 27)
+INSERT INTO xt_t VALUES ('Zoë'), ('zoe'), ('Ångström'), ('Smith'), ('Smyth');
+--
+tag: INSERT 0 5
+
+=== #24 (line 28)
+SELECT name FROM xt_t WHERE unaccent(name) ILIKE 'zoe' ORDER BY name;
+--
+columns: name (text 25)
+row: Zoë
+row: zoe
+tag: SELECT 2
+
+=== #25 (line 29)
+SELECT name FROM xt_t WHERE dmetaphone(name) = dmetaphone('smith') ORDER BY name;
+--
+columns: name (text 25)
+row: Smith
+row: Smyth
+tag: SELECT 2
+
+=== #26 (line 30)
+SELECT proname, pg_get_function_result(oid) FROM pg_proc WHERE proname IN ('unaccent', 'levenshtein', 'metaphone', 'soundex') ORDER BY proname, pronargs;
+--
+columns: proname (name 19) | pg_get_function_result (text 25)
+row: levenshtein | integer
+row: levenshtein | integer
+row: metaphone | text
+row: soundex | text
+row: unaccent | text
+row: unaccent | text
+tag: SELECT 6
+
+=== #27 (line 31)
+CREATE INDEX xt_i ON xt_t (unaccent(name));
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #28 (line 32)
+CREATE INDEX xt_i ON xt_t (soundex(name));
+--
+tag: CREATE INDEX
+
+=== #29 (line 33)
+DROP EXTENSION fuzzystrmatch;
+--
+ERROR 2BP01 cannot drop extension fuzzystrmatch because other objects depend on it
+
+=== #30 (line 34)
+DROP EXTENSION unaccent;
+--
+tag: DROP EXTENSION
+
+=== #31 (line 35)
+DROP TABLE xt_t;
+--
+tag: DROP TABLE
+
+=== #32 (line 36)
+DROP EXTENSION fuzzystrmatch;
+--
+tag: DROP EXTENSION
+
+=== #33 (line 37)
+SELECT unaccent('é');
+--
+ERROR 42883 function unaccent(unknown) does not exist [position 8]

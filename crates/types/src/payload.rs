@@ -40,7 +40,7 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
             }
             out
         }
-        Value::Enum(_,_,s) | Value::Text(s) | Value::Bpchar(s) => s.as_bytes().to_vec(),
+        Value::Enum(_,_,s) | Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => s.as_bytes().to_vec(),
         Value::Bytea(v) => builtins::bytea::send(v),
         Value::Uuid(v) => v.send().to_vec(),
         Value::Inet(v) => v.send(NetKind::Inet),
@@ -88,7 +88,7 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float4 => Ok(Value::Float4(f32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float8 => Ok(Value::Float8(f64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
-        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar => parse_text(ty,utf8(bytes)?),
+        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar | Type::Citext => parse_text(ty,utf8(bytes)?),
         Type::Bytea => builtins::bytea::recv(bytes).map(Value::Bytea),
         Type::Uuid => Uuid::recv(bytes).map(Value::Uuid),
         Type::Inet => Inet::recv(NetKind::Inet,bytes).map(Value::Inet),

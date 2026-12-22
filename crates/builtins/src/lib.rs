@@ -8,6 +8,12 @@ pub mod hash;
 pub mod uuid;
 pub mod text;
 pub mod escape;
+pub mod aes;
+pub mod trgm;
+pub mod dmetaphone;
+pub mod fuzzy;
+pub mod unaccent;
+pub mod crypt;
 
 #[cfg(test)]
 mod fixtures;

@@ -1,0 +1,388 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS tg_t CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP EXTENSION IF EXISTS pg_trgm CASCADE;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+SELECT similarity('a', 'b');
+--
+ERROR 42883 function similarity(unknown, unknown) does not exist [position 8]
+
+=== #4 (line 7)
+SELECT 'a'::text <-> 'b'::text;
+--
+ERROR 42883 operator does not exist: text <-> text [position 18]
+
+=== #5 (line 8)
+CREATE EXTENSION pg_trgm;
+--
+tag: CREATE EXTENSION
+
+=== #6 (line 9)
+SELECT show_trgm('Hello, World-42!');
+--
+columns: show_trgm (? 1009)
+row: "{\"  4\",\"  h\",\"  w\",\" 42\",\" he\",\" wo\",\"42 \",ell,hel,\"ld \",llo,\"lo \",orl,rld,wor}"
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT show_trgm('é'), show_trgm('Éa b_c'), show_trgm(''), show_trgm('aaaa');
+--
+columns: show_trgm (? 1009) | show_trgm (? 1009) | show_trgm (? 1009) | show_trgm (? 1009)
+row: {} | "{\"  a\",\"  b\",\"  c\",\" a \",\" b \",\" c \"}" | {} | "{\"  a\",\" aa\",\"aa \",aaa}"
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT similarity('word', 'two words'), similarity('', ''), similarity('a', 'a'), similarity('abc', 'ABC'), similarity(NULL, 'a') IS NULL;
+--
+columns: similarity (float4 700) | similarity (float4 700) | similarity (float4 700) | similarity (float4 700) | ?column? (bool 16)
+row: 0.36363637 | 0 | 1 | 1 | t
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT word_similarity('word', 'two words'), strict_word_similarity('word', 'two words'), word_similarity('', ''), word_similarity('ab', 'xx abab ab'), strict_word_similarity('ab', 'xx abab ab');
+--
+columns: word_similarity (float4 700) | strict_word_similarity (float4 700) | word_similarity (float4 700) | word_similarity (float4 700) | strict_word_similarity (float4 700)
+row: 0.8 | 0.5714286 | 0 | 1 | 1
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT word_similarity('Hello World', 'well, hello wild world'), strict_word_similarity('Hello World', 'well, hello wild world'), similarity('Hello World', 'well, hello wild world');
+--
+columns: word_similarity (float4 700) | strict_word_similarity (float4 700) | similarity (float4 700)
+row: 0.8 | 0.8 | 0.6666667
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT a, b, similarity(a, b), word_similarity(a, b), strict_word_similarity(a, b) FROM (VALUES ('postgres', 'postgresql database'), ('data base', 'the database of bases'), ('sql', 'nosql, mysql and sqlite'), ('cat', 'concatenate the catalog'), ('abcabc', 'abc abc abcabcabc'), ('quick brown', 'the quik brwn fox'), ('aa', 'aaaaaaaa a aa'), ('Ünï', 'uni unicode')) v(a, b) ORDER BY a;
+--
+columns: a (text 25) | b (text 25) | similarity (float4 700) | word_similarity (float4 700) | strict_word_similarity (float4 700)
+row: aa | aaaaaaaa a aa | 0.6 | 1 | 1
+row: abcabc | abc abc abcabcabc | 1 | 1 | 1
+row: cat | concatenate the catalog | 0.13636364 | 0.75 | 0.33333334
+row: data base | the database of bases | 0.42857143 | 0.6 | 0.5833333
+row: postgres | postgresql database | 0.3809524 | 0.8888889 | 0.6666667
+row: quick brown | the quik brwn fox | 0.25 | 0.375 | 0.375
+row: sql | nosql, mysql and sqlite | 0.2 | 0.75 | 0.375
+row: Ünï | uni unicode | 0 | 0 | 0
+tag: SELECT 8
+
+=== #12 (line 15)
+SELECT 'word' % 'two words', 'word' <% 'two words', 'two words' %> 'word', 'word' <<% 'two words', 'two words' %>> 'word';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t | t
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT 'word' <-> 'two words', 'word' <<-> 'two words', 'two words' <->> 'word', 'word' <<<-> 'two words', 'two words' <->>> 'word';
+--
+columns: ?column? (float4 700) | ?column? (float4 700) | ?column? (float4 700) | ?column? (float4 700) | ?column? (float4 700)
+row: 0.6363636 | 0.19999999 | 0.19999999 | 0.4285714 | 0.4285714
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT 7 % 3;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #15 (line 18)
+SHOW pg_trgm.similarity_threshold;
+--
+columns: pg_trgm.similarity_threshold (text 25)
+row: 0.3
+tag: SHOW
+
+=== #16 (line 19)
+SELECT name, setting, vartype, min_val, max_val FROM pg_settings WHERE name LIKE 'pg_trgm%' ORDER BY name;
+--
+columns: name (text 25) | setting (text 25) | vartype (text 25) | min_val (text 25) | max_val (text 25)
+row: pg_trgm.similarity_threshold | 0.3 | real | 0 | 1
+row: pg_trgm.strict_word_similarity_threshold | 0.5 | real | 0 | 1
+row: pg_trgm.word_similarity_threshold | 0.6 | real | 0 | 1
+tag: SELECT 3
+
+=== #17 (line 20)
+SET pg_trgm.similarity_threshold = 0.5;
+--
+tag: SET
+
+=== #18 (line 21)
+SELECT 'word' % 'two words', show_limit();
+--
+columns: ?column? (bool 16) | show_limit (float4 700)
+row: f | 0.5
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT set_limit(0.2);
+--
+columns: set_limit (float4 700)
+row: 0.2
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT show_limit();
+--
+columns: show_limit (float4 700)
+row: 0.2
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 'word' % 'two words';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #22 (line 25)
+SET pg_trgm.similarity_threshold = 2;
+--
+ERROR 22023 2 is outside the valid range for parameter "pg_trgm.similarity_threshold" (0 .. 1)
+
+=== #23 (line 26)
+RESET pg_trgm.similarity_threshold;
+--
+tag: RESET
+
+=== #24 (line 27)
+CREATE TABLE tg_t (id int PRIMARY KEY, name text, tag varchar(40));
+--
+tag: CREATE TABLE
+
+=== #25 (line 28)
+INSERT INTO tg_t VALUES (1, 'Alice Johnson', 'admin'), (2, 'Bob Stone', 'user'), (3, 'alicia keys', 'user'), (4, 'Malice', 'guest'), (5, '', ''), (6, NULL, NULL), (7, 'a_b 100%', 'x'), (8, '日本', 'y'), (9, 'John Smith', 'administrator');
+--
+tag: INSERT 0 9
+
+=== #26 (line 29)
+CREATE INDEX tg_t_name ON tg_t USING gin (name gin_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #27 (line 30)
+CREATE INDEX tg_t_tag ON tg_t USING gin (tag gin_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #28 (line 31)
+CREATE INDEX tg_t_bad ON tg_t USING gin (id gin_trgm_ops);
+--
+ERROR 42804 operator class "gin_trgm_ops" does not accept data type integer
+
+=== #29 (line 32)
+CREATE INDEX tg_t_bad ON tg_t USING gin (name);
+--
+ERROR 42704 data type text has no default operator class for access method "gin"
+
+=== #30 (line 33)
+SELECT pg_get_indexdef('tg_t_name'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX tg_t_name ON public.tg_t USING gin (name gin_trgm_ops)
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT opcname, amname, opcdefault FROM pg_opclass c JOIN pg_am a ON a.oid = c.opcmethod WHERE opcname = 'gin_trgm_ops';
+--
+columns: opcname (name 19) | amname (name 19) | opcdefault (bool 16)
+row: gin_trgm_ops | gin | f
+tag: SELECT 1
+
+=== #32 (line 35)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #33 (line 36)
+SELECT id FROM tg_t WHERE name LIKE '%lic%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+row: 4
+tag: SELECT 3
+
+=== #34 (line 37)
+SELECT id FROM tg_t WHERE name ILIKE 'ali%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #35 (line 38)
+SELECT id FROM tg_t WHERE name LIKE '%son' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT id FROM tg_t WHERE name LIKE '%a\_b%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT id FROM tg_t WHERE name LIKE '%100\%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT id FROM tg_t WHERE name LIKE '%ce%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 4
+tag: SELECT 2
+
+=== #39 (line 42)
+SELECT id FROM tg_t WHERE name LIKE '%日%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 8
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT id FROM tg_t WHERE name LIKE '' ORDER BY id;
+--
+columns: id (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT id FROM tg_t WHERE name = 'Bob Stone' ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT id FROM tg_t WHERE tag LIKE 'admin%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 9
+tag: SELECT 2
+
+=== #43 (line 46)
+SELECT id FROM tg_t WHERE tag ILIKE '%IST%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT id FROM tg_t WHERE name % 'Alise Jonson' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT id FROM tg_t WHERE 'jon' <% name ORDER BY id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #46 (line 49)
+SELECT id FROM tg_t WHERE name %> 'alic' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #47 (line 50)
+SELECT id FROM tg_t WHERE 'smith' <<% name ORDER BY id;
+--
+columns: id (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #48 (line 51)
+UPDATE tg_t SET name = 'Alison Young' WHERE id = 2;
+--
+tag: UPDATE 1
+
+=== #49 (line 52)
+DELETE FROM tg_t WHERE id = 4;
+--
+tag: DELETE 1
+
+=== #50 (line 53)
+SELECT id FROM tg_t WHERE name ILIKE '%alis%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT id, name <-> 'alice' FROM tg_t WHERE name IS NOT NULL ORDER BY name <-> 'alice', id LIMIT 3;
+--
+columns: id (int4 23) | ?column? (float4 700)
+row: 1 | 0.57142854
+row: 3 | 0.71428573
+row: 2 | 0.8125
+tag: SELECT 3
+
+=== #52 (line 55)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #53 (line 56)
+CREATE VIEW tg_v AS SELECT id, similarity(name, 'bob') AS s FROM tg_t;
+--
+tag: CREATE VIEW
+
+=== #54 (line 57)
+DROP EXTENSION pg_trgm;
+--
+ERROR 2BP01 cannot drop extension pg_trgm because other objects depend on it
+
+=== #55 (line 58)
+DROP VIEW tg_v;
+--
+tag: DROP VIEW
+
+=== #56 (line 59)
+DROP INDEX tg_t_name;
+--
+tag: DROP INDEX
+
+=== #57 (line 60)
+DROP INDEX tg_t_tag;
+--
+tag: DROP INDEX
+
+=== #58 (line 61)
+DROP EXTENSION pg_trgm;
+--
+tag: DROP EXTENSION
+
+=== #59 (line 62)
+SELECT show_trgm('a');
+--
+ERROR 42883 function show_trgm(unknown) does not exist [position 8]
+
+=== #60 (line 63)
+DROP TABLE tg_t;
+--
+tag: DROP TABLE

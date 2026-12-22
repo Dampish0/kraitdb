@@ -102,6 +102,11 @@ fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(s.as_bytes());
             }
+            Value::Citext(s) => {
+                out.push(35);
+                out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(s.as_bytes());
+            }
             // New tags share a length prefix. Tag 7 remains the legacy decimal.
             other => {
                 let tag = match types::type_of(other) {
@@ -217,6 +222,10 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                 let n = input.word()? as usize;
                 let text = String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?;
                 if tag == 8 { Value::Bpchar(text) } else { Value::Text(text) }
+            }
+            35 => {
+                let n = input.word()? as usize;
+                Value::Citext(String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?)
             }
             7 => {
                 let mut raw = [0; 16];

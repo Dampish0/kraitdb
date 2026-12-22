@@ -91,6 +91,8 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
                 let text = if col.ty == Type::Bpchar { s.trim_end_matches(' ') } else { s.as_str() };
                 bytes_key(&mut out, text.as_bytes());
             }
+            // Folded, so that a unique index ignores case as `=` does.
+            (Type::Citext, Value::Citext(s)) => bytes_key(&mut out, s.to_ascii_lowercase().as_bytes()),
             (Type::Named(id),Value::Enum(oid,rank,_)) if id == *oid => out.extend_from_slice(&rank.to_be_bytes()),
             (Type::Numeric, Value::Number(n)) => out.extend_from_slice(&n.key()),
             (ty, Value::Temporal(t)) if ty == types::type_of(value) => out.extend_from_slice(&t.key()),

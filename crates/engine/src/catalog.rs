@@ -157,6 +157,11 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
             out.extend_from_slice(&(text.len() as u64).to_be_bytes());
             out.extend_from_slice(text.as_bytes());
         }
+        Value::Citext(s) => {
+            out.push(4);
+            out.extend_from_slice(&(s.len() as u64).to_be_bytes());
+            out.extend(s.bytes().map(|b| b.to_ascii_lowercase()));
+        }
         Value::Text(s) => {
             out.push(4);
             out.extend_from_slice(&(s.len() as u64).to_be_bytes());

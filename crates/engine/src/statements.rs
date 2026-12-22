@@ -12,6 +12,12 @@ fn hinted(mut e: SqlError, hint: &str) -> SqlError {
 impl Engine {
     pub fn extension_installed(&self, name: &str) -> bool { self.objects.statistics.extensions.contains_key(name) }
 
+    /// The installed extensions that add index operator classes.
+    pub(super) fn class_extensions(&self) -> crate::methods::Installed {
+        crate::methods::Installed { btree_gist: self.extension_installed("btree_gist"),
+            citext: self.extension_installed("citext"), trgm: self.extension_installed("pg_trgm") }
+    }
+
     /// Whether the statement table is collecting.
     pub fn statements_active(&self) -> bool {
         self.extension_installed(NAME) && self.settings.value("pg_stat_statements.track") != Some("none")
@@ -54,7 +60,7 @@ impl Engine {
                 }
                 return Err(SqlError::new("42710", format!("extension \"{}\" already exists", name)));
             }
-            let Some(&(_, version, trusted)) = AVAILABLE.iter().find(|a| a.0 == name) else {
+            let Some(&(_, version, trusted, _)) = AVAILABLE.iter().find(|a| a.0 == name) else {
                 return Err(hinted(SqlError::new("0A000", format!("extension \"{}\" is not available", name))
                     .with_detail(format!("Could not open extension control file \"/usr/share/postgresql/17/extension/{}.control\": No such file or directory.", name)),
                     "The extension must first be installed on the system where PostgreSQL is running."));
@@ -88,42 +94,26 @@ impl Engine {
                     None => return Err(SqlError::new("42704", format!("extension \"{}\" does not exist", name))),
                 }
             }
+            let mut uses = Vec::new();
             for (name, _) in &doomed {
                 // Every extension belongs to the bootstrap superuser.
                 if !self.superuser() {
                     return Err(SqlError::new("42501", format!("must be owner of extension {}", name)));
                 }
-                // Indexes and exclusion constraints on btree_gist's classes depend on it.
-                let mut uses: Vec<(u32, String)> = Vec::new();
-                for t in self.tables.values().filter(|_| name == "btree_gist") {
-                    for x in &t.indexes {
-                        let Some(class) = x.extra.access.as_deref().and_then(methods::btree_gist_class) else { continue };
-                        let what = if x.extra.options.exclude { format!("constraint {} on table {}", x.spec.name, t.name) }
-                            else { format!("index {}", x.spec.name) };
-                        uses.push((x.oid, format!("{} depends on operator class {} for access method gist", what, class)));
-                    }
-                }
-                uses.sort();
-                if !uses.is_empty() {
-                    if !cascade {
-                        return Err(hinted(SqlError::new("2BP01", format!("cannot drop extension {} because other objects depend on it", name))
-                            .with_detail(uses.iter().map(|u| u.1.as_str()).collect::<Vec<_>>().join("\n")),
-                            "Use DROP ... CASCADE to drop the dependent objects too."));
-                    }
-                    return Err(SqlError::new("0A000", format!("DROP EXTENSION {} CASCADE of dependent indexes is not supported; drop them first", name)));
-                }
-                // User views reading the extension's views depend on it.
-                let mut users: Vec<String> = self.tables.values()
-                    .filter(|t| t.oid >= 16384 && t.view.as_ref().map_or(false, |v| v.source.to_ascii_lowercase().contains(name.as_str())))
-                    .map(|t| format!("{} {}", t.kind(), t.name)).collect();
-                users.sort();
-                if users.is_empty() { continue; }
+                uses.extend(self.extension_dependents(name));
+            }
+            if !uses.is_empty() {
+                let what = match doomed.as_slice() {
+                    [(name, _)] => format!("extension {}", name),
+                    _ => "desired object(s)".to_string(),
+                };
                 if !cascade {
-                    return Err(hinted(SqlError::new("2BP01", format!("cannot drop extension {} because other objects depend on it", name))
-                        .with_detail(users.iter().map(|u| format!("{} depends on view {}", u, name)).collect::<Vec<_>>().join("\n")),
+                    let subject = if doomed.len() == 1 { "it" } else { "them" };
+                    return Err(hinted(SqlError::new("2BP01", format!("cannot drop {} because other objects depend on {}", what, subject))
+                        .with_detail(uses.join("\n")),
                         "Use DROP ... CASCADE to drop the dependent objects too."));
                 }
-                return Err(SqlError::new("0A000", format!("DROP EXTENSION {} CASCADE of dependent views is not supported; drop {} first", name, users.join(", "))));
+                return Err(SqlError::new("0A000", format!("DROP EXTENSION CASCADE of dependent objects is not supported; drop them first: {}", uses.join(", "))));
             }
             for (name, id) in doomed {
                 self.tx_mut()?.catalog_delete(id)?;
