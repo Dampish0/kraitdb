@@ -69,8 +69,11 @@ const INDEX_VERSION: u8 = 1;
 const TRAILER_VERSION: u8 = 1;
 const UNLOGGED: u8 = 1;
 const CLUSTERED: u8 = 2;
-/// A partitioned table or a partition.
+/// A partitioned table or a partition, or a table of an inheritance tree.
 const PARTITIONED: u8 = 4;
+/// Starts the part of a table that inherits or is inherited from, where
+/// a partitioned table has 1 and a partition 0.
+const HEIRS: u8 = 2;
 /// Storage parameters.
 const OPTIONS: u8 = 8;
 const REPLICA: u8 = 16;
@@ -297,7 +300,7 @@ impl Table {
         let columns: Vec<_> = self.columns.iter().enumerate().filter(|(_,c)| c.collation != 0).collect();
         let keys: Vec<_> = self.indexes.iter().flat_map(|x| x.extra.collations.iter().map(move |(&k,&c)| (x.oid,k,c))).collect();
         let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 } |
-            if self.part.key.is_some() || self.part.parent.is_some() { PARTITIONED } else { 0 } |
+            if self.part.plain() { 0 } else { PARTITIONED } |
             if self.settings.options.is_empty() { 0 } else { OPTIONS } | if self.settings.replica == Replica::Default { 0 } else { REPLICA } |
             if self.columns.iter().any(|c| c.physical != Physical::default()) || self.rules.iter().any(|r| r.alone) { DETAILS } else { 0 } |
             if columns.is_empty() && keys.is_empty() { 0 } else { COLLATED };
@@ -341,7 +344,21 @@ struct Writer(Vec<u8>);
 
 impl Writer {
     /// The partition key, the bound, and which index each index belongs to.
+    /// A table of an inheritance tree has a 2 and its own part in place of
+    /// the key and the bound.
     fn part(&mut self, t: &Table) -> Result<(), SqlError> {
+        if !t.part.inherits.is_empty() || t.part.heirs {
+            self.0.push(HEIRS);
+            self.short(t.part.inherits.len())?;
+            for &oid in &t.part.inherits { self.oid(oid); }
+            for names in [&t.part.handed,&t.part.rules] {
+                self.short(names.len())?;
+                for name in names { self.text(name)?; }
+            }
+            self.flag(t.part.heirs);
+            for x in &t.indexes { self.text(x.extra.parent.as_deref().unwrap_or(""))?; }
+            return Ok(());
+        }
         self.flag(t.part.key.is_some());
         if let Some(key) = &t.part.key {
             self.0.push(match key.strategy { sql::Strategy::Range => 0, sql::Strategy::List => 1, sql::Strategy::Hash => 2 });
@@ -905,7 +922,14 @@ impl<'a> Reader<'a> {
 
     fn part(&mut self, t: &Table, indexes: &mut [Index]) -> Result<Part, SqlError> {
         let mut part = Part::default();
-        if self.flag()? {
+        let kind = self.byte()?;
+        if kind == HEIRS {
+            for _ in 0..self.short()? { part.inherits.push(self.word()?); }
+            for _ in 0..self.short()? { part.handed.insert(self.text()?); }
+            for _ in 0..self.short()? { part.rules.insert(self.text()?); }
+            part.heirs = self.flag()?;
+        } else if kind > 1 { return Err(invalid()); }
+        if kind == 1 {
             let strategy = match self.byte()? {
                 0 => sql::Strategy::Range, 1 => sql::Strategy::List, 2 => sql::Strategy::Hash, _ => return Err(invalid()),
             };
@@ -923,7 +947,7 @@ impl<'a> Reader<'a> {
             }
             part.key = Some(Key { strategy,parts });
         }
-        if self.flag()? {
+        if kind != HEIRS && self.flag()? {
             let parent = self.word()?;
             let span = match self.byte()? {
                 0 => Span::Default,

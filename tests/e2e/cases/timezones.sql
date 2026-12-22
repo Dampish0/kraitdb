@@ -117,3 +117,15 @@ SELECT '10:00'::time - '09:30'::time, '10:00'::time - '1 hour'::interval, '10:00
 SELECT extract(hour FROM '10:20'::time), date_part('minute', '10:20'::time), '10:00'::time * 2, pg_typeof('10:00'::time * 2), justify_hours('10:00'::time);
 SELECT v FROM (VALUES ('10:00'::time), ('2 hours'::interval)) AS t (v) ORDER BY v;
 SELECT max(v) FROM (SELECT '10:00'::time AS v UNION ALL SELECT '11:00+00'::timetz) AS t;
+select '10:00+02'::timetz + '1 hour'::interval, '10:00+02'::timetz - '11 hour'::interval, interval '3 h' + '23:00-01'::timetz, pg_typeof(date '2024-01-02' + '10:00+02'::timetz), '10:00+02'::timetz + date '2024-01-02' = timestamptz '2024-01-02 08:00+00';
+select date '2024-01-02' - time '10:00', timestamp '2024-01-02' - time '10:00', time '10:00' + timestamp '2024-01-02', time '10:00' / 2, 2 * time '10:00', interval '1 h' - time '10:00', time '10:00' + '11:00+01'::timetz, '11:00+01'::timetz - time '10:00';
+select '11:00+01'::timetz - '10:00+01'::timetz;
+select '11:00+01'::timetz + '10:00+01'::timetz;
+select time '10:00' * time '10:00';
+select time '10:00' + 1;
+select interval '1 h' + time '10:00', time '10:00' * '2', time '10:00' + '1 h', timestamp '2024-01-02' + '1 day', time '10:00' - '1:00';
+select h::bit(5), h::bit(2), v::varbit(2), v::varbit(9) from (values (b'101', '1101'::varbit)) as t (h, v);
+select time '10:00' - '1:00', '10:00' - time '1:00', timetz '10:00+02' - '1:00', interval '1 h' - '1 min', '1 h' - interval '1 min', interval '1 h' + '10:00';
+select timestamp '2024-01-02' - '2024-01-01', '2024-01-02' - timestamp '2024-01-01', date '2024-01-02' - '2024-01-01', '2024-01-02' - date '2024-01-01';
+select '1 h' - timetz '10:00';
+select date '2024-01-02' + '1 day';

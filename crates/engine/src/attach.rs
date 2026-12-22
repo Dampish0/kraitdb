@@ -45,7 +45,7 @@ fn alike(a: &Index, b: &Index) -> bool {
 
 impl Engine {
     /// The name that finds a table whatever the search path is.
-    fn table_name(&self, t: &Table) -> QualifiedName {
+    pub(super) fn table_name(&self, t: &Table) -> QualifiedName {
         QualifiedName { name:t.name.clone(),schema:Some(self.space_name(t.schema).to_string()),position:0 }
     }
 
@@ -169,7 +169,7 @@ impl Engine {
             if c.identity.is_some() { return Err(SqlError::new("0A000","identity columns are not supported on partitions".to_string())); }
             if let Some(e) = &c.generated {
                 if col.generated.is_none() {
-                    let mut e = SqlError::new("42P16",format!("child column \"{}\" specifies generation expression",col.name));
+                    let mut e = SqlError::new("42611",format!("child column \"{}\" specifies generation expression",col.name));
                     e.hint = Some("A child table column cannot be generated unless its parent column is.".to_string());
                     return Err(e);
                 }
@@ -177,7 +177,7 @@ impl Engine {
             }
             if let Some(e) = &c.default {
                 if col.generated.is_some() {
-                    return Err(SqlError::new("42P16",format!("column \"{}\" inherits from generated column but specifies default",col.name)));
+                    return Err(SqlError::new("42611",format!("column \"{}\" inherits from generated column but specifies default",col.name)));
                 }
                 col.default = Some(e.clone());
                 col.identity = None;
@@ -195,7 +195,7 @@ impl Engine {
         let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
         let mut table = Table { unlogged:s.unlogged,generated:Vec::new(),rules:Vec::new(),view:None,schema,
             owner:self.sec().name(self.uid()).to_string(),comments:BTreeMap::new(),key_name:None,name,oid,columns,
-            primary_key:Vec::new(),indexes:Vec::new(),part:Part { key:None,parent:Some((parent.oid,span)) },
+            primary_key:Vec::new(),indexes:Vec::new(),part:Part { parent:Some((parent.oid,span)),..Default::default() },
             settings:Settings { options:parameters::heap(&s.parameters)?,..Default::default() } };
         self.settle_generated(&mut table)?;
         table.bind_generated()?;
@@ -258,6 +258,9 @@ impl Engine {
                 .with_detail(format!("This operation is not supported for {}s.",child.kind())));
         }
         if child.part.parent.is_some() { return Err(SqlError::new("42809",format!("\"{}\" is already a partition",child.name))); }
+        if !child.part.inherits.is_empty() { return Err(SqlError::new("42809","cannot attach inheritance child as partition".to_string())); }
+        if !self.heirs(&child).is_empty() { return Err(SqlError::new("42809","cannot attach inheritance parent as partition".to_string())); }
+        child.part.heirs = false;
         if child.oid == parent.oid || self.above(parent).iter().any(|t| t.oid == child.oid) {
             return Err(SqlError::new("42P07","circular inheritance not allowed".to_string())
                 .with_detail(format!("\"{}\" is already a child of \"{}\".",parent.name,child.name)));
@@ -399,7 +402,10 @@ impl Engine {
             return if let Alter::Attach(child,bound) = action { self.attach_partition(&t,child,bound) }
                 else if let Alter::Detach(child,concurrently) = action { self.detach_partition(&t,child,*concurrently) } else { Err(no_transaction()) };
         }
-        if t.part.key.is_none() && t.part.parent.is_none() { return self.alter_one(name,action,owner); }
+        if let Alter::Inherit(_) | Alter::NoInherit(_) = action { self.alter_kind(name,action)?; }
+        if t.part.key.is_none() && t.part.parent.is_none() || matches!(action,Alter::Inherit(_) | Alter::NoInherit(_)) {
+            return if self.has_kin(&t,action) { self.alter_heirs(name,&t,action,owner,only) } else { self.alter_one(name,action,owner) };
+        }
         if owner { self.require_owner(t.oid,"table",&t.name)?; }
         if !below { self.guard_inherited(&t,action)?; }
         let children: Vec<QualifiedName> = self.partitions(&t).into_iter().map(|c| self.table_name(c)).collect();
@@ -612,7 +618,7 @@ impl Engine {
             let Some(t) = self.tables.get(&namespace::key(self.resolve_schema(name),&name.name)) else { all.push(name.clone()); continue; };
             if seen.insert(t.oid) { all.push(name.clone()); }
             if only(n) { continue; }
-            for part in self.tree(t).into_iter().skip(1) {
+            for part in self.below(t,false).into_iter().skip(1) {
                 if seen.insert(part.oid) { all.push(self.table_name(part)); }
             }
         }

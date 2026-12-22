@@ -112,8 +112,8 @@ Input is bounded to 128 bytes. Exotic field permutations and malformed token
 diagnostics are outside the subset. The precision of `time(p)`,
 `timestamp(p)` and `interval(p)` rounds the value; above 6 it counts as 6,
 without PostgreSQL's warning.
-For ambiguous month/day overflow PostgreSQL also suggests a different datestyle.
-SqlError currently has no hint slot.
+For ambiguous month/day overflow the error has PostgreSQL's hint about a
+different datestyle.
 
 ## Operations
 

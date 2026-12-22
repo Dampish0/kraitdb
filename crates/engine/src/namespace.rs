@@ -35,7 +35,7 @@ pub(super) fn allow(id: u32) -> Result<(),SqlError> {
     Ok(())
 }
 
-fn missing(name: &str) -> SqlError {
+pub(super) fn missing(name: &str) -> SqlError {
     SqlError::new("3F000",format!("schema \"{}\" does not exist",name))
 }
 
@@ -213,6 +213,11 @@ impl Engine {
                 for (oid,label,ids) in labels {
                     if !under.contains(&oid) { found.add(label,&on); }
                     for f in self.dependents_of(&ids,&gone)? { found.add(f.label,&f.on); }
+                }
+                for t in &members {
+                    for c in self.heirs(t).into_iter().filter(|c| c.schema != id) {
+                        found.add(format!("table {}",self.reg_name(2205,c.oid)),&format!("table {}",self.reg_name(2205,t.oid)));
+                    }
                 }
                 found.finish(cascade,Some(&format!("schema {}",name)),&mut result)?;
                 let ids: Vec<u32> = sequences.iter().map(|s| s.id).chain(functions.iter().chain(&types).copied()).collect();

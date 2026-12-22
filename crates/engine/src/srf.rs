@@ -20,7 +20,7 @@ pub fn supported(name: &str) -> bool {
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
         "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" | "pg_partition_tree"
-        | "pg_event_trigger_ddl_commands" | "pg_event_trigger_dropped_objects")
+        | "pg_event_trigger_ddl_commands" | "pg_event_trigger_dropped_objects" | "pg_prepared_xact")
         || crate::search::supported(name) || crate::hstore_ext::SETS.contains(&name)
 }
 
@@ -156,6 +156,8 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("pg_event_trigger_dropped_objects",0) => (vec![],vec![("classid",Int8),("objid",Int8),("objsubid",Int4),
             ("original",Bool),("normal",Bool),("is_temporary",Bool),("object_type",Text),("schema_name",Text),
             ("object_name",Text),("object_identity",Text),("address_names",Array(25)),("address_args",Array(25))]),
+        ("pg_prepared_xact",0) => (vec![],vec![("transaction",Int8),("gid",Text),("prepared",Timestamptz),
+            ("ownerid",Int8),("dbid",Int8)]),
         ("pg_partition_ancestors",1) => (vec![Int8],vec![("relid",Int8)]),
         ("pg_partition_tree",1) => (vec![Int8],vec![("relid",Int8),("parentrelid",Int8),("isleaf",Bool),("level",Int4)]),
         ("aclexplode",1) => (vec![Array(25)],vec![("grantor",Int8),("grantee",Int8),("privilege_type",Text),("is_grantable",Bool)]),
@@ -277,6 +279,7 @@ impl Function {
                 vec![Int8(i64::from(o)),parent.map_or(Null,|p| Int8(i64::from(p))),Bool(leaf),Int4(level)]).collect(),
             ("pg_event_trigger_ddl_commands",_) => db.event_command_rows()?,
             ("pg_event_trigger_dropped_objects",_) => db.event_dropped_rows()?,
+            ("pg_prepared_xact",_) => db.prepared_rows()?,
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => series(db,&args)?,
             ("unnest",[TsVector(_)]) => crate::search::rows(db,name,&args)?,

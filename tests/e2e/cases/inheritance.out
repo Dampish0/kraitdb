@@ -1,0 +1,1146 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE SCHEMA inh;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+SET search_path = inh;
+--
+tag: SET
+
+=== #3 (line 5)
+SET client_min_messages = notice;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE cities (name text, population int DEFAULT 10 CHECK (population > 0), elevation int NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+CREATE TABLE capitals (state char(2)) INHERITS (cities);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+INSERT INTO cities VALUES ('Las Vegas', 1000, 2174), ('Mariposa', 1200, 1953);
+--
+tag: INSERT 0 2
+
+=== #7 (line 9)
+INSERT INTO capitals VALUES ('Madison', 200, 845, 'WI');
+--
+tag: INSERT 0 1
+
+=== #8 (line 10)
+INSERT INTO capitals (name, elevation, state) VALUES ('Tiny', 5, 'XX');
+--
+tag: INSERT 0 1
+
+=== #9 (line 11)
+INSERT INTO capitals VALUES ('Bad', 0, 1, 'YY');
+--
+ERROR 23514 new row for relation "capitals" violates check constraint "cities_population_check"
+
+=== #10 (line 12)
+INSERT INTO capitals VALUES ('Bad', 1, NULL, 'YY');
+--
+ERROR 23502 null value in column "elevation" of relation "capitals" violates not-null constraint
+
+=== #11 (line 13)
+SELECT * FROM cities ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23)
+row: Las Vegas | 1000 | 2174
+row: Madison | 200 | 845
+row: Mariposa | 1200 | 1953
+row: Tiny | 10 | 5
+tag: SELECT 4
+
+=== #12 (line 14)
+SELECT * FROM cities* ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23)
+row: Las Vegas | 1000 | 2174
+row: Madison | 200 | 845
+row: Mariposa | 1200 | 1953
+row: Tiny | 10 | 5
+tag: SELECT 4
+
+=== #13 (line 15)
+SELECT * FROM ONLY cities ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23)
+row: Las Vegas | 1000 | 2174
+row: Mariposa | 1200 | 1953
+tag: SELECT 2
+
+=== #14 (line 16)
+SELECT * FROM capitals ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | state (bpchar 1042)
+row: Madison | 200 | 845 | WI
+row: Tiny | 10 | 5 | XX
+tag: SELECT 2
+
+=== #15 (line 17)
+SELECT name, tableoid::regclass FROM cities WHERE elevation > 800 ORDER BY name;
+--
+columns: name (text 25) | tableoid (? 2205)
+row: Las Vegas | cities
+row: Madison | capitals
+row: Mariposa | cities
+tag: SELECT 3
+
+=== #16 (line 18)
+SELECT count(*), sum(population) FROM cities;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 4 | 2410
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT c.name, k.state FROM cities c LEFT JOIN capitals k ON k.name = c.name ORDER BY 1;
+--
+columns: name (text 25) | state (bpchar 1042)
+row: Las Vegas | NULL
+row: Madison | WI
+row: Mariposa | NULL
+row: Tiny | XX
+tag: SELECT 4
+
+=== #18 (line 20)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'capitals'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: name | 1 | f
+row: population | 1 | f
+row: elevation | 1 | f
+row: state | 0 | t
+tag: SELECT 4
+
+=== #19 (line 21)
+SELECT conname, coninhcount, conislocal FROM pg_constraint WHERE conrelid = 'capitals'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | coninhcount (int2 21) | conislocal (bool 16)
+row: cities_population_check | 1 | f
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT inhrelid::regclass, inhparent::regclass, inhseqno, inhdetachpending FROM pg_inherits WHERE inhparent = 'cities'::regclass;
+--
+columns: inhrelid (? 2205) | inhparent (? 2205) | inhseqno (int4 23) | inhdetachpending (bool 16)
+row: capitals | cities | 1 | f
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT relname, relhassubclass, relispartition, relkind FROM pg_class WHERE relnamespace = 'inh'::regnamespace ORDER BY 1;
+--
+columns: relname (name 19) | relhassubclass (bool 16) | relispartition (bool 16) | relkind (char 18)
+row: capitals | f | f | r
+row: cities | t | f | r
+tag: SELECT 2
+
+=== #22 (line 25)
+UPDATE cities SET population = population + 1 WHERE elevation < 1000 RETURNING name, population, tableoid::regclass;
+--
+columns: name (text 25) | population (int4 23) | tableoid (? 2205)
+row: Madison | 201 | capitals
+row: Tiny | 11 | capitals
+tag: UPDATE 2
+
+=== #23 (line 26)
+UPDATE ONLY cities SET population = 7 WHERE name = 'Mariposa' RETURNING *;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23)
+row: Mariposa | 7 | 1953
+tag: UPDATE 1
+
+=== #24 (line 27)
+SELECT * FROM capitals ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | state (bpchar 1042)
+row: Madison | 201 | 845 | WI
+row: Tiny | 11 | 5 | XX
+tag: SELECT 2
+
+=== #25 (line 28)
+UPDATE cities SET state = 'ZZ';
+--
+ERROR 42703 column "state" of relation "cities" does not exist [position 19]
+
+=== #26 (line 29)
+UPDATE cities SET elevation = NULL WHERE name = 'Tiny';
+--
+ERROR 23502 null value in column "elevation" of relation "capitals" violates not-null constraint
+
+=== #27 (line 30)
+UPDATE cities SET population = -1 WHERE name = 'Tiny';
+--
+ERROR 23514 new row for relation "capitals" violates check constraint "cities_population_check"
+
+=== #28 (line 31)
+DELETE FROM cities WHERE name = 'Tiny' RETURNING *, tableoid::regclass;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | tableoid (? 2205)
+row: Tiny | 11 | 5 | capitals
+tag: DELETE 1
+
+=== #29 (line 32)
+DELETE FROM ONLY cities WHERE name = 'Madison';
+--
+tag: DELETE 0
+
+=== #30 (line 33)
+SELECT count(*) FROM capitals;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #31 (line 34)
+INSERT INTO cities VALUES ('Reno', 50, 1373) RETURNING tableoid::regclass, *;
+--
+columns: tableoid (? 2205) | name (text 25) | population (int4 23) | elevation (int4 23)
+row: cities | Reno | 50 | 1373
+tag: INSERT 0 1
+
+=== #32 (line 36)
+CREATE TABLE a (x int, y text DEFAULT 'a');
+--
+tag: CREATE TABLE
+
+=== #33 (line 37)
+CREATE TABLE b (y text DEFAULT 'b', z numeric(5,2));
+--
+tag: CREATE TABLE
+
+=== #34 (line 38)
+CREATE TABLE ab () INHERITS (a, b);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "y"
+ERROR 42611 column "y" inherits conflicting default values
+
+=== #35 (line 39)
+CREATE TABLE ab (y text DEFAULT 'ab', w int) INHERITS (a, b);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "y"
+notice: NOTICE 00000 moving and merging column "y" with inherited definition
+tag: CREATE TABLE
+
+=== #36 (line 40)
+CREATE TABLE abc (z numeric(5,2) NOT NULL, extra text) INHERITS (ab);
+--
+notice: NOTICE 00000 moving and merging column "z" with inherited definition
+tag: CREATE TABLE
+
+=== #37 (line 41)
+INSERT INTO a VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #38 (line 42)
+INSERT INTO b VALUES (DEFAULT, 2.345);
+--
+tag: INSERT 0 1
+
+=== #39 (line 43)
+INSERT INTO ab (x, z, w) VALUES (3, 4, 5);
+--
+tag: INSERT 0 1
+
+=== #40 (line 44)
+INSERT INTO abc (x, z, extra) VALUES (6, 7, 'eight');
+--
+tag: INSERT 0 1
+
+=== #41 (line 45)
+SELECT * FROM a ORDER BY x;
+--
+columns: x (int4 23) | y (text 25)
+row: 1 | a
+row: 3 | ab
+row: 6 | ab
+tag: SELECT 3
+
+=== #42 (line 46)
+SELECT * FROM b ORDER BY z;
+--
+columns: y (text 25) | z (numeric 1700)
+row: b | 2.35
+row: ab | 4.00
+row: ab | 7.00
+tag: SELECT 3
+
+=== #43 (line 47)
+SELECT * FROM ab ORDER BY x;
+--
+columns: x (int4 23) | y (text 25) | z (numeric 1700) | w (int4 23)
+row: 3 | ab | 4.00 | 5
+row: 6 | ab | 7.00 | NULL
+tag: SELECT 2
+
+=== #44 (line 48)
+SELECT * FROM abc;
+--
+columns: x (int4 23) | y (text 25) | z (numeric 1700) | w (int4 23) | extra (text 25)
+row: 6 | ab | 7.00 | NULL | eight
+tag: SELECT 1
+
+=== #45 (line 49)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'ab'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: x | 1 | f
+row: y | 2 | t
+row: z | 1 | f
+row: w | 0 | t
+tag: SELECT 4
+
+=== #46 (line 50)
+SELECT attname, attinhcount, attislocal, attnotnull FROM pg_attribute WHERE attrelid = 'abc'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16) | attnotnull (bool 16)
+row: x | 1 | f | f
+row: y | 1 | f | f
+row: z | 1 | t | t
+row: w | 1 | f | f
+row: extra | 0 | t | f
+tag: SELECT 5
+
+=== #47 (line 51)
+SELECT inhrelid::regclass, inhparent::regclass, inhseqno FROM pg_inherits WHERE inhrelid IN ('ab'::regclass, 'abc'::regclass) ORDER BY 1, 3;
+--
+columns: inhrelid (? 2205) | inhparent (? 2205) | inhseqno (int4 23)
+row: ab | a | 1
+row: ab | b | 2
+row: abc | ab | 1
+tag: SELECT 3
+
+=== #48 (line 52)
+UPDATE b SET z = z + 1, y = y || '!' RETURNING *;
+--
+columns: y (text 25) | z (numeric 1700)
+row: b! | 3.35
+row: ab! | 5.00
+row: ab! | 8.00
+tag: UPDATE 3
+
+=== #49 (line 53)
+SELECT * FROM abc;
+--
+columns: x (int4 23) | y (text 25) | z (numeric 1700) | w (int4 23) | extra (text 25)
+row: 6 | ab! | 8.00 | NULL | eight
+tag: SELECT 1
+
+=== #50 (line 54)
+DELETE FROM b WHERE z > 7 RETURNING y, z;
+--
+columns: y (text 25) | z (numeric 1700)
+row: ab! | 8.00
+tag: DELETE 1
+
+=== #51 (line 55)
+SELECT count(*) FROM a;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #52 (line 57)
+CREATE TABLE bad (x text) INHERITS (a);
+--
+notice: NOTICE 00000 merging column "x" with inherited definition
+ERROR 42804 column "x" has a type conflict
+
+=== #53 (line 58)
+CREATE TABLE bad (x bigint) INHERITS (a);
+--
+notice: NOTICE 00000 merging column "x" with inherited definition
+ERROR 42804 column "x" has a type conflict
+
+=== #54 (line 59)
+CREATE TABLE t1 (x text);
+--
+tag: CREATE TABLE
+
+=== #55 (line 60)
+CREATE TABLE bad () INHERITS (a, t1);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "x"
+ERROR 42804 inherited column "x" has a type conflict
+
+=== #56 (line 61)
+CREATE TABLE bad () INHERITS (a, a);
+--
+ERROR 42P07 relation "a" would be inherited from more than once
+
+=== #57 (line 62)
+CREATE TABLE bad () INHERITS (nothing);
+--
+ERROR 42P01 relation "nothing" does not exist
+
+=== #58 (line 63)
+CREATE VIEW v AS SELECT * FROM a;
+--
+tag: CREATE VIEW
+
+=== #59 (line 64)
+CREATE TABLE bad () INHERITS (v);
+--
+ERROR 42809 inherited relation "v" is not a table or foreign table
+
+=== #60 (line 65)
+CREATE TABLE parted (x int) PARTITION BY LIST (x);
+--
+tag: CREATE TABLE
+
+=== #61 (line 66)
+CREATE TABLE parted1 PARTITION OF parted FOR VALUES IN (1);
+--
+tag: CREATE TABLE
+
+=== #62 (line 67)
+CREATE TABLE bad () INHERITS (parted);
+--
+ERROR 42809 cannot inherit from partitioned table "parted"
+
+=== #63 (line 68)
+CREATE TABLE bad () INHERITS (parted1);
+--
+ERROR 42809 cannot inherit from partition "parted1"
+
+=== #64 (line 69)
+CREATE TABLE bad (x int) INHERITS (a) PARTITION BY LIST (x);
+--
+ERROR 42P17 cannot create partitioned table as inheritance child
+
+=== #65 (line 70)
+CREATE TABLE d1 (q int DEFAULT 1);
+--
+tag: CREATE TABLE
+
+=== #66 (line 71)
+CREATE TABLE d2 (q int DEFAULT 2);
+--
+tag: CREATE TABLE
+
+=== #67 (line 72)
+CREATE TABLE bad () INHERITS (d1, d2);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "q"
+ERROR 42611 column "q" inherits conflicting default values
+
+=== #68 (line 73)
+CREATE TABLE good (q int DEFAULT 3) INHERITS (d1, d2);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "q"
+notice: NOTICE 00000 merging column "q" with inherited definition
+tag: CREATE TABLE
+
+=== #69 (line 74)
+INSERT INTO good DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #70 (line 75)
+SELECT * FROM d1;
+--
+columns: q (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #71 (line 76)
+CREATE TABLE n1 (q varchar(5));
+--
+tag: CREATE TABLE
+
+=== #72 (line 77)
+CREATE TABLE bad (q varchar(6)) INHERITS (n1);
+--
+notice: NOTICE 00000 merging column "q" with inherited definition
+ERROR 42804 column "q" has a type conflict
+
+=== #73 (line 79)
+ALTER TABLE cities ADD COLUMN mayor text DEFAULT 'none';
+--
+tag: ALTER TABLE
+
+=== #74 (line 80)
+SELECT * FROM capitals;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | state (bpchar 1042) | mayor (text 25)
+row: Madison | 201 | 845 | WI | none
+tag: SELECT 1
+
+=== #75 (line 81)
+SELECT * FROM cities ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | mayor (text 25)
+row: Las Vegas | 1000 | 2174 | none
+row: Madison | 201 | 845 | none
+row: Mariposa | 7 | 1953 | none
+row: Reno | 50 | 1373 | none
+tag: SELECT 4
+
+=== #76 (line 82)
+ALTER TABLE ONLY cities ADD COLUMN nope int;
+--
+ERROR 42P16 column must be added to child tables too
+
+=== #77 (line 83)
+ALTER TABLE cities RENAME COLUMN mayor TO boss;
+--
+tag: ALTER TABLE
+
+=== #78 (line 84)
+ALTER TABLE ONLY cities RENAME COLUMN boss TO chief;
+--
+ERROR 42P16 inherited column "boss" must be renamed in child tables too
+
+=== #79 (line 85)
+ALTER TABLE capitals RENAME COLUMN boss TO chief;
+--
+ERROR 42P16 cannot rename inherited column "boss"
+
+=== #80 (line 86)
+ALTER TABLE capitals DROP COLUMN boss;
+--
+ERROR 42P16 cannot drop inherited column "boss"
+
+=== #81 (line 87)
+ALTER TABLE capitals ALTER COLUMN boss TYPE varchar(10);
+--
+ERROR 42P16 cannot alter inherited column "boss"
+
+=== #82 (line 88)
+ALTER TABLE cities ALTER COLUMN boss TYPE varchar(10);
+--
+tag: ALTER TABLE
+
+=== #83 (line 89)
+ALTER TABLE ONLY cities ALTER COLUMN boss TYPE text;
+--
+ERROR 42P16 type of inherited column "boss" must be changed in child tables too
+
+=== #84 (line 90)
+SELECT attname, format_type(atttypid, atttypmod), attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'capitals'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25) | attinhcount (int2 21) | attislocal (bool 16)
+row: name | text | 1 | f
+row: population | integer | 1 | f
+row: elevation | integer | 1 | f
+row: state | character(2) | 0 | t
+row: boss | character varying(10) | 1 | f
+tag: SELECT 5
+
+=== #85 (line 91)
+UPDATE cities SET boss = lower(name) WHERE population > 100;
+--
+tag: UPDATE 2
+
+=== #86 (line 92)
+SELECT * FROM cities ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | boss (varchar 1043)
+row: Las Vegas | 1000 | 2174 | las vegas
+row: Madison | 201 | 845 | madison
+row: Mariposa | 7 | 1953 | none
+row: Reno | 50 | 1373 | none
+tag: SELECT 4
+
+=== #87 (line 93)
+ALTER TABLE cities ALTER COLUMN boss SET DEFAULT 'nobody';
+--
+tag: ALTER TABLE
+
+=== #88 (line 94)
+INSERT INTO capitals (name, elevation) VALUES ('Default', 1) RETURNING *;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | state (bpchar 1042) | boss (varchar 1043)
+row: Default | 10 | 1 | NULL | nobody
+tag: INSERT 0 1
+
+=== #89 (line 95)
+ALTER TABLE cities ALTER COLUMN boss SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #90 (line 96)
+ALTER TABLE cities ALTER COLUMN boss DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #91 (line 97)
+ALTER TABLE cities ADD CONSTRAINT high CHECK (elevation >= 1);
+--
+tag: ALTER TABLE
+
+=== #92 (line 98)
+INSERT INTO capitals (name, elevation) VALUES ('Low', 0);
+--
+ERROR 23514 new row for relation "capitals" violates check constraint "high"
+
+=== #93 (line 99)
+ALTER TABLE capitals DROP CONSTRAINT high;
+--
+ERROR 42P16 cannot drop inherited constraint "high" of relation "capitals"
+
+=== #94 (line 100)
+ALTER TABLE capitals RENAME CONSTRAINT high TO higher;
+--
+ERROR 42P16 cannot rename inherited constraint "high"
+
+=== #95 (line 101)
+ALTER TABLE ONLY cities RENAME CONSTRAINT high TO higher;
+--
+ERROR 42P16 inherited constraint "high" must be renamed in child tables too
+
+=== #96 (line 102)
+ALTER TABLE cities RENAME CONSTRAINT high TO higher;
+--
+tag: ALTER TABLE
+
+=== #97 (line 103)
+SELECT conrelid::regclass, conname, coninhcount, conislocal, connoinherit FROM pg_constraint WHERE connamespace = 'inh'::regnamespace AND conname LIKE 'hi%' ORDER BY 1;
+--
+columns: conrelid (? 2205) | conname (name 19) | coninhcount (int2 21) | conislocal (bool 16) | connoinherit (bool 16)
+row: cities | higher | 0 | t | f
+row: capitals | higher | 1 | f | f
+tag: SELECT 2
+
+=== #98 (line 104)
+ALTER TABLE ONLY cities ADD CONSTRAINT alone CHECK (elevation < 9000);
+--
+ERROR 42P16 constraint must be added to child tables too
+
+=== #99 (line 105)
+ALTER TABLE cities ADD CONSTRAINT mine CHECK (elevation < 9000) NO INHERIT;
+--
+tag: ALTER TABLE
+
+=== #100 (line 106)
+SELECT conrelid::regclass, conname, connoinherit FROM pg_constraint WHERE conname = 'mine';
+--
+columns: conrelid (? 2205) | conname (name 19) | connoinherit (bool 16)
+row: cities | mine | t
+tag: SELECT 1
+
+=== #101 (line 107)
+INSERT INTO capitals (name, elevation) VALUES ('High', 9500);
+--
+tag: INSERT 0 1
+
+=== #102 (line 108)
+ALTER TABLE cities DROP CONSTRAINT higher;
+--
+tag: ALTER TABLE
+
+=== #103 (line 109)
+SELECT count(*) FROM pg_constraint WHERE conname = 'higher';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #104 (line 110)
+ALTER TABLE cities DROP COLUMN boss;
+--
+tag: ALTER TABLE
+
+=== #105 (line 111)
+SELECT * FROM capitals ORDER BY name;
+--
+columns: name (text 25) | population (int4 23) | elevation (int4 23) | state (bpchar 1042)
+row: Default | 10 | 1 | NULL
+row: High | 10 | 9500 | NULL
+row: Madison | 201 | 845 | WI
+tag: SELECT 3
+
+=== #106 (line 112)
+DROP VIEW v;
+--
+tag: DROP VIEW
+
+=== #107 (line 113)
+ALTER TABLE ab DROP COLUMN y;
+--
+ERROR 42P16 cannot drop inherited column "y"
+
+=== #108 (line 114)
+ALTER TABLE a DROP COLUMN y;
+--
+tag: ALTER TABLE
+
+=== #109 (line 115)
+SELECT * FROM ab;
+--
+columns: x (int4 23) | y (text 25) | z (numeric 1700) | w (int4 23)
+row: 3 | ab! | 5.00 | 5
+tag: SELECT 1
+
+=== #110 (line 116)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'ab'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: x | 1 | f
+row: y | 1 | t
+row: z | 1 | f
+row: w | 0 | t
+tag: SELECT 4
+
+=== #111 (line 117)
+ALTER TABLE ONLY a DROP COLUMN x;
+--
+tag: ALTER TABLE
+
+=== #112 (line 118)
+SELECT * FROM a;
+--
+columns: (none)
+row: (none)
+row: (none)
+tag: SELECT 2
+
+=== #113 (line 119)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'ab'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: x | 0 | t
+row: y | 1 | t
+row: z | 1 | f
+row: w | 0 | t
+tag: SELECT 4
+
+=== #114 (line 121)
+CREATE TABLE p (id int NOT NULL, v text, CONSTRAINT pos CHECK (id > 0));
+--
+tag: CREATE TABLE
+
+=== #115 (line 122)
+CREATE TABLE c1 (extra int, v text, id int NOT NULL, CONSTRAINT pos CHECK (id > 0));
+--
+tag: CREATE TABLE
+
+=== #116 (line 123)
+CREATE TABLE c2 (id int NOT NULL);
+--
+tag: CREATE TABLE
+
+=== #117 (line 124)
+CREATE TABLE c3 (id int, v text);
+--
+tag: CREATE TABLE
+
+=== #118 (line 125)
+CREATE TABLE c4 (id bigint NOT NULL, v text);
+--
+tag: CREATE TABLE
+
+=== #119 (line 126)
+CREATE TABLE c5 (id int NOT NULL, v text);
+--
+tag: CREATE TABLE
+
+=== #120 (line 127)
+CREATE TABLE c6 (id int NOT NULL, v text, CONSTRAINT pos CHECK (id > 1));
+--
+tag: CREATE TABLE
+
+=== #121 (line 128)
+ALTER TABLE c1 INHERIT p;
+--
+tag: ALTER TABLE
+
+=== #122 (line 129)
+ALTER TABLE c1 INHERIT p;
+--
+ERROR 42P07 relation "p" would be inherited from more than once
+
+=== #123 (line 130)
+ALTER TABLE c2 INHERIT p;
+--
+ERROR 42804 child table is missing column "v"
+
+=== #124 (line 131)
+ALTER TABLE c3 INHERIT p;
+--
+ERROR 42804 column "id" in child table must be marked NOT NULL
+
+=== #125 (line 132)
+ALTER TABLE c4 INHERIT p;
+--
+ERROR 42804 child table "c4" has different type for column "id"
+
+=== #126 (line 133)
+ALTER TABLE c5 INHERIT p;
+--
+ERROR 42804 child table is missing constraint "pos"
+
+=== #127 (line 134)
+ALTER TABLE c6 INHERIT p;
+--
+ERROR 42804 child table "c6" has different definition for check constraint "pos"
+
+=== #128 (line 135)
+ALTER TABLE p INHERIT c1;
+--
+ERROR 42P07 circular inheritance not allowed
+
+=== #129 (line 136)
+ALTER TABLE p INHERIT p;
+--
+ERROR 42P07 circular inheritance not allowed
+
+=== #130 (line 137)
+ALTER TABLE c1 INHERIT nothing;
+--
+ERROR 42P01 relation "nothing" does not exist
+
+=== #131 (line 138)
+INSERT INTO p VALUES (1, 'p');
+--
+tag: INSERT 0 1
+
+=== #132 (line 139)
+INSERT INTO c1 VALUES (10, 'c', 2);
+--
+tag: INSERT 0 1
+
+=== #133 (line 140)
+CREATE INDEX ON c1 (id);
+--
+tag: CREATE INDEX
+
+=== #134 (line 141)
+CREATE UNIQUE INDEX ON p (id);
+--
+tag: CREATE INDEX
+
+=== #135 (line 142)
+SELECT * FROM p ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | p
+row: 2 | c
+tag: SELECT 2
+
+=== #136 (line 143)
+SELECT * FROM p WHERE id = 2;
+--
+columns: id (int4 23) | v (text 25)
+row: 2 | c
+tag: SELECT 1
+
+=== #137 (line 144)
+UPDATE p SET v = v || '+', id = id + 10 WHERE id = 2 RETURNING *;
+--
+columns: id (int4 23) | v (text 25)
+row: 12 | c+
+tag: UPDATE 1
+
+=== #138 (line 145)
+SELECT * FROM c1;
+--
+columns: extra (int4 23) | v (text 25) | id (int4 23)
+row: 10 | c+ | 12
+tag: SELECT 1
+
+=== #139 (line 146)
+SELECT tableoid::regclass, p.* FROM p WHERE id = 12 FOR UPDATE;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25)
+row: c1 | 12 | c+
+tag: SELECT 1
+
+=== #140 (line 147)
+SELECT attname, attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'c1'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | attinhcount (int2 21) | attislocal (bool 16)
+row: extra | 0 | t
+row: v | 1 | t
+row: id | 1 | t
+tag: SELECT 3
+
+=== #141 (line 148)
+SELECT conname, coninhcount, conislocal FROM pg_constraint WHERE conrelid = 'c1'::regclass AND contype = 'c';
+--
+columns: conname (name 19) | coninhcount (int2 21) | conislocal (bool 16)
+row: pos | 1 | t
+tag: SELECT 1
+
+=== #142 (line 149)
+ALTER TABLE c1 DROP COLUMN v;
+--
+ERROR 42P16 cannot drop inherited column "v"
+
+=== #143 (line 150)
+ALTER TABLE c1 NO INHERIT p;
+--
+tag: ALTER TABLE
+
+=== #144 (line 151)
+ALTER TABLE c1 NO INHERIT p;
+--
+ERROR 42P01 relation "p" is not a parent of relation "c1"
+
+=== #145 (line 152)
+ALTER TABLE c1 NO INHERIT nothing;
+--
+ERROR 42P01 relation "nothing" does not exist
+
+=== #146 (line 153)
+SELECT * FROM p ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | p
+tag: SELECT 1
+
+=== #147 (line 154)
+ALTER TABLE c1 INHERIT p;
+--
+tag: ALTER TABLE
+
+=== #148 (line 156)
+MERGE INTO p USING (VALUES (1, 'one'), (12, 'twelve'), (30, 'thirty')) s(id, v) ON p.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.v);
+--
+tag: MERGE 3
+
+=== #149 (line 157)
+SELECT tableoid::regclass, * FROM p ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25)
+row: p | 1 | one
+row: c1 | 12 | twelve
+row: p | 30 | thirty
+tag: SELECT 3
+
+=== #150 (line 158)
+UPDATE p SET v = s.name FROM capitals s WHERE s.elevation = 845 AND p.id = 12 RETURNING p.*, s.name;
+--
+columns: id (int4 23) | v (text 25) | name (text 25)
+row: 12 | Madison | Madison
+tag: UPDATE 1
+
+=== #151 (line 159)
+SELECT a.id FROM p a JOIN p b ON a.id = b.id WHERE b.v = 'Madison';
+--
+columns: id (int4 23)
+row: 12
+tag: SELECT 1
+
+=== #152 (line 160)
+CREATE VIEW pv AS SELECT v, id FROM p WHERE id > 5;
+--
+tag: CREATE VIEW
+
+=== #153 (line 161)
+UPDATE pv SET v = 'view' WHERE id = 12 RETURNING *;
+--
+columns: v (text 25) | id (int4 23)
+row: view | 12
+tag: UPDATE 1
+
+=== #154 (line 162)
+DELETE FROM pv WHERE id = 30 RETURNING *;
+--
+columns: v (text 25) | id (int4 23)
+row: thirty | 30
+tag: DELETE 1
+
+=== #155 (line 163)
+SELECT * FROM c1;
+--
+columns: extra (int4 23) | v (text 25) | id (int4 23)
+row: 10 | view | 12
+tag: SELECT 1
+
+=== #156 (line 164)
+WITH moved AS (DELETE FROM p WHERE id = 12 RETURNING *) SELECT * FROM moved;
+--
+columns: id (int4 23) | v (text 25)
+row: 12 | view
+tag: SELECT 1
+
+=== #157 (line 165)
+SELECT count(*) FROM c1;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #158 (line 166)
+INSERT INTO c1 VALUES (1, 'x', 40), (2, 'y', 41);
+--
+tag: INSERT 0 2
+
+=== #159 (line 167)
+EXPLAIN (COSTS OFF) SELECT * FROM ONLY p;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on p
+tag: EXPLAIN
+
+=== #160 (line 168)
+EXPLAIN (COSTS OFF) SELECT * FROM p;
+--
+columns: "QUERY PLAN" (text 25)
+row: Append
+row: "  ->  Seq Scan on p p_1"
+row: "  ->  Seq Scan on c1 p_2"
+tag: EXPLAIN
+
+=== #161 (line 169)
+EXPLAIN (COSTS OFF) SELECT * FROM p WHERE v = 'x';
+--
+columns: "QUERY PLAN" (text 25)
+row: Append
+row: "  ->  Seq Scan on p p_1"
+row: "        Filter: (v = 'x'::text)"
+row: "  ->  Seq Scan on c1 p_2"
+row: "        Filter: (v = 'x'::text)"
+tag: EXPLAIN
+
+=== #162 (line 170)
+EXPLAIN (COSTS OFF) UPDATE p SET v = 'x';
+--
+columns: "QUERY PLAN" (text 25)
+row: Update on p
+row: "  Update on p p_1"
+row: "  Update on c1 p_2"
+row: "  ->  Result"
+row: "        ->  Append"
+row: "              ->  Seq Scan on p p_1"
+row: "              ->  Seq Scan on c1 p_2"
+tag: EXPLAIN
+
+=== #163 (line 171)
+EXPLAIN (COSTS OFF) DELETE FROM ONLY p;
+--
+columns: "QUERY PLAN" (text 25)
+row: Delete on p
+row: "  ->  Seq Scan on p"
+tag: EXPLAIN
+
+=== #164 (line 173)
+CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '% % % on %: % -> %', TG_NAME, TG_WHEN, TG_LEVEL, TG_TABLE_NAME, OLD, NEW; IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #165 (line 174)
+CREATE TRIGGER p_row BEFORE UPDATE ON p FOR EACH ROW EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #166 (line 175)
+CREATE TRIGGER c_row AFTER UPDATE ON c1 FOR EACH ROW EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #167 (line 176)
+CREATE TRIGGER c_stmt AFTER UPDATE ON c1 FOR EACH STATEMENT EXECUTE FUNCTION note();
+--
+tag: CREATE TRIGGER
+
+=== #168 (line 177)
+UPDATE p SET v = 'fired' WHERE id IN (1, 40);
+--
+notice: NOTICE 00000 p_row BEFORE ROW on p: (1,one) -> (1,fired)
+notice: NOTICE 00000 c_row AFTER ROW on c1: (1,x,40) -> (1,fired,40)
+tag: UPDATE 2
+
+=== #169 (line 178)
+CREATE FUNCTION tally() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN FOR r IN SELECT * FROM gone ORDER BY id LOOP RAISE NOTICE 'gone %', r; END LOOP; RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #170 (line 179)
+CREATE TRIGGER p_gone AFTER DELETE ON p REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION tally();
+--
+tag: CREATE TRIGGER
+
+=== #171 (line 180)
+DELETE FROM p WHERE id IN (1, 40);
+--
+notice: NOTICE 00000 gone (1,fired)
+notice: NOTICE 00000 gone (40,fired)
+tag: DELETE 2
+
+=== #172 (line 181)
+SELECT tableoid::regclass, * FROM p;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25)
+row: c1 | 41 | y
+tag: SELECT 1
+
+=== #173 (line 183)
+INSERT INTO p VALUES (90, 'stay');
+--
+tag: INSERT 0 1
+
+=== #174 (line 184)
+TRUNCATE ONLY p;
+--
+tag: TRUNCATE TABLE
+
+=== #175 (line 185)
+SELECT * FROM p;
+--
+columns: id (int4 23) | v (text 25)
+row: 41 | y
+tag: SELECT 1
+
+=== #176 (line 186)
+TRUNCATE p;
+--
+tag: TRUNCATE TABLE
+
+=== #177 (line 187)
+SELECT count(*) FROM c1;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #178 (line 188)
+DROP TABLE p;
+--
+ERROR 2BP01 cannot drop table p because other objects depend on it
+
+=== #179 (line 189)
+DROP TABLE cities;
+--
+ERROR 2BP01 cannot drop table cities because other objects depend on it
+
+=== #180 (line 190)
+DROP TABLE cities CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table capitals
+tag: DROP TABLE
+
+=== #181 (line 191)
+SELECT to_regclass('capitals');
+--
+columns: to_regclass (? 2205)
+row: NULL
+tag: SELECT 1
+
+=== #182 (line 192)
+DROP TABLE d1, d2;
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #183 (line 193)
+DROP TABLE d1, d2, good;
+--
+tag: DROP TABLE
+
+=== #184 (line 194)
+DROP SCHEMA inh CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 17 other objects
+tag: DROP SCHEMA

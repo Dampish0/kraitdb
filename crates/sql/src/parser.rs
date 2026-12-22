@@ -125,6 +125,14 @@ impl<'a> Parser<'a> {
         self.tokens.get(self.pos).unwrap_or(&self.eof)
     }
 
+    /// The global transaction identifier that ends a two-phase statement.
+    fn two_phase(&mut self, what: TwoPhase) -> Result<Statement, SqlError> {
+        let TokenKind::String(gid) = &self.peek().kind else { return Err(self.unexpected()); };
+        let gid = gid.clone();
+        self.bump();
+        Ok(Statement::TwoPhase(what, gid))
+    }
+
     fn peek_n(&self, n: usize) -> &Token {
         self.tokens.get(self.pos.saturating_add(n)).unwrap_or(&self.eof)
     }
@@ -599,6 +607,11 @@ impl<'a> Parser<'a> {
             "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
+            "prepare" if self.keyword_n(1) == Some("transaction") && matches!(self.peek_n(2).kind, TokenKind::String(_)) => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Prepare)
+            }
             "prepare" => {
                 self.bump();
                 let name = self.col_id()?.name;
@@ -657,8 +670,15 @@ impl<'a> Parser<'a> {
             "lock" => {
                 self.bump();
                 self.eat_kw("table");
-                let mut names = vec![self.qualified_name()?];
-                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                let mut names = Vec::new();
+                loop {
+                    let only = self.eat_kw("only");
+                    let paren = only && self.eat(&TokenKind::LParen);
+                    names.push((self.qualified_name()?, only));
+                    if paren { self.expect(&TokenKind::RParen)?; }
+                    if !only && self.is_op("*") { self.bump(); }
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
                 let mode = if self.eat_kw("in") {
                     let m = if self.eat_kw("access") {
                         if self.eat_kw("share") { 0 } else { self.expect_kw("exclusive")?; 7 }
@@ -743,6 +763,16 @@ impl<'a> Parser<'a> {
                     }));
                 }
                 Ok(begin)
+            }
+            "commit" if self.keyword_n(1) == Some("prepared") => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Commit)
+            }
+            "rollback" if self.keyword_n(1) == Some("prepared") => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Rollback)
             }
             "commit" | "end" => {
                 self.bump();

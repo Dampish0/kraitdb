@@ -39,6 +39,8 @@ pub(super) struct Events {
     /// Whether these are a partition's events in a statement that names a
     /// table above it.
     under: bool,
+    /// How the rows of these become rows of the table that was named.
+    lens: inherit::Lens,
     /// The triggers that a partition has from the tables above it.
     handed: BTreeSet<String>,
     /// For a partitioned table: what the statement does in its partitions.
@@ -181,7 +183,7 @@ impl Engine {
         } else { None };
         let router = self.router(table)?.map(Arc::new);
         let keep = transition::kept(&triggers);
-        let e = Events { named:table.oid, cols:cols.to_vec(), router, under:false, handed, leaves:BTreeMap::new(),
+        let e = Events { named:table.oid, cols:cols.to_vec(), router, under:false, lens:None, handed, leaves:BTreeMap::new(),
             touched:BTreeSet::new(), conflict:None, at:None, who, foreign, edits:Vec::new(), visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), keep, captured:Default::default(), projection, memo: query::SharedMemo::default(), result, count: 0 };
         self.take_images()?;
         e.statement(self,true,&e.captured)?;
@@ -238,11 +240,16 @@ impl Engine {
         let table = self.trigger_table(oid)?;
         let (triggers,handed) = self.firing(table,op,&root.cols,false)?;
         let moved = op == "DELETE" && root.op != op;
+        let lens = inherit::lens(self.trigger_table(root.named)?,table);
+        let mut visible = root.visible.clone();
+        if lens.is_some() {
+            for set in [&mut visible.readable,&mut visible.written] { *set = set.iter().map(|&i| inherit::place(&lens,i)).collect(); }
+        }
         Ok(Events { table:table.key(),route:None,instead:false,op,triggers,after:Vec::new(),keep:root.keep,captured:Default::default(),
             // A row that moves is an update for the keys that refer to it.
             foreign:!moved && self.checked_keys(table,op),
-            edits:Vec::new(),named:root.named,cols:root.cols.clone(),router:root.router.clone(),under:true,handed,
-            leaves:BTreeMap::new(),touched:BTreeSet::new(),conflict:None,at:None,who:root.who,reads:root.reads,visible:root.visible.clone(),
+            edits:Vec::new(),named:root.named,cols:root.cols.clone(),router:root.router.clone(),under:true,lens,handed,
+            leaves:BTreeMap::new(),touched:BTreeSet::new(),conflict:None,at:None,who:root.who,reads:root.reads,visible,
             checks:if op == "DELETE" { Vec::new() } else { root.checks.clone() },
             projection:if moved { None } else { root.projection.clone() },memo:root.memo.clone(),
             result:QueryResult { columns:root.result.columns.clone(),..QueryResult::command(String::new()) },count:0 })
@@ -336,7 +343,7 @@ impl Events {
 
     /// The tables that store a view's rows. None for a table, and for a view
     /// written by its INSTEAD OF triggers.
-    pub fn stored<'a>(&self, db: &'a Engine) -> Result<Vec<&'a Table>,SqlError> {
+    pub fn stored<'a>(&self, db: &'a Engine) -> Result<Vec<inherit::Member<'a>>,SqlError> {
         self.route.as_ref().map_or(Ok(Vec::new()),|r| r.stored(db))
     }
 
@@ -347,8 +354,12 @@ impl Events {
 
     /// What the view shows for a newer version of a stored row: nothing if
     /// it no longer selects the row. A table shows the row itself.
-    pub fn shown(&self, db: &Engine, row: Row) -> Result<Option<Row>,SqlError> {
-        match &self.route { Some(r) => r.shown(db,row), None => Ok(Some(row)) }
+    /// `home` is the table that stores it.
+    pub fn shown(&self, db: &Engine, home: u32, row: Row) -> Result<Option<Row>,SqlError> {
+        match &self.route {
+            Some(r) => r.shown(db,db.seen(r.oid,home,row)?),
+            None => Ok(Some(db.seen(self.named,home,row)?)),
+        }
     }
 
     /// Fire the statement triggers, whose transition tables are in `captured`.
@@ -403,8 +414,9 @@ impl Events {
                 }
                 table.generate(db,row)?;
             }
+            let seen = if self.checks.is_empty() || self.lens.is_none() { None } else { Some(inherit::through(&self.lens,row.clone())) };
             for f in &self.checks {
-                if let Some(name) = f.refusal(db,row)? {
+                if let Some(name) = f.refusal(db,seen.as_ref().unwrap_or(row))? {
                     return Err(roles::denied(format!("new row violates row-level security policy {}for table \"{}\"",name,named.name)));
                 }
             }
@@ -521,7 +533,20 @@ impl Events {
             self.apply(db,None,old,new,source,None)?;
             return Ok(true);
         }
+        if let Some((oid,tid)) = spot.filter(|s| s.0 != self.named) { return self.descend(db,oid,tid,new,source,view); }
         Ok(self.store(db,spot.map(|s| s.1),&mut old,&mut new,source,&mut view)? == Fate::Keep)
+    }
+
+    /// Write a row of a table that inherits from the named one. `new` has
+    /// the named table's columns; the others stay.
+    fn descend(&mut self, db:&mut Engine, oid:u32, tid:store::Tid, new:Option<Row>, source:&[Value],
+        mut view:Option<(&views::Projection,&mut Row)>) -> Result<bool,SqlError> {
+        let mut leaf = self.leaf(db,oid,self.op)?;
+        let full = db.tx()?.get(oid,tid)?.ok_or_else(no_transaction)?;
+        let mut new = new.map(|row| inherit::laid(&leaf.lens,&full,row));
+        let fate = leaf.store(db,Some(tid),&mut Some(full),&mut new,source,&mut view)?;
+        self.collect(oid,leaf);
+        Ok(fate == Fate::Keep)
     }
 
     /// Write a row of a table that is not partitioned. A row that has to
@@ -533,7 +558,7 @@ impl Events {
         // The view's row is read before the write, but its CHECK OPTION
         // fails after the table's own rules and keys.
         let shown = match (&*view,&*new) {
-            (Some((projection,_)),Some(row)) => Some(projection.project(db,row.clone(),true)),
+            (Some((projection,_)),Some(row)) => Some(projection.project(db,inherit::through(&self.lens,row.clone()),true)),
             _ => None,
         };
         self.at = self.apply(db,tid,old.take(),new.take(),source,None)?;
@@ -717,7 +742,7 @@ impl Events {
         if keep.0 || keep.1 {
             let width = db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.len();
             let cut = |row: &Option<Row>, wanted: bool| row.as_ref().filter(|_| wanted)
-                .map(|r| r.iter().take(width).cloned().collect::<Row>());
+                .map(|r| inherit::through(&self.lens,r.iter().take(width).cloned().collect::<Row>()));
             self.captured.push(op,cut(&old,keep.0),cut(&new,keep.1));
         }
         for (t,condition) in triggers {
@@ -727,7 +752,7 @@ impl Events {
             }
         }
         if let Some(p) = &self.projection {
-            let mut input = changed.clone();
+            let mut input = inherit::through(&self.lens,changed.clone());
             if system != 0 {
                 let table = db.tables.get(&self.table).ok_or_else(no_transaction)?;
                 match live.or(tid) {

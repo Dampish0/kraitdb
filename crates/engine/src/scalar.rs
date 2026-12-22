@@ -46,6 +46,24 @@ pub(super) fn operator(op: &str, a: Type, b: Type) -> Option<Signature> {
             let t = if a == Timestamptz || b == Timestamptz { Timestamptz } else { Timestamp };
             (vec![t,t],Interval)
         }
+        ("+",Date,Timetz) | ("+",Timetz,Date) => same(Timestamptz),
+        // A time counts as an interval where only that has an operator.
+        ("+" | "-",Timestamp | Timestamptz | Timetz,Time) => (vec![a,Interval],a),
+        ("+",Time,Timestamp | Timestamptz | Timetz) => (vec![Interval,b],b),
+        ("-",Date,Time) => (vec![a,Interval],Timestamp),
+        ("-",Interval,Time) => (vec![a,Interval],a),
+        ("*" | "/",Time,_) if b.is_numeric() || b == Unknown => (vec![Interval,Float8],Interval),
+        ("*",_,Time) if a.is_numeric() || a == Unknown => (vec![Float8,Interval],Interval),
+        ("+" | "-",Timetz,Interval) => same(Timetz),
+        ("+",Interval,Timetz) => same(Timetz),
+        ("+",Time | Timetz | Timestamp | Timestamptz,Unknown) => (vec![a,Interval],a),
+        ("+",Unknown,Time | Timetz | Timestamp | Timestamptz) => (vec![Interval,b],b),
+        ("-",Timetz,Unknown) => (vec![a,Interval],a),
+        // Otherwise an untyped literal takes the type of the other side.
+        ("-",Date,Unknown) | ("-",Unknown,Date) => (vec![Date,Date],Int4),
+        ("-",Time | Timestamp | Timestamptz,Unknown) => (vec![a,a],Interval),
+        ("-",Unknown,Time | Timestamp | Timestamptz) => (vec![b,b],Interval),
+        ("+" | "-",Interval,Unknown) | ("+" | "-",Unknown,Interval) => (vec![Interval,Interval],Interval),
         ("+" | "-",_,Interval) if a.temporal().is_some() => same(if a == Date { Timestamp } else { a }),
         ("+",Interval,_) if b.temporal().is_some() => same(if b == Date { Timestamp } else { b }),
         ("*" | "/",Interval,_) => (vec![Interval,Float8],Interval),
@@ -234,6 +252,11 @@ fn temporal(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
         ("statement_timestamp",[]) => types::Clock::new(z,db.stmt_start)?.parse(types::TimeKind::Timestamptz,"now")?,
         ("+",[Temporal(x),Int4(n)]) | ("+",[Int4(n),Temporal(x)]) => x.add_days(*n)?,
         ("-",[Temporal(x),Int4(n)]) => x.sub_days(*n)?,
+        ("+",[Temporal(d),Timetz(t,zone)]) | ("+",[Timetz(t,zone),Temporal(d)]) => {
+            if ty == Type::Timetz { return Ok(Timetz(t.add(*d,z)?,*zone)); }
+            return Ok(d.add(*t,*zone)?.cast(types::TimeKind::Timestamptz,*zone)?.map(Temporal).unwrap_or(Null));
+        }
+        ("-",[Timetz(t,zone),Temporal(d)]) => return Ok(Timetz(t.sub(*d,z)?,*zone)),
         ("+",[Temporal(x),Temporal(y)]) => x.add(*y,z)?,
         ("-",[Temporal(x),Temporal(y)]) if ty == Type::Int4 => return Ok(Int4(x.days_since(*y)?)),
         ("-",[Temporal(x),Temporal(y)]) => x.sub(*y,z)?,

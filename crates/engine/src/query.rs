@@ -340,7 +340,7 @@ impl Plan {
         if self.limit.is_some() || self.offset.is_some() { return Some("Views containing LIMIT or OFFSET are not automatically updatable."); }
         if !self.aggregates.is_empty() { return Some("Views that return aggregate functions are not automatically updatable."); }
         if self.inputs.len() != 1 { return Some("Views that do not select from a single table or view are not automatically updatable."); }
-        if !self.targets.iter().any(|t| matches!(t.bound.kind,Kind::Column(_))) {
+        if !self.targets.iter().any(|t| matches!(t.bound.kind,Kind::Column(_) | Kind::WireColumn(..))) {
             return Some(NO_COLUMNS);
         }
         None
@@ -471,6 +471,9 @@ impl Plan {
             depth += 6;
         }
         if let Some((table,only)) = base {
+            let plain = !self.sets.is_empty() || !self.windows.is_empty() || !self.srfs.is_empty() ||
+                self.targets.iter().all(|t| matches!(t.bound.kind,Kind::Column(_)));
+            if !plain { depth = explain::computed(lines,depth,table,&path); }
             explain::scan(engine, lines, depth, table, &path, self.filter.as_ref(), only);
         } else if self.inputs.is_empty() {
             explain::node(lines, depth, if self.set.is_some() { "SetOp" } else { "Result" });
@@ -640,7 +643,7 @@ impl Plan {
             if mark.oid == 0 { filters.push(None); continue; }
             let t = db.input_table(mark.oid)?;
             let mode = if mark.mode == 0 { locks::ACCESS } else { locks::ROW_SHARE };
-            for t in if mark.only { vec![t] } else { db.tree(t) } { db.tx()?.relation(t.oid,mode,locks::WAIT,&t.name)?; }
+            for t in db.below(t,mark.only) { db.tx()?.relation(t.oid,mode,locks::WAIT,&t.name)?; }
             let select = db.row_filter_as(t,"select",false,mark.who)?;
             let update = if mark.mode != 0 { db.row_filter_as(t,"update",false,mark.who)? } else { None };
             filters.push(Some((t,select,update)));
@@ -686,7 +689,8 @@ impl Plan {
                 let part = if *home == t.oid { t } else { db.input_table(*home)? };
                 let Some((id,replacement)) = db.tx()?.lock_row(part.oid,*tid,mark.mode,mark.how,&part.name)?
                     else { continue 'candidate; };
-                if let Some(mut new) = replacement {
+                if let Some(new) = replacement {
+                    let mut new = db.seen(t.oid,part.oid,new)?;
                     for op in ["select","update"] {
                         if let Some(f) = db.row_filter_as(t,op,false,mark.who)? {
                             if !f.passes(db,&new)? { continue 'candidate; }

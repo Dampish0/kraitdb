@@ -422,11 +422,11 @@ impl Engine {
         for source in &mut sources { source.drain(..ahead.min(source.len())); }
         let width = sources.first().map_or(0,Vec::len);
         let lookup = join::Lookup::new(&execution,filter.as_ref(),&[],ahead,width,&sources)?;
-        let tables = if table.part.key.is_some() { self.leaves(table) } else { vec![table] };
+        let tables = self.members(table,target.only);
         // A row of a view is locked as the row of the table below it.
-        let below: BTreeMap<u32,&Table> = events.stored(self)?.into_iter().map(|t| (t.oid,t)).collect();
-        let key_change = assignments.map_or(true,|values|tables.iter().chain(below.values()).flat_map(|t|&t.indexes).any(|ix|
-            ix.unique() && ix.eligible() && values.iter().any(|(i,_)|events.beneath(*i).map_or(false,|i| ix.keys.contains(&i)))));
+        let below: BTreeMap<u32,inherit::Member> = events.stored(self)?.into_iter().map(|t| (t.table.oid,t)).collect();
+        let key_change = assignments.map_or(true,|values|tables.iter().chain(below.values()).any(|m| m.table.indexes.iter().any(|ix|
+            ix.unique() && ix.eligible() && values.iter().any(|(i,_)|events.beneath(*i).map_or(false,|i| ix.keys.contains(&m.slot(i)))))));
         let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
         let mut collect = |part:&Table,home:u32,tid:Option<store::Tid>,old:Row| -> Result<bool,SqlError> {
             for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
@@ -444,12 +444,12 @@ impl Engine {
                 let mut old = old.clone();
                 let mut tid = tid;
                 if let Some(t) = tid {
-                    let held = below.get(&home).copied().unwrap_or(part);
+                    let held = below.get(&home).map_or(part,|m| m.table);
                     let Some((id,replacement)) = self.tx()?.lock_row(held.oid,t,mode,locks::WAIT,&held.name)?
                         else { return Ok(true); };
                     tid = Some(id);
                     if let Some(row) = replacement {
-                        let Some(row) = events.shown(self,row)? else { return Ok(true); };
+                        let Some(row) = events.shown(self,home,row)? else { return Ok(true); };
                         old = row;
                         for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
                         input = read_row(&old,part,tid)?;

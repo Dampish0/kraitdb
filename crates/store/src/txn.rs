@@ -416,6 +416,14 @@ impl Txn {
         Ok(rows)
     }
 
+    /// The index edits of the undo stack, oldest first.
+    pub(crate) fn pair_steps(&self) -> impl Iterator<Item=Result<crate::index::PairEdit,SqlError>> + '_ {
+        self.steps.iter().filter_map(|step| match &step.before {
+            Undo::Pair(payload) => Some(crate::index::parse_pair(payload)),
+            Undo::Heap(_) => None,
+        })
+    }
+
     /// Metadata-only objects share the permanent OID allocator with heaps.
     /// Allocation redo survives rollback, so a dropped signature cannot alias
     /// a cached plan that still holds its old OID.

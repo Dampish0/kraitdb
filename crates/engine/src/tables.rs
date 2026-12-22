@@ -20,10 +20,11 @@ impl Engine {
         if let Some(of) = &s.parent { return self.create_partition(s,of,schema); }
 
         let (slots,origins) = self.slots(s)?;
+        let (slots,lineage) = self.inherit_slots(s,schema,slots)?;
         // The primary key, from a column constraint or a table constraint.
         let mut primary_key: Vec<usize> = Vec::new();
         for (i, slot) in slots.iter().enumerate() {
-            if matches!(slot,like::Slot::Written(c) if c.primary_key) {
+            if matches!(slot,like::Slot::Written(c) | like::Slot::Merged(_,c) if c.primary_key) {
                 primary_key.push(i);
             }
         }
@@ -69,6 +70,7 @@ impl Engine {
         for (i, slot) in slots.into_iter().enumerate() {
             let mut column = match slot {
                 like::Slot::Written(c) => self.make_column(schema,&name,c)?,
+                like::Slot::Merged(base,c) => inherit_ddl::overlay(base,self.make_column(schema,&name,c)?)?,
                 like::Slot::Copied(c,sequence) => {
                     let mut c = c;
                     if let Some(options) = sequence { self.attach_sequence(schema,&name,&mut c,&options)?; }
@@ -90,6 +92,7 @@ impl Engine {
         let key_name = s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone()));
         let mut table = Table { unlogged: s.unlogged, generated:Vec::new(), rules: Vec::new(), view: None, schema, owner: self.sec().name(self.uid()).to_string(), comments: BTreeMap::new(), key_name, name: name.clone(), oid, columns, primary_key, indexes: Vec::new(), part: Default::default(), settings };
         self.like_names(&mut table,&origins);
+        self.descend_from(&mut table,lineage)?;
         self.settle_generated(&mut table)?;
         table.bind_generated()?;
         for (_,b) in &table.generated {
@@ -130,7 +133,10 @@ impl Engine {
         let mut result = QueryResult::command(format!("DROP {}",kind.to_ascii_uppercase()));
         let single = s.names.len() == 1;
         // The partitions of a table go with it.
-        let s = &DropTable { names: self.with_partitions(&s.names,|_| false), ..s.clone() };
+        let mut others = views::Cascade::default();
+        let whole = |n: usize| s.names.get(n).and_then(|n| self.tables.get(&namespace::key(self.resolve_schema(n),&n.name)))
+            .map_or(false,|t| t.part.key.is_some());
+        let s = &DropTable { names: self.with_heirs(&self.with_partitions(&s.names,|n| !whole(n)),s.cascade,&mut others), ..s.clone() };
         // What a dropped table owns goes too; report what else depends on
         // those sequences, then on views, then on foreign keys.
         let mut gone = sequence::Gone::default();
@@ -144,7 +150,6 @@ impl Engine {
         }
         if !single { root = None; }
         // Foreign keys and views are reported together, in creation order.
-        let mut others = views::Cascade::default();
         self.drop_dependencies(s, &mut others)?;
         let mut found = views::Cascade::default();
         self.drop_dependents(&owned,&gone,s.cascade,&mut found)?;
