@@ -25,6 +25,8 @@ pub const MAX_ADVISORY: usize = 100_000;
 pub const ACCESS: u8 = 0;
 pub const ROW_SHARE: u8 = 1;
 pub const ROW_EXCLUSIVE: u8 = 2;
+/// Definition changes that readers can run beside.
+pub const DEFINE: u8 = 5;
 pub const EXCLUSIVE: u8 = 7;
 pub const KEY_SHARE: u8 = 1;
 pub const SHARE: u8 = 4;
@@ -217,6 +219,23 @@ impl Manager {
             }
             if !log.is_empty() { state.history.insert(pid,log); }
         }
+    }
+
+    /// Give up `pid`'s grants on `r` before its transaction ends. The log
+    /// keeps its length, since savepoints remember positions in it.
+    pub fn forget(&self,pid:u32,r:&Resource) {
+        let mut state = self.lock();
+        let mut modes = Vec::new();
+        if let Some(log) = state.history.get_mut(&pid) {
+            for entry in log.iter_mut() {
+                if entry.0 == *r {
+                    modes.push(entry.1);
+                    // No relation has OID 0, so releasing this does nothing.
+                    *entry = (Resource::Table(0),ACCESS);
+                }
+            }
+        }
+        for mode in modes { state.release(r,pid,mode); }
     }
 
     /// Release only the advisory locks taken since `mark`: what rolling back
@@ -434,6 +453,25 @@ mod tests {
         assert!(!free(&m));
         m.unlock_all(1);
         assert!(free(&m));
+    }
+
+    #[test]
+    fn forget_keeps_marks() {
+        let m = Arc::new(Manager::default());
+        let a = Client { manager:m.clone(),pid:1,timeout:0,deadlock:10,repeatable:false,check:None };
+        let b = Client { pid:2,..a.clone() };
+        assert!(a.acquire(Resource::Schema,ACCESS,WAIT,"").is_ok());
+        assert!(a.acquire(Resource::Table(9),ACCESS,WAIT,"").is_ok());
+        let mark = m.mark(1);
+        // Readers run beside most definition changes, not beside a DROP.
+        assert!(matches!(b.acquire(Resource::Schema,DEFINE,SKIP,""),Ok(true)));
+        assert!(matches!(b.acquire(Resource::Schema,EXCLUSIVE,SKIP,""),Ok(false)));
+        m.forget(1,&Resource::Schema);
+        assert!(m.mark(1) == mark);
+        assert!(matches!(b.acquire(Resource::Schema,EXCLUSIVE,SKIP,""),Ok(true)));
+        assert!(matches!(b.acquire(Resource::Table(9),EXCLUSIVE,SKIP,""),Ok(false)));
+        m.end(1);
+        assert!(matches!(b.acquire(Resource::Table(9),EXCLUSIVE,SKIP,""),Ok(true)));
     }
 
     #[test]

@@ -115,6 +115,48 @@ def barrier_retry(connect):
     ok(w, "drop table bar_t")
 
 
+def ddl_beside_readers(connect):
+    """An open transaction that created something lets readers go on, and
+    can still take the stronger lock while a writer queues behind it."""
+    w, a = connect(), connect()
+    ok(w, "create table ddl_t(i int primary key); insert into ddl_t values (1)")
+    ok(w, "begin; create table ddl_new(i int); insert into ddl_new values (1); create index ddl_i on ddl_t(i); "
+          "create view ddl_v as select i from ddl_t; comment on table ddl_t is 'x'")
+    assert ok(a, "select i from ddl_t") == [["1"]]
+    assert rows_or_code(a, "select i from ddl_new") == "42P01"
+    ok(a, "begin")
+    assert ok(a, "select count(*) from pg_class where relname like 'ddl~_%' escape '~'") == [["2"]]
+    send(a, "update ddl_t set i = 2")
+    blocked(a)
+    ok(w, "alter table ddl_t add n int; drop table ddl_new; commit")
+    assert drain(a) == ["UPDATE 1"]
+    assert ok(a, "select * from ddl_v") == [["2"]]
+    ok(a, "commit")
+    # Both have read before they create: neither waits for the other's reads.
+    ok(w, "begin")
+    ok(a, "begin")
+    assert ok(w, "select i from ddl_t") == ok(a, "select i from ddl_t") == [["2"]]
+    ok(w, "create table ddl_1(i int)")
+    send(a, "create table ddl_2(i int)")
+    blocked(a)
+    ok(w, "drop view ddl_v; commit")
+    assert drain(a) == ["CREATE TABLE"]
+    ok(a, "commit")
+    # A transaction that keeps its snapshot could not write afterwards.
+    ok(a, "begin isolation level repeatable read")
+    assert ok(a, "select i from ddl_t") == [["2"]]
+    send(w, "create table ddl_3(i int)")
+    blocked(w)
+    ok(a, "update ddl_t set i = 3; commit")
+    assert drain(w) == ["CREATE TABLE"]
+    ok(a, "begin isolation level repeatable read read only")
+    assert ok(a, "select i from ddl_t") == [["3"]]
+    ok(w, "create table ddl_4(i int)")
+    assert ok(a, "select i from ddl_t") == [["3"]]
+    ok(a, "commit")
+    ok(w, "drop table ddl_t, ddl_1, ddl_2, ddl_3, ddl_4")
+
+
 def batch_texts(connect):
     """A BEGIN ATOMIC body splits differently from the parser; the batch
     then runs through the installer instead of misclassifying."""
@@ -286,6 +328,7 @@ def main(port):
         ok(w, "drop table fifo")
         schema_pin(connect)
         barrier_retry(connect)
+        ddl_beside_readers(connect)
         batch_texts(connect)
         join_locks(connect)
         jobs(addr)
