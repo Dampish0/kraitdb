@@ -160,7 +160,7 @@ impl Engine {
     fn queue(&mut self, table:&Table, op:&'static str, cols:&[String],
         projection:Option<query::Plan>, who:u32, selected:BTreeSet<usize>, ri:bool) -> Result<Events,SqlError> {
         let reads=!selected.is_empty();
-        let (triggers,handed) = self.firing(table,op,cols,ri)?;
+        let (triggers,handed) = self.firing(table,op,cols)?;
         let foreign = self.checked_keys(table,op);
         let mut result = QueryResult::command(String::new());
         result.columns = projection.as_ref().map(|p| self.result_columns(p));
@@ -192,21 +192,14 @@ impl Engine {
 
     /// The triggers that writing `table` fires, by name, and the names of
     /// those that belong to a table it is a partition of.
-    fn firing(&self, table:&Table, op:&str, cols:&[String], shared:bool)
+    fn firing(&self, table:&Table, op:&str, cols:&[String])
         -> Result<(Vec<(Trigger,Option<Bound>)>,BTreeSet<String>),SqlError> {
         let above = self.above(table);
         let owner = |t:&Trigger| {
             if t.table_oid == table.oid { return Some(table); }
             above.iter().find(|p| t.row && p.oid == t.table_oid).copied()
         };
-        {
-            let tx = self.tx()?;
-            if tx.private_writer() && (shared || self.objects.triggers.values().any(|(t,_)| t.enabled && owner(t).is_some())) {
-                tx.deny();
-                return Err(no_transaction());
-            }
-            tx.relation(table.oid,locks::ROW_EXCLUSIVE,locks::WAIT,&table.name)?;
-        }
+        self.tx()?.relation(table.oid,locks::ROW_EXCLUSIVE,locks::WAIT,&table.name)?;
         let mut triggers = Vec::new();
         let mut handed = BTreeSet::new();
         for (t,_) in self.objects.triggers.values() {
@@ -238,7 +231,7 @@ impl Engine {
     /// What a statement that names a table above the partition `oid` does in it.
     fn leaf_events(&self, root:&Events, oid:u32, op:&'static str) -> Result<Events,SqlError> {
         let table = self.trigger_table(oid)?;
-        let (triggers,handed) = self.firing(table,op,&root.cols,false)?;
+        let (triggers,handed) = self.firing(table,op,&root.cols)?;
         let moved = op == "DELETE" && root.op != op;
         let lens = inherit::lens(self.trigger_table(root.named)?,table);
         let mut visible = root.visible.clone();
@@ -391,7 +384,7 @@ impl Events {
         for (t,condition) in &self.triggers {
             if !t.row || !t.before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,self.op,old.as_ref(),new.as_ref())? {
-                let mut rows = db.invoke(t.function_oid,Vec::new(),Vec::new(),vars)?;
+                let mut rows = db.invoke_with(t.function_oid,Vec::new(),Vec::new(),vars,Default::default())?;
                 let row = match rows.pop() { Some(r) => r, None => return Ok(Fate::Skip) };
                 if row.len() != db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.len() {
                     return Err(SqlError::new("42804","returned row structure does not match the structure of the triggering table".to_string()));

@@ -35,11 +35,11 @@ fn names(table: &Table, slots: &[usize]) -> Result<Vec<String>,SqlError> {
     slots.iter().map(|&i| table.columns.get(i).map(|c| c.name.clone()).ok_or_else(no_transaction)).collect()
 }
 
-fn slots(table: &Table, names: &[String]) -> Result<Vec<usize>,SqlError> {
+pub(super) fn slots(table: &Table, names: &[String]) -> Result<Vec<usize>,SqlError> {
     names.iter().map(|c| table.required_column(c)).collect()
 }
 
-fn project(table: &Table, names: &[String], row: &[Value]) -> Result<Row,SqlError> {
+pub(super) fn project(table: &Table, names: &[String], row: &[Value]) -> Result<Row,SqlError> {
     slots(table,names)?.iter().map(|&i| row.get(i).cloned().ok_or_else(no_transaction)).collect()
 }
 
@@ -47,7 +47,7 @@ fn prefix(index: &index::Index, key: &[usize]) -> bool {
     index.eligible() && index.keys.len() >= key.len() && index.keys.iter().take(key.len()).all(|i| key.contains(i))
 }
 
-fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
+pub(super) fn same(a: &[Value], b: &[Value]) -> Result<bool,SqlError> {
     for (x,y) in a.iter().zip(b) {
         if x.is_null() && y.is_null() { continue; }
         if types::compare(x,y)? != Some(Ordering::Equal) { return Ok(false); }
@@ -194,24 +194,30 @@ impl Engine {
     /// user expressions and must see every row, even under FORCE RLS.
     /// Probe an equality prefix in index order, even when REFERENCES
     /// lists the columns in a different order from the unique constraint.
-    fn matches_key(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
+    pub(super) fn matches_key(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
         -> Result<Vec<(Spot,Row)>,SqlError> {
-        if t.part.key.is_none() { return self.matches_in(t,columns,values,parent); }
+        self.matches_from(t,columns,values,parent,true)
+    }
+
+    /// `matches_key` in the `latest` commits or in what the statement reads.
+    pub(super) fn matches_from(&self, t: &Table, columns: &[String], values: &[Value], parent: bool, latest: bool)
+        -> Result<Vec<(Spot,Row)>,SqlError> {
+        if t.part.key.is_none() { return self.matches_in(t,columns,values,parent,latest); }
         self.tx()?.relation(t.oid,locks::ROW_SHARE,locks::WAIT,&t.name)?;
         let mut rows = Vec::new();
         for leaf in self.leaves(t) {
-            rows.append(&mut self.matches_in(leaf,columns,values,parent)?);
+            rows.append(&mut self.matches_in(leaf,columns,values,parent,latest)?);
             if parent && !rows.is_empty() { break; }
         }
         Ok(rows)
     }
 
-    fn matches_in(&self, t: &Table, columns: &[String], values: &[Value], parent: bool)
+    fn matches_in(&self, t: &Table, columns: &[String], values: &[Value], parent: bool, latest: bool)
         -> Result<Vec<(Spot,Row)>,SqlError> {
         let key = slots(t,columns)?;
         let current = self.tx()?;
         current.relation(t.oid,locks::ROW_SHARE,locks::WAIT,&t.name)?;
-        let latest = current.constraint_view(t.oid)?;
+        let latest = if latest { current.constraint_view(t.oid)? } else { None };
         let tx = latest.as_ref().unwrap_or(&current);
         let mut rows = Vec::new();
         if let Some(ix) = t.indexes.iter().find(|x| prefix(x,&key) && (!parent || x.spec.unique && x.keys.len() == key.len())) {
@@ -384,15 +390,16 @@ impl Engine {
                             }
                         }
                     }
-                    let matches = self.matches_key(&c,&f.columns,&key,false)?;
-                    if matches.is_empty() { continue; }
-                    let violation = self.referenced(t,&c,f,rule,&key)?;
-                    if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
                     let delete = matches!(action,Action::Cascade) && new.is_none();
                     let columns = match action {
                         Action::SetNull(ids) | Action::SetDefault(ids) if !ids.is_empty() => ids.iter().map(|i| i.name.clone()).collect(),
                         _ => f.columns.clone(),
                     };
+                    let matches = if matches!(action,Action::NoAction | Action::Restrict) { self.matches_key(&c,&f.columns,&key,false)? }
+                        else { self.referrers(&c,&f.columns,&key,if delete { None } else { Some(columns.as_slice()) })? };
+                    if matches.is_empty() { continue; }
+                    let violation = self.referenced(t,&c,f,rule,&key)?;
+                    if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
                     self.as_referencing_owner(c.oid, |db| {
                         let mut events = db.referential_events(&c,if delete { "DELETE" } else { "UPDATE" },&columns)?;
                         for (id,row) in matches {

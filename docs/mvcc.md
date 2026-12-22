@@ -26,7 +26,7 @@ changes to indexes and definitions.
   concurrently, and dangerous rw-antidependency structures raise `40001`
   ("could not serialize access due to read/write dependencies among
   transactions"). When snapshots are disabled or a statement falls back to
-  the serialized path (DDL, triggers, COPY, effectful routines), the
+  the serialized path (DDL, COPY, effectful routines), the
   transaction takes the installer lease and still checks concurrent
   SERIALIZABLE readers at commit.
 * In an explicit transaction, a portal materializes once and retains a guard
@@ -37,8 +37,9 @@ changes to indexes and definitions.
 * Plain INSERT, UPDATE and DELETE, upserts, sequence calls and serial
   defaults, locking SELECT and LOCK TABLE use private write sets.
   Disjoint writers can execute statements and remain open together.
-  Triggers, writable views, referential actions, COPY, effectful
-  routines and DDL take the installer for the rest of the transaction.
+  So do the triggers and referential actions of those statements.
+  COPY, MERGE, effectful routines called by a query and DDL take the
+  installer for the rest of the transaction.
   See
   [locking](locks.md#what-runs-privately) for the exact list,
   the write-set allowance, waits and SQL support.
@@ -169,7 +170,7 @@ A reader registers and takes an Arc guard under that same mutex. All
 row accesses then borrow its session-local transaction, including index
 fetches, subqueries, joins, nested SQL and policy evaluation. Reader
 transactions have no live store owner. The installer route handles
-effectful calls and triggers. Foreign key checks can run against committed
+effectful calls. Foreign key checks can run against committed
 and private rows. The conservative classifier considers overloads, nested
 routine bodies, defaults, views, domain checks and defaults, and
 policies. It can serialize unrelated queries when an effectful

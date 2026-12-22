@@ -161,6 +161,12 @@ impl Bound {
             || self.children().iter().any(|b| b.can_call())
     }
 
+    /// Whether a sub-query is part of this.
+    pub fn queries(&self) -> bool {
+        matches!(self.kind, Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. } | Kind::Rows { plan: Some(_), .. })
+            || self.children().iter().any(|b| b.queries())
+    }
+
     pub fn wire(&self) -> Option<u32> {
         match self.kind {
             Kind::TypeOf(_) => Some(2206),

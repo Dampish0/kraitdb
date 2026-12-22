@@ -63,13 +63,24 @@ RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
 `setval` and serial or identity defaults, SELECT with a locking
 clause, LOCK TABLE, and foreign key and unique checks on those
 statements. The same holds when they write a partitioned table or go
-through an updatable view, which locks the row of the table below. Every other write runs on the serialized path, holding
-exclusive writer admission through transaction end. That includes any
-statement that fires a trigger, referential
-actions (CASCADE, SET NULL, SET DEFAULT), TRUNCATE, COPY FROM, DO,
-CALL, effectful functions, row security policies that call them,
-MERGE (whatever its actions) and DDL. The classifier errs toward
-serializing.
+through an updatable view, which locks the row of the table below, when
+they fire triggers, and for the referential actions (CASCADE, SET NULL,
+SET DEFAULT) they cause. Every other write runs on the serialized path,
+holding exclusive writer admission through transaction end. That includes
+TRUNCATE, COPY FROM, DO, CALL, effectful functions in a statement of
+their own, row security policies that call them, MERGE (whatever its
+actions) and DDL. The classifier errs toward serializing.
+
+A trigger function may write to any table. In READ COMMITTED each
+statement of a VOLATILE one sees the newest commits, and a STABLE one
+sees what the statement around it sees. When a query calls a function
+that writes while it reads rows, inside a trigger too, the whole
+statement moves to the serialized path.
+
+A referential action locks the rows that refer to the key before it
+changes them. It waits for another transaction that changed one, then
+leaves it alone if it no longer refers to the key. REPEATABLE READ
+raises `40001` instead, also for a row that the snapshot doesn't see.
 
 Some of these are only noticed while the statement runs. It is then
 rolled back to its start, gives up the writer admission and row locks it

@@ -132,8 +132,8 @@ COMMITTED and READ UNCOMMITTED. REPEATABLE READ keeps its first query
 cut. [Row locks](locks.md) support all four modes, OF, NOWAIT and
 SKIP LOCKED. Plain INSERT, UPDATE and DELETE, ON CONFLICT upserts,
 sequence calls and serial or identity defaults, locking SELECT and
-LOCK TABLE run privately; triggers, referential actions, COPY,
-effectful routines and DDL serialize writers (the
+LOCK TABLE run privately, with the triggers and referential actions
+they cause; COPY, effectful routines and DDL serialize writers (the
 [full list](locks.md#what-runs-privately)). Upserts wait for
 in-progress conflicting writers and raise `21000` and RR `40001` as
 PostgreSQL does. [MERGE](dml.md#merge) serializes writers; its

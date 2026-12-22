@@ -156,7 +156,7 @@ impl Engine {
     fn perform(&mut self, b: &Bound, turn: Option<&mut dyn Turn>, guard: Guard) -> Result<Vec<Row>, SqlError> {
         let (id, values, types) = self.call_arguments(&Execution::new(self), b, &[], &[])?;
         let plain = self.objects.functions.get(&id).map_or(false, |f| f.config.is_empty() && !f.definer && f.language == "plpgsql");
-        let Some(turn) = turn.filter(|_| plain) else { return self.invoke(id, values, types, Vec::new()); };
+        let Some(turn) = turn.filter(|_| plain) else { return self.invoke_with(id, values, types, Vec::new(), Default::default()); };
         let marker = 0u8;
         let stack = self.stack.enter(&marker)?;
         self.check_cancel()?;

@@ -329,6 +329,15 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// Whether this is a list of expressions that reads no table, as in
+    /// `SELECT f(1), 2`, so that nothing is being read when it calls `f`.
+    pub(super) fn tableless(&self) -> bool {
+        self.inputs.is_empty() && self.ctes.is_empty() && self.recursive.is_none() && self.set.is_none() && self.srfs.is_empty()
+            && self.group.is_empty() && self.windows.is_empty() && self.aggregates.is_empty() && self.lifted.is_empty()
+            && self.having.is_none() && self.sort.is_empty()
+            && !self.targets.iter().map(|t| &t.bound).chain(&self.filter).chain(&self.limit).chain(&self.offset).any(Bound::queries)
+    }
+
     pub(super) fn read_only(&self) -> Option<&'static str> {
         if self.distinct.is_some() { return Some("Views containing DISTINCT are not automatically updatable."); }
         if !self.windows.is_empty() { return Some("Views that return window functions are not automatically updatable."); }

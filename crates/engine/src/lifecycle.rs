@@ -17,7 +17,7 @@ impl Engine {
     pub fn with_logins(store:Store,replication:Option<std::sync::Arc<repl::Node>>,reserved:BTreeSet<String>) -> Result<Engine,SqlError> {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),edits: 0,view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
+        let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
             defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
@@ -183,7 +183,8 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     pub(crate) fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE"|"nextval()"|"setval()") && self.tx()?.private_writer();
+        let private = (matches!(name,"INSERT"|"UPDATE"|"DELETE") && !self.reading.nested || matches!(name,"nextval()"|"setval()"))
+            && self.tx()?.private_writer();
         if !name.is_empty() && !private { self.tx()?.deny(); }
         if !name.is_empty() && ((!private && self.tx()?.read_view()) || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));

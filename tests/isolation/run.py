@@ -50,18 +50,34 @@ create table iso_part2 partition of iso_part for values from (10) to (20);
 create view iso_over as select k, v from iso_part where v < 100;
 create table iso_trig(k int primary key, v int);
 create function iso_bump() returns trigger language plpgsql as $$ begin new.v := new.v + 1; return new; end $$;
-create trigger iso_bump before update on iso_trig for each row execute function iso_bump()
+create trigger iso_bump before update on iso_trig for each row execute function iso_bump();
+create table iso_log(k int, op text, by text, calm int, v int);
+create table iso_fire(k int primary key, v int);
+create function iso_calm() returns int language plpgsql stable as $$
+begin perform pg_advisory_xact_lock_shared(4243,1); return (select v from iso_a where k=1); end $$;
+create function iso_note() returns trigger language plpgsql as $$ declare c int; n int; begin
+c := iso_calm(); select v into n from iso_a where k=1;
+insert into iso_log values (coalesce(new.k,old.k),tg_op,tg_name,c,n); return null; end $$;
+create trigger iso_row after insert or update or delete on iso_fire for each row execute function iso_note();
+create table iso_parent(k int primary key, v int);
+create table iso_cascade(id int primary key, k int references iso_parent on delete cascade on update cascade, v int);
+create table iso_null(id int primary key, k int references iso_parent on delete set null on update set null, v int);
+create trigger iso_row after update or delete on iso_cascade for each row execute function iso_note()
 """
-CLEAN = ("drop view iso_view; drop view iso_over; drop table iso_part; drop table iso_trig; drop function iso_bump(); drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
+CLEAN = ("drop table iso_cascade; drop table iso_null; drop table iso_parent; drop table iso_fire; drop table iso_log; "
+         "drop function iso_note(); drop function iso_calm(); drop view iso_view; drop view iso_over; drop table iso_part; drop table iso_trig; drop function iso_bump(); drop function iso_total(); drop function iso_move(); drop table iso_child; drop table iso_defer; "
          "drop table iso_pair; drop sequence iso_counter; drop role iso_reader; drop sequence iso_seq; "
          "drop table iso_serial; drop table iso_ident; drop table iso_room; drop table iso_hash; drop table iso_late; "
          "drop table iso_a; drop table iso_b; drop table iso_c")
 RESET = ("delete from iso_room; delete from iso_hash; delete from iso_late; insert into iso_room values (9,'[1,3)'); "
+         "delete from iso_cascade; delete from iso_null; delete from iso_parent; delete from iso_fire; "
          "delete from iso_defer; delete from iso_child; delete from iso_pair; "
          "insert into iso_pair values (1,40,'a'),(2,60,'b'),(11,-99,'hidden'); "
          "delete from iso_a; delete from iso_b; delete from iso_c; "
          "delete from iso_part; delete from iso_trig; insert into iso_part values (1,40),(11,40); insert into iso_trig values (1,40); "
-         "insert into iso_a values (1,40); insert into iso_b values (1,60); insert into iso_c values (1,50)")
+         "insert into iso_a values (1,40); insert into iso_b values (1,60); insert into iso_c values (1,50); "
+         "insert into iso_parent values (1,1),(2,2),(3,3); insert into iso_cascade values (1,1,10),(2,2,20); "
+         "insert into iso_null values (1,1,10),(2,2,20); insert into iso_fire values (1,1),(2,2); delete from iso_log")
 VISIBLE = "select k,v from iso_pair where k<10 order by k"
 BALANCE = "select sum(v) from iso_pair where k<10"
 
@@ -267,6 +283,8 @@ def schedules():
     yield from upserts()
     yield from merges()
     yield from layers()
+    yield from fires()
+    yield from cascades()
     yield from cursors()
     yield from xids()
     yield from waits()
@@ -488,6 +506,52 @@ def layers():
                         yield f"layer/{name}/{label}/{kind}/{what}/{decision}", [("r", level), ("s", level), ("s", look),
                             ("r", first), ("s", "@wait " + second), ("r", decision), ("s", "@drain"),
                             ("s", "commit"), ("w", look)]
+
+
+def fires():
+    """Statements that fire triggers run beside each other, and each
+    statement of a VOLATILE trigger function sees the newest commits."""
+    log = "select * from iso_log order by k,op,by"
+    changes = {"insert": "insert into iso_fire values (%d,7)", "update": "update iso_fire set v=v+1 where k=%d",
+               "delete": "delete from iso_fire where k=%d",
+               "upsert": "insert into iso_fire values (%d,7) on conflict (k) do update set v=iso_fire.v+100"}
+    for label, level in (("rc", "begin"), ("rr", RR)):
+        for name, change in changes.items():
+            first, second = (change % 5, change % 6) if name == "insert" else (change % 1, change % 2)
+            for decision in ("commit", "rollback"):
+                yield f"fire/{label}/{name}/beside/{decision}", [("r", level), ("s", level), ("r", first), ("s", second),
+                    ("w", "update iso_a set v=41 where k=1"), ("r", decision), ("s", "commit"), ("w", log)]
+            yield f"fire/{label}/{name}/newest", [("s", "begin"), ("s", "select pg_advisory_xact_lock(4243,1)"),
+                ("r", level), ("r", "@wait " + first), ("s", "update iso_a set v=42 where k=1"), ("s", "commit"), ("r", "@drain"),
+                ("r", log), ("w", "update iso_a set v=43 where k=1"), ("r", "commit"), ("w", log)]
+            yield f"fire/{label}/{name}/same", [("r", level), ("s", level), ("s", log), ("r", first), ("s", "@wait " + first),
+                ("r", "commit"), ("s", "@drain"), ("s", "commit"), ("w", log), ("w", "select * from iso_fire order by k")]
+
+
+def cascades():
+    """Referential actions wait for the rows they change, and then see
+    whether they still refer to the key."""
+    look = ("select 'c',id,k,v from iso_cascade union all select 'n',id,k,v from iso_null "
+            "union all select 'p',k,k,v from iso_parent order by 1,2")
+    actions = {"delete": "delete from iso_parent where k=1", "update": "update iso_parent set k=9 where k=1"}
+    for label, level in (("rc", "begin"), ("rr", RR)):
+        for name, action in actions.items():
+            for decision in ("commit", "rollback"):
+                other = action.replace("k=1", "k=2").replace("k=9", "k=8")
+                yield f"cascade/{label}/{name}/beside/{decision}", [("r", level), ("s", level), ("r", action), ("s", other),
+                    ("s", "commit"), ("r", decision), ("w", look), ("w", "select * from iso_log order by k,op")]
+                for table in ("iso_cascade", "iso_null"):
+                    children = {"changed": f"update {table} set v=v+1 where id=1", "moved": f"update {table} set k=3 where id=1",
+                                "gone": f"delete from {table} where id=1", "added": f"insert into {table} values (7,1,70)",
+                                "locked": f"select v from {table} where id=1 for update"}
+                    for kind, child in children.items():
+                        yield f"cascade/{label}/{name}/{table}/{kind}/{decision}", [("r", level), ("s", level), ("r", look),
+                            ("s", child), ("r", "@wait " + action), ("s", decision), ("r", "@drain"), ("r", "commit"), ("w", look)]
+                    yield f"cascade/{label}/{name}/{table}/child_waits/{decision}", [("r", level), ("s", level), ("s", look),
+                        ("r", action), ("s", "@wait " + children["changed"]), ("r", decision), ("s", "@drain"),
+                        ("s", "commit"), ("w", look)]
+        yield f"cascade/{label}/moved_in", [("r", level), ("r", look), ("s", "update iso_cascade set k=1 where id=2"),
+            ("r", actions["delete"]), ("r", "commit"), ("w", look)]
 
 
 def xids():

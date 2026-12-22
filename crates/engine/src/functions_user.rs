@@ -950,7 +950,7 @@ impl Engine {
 
     pub(super) fn function_rows(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value]) -> Result<Vec<Row>, SqlError> {
         let (id, vals, types) = self.call_arguments(exec,b,row,aggs)?;
-        self.invoke(id, vals, types, Vec::new())
+        self.enter_routine(id, vals, types, Vec::new(), Default::default(), !self.reading.alone.get())
     }
 
     /// The routine that `b` calls, once its use is allowed, and the values
@@ -965,15 +965,18 @@ impl Engine {
         Ok((id, vals, args.iter().map(|a| a.ty).collect()))
     }
 
-    /// Relinquish the writer during the call, including on errors. The frame
-    /// gets an independent parameter vector and shares the same undo chain.
-    pub(super) fn invoke(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>) -> Result<Vec<Row>, SqlError> {
-        self.invoke_with(id,values,types,extra,Default::default())
-    }
-
-    /// `invoke` for a trigger that has transition tables.
+    /// Call a routine that isn't part of an expression: a trigger's function,
+    /// which may have transition tables, or a procedure.
     pub(super) fn invoke_with(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
         transitions: transition::Relations) -> Result<Vec<Row>, SqlError> {
+        self.enter_routine(id,values,types,extra,transitions,false)
+    }
+
+    /// Relinquish the writer during the call, including on errors. The frame
+    /// gets an independent parameter vector and shares the same undo chain.
+    /// `within` is set for a call in the middle of a query.
+    fn enter_routine(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
+        transitions: transition::Relations, within: bool) -> Result<Vec<Row>, SqlError> {
         if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
             return crate::search_triggers::run(self, id, &extra);
         }
@@ -982,6 +985,7 @@ impl Engine {
         self.check_cancel()?;
         let mut child = self.callee(stack);
         child.transitions = transitions;
+        child.reading.nested |= within;
         let mut slot = self.batch.try_borrow_mut().map_err(|_| no_transaction())?;
         *child.batch.get_mut() = slot.take();
         let result = child.refresh().and_then(|_| child.invoke_inner(id,values,types,extra,None,Default::default()));
@@ -1015,6 +1019,7 @@ impl Engine {
         child.event = self.event.clone();
         child.runtime = self.runtime.clone();
         child.edits = self.edits;
+        child.reading.nested = self.reading.nested;
         child.plans = self.plans.clone();
         child.temporary.cursors = self.temporary.cursors.clone();
         child.temporary.signals = self.temporary.signals.clone();
@@ -1173,6 +1178,7 @@ impl Engine {
         turn: Option<&mut dyn procedures::Turn>, guard: procedures::Guard) -> Result<Vec<Row>, SqlError> {
         let mut f = self.objects.functions.get(&id).cloned().ok_or_else(invalid)?;
         if polymorphic::is(&f) { f = Arc::new(self.instance(&f,&types)?); }
+        self.reading.steady = f.volatility != "volatile";
         let mut args = Vec::new();
         let mut vals = values.into_iter();
         for a in &f.args {
@@ -1322,15 +1328,18 @@ impl Engine {
         shape
     }
 
-    fn spi_select(&self, plan: &query::Plan) -> Result<Rows, SqlError> {
+    fn spi_select(&mut self, plan: &query::Plan) -> Result<Rows, SqlError> {
         let columns = plan.targets.iter().map(|t| (t.name.clone(),t.bound.ty)).collect();
-        let rows = plan.execute(&Execution::new(self), &[])?;
+        let rows = self.select_advanced(plan)?;
         Ok(Rows { columns, count: rows.len(), rows })
     }
 
     pub(super) fn spi_statement(&mut self, stmt: &Statement) -> Result<Rows, SqlError> {
         match stmt {
-            Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
+            Statement::Select(s) => {
+                let plan = self.plan(s,None,None)?;
+                return self.spi_select(&plan);
+            }
             Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
             Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
                 return Err(SqlError::new("0A000", match procedures::control(stmt) {
@@ -1339,6 +1348,7 @@ impl Engine {
                 })),
             _ => {}
         }
+        self.advance()?;
         let result = self.run(stmt)?;
         self.spi_result(result)
     }
@@ -1419,9 +1429,13 @@ impl Engine {
             Prepared::Delete(..) => "DELETE",
             _ => "",
         })?;
-        let result = match p {
+        match p {
             Prepared::Select(plan) => return self.spi_select(plan),
             Prepared::Command(stmt) => return self.spi_statement(stmt),
+            _ => self.advance()?,
+        }
+        let result = match p {
+            Prepared::Select(_) | Prepared::Command(_) => return Err(invalid()),
             Prepared::Insert(s,plan) => self.insert_bound(s,plan)?,
             Prepared::Update(s,filter,values) => self.update_bound(s,filter,values)?,
             Prepared::Delete(s,filter) => self.delete_bound(s,filter)?,
@@ -1453,7 +1467,7 @@ impl Spi for Engine {
         let names = std::mem::take(&mut self.locals);
         self.parameters(vars);
         let result = sql::parse(text).and_then(|statements| match statements.as_slice() {
-            [statement] => self.open_query(name,text,statement,scroll),
+            [statement] => self.advance().and_then(|_| self.open_query(name,text,statement,scroll)),
             _ => Err(SqlError::new("42P11", if dynamic { "cannot open multi-query plan as cursor" }
                 else { "syntax error in cursor query" }.to_string())),
         });

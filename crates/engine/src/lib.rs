@@ -1,6 +1,8 @@
 //! SQL execution over a single durable store transaction. A Query message
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
+mod advance;
+mod cascades;
 mod dispatch;
 mod event_changes;
 mod event_objects;
@@ -195,6 +197,8 @@ pub struct Engine {
     returned: RefCell<Option<temporary::Returned>>,
     /// The count of `Runtime::edits` that the definitions here include.
     edits: usize,
+    /// Which commits the statements of the routine that runs here see.
+    reading: advance::Reading,
     view_depth: std::cell::Cell<usize>,
     view_role: std::cell::Cell<Option<u32>>,
     defining_view: std::cell::Cell<bool>,
