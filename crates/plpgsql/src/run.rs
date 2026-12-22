@@ -145,7 +145,14 @@ impl<S: Spi> Frame<'_, S> {
         if text.is_empty() {
             if self.set && self.output.iter().any(|o| o.0.is_empty()) { return Ok(()); }
             let mut row = Vec::new();
-            for (name, _) in self.output { row.push(Self::var(&mut self.vars, name)?.whole()); }
+            // The output itself: a loop or DECLARE of the same name only
+            // hides it, and they come after the parameters.
+            for (name, _) in self.output {
+                row.push(match self.vars.iter().find(|v| v.name == *name) {
+                    Some(v) => v.whole(),
+                    None => Self::var(&mut self.vars, name)?.whole(),
+                });
+            }
             self.rows.push(row);
             return Ok(());
         }

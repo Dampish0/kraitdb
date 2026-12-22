@@ -20,11 +20,13 @@ CREATE TRIGGER stamp BEFORE INSERT OR UPDATE ON items
   FOR EACH ROW EXECUTE FUNCTION stamp();
 ```
 
-Arguments accept IN, OUT, INOUT, VARIADIC and trailing defaults. Use positional
-calls. Routine bodies can use argument names or $1, $2 and so on.
+Arguments accept IN, OUT, INOUT, VARIADIC and trailing defaults. A call passes
+them by position, by name (`f(a => 1, b := 2)`) or positions first and then
+names. Routine bodies can use argument names or $1, $2 and so on.
 CALL takes placeholders for OUT arguments and returns a row of OUT and
 INOUT values. Use FROM for SETOF and TABLE results, including column
-aliases. Scalar and void functions can be called in expressions.
+aliases. Scalar and void functions can be called in expressions, and one with
+several OUT parameters gives a row there (`(f(x)).*`, `(f(x)).b`).
 
 Arrays are ordinary arguments and results in both languages, including
 SETOF and TABLE. A declaration such as `VARIADIC xs int[]` accepts
@@ -34,8 +36,8 @@ and lower bounds. The signature used by DROP includes the array type.
 
 Overloads use input types. The binder ranks compatible candidates by exact
 matches, preferred types and the string category for unknown literals.
-Ties report 42725. Resolution omits polymorphic argument types and named
-call notation.
+Ties report 42725. Names reach a VARIADIC parameter only with `VARIADIC`.
+A stored expression can't skip a parameter by naming a later one (0A000).
 Use explicit casts to disambiguate. DROP FUNCTION, PROCEDURE and ROUTINE
 take a comma-separated list, look up every entry before dropping any, and
 restrict or cascade to triggers and [stored expressions](#functions-in-stored-expressions).
@@ -43,6 +45,30 @@ DROP AGGREGATE is not supported.
 The IF EXISTS notice names types by their SQL names (`integer`), where
 PostgreSQL prints `pg_catalog.int4`. Replacement preserves the routine OID
 and requires a compatible result.
+
+### Options
+
+`SET name {=|TO} value`, `SET name ... DEFAULT`, `SET TIME ZONE` and `FROM
+CURRENT` are checked at CREATE (22023, 42704) and apply for the length of each
+call. A value set by the clause, by `set_config` or by `SET LOCAL` ends with
+the call. A plain `SET` of the same name inside the body outlives it, as in
+PostgreSQL. `pg_proc.proconfig` and `pg_get_functiondef` show the clauses.
+With `check_function_bodies = off`, CREATE doesn't parse the body and each
+call reports its errors.
+
+`ALTER FUNCTION | PROCEDURE | ROUTINE` renames, moves to a schema, changes the
+owner, and takes `SET`, `RESET [ALL]`, volatility, strictness, `SECURITY`,
+`LEAKPROOF`, `COST`, `ROWS` and `PARALLEL`, several at once. It rewrites the
+stored statement and keeps the OID, grants and dependents. Stored expressions
+call by OID, so they follow. `DEPENDS ON EXTENSION` isn't supported.
+
+### Polymorphic types
+
+`anyelement`, `anyarray`, `anynonarray`, `anyenum`, `anyrange`,
+`anymultirange` and the `anycompatible` family work as parameters, results, OUT
+and TABLE columns of SQL and PL/pgSQL routines. Each call binds concrete types,
+and plans are kept per type. A SQL-standard body can't have them (42P13). A
+call with only NULLs and untyped literals for the `any` family reports 42804.
 
 ## User types in signatures
 
@@ -52,6 +78,8 @@ search_path. A parameter of a domain also takes its base type, and an exact
 match wins. A whole row (`f(t)`, `f(t.*)`) matches the table's row type; a
 `ROW(...)` converts field by field. Domain arguments and results are
 checked. A function with one composite result expands into columns in FROM.
+`table.column%TYPE` takes the column's type as it is at CREATE, with a NOTICE,
+and doesn't follow a later change of the column.
 
 The stored definition holds each user type by OID (a `#type:` word), so
 renaming a type or a table, or moving it to another schema, keeps routines
@@ -95,7 +123,8 @@ declared volatility decides. Exclusion constraints can't call user functions
 * PERFORM, SELECT INTO [STRICT], DML RETURNING INTO, EXECUTE with
   INTO and USING, FOUND and GET DIAGNOSTICS ROW_COUNT.
 * RAISE with levels, percent placeholders, SQLSTATE, named conditions
-  and USING MESSAGE, ERRCODE, DETAIL and HINT. ASSERT and NULL statements.
+  and USING MESSAGE, ERRCODE, DETAIL, HINT, CONSTRAINT, TABLE and SCHEMA
+  (COLUMN and DATATYPE are accepted and dropped). ASSERT and NULL statements.
 * Nested EXCEPTION blocks with OR, OTHERS, SQLSTATE, SQLERRM and
   GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table and schema names.
 
@@ -199,14 +228,16 @@ DROP TABLE removes the table's triggers.
 
 ## Limits
 
-* SECURITY DEFINER is metadata only. It grants no privileges and does
-  not switch identities. Volatility, LEAKPROOF, PARALLEL, COST and ROWS
-  have no scheduling, snapshot or optimization effects. STRICT skips
-  execution on null inputs.
+* LEAKPROOF, PARALLEL, COST and ROWS are recorded and have no effect on
+  plans. STRICT skips execution on null inputs.
+* Not supported: `RETURNS SETOF record` called with a column definition list,
+  named notation for built-in functions, `COMMENT ON FUNCTION`, and the field
+  names of a multi-OUT row that has passed through a subquery (42809).
 * Procedure transaction control returns 0A000. No
   constraint triggers, transition tables or INSTEAD OF triggers.
-* A record variable's pg_typeof is `record`. `values (NEW.*)` doesn't
-  expand, and `t.f` doesn't call `f(t)`. No lateral table functions or full
+* A record variable's pg_typeof is `record`. `VALUES (NEW.*)` expands, with
+  the fields' names where PostgreSQL has `column1`, and `t.f` doesn't call
+  `f(t)`. No lateral table functions or full
   set-returning target-list expansion.
   A single scalar SETOF target expands its rows. Use FROM for tables.
 * Validation of embedded SQL can be deferred until execution. Error

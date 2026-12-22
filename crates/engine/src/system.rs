@@ -1,7 +1,7 @@
 //! Virtual relations use the ordinary binder, joins, grouping and sorting.
 //! Build only the requested relation, from the transaction's current definitions.
 mod activity;
-mod deparse;
+pub(crate) mod deparse;
 pub(super) mod relations;
 mod routines;
 

@@ -31,21 +31,38 @@ struct Saved {
     user: String,
     session: String,
     is_superuser: bool,
+    touched: Arc<BTreeSet<String>>,
 }
 
 impl Saved {
-    /// Take a finished function's changes. Its own search_path clause and
-    /// the role of a security definer function end with it.
-    fn adopt(&mut self, from: Saved, path: bool, definer: bool) {
+    /// Take a finished function's changes. The settings it `kept` for itself,
+    /// its `SET` clauses, and the role of a security definer function end
+    /// with it, unless a plain `SET` inside named them again.
+    fn adopt(&mut self, from: Saved, kept: &[&str], set: &BTreeSet<String>, identity: bool) {
         let mine = std::mem::replace(self,from);
-        if path && self.values.get("search_path") != mine.values.get("search_path") {
+        self.touched = mine.touched.clone();
+        if !set.is_subset(&self.touched) { Arc::make_mut(&mut self.touched).extend(set.iter().cloned()); }
+        for &name in kept {
+            if set.contains(name) || set.contains("all") || self.values.get(name) == mine.values.get(name) { continue; }
             let values = Arc::make_mut(&mut self.values);
-            match mine.values.get("search_path") {
-                Some(v) => { values.insert("search_path".to_string(),v.clone()); }
-                None => { values.remove("search_path"); }
+            match mine.values.get(name) {
+                Some(v) => { values.insert(name.to_string(),v.clone()); }
+                None => { values.remove(name); }
+            }
+            let (mut style,old) = (self.zone.style(),mine.zone.style());
+            match name {
+                "TimeZone" => self.zone = mine.zone.styled(style),
+                "DateStyle" => { style.dates = old.dates; style.order = old.order; self.zone = self.zone.styled(style); }
+                "IntervalStyle" => { style.intervals = old.intervals; self.zone = self.zone.styled(style); }
+                "bytea_output" => { style.escape = old.escape; self.zone = self.zone.styled(style); }
+                "extra_float_digits" => { style.digits = old.digits; self.zone = self.zone.styled(style); }
+                "statement_timeout" => self.timeout = mine.timeout,
+                "lock_timeout" => self.lock_timeout = mine.lock_timeout,
+                "deadlock_timeout" => self.deadlock_timeout = mine.deadlock_timeout,
+                _ => {}
             }
         }
-        if definer {
+        if identity {
             self.identities = mine.identities;
             self.user = mine.user;
             self.session = mine.session;
@@ -65,6 +82,9 @@ pub struct Settings {
     pub(crate) identities: [u32;3],
     pub(crate) restricted: bool,
     pub(crate) is_superuser: bool,
+    /// What this routine call has set for longer than itself, by a `SET` or
+    /// `RESET` without `LOCAL`.
+    touched: Arc<BTreeSet<String>>,
     pub database: String,
     pub pid: u32,
     pub encrypted: bool,
@@ -133,7 +153,7 @@ impl Settings {
         let mut resets = BTreeMap::new();
         if !application.is_empty() { resets.insert("application_name".to_string(),application.to_string()); }
         let resets = Arc::new(resets);
-        Self { encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: resets.clone(), resets, server: Arc::new(BTreeMap::new()), known: Arc::default(), outer: None, live: Arc::default(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, ends: None, standby: false, queried: false }
+        Self { touched:Arc::default(), encrypted:false, cipher:String::new(), client_addr:String::new(), client_port:0, counters: Arc::new(std::sync::Mutex::new(sequence::Session::default())), is_superuser:true, identities: [10;3], restricted: false, session: "rattledb".to_string(), login: "rattledb".to_string(), user: "rattledb".to_string(), database: "rattledb".to_string(), pid: 1, port: 5432, values: resets.clone(), resets, server: Arc::new(BTreeMap::new()), known: Arc::default(), outer: None, live: Arc::default(), zone: types::Zone::UTC, timeout: 0, lock_timeout:0, deadlock_timeout:1000, deadline: None, ends: None, standby: false, queried: false }
     }
 
     /// Report a server parameter, such as `data_directory`, with this value.
@@ -199,7 +219,8 @@ impl Settings {
     fn saved(&self) -> Saved {
         Saved { values: self.values.clone(), zone: self.zone, timeout: self.timeout, lock_timeout: self.lock_timeout,
             deadlock_timeout: self.deadlock_timeout, identities: self.identities, user: self.user.clone(),
-            session: self.session.clone(), is_superuser: self.is_superuser }
+            session: self.session.clone(), is_superuser: self.is_superuser,
+            touched: self.touched.clone() }
     }
 
     fn restore(&mut self, from: Saved) {
@@ -212,6 +233,7 @@ impl Settings {
         self.user = from.user;
         self.session = from.session;
         self.is_superuser = from.is_superuser;
+        self.touched = from.touched;
     }
 
     fn take_live(&self) -> Option<Live> { self.live.lock().unwrap_or_else(|e| e.into_inner()).take() }
@@ -252,7 +274,7 @@ impl Settings {
     }
 
     /// Changes a function made outlive it (see `Saved::adopt`).
-    pub(crate) fn adopt(&self, after: &Settings, path: bool, definer: bool) {
+    pub(crate) fn adopt(&self, after: &Settings, kept: &[&str], definer: bool) {
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         let (values,outer,identities) = live.as_ref().map_or((&self.values,&self.outer,self.identities),|(s,o)| (&s.values,o,s.identities));
         let same = match (outer,&after.outer) {
@@ -260,16 +282,24 @@ impl Settings {
             (Some(a),Some(b)) => Arc::ptr_eq(a,b),
             _ => false,
         };
-        if same && Arc::ptr_eq(values,&after.values) && (definer || identities == after.identities) { return; }
+        if same && Arc::ptr_eq(values,&after.values) && after.touched.is_empty() && (definer || identities == after.identities) { return; }
         let (mut now,outer) = live.take().unwrap_or_else(|| (self.saved(),self.outer.clone()));
-        let kept = after.outer.as_ref().map(|o| {
-            let mut kept = outer.as_ref().map_or_else(|| now.clone(),|x| (**x).clone());
-            kept.adopt((**o).clone(),path,definer);
-            Arc::new(kept)
+        let committed = after.outer.as_ref().map(|o| {
+            let mut committed = outer.as_ref().map_or_else(|| now.clone(),|x| (**x).clone());
+            committed.adopt((**o).clone(),kept,&after.touched,definer);
+            Arc::new(committed)
         });
-        now.adopt(after.saved(),path,definer);
-        *live = Some((now,kept));
+        now.adopt(after.saved(),kept,&after.touched,definer);
+        *live = Some((now,committed));
     }
+
+    fn touch(&mut self, name: &str) {
+        let name = find(name).map_or_else(|| name.to_ascii_lowercase(),|s| s.name.to_string());
+        if !self.touched.contains(&name) { Arc::make_mut(&mut self.touched).insert(name); }
+    }
+
+    /// A new call starts with nothing set.
+    pub(crate) fn forget_touched(&mut self) { self.touched = Arc::default(); }
 
     /// For the parameters looked at for every row or name.
     fn set_or<'a>(&'a self, name: &str, default: &'a str) -> &'a str { self.values.get(name).map_or(default,|v| v.as_str()) }
@@ -584,12 +614,14 @@ impl Engine {
             }
             return Ok(QueryResult::command("SET".to_string()));
         }
-        s.scoped(local,|s| match name.to_ascii_lowercase().as_str() {
+        let done = s.scoped(local,|s| match name.to_ascii_lowercase().as_str() {
             "role" => self.switch(s,command,false,input),
             "session_authorization" => self.switch(s,command,true,input),
             "is_superuser" => Err(SqlError::new("55P02","parameter \"is_superuser\" cannot be changed".to_string())),
             _ => s.run(command,name,input),
-        })
+        })?;
+        if !local && self.stack.nested() { s.touch(name); }
+        Ok(done)
     }
 
     pub(crate) fn setting(&mut self, command: &str, name: &str, input: Option<&str>) -> Result<QueryResult,SqlError> {

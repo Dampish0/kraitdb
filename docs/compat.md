@@ -59,11 +59,15 @@ Known differences, kept out of those files:
 |---|---|---|
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
 | `pg_typeof` of a `record` variable, or of a domain variable | the row type, the domain | `record`, the base type |
-| `VALUES (NEW.*)`, and `t.f` for `f(t)` | accepted | 42P01, 42703 |
-| `anyelement` and the other polymorphic types | accepted | 42704 |
+| `t.f` for `f(t)` | accepted | 42703 |
 | `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
-| `%TYPE` and `%ROWTYPE` in a routine's signature | accepted | 42704 |
+| `RETURNS SETOF record` with a column definition list | accepted | refused |
+| Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
+| `COMMENT ON FUNCTION` | accepted | 42601 |
+| Errors in SQL inside a PL/pgSQL body | at CREATE | at the call |
+| Columns and result types of a quoted SQL body | checked at CREATE | at the call |
+| `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | `pg_get_viewdef` of a join or subquery | prints the parsed query | prints the source text; renamed inputs get a column list |
 | `'z'::"char"` | type `"char"` | bpchar |
