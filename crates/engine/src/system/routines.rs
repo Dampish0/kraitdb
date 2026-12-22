@@ -160,7 +160,7 @@ impl Engine {
                 events.push(format!("UPDATE OF {}",t.columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ")));
             } else { events.push(event.to_string()); }
         }
-        let condition = if t.condition.is_empty() { String::new() } else { format!(" WHEN ({})",t.condition) };
+        let condition = if t.condition.is_empty() { String::new() } else { format!(" WHEN ({})",trigger_condition(self,&t.condition).unwrap_or_else(|| t.condition.clone())) };
         Some(format!("CREATE TRIGGER {} {} {} ON {} FOR EACH {}{} {}",quote(&t.name),
             if t.before {"BEFORE"} else {"AFTER"},events.join(" OR "),rel,if t.row {"ROW"} else {"STATEMENT"},
             condition,self.trigger_action(t)))
@@ -182,7 +182,7 @@ impl Engine {
                         ("event_manipulation",text(event)),("event_object_catalog",text(db)),("event_object_schema",text(schema)),
                         ("event_object_table",text(&table.name)),("action_order",num(order)),("action_statement",text(&self.trigger_action(t))),
                         ("action_timing",text(if t.before {"BEFORE"} else {"AFTER"})),("action_orientation",text(if t.row {"ROW"} else {"STATEMENT"})),
-                        ("action_condition",if t.condition.is_empty() {N} else {text(&t.condition)})]);
+                        ("action_condition",if t.condition.is_empty() {N} else {Value::Text(trigger_condition(self,&t.condition).unwrap_or_else(|| t.condition.clone()))})]);
                 }
             }
             if rows.table.name=="pg_trigger" {

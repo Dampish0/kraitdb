@@ -33,6 +33,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 5 | Ranked columns with element typmods and namespace trailer, without DML flags or rules |
 | 6 | Ordinary table. Ranked columns, legacy small-key flag, identity mode, defaults, indexes, named constraints and namespace trailer |
 | 83 | Namespace |
+| 119 | Not a record: precedes the column names known to a view, inside its envelope |
 | 120 | View envelope followed by the relation definition |
 | 121 | Materialized view envelope followed by the relation definition |
 | 122 | Security invoker view envelope followed by the relation definition |
@@ -115,6 +116,11 @@ Byte zero introduces a u16 count of u32 bindings. A leading zero in the
 list marks a complete binding list. The remaining entries identify user
 functions, named casts and literal reg* references in binding order. A
 builtin call consumes a zero. Legacy lists contain only routine OIDs.
+After the bindings, byte 119 introduces the names that the source uses for
+renamed inputs: a u16 count of lists, one per FROM entry, each with a u16
+count of names in column order. An empty list means the present names. A
+policy (tag 143) of version 3 has these lists after each clause's bindings,
+then one list for the policy's own table.
 A changed binding or missing input fails closed. Replace legacy
 views with unrecorded nested inputs or routines before use. A column type
 extension contains a u16 column count and two u32 OIDs per column, for

@@ -214,7 +214,10 @@ impl Engine {
         let mut events = self.projected_events(&s.table,"INSERT",&written,projection,Vec::new(),conflict.as_ref())?;
         let mut update = if let Some(c) = s.conflict.as_ref().filter(|c| !c.assignments.is_empty()) {
             let cols: Vec<_> = c.assignments.iter().map(|a| a.column.name.clone()).collect();
-            Some(self.projected_events(&s.table,"UPDATE",&cols,None,Vec::new(),conflict.as_ref())?)
+            Some(self.projected_events(&s.table,"UPDATE",&cols,None,Vec::new(),conflict.as_ref()).map_err(|mut e| {
+                if let Some(rest) = e.message.strip_prefix("cannot update column ") { e.message = format!("cannot insert into column {}",rest); }
+                e
+            })?)
         } else { None };
         let mut affected = BTreeSet::new();
         // SELECT freezes its input before the first write. Evaluate defaults

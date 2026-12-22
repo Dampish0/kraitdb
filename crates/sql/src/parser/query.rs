@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns })
+        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new() })
     }
 
     /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.

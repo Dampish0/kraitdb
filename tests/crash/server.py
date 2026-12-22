@@ -194,11 +194,25 @@ def objects(root):
                    create policy pins_words on pins as restrictive
                        using (exists (select from words where word = lib.slug(pins.name) and word <> 'hidden'));
                    alter table words rename to vocabulary;
+                   alter table vocabulary rename column word to term;
+                   alter table vocabulary add column word int default 3;
                    grant select on vocabulary to object_reader;
                    alter table pins enable row level security;
                    insert into pins(name) values ('Shown'),('Hidden');
                    grant usage on schema lib to object_reader;
                    grant select on pins to object_reader""")
+        # Definitions that follow a renamed column.
+        query(c, """create table was(a int, b text, constraint small check(a<100), constraint one unique(a));
+                   create table uses(a int references was(a) on update cascade);
+                   create view was_v as select *, upper(b) up from was;
+                   create function was_f() returns trigger language plpgsql as $$ begin return new; end $$;
+                   create trigger was_t before update of a on uses for each row when (old.a is distinct from 0) execute function was_f();
+                   insert into was values (1,'x'),(2,'y'),(3,'z');
+                   insert into uses values (1);
+                   alter table was rename column b to b2;
+                   alter table was add column b int default 5;
+                   alter table was rename column a to key;
+                   alter table uses rename column a to key_id""")
         # Persistence, the clustered index and a constraint taken from an
         # index live in the table record; a row's xmin lives in the row.
         query(c, """create unlogged table loose(i int, v text);
@@ -275,7 +289,12 @@ def objects(root):
         assert query(c, "select name from pins").rows == [["Shown"]]
         query(c, "reset role")
         error(c, "drop table vocabulary", "2BP01")
-        query(c, "delete from vocabulary where word='shown'; set role object_reader")
+        query(c, "update was_v set b='X' where a=1")
+        assert query(c, "select * from was_v order by a").rows[0] == ["1","X","X"]
+        assert query(c, "select * from was order by key").rows[0] == ["1","X","5"]
+        error(c, "update was set key=100 where key=3", "23514")
+        error(c, "update uses set key_id=7", "23503")
+        query(c, "delete from vocabulary where term='shown'; set role object_reader")
         assert query(c, "select name from pins").rows == []
         assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
         assert query(c, "select i from snapshot order by i").rows == [["1"], ["2"]]

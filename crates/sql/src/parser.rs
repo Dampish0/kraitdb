@@ -624,7 +624,7 @@ impl<'a> Parser<'a> {
                     distinct: None,
                     items: vec![SelectItem::Wildcard { position }],
                     from: vec![FromItem {
-                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns },
+                        first: TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new(), system_columns: self.system_columns, known: Vec::new() },
                         joins: Vec::new(),
                     }],
                     filter: None,

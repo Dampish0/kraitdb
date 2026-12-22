@@ -133,6 +133,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
 }
 
 pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
+    let updatable = t.view.as_ref().map(|_| db.updatable(t,false,16).1);
     for (n,c) in t.columns.iter().enumerate() {
         let (precision,scale,radix) = match c.ty {
             Type::Int2 => (I(16),I(0),I(2)), Type::Float4 => (I(24),N,I(2)),
@@ -161,7 +162,7 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
             ("character_octet_length",len.and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
             ("numeric_precision",precision),("numeric_scale",scale),("numeric_precision_radix",radix),
             ("is_identity",yn(c.identity.is_some())),("is_generated",text(if c.generated.is_some() {"ALWAYS"} else {"NEVER"})),
-            ("generation_expression",c.generated.as_ref().and_then(|e|expression(db,e)).map_or(N,Value::Text)),("is_updatable",yn(true)),
+            ("generation_expression",c.generated.as_ref().and_then(|e|expression(db,e)).map_or(N,Value::Text)),("is_updatable",yn(updatable.as_ref().map_or(true,|u| u.contains(&n)))),
             ("is_self_referencing",yn(false)),("dtd_identifier",text(&n.saturating_add(1).to_string()))]);
         rows.push(&fields);
     }
@@ -178,17 +179,17 @@ pub(crate) fn information(db: &Engine,rows: &mut Rows,t: &Table) {
         "views" if t.kind() == "view" => {
             if let Some(v) = &t.view {
                 let mut fields = base.to_vec();
-                let up = db.expand(t.oid,v).map_or(false,|p| p.read_only().is_none());
+                let events = db.updatable(t,false,16).0;
                 let triggered = |op: &str| yn(db.objects.triggers.values().any(|(tr,_)| tr.table_oid==t.oid && tr.instead && tr.events.iter().any(|e| e == op)));
                 fields.extend([("view_definition",text(&db.view_sql(t,false))),("check_option",text(if v.check.is_empty() { "NONE" } else { &v.check })),
-                    ("is_updatable",yn(up)),("is_insertable_into",yn(up)),("is_trigger_insertable_into",triggered("INSERT")),
+                    ("is_updatable",yn(events & 20 == 20)),("is_insertable_into",yn(events & 8 == 8)),("is_trigger_insertable_into",triggered("INSERT")),
                     ("is_trigger_updatable",triggered("UPDATE")),("is_trigger_deletable",triggered("DELETE"))]);
                 rows.push(&fields);
             }
         }
         "tables" if t.kind() != "materialized view" => {
             let mut fields = base.to_vec();
-            fields.extend([("table_type",text(if t.view.is_some() { "VIEW" } else if t.schema == temporary::TEMP { "LOCAL TEMPORARY" } else { "BASE TABLE" })),("is_insertable_into",yn(true)),("is_typed",yn(false))]);
+            fields.extend([("table_type",text(if t.view.is_some() { "VIEW" } else if t.schema == temporary::TEMP { "LOCAL TEMPORARY" } else { "BASE TABLE" })),("is_insertable_into",yn(t.view.is_none() || db.updatable(t,false,16).0 & 8 == 8)),("is_typed",yn(false))]);
             rows.push(&fields);
         }
         "columns" => columns(db,rows,t,&base),

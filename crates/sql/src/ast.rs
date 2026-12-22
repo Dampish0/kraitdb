@@ -408,6 +408,9 @@ pub struct TableRef {
     /// Set where the statement's text names a system column: 0 none, 1 one of
     /// `xmin`, `xmax`, `cmin` or `cmax`, 2 `ctid` among them.
     pub system_columns: u8,
+    /// The names of the relation's first columns when a stored definition was
+    /// written, if they have changed. It doesn't see the columns after them.
+    pub known: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -62,9 +62,10 @@ Known differences, kept out of those files:
 | `VALUES (NEW.*)`, and `t.f` for `f(t)` | accepted | 42P01, 42703 |
 | `anyelement` and the other polymorphic types | accepted | 42704 |
 | `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
+| `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
 | `%TYPE` and `%ROWTYPE` in a routine's signature | accepted | 42704 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
-| View over `t.*` after `ALTER TABLE t ADD COLUMN` | keeps its columns | `*` is read again, so later items shift (`SELECT t.*, 1 k`) |
+| `pg_get_viewdef` of a join or subquery | prints the parsed query | prints the source text; renamed inputs get a column list |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
 | `CASE ... THEN NULL ELSE name_col END` | name | text |
@@ -97,8 +98,8 @@ concurrently with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolatio
 raising `40001` on write skew, phantom write skew, read-only anomalies
 and 3-transaction rw-cycles while reporting `SIReadLock` in `pg_locks`.
 
-The [isolation runner](../tests/isolation/run.py) matched all 2,366
-steps in 232 schedules recorded on PostgreSQL 17.11, including
+The [isolation runner](../tests/isolation/run.py) matched all 2,552
+steps in 254 schedules recorded on PostgreSQL 17.11, including
 sequences, MERGE against concurrent writers, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
 drained 1,000 jobs exactly once across eight workers. The

@@ -13,6 +13,8 @@ pub(super) struct Literals {
     text: BTreeMap<usize,(String,String)>,
     /// The pin of each user function that's called.
     calls: BTreeMap<usize,String>,
+    /// The columns that each `*` or `t.*` stands for.
+    stars: BTreeMap<usize,String>,
 }
 
 /// How an expression of a table or domain is bound. Loading a definition and
@@ -93,6 +95,24 @@ impl Engine {
         if let Ok(mut slot)=self.literals.try_borrow_mut() {
             if let Some(found)=slot.as_mut() { found.calls.insert(pos,pin.write()); }
         }
+    }
+
+    /// Note what a star in the definition that's being written stands for, so
+    /// that columns added later don't join in. One whose columns can't all be
+    /// named, such as two of one name, stays.
+    pub(super) fn note_star(&self,pos:usize,scope:&Scope,slots:&[usize]) {
+        let Ok(mut slot)=self.literals.try_borrow_mut() else { return; };
+        let Some(found)=slot.as_mut() else { return; };
+        let mut list=Vec::new();
+        for &i in slots {
+            let Some(c)=scope.columns.get(i) else { return; };
+            if c.name==join::UNSEEN { continue; }
+            let is=|table:Option<&str>| matches!(scope.find(table,&c.name,pos),Ok(Some(n)) if n==i);
+            if !c.table.is_empty() && is(Some(&c.table)) { list.push(format!("{}.{}",system::quote(&c.table),system::quote(&c.name))); }
+            else if is(None) { list.push(system::quote(&c.name)); }
+            else { return; }
+        }
+        if !list.is_empty() { found.stars.insert(pos,list.join(", ")); }
     }
 
     /// Run `bind` and return the literals that it noted. Definitions inside
@@ -199,19 +219,33 @@ impl Engine {
         Ok(())
     }
 
-    /// A view's source with its literals replaced. `noted` came from binding
+    /// A view's source with its literals and stars replaced. `noted` came from binding
     /// the whole statement, whose positions aren't those of the source.
     pub(super) fn settle_view(&self,src:&str,noted:Literals,bind:impl FnOnce(&sql::Select) -> Result<(),SqlError>)
         -> Result<String,SqlError> {
-        if noted.text.is_empty() { return Ok(src.to_string()); }
+        if noted.text.is_empty() && noted.stars.is_empty() { return Ok(src.to_string()); }
         let Some(Statement::Select(s))=sql::parse(src)?.pop() else { return Err(no_transaction()); };
         let ((),found)=self.noting(true,||bind(&s))?;
-        let mut edits=BTreeMap::new();
+        let mut out=String::new();
+        let mut at=0;
+        let mut star=false;
         for token in sql::lexer::tokenize(src)? {
-            if let (Some((old,new)),sql::lexer::TokenKind::String(s))=(found.text.get(&token.start),&token.kind) {
-                if old==s { edits.insert(token.start,new.clone()); }
+            let mut edit=None;
+            if let Some(list)=found.stars.get(&token.start) {
+                edit=Some(list.clone());
+                star=true;
             }
+            if let (Some((old,new)),sql::lexer::TokenKind::String(s))=(found.text.get(&token.start),&token.kind) {
+                if old==s { edit=Some(format!("'{}'",new)); }
+            }
+            if let Some(text)=edit {
+                out.push_str(src.get(at..token.start).ok_or_else(no_transaction)?);
+                out.push_str(&text);
+                at=token.end;
+            } else if star { at=token.end; }
+            if src.get(token.start..token.end)==Some("*") { star=false; }
         }
-        Self::pinned_sql(src,edits)
+        out.push_str(src.get(at..).ok_or_else(no_transaction)?);
+        Ok(out)
     }
 }
