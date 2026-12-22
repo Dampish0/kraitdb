@@ -234,12 +234,14 @@ fn assignment_cast(from: Type, to: Type) -> bool {
     matches!((from, to), (Int8, Int4) | (Float8, Int4) | (Float8, Int8) | (Float8, Numeric) | (Numeric, Int4) | (Numeric, Int8))
         || matches!((from,to), (Timestamp | Timestamptz, Date | Time | Timestamp) | (Timetz,Time) | (Timestamptz,Timetz)
             | (Interval, Time) | (Json, Jsonb) | (Jsonb, Json))
+        || crate::geometry::cast(from, to) == Some(true)
+        || matches!((from,to), (Money, Numeric) | (Numeric | Int4 | Int8, Money))
         || matches!(to, Text | Varchar | Bpchar | Citext) || from == Citext && to == Bpchar
 }
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Hstore, Json | Jsonb) | (Array(25), Hstore)) || matches!((from, to), (Int4 | Int8, Bit) | (Bit, Int4 | Int8)) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
+    crate::geometry::cast(from, to).is_some() || matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Hstore, Json | Jsonb) | (Array(25), Hstore)) || matches!((from, to), (Int4 | Int8, Bit) | (Bit, Int4 | Int8)) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
 /// A value of an object-name type such as `regclass`, which is held as a
@@ -701,6 +703,7 @@ impl<'a> Binder<'a> {
                         let b = if b.ty == Type::Varbit { self.coerce_implicit(b, ty)? } else { b };
                         crate::scalar::bind(self,"#ext~",vec![b],vec![ty],ty,at)
                     }
+                    UnaryOp::Other(symbol) if b.ty.geo().is_some() => crate::geometry::prefix(symbol,b,at),
                     UnaryOp::Other(symbol) if matches!(symbol.as_str(),"%%" | "%#") && matches!(b.ty,Type::Hstore | Type::Unknown) =>
                         crate::hstore_ext::prefix(self,symbol,b,at),
                     UnaryOp::Other(symbol) if symbol == "!!" && matches!(b.ty,Type::TsQuery | Type::Unknown) =>
@@ -1322,11 +1325,14 @@ impl<'a> Binder<'a> {
             BinaryOp::GtEq => cmp(CmpOp::GtEq),
             _ => None,
         };
+        if let Some(found) = crate::geometry::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let Some(found) = crate::hstore_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let symbol @ ("~~" | "!~~" | "~~*" | "!~~*") = op.symbol() {
             return self.like(l, r, None, symbol.starts_with('!'), symbol.ends_with('*'), at, pos);
         }
-        if let Some((params,ty)) = crate::extras::operator(op.symbol(),l.ty,r.ty) {
+        let db = self.engine;
+        let family = |t: Type| db.map_or_else(|| t.family(),|db| db.range_family(t));
+        if let Some((params,ty)) = crate::extras::operator(op.symbol(),l.ty,r.ty,&family) {
             let name = match (op.symbol(),params.as_slice()) {
                 ("||",[Type::Array(_),Type::Array(_)]) => "array_cat",
                 ("||",[Type::Array(_),_]) => "array_append",
@@ -1435,8 +1441,15 @@ impl<'a> Binder<'a> {
         at: usize,
         pos: usize,
     ) -> Result<Bound, SqlError> {
-        let (l, r) = self.unknowns_as_numbers(symbol, l, r, at)?;
         use Type::*;
+        // Against `money` an unknown literal is money too, except as a factor.
+        let literal = if op == ArithmeticOp::Mul { Float8 } else { Money };
+        let (l, r) = match (l.ty, r.ty) {
+            (Money, Unknown) => { let r = self.coerce_implicit(r, literal)?; (l, r) }
+            (Unknown, Money) => (self.coerce_implicit(l, literal)?, r),
+            _ => self.unknowns_as_numbers(symbol, l, r, at)?,
+        };
+        if l.ty == Money || r.ty == Money { return self.money(op, symbol, l, r, at, pos); }
         let result = match (l.ty,r.ty) {
             (Float4,Float4) => Float4,
             (Float4,t) | (t,Float4) if t.is_numeric() => Float8,
@@ -1455,6 +1468,24 @@ impl<'a> Binder<'a> {
         let l = self.coerce_implicit(l, result)?;
         let r = self.coerce_implicit(r, result)?;
         Ok(Bound::new(Kind::Arith(op, Box::new(l), Box::new(r)), result, pos))
+    }
+
+    /// The operators of `money`: with itself, and scaled by a number.
+    fn money(&mut self, op: ArithmeticOp, symbol: &str, l: Bound, r: Bound, at: usize, pos: usize)
+        -> Result<Bound, SqlError> {
+        use Type::*;
+        // There is no `numeric` operator, so it becomes double precision.
+        let factor = |t: Type| matches!(t, Int2 | Int4 | Int8 | Float4 | Float8 | Numeric);
+        let ty = match (op, l.ty, r.ty) {
+            (ArithmeticOp::Add | ArithmeticOp::Sub, Money, Money) => Money,
+            (ArithmeticOp::Div, Money, Money) => Float8,
+            (ArithmeticOp::Mul | ArithmeticOp::Div, Money, t) if factor(t) => Money,
+            (ArithmeticOp::Mul, t, Money) if factor(t) => Money,
+            _ => return Err(not_exist_operator(l.ty, symbol, r.ty, at)),
+        };
+        let l = if l.ty == Numeric { self.coerce_implicit(l, Float8)? } else { l };
+        let r = if r.ty == Numeric { self.coerce_implicit(r, Float8)? } else { r };
+        Ok(Bound::new(Kind::Arith(op, Box::new(l), Box::new(r)), ty, pos))
     }
 
     /// Resolves the operand types of a comparison, PostgreSQL's way.
@@ -1721,6 +1752,7 @@ impl<'a> Binder<'a> {
             }
             if bound.first().map_or(false, |b| b.ty == Type::Jsonb) { return self.json_subscript(name, bound, at); }
         }
+        if let Some(found) = crate::geometry::subscript(name,&bound,at) { return found; }
         if let Some(found) = crate::hstore_ext::subscript(self,name,&bound,at)? { return Ok(found); }
         let fixed = name.starts_with("#get") && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
         // The name type exposes zero-based byte subscripts (pg_dump).
@@ -1745,6 +1777,9 @@ impl<'a> Binder<'a> {
                     }
                 }
             }
+        }
+        if !star && !aggregate && !over {
+            if let Some(found) = crate::ranges_user::call(self,name,&bound,at)? { return Ok(found); }
         }
         // A user aggregate, or the user function that its name also has.
         let mut user = None;
@@ -1859,6 +1894,7 @@ impl<'a> Binder<'a> {
                     }
                 }
             }
+            if let Some(a) = arg.as_ref().filter(|_| distinct) { crate::geometry::equality(a.ty,a.pos)?; }
             let spec = AggSpec { func, arg, ty, separator, distinct, filter, order, direct, user: mine };
             if let Some(w) = &opts.over { return self.window_call(name,Vec::new(),Some(spec),w,at); }
             // An aggregate with exclusively outer variables belongs to
@@ -1925,7 +1961,9 @@ impl<'a> Binder<'a> {
         if matches!(name, "concat" | "concat_ws" | "format" | "quote_literal" | "quote_nullable") {
             bound = bound.into_iter().map(named).collect();
         }
-        if let Some((params,ty)) = crate::extras::signature(name,&bound) {
+        let db = self.engine;
+        let family = |t: Type| db.map_or_else(|| t.family(),|db| db.range_family(t));
+        if let Some((params,ty)) = crate::extras::signature(name,&bound,&family) {
             return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);
         }
         if let Some(ty) = crate::builtin::signature(name,bound.len()) {
@@ -2090,9 +2128,10 @@ impl<'a> Binder<'a> {
                 let ty = arg.ty.array();
                 Ok((AggFunc::Collect,Some(arg),ty))
             }
-            "range_agg" | "range_intersect_agg" if arg.ty.family().is_some() => {
+            "range_agg" | "range_intersect_agg" if self.engine.map_or_else(|| arg.ty.family(),|db| db.range_family(arg.ty)).is_some() => {
                 let ty = arg.ty;
-                let (op,out) = if name == "range_agg" { ("range_agg",ty.family().map_or(ty,|f| f.1)) }
+                let multi = self.engine.map_or_else(|| ty.family(),|db| db.range_family(ty)).map_or(ty,|f| f.1);
+                let (op,out) = if name == "range_agg" { ("range_agg",multi) }
                     else { ("range_intersect_agg",ty) };
                 Ok((AggFunc::Ranges(op),Some(arg),out))
             }
@@ -2108,6 +2147,7 @@ impl<'a> Binder<'a> {
                 let func = if name != "bool_or" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
                 Ok((func, Some(self.coerce_implicit(arg, Bool)?), Bool))
             }
+            "sum" if arg.ty == Money => Ok((AggFunc::Sum, Some(arg), Money)),
             "sum" | "avg" => {
                 let ty = match arg.ty {
                     Int2 | Int4 => Int8,
@@ -2132,7 +2172,7 @@ impl<'a> Binder<'a> {
             "min" | "max" => {
                 let func = if name == "min" { AggFunc::Min } else { AggFunc::Max };
                 let arg = match arg.ty {
-                    Int2 | Float4 | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Citext | Date | Timestamp | Timestamptz | Interval | Time | Timetz | Tid => arg,
+                    Int2 | Float4 | Money | Array(_) | Inet | Int4 | Int8 | Float8 | Numeric | Text | Bpchar | Citext | Date | Timestamp | Timestamptz | Interval | Time | Timetz | Tid => arg,
                     Cidr => self.coerce_implicit(arg,Inet)?,
                     Varchar | Unknown => self.coerce_implicit(arg, Text)?,
                     _ => return Err(not_exist_function(name, &[arg], at)),

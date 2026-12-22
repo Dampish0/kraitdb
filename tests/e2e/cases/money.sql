@@ -1,0 +1,64 @@
+DROP TABLE IF EXISTS m18;
+-- input and output
+SELECT '1234.567'::money, '-$5.00'::money, '(5)'::money, '$1,234.56'::money, '-$1,000,000'::money, '$-3'::money, '-3$'::money;
+SELECT '1,2,3'::money, '.5'::money, '1.005'::money, '-1.005'::money, ''::money, '-'::money, '  7 '::money;
+SELECT '92233720368547758.07'::money, '-92233720368547758.08'::money;
+SELECT '92233720368547758.08'::money;
+SELECT 'abc'::money;
+SELECT '1.2.3'::money;
+SELECT '1e3'::money;
+SELECT money '5', pg_typeof(money '5');
+-- arithmetic
+SELECT '1'::money + '2'::money, '1'::money - '2.50'::money, '7'::money / '2'::money;
+SELECT '10'::money / 3, '-10'::money / 3, '10'::money * 0.333::float8, '10'::money / 3::float8, '10'::money / '3'::money;
+SELECT 3 * '1.11'::money, '1.11'::money * 3, 2.5::float4 * '1.01'::money, '1'::money * 1.5, '2'::money * 2::int8, 2::int8 * '1'::money, '7'::money / 2::int2, '-7'::money / 2, '1'::money + '2';
+SELECT '1'::money / 0;
+SELECT '1'::money / 0.0;
+SELECT '1'::money / '0'::money;
+SELECT '1'::money * 1e30;
+SELECT '1'::money / 'NaN'::float8;
+SELECT '92233720368547758.07'::money + '0.01'::money;
+SELECT '1'::money + 1;
+SELECT '1'::money = 1;
+SELECT '1'::money % 2;
+SELECT -'1'::money;
+SELECT abs('1'::money);
+-- comparisons and functions
+SELECT '1'::money = '1.00'::money, '1'::money <> '2'::money, '1'::money < '2'::money, '1'::money >= '2'::money;
+SELECT cashlarger('1','2'), cashsmaller('1','2'), cash_cmp('1','2'), cash_words('1234.56'), cash_words('-0.01'), cash_words('1000001');
+-- casts
+SELECT 12.345::numeric::money, 5::int4::money, 5::int8::money, '1.50'::money::numeric, '2'::money::numeric + 1;
+SELECT 5::int2::money;
+SELECT 5.0::float8::money;
+SELECT '1'::money::int4;
+SELECT '1'::money::float8;
+SELECT 1e20::numeric::money;
+SELECT 9223372036854775807::int8::money;
+SELECT '1'::money::text, '$2.50'::text::money;
+-- tables, indexes, aggregates, arrays
+CREATE TABLE m18 (id int PRIMARY KEY, a money UNIQUE, b money DEFAULT 0, n numeric);
+INSERT INTO m18 VALUES (1, 1, DEFAULT, 1.5), (2, '2.50', 3, NULL), (3, -4.25, '$1,000', 2), (4, NULL, NULL, NULL);
+INSERT INTO m18 (id, a) VALUES (5, 1);
+INSERT INTO m18 (id, a) VALUES (6, 1.5::float8);
+INSERT INTO m18 (id) VALUES ('7'::money);
+UPDATE m18 SET n = a WHERE id = 2;
+SELECT * FROM m18 ORDER BY a, id;
+SELECT sum(a), min(a), max(b), count(DISTINCT a) FROM m18;
+SELECT avg(a) FROM m18;
+SELECT a, count(*) FROM m18 GROUP BY a ORDER BY a DESC NULLS LAST;
+SELECT DISTINCT b FROM m18 ORDER BY b;
+SELECT sum(a) OVER (ORDER BY id) FROM m18 ORDER BY id;
+CREATE INDEX ON m18 (b);
+CREATE INDEX ON m18 USING hash (b);
+SET enable_seqscan = off;
+SELECT id FROM m18 WHERE a = '2.50'::money;
+SELECT id FROM m18 WHERE a > '0'::money ORDER BY a;
+SELECT id FROM m18 WHERE a = '1';
+RESET enable_seqscan;
+SELECT x.id, y.id FROM m18 x JOIN m18 y ON x.a = y.a ORDER BY 1;
+SELECT '{1,2,"$1,000"}'::money[], ARRAY['1'::money, NULL];
+SELECT unnest('{3,1,2}'::money[]) ORDER BY 1;
+SELECT '1'::money = ANY ('{1,2}'::money[]), array_agg(a ORDER BY a) FROM m18;
+SELECT oid, typname, typlen, typbyval, typcategory, typarray FROM pg_type WHERE typname IN ('money', '_money') ORDER BY oid;
+SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'm18' AND column_name = 'a';
+DROP TABLE m18;

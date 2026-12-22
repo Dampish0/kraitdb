@@ -18,6 +18,9 @@ pub(super) enum Data {
     Enum(Vec<String>),
     Domain(Domain),
     Composite(Vec<(String,Type)>),
+    Range(Box<ranges_user::RangeType>),
+    /// The multirange of the range type with this OID. It has no record.
+    Multirange(u32),
 }
 
 #[derive(Clone)]
@@ -105,6 +108,13 @@ impl Named {
                     domains.push(domain);
                 }
                 Data::Composite(out)
+            }
+            TypeAction::Range(def) => {
+                // PostgreSQL gives no position for the subtype's name.
+                let (subtype,_,domain) = resolve(&def.subtype).map_err(|e| SqlError::new(e.code,e.message))?;
+                let multi = def.multirange.clone().unwrap_or_else(|| ranges_user::multi_name(name));
+                let multi_name = multi.rsplit('.').next().unwrap_or_default().to_string();
+                Data::Range(Box::new(ranges_user::RangeType { subtype,domain,made: name.to_string(),multi_schema: schema,multi_name,def: (**def).clone() }))
             }
             _ => return Err(invalid()),
         };
@@ -221,7 +231,10 @@ impl Named {
     }
 
     pub fn tag(&self) -> u8 {
-        match self.kind { Data::Enum(_) => 124, Data::Domain(_) => 125, Data::Composite(_) => 126 }
+        match self.kind {
+            Data::Enum(_) => 124, Data::Domain(_) => 125, Data::Composite(_) => 126, Data::Range(_) => 153,
+            Data::Multirange(_) => 0,
+        }
     }
 
     pub fn scalar(&self,oid: u32,text: &str) -> Result<Value,SqlError> {
@@ -323,7 +336,9 @@ impl Engine {
                 return bind_default(&column,None);
             }
         }
-        bind_default(c,None)
+        // A range type's constructor needs the database, even in a stored
+        // default.
+        bind_default(c,None).or_else(|e| if e.code == "42883" { bind_default(c,Some(self)) } else { Err(e) })
     }
 
     /// The fields of a composite type or of a relation's row type.
@@ -427,7 +442,7 @@ impl Engine {
             self.change_owner(id,"type",&n.name,role,schema)?;
             return Ok(QueryResult::command(if *domain { "ALTER DOMAIN" } else { "ALTER TYPE" }.to_string()));
         }
-        let create = matches!(a,TypeAction::Enum(_) | TypeAction::Composite(_) | TypeAction::Domain(..));
+        let create = matches!(a,TypeAction::Enum(_) | TypeAction::Composite(_) | TypeAction::Domain(..) | TypeAction::Range(_));
         let domain = matches!(a,TypeAction::Domain(..) | TypeAction::AlterDomain(_)
             | TypeAction::Rename(_,true) | TypeAction::SetSchema(_,true));
         let resolve = |t: &sql::TypeName| self.definition_type(t);
@@ -437,11 +452,17 @@ impl Engine {
             if self.relation_exists(schema,&n.name) || self.type_in(schema,&n.name).is_some() {
                 return Err(SqlError::new("42710",format!("type \"{}\" already exists",n.name)));
             }
-            let t = Named::new(schema,&n.name,a,&resolve)?;
+            let mut t = Named::new(schema,&n.name,a,&resolve)?;
             if let Data::Domain(d) = &t.kind { self.column_collation(d.collation.as_deref(),d.ty)?; }
+            self.check_range(&mut t)?;
+            let range = matches!(t.kind,Data::Range(_));
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             let oid = tx.catalog_oid()?;
             tx.catalog_oid()?;
+            if range {
+                tx.catalog_oid()?;
+                tx.catalog_oid()?;
+            }
             (oid,t)
         } else {
             let (id,t) = self.named(&namespace::display_name(n)).ok_or_else(|| SqlError::new("42704",format!("type \"{}\" does not exist",n.name)))?;
@@ -449,6 +470,9 @@ impl Engine {
                 return Err(SqlError::new("42809",format!("\"{}\" is not a domain",self.type_name(Type::Named(id)))));
             }
             self.require_owner(id,"type",&n.name)?;
+            if matches!(t.kind,Data::Multirange(_)) {
+                return Err(SqlError::new("0A000","altering a multirange type is not supported".to_string()));
+            }
             let mut ty = t.clone();
             match a {
                 TypeAction::Rename(to,_) => {
@@ -530,7 +554,7 @@ impl Engine {
                 .map(|t| (t.oid,t.name.clone())).collect(),
             _ => Vec::new(),
         };
-        self.objects.types.insert(id,ty.clone());
+        ranges_user::register(&mut self.objects.types,id,ty.clone());
         for (oid,view) in users {
             if let Some(v) = self.tables.values().find(|t| t.oid == oid).and_then(|t| t.view.as_ref()) {
                 if self.expand(oid,v).is_err() {
@@ -567,6 +591,22 @@ impl Engine {
             if !ids.contains(&id) { ids.push(id); }
         }
         let root = match ids.as_slice() { [id] => Some(format!("type {}",self.reg_name(2206,*id))), _ => None };
+        // A range type takes its multirange with it, which can't go alone.
+        for id in ids.clone() {
+            match self.objects.types.get(&id).map(|t| &t.kind) {
+                Some(Data::Range(_)) => {
+                    let multi = ranges_user::multi_oid(id);
+                    if !ids.contains(&multi) { ids.push(multi); }
+                }
+                Some(Data::Multirange(range)) if !ids.contains(range) => {
+                    let (multi,range) = (self.reg_name(2206,id),self.reg_name(2206,*range));
+                    let mut e = SqlError::new("2BP01",format!("cannot drop type {} because type {} requires it",multi,range));
+                    e.hint = Some(format!("You can drop type {} instead.",range));
+                    return Err(e);
+                }
+                _ => {}
+            }
+        }
         let gone = sequence::Gone { objects: ids.iter().copied().collect(),column: None };
         let mut found = views::Cascade::default();
         self.drop_dependents(&ids,&gone,d.cascade,&mut found)?;
@@ -576,7 +616,19 @@ impl Engine {
     }
 
     pub(super) fn delete_type(&mut self,id: u32) -> Result<(),SqlError> {
-        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
+        match self.objects.types.get(&id).map(|t| &t.kind) {
+            // The multirange has no record, and goes with its range.
+            None => return Ok(()),
+            Some(Data::Multirange(_)) => {}
+            Some(kind) => {
+                let multi = matches!(kind,Data::Range(_)).then(|| ranges_user::multi_oid(id));
+                self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
+                if let Some(multi) = multi {
+                    self.objects.types.remove(&multi);
+                    self.remove_acl(multi)?;
+                }
+            }
+        }
         self.objects.types.remove(&id);
         self.remove_acl(id)
     }
@@ -605,6 +657,7 @@ impl Engine {
         let Some(Statement::TypeDdl(_,action,_)) = sql::parse(src)?.pop() else { return Err(invalid()); };
         let named: Vec<&sql::TypeName> = match &action {
             TypeAction::Composite(fields) => fields.iter().map(|f| &f.1).collect(),
+            TypeAction::Range(def) => vec![&def.subtype],
             TypeAction::Domain(t,_) | TypeAction::AddAttribute(_,t) | TypeAction::AlterAttribute(_,t) => vec![t],
             _ => Vec::new(),
         };
@@ -628,6 +681,8 @@ impl Engine {
         if !matches!(elem,Type::Named(_)) { return false; }
         if elem == Type::Named(id) { return true; }
         match self.objects.types.get(&elem.oid()) {
+            Some(Named { kind:Data::Range(r),.. }) => self.holds(r.subtype,r.domain,id,depth.saturating_add(1)),
+            Some(Named { kind:Data::Multirange(range),.. }) => self.holds(Type::Named(*range),0,id,depth.saturating_add(1)),
             Some(Named { kind:Data::Composite(fields),domains,.. }) =>
                 fields.iter().zip(domains).any(|((_,t),d)| self.holds(*t,*d,id,depth.saturating_add(1))),
             _ => false,
@@ -686,7 +741,7 @@ impl Engine {
 
     pub(super) fn named_value(&self,ty: Type,v: &Value) -> Result<Value,SqlError> { self.value_at(ty,v,0) }
 
-    fn value_at(&self,ty: Type,v: &Value,depth: u32) -> Result<Value,SqlError> {
+    pub(super) fn value_at(&self,ty: Type,v: &Value,depth: u32) -> Result<Value,SqlError> {
         if v.is_null() { return Ok(Value::Null); }
         if depth > DEPTH { return Err(SqlError::new("54001","stack depth limit exceeded".to_string())); }
         let elem = ty.element().unwrap_or(ty);
@@ -700,6 +755,7 @@ impl Engine {
         let id = elem.oid();
         let n = self.objects.types.get(&id);
         if let Some(n @ Named { kind:Data::Enum(_),.. }) = n { return n.scalar(id,&display(v)); }
+        if matches!(n,Some(Named { kind:Data::Range(_) | Data::Multirange(_),.. })) { return self.range_value(elem,v,depth); }
         // A composite type or a row type.
         let fields = self.row_columns(id).ok_or_else(invalid)?;
         match v {
@@ -787,6 +843,7 @@ fn rewrite(v: &Value,id: u32,adjust: &dyn Fn(&Value) -> Result<Value,SqlError>,d
     if depth > DEPTH { return Err(invalid()); }
     Ok(match v {
         Value::Enum(oid,..) if *oid == id => adjust(v)?,
+        Value::Range(..) => types::spans::user_map(v,&|x| rewrite(x,id,adjust,depth.saturating_add(1)))?,
         Value::Array(t,a) => types::arrays::map(a,*t,|x| rewrite(x,id,adjust,depth.saturating_add(1)))?,
         Value::Record(oid,parts,names) => {
             let mut out = Vec::new();

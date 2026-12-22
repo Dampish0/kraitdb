@@ -74,6 +74,43 @@ fn cancel_and_undo_index_work() {
     ok(tx.commit());
 }
 
+/// Undo reads the key's types back from the log, a user's type too: at
+/// ROLLBACK, and at a restart after a crash that left the work open.
+#[test]
+fn undo_keys_of_user_types() {
+    let dir = scratch("enum_undo");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    let column = |ty| btree::Column { ty, desc: false, nulls_first: false };
+    let spec = btree::Spec {
+        name: "idx".to_string(), unique: true,
+        columns: vec![column(types::Type::Named(16999)), column(types::Type::Int4.array())],
+    };
+    let key = |rank: u32| vec![Value::Enum(16999, rank, "a".to_string()), Value::Null];
+    let mut tx = ok(db.begin());
+    let index = ok(tx.build_index(spec.clone(), &[(key(1), tid)]));
+    ok(tx.commit());
+    let mut tx = ok(db.begin());
+    ok(tx.open_index(index, spec.clone()));
+    let mark = tx.mark();
+    let extra = ok(tx.insert(rel, &row(2)));
+    assert!(ok(tx.index_edit(index, &key(2), extra, true)));
+    ok(tx.rollback_to(mark));
+    let extra = ok(tx.insert(rel, &row(3)));
+    assert!(ok(tx.index_edit(index, &key(3), extra, true)));
+    ok(db.checkpoint());
+    drop(tx);
+    drop(db);
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    ok(tx.open_index(index, spec));
+    let mut pairs = Vec::new();
+    ok(tx.range(index, btree::Bound::Unbounded, btree::Bound::Unbounded,
+        btree::Direction::Forward, |_, t| { pairs.push(t); Ok(true) }));
+    assert!(pairs == vec![tid]);
+    ok(tx.commit());
+}
+
 /// A version two row adds the writer's id; version one rows count as frozen.
 #[test]
 fn stamped_rows() {

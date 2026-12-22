@@ -77,6 +77,14 @@ Known differences, kept out of those files:
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
 | Conflicting implicit collations, and explicit ones across `CASE`, `UNION` or function arguments | 42P22, 42P21 | accepted |
 | `gist_hstore_ops` | GiST index | 0A000 |
+| GiST, SP-GiST and hash indexes and exclusion constraints over a range type made by CREATE TYPE | built | refused: 0A000 |
+| A range type's `COLLATION` other than C, and `SUBTYPE_OPCLASS` other than the subtype's default | used | 0A000 |
+| `ALTER TYPE` of a multirange made by CREATE TYPE | changes it | 0A000 |
+| Constructors of a range type after `SET SCHEMA` | stay in the old schema | follow the range type |
+| A constructor of a range type made by CREATE TYPE in a generated column, an index expression or predicate, or a domain's default or check | accepted | 42883 |
+| Dropping a `subtype_diff` function that a range type names | refused: 2BP01 | dropped; pg_range keeps no reference |
+| GiST and SP-GiST over the [geometric types](geometry.md), and exclusion constraints over them | index, KNN ordering | 0A000 |
+| `IS DISTINCT FROM`, `GREATEST`, `NULLIF` and array equality over geometric values | 42883 | accepted |
 | Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
 | Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
 | `CREATE OPERATOR CLASS`, `OPERATOR FAMILY` | accepted | 0A000 |

@@ -76,7 +76,7 @@ impl Engine {
         for rule in &parent.rules {
             if let Some(own) = child.rules.iter().find(|r| inherits(rule,r)) {
                 if let (Test::Check(a),Test::Check(b)) = (&rule.test,&own.test) {
-                    if constraints::check(parent,a,None)? != constraints::check(child,b,None)? {
+                    if self.bound_check(parent,a)? != self.bound_check(child,b)? {
                         return Err(SqlError::new("42804",format!("child table \"{}\" has different definition for check constraint \"{}\"",child.name,rule.name)));
                     }
                 }
@@ -182,7 +182,7 @@ impl Engine {
                 col.default = Some(e.clone());
                 col.identity = None;
                 self.resolve_default(col)?;
-                alter::validate_default(col)?;
+                self.check_default(col)?;
             }
             col.not_null |= c.not_null;
         }

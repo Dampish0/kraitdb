@@ -379,7 +379,7 @@ pub(crate) fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlEr
         match &r.test {
             constraints::Test::Check(expr) => {
                 if !matches!(view,"pg_constraint"|"check_constraints") { continue; }
-                let keys:Vec<_> = constraints::references(&constraints::check(t,expr,None)?).into_iter().collect();
+                let keys:Vec<_> = constraints::references(&db.bound_check(t,expr)?).into_iter().collect();
                 let clause = part(db,t,expr).map_or(N,Value::Text);
                 fields.extend([("conkey",ordinals(&keys)),("conbin",clause.clone()),("check_clause",clause),
                     ("conindid",id(0)),("confrelid",id(0)),("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" "))]);

@@ -149,7 +149,7 @@ impl Edges<'_> {
         let rule = (CONSTRAINT, r.oid, 0);
         match &r.test {
             constraints::Test::Check(e) => {
-                let used = constraints::references(&constraints::check(t, e, None)?);
+                let used = constraints::references(&self.db.bound_check(t, e)?);
                 if used.is_empty() { self.add(rule, (RELATION, t.oid, 0), AUTO); }
                 self.columns(rule, t, used.iter().copied(), AUTO);
                 self.columns(rule, t, used, NORMAL);
@@ -230,6 +230,12 @@ impl Edges<'_> {
             self.add((TYPE, oid.saturating_add(1), 0), ty, INTERNAL);
             match &t.kind {
                 named::Data::Enum(_) => {}
+                named::Data::Multirange(range) => self.add(ty, (TYPE, *range, 0), INTERNAL),
+                named::Data::Range(r) => {
+                    self.add(ty, (TYPE, if r.domain != 0 { r.domain } else { r.subtype.oid() }, 0), NORMAL);
+                    let [.., canonical, difference] = db.range_row(oid, r);
+                    self.calls(ty, &[canonical, difference]);
+                }
                 named::Data::Composite(fields) => {
                     self.add((RELATION, oid, 0), ty, INTERNAL);
                     for (i, (_, field)) in fields.iter().enumerate() {

@@ -477,7 +477,13 @@ impl Engine {
                     }
                     continue;
                 }
-                named::Data::Enum(_) => continue,
+                named::Data::Enum(_) | named::Data::Multirange(_) => continue,
+                named::Data::Range(r) => {
+                    if let Some(array) = uses(&r.subtype,r.domain) {
+                        add(if array { 0 } else { id },Dependent::Type { id },format!("type {}",self.reg_name(2206,id)),&of(array));
+                    }
+                    continue;
+                }
             };
             let mut by_default = if d.parent == 0 { typed(&d.ty) } else { wanted(d.parent) };
             if let Some(e) = &d.default { by_default |= names(e)?; }
@@ -565,6 +571,12 @@ impl Engine {
                 // Later ones first, so that the positions of the others hold.
                 for (i,f) in group.iter().enumerate().take(next).skip(at) {
                     if let Dependent::Function { id } | Dependent::Type { id } = f.what { pending.push((id,i.saturating_add(1))); }
+                    // What uses a range type's multirange goes with it.
+                    if let Dependent::Type { id } = f.what {
+                        if matches!(self.objects.types.get(&id).map(|t| &t.kind),Some(named::Data::Range(_))) {
+                            pending.push((ranges_user::multi_oid(id),i.saturating_add(1)));
+                        }
+                    }
                 }
             }
             groups.push(group);

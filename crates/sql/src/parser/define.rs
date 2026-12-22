@@ -176,6 +176,38 @@ impl<'a> Parser<'a> {
         if !self.eat_kw("cascade") { self.eat_kw("restrict"); }
     }
 
+    /// `(subtype = type, ...)` of a range type.
+    fn range_def(&mut self) -> Result<RangeDef,SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut subtype = None;
+        let mut names: [Option<String>;5] = Default::default();
+        const ATTRIBUTES: [&str;5] = ["subtype_opclass","collation","canonical","subtype_diff","multirange_type_name"];
+        loop {
+            let at = self.start();
+            let attribute = self.label()?;
+            if !self.is_op("=") { return Err(self.unexpected()); }
+            self.bump();
+            let twice = if attribute == "subtype" {
+                subtype.replace(self.type_name()?).is_some()
+            } else {
+                let Some(slot) = ATTRIBUTES.iter().position(|a| *a == attribute).and_then(|i| names.get_mut(i)) else {
+                    return Err(SqlError::new("42601",format!("type attribute \"{}\" not recognized",attribute)));
+                };
+                let mut name = self.label()?;
+                if self.eat(&TokenKind::Dot) { name = format!("{}.{}",name,self.label()?); }
+                slot.replace(name).is_some()
+            };
+            if twice { return Err(SqlError::at("42601","conflicting or redundant options".to_string(),at)); }
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        let Some(subtype) = subtype else {
+            return Err(SqlError::new("42601","type attribute \"subtype\" is required".to_string()));
+        };
+        let [opclass,collation,canonical,diff,multirange] = names;
+        Ok(RangeDef { subtype,opclass,collation,canonical,diff,multirange })
+    }
+
     pub(super) fn type_ddl(&mut self) -> Result<Statement,SqlError> {
         use TypeAction::*;
         let start = self.start();
@@ -206,6 +238,11 @@ impl<'a> Parser<'a> {
         } else if domain { AlterDomain(self.domain_action(true)?) }
         else if create {
             self.expect_kw("as")?;
+            if self.eat_kw("range") {
+                let def = self.range_def()?;
+                let src = self.src.get(start..self.start()).ok_or_else(|| self.unexpected())?.trim().to_string();
+                return Ok(Statement::TypeDdl(n,Range(Box::new(def)),src));
+            }
             let labels = self.eat_kw("enum");
             self.expect(&TokenKind::LParen)?;
             let mut values = Vec::new();

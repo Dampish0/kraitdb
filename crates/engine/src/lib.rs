@@ -107,6 +107,8 @@ mod scalar;
 mod search;
 mod search_triggers;
 mod extensions;
+mod geometry;
+mod ranges_user;
 mod hstore_ext;
 mod extras;
 mod arrays;

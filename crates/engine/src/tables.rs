@@ -84,7 +84,7 @@ impl Engine {
             return Err(SqlError::new(codes::DUPLICATE_TABLE, format!("relation \"{}\" already exists", name)));
         }
         for column in &columns {
-            alter::validate_default(column)?;
+            self.check_default(column)?;
         }
 
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;

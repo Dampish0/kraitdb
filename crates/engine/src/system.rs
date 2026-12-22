@@ -381,7 +381,7 @@ impl Engine {
             _ => {}
         }
         if matches!(name,"pg_description"|"pg_shdescription") { self.comment_rows(&mut rows); }
-        if matches!(name,"pg_type"|"pg_enum"|"domains"|"pg_class"|"pg_attribute"|"pg_constraint") {
+        if matches!(name,"pg_type"|"pg_enum"|"domains"|"pg_class"|"pg_attribute"|"pg_constraint"|"pg_range") {
             self.named_rows(&mut rows);
         }
         if name == "pg_class" {
@@ -502,6 +502,16 @@ impl Engine {
                     }
                     ("e","E",0,4,false,N)
                 }
+                Data::Range(r) => {
+                    if name == "pg_range" {
+                        let [sub,multi,collation,class,canonical,diff] = self.range_row(oid,r);
+                        rows.push(&[("rngtypid",id(oid)),("rngsubtype",id(sub)),("rngmultitypid",id(multi)),
+                            ("rngcollation",id(collation)),("rngsubopc",id(class)),
+                            ("rngcanonical",id(canonical)),("rngsubdiff",id(diff))]);
+                    }
+                    ("r","R",0,-1,false,N)
+                }
+                Data::Multirange(_) => ("m","R",0,-1,false,N),
                 Data::Domain(d) => {
                     let over = if d.parent != 0 { d.parent } else { d.ty.oid() };
                     let default = d.default.as_ref().and_then(|e|stored(self,Place::Value(over),e,false)).map_or(N,|s|Value::Text(s.0));

@@ -21,6 +21,7 @@ impl array::Element for Value {
             Value::Bytea(b) => b.len(),
             Value::Bit(b) | Value::Varbit(b) => b.bytes().len(),
             Value::Hstore(h) => h.size(),
+            Value::Geo(g) => g.size(),
             Value::Number(_) | Value::Json(_) | Value::Jsonb(_) | Value::JsonPath(_) | Value::Range(..) =>
                 self.output().len(),
             _ => 0,
@@ -42,12 +43,19 @@ pub fn strings(items: Vec<Option<String>>) -> array::Result<Value> {
 
 pub fn parse(ty: Type, s: &str, clock: Clock) -> array::Result<Value> {
     let element = ty.element().ok_or_else(invalid)?;
-    let raw = Array::<String>::input(s)?;
+    // Boxes hold commas, so their arrays separate with semicolons.
+    let (shape,raw): (Vec<_>,Vec<Option<String>>) = if element == Type::Rect {
+        let a = Array::<array::Semicolon>::input(s)?;
+        (a.shape().to_vec(),a.unnest().map(|x| x.as_ref().map(|t| t.0.clone())).collect())
+    } else {
+        let a = Array::<String>::input(s)?;
+        (a.shape().to_vec(),a.unnest().cloned().collect())
+    };
     let mut items = Vec::new();
-    for x in raw.unnest() {
-        items.push(match x { Some(t) => Some(parse_in(element,t,clock)?), None => None });
+    for x in raw {
+        items.push(match x { Some(t) => Some(parse_in(element,&t,clock)?), None => None });
     }
-    Ok(Value::Array(element,Box::new(Array::new(raw.shape().to_vec(),items)?)))
+    Ok(Value::Array(element,Box::new(Array::new(shape,items)?)))
 }
 
 pub fn map(a: &Array<Value>, target: Type, f: impl Fn(&Value) -> array::Result<Value>) -> array::Result<Value> {
@@ -58,8 +66,12 @@ pub fn map(a: &Array<Value>, target: Type, f: impl Fn(&Value) -> array::Result<V
     Ok(Value::Array(target,Box::new(Array::new(a.shape().to_vec(),values)?)))
 }
 
-pub fn output(a: &Array<Value>, zone: Zone) -> String {
-    let values = a.unnest().map(|x| x.as_ref().and_then(|v| format_in(v,zone))).collect();
+pub fn output(element: Type, a: &Array<Value>, zone: Zone) -> String {
+    let values: Vec<Option<String>> = a.unnest().map(|x| x.as_ref().and_then(|v| format_in(v,zone))).collect();
+    if element == Type::Rect {
+        let values = values.into_iter().map(|x| x.map(array::Semicolon)).collect();
+        return Array::<array::Semicolon>::new(a.shape().to_vec(),values).map(|a| a.output()).unwrap_or_default();
+    }
     Array::<String>::new(a.shape().to_vec(),values).map(|a| a.output()).unwrap_or_default()
 }
 

@@ -178,7 +178,7 @@ fn past_builtin(name: &str, args: &[Bound]) -> bool {
     let user = types().any(|t| matches!(t.element().unwrap_or(t), Type::Named(_)));
     match name {
         "sum" | "avg" => user || types().any(|t| !matches!(t, Type::Int2 | Type::Int4 | Type::Int8 | Type::Float4
-            | Type::Float8 | Type::Numeric | Type::Interval | Type::Unknown)),
+            | Type::Float8 | Type::Numeric | Type::Interval | Type::Money | Type::Unknown)),
         "min" | "max" => user || types().any(|t| matches!(t, Type::Bool | Type::Uuid | Type::Json | Type::Jsonb)),
         "count" | "array_agg" | "string_agg" | "every" | "bool_and" | "bool_or" | "bit_and" | "bit_or"
         | "bit_xor" | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg" | "range_agg"

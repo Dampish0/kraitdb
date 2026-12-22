@@ -412,6 +412,7 @@ impl Engine {
         if let Some(spec) = extra.options.access.take() {
             let mut columns = Vec::new();
             for &(i,_,_) in &keys { columns.push((table.columns.get(i).ok_or_else(invalid)?.ty,false,false)); }
+            self.user_range_method(&spec,&columns)?;
             let resolved = methods::resolve(&spec,&columns,false,false,self.class_extensions())?;
             extra.classes = self.btree_classes(&spec,&columns)?;
             if let Some(e) = &spec.predicate {
@@ -450,7 +451,7 @@ impl Engine {
                 continue;
             }
             let c = table.columns.get(i).ok_or_else(invalid)?;
-            if !general && matches!(c.ty, Type::Json | Type::JsonPath | Type::Xid) {
+            if !general && (matches!(c.ty, Type::Json | Type::JsonPath | Type::Xid) || c.ty.geo().is_some()) {
                 return Err(SqlError::new("42704", format!(
                     "data type {} has no default operator class for access method \"btree\"", c.ty.name())));
             }
@@ -548,6 +549,7 @@ impl Engine {
             keys.push((i,*desc,*first));
         }
         if let Some(spec) = &s.access {
+            self.user_range_method(spec,&columns)?;
             let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
             extra.access = resolved.map(std::sync::Arc::new);
             extra.classes = self.btree_classes(spec,&columns)?;

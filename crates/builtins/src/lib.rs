@@ -6,6 +6,8 @@ pub mod math;
 pub mod bytea;
 pub mod bits;
 pub mod hstore;
+pub mod money;
+pub mod geo;
 pub mod hash;
 pub mod uuid;
 pub mod text;

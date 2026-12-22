@@ -46,7 +46,7 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
             }
             Some(format!("({})",parts.join(",")))
         }
-        Value::Array(_,a) => Some(crate::arrays::output(a,zone)),
+        Value::Array(element,a) => Some(crate::arrays::output(*element,a,zone)),
         Value::SearchRecord(fields) => {
             let mut out = String::new();
             out.push('(');
@@ -76,6 +76,8 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Macaddr8(v) => Some(v.format()),
         Value::Bit(v) | Value::Varbit(v) => Some(v.format()),
         Value::Hstore(v) => Some(v.format()),
+        Value::Money(v) => Some(builtins::money::format(*v)),
+        Value::Geo(g) => Some(g.format(zone.style().digits.into())),
         Value::Xid(v) => Some(v.to_string()),
         Value::Tid(block,line) => Some(format!("({},{})",block,line)),
         Value::Range(t,v) => Some(v.format(t.multi(),zone)),
@@ -261,7 +263,9 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         Type::Bit => crate::Bits::parse(input).map(Value::Bit),
         Type::Varbit => crate::Bits::parse(input).map(Value::Varbit),
         Type::Hstore => crate::Hstore::parse(input).map(Value::Hstore),
+        _ if ty.geo().is_some() => builtins::geo::parse(ty.geo().ok_or_else(|| invalid(ty,input))?,input).map(|g| Value::Geo(Box::new(g))),
         _ if ty.family().is_some() => crate::spans::parse(ty,input,clock),
+        Type::Money => builtins::money::parse(input).map(Value::Money),
         Type::Numeric => Numeric::parse(input).map(Value::Number),
         Type::Date | Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval =>
             clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),

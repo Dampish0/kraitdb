@@ -80,6 +80,12 @@ fn missing(name: &str, table: &Table) -> SqlError {
 }
 
 impl Engine {
+    /// A stored check, bound to evaluate it. Only the database knows a range
+    /// type's constructor.
+    pub(super) fn bound_check(&self,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
+        check(t,expr,None).or_else(|e| if e.code == "42883" { check(t,expr,Some(self)) } else { Err(e) })
+    }
+
     pub(super) fn add_rule(&mut self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {
         let mut alone = false;
         let (given,base,suffix,test) = match spec {
@@ -91,7 +97,7 @@ impl Engine {
                 let mut stored=expr.clone();
                 self.pin_literals(&mut stored)?;
                 self.settle_expr(&mut stored,|e,db|check(t,e,db))?;
-                let cols = references(&check(t,&stored,None)?);
+                let cols = references(&self.bound_check(t,&stored)?);
                 let label = if cols.len() == 1 {
                     cols.iter().next().and_then(|i| t.columns.get(*i)).map(|c| c.name.clone()).unwrap_or_default()
                 } else { String::new() };
@@ -167,7 +173,7 @@ impl Engine {
             self.check_cancel()?;
             match &rule.test {
                 Test::Check(expr) => {
-                    if matches!(eval(&Execution::new(self),&check(t,expr,None)?,&row,&[])?,Value::Bool(false)) {
+                    if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,&row,&[])?,Value::Bool(false)) {
                         return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name)));
                     }
                 }
@@ -181,7 +187,7 @@ impl Engine {
     pub(super) fn checks(&self, t: &Table, row: &[Value], visible:&Visibility) -> Result<(),SqlError> {
         for rule in &t.rules {
             if let Test::Check(expr) = &rule.test {
-                if matches!(eval(&Execution::new(self),&check(t,expr,None)?,row,&[])?,Value::Bool(false)) {
+                if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,row,&[])?,Value::Bool(false)) {
                     return Err(visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
                         .with_constraint(self.space_name(t.schema),&t.name,&rule.name),t,row));
                 }
@@ -527,7 +533,7 @@ impl Engine {
         let mut names = Vec::new();
         for r in &t.rules {
             let hit = match &r.test {
-                Test::Check(e) => references(&check(t,e,None)?).contains(&slot),
+                Test::Check(e) => references(&self.bound_check(t,e)?).contains(&slot),
                 Test::Foreign(f) => f.columns.iter().any(|c| c == col),
             };
             if hit { names.push(r.name.clone()); }

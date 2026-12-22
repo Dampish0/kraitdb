@@ -81,11 +81,9 @@ pub(super) fn inverse(db: &Shared, s: &mut State, bytes: &[u8]) -> Result<(), Sq
     if unique > 1 || count == 0 || count > 32 { return Err(corrupt()); }
     let mut columns = Vec::new();
     for _ in 0..count {
-        let ty = match input.word()? {
-            16 => Type::Bool, 20 => Type::Int8, 23 => Type::Int4, 25 => Type::Text,
-            701 => Type::Float8, 1042 => Type::Bpchar, 1043 => Type::Varchar,
-            oid => Type::extended(oid).ok_or_else(corrupt)?,
-        };
+        // Any other OID is a user's type: an enum, a composite or a range.
+        let oid = input.word()?;
+        let ty = Type::scalar(oid).or_else(|| Type::extended(oid)).unwrap_or(Type::Named(oid));
         let flags = input.byte()?;
         if flags > 3 { return Err(corrupt()); }
         columns.push(Column { ty, desc: flags & 1 != 0, nulls_first: flags & 2 != 0 });

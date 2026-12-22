@@ -23,6 +23,27 @@ the wire codec and preserves errors for noncontiguous results. The engine resolv
 predicates, arithmetic, `range_agg`, `range_intersect_agg` and multirange `unnest` by subtype.
 The B-tree and grouping keys use each range family's canonical key.
 
+## Range types made by CREATE TYPE
+
+`CREATE TYPE name AS RANGE (SUBTYPE = type, ...)` makes a range type and its
+multirange over a scalar type with a btree order, an enum, a domain or a
+composite type. They have the constructors, operators, functions and
+aggregates of the built-in ranges, arrays of both, casts from range to
+multirange, btree indexes and unique constraints, and pg_type and pg_range
+rows. `SUBTYPE_OPCLASS`, `COLLATION`, `SUBTYPE_DIFF` and
+`MULTIRANGE_TYPE_NAME` are read and checked. `CANONICAL` gets PostgreSQL's
+42P17, since there are no shell types to declare such a function over.
+
+The engine (`ranges_user.rs`) keeps the definition. Values are
+`Span::User` in `types/src/spans.rs`, over `range::Range` of the subtype's
+values, so they compare and normalize as the built-in ones do. The
+constructors keep the name the type was made with, as PostgreSQL's do:
+`ALTER TYPE ... RENAME` renames the type only. `SET SCHEMA` leaves the
+multirange where it was. `DROP TYPE` takes both and refuses to take the
+multirange alone.
+
+What differs from PostgreSQL is in [compat.md](compat.md).
+
 ## Construction and codecs
 
 - Use `Range::<T>::new(lo, hi)` for the two-argument constructor and

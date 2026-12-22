@@ -194,7 +194,7 @@ impl Engine {
                 let e = moved(e,&p.name,&t.name);
                 if let Some(old) = t.rules.iter().find(|old| old.name == r.name) {
                     let Test::Check(old) = &old.test else { return Err(no_transaction()); };
-                    if constraints::check(t,old,None)? != constraints::check(t,&e,None)? {
+                    if self.bound_check(t,old)? != self.bound_check(t,&e)? {
                         return fail("42710",format!("check constraint name \"{}\" appears multiple times but with different expressions",r.name));
                     }
                     continue;
@@ -220,7 +220,7 @@ impl Engine {
         let Some(old) = t.rules.iter().find(|r| r.name == new.name) else { return Ok(false); };
         let Test::Check(have) = &old.test else { return Ok(false); };
         if !below && !t.part.rules.contains(&new.name) { return Ok(false); }
-        if constraints::check(t,have,None)? != constraints::check(t,e,None)? { return Ok(false); }
+        if self.bound_check(t,have)? != self.bound_check(t,e)? { return Ok(false); }
         let clash = if old.alone { Some("non-inherited") }
             else if new.alone && self.rule_lineage(t,&new.name).0 > 0 { Some("inherited") }
             else if new.valid && !old.valid { Some("NOT VALID") } else { None };
@@ -531,7 +531,7 @@ impl Engine {
             let Some((own,Test::Check(have))) = own.map(|r| (r,&r.test)) else {
                 return fail("42804",format!("child table is missing constraint \"{}\"",from.name));
             };
-            if constraints::check(&c,have,None)? != constraints::check(&c,&moved(e,&p.name,&c.name),None)? {
+            if self.bound_check(&c,have)? != self.bound_check(&c,&moved(e,&p.name,&c.name))? {
                 return fail("42804",format!("child table \"{}\" has different definition for check constraint \"{}\"",c.name,from.name));
             }
             let clash = if own.alone { "non-inherited" } else if from.valid && !own.valid { "NOT VALID" } else { continue; };

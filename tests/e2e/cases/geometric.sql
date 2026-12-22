@@ -1,0 +1,112 @@
+-- input and output
+SELECT '(1,2)'::point, ' ( 1.5 , -2 ) '::point, '1e300,4'::point, 'NaN,Infinity'::point;
+SELECT '[(1,2),(3,4)]'::lseg, '((1,2),(3,4))'::lseg, '1,2,3,4'::lseg;
+SELECT '(1,2),(3,4)'::box, '((3,4),(1,2))'::box, '1,4,3,2'::box;
+SELECT '[(0,0),(1,1),(2,0)]'::path, '((0,0),(1,1),(2,0))'::path, '(0,0),(1,1)'::path, '0,0,1,1'::path;
+SELECT '((0,0),(4,0),(4,4))'::polygon, '0,0,4,0,4,4'::polygon;
+SELECT '{1,-1,0}'::line, '[(0,0),(1,1)]'::line, '(0,1),(5,1)'::line, '(2,0),(2,9)'::line;
+SELECT '<(1,2),3>'::circle, '((1,2),3)'::circle, '(1,2),3'::circle, '1,2,3'::circle;
+SELECT '(1,2'::point;
+SELECT '(1,2),(3)'::box;
+SELECT '[(1,2),(3,4)]'::polygon;
+SELECT '{0,0,1}'::line;
+SELECT '(1,1),(1,1)'::line;
+SELECT '<(0,0),-1>'::circle;
+SELECT '(1,a)'::point;
+SELECT '1e400,0'::point;
+SELECT pg_typeof(point '(1,1)'), pg_typeof(box '(1,1),(0,0)');
+-- accessors and constructors
+SELECT p[0], p[1], p[2] FROM (SELECT point '(3,4)' AS p) x;
+SELECT (lseg '1,2,3,4')[0], (box '1,2,3,4')[1], (line '{1,2,3}')[2];
+SELECT point(1,2), point(1.5,2::float8), box(point(0,0),point(2,3)), box(point '(1,1)');
+SELECT lseg(point '(0,0)', point '(1,1)'), line(point '(0,0)', point '(2,4)');
+SELECT circle(point '(1,1)', 2), circle(box '0,0,2,2'), circle(polygon '((0,0),(2,0),(2,2),(0,2))');
+SELECT polygon(box '0,0,2,2'), polygon(path '((0,0),(1,1),(2,0))'), path(polygon '((0,0),(1,1),(2,0))');
+SELECT polygon(4, circle '<(0,0),1>');
+SELECT npoints(polygon(circle '<(0,0),2>'));
+SELECT polygon(path '[(0,0),(1,1)]');
+SELECT polygon(1, circle '<(0,0),1>');
+SELECT polygon(circle '<(0,0),0>');
+SELECT area(box '0,0,2,3'), area(circle '<(0,0),1>'), area(path '((0,0),(4,0),(4,3))'), area(path '[(0,0),(4,0),(4,3)]');
+SELECT center(box '0,0,2,3'), center(circle '<(5,6),1>'), diagonal(box '0,0,2,3'), diameter(circle '<(0,0),3>');
+SELECT height(box '0,0,2,3'), width(box '0,0,2,3'), radius(circle '<(0,0),3>'), slope(point '(0,0)', point '(2,1)'), slope(point '(1,0)', point '(1,5)');
+SELECT npoints(path '((0,0),(1,1))'), npoints(polygon '((0,0),(1,1),(2,2))'), isclosed(path '((0,0),(1,1))'), isopen(path '((0,0),(1,1))');
+SELECT pclose(path '[(0,0),(1,1)]'), popen(path '((0,0),(1,1))'), length(lseg '0,0,3,4'), length(path '((0,0),(3,4),(3,0))');
+SELECT bound_box(box '0,0,1,1', box '2,2,3,3'), point(box '0,0,2,2'), point(circle '<(1,1),1>'), point(lseg '0,0,2,2'), point(polygon '((0,0),(3,0),(3,3))');
+SELECT ishorizontal(lseg '0,0,1,0'), isvertical(line '{1,0,0}'), ishorizontal(point '(0,1)', point '(5,1)'), isparallel(lseg '0,0,1,1', lseg '1,0,2,1'), isperp(line '{1,0,0}', line '{0,1,0}');
+-- casts
+SELECT '(1,2)'::point::box, '0,0,2,2'::box::point, '0,0,2,2'::box::lseg, '0,0,2,2'::box::circle, '0,0,2,2'::box::polygon;
+SELECT '0,0,4,4'::lseg::point, '((0,0),(4,0),(4,4))'::polygon::point, '((0,0),(4,0),(4,4))'::polygon::box, '((0,0),(4,0),(4,4))'::polygon::circle, '((0,0),(4,0),(4,4))'::polygon::path;
+SELECT '<(1,1),2>'::circle::box, '<(1,1),2>'::circle::point, '((0,0),(1,1),(1,0))'::path::polygon;
+SELECT '(1,2)'::point::lseg;
+-- point operators
+SELECT point '(1,2)' + point '(3,4)', point '(1,2)' - point '(3,4)', point '(1,2)' * point '(3,4)', point '(1,2)' / point '(3,4)';
+SELECT point '(1,2)' / point '(0,0)';
+SELECT point '(1e308,0)' * point '(10,0)';
+SELECT point '(1,2)' <-> point '(4,6)', point '(1,2)' ~= point '(1.0000001,2)', point '(1,2)' << point '(2,0)', point '(1,2)' >> point '(2,0)';
+SELECT point '(1,2)' <<| point '(0,3)', point '(1,2)' |>> point '(0,3)', point '(1,2)' <^ point '(0,3)', point '(1,2)' >^ point '(0,3)';
+SELECT point '(1,2)' ?- point '(5,2)', point '(1,2)' ?| point '(1,9)', point '(1,2)' <> point '(1,2)';
+SELECT point '(1,2)' = point '(1,2)';
+SELECT box '0,0,2,2' + point '(1,1)', box '0,0,2,2' - point '(1,1)', box '0,0,2,2' * point '(0,1)', box '0,0,2,2' / point '(2,0)';
+SELECT path '[(0,0),(1,1)]' + point '(1,1)', path '((0,0),(1,1))' - point '(1,1)', path '[(0,0),(1,1)]' * point '(2,0)', path '[(0,0),(1,1)]' / point '(0,2)';
+SELECT path '[(0,0),(1,1)]' + path '[(2,2),(3,3)]', path '((0,0),(1,1))' + path '[(2,2),(3,3)]';
+SELECT circle '<(1,1),1>' + point '(1,1)', circle '<(1,1),1>' - point '(1,1)', circle '<(1,1),1>' * point '(3,4)', circle '<(1,1),2>' / point '(3,4)';
+-- distances
+SELECT point '(0,0)' <-> lseg '1,1,1,-1', point '(0,0)' <-> box '1,1,2,2', point '(0,0)' <-> path '[(1,1),(1,-1)]', point '(0,0)' <-> line '{1,0,-3}', point '(0,0)' <-> circle '<(5,0),1>', point '(0,0)' <-> polygon '((1,1),(2,1),(2,2))';
+SELECT lseg '1,1,1,-1' <-> point '(0,0)', box '1,1,2,2' <-> point '(0,0)', path '[(1,1),(1,-1)]' <-> point '(0,0)', line '{1,0,-3}' <-> point '(0,0)', circle '<(5,0),1>' <-> point '(0,0)', polygon '((1,1),(2,1),(2,2))' <-> point '(0,0)';
+SELECT lseg '0,0,1,0' <-> lseg '0,2,1,2', lseg '0,0,1,0' <-> box '3,3,4,4', box '3,3,4,4' <-> lseg '0,0,1,0', lseg '0,0,1,0' <-> line '{0,1,-5}', line '{0,1,-5}' <-> lseg '0,0,1,0';
+SELECT line '{0,1,-5}' <-> line '{0,1,0}', line '{1,0,0}' <-> line '{0,1,0}', box '0,0,2,2' <-> box '4,0,6,2', path '[(0,0),(1,0)]' <-> path '[(0,3),(1,3)]';
+SELECT circle '<(0,0),1>' <-> circle '<(5,0),1>', circle '<(0,0),9>' <-> circle '<(5,0),1>', circle '<(9,0),1>' <-> polygon '((0,0),(2,0),(2,2))', polygon '((0,0),(2,0),(2,2))' <-> circle '<(9,0),1>';
+SELECT polygon '((0,0),(2,0),(2,2))' <-> polygon '((5,0),(7,0),(7,2))', polygon '((0,0),(4,0),(4,4))' <-> polygon '((1,0),(2,0),(2,1))';
+-- closest points and intersections
+SELECT point '(0,0)' ## lseg '1,1,1,-1', point '(0,0)' ## box '1,1,2,2', point '(0,0)' ## line '{1,1,-2}';
+SELECT lseg '0,0,1,0' ## lseg '2,2,3,5', lseg '0,0,1,0' ## lseg '0,1,1,1', lseg '0,0,1,0' ## box '3,3,4,4', line '{0,1,-5}' ## lseg '0,0,1,2';
+SELECT lseg '0,0,2,2' # lseg '0,2,2,0', lseg '0,0,1,1' # lseg '2,0,3,1', line '{1,-1,0}' # line '{1,1,-2}', line '{1,-1,0}' # line '{1,-1,1}';
+SELECT box '0,0,2,2' # box '1,1,3,3', box '0,0,1,1' # box '2,2,3,3';
+SELECT # path '((0,0),(1,1),(2,2))', # polygon '((0,0),(1,1))', @-@ path '[(0,0),(3,4)]', @-@ lseg '0,0,3,4';
+SELECT @@ box '0,0,2,2', @@ lseg '0,0,2,2', @@ circle '<(1,2),3>', @@ polygon '((0,0),(3,0),(3,3))';
+-- box, polygon, circle predicates
+SELECT a && b, a << b, a >> b, a &< b, a &> b, a <<| b, a |>> b, a &<| b, a |&> b, a <@ b, a @> b, a ~= b FROM (VALUES (box '0,0,2,2', box '1,1,3,3'), (box '0,0,1,1', box '2,2,3,3'), (box '1,1,2,2', box '0,0,3,3'), (box '2,2,3,3', box '0,0,1,1')) v(a,b);
+SELECT a <^ b, a >^ b, a ?# b, a = b, a < b, a <= b, a > b, a >= b FROM (VALUES (box '0,0,1,1', box '0,1,1,2'), (box '0,0,3,3', box '1,1,2,2')) v(a,b);
+SELECT a && b, a << b, a >> b, a &< b, a &> b, a <<| b, a |>> b, a &<| b, a |&> b, a <@ b, a @> b, a ~= b FROM (VALUES (polygon '((0,0),(4,0),(4,4),(0,4))', polygon '((1,1),(2,1),(2,2))'), (polygon '((0,0),(4,0),(2,4))', polygon '((5,5),(6,5),(6,6))'), (polygon '((0,0),(4,0),(4,4),(0,4))', polygon '((4,4),(0,4),(0,0),(4,0))'), (polygon '((0,0),(2,0),(2,2))', polygon '((1,0),(3,0),(3,2))'), (polygon '((0,0),(10,0),(10,10),(5,5),(0,10))', polygon '((1,9),(9,9),(5,1))')) v(a,b);
+SELECT a && b, a << b, a >> b, a &< b, a &> b, a <<| b, a |>> b, a &<| b, a |&> b, a <@ b, a @> b, a ~= b, a = b, a <> b, a < b, a > b FROM (VALUES (circle '<(0,0),2>', circle '<(1,0),1>'), (circle '<(0,0),1>', circle '<(5,5),1>'), (circle '<(0,0),1>', circle '<(2,0),1>')) v(a,b);
+SELECT point '(1,1)' <@ box '0,0,2,2', point '(1,1)' <@ path '((0,0),(2,0),(2,2),(0,2))', point '(1,1)' <@ path '[(0,0),(2,2)]', point '(1,0)' <@ path '[(0,0),(2,2)]', point '(1,1)' <@ polygon '((0,0),(2,0),(2,2),(0,2))', point '(1,1)' <@ circle '<(0,0),1>', point '(1,1)' <@ line '{1,-1,0}', point '(1,1)' <@ lseg '0,0,2,2';
+SELECT box '0,0,2,2' @> point '(2,2)', path '((0,0),(2,0),(2,2))' @> point '(1,0.5)', polygon '((0,0),(2,0),(2,2))' @> point '(3,3)', circle '<(0,0),1>' @> point '(1,0)';
+SELECT lseg '0,0,1,1' <@ box '0,0,2,2', lseg '0,0,1,1' <@ line '{1,-1,0}', lseg '0,0,1,1' ?# box '0,0,2,2', lseg '0,0,1,1' ?# line '{1,1,-1}', lseg '0,0,1,1' ?# lseg '0,1,1,0', line '{1,-1,0}' ?# box '0,0,2,2', line '{1,-1,0}' ?# line '{1,-1,1}', path '[(0,0),(2,2)]' ?# path '[(0,2),(2,0)]';
+SELECT lseg '0,0,1,1' = lseg '0,0,1,1', lseg '0,0,1,1' <> lseg '0,0,1,2', lseg '0,0,1,1' < lseg '0,0,3,3', lseg '0,0,1,1' >= lseg '0,0,3,3', path '[(0,0),(1,1)]' < path '[(0,0),(1,1),(2,2)]', path '[(0,0),(1,1)]' = path '((5,5),(6,6))', line '{1,-1,0}' = line '{2,-2,0}';
+SELECT ?- lseg '0,0,1,0', ?| lseg '0,0,1,0', ?- line '{0,1,0}', ?| line '{0,1,0}';
+SELECT lseg '0,0,1,0' ?-| lseg '0,0,0,1', lseg '0,0,1,0' ?|| lseg '0,1,1,1', line '{1,0,0}' ?-| line '{0,1,0}', line '{1,-1,0}' ?|| line '{1,-1,5}';
+-- NULLs, tables, arrays
+SELECT point '(1,1)' + NULL::point, area(NULL::box), NULL::point <-> point '(0,0)';
+CREATE TABLE geo (id int PRIMARY KEY, p point, s lseg, pa path, b box, pg polygon, l line, c circle);
+INSERT INTO geo VALUES (1, '(1,2)', '[(0,0),(1,1)]', '((0,0),(1,0),(1,1))', '(1,1),(0,0)', '((0,0),(1,0),(1,1))', '{1,2,3}', '<(0,0),1>');
+INSERT INTO geo VALUES (2, point(3,4), NULL, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO geo(id, b) VALUES (3, point '(5,5)');
+INSERT INTO geo(id, p) VALUES (4, circle(point '(0,0)', 1));
+SELECT * FROM geo ORDER BY id;
+UPDATE geo SET p = p + point '(1,1)' WHERE p[0] > 0;
+SELECT id, p FROM geo WHERE p <@ box '0,0,3,3' ORDER BY id;
+SELECT id FROM geo ORDER BY p <-> point '(0,0)', id;
+SELECT ARRAY[point '(1,2)', point '(3,4)'], ARRAY[box '0,0,1,1', box '2,2,3,3'], ARRAY[circle '<(0,0),1>', NULL];
+SELECT '{"(1,2)","(3,4)"}'::point[], '{(1,1),(0,0);(3,3),(2,2)}'::box[], ARRAY[lseg '0,0,1,1'], ARRAY[line '{1,2,3}'], ARRAY[polygon '((0,0),(1,1))'];
+SELECT (ARRAY[box '0,0,1,1', box '2,2,3,3'])[2], unnest(ARRAY[point '(1,2)']);
+INSERT INTO geo (id, p) VALUES (9, '(7,7)');
+SELECT p FROM geo WHERE id = 9;
+-- no order, no equality
+SELECT p FROM geo ORDER BY p;
+SELECT DISTINCT p FROM geo;
+SELECT p, count(*) FROM geo GROUP BY p;
+SELECT b FROM geo GROUP BY b;
+SELECT p FROM geo UNION SELECT p FROM geo;
+CREATE TABLE geo_u (p point UNIQUE);
+CREATE TABLE geo_k (p polygon PRIMARY KEY);
+CREATE INDEX ON geo (p);
+CREATE INDEX ON geo (pg);
+SELECT count(DISTINCT p) FROM geo;
+SELECT max(p) FROM geo;
+-- catalog
+SELECT oid, typname, typlen, typarray FROM pg_type WHERE typname IN ('point','lseg','path','box','polygon','line','circle') ORDER BY oid;
+SELECT oid, typname, typdelim FROM pg_type WHERE typname IN ('_point','_box') ORDER BY oid;
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_name = 'geo' ORDER BY ordinal_position;
+SELECT format_type(600, NULL), format_type(1020, NULL);
+DROP TABLE geo;

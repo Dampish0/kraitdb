@@ -197,7 +197,14 @@ impl Engine {
             let collations: Vec<u32> = self.objects.collations.iter().filter(|(_,c)| c.schema == id)
                 .map(|(&oid,_)| oid).collect();
             for &oid in &collations { labels.push((oid,format!("collation {}",self.collation_label(oid)),Vec::new())); }
-            for &oid in &types { labels.push((oid,format!("type {}",self.reg_name(2206,oid)),vec![oid])); }
+            for &oid in &types {
+                let ids = match self.objects.types.get(&oid).map(|t| &t.kind) {
+                    Some(named::Data::Multirange(_)) => continue,
+                    Some(named::Data::Range(_)) => vec![oid,crate::ranges_user::multi_oid(oid)],
+                    _ => vec![oid],
+                };
+                labels.push((oid,format!("type {}",self.reg_name(2206,oid)),ids));
+            }
             // Statistics on a table elsewhere; the others go with their tables.
             let extended: Vec<(String,u32,String)> = self.objects.extended.iter()
                 .filter(|(_,s)| s.schema == id && !members.iter().any(|t| t.oid == s.table))
