@@ -1,4 +1,5 @@
-//! Version one rows are self-describing. Preserve float bits and decimal
+//! Rows are self-describing. Version two adds the writing transaction's id
+//! after the version byte; version one rows still decode. Preserve float bits and decimal
 //! scale exactly, including values that compare equal as SQL keys.
 use crate::corrupt;
 use types::{Numeric, SqlError, Value};
@@ -11,6 +12,31 @@ fn large() -> SqlError {
 pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
     let mut out = vec![1];
     out.extend_from_slice(&u32::try_from(row.len()).map_err(|_| large())?.to_le_bytes());
+    encode(out,row)
+}
+
+/// A table row, stamped with the transaction that wrote it: its `xmin`.
+/// The writer's id takes the place of the value count, so the row is no
+/// longer than in version one and the values run to its end.
+pub(crate) fn encode_stamped(row: &[Value], xmin: u32) -> Result<Vec<u8>, SqlError> {
+    let mut out = vec![2];
+    out.extend_from_slice(&xmin.to_le_bytes());
+    encode(out,row)
+}
+
+/// A row written before version two counts as frozen, PostgreSQL's id 2.
+pub(crate) const FROZEN_XID: u32 = 2;
+
+pub(crate) fn stamp(bytes: &[u8]) -> Result<u32, SqlError> {
+    let mut input = Input(bytes);
+    match input.byte()? {
+        1 => Ok(FROZEN_XID),
+        2 => input.word(),
+        _ => Err(corrupt()),
+    }
+}
+
+fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
     for v in row {
         match v {
             Value::Null => out.push(0),
@@ -26,6 +52,15 @@ pub fn encode_row(row: &[Value]) -> Result<Vec<u8>, SqlError> {
             Value::Float8(n) => {
                 out.push(5);
                 out.extend_from_slice(&n.to_bits().to_le_bytes());
+            }
+            Value::Xid(x) => {
+                out.push(33);
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            Value::Tid(block,line) => {
+                out.push(34);
+                out.extend_from_slice(&block.to_le_bytes());
+                out.extend_from_slice(&u32::from(*line).to_le_bytes());
             }
             Value::Enum(id,rank,label) => {
                 out.push(30);
@@ -136,15 +171,23 @@ pub fn decode_row(bytes: &[u8]) -> Result<Vec<Value>, SqlError> {
 
 fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
     let mut input = Input(bytes);
-    if input.byte()? != 1 {
-        return Err(corrupt());
-    }
-    let count = input.word()? as usize;
+    let (count, to_end) = match input.byte()? {
+        1 => (input.word()? as usize, false),
+        // Each value takes at least a byte, which bounds the count.
+        2 => {
+            input.word()?;
+            (input.0.len(), true)
+        }
+        _ => return Err(corrupt()),
+    };
     if count > input.0.len() {
         return Err(corrupt());
     }
     let mut row = Vec::new();
     for _ in 0..count {
+        if to_end && input.0.is_empty() {
+            break;
+        }
         let value = match input.byte()? {
             0 => Value::Null,
             1 => Value::Bool(false),
@@ -177,6 +220,11 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                 } else {
                     types::receive(ty, b).map_err(|_| corrupt())?
                 }
+            }
+            33 => Value::Xid(input.word()?),
+            34 => {
+                let block = input.word()?;
+                Value::Tid(block,u16::try_from(input.word()?).map_err(|_| corrupt())?)
             }
             30 => {
                 let id = input.word()?;

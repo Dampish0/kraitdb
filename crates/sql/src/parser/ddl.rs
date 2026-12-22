@@ -17,6 +17,7 @@ impl<'a> Parser<'a> {
             return Ok(stmt);
         }
         if temporary { return self.table_statement(true); }
+        if self.is_kw("unlogged") { return self.unlogged(position); }
         if self.is_kw("extension") { return self.extension(true); }
         match self.keyword() {
             Some("schema") => {
@@ -31,6 +32,7 @@ impl<'a> Parser<'a> {
             Some("unique" | "index") => {
                 let unique = self.eat_kw("unique");
                 self.expect_kw("index")?;
+                let concurrently = self.eat_kw("concurrently");
                 let if_not_exists = self.eat_kw("if");
                 if if_not_exists { self.expect_kw("not")?; self.expect_kw("exists")?; }
                 let name = if self.is_kw("on") && !if_not_exists { None } else { Some(self.col_id()?.name) };
@@ -61,15 +63,31 @@ impl<'a> Parser<'a> {
                 let predicate = self.where_clause()?;
                 let access = if method == "btree" && opclasses.iter().all(Option::is_none) { None }
                     else { Some(Box::new(Access { method, opclasses, options, ..Access::default() })) };
-                Ok(Statement::CreateIndex(CreateIndex { name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
+                Ok(Statement::CreateIndex(CreateIndex { concurrently, name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
             }
             Some("table") => self.table_statement(false),
-            Some("temp") | Some("temporary") | Some("unlogged") | Some("global") | Some("local") => {
+            Some("temp") | Some("temporary") | Some("global") | Some("local") => {
                 Err(unsupported("temporary and unlogged tables", position))
             }
             Some(w) => Err(unsupported(&format!("CREATE {}", w.to_ascii_uppercase()), position)),
             None => Err(self.unexpected()),
         }
+    }
+
+    /// `CREATE UNLOGGED`: only tables, written out or `AS` a query.
+    fn unlogged(&mut self, position: usize) -> Result<Statement, SqlError> {
+        self.bump();
+        if self.is_kw("view") {
+            return Err(SqlError::new(codes::SYNTAX_ERROR,
+                String::from("views cannot be unlogged because they do not have storage")));
+        }
+        if self.is_kw("materialized") {
+            return Err(SqlError::new("0A000", String::from("materialized views cannot be unlogged")));
+        }
+        if !self.is_kw("table") { return Err(unsupported("unlogged sequences", position)); }
+        let mut statement = self.table_statement(false)?;
+        if let Statement::CreateTable(t) | Statement::TableAs(t, ..) = &mut statement { t.unlogged = true; }
+        Ok(statement)
     }
 
     pub(super) fn alter(&mut self) -> Result<Statement, SqlError> {
@@ -111,12 +129,28 @@ impl<'a> Parser<'a> {
             if view && !materialized && self.is(&TokenKind::LParen) {
                 return Ok(Statement::ViewSecurity(table,self.view_security(false)?));
             }
-            self.expect_kw("schema")?;
-            Alter::SetSchema(self.col_id()?.name)
+            if self.eat_kw("logged") { Alter::Persistence(false) }
+            else if self.eat_kw("unlogged") { Alter::Persistence(true) }
+            else if self.eat_kw("without") {
+                self.expect_kw("cluster")?;
+                Alter::Cluster(None)
+            } else {
+                self.expect_kw("schema")?;
+                Alter::SetSchema(self.col_id()?.name)
+            }
+        } else if self.eat_kw("cluster") {
+            self.expect_kw("on")?;
+            Alter::Cluster(Some(self.col_id()?))
         } else if self.eat_kw("add") {
             let position = self.start();
             let name = if self.eat_kw("constraint") { Some(self.col_id()?.name) } else { None };
-            if self.eat_kw("primary") {
+            let primary = self.is_kw("primary") && self.is_kw_n(1,"key") && self.is_kw_n(2,"using") && self.is_kw_n(3,"index");
+            if primary || self.is_kw("unique") && self.is_kw_n(1,"using") && self.is_kw_n(2,"index") {
+                if primary { self.bump(); }
+                self.bump(); self.bump(); self.bump();
+                let index = self.col_id()?;
+                Alter::UsingIndex { name, index, primary, mode: self.timing()?, position }
+            } else if self.eat_kw("primary") {
                 self.expect_kw("key")?;
                 Alter::PrimaryKey { name, columns: self.name_list()?, mode:self.timing()?, position }
             } else if self.is_kw("unique") || self.is_kw("exclude") {
@@ -305,6 +339,7 @@ impl<'a> Parser<'a> {
         let view = !named && self.eat_kw("view");
         if mat && !view { return Err(self.unexpected()); }
         let index = !named && !view && self.eat_kw("index");
+        let concurrently = index && self.eat_kw("concurrently");
         let sequence = !named && !view && !index && self.eat_kw("sequence");
         if !named && !view && !index && !sequence && !self.eat_kw("table") {
             return match self.keyword() {
@@ -332,6 +367,92 @@ impl<'a> Parser<'a> {
             false
         };
         let drop = DropTable { names, if_exists, cascade };
-        Ok(if named { Statement::DropType(drop,domain) } else if view { Statement::DropView(drop,mat) } else if sequence { Statement::DropSequence(drop) } else if index { Statement::DropIndex(drop) } else { Statement::DropTable(drop) })
+        Ok(if named { Statement::DropType(drop,domain) } else if view { Statement::DropView(drop,mat) } else if sequence { Statement::DropSequence(drop) } else if index { Statement::DropIndex(drop, concurrently) } else { Statement::DropTable(drop) })
+    }
+
+    /// `REINDEX [(options)] kind [CONCURRENTLY] [name]`.
+    pub(super) fn reindex(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let mut concurrently = false;
+        if self.eat(&TokenKind::LParen) {
+            loop {
+                let position = self.start();
+                let name = self.label()?;
+                match name.to_ascii_lowercase().as_str() {
+                    "concurrently" => concurrently = self.option_boolean(&name)?,
+                    "verbose" => { self.option_boolean(&name)?; }
+                    "tablespace" => { self.label()?; }
+                    _ => return Err(SqlError::at(codes::SYNTAX_ERROR, format!("unrecognized REINDEX option \"{}\"", name), position)),
+                }
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+        } else {
+            self.eat_kw("verbose");
+        }
+        let kind = match self.keyword() {
+            Some("index") => ReindexKind::Index,
+            Some("table") => ReindexKind::Table,
+            Some("schema") => ReindexKind::Schema,
+            Some("database") => ReindexKind::Database,
+            Some("system") => ReindexKind::System,
+            _ => return Err(self.unexpected()),
+        };
+        self.bump();
+        concurrently |= self.eat_kw("concurrently");
+        let whole = matches!(kind, ReindexKind::Database | ReindexKind::System);
+        let name = if whole && (self.at_eof() || self.is(&TokenKind::Semicolon)) { None }
+            else if matches!(kind, ReindexKind::Index | ReindexKind::Table) { Some(self.qualified_name()?) }
+            else {
+                let id = self.col_id()?;
+                Some(QualifiedName { schema: None, name: id.name, position: id.position })
+            };
+        Ok(Statement::Reindex(Reindex { kind, name, concurrently }))
+    }
+
+    /// The value of a parenthesized utility option; a bare name means true.
+    fn option_boolean(&mut self, name: &str) -> Result<bool, SqlError> {
+        if self.is(&TokenKind::Comma) || self.is(&TokenKind::RParen) { return Ok(true); }
+        let value = match self.bump().kind {
+            TokenKind::Word { text, .. } => text,
+            TokenKind::Number(text) | TokenKind::String(text) => text,
+            _ => return Err(self.unexpected()),
+        };
+        match value.to_ascii_lowercase().as_str() {
+            "true" | "on" | "1" => Ok(true),
+            "false" | "off" | "0" => Ok(false),
+            _ => Err(SqlError::new(codes::SYNTAX_ERROR, format!("{} requires a Boolean value", name))),
+        }
+    }
+
+    /// `CLUSTER [VERBOSE] [table [USING index]]`, and the older `index ON table`.
+    pub(super) fn cluster(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        if self.eat(&TokenKind::LParen) {
+            loop {
+                let position = self.start();
+                let name = self.label()?;
+                if !name.eq_ignore_ascii_case("verbose") {
+                    return Err(SqlError::at(codes::SYNTAX_ERROR, format!("unrecognized CLUSTER option \"{}\"", name), position));
+                }
+                self.option_boolean(&name)?;
+                if !self.eat(&TokenKind::Comma) { break; }
+            }
+            self.expect(&TokenKind::RParen)?;
+        } else {
+            self.eat_kw("verbose");
+        }
+        let mut statement = Cluster { table: None, index: None };
+        if !self.at_eof() && !self.is(&TokenKind::Semicolon) {
+            let first = self.qualified_name()?;
+            if self.eat_kw("on") {
+                statement.index = Some(Ident { name: first.name, position: first.position });
+                statement.table = Some(self.qualified_name()?);
+            } else {
+                statement.table = Some(first);
+                if self.eat_kw("using") { statement.index = Some(self.col_id()?); }
+            }
+        }
+        Ok(Statement::Cluster(statement))
     }
 }

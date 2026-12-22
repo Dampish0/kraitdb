@@ -70,6 +70,8 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Cidr(v) => Some(v.format(net::Kind::Cidr)),
         Value::Macaddr(v) => Some(v.format()),
         Value::Macaddr8(v) => Some(v.format()),
+        Value::Xid(v) => Some(v.to_string()),
+        Value::Tid(block,line) => Some(format!("({},{})",block,line)),
         Value::Range(t,v) => Some(v.format(t.multi(),zone)),
         Value::Null => None,
         Value::Bool(b) => Some(String::from(if *b { "t" } else { "f" })),
@@ -196,6 +198,23 @@ pub fn settled(ty: Type, input: &str) -> Result<Option<Value>, SqlError> {
     }
 }
 
+/// PostgreSQL's `xidin`: any 32-bit number, a negative one wrapping around.
+fn parse_xid(input: &str) -> Result<Value, SqlError> {
+    let n: i64 = input.trim().parse().map_err(|_| invalid(Type::Xid,input))?;
+    if n < i64::from(i32::MIN) || n > i64::from(u32::MAX) {
+        return Err(out_of_range(Type::Xid,input));
+    }
+    Ok(Value::Xid(n as u32))
+}
+
+/// PostgreSQL's `tidin`: `(block,line)`, ignoring what surrounds the parentheses.
+fn parse_tid(input: &str) -> Option<Value> {
+    let (_,rest) = input.split_once('(')?;
+    let (block,rest) = rest.split_once(',')?;
+    let (line,_) = rest.split_once(')')?;
+    Some(Value::Tid(block.trim_start().parse().ok()?,line.trim_start().parse().ok()?))
+}
+
 pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> {
     match ty {
         Type::Bool => parse_bool(input).map(Value::Bool),
@@ -216,6 +235,8 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         Type::Jsonb => json::Jsonb::parse(input).map(Value::Jsonb),
         Type::JsonPath => json::JsonPath::parse(input).map(Value::JsonPath),
         Type::Array(_) => crate::arrays::parse(ty,input,clock),
+        Type::Xid => parse_xid(input),
+        Type::Tid => parse_tid(input).ok_or_else(|| invalid(ty,input)),
         Type::Int2 => builtins::numbers::smallint(input).map(Value::Int2),
         Type::Float4 => builtins::numbers::float4(input).map(Value::Float4),
         Type::Bytea => builtins::bytea::input(input).map(Value::Bytea),

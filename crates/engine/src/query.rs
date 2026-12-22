@@ -141,6 +141,10 @@ fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: O
 }
 
 impl Plan {
+    /// What the first source carries of the system columns, as a DML
+    /// statement's RETURNING plan has its target first.
+    pub(crate) fn system_columns(&self) -> u8 { self.inputs.first().map_or(0,join::Input::system_columns) }
+
     /// Inner columns and outer columns share an evaluation row. Only slots
     /// in the enclosing query's range are subject to its grouping rules.
     fn check_outer(&self, keys: &[Bound], scope: &Scope, width: usize, base: usize) -> Result<(), SqlError> {
@@ -475,9 +479,14 @@ impl Plan {
                 _ => access::Path::default(),
             };
             let mut rows = Vec::new();
-            path.scan(db,t,true,|tid,row| {
+            let system = self.marks.get(n).map_or(0,|m| m.system);
+            path.scan(db,t,true,|tid,mut row| {
                 db.check_cancel()?;
-                if keep(n,&row)? { e.charge(&row)?; rows.push((tid,row)); }
+                if keep(n,&row)? {
+                    system_columns::extend(&db.tx()?,t,system,tid,&mut row)?;
+                    e.charge(&row)?;
+                    rows.push((tid,row));
+                }
                 Ok(true)
             })?;
             Ok(rows)
@@ -513,14 +522,15 @@ impl Plan {
             for (mark,(tid,values)) in self.marks.iter().zip(parts.iter_mut()) {
                 if mark.mode == 0 { continue; }
                 let t = db.input_table(mark.oid)?;
-                let Some((_,replacement)) = db.tx()?.lock_row(t.oid,*tid,mark.mode,mark.how,&t.name)?
+                let Some((id,replacement)) = db.tx()?.lock_row(t.oid,*tid,mark.mode,mark.how,&t.name)?
                     else { continue 'candidate; };
-                if let Some(new) = replacement {
+                if let Some(mut new) = replacement {
                     for op in ["select","update"] {
                         if let Some(f) = db.row_filter_as(t,op,false,mark.who)? {
                             if !f.passes(db,&new)? { continue 'candidate; }
                         }
                     }
+                    system_columns::extend(&db.tx()?,t,mark.system,id,&mut new)?;
                     *values = new;
                     changed = true;
                 }
@@ -645,8 +655,11 @@ impl Plan {
             Ok(!early || output.len() < offset.saturating_add(limit))
         };
         if let Some(table) = base {
+            let system = self.inputs.first().map_or(0,join::Input::system_columns);
             if table.oid < 16384 {
-                for row in engine.engine.system_rows(table)? { if !consume(row)? { break; } }
+                let mut rows = engine.engine.system_rows(table)?;
+                if system != 0 { system_columns::computed(&mut rows); }
+                for row in rows { if !consume(row)? { break; } }
             } else {
                 let calls = !engine.engine.objects.functions.is_empty() && (
                     self.srfs.iter().any(|(_,f)| f.can_call()) || self.targets.iter().any(|t| t.bound.can_call()) || self.sort.iter().any(|k| k.bound.can_call())
@@ -658,8 +671,9 @@ impl Plan {
                 let who=self.inputs.first().and_then(|i|i.principal()).ok_or_else(no_transaction)?;
                 let policy=engine.engine.row_filter_as(table,"select",false,who)?;
                 let calls = calls || policy.as_ref().map_or(false,|f| f.can_call());
-                path.scan(engine.engine, table, calls, |_, row| {
+                path.scan(engine.engine, table, calls, |tid, mut row| {
                     if let Some(f)=&policy { if !f.passes(engine.engine,&row)? { return Ok(true); } }
+                    if system != 0 { system_columns::extend(&engine.engine.tx()?,table,system,tid,&mut row)?; }
                     consume(row)
                 })?;
             }
@@ -796,7 +810,7 @@ impl Engine {
             if mapping { for c in &mut scope.columns { c.origin=None; } }
             let (sources,mut inputs) = join::bind_from(self,&env,extra,None)?;
             scope.append(sources)?;
-            inputs.insert(0,join::Input::target(table,self.relation_role()));
+            inputs.insert(0,join::Input::target(table,self.relation_role(),item.first.system_columns));
             (scope,inputs)
         } else { join::bind_from(self, &env, &s.from, outer)? };
         let mut set = None;
@@ -917,8 +931,10 @@ impl Engine {
         let mut sort = Vec::new();
         for item in &s.order_by {
             let bound = resolve_key(&mut binder, &item.expr, &targets)?;
-            if matches!(bound.ty,Type::Json | Type::JsonPath) {
-                return Err(SqlError::at("42883",format!("could not identify an ordering operator for type {}",bound.ty.name()),item.expr.position));
+            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid) {
+                let mut e = SqlError::at("42883",format!("could not identify an ordering operator for type {}",bound.ty.name()),item.expr.position);
+                e.hint = Some("Use an explicit ordering operator or modify the query.".to_string());
+                return Err(e);
             }
             if set.is_some() && !matches!(bound.kind, Kind::Column(_)) {
                 return Err(SqlError::at(codes::FEATURE_NOT_SUPPORTED,

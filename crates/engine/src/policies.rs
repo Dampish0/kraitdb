@@ -41,7 +41,7 @@ fn expression(t:&Table,src:&str) -> Result<Option<Bound>,SqlError> {
 
 fn bind(t:&Table,expr:&sql::Expr,db:literals::Session) -> Result<Bound,SqlError> {
     let name=QualifiedName { name:t.name.clone(),schema:None,position:0 };
-    let scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None })?;
+    let scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None,system_columns:0 })?;
     let mut binder=Binder::new(Some(&scope),"POLICY");
     binder.engine=db;
     let b=binder.bind(expr)?;

@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function })
+        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns })
     }
 
     /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.
@@ -221,6 +221,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect_kw("select")?;
+        if self.query_depth == 0 { self.branches = self.branches.saturating_add(1); }
         let distinct = if self.eat_kw("distinct") {
             let mut keys = Vec::new();
             if self.eat_kw("on") {
@@ -244,9 +245,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if self.is_kw("into") {
-            return Err(unsupported("SELECT INTO", self.start()));
-        }
+        if self.eat_kw("into") { self.into_target()?; }
         let mut from = Vec::new();
         if self.eat_kw("from") {
             from.push(self.from_item()?);
@@ -273,6 +272,25 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, having, windows, ..Select::default() })
+    }
+
+    /// The target of `SELECT .. INTO`, kept aside until the statement is
+    /// whole: only the first branch of a statement's own query may have it.
+    fn into_target(&mut self) -> Result<(), SqlError> {
+        let named = |p: &Self| matches!(p.peek_n(1).kind, TokenKind::Word { .. });
+        let temporary = matches!(self.keyword(), Some("temp" | "temporary")) && named(self);
+        if temporary { self.bump(); }
+        let unlogged = !temporary && self.is_kw("unlogged") && named(self);
+        if unlogged { self.bump(); }
+        self.eat_kw("table");
+        let name = self.qualified_name()?;
+        if self.query_depth > 0 { return Err(into_refused(name.position)); }
+        if self.branches > 1 {
+            return Err(SqlError::at(codes::SYNTAX_ERROR,
+                String::from("INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT"), name.position));
+        }
+        self.into = Some(IntoTarget { name, temporary, unlogged });
+        Ok(())
     }
 
     /// Expand alternatives as lists of key indexes. Cap both the number
@@ -439,6 +457,7 @@ impl<'a> Parser<'a> {
                 if !self.eat(&TokenKind::Comma) { break; }
             }
         }
+        if top { self.branches = 0; }
         Ok(ctes)
     }
 

@@ -1,6 +1,6 @@
 //! The only transactional WAL chain consists of logical slot changes and
 //! CLRs. All physiological records are redo-only (xid zero).
-use crate::{corrupt, decode_row, encode_row, recovery, spaces::Ddl, Shared, State, Tid, SYSTEM, SHARED_SPACE};
+use crate::{codec, corrupt, decode_row, encode_row, recovery, spaces::Ddl, Shared, State, Tid, SYSTEM, SHARED_SPACE};
 use std::sync::Arc;
 use storage::{apply, Heap};
 use types::{SqlError, Value};
@@ -165,29 +165,57 @@ impl Txn {
         Ok(tid)
     }
 
+    /// The id that stamps rows this transaction writes.
+    pub fn row_xid(&self) -> Result<u32, SqlError> {
+        // A transaction id is 32 bits wide to SQL.
+        Ok(self.assign_xid()? as u32)
+    }
+
+    /// Temporary rows are writable where no id can be assigned.
+    fn temp_stamp(&self) -> u32 { self.row_xid().unwrap_or(codec::FROZEN_XID) }
+
+    /// Catalog rows stay in version one, which holds no id.
+    fn row_bytes(&self, rel: u32, row: &[Value]) -> Result<Vec<u8>, SqlError> {
+        if rel == SYSTEM { encode_row(row) } else { codec::encode_stamped(row,self.row_xid()?) }
+    }
+
+    /// The `xmin` of the current version of a tuple.
+    pub fn stamp(&self, rel: u32, tid: Tid) -> Result<u32, SqlError> {
+        if self.temp.contains(rel) { return Ok(self.temp.stamp(rel,tid).unwrap_or(codec::FROZEN_XID)); }
+        if let Some(view) = &self.snapshot { return view.stamp(rel,tid); }
+        let db = self.shared()?;
+        let s = db.lock()?;
+        match heap(&s, self.resolve(&s, rel)?)?.get(tid)? {
+            Some(bytes) => codec::stamp(&bytes),
+            None => Ok(codec::FROZEN_XID),
+        }
+    }
+
     /// The TID may be reused after deletion.
     pub fn insert(&mut self, rel: u32, row: &[Value]) -> Result<Tid, SqlError> {
-        if self.temp.contains(rel) { return self.temp.edit(rel,None,Some(row.to_vec())); }
+        if self.temp.contains(rel) { let xmin = self.temp_stamp(); return self.temp.edit(rel,None,Some(row.to_vec()),xmin); }
         if self.private.enabled { return self.stage(rel,None,Some(row)); }
+        let bytes = self.row_bytes(rel,row)?;
         let db = self.shared()?;
         let mut s = db.lock()?;
         let phys = self.resolve(&s, rel)?;
-        self.edit(&db, &mut s, phys, rel, None, Some(&encode_row(row)?))
+        self.edit(&db, &mut s, phys, rel, None, Some(&bytes))
     }
 
     /// Always keep the returned TID. A growing tuple may move.
     pub fn update(&mut self, rel: u32, tid: Tid, row: &[Value]) -> Result<Tid, SqlError> {
-        if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),Some(row.to_vec())); }
+        if self.temp.contains(rel) { let xmin = self.temp_stamp(); return self.temp.edit(rel,Some(tid),Some(row.to_vec()),xmin); }
         if self.private.enabled { return self.stage(rel,Some(tid),Some(row)); }
+        let bytes = self.row_bytes(rel,row)?;
         let db = self.shared()?;
         let mut s = db.lock()?;
         let phys = self.resolve(&s, rel)?;
-        self.edit(&db, &mut s, phys, rel, Some(tid), Some(&encode_row(row)?))
+        self.edit(&db, &mut s, phys, rel, Some(tid), Some(&bytes))
     }
 
     /// A missing tuple gives 02000.
     pub fn delete(&mut self, rel: u32, tid: Tid) -> Result<(), SqlError> {
-        if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),None).map(|_| ()); }
+        if self.temp.contains(rel) { return self.temp.edit(rel,Some(tid),None,0).map(|_| ()); }
         if self.private.enabled { return self.stage(rel,Some(tid),None).map(|_|()); }
         let db = self.shared()?;
         let mut s = db.lock()?;

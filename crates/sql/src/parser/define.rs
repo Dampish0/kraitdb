@@ -260,7 +260,7 @@ impl<'a> Parser<'a> {
         };
         let action = if temporary { Some(self.on_commit()?) } else { None };
         self.expect_kw("as")?;
-        let table = CreateTable { primary_mode:None,name,if_not_exists,constraints:Vec::new(),columns: Vec::new(),unique: Vec::new(),
+        let table = CreateTable { unlogged: false, primary_mode:None,name,if_not_exists,constraints:Vec::new(),columns: Vec::new(),unique: Vec::new(),
             key_name: None,primary_key: None,fillfactor: None };
         let query = Box::new(self.select()?);
         Ok(Statement::TableAs(table,action,columns,query,self.with_data()?))
@@ -293,6 +293,9 @@ impl<'a> Parser<'a> {
         self.expect_kw("as")?;
         let start = self.start();
         let query = Box::new(self.select()?);
+        if self.into.is_some() {
+            return Err(SqlError::new("0A000", String::from("views must not contain SELECT INTO")));
+        }
         let source = self.src.get(start..self.start()).ok_or_else(|| self.unexpected())?.trim().to_string();
         let populated = !materialized || self.with_data()?;
         let mut check = String::new();
@@ -471,7 +474,7 @@ impl<'a> Parser<'a> {
                 return Err(unsupported("CREATE TABLE options", self.start()));
             }
         }
-        Ok(CreateTable { primary_mode, constraints, name, if_not_exists, columns, primary_key, key_name, unique, fillfactor })
+        Ok(CreateTable { unlogged: false, primary_mode, constraints, name, if_not_exists, columns, primary_key, key_name, unique, fillfactor })
     }
 
     pub(super) fn fillfactor(&mut self) -> Result<Option<i64>,SqlError> {
@@ -508,6 +511,10 @@ impl<'a> Parser<'a> {
         let named = self.eat_kw("constraint");
         let constraint = if named { Some(self.col_id()?.name) } else { None };
         let pk_taken = primary_key.is_some() || columns.iter().any(|c| c.primary_key);
+        if (0..4).any(|n| self.is_kw_n(n,"using") && self.is_kw_n(n+1,"index") && !self.is_kw_n(n+2,"tablespace"))
+            && matches!(self.keyword(), Some("primary" | "unique")) {
+            return Err(SqlError::at("0A000", String::from("cannot use an existing index in CREATE TABLE"), position));
+        }
         match self.keyword() {
             Some("primary") => {
                 self.bump();

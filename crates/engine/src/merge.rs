@@ -135,7 +135,8 @@ impl Engine {
             if clause.condition.is_none() { done.push(clause.matched); }
         }
         let width = table.columns.len();
-        let mut full = Scope::table(table,&s.table)?;
+        // MERGE's join carries no system columns of its target.
+        let mut full = Scope::table(table,&sql::TableRef { system_columns:0, ..s.table.clone() })?;
         // Of two relations that may not be read, PostgreSQL names the target.
         let (source,inputs) = join::bind_from(self,&Scope::default(),&s.from,None).map_err(|e| {
             if e.code != "42501" { return e; }

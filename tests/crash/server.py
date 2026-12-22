@@ -193,6 +193,14 @@ def objects(root):
                    insert into pins(name) values ('Shown'),('Hidden');
                    grant usage on schema lib to object_reader;
                    grant select on pins to object_reader""")
+        # Persistence, the clustered index and a constraint taken from an
+        # index live in the table record; a row's xmin lives in the row.
+        query(c, """create unlogged table loose(i int, v text);
+                   create unique index loose_key on loose(i);
+                   alter table loose add constraint loose_pkey primary key using index loose_key;
+                   alter table loose cluster on loose_pkey;
+                   insert into loose values (1,'kept')""")
+        stamp = query(c, "select xmin::text, ctid::text from loose").rows
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
@@ -211,6 +219,14 @@ def objects(root):
         error(c, "table scratch", "42P01")
         error(c, "table scratch_v", "42P01")
         assert set(base.iterdir()) == files
+        assert query(c, "select xmin::text, ctid::text from loose").rows == stamp
+        assert query(c, """select relpersistence from pg_class
+            where relname in ('loose','loose_pkey') order by relname""").rows == [["u"], ["u"]]
+        assert query(c, """select c.conname, i.indisprimary, i.indisclustered from pg_constraint c
+            join pg_index i on i.indexrelid = c.conindid where c.conname = 'loose_pkey'""").rows == [["loose_pkey","t","t"]]
+        error(c, "insert into loose values (1,'again')", "23505")
+        error(c, "insert into loose values (null,'none')", "23502")
+        assert query(c, "select i,v from loose").rows == [["1","kept"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.

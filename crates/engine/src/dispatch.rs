@@ -79,7 +79,8 @@ impl Engine {
 
     pub(crate) fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
         if matches!(statement, Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
-            | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(_)) {
+            | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(..)
+            | Statement::Reindex(_) | Statement::Cluster(_)) {
             self.invalidate();
         }
         let standby = self.replication.as_ref().map_or(false, |node| node.standby());
@@ -106,7 +107,9 @@ impl Engine {
             Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) => "CREATE TABLE",
             Statement::DropTable(_) => "DROP TABLE",
             Statement::CreateIndex(_) => "CREATE INDEX",
-            Statement::DropIndex(_) => "DROP INDEX",
+            Statement::DropIndex(..) => "DROP INDEX",
+            Statement::Reindex(_) => "REINDEX",
+            Statement::Cluster(_) => "CLUSTER",
             Statement::Alter(..) => "ALTER TABLE",
             Statement::Sequence { alter, .. } => if *alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" },
             Statement::DropSequence(_) => "DROP SEQUENCE",
@@ -192,8 +195,10 @@ impl Engine {
             Statement::Prepare(..) | Statement::Execute(..) | Statement::Deallocate(_) | Statement::Copy(_) =>
                 Err(SqlError::new("0A000", String::from("statement needs a session"))),
             Statement::Explain(inner) => self.explain(inner),
-            Statement::CreateIndex(s) => self.create_index(s),
-            Statement::DropIndex(s) => self.drop_index(s),
+            Statement::CreateIndex(s) => self.create_index_statement(s),
+            Statement::DropIndex(s, concurrently) => self.drop_index_statement(s, *concurrently),
+            Statement::Reindex(s) => self.reindex(s),
+            Statement::Cluster(s) => self.cluster(s),
             Statement::TypeDdl(n,a,src) => self.type_ddl(n,a,src),
             Statement::DropType(d,domain) => self.drop_type(d,*domain),
             Statement::View(v) => self.create_view(v),
