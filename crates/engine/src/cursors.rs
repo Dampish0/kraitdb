@@ -39,6 +39,8 @@ struct Cursor {
     made: u64,
     /// A fetch failed: PostgreSQL never runs that portal again.
     failed: bool,
+    /// A loop runs over it, so it outlives the transaction and can't be closed.
+    pinned: bool,
     statement: String,
     created: i64,
 }
@@ -179,7 +181,7 @@ impl Cursors {
         let made = state.made;
         let at = Position { row: 0, len: answer.values.len(), scroll: options.scroll };
         state.open.insert(name.to_string(), Cursor { answer: Arc::new(answer), at, hold: options.hold,
-            binary: options.binary, current: true, made, failed: false, statement: options.statement, created: options.created });
+            binary: options.binary, current: true, made, failed: false, pinned: false, statement: options.statement, created: options.created });
         Ok(())
     }
 
@@ -234,7 +236,20 @@ impl Cursors {
 
     pub fn close(&self, name: &str) -> bool { self.lock().open.remove(name).is_some() }
 
+    /// A PL/pgSQL loop over the cursor starts or ends.
+    pub(super) fn pin(&self, name: &str, on: bool) {
+        if let Some(c) = self.lock().open.get_mut(name) { c.pinned = on; }
+    }
+
+    fn pinned(&self, name: &str) -> bool { self.lock().open.get(name).map_or(false, |c| c.pinned) }
+
     pub fn close_all(&self) { self.lock().open.clear(); }
+
+    /// A cursor that nobody can name takes a number, too.
+    pub(super) fn count_unnamed(&self) {
+        let mut state = self.lock();
+        state.unnamed = state.unnamed.saturating_add(1);
+    }
 
     /// The next free `<unnamed portal n>`.
     fn unnamed(&self) -> String {
@@ -254,7 +269,7 @@ impl Cursors {
     /// The transaction is over.
     pub(super) fn end(&self, commit: bool) {
         self.lock().open.retain(|_, c| {
-            let keep = if commit { c.hold } else { !c.current };
+            let keep = c.pinned || if commit { c.hold } else { !c.current };
             c.current = false;
             keep
         });
@@ -355,9 +370,14 @@ impl Engine {
             self.temporary.cursors.close_all();
             return Ok(QueryResult::command("CLOSE CURSOR ALL".to_string()));
         };
+        if self.temporary.cursors.pinned(name) {
+            return Err(SqlError::new("24000", format!("cannot drop pinned portal \"{}\"", name)));
+        }
         if !self.temporary.cursors.close(name) { return Err(unknown(name)); }
         Ok(QueryResult::command("CLOSE CURSOR".to_string()))
     }
+
+    pub(super) fn pin_cursor(&mut self, name: &str, on: bool) { self.temporary.cursors.pin(name, on); }
 
     /// PL/pgSQL `OPEN`. The query's variables are already the parameters.
     /// `None` picks an unnamed portal; the chosen name is returned.

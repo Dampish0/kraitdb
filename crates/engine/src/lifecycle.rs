@@ -17,7 +17,7 @@ impl Engine {
     pub fn with_logins(store:Store,replication:Option<std::sync::Arc<repl::Node>>,reserved:BTreeSet<String>) -> Result<Engine,SqlError> {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
+        let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),edits: 0,view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
             defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
             tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
@@ -68,7 +68,7 @@ impl Engine {
         self.spaces = spaces;
         self.objects = objects;
         self.restore_counters();
-        self.invalidate();
+        self.current();
         self.stale = false;
         Ok(())
     }
@@ -87,6 +87,7 @@ impl Engine {
     pub(crate) fn reload_transaction(&mut self) -> Result<(), SqlError> {
         // Exception blocks can rewind a read-only SPI frame too. Its
         // definitions are already the ones pinned with the caller's cut.
+        self.absorb();
         if self.tx()?.read_view() {
             self.stale = false;
             return Ok(());
@@ -96,7 +97,7 @@ impl Engine {
         self.spaces = spaces;
         self.objects = objects;
         self.restore_counters();
-        self.invalidate();
+        self.current();
         self.stale = false;
         Ok(())
     }

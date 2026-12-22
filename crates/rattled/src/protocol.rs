@@ -13,6 +13,7 @@ const POLL_MS: u64 = 10;
 /// counts as not reading.
 const DELIVERY_SECONDS: u64 = 30;
 mod cursor;
+mod procedures;
 
 pub(super) enum Failure {
     Sql(SqlError),
@@ -499,6 +500,7 @@ impl<'a> Session<'a> {
     fn execute(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement, text: &str,
                mode: Option<&str>, args: Option<&[sql::Expr]>, params: Option<(&[u32], Vec<Value>)>)
         -> Result<(QueryResult, bool), Failure> {
+        if args.is_none() && self.turns(stmt) { return Ok((self.run_turning(stream, out, stmt, text, params)?, false)); }
         let mut retried = false;
         loop {
             self.batch.note_statement(stmt, stream, text, mode)?;

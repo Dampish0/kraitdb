@@ -36,6 +36,16 @@ impl Temporary {
     pub fn signals(&self) -> signals::Signals { self.signals.clone() }
 }
 
+/// What a routine did to the temporary objects outside of the transaction.
+/// The caller takes it over once it may change its own state.
+pub(super) struct Returned {
+    counters: BTreeMap<u32,sequence::Counter>,
+    actions: BTreeMap<u32,sql::OnCommit>,
+    stats: statistics::Statistics,
+    stat_ids: u32,
+    referenced: bool,
+}
+
 /// The first session-private allocation is always the namespace.
 pub(super) const TEMP: u32 = u32::MAX;
 
@@ -44,6 +54,44 @@ impl Engine {
         for seq in self.objects.sequences.values_mut().filter(|s|s.schema==TEMP) {
             seq.local = self.temporary.counters.get(&seq.heap).cloned();
         }
+    }
+
+    /// Start a called routine with the state of the temporary objects.
+    pub(super) fn hand_over(&self, child: &mut Engine) {
+        if !self.has_temporary() && self.returned.borrow().is_none() { return; }
+        let (to,from) = (&mut child.temporary,&self.temporary);
+        match self.returned.borrow().as_ref() {
+            Some(r) => {
+                to.counters = r.counters.clone();
+                to.actions = r.actions.clone();
+                to.stats = r.stats.clone();
+                to.stat_ids = r.stat_ids;
+            }
+            None => {
+                to.counters = from.counters.clone();
+                to.actions = from.actions.clone();
+                to.stats = from.stats.clone();
+                to.stat_ids = from.stat_ids;
+            }
+        }
+    }
+
+    /// Keep what the routine that ran in `child` left behind.
+    pub(super) fn take_back(&self, child: &Engine) {
+        let (to,from) = (&self.returned,&child.temporary);
+        let referenced = from.referenced.get();
+        if !child.has_temporary() && !referenced { return; }
+        *to.borrow_mut() = Some(Returned { counters: from.counters.clone(),actions: from.actions.clone(),
+            stats: from.stats.clone(),stat_ids: from.stat_ids,referenced });
+    }
+
+    pub(super) fn absorb(&mut self) {
+        let Some(r) = self.returned.get_mut().take() else { return; };
+        self.temporary.counters = r.counters;
+        self.temporary.actions = r.actions;
+        self.temporary.stats = r.stats;
+        self.temporary.stat_ids = r.stat_ids;
+        if r.referenced { self.temporary.referenced.set(true); }
     }
 
     pub(super) fn mount(&mut self, local: &Temporary) {

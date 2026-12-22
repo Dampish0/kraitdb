@@ -48,6 +48,7 @@ impl Engine {
         if self.snapshot_denied() {
             result = Err(SqlError::new("25006", "cannot execute a write in a snapshot reader".to_string()));
         }
+        self.absorb();
         if self.runtime.changed() {
             self.dirty = true;
             if result.is_ok() {

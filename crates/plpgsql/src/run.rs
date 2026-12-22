@@ -49,6 +49,12 @@ fn assign(spi: &impl Spi, v: &mut Var, from: Type, value: &Value) -> Result<()> 
     Ok(())
 }
 
+/// Whether the rows of a query come from a command that writes.
+fn writes(text: &str) -> bool {
+    let word = parser::Cursor::new(text).map(|p| p.word(0).to_string()).unwrap_or_default();
+    !matches!(word.as_str(), "select" | "values" | "table" | "with" | "(")
+}
+
 impl<S: Spi> Frame<'_, S> {
     pub fn expr(&mut self, sql: &str) -> Result<Var> {
         let q = self.spi.query(&format!("SELECT {}", sql), &self.vars, false)?;
@@ -267,7 +273,10 @@ impl<S: Spi> Frame<'_, S> {
         }
         if handlers.is_empty() { return self.body(body); }
         let mark = self.spi.mark()?;
-        let e = match self.body(body) { Ok(flow) => return Ok(flow), Err(e) => e };
+        self.spi.nest(Nest::Subtransaction, true);
+        let done = self.body(body);
+        self.spi.nest(Nest::Subtransaction, false);
+        let e = match done { Ok(flow) => return Ok(flow), Err(e) => e };
         // Variables retain their values. Undo the database before the handler.
         self.spi.rollback(mark)?;
         for (conds, handler) in handlers {
@@ -283,13 +292,27 @@ impl<S: Spi> Frame<'_, S> {
         Err(e)
     }
 
-    fn query(&mut self, q: &Query) -> Result<Rows> {
-        if !q.dynamic { return self.spi.query(&q.text, &self.vars, false); }
+    fn query(&mut self, q: &Query) -> Result<Rows> { Ok(self.query_kind(q)?.0) }
+
+    /// The rows of `q`, and whether it's a command that writes.
+    fn query_kind(&mut self, q: &Query) -> Result<(Rows, bool)> {
+        if !q.dynamic { return Ok((self.spi.query(&q.text, &self.vars, false)?, writes(&q.text))); }
         let text = types::format_text(&self.expr(&q.text)?.value)
             .ok_or_else(|| err("22004", "query string argument of EXECUTE is null"))?;
         let mut args = Vec::new();
         for arg in &q.args { args.push(self.expr(arg)?); }
-        self.spi.query(&text, &args, true)
+        Ok((self.spi.query(&text, &args, true)?, writes(&text)))
+    }
+
+    /// `CALL` assigns each output parameter to the variable in its place.
+    fn call(&mut self, text: &str) -> Result<()> {
+        let (rows, names) = self.spi.call(text, &self.vars)?;
+        let Some(row) = rows.rows.first() else { return Ok(()); };
+        for ((name, value), column) in names.iter().zip(row).zip(&rows.columns) {
+            assign(self.spi, Self::var(&mut self.vars, name)?, column.1, value)?;
+            if let Some((record, _)) = name.split_once('.') { Self::var(&mut self.vars, record)?.present(true); }
+        }
+        Ok(())
     }
 
     fn into(&mut self, names: &[String], cols: &[(String, Type)], row: &[Value]) -> Result<()> {
@@ -383,8 +406,25 @@ impl<S: Spi> Frame<'_, S> {
         Ok(Flow::Next)
     }
 
+    /// Run `body` for each of the rows.
+    fn rows_loop(&mut self, label: &str, names: &[String], rows: Rows, body: &Body) -> Result<Flow> {
+        let Rows { columns, rows, .. } = rows;
+        let mut ran = false;
+        for row in rows {
+            self.spi.check()?;
+            self.into(names, &columns, &row)?;
+            ran = true;
+            match self.body(body)? {
+                Flow::Next => {}
+                Flow::Jump(exit, l) if l.is_empty() || l == label => if exit { break; },
+                flow => return Ok(flow),
+            }
+        }
+        self.found(ran);
+        Ok(Flow::Next)
+    }
+
     fn iteration(&mut self, label: &str, iter: &Iter, body: &Body) -> Result<Flow> {
-        let mut cursor = None;
         let mut range = None;
         match iter {
             Iter::Range(name, reverse, a, b, by) => {
@@ -401,8 +441,13 @@ impl<S: Spi> Frame<'_, S> {
                         return self.cursor_loop(label,names,body,&name,index,&args);
                     }
                 }
-                let r = self.query(q)?;
-                cursor = Some((names, r.columns, r.rows.into_iter()));
+                let (r, writes) = self.query_kind(q)?;
+                self.spi.portal();
+                if !writes { return self.rows_loop(label, names, r, body); }
+                self.spi.nest(Nest::WritingLoop, true);
+                let done = self.rows_loop(label, names, r, body);
+                self.spi.nest(Nest::WritingLoop, false);
+                return done;
             }
             Iter::Array(name,rank,sql) => return self.foreach(label,body,name,*rank,sql),
             Iter::While(_) => {}
@@ -416,9 +461,6 @@ impl<S: Spi> Frame<'_, S> {
                 if if *step < 0 { n < *end } else { n > *end } { break; }
                 if let Some(v) = self.vars.last_mut() { v.value = Value::Int4(n); }
                 *next = n.checked_add(*step);
-            }
-            if let Some((names, cols, rows)) = &mut cursor {
-                if let Some(row) = rows.next() { self.into(names, cols, &row)?; } else { break; }
             }
             ran = true;
             match self.body(body)? {
@@ -445,6 +487,7 @@ impl<S: Spi> Frame<'_, S> {
                     Op::Block(..) => "statement block", Op::Open(..) => "OPEN", Op::Close(_) => "CLOSE",
                     Op::Fetch(_,_,ref into) => if into.is_empty() { "MOVE" } else { "FETCH" },
                     Op::Sql(_,true,_) => "RETURN QUERY",
+                    Op::End(true,_) => "COMMIT", Op::End(false,_) => "ROLLBACK", Op::Call(_) => "CALL",
                     _ => "SQL statement",
                 };
                 e.context = Some(format!("PL/pgSQL function {} line {} at {}", self.signature, s.0, op));
@@ -457,6 +500,8 @@ impl<S: Spi> Frame<'_, S> {
     fn op(&mut self, op: &Op) -> Result<Flow> {
         match op {
             Op::Null => {}
+            Op::End(commit, chain) => self.spi.turn(*commit, *chain)?,
+            Op::Call(text) => self.call(text)?,
             Op::Open(name, open) => self.open(name, open)?,
             Op::Fetch(name, direction, into) => self.fetch(name, direction, into)?,
             Op::Close(name) => self.close(name)?,

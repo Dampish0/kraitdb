@@ -152,25 +152,35 @@ impl<S: Spi> Frame<'_, S> {
             let v = self.spi.declare(record, "record")?;
             self.vars.push(v);
         }
+        self.spi.pin(&portal, true);
+        let done = self.fetch_loop(label, names, body, &portal);
+        self.spi.pin(&portal, false);
+        // After an error the cursor may be one that an earlier COMMIT kept.
+        let closed = self.spi.close(&portal);
+        let (result, ran) = done?;
+        closed?;
+        if unnamed {
+            if let Some(v) = self.vars.get_mut(index) { v.value = Value::Null; }
+        }
+        self.found(ran);
+        Ok(result)
+    }
+
+    /// Run `body` for each row of the cursor, and say whether there was one.
+    fn fetch_loop(&mut self, label: &str, names: &[String], body: &Body, portal: &str) -> Result<(Flow, bool)> {
         let mut ran = false;
-        let mut result = Flow::Next;
         loop {
             self.spi.check()?;
-            let rows = self.spi.fetch(&portal, FetchDirection::Forward(Some(1)), false)?;
+            let rows = self.spi.fetch(portal, FetchDirection::Forward(Some(1)), false)?;
             let Some(row) = rows.rows.first() else { break; };
             self.into(names, &rows.columns, row)?;
             ran = true;
             match self.body(body)? {
                 Flow::Next => {}
                 Flow::Jump(exit, l) if l.is_empty() || l == label => if exit { break; },
-                flow => { result = flow; break; }
+                flow => return Ok((flow, ran)),
             }
         }
-        self.spi.close(&portal)?;
-        if unnamed {
-            if let Some(v) = self.vars.get_mut(index) { v.value = Value::Null; }
-        }
-        self.found(ran);
-        Ok(result)
+        Ok((Flow::Next, ran))
     }
 }
