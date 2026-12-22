@@ -73,12 +73,29 @@ impl Engine {
         result
     }
 
+    /// What `ALTER ... IF EXISTS` answers when its relation isn't there.
+    fn absent(&self, statement: &Statement) -> Option<QueryResult> {
+        let (name,tag) = match statement {
+            Statement::Alter(n,sql::Alter::RenameIndex(_) | sql::Alter::AttachIndex(_)) => (n,"ALTER INDEX"),
+            Statement::Alter(n,_) | Statement::Owner(n,false,_) => (n,"ALTER TABLE"),
+            Statement::AlterView(n,_,false) | Statement::ViewOwner(n,false,_) => (n,"ALTER VIEW"),
+            Statement::AlterView(n,_,true) | Statement::ViewOwner(n,true,_) => (n,"ALTER MATERIALIZED VIEW"),
+            _ => return None,
+        };
+        if self.relation_exists(self.resolve_schema(name),&name.name) { return None; }
+        Some(QueryResult::command(tag.to_string()).with_notice("NOTICE",
+            SqlError::new("00000",format!("relation \"{}\" does not exist, skipping",name.name))))
+    }
+
     /// A failed statement has no QueryResult. Drain diagnostics before
     /// releasing the writer so they cannot reach the next client.
     pub fn error_notices(&self) -> Vec<Notice> { self.runtime.take_notices() }
 
     pub(crate) fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
-        if matches!(statement, Statement::ViewOwner(..) | Statement::ViewSecurity(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
+        if let Statement::Existing(inner) = statement {
+            return match self.absent(inner) { Some(result) => Ok(result), None => self.run(inner) };
+        }
+        if matches!(statement, Statement::ViewOwner(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
             | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(..)
             | Statement::Reindex(_) | Statement::Cluster(_)) {
             self.invalidate();
@@ -97,7 +114,7 @@ impl Engine {
             Statement::Delete(_) => "DELETE",
             // PostgreSQL lets a read-only transaction run a MERGE that writes nothing.
             Statement::Merge(s) if s.clauses.iter().any(|c|c.action != sql::MergeAction::Nothing) => "MERGE",
-            Statement::ViewOwner(..) | Statement::ViewSecurity(..) => "ALTER VIEW",
+            Statement::ViewOwner(..) => "ALTER VIEW",
             Statement::Owner(_,schema,_) => if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" },
             Statement::CreateSchema(..) => "CREATE SCHEMA",
             Statement::DropSchema(..) => "DROP SCHEMA",
@@ -107,7 +124,7 @@ impl Engine {
             Statement::DropType(..) => "DROP TYPE",
             Statement::View(v) => if v.materialized { "CREATE MATERIALIZED VIEW" } else { "CREATE VIEW" },
             Statement::Refresh(..) => "REFRESH MATERIALIZED VIEW",
-            Statement::AlterView(..) => "ALTER VIEW",
+            Statement::AlterView(_,_,materialized) => if *materialized { "ALTER MATERIALIZED VIEW" } else { "ALTER VIEW" },
             Statement::DropView(..) => "DROP VIEW",
             Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) => "CREATE TABLE",
             Statement::DropTable(_) => "DROP TABLE",
@@ -148,16 +165,6 @@ impl Engine {
                 self.require_owner(t.oid,kind,&n.name)?;
                 self.change_owner(t.oid,"table",&n.name,role,t.schema)?;
                 Ok(QueryResult::command(format!("ALTER {}",kind.to_ascii_uppercase())))
-            }
-            Statement::ViewSecurity(n,invoker) => {
-                let mut t=self.ddl_table(n)?.clone();
-                self.require_owner(t.oid,"view",&t.name)?;
-                let v=t.view.as_mut().filter(|v|!v.materialized)
-                    .ok_or_else(||SqlError::new("42809",format!("\"{}\" is not a view",n.name)))?;
-                v.invoker=*invoker;
-                t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-                self.tables.insert(t.key(),t);
-                Ok(QueryResult::command("ALTER VIEW".to_string()))
             }
             Statement::Owner(n,schema,role) => {
                 if *schema {
@@ -209,7 +216,7 @@ impl Engine {
             Statement::View(v) => self.create_view(v),
             Statement::Refresh(n,c,data) => self.refresh_view(n,*c,*data),
             Statement::DropView(d,m) => self.drop_relations(d,if *m { "materialized view" } else { "view" }),
-            Statement::AlterView(n,a) => self.alter_view(n,a),
+            Statement::AlterView(n,a,materialized) => self.alter_view(n,a,*materialized),
             Statement::Temporary(t,a) => self.create_from(t,Some(*a),&[],None,false),
             Statement::TableAs(t,a,cols,q,data) => self.create_from(t,*a,cols,Some(q),*data),
             Statement::CreateTable(s) => self.create_table(s),
@@ -227,7 +234,7 @@ impl Engine {
                 self.explicit = true;
                 Ok(result)
             }
-            Statement::Commit | Statement::Rollback => Err(no_transaction()),
+            Statement::Commit | Statement::Rollback | Statement::Existing(_) => Err(no_transaction()),
         }?;
         if settles { self.settle_comments(anchors)?; }
         Ok(result)

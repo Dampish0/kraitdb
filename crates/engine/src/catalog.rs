@@ -23,6 +23,7 @@ pub(crate) struct ColumnDef {
     pub not_null: bool,
     /// The `DEFAULT` expression, bound again each time it's used.
     pub default: Option<Expr>,
+    pub physical: crate::parameters::Physical,
 }
 
 impl ColumnDef {
@@ -68,6 +69,7 @@ pub(crate) struct Table {
     pub primary_key: Vec<usize>,
     pub indexes: Vec<Index>,
     pub part: crate::partitions::Part,
+    pub settings: crate::parameters::Settings,
 }
 
 impl Table {

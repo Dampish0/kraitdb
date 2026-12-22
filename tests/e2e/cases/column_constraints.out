@@ -1,0 +1,507 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+create schema dc;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+set search_path=dc;
+--
+tag: SET
+
+=== #3 (line 3)
+create table t(a int check(a>0), b int, check(a<b), c int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+alter table t drop column a;
+--
+tag: ALTER TABLE
+
+=== #5 (line 5)
+select conname from pg_constraint where conrelid='t'::regclass;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #6 (line 6)
+create table p(id int primary key, u int unique, v int);
+--
+tag: CREATE TABLE
+
+=== #7 (line 7)
+create table ch(id int references p, pu int references p(u), x int);
+--
+tag: CREATE TABLE
+
+=== #8 (line 8)
+alter table ch drop column id;
+--
+tag: ALTER TABLE
+
+=== #9 (line 9)
+alter table p drop column id;
+--
+tag: ALTER TABLE
+
+=== #10 (line 10)
+alter table p drop column u;
+--
+ERROR 2BP01 cannot drop column u of table p because other objects depend on it
+
+=== #11 (line 11)
+alter table p drop column u cascade;
+--
+notice: NOTICE 00000 drop cascades to constraint ch_pu_fkey on table ch
+tag: ALTER TABLE
+
+=== #12 (line 12)
+select conrelid::regclass, conname from pg_constraint where connamespace='dc'::regnamespace order by 1,2;
+--
+columns: conrelid (? 2205) | conname (name 19)
+tag: SELECT 0
+
+=== #13 (line 13)
+create table s(id int primary key, up int references s, w int);
+--
+tag: CREATE TABLE
+
+=== #14 (line 14)
+alter table s drop column up;
+--
+tag: ALTER TABLE
+
+=== #15 (line 15)
+alter table s add up int references s;
+--
+tag: ALTER TABLE
+
+=== #16 (line 16)
+alter table s drop column id;
+--
+ERROR 2BP01 cannot drop column id of table s because other objects depend on it
+
+=== #17 (line 17)
+alter table s drop column id cascade;
+--
+notice: NOTICE 00000 drop cascades to constraint s_up_fkey on table s
+tag: ALTER TABLE
+
+=== #18 (line 18)
+select conrelid::regclass, conname from pg_constraint where connamespace='dc'::regnamespace order by 1,2;
+--
+columns: conrelid (? 2205) | conname (name 19)
+tag: SELECT 0
+
+=== #19 (line 20)
+create table q(id int primary key, n int check (n > 0), m int, constraint nm check (n < m), k int);
+--
+tag: CREATE TABLE
+
+=== #20 (line 21)
+create table qc(qid int references q on delete cascade, z int);
+--
+tag: CREATE TABLE
+
+=== #21 (line 22)
+insert into q values (1,2,3,4);
+--
+tag: INSERT 0 1
+
+=== #22 (line 23)
+insert into qc values (1,1);
+--
+tag: INSERT 0 1
+
+=== #23 (line 24)
+alter table q alter n type bigint;
+--
+tag: ALTER TABLE
+
+=== #24 (line 25)
+alter table q alter id type bigint;
+--
+tag: ALTER TABLE
+
+=== #25 (line 26)
+alter table qc alter qid type bigint;
+--
+tag: ALTER TABLE
+
+=== #26 (line 27)
+alter table qc alter qid type text;
+--
+ERROR 42804 foreign key constraint "qc_qid_fkey" cannot be implemented
+
+=== #27 (line 28)
+alter table q alter n type text;
+--
+ERROR 42883 operator does not exist: text > integer
+
+=== #28 (line 29)
+alter table q alter n type numeric(4,1) using -n;
+--
+ERROR 23514 check constraint "q_n_check" of relation "q" is violated by some row
+
+=== #29 (line 30)
+select conrelid::regclass, conname, pg_get_constraintdef(oid), convalidated from pg_constraint where connamespace='dc'::regnamespace order by 1,2;
+--
+columns: conrelid (? 2205) | conname (name 19) | pg_get_constraintdef (text 25) | convalidated (bool 16)
+row: q | nm | CHECK ((n < m)) | t
+row: q | q_n_check | CHECK ((n > 0)) | t
+row: q | q_pkey | PRIMARY KEY (id) | t
+row: qc | qc_qid_fkey | FOREIGN KEY (qid) REFERENCES q(id) ON DELETE CASCADE | t
+tag: SELECT 4
+
+=== #30 (line 31)
+insert into qc values (9,9);
+--
+ERROR 23503 insert or update on table "qc" violates foreign key constraint "qc_qid_fkey"
+
+=== #31 (line 32)
+delete from q;
+--
+tag: DELETE 1
+
+=== #32 (line 33)
+select * from qc;
+--
+columns: qid (int8 20) | z (int4 23)
+tag: SELECT 0
+
+=== #33 (line 34)
+create table g(a int, b int generated always as (a*2) stored, check (b > 2));
+--
+tag: CREATE TABLE
+
+=== #34 (line 35)
+insert into g values (2);
+--
+tag: INSERT 0 1
+
+=== #35 (line 36)
+alter table g alter a type bigint;
+--
+ERROR 0A000 cannot alter type of a column used by a generated column
+
+=== #36 (line 37)
+alter table g alter b type bigint;
+--
+tag: ALTER TABLE
+
+=== #37 (line 38)
+select * from g;
+--
+columns: a (int4 23) | b (int8 20)
+row: 2 | 4
+tag: SELECT 1
+
+=== #38 (line 39)
+create table h(a int, c int);
+--
+tag: CREATE TABLE
+
+=== #39 (line 40)
+create index h_a on h(a) where a > 1;
+--
+tag: CREATE INDEX
+
+=== #40 (line 41)
+create index h_e on h((a+1));
+--
+tag: CREATE INDEX
+
+=== #41 (line 42)
+alter table h alter a type bigint;
+--
+tag: ALTER TABLE
+
+=== #42 (line 43)
+select indexdef from pg_indexes where schemaname='dc' and tablename='h' order by 1;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX h_a ON dc.h USING btree (a) WHERE (a > 1)
+row: CREATE INDEX h_e ON dc.h USING btree (((a + 1)))
+tag: SELECT 2
+
+=== #43 (line 44)
+create view hv as select a from h;
+--
+tag: CREATE VIEW
+
+=== #44 (line 45)
+alter table h alter a type int;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #45 (line 46)
+alter table h alter c type bigint;
+--
+tag: ALTER TABLE
+
+=== #46 (line 47)
+create table f(a varchar(5) check (length(a::text) > 1), b int);
+--
+tag: CREATE TABLE
+
+=== #47 (line 48)
+insert into f values ('yy', 1);
+--
+tag: INSERT 0 1
+
+=== #48 (line 49)
+alter table f add constraint ff check (b > 1) not valid;
+--
+tag: ALTER TABLE
+
+=== #49 (line 50)
+alter table f alter b type bigint;
+--
+tag: ALTER TABLE
+
+=== #50 (line 51)
+alter table f alter a type varchar(20);
+--
+tag: ALTER TABLE
+
+=== #51 (line 52)
+select conname, convalidated from pg_constraint where conrelid='f'::regclass order by 1;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: f_a_check | t
+row: ff | f
+tag: SELECT 2
+
+=== #52 (line 53)
+create table tr(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #53 (line 54)
+create function trf() returns trigger language plpgsql as 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #54 (line 55)
+create trigger tg before update of a on tr for each row execute function trf();
+--
+tag: CREATE TRIGGER
+
+=== #55 (line 56)
+alter table tr alter a type bigint;
+--
+ERROR 0A000 cannot alter type of a column used in a trigger definition
+
+=== #56 (line 57)
+alter table tr drop column a;
+--
+ERROR 2BP01 cannot drop column a of table tr because other objects depend on it
+
+=== #57 (line 58)
+create trigger tw before update on tr for each row when (new.b > 1) execute function trf();
+--
+tag: CREATE TRIGGER
+
+=== #58 (line 59)
+alter table tr alter b type bigint;
+--
+ERROR 0A000 cannot alter type of a column used in a trigger definition
+
+=== #59 (line 60)
+alter table tr drop column b;
+--
+ERROR 2BP01 cannot drop column b of table tr because other objects depend on it
+
+=== #60 (line 61)
+alter table tr drop column a cascade;
+--
+notice: NOTICE 00000 drop cascades to trigger tg on table tr
+tag: ALTER TABLE
+
+=== #61 (line 62)
+alter table tr add column c int;
+--
+tag: ALTER TABLE
+
+=== #62 (line 63)
+create policy pol on tr using (c > 1);
+--
+tag: CREATE POLICY
+
+=== #63 (line 64)
+alter table tr alter c type bigint;
+--
+ERROR 0A000 cannot alter type of a column used in a policy definition
+
+=== #64 (line 65)
+alter table tr drop column b cascade;
+--
+notice: NOTICE 00000 drop cascades to trigger tw on table tr
+tag: ALTER TABLE
+
+=== #65 (line 66)
+alter table tr alter c type bigint;
+--
+ERROR 0A000 cannot alter type of a column used in a policy definition
+
+=== #66 (line 67)
+create table w(a int, b int, c int);
+--
+tag: CREATE TABLE
+
+=== #67 (line 68)
+create view wv as select a from w;
+--
+tag: CREATE VIEW
+
+=== #68 (line 69)
+create view wx as select a, b from w where c > 0;
+--
+tag: CREATE VIEW
+
+=== #69 (line 70)
+alter table w alter a type bigint;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #70 (line 71)
+alter table w alter b type bigint;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #71 (line 72)
+alter table w alter c type bigint;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #72 (line 73)
+drop view wx;
+--
+tag: DROP VIEW
+
+=== #73 (line 74)
+alter table w alter b type bigint;
+--
+tag: ALTER TABLE
+
+=== #74 (line 75)
+select * from wv;
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #75 (line 76)
+create table ex(a int, d int default 3, e int);
+--
+tag: CREATE TABLE
+
+=== #76 (line 77)
+alter table ex alter d type bigint;
+--
+tag: ALTER TABLE
+
+=== #77 (line 78)
+alter table ex alter d type text;
+--
+tag: ALTER TABLE
+
+=== #78 (line 79)
+insert into ex(a) values(1);
+--
+tag: INSERT 0 1
+
+=== #79 (line 80)
+select * from ex;
+--
+columns: a (int4 23) | d (text 25) | e (int4 23)
+row: 1 | 3 | NULL
+tag: SELECT 1
+
+=== #80 (line 82)
+create table pa(k int, v int check (v > 0), w int) partition by range (k);
+--
+tag: CREATE TABLE
+
+=== #81 (line 83)
+create table pa1 partition of pa for values from (0) to (10);
+--
+tag: CREATE TABLE
+
+=== #82 (line 84)
+insert into pa values (1, 1, 1);
+--
+tag: INSERT 0 1
+
+=== #83 (line 85)
+alter table pa alter v type bigint;
+--
+tag: ALTER TABLE
+
+=== #84 (line 86)
+select tableoid::regclass, * from pa;
+--
+columns: tableoid (? 2205) | k (int4 23) | v (int8 20) | w (int4 23)
+row: pa1 | 1 | 1 | 1
+tag: SELECT 1
+
+=== #85 (line 87)
+insert into pa values (1, -1, 1);
+--
+ERROR 23514 new row for relation "pa1" violates check constraint "pa_v_check"
+
+=== #86 (line 88)
+alter table pa drop column v;
+--
+tag: ALTER TABLE
+
+=== #87 (line 89)
+select conrelid::regclass, conname from pg_constraint where conrelid in ('pa'::regclass, 'pa1'::regclass);
+--
+columns: conrelid (? 2205) | conname (name 19)
+tag: SELECT 0
+
+=== #88 (line 90)
+create table target(id int primary key, x int unique);
+--
+tag: CREATE TABLE
+
+=== #89 (line 91)
+alter table pa add foreign key (w) references target(x) not valid;
+--
+ERROR 42809 cannot add NOT VALID foreign key on partitioned table "pa" referencing relation "target"
+
+=== #90 (line 92)
+alter table pa add column x2 int references target(x);
+--
+tag: ALTER TABLE
+
+=== #91 (line 93)
+alter table target drop column x;
+--
+ERROR 2BP01 cannot drop column x of table target because other objects depend on it
+
+=== #92 (line 94)
+alter table target drop column x cascade;
+--
+notice: NOTICE 00000 drop cascades to constraint pa_x2_fkey on table pa
+tag: ALTER TABLE
+
+=== #93 (line 95)
+select conrelid::regclass, conname from pg_constraint where conrelid in ('pa'::regclass, 'pa1'::regclass);
+--
+columns: conrelid (? 2205) | conname (name 19)
+tag: SELECT 0
+
+=== #94 (line 97)
+-- setup
+set client_min_messages = warning;
+--
+(setup: output not checked)
+
+=== #95 (line 98)
+drop schema dc cascade;
+--
+tag: DROP SCHEMA

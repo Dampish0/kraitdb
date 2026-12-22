@@ -4,6 +4,8 @@
 mod dispatch;
 mod dml;
 mod lifecycle;
+mod like;
+mod parameters;
 mod tables;
 mod visibility;
 mod conflict;

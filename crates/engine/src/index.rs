@@ -26,6 +26,8 @@ pub(super) struct Extra {
     pub fillfactor: Option<i64>,
     /// `CLUSTER ON` this index: recorded, the rows are not reordered.
     pub clustered: bool,
+    /// `REPLICA IDENTITY USING INDEX` this index.
+    pub replica: bool,
     /// Hash, GIN or GiST definition; None for btree.
     pub access: Option<std::sync::Arc<methods::Access>>,
     /// The index of the partitioned table that this one is a part of, by name.
@@ -438,6 +440,10 @@ impl Engine {
             keys.push(i);
             columns.push(btree::Column { ty: c.ty, desc, nulls_first });
             if owner != Owner::Primary { labels.push(c.name.clone()); }
+        }
+        // PostgreSQL's name for an index, unlike a constraint's, has the INCLUDE columns too.
+        if owner == Owner::None {
+            for &i in &extra.include { labels.extend(table.columns.get(i).map(|c| c.name.clone())); }
         }
         let taken = |n: &str| (owner != Owner::None && table.rules.iter().any(|r| r.name==n)) || n == table.name || self.relation_exists(table.schema,n) || table.indexes.iter().any(|x| x.spec.name == n);
         let name = match name {

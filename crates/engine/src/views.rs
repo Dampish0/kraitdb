@@ -285,7 +285,7 @@ pub(super) fn columns(plan: &query::Plan, names: &[sql::Ident]) -> Result<Vec<Co
         let name = names.get(i).map_or_else(|| t.name.clone(),|n| n.name.clone());
         if !seen.insert(name.clone()) { return Err(SqlError::new("42701",format!("column \"{}\" specified more than once",name))); }
         let ty = t.bound.ty;
-        out.push(ColumnDef { generated:None, identity:None,small:false,domain:0,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
+        out.push(ColumnDef { physical:Default::default(),generated:None, identity:None,small:false,domain:0,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
             max_length: usize::try_from(t.bound.typmod).ok().and_then(|n| n.checked_sub(4)),default: None });
     }
     Ok(out)
@@ -376,6 +376,8 @@ impl Engine {
         let schema = if v.temporary { self.temp_schema(&v.name)? } else { self.creation_schema(&v.name)? };
         let name = &v.name.name;
         let old = self.tables.get(&namespace::key(schema,name)).cloned();
+        let (options,check) = if v.materialized { (parameters::heap(&v.parameters)?,None) } else { parameters::view(&v.parameters)? };
+        let check = if v.check.is_empty() { check.unwrap_or_default() } else { v.check.clone() };
         if self.relation_exists(schema,name) {
             let msg = format!("relation \"{}\" already exists",name);
             if v.skip { return Ok(QueryResult::command("CREATE MATERIALIZED VIEW".to_string())
@@ -394,7 +396,7 @@ impl Engine {
         let ((plan,calls),literals)=bound?;
         let cols = columns(&plan,&v.columns)?;
         for c in &cols { self.type_usage(c.ty,c.domain)?; }
-        if !v.check.is_empty() {
+        if !check.is_empty() {
             if let Some(reason) = plan.read_only() {
                 return Err(SqlError::new("0A000","WITH CHECK OPTION is supported only on automatically updatable views".to_string())
                     .with_detail(reason.to_string()));
@@ -433,14 +435,19 @@ impl Engine {
             let oid = if schema == temporary::TEMP { tx.temp.create()? } else { tx.create_relation()? };
             self.initial_acl(oid,"table",schema,self.uid())?;
             Table { unlogged:false, generated:Vec::new(), rules:Vec::new(),name: name.clone(),schema,owner: self.sec().name(self.uid()).to_string(),oid,view: None,columns: Vec::new(),
-                key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new(), part: Default::default() }
+                key_name: None,comments: BTreeMap::new(),primary_key: Vec::new(),indexes: Vec::new(), part: Default::default(), settings: Default::default() }
         };
+        // A replaced view keeps the defaults of its columns, not its options.
+        let defaults: Vec<_> = table.columns.iter().map(|c| c.default.clone()).collect();
         table.columns = cols;
+        for (c,default) in table.columns.iter_mut().zip(defaults) { c.default = default; }
+        let invoker = parameters::invoker(&options);
+        table.settings.options = options;
         self.defining_view.set(true);
         let source=self.settle_view(&v.source,literals,|s|self.view_plan(s,None,None,None).map(|_|()));
         self.defining_view.set(false);
-        table.view = Some(Definition { source: source?,known: Vec::new(),dependencies,calls,check: v.check.clone(),
-            materialized: v.materialized,invoker: v.invoker,populated: v.populated });
+        table.view = Some(Definition { source: source?,known: Vec::new(),dependencies,calls,check,
+            materialized: v.materialized,invoker,populated: v.populated });
         let tag = if populate {
             format!("SELECT {}",self.populate(&table,&plan)?)
         } else if v.materialized { "CREATE MATERIALIZED VIEW".to_string() } else { "CREATE VIEW".to_string() };
@@ -505,13 +512,17 @@ impl Engine {
         Ok(QueryResult::command("REFRESH MATERIALIZED VIEW".to_string()))
     }
 
-    pub(super) fn alter_view(&mut self, n: &QualifiedName, a: &sql::Alter) -> Result<QueryResult,SqlError> {
-        if self.ddl_table(n)?.kind() != "view" { return Err(SqlError::new("42809",format!("\"{}\" is not a view",n.name))); }
-        if !matches!(a,sql::Alter::RenameRelation(_) | sql::Alter::Rename(..) | sql::Alter::SetSchema(_)) {
+    pub(super) fn alter_view(&mut self, n: &QualifiedName, a: &sql::Alter, materialized: bool) -> Result<QueryResult,SqlError> {
+        let kind = if materialized { "materialized view" } else { "view" };
+        if self.ddl_table(n)?.kind() != kind { return Err(SqlError::new("42809",format!("\"{}\" is not a {}",n.name,kind))); }
+        let common = matches!(a,sql::Alter::RenameRelation(_) | sql::Alter::Rename(..) | sql::Alter::SetSchema(_) | sql::Alter::Set(_) | sql::Alter::Reset(_));
+        let own = if materialized { matches!(a,sql::Alter::Cluster(_) | sql::Alter::Storage(..) | sql::Alter::Compression(..) | sql::Alter::Statistics(..) | sql::Alter::ColumnSet(..) | sql::Alter::ColumnReset(..)) }
+            else { matches!(a,sql::Alter::Default(..)) };
+        if !common && !own {
             return Err(SqlError::new("42809","operation not supported on views".to_string()));
         }
         self.alter(n,a)?;
-        Ok(QueryResult::command("ALTER VIEW".to_string()))
+        Ok(QueryResult::command(format!("ALTER {}",kind.to_ascii_uppercase())))
     }
 
     /// Let the definitions that read `t` keep their columns when its change.
@@ -740,7 +751,9 @@ impl Engine {
         let mut layers = Vec::new();
         let mut cascade = false;
         let mut mapping: Vec<_> = (0..table.columns.len()).map(Some).collect();
-        let written = cols.iter().filter_map(|n|table.column_index(n)).collect();
+        let mut written: BTreeSet<_> = cols.iter().filter_map(|n|table.column_index(n)).collect();
+        // A default of the view goes before the one of its base table.
+        if op == "INSERT" { written.extend(table.columns.iter().enumerate().filter(|(_,c)| c.default.is_some()).map(|(i,_)| i)); }
         let mut changed = cols.to_vec();
         let mut who=self.uid();
         while let Some(v) = &table.view {

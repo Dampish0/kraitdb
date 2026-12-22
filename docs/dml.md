@@ -132,6 +132,30 @@ COLUMN IF EXISTS, ALTER COLUMN TYPE with USING, and RENAME CONSTRAINT.
 A type change evaluates USING against each old tuple and rebuilds indexes.
 REINDEX and type changes allocate replacement tree OIDs.
 
+### Copying a table's definition
+
+`CREATE TABLE t (LIKE source [INCLUDING | EXCLUDING ...], ...)` lives in
+`crates/engine/src/like.rs`. The columns take the place of the LIKE clause,
+with their types and NOT NULL. `COMMENTS`, `COMPRESSION`, `CONSTRAINTS`,
+`DEFAULTS`, `GENERATED`, `IDENTITY`, `INDEXES`, `STORAGE` and `ALL` copy the
+rest; `STATISTICS` has nothing to copy yet. A copied default keeps using the
+source's sequence, a copied identity gets its own. The source can be a table,
+a view or a composite type.
+
+### Storage parameters
+
+`WITH (...)`, `ALTER ... SET (...)` and `RESET (...)`, `SET STORAGE`,
+`SET COMPRESSION`, `REPLICA IDENTITY`, `n_distinct` and `CHECK ... NO INHERIT`
+are checked, kept and shown in the system tables and by pg_dump
+(`crates/engine/src/parameters.rs`). The storage engine has one page layout
+and no separate TOAST tables, so they change nothing about how rows are
+stored; `toast.` parameters are checked and then dropped. Of the view options,
+`security_invoker` and `check_option` take effect; `security_barrier` is only
+recorded. Parameters of GIN and GiST indexes can't be changed later.
+
+`ALTER TABLE`, `ALTER VIEW`, `ALTER MATERIALIZED VIEW` and `ALTER INDEX` accept
+`IF EXISTS`.
+
 ## DML
 
 INSERT VALUES and INSERT SELECT accept ON CONFLICT with a column list

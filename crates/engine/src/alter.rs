@@ -122,6 +122,7 @@ impl Engine {
             return Ok(result);
         }
         if let Alter::RenameIndex(id) = action { return self.alter_index(name,Some(id)); }
+        if let Some(done) = self.alter_index_parameters(name,action)? { return Ok(done); }
         self.alter_kind(name,action)?;
         let mut table = self.ddl_table(name)?.clone();
         if owner { self.require_owner(table.oid,"table",&table.name)?; }
@@ -261,6 +262,8 @@ impl Engine {
             Alter::Constraint(rule,invalid) => self.add_rule(&mut table,rule,*invalid)?,
             Alter::Validate(id) => self.validate_rule(&mut table,&id.name)?,
             Alter::Persistence(unlogged) => self.set_persistence(&mut table,*unlogged)?,
+            Alter::Set(_) | Alter::Reset(_) | Alter::Storage(..) | Alter::Compression(..) | Alter::ColumnSet(..) | Alter::ColumnReset(..) |
+                Alter::Replica(_) => self.alter_parameters(&mut table,action)?,
             Alter::Cluster(index) => self.cluster_on(&mut table,index.as_ref().map(|i| i.name.as_str()))?,
             Alter::UsingIndex { name, index, primary, mode, position } =>
                 self.using_index(&mut table,name.as_deref(),index,*primary,*mode,*position)?,
@@ -355,12 +358,24 @@ impl Engine {
                     found.add_at(id,label.clone(),&root);
                     policies.push(sequence::Found { what: sequence::Dependent::Policy { id },label,on: root.clone() });
                 }
+                for (id,trigger) in self.column_triggers(table.oid,&old.name)? {
+                    let label = format!("trigger {} on table {}",trigger,self.reg_name(2205,table.oid));
+                    found.add_at(id,label.clone(),&root);
+                    policies.push(sequence::Found { what: sequence::Dependent::Trigger { table: table.oid,name: trigger },label,on: root.clone() });
+                }
+                for (child,id,rule) in self.needing(&table,&old.name) {
+                    let label = format!("constraint {} on table {}",rule,self.reg_name(2205,child));
+                    found.add_at(id,label.clone(),&root);
+                    for (table,rule) in self.copies(child,&rule) {
+                        policies.push(sequence::Found { what: sequence::Dependent::Check { table,rule },label: label.clone(),on: root.clone() });
+                    }
+                    policies.push(sequence::Found { what: sequence::Dependent::Check { table: child,rule },label,on: root.clone() });
+                }
                 if *cascade { self.remove_dependents(policies)?; }
                 found.finish(*cascade,Some(&root),&mut result)?;
                 // A default elsewhere in this table may just have been removed.
                 table = self.tables.get(&old_key).cloned().ok_or_else(no_transaction)?;
                 let index = table.required_column(&old.name)?;
-                self.guard_column(&table,&old.name)?;
                 if let Some(col) = table.dependent(index) {
                     if !cascade {
                         let mut e = SqlError::new("2BP01",format!("cannot drop column {} of table {} because other objects depend on it",old.name,table.name))
@@ -381,6 +396,8 @@ impl Engine {
                     return Ok(result.with_notice("NOTICE",SqlError::new("00000",format!("drop cascades to column {} of table {}",col,table.name))));
                 }
                 self.keep_columns(&table,views::Change::Drop(index))?;
+                let rules = self.rules_of(&table,&old.name)?;
+                table.rules.retain(|r| !rules.contains(&r.name));
                 self.drop_owned_sequences(&old_key,Some(&old.name))?;
                 for mut x in std::mem::take(&mut table.indexes) {
                     if x.keys.contains(&index) || x.extra.include.contains(&index) ||
@@ -493,6 +510,22 @@ impl Table {
 }
 
 impl Engine {
+    /// Views, triggers and policies keep a column's type from changing.
+    fn fixed_type(&self,t:&Table,col:&str) -> Result<(),SqlError> {
+        let view = self.tables.values().filter(|x| x.view.as_ref().map_or(false,|v| v.dependencies.contains(&t.oid) && v.uses(t,col)))
+            .min_by_key(|x| x.oid).map(|x| ("by a view or rule",format!("rule _RETURN on {} {}",x.kind(),self.reg_name(2205,x.oid))));
+        let trigger = || -> Result<_,SqlError> { Ok(self.column_triggers(t.oid,col)?.into_iter().next()
+            .map(|(_,name)| ("in a trigger definition",format!("trigger {} on table {}",name,self.reg_name(2205,t.oid))))) };
+        let policy = || -> Result<_,SqlError> { Ok(self.column_policies(t.oid,col)?.into_iter().next()
+            .map(|(_,label)| ("in a policy definition",label))) };
+        let mut user = view;
+        if user.is_none() { user = trigger()?; }
+        if user.is_none() { user = policy()?; }
+        let Some((how,label)) = user else { return Ok(()); };
+        Err(SqlError::new("0A000",format!("cannot alter type of a column used {}",how))
+            .with_detail(format!("{} depends on column \"{}\"",label,col)))
+    }
+
     /// Evaluate USING against the old descriptor. Build trees from final
     /// tuples so a permutation of unique keys has no transient conflicts.
     fn change_type(&mut self,t:&mut Table,id:&sql::Ident,ty:&sql::TypeName,using:Option<&sql::Expr>) -> Result<(),SqlError> {
@@ -501,7 +534,12 @@ impl Engine {
             return Err(SqlError::new("0A000","cannot alter type of a column used by a generated column".to_string())
                 .with_detail(format!("Column \"{}\" is used by generated column \"{}\".",id.name,name)));
         }
-        self.guard_column(t,&id.name)?;
+        self.fixed_type(t,&id.name)?;
+        let rules = self.rules_of(t,&id.name)?;
+        let split = t.part.key.is_some() || t.part.parent.is_some();
+        if split && !self.needing(t,&id.name).is_empty() {
+            return Err(SqlError::new("0A000","changing the type of a partitioned table's column that a foreign key references is not supported".to_string()));
+        }
         let (target,max,domain) = self.declared_column(ty)?;
         let mut c = t.columns.get(i).ok_or_else(no_transaction)?.clone();
         let value = match using {
@@ -517,6 +555,13 @@ impl Engine {
             format!("column \"{}\" cannot be cast automatically to type {}",id.name,target.name())))?;
         *t.columns.get_mut(i).ok_or_else(no_transaction)? = c;
         t.rebind()?;
+        let mut again: Vec<_> = t.rules.iter().filter(|r| rules.contains(&r.name)).collect();
+        again.sort_by_key(|r| r.oid);
+        for r in again {
+            if let constraints::Test::Check(e) = &r.test {
+                constraints::check(t,e,None).map_err(|mut e| { e.position = None; e })?;
+            }
+        }
         let rows = t.scan(&self.tx()?,self.cancel.as_deref())?;
         for (tid,mut row) in rows {
             self.check_cancel()?;
@@ -528,7 +573,8 @@ impl Engine {
             self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.update(t.oid,tid,&row)?;
         }
         for n in 0..t.indexes.len() { self.rebuild(t,n)?; }
-        Ok(())
+        let col = t.columns.get(i).ok_or_else(no_transaction)?.name.clone();
+        self.recheck_column(t,&col,&rules)
     }
 }
 
@@ -547,18 +593,7 @@ impl Table {
             if let constraints::Test::Check(e) = &mut r.test { pending.push(e); }
         }
         for p in self.part.key.iter_mut().flat_map(|k| &mut k.parts) { pending.extend(p.expr.as_mut().map(|(e,_)| e)); }
-        while let Some(e) = pending.pop() {
-            if let ExprKind::Column { table,name } = &mut e.kind {
-                if relation {
-                    if let Some(t) = table.as_mut() {
-                        // A qualified reference keeps its schema and database parts.
-                        let (head,last) = t.rsplit_once('\0').map_or(("",t.as_str()),|(h,l)|(h,l));
-                        if last==old { *t = if head.is_empty() { new.to_string() } else { format!("{}\0{}",head,new) }; }
-                    }
-                } else if name==old { *name = new.to_string(); }
-            }
-            views::children(e,&mut pending,&mut Vec::new());
-        }
+        rename_columns(pending,old,new,relation);
     }
 
     pub(super) fn rebind(&mut self) -> Result<(),SqlError> {
@@ -595,5 +630,22 @@ impl Table {
         }
         self.indexes = indexes;
         Ok(())
+    }
+}
+
+/// Follow a new name of a column, or with `relation` of a table.
+pub(super) fn rename_columns(expressions: Vec<&mut sql::Expr>, old: &str, new: &str, relation: bool) {
+    let mut pending = expressions;
+    while let Some(e) = pending.pop() {
+        if let ExprKind::Column { table,name } = &mut e.kind {
+            if relation {
+                if let Some(t) = table.as_mut() {
+                    // A qualified reference keeps its schema and database parts.
+                    let (head,last) = t.rsplit_once('\0').map_or(("",t.as_str()),|(h,l)|(h,l));
+                    if last==old { *t = if head.is_empty() { new.to_string() } else { format!("{}\0{}",head,new) }; }
+                }
+            } else if name==old { *name = new.to_string(); }
+        }
+        views::children(e,&mut pending,&mut Vec::new());
     }
 }

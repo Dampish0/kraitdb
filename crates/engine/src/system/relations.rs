@@ -46,9 +46,8 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
         ("relispartition",B(parent)),("relpartbound",bound),("relhassubclass",B(t.part.key.is_some() && !db.partitions(t).is_empty())),
         ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(db.owner_id(t.oid))),
-        ("reloptions",if kind=="v" && t.view.as_ref().map_or(false,|v|v.invoker) {
-            types::arrays::strings(vec![Some("security_invoker=true".to_string())]).unwrap_or(N)
-        } else { N }),
+        ("reloptions",parameters::relation(t,index)),
+        ("relreplident",text(if index.is_some() || t.oid < 16384 || t.view.as_ref().map_or(false,|v| !v.materialized) { "n" } else { t.settings.replica.code() })),
         ("relacl",db.acl_value(oid,"table","").unwrap_or(N)),
         ("relrowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.enabled))),
         ("relforcerowsecurity",B(db.sec().acls.get(&oid).map_or(false,|a|a.force))),
@@ -67,11 +66,14 @@ pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &Column
         },c.ty.size()));
     let len = if matches!(db.objects.types.get(&ty).map(|t| &t.kind),Some(named::Data::Enum(_))) { 4 } else { len };
     let align = match len { 1 => "c", 2 => "s", 8 => "d", _ => "i" };
-    let storage = if matches!(ty,650|869|1700) { "m" } else if len < 0 { "x" } else { "p" };
+    let storage = match c.physical.storage {
+        b'p' => "p", b'e' => "e", b'x' => "x", b'm' => "m",
+        _ => if matches!(ty,650|869|1700) { "m" } else if len < 0 { "x" } else { "p" },
+    };
     rows.push(&[("attrelid",id(oid)),("attacl",db.acl_value(oid,"table",&c.name).unwrap_or(N)),("attname",text(&c.name)),("atttypid",id(ty)),("attnum",num(at)),
         ("attlen",I(i32::from(len))),("attcacheoff",I(-1)),("atttypmod",I(c.typmod())),("attndims",I(i32::from(c.dimensions))),
         ("attbyval",B(matches!(len,1|2|4|8))),("attalign",text(align)),("attstorage",text(storage)),
-        ("attcompression",text("")),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && (c.default.is_some() || c.generated.is_some()) && c.identity.is_none())),
+        ("attcompression",text(match c.physical.compression { b'p' => "p", b'l' => "l", _ => "" })),("attoptions",parameters::shown(&c.physical.options)),("attnotnull",B(!index && c.not_null)),("atthasdef",B(!index && (c.default.is_some() || c.generated.is_some()) && c.identity.is_none())),
         ("attidentity",text(match (index,c.identity) { (false,Some(true))=>"a",(false,Some(false))=>"d",_=>"" })),("attgenerated",text(if !index && c.generated.is_some() {"s"} else {""})),("attislocal",B(!inherited)),("attinhcount",I(i32::from(inherited))),
         ("attcollation",id(if c.ty.is_text() { 100 } else { 0 }))]);
 }
@@ -101,7 +103,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true,false); }
             else if let Some((e,b)) = x.extra.expressions.get(&n) {
                 let name = match &e.kind { ExprKind::Function { name,.. }=>name.clone(),_=>"expr".to_string() };
-                attribute(db,rows,x.oid,n,&ColumnDef {generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
+                attribute(db,rows,x.oid,n,&ColumnDef {physical:Default::default(),generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
                     dimensions:0,max_length:None,not_null:false,default:None},true,false);
             }
         }
@@ -120,7 +122,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
                 ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
                 ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(db,e)).map_or(N,Value::Text)),
-                ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisclustered",B(x.extra.clustered)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
+                ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisclustered",B(x.extra.clustered)),("indisreplident",B(x.extra.replica)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
                 ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(db.index_whole(t,x))),("indisready",B(true)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
                 ("indclass",vector(Type::Int8,&classes.join(" "))),
@@ -343,7 +345,7 @@ pub(crate) fn rule_rows(db:&Engine, rows:&mut Rows, t:&Table) -> Result<(),SqlEr
         fields.extend([("oid",id(r.oid)),("conname",text(&r.name)),("connamespace",id(t.schema)),
             ("contype",text(if fk {"f"} else {"c"})),("convalidated",B(r.valid)),("conrelid",id(t.oid)),
             ("contypid",id(0)),("conparentid",id(above.filter(|_| fk).unwrap_or(0))),("conislocal",B(above.is_none())),("coninhcount",I(i32::from(above.is_some()))),
-            ("connoinherit",B(fk && above.is_none() && t.part.key.is_none()))]);
+            ("connoinherit",B(r.alone || fk && above.is_none() && t.part.key.is_none()))]);
         match &r.test {
             constraints::Test::Check(expr) => {
                 if !matches!(view,"pg_constraint"|"check_constraints") { continue; }

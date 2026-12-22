@@ -3,6 +3,7 @@
 //! All lengths are checked before reading. Never allocate from a stored count.
 
 use super::{alter, ColumnDef, Row, SqlError, Table, Type, Value, MAX_COLUMNS};
+use crate::parameters::{Physical, Replica};
 use crate::partitions::{End, Key, KeyPart, Part, Span};
 use sql::{BinaryOp, Expr, ExprKind, TypeName, UnaryOp, WhenClause};
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,6 +71,11 @@ const UNLOGGED: u8 = 1;
 const CLUSTERED: u8 = 2;
 /// A partitioned table or a partition.
 const PARTITIONED: u8 = 4;
+/// Storage parameters.
+const OPTIONS: u8 = 8;
+const REPLICA: u8 = 16;
+/// Storage of columns, and checks with NO INHERIT.
+const DETAILS: u8 = 32;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -283,11 +289,25 @@ impl Table {
         }
         let clustered = self.indexes.iter().position(|x| x.extra.clustered);
         let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 } |
-            if self.part.key.is_some() || self.part.parent.is_some() { PARTITIONED } else { 0 };
+            if self.part.key.is_some() || self.part.parent.is_some() { PARTITIONED } else { 0 } |
+            if self.settings.options.is_empty() { 0 } else { OPTIONS } | if self.settings.replica == Replica::Default { 0 } else { REPLICA } |
+            if self.columns.iter().any(|c| c.physical != Physical::default()) || self.rules.iter().any(|r| r.alone) { DETAILS } else { 0 };
         if flags != 0 {
             w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
             if let Some(position) = clustered { w.short(position)?; }
             if flags & PARTITIONED != 0 { w.part(self)?; }
+            if flags & OPTIONS != 0 { w.pairs(&self.settings.options)?; }
+            if flags & REPLICA != 0 {
+                w.text(self.settings.replica.code())?;
+                w.short(self.indexes.iter().position(|x| x.extra.replica).map_or(0,|n| n.saturating_add(1)))?;
+            }
+            if flags & DETAILS != 0 {
+                for c in &self.columns {
+                    w.0.extend_from_slice(&[c.physical.storage,c.physical.compression]);
+                    w.pairs(&c.physical.options)?;
+                }
+                for r in &self.rules { w.flag(r.alone); }
+            }
         }
         tx.catalog_put(self.oid, &w.0)
     }
@@ -336,6 +356,12 @@ impl Writer {
         let bytes = store::encode_row(values)?;
         self.oid(u32::try_from(bytes.len()).map_err(|_| large())?);
         self.0.extend_from_slice(&bytes);
+        Ok(())
+    }
+
+    fn pairs(&mut self, pairs: &[(String,String)]) -> Result<(), SqlError> {
+        self.short(pairs.len())?;
+        for (k,v) in pairs { self.text(k)?; self.text(v)?; }
         Ok(())
     }
 
@@ -644,7 +670,7 @@ impl<'a> Reader<'a> {
             };
             let generated = if extended && self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
             if generated.is_some() && (identity.is_some() || default.is_some()) { return Err(invalid()); }
-            let c = ColumnDef { generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
+            let c = ColumnDef { physical:Default::default(), generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
             alter::validate_default(&c).map_err(|_| invalid())?;
             columns.push(c);
         }
@@ -657,7 +683,7 @@ impl<'a> Reader<'a> {
             primary_key.push(i);
         }
         let mut base = Table { unlogged:false, view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
-            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new(),part:Default::default() };
+            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new(),part:Default::default(),settings:Default::default() };
         base.bind_generated().map_err(|_|invalid())?;
         let mut indexes = Vec::new();
         let mut primary = false;
@@ -770,7 +796,7 @@ impl<'a> Reader<'a> {
                     }
                     _ => return Err(invalid()),
                 };
-                rules.push(Rule { oid:rule_oid,name, valid, test });
+                rules.push(Rule { oid:rule_oid,name, valid, alone:false, test });
             }
         }
         let mut schema = 2200;
@@ -796,13 +822,29 @@ impl<'a> Reader<'a> {
         if version >= 5 && !self.0.is_empty() {
             if self.byte()? != TRAILER_VERSION { return Err(invalid()); }
             let flags = self.byte()?;
-            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED) != 0 { return Err(invalid()); }
+            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED | OPTIONS | REPLICA | DETAILS) != 0 { return Err(invalid()); }
             unlogged = flags & UNLOGGED != 0;
             if flags & CLUSTERED != 0 {
                 let position = self.short()?;
                 indexes.get_mut(position).ok_or_else(invalid)?.extra.clustered = true;
             }
             if flags & PARTITIONED != 0 { base.part = self.part(&base,&mut indexes)?; }
+            if flags & OPTIONS != 0 { base.settings.options = self.pairs()?; }
+            if flags & REPLICA != 0 {
+                base.settings.replica = match self.text()?.as_str() {
+                    "f" => Replica::Full, "n" => Replica::Nothing, "i" => Replica::Index, _ => return Err(invalid()),
+                };
+                if let Some(n) = self.short()?.checked_sub(1) { indexes.get_mut(n).ok_or_else(invalid)?.extra.replica = true; }
+            }
+            if flags & DETAILS != 0 {
+                for c in &mut base.columns {
+                    c.physical.storage = self.byte()?;
+                    c.physical.compression = self.byte()?;
+                    if !matches!(c.physical.storage,0 | b'p' | b'e' | b'x' | b'm') || !matches!(c.physical.compression,0 | b'p' | b'l') { return Err(invalid()); }
+                    c.physical.options = self.pairs()?;
+                }
+                for r in &mut rules { r.alone = self.flag()?; }
+            }
         }
         if !self.0.is_empty() || (base.primary_key.is_empty() && base.key_name.is_some()) { return Err(invalid()); }
         Ok((Table { unlogged, rules, schema, owner, comments, indexes, ..base },old_keys))
@@ -844,6 +886,12 @@ impl<'a> Reader<'a> {
             if !name.is_empty() { x.extra.parent = Some(name); }
         }
         Ok(part)
+    }
+
+    fn pairs(&mut self) -> Result<Vec<(String,String)>, SqlError> {
+        let mut pairs = Vec::new();
+        for _ in 0..self.short()? { pairs.push((self.text()?,self.text()?)); }
+        Ok(pairs)
     }
 
     fn ends(&mut self) -> Result<Vec<End>, SqlError> {

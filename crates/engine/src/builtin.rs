@@ -241,7 +241,7 @@ impl Engine {
         }
     }
 
-    fn type_label(&self,oid: u32) -> Option<String> {
+    pub(super) fn type_label(&self,oid: u32) -> Option<String> {
         if oid >= 16384 {
             if let Some(t) = self.tables.values().find(|t| t.oid == oid) {
                 return Some(if self.visible(oid) { quote(&t.name) }
