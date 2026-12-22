@@ -292,9 +292,28 @@ them.
 ## DISCARD
 
 `DISCARD ALL | PLANS | SEQUENCES | TEMP` follows PostgreSQL 17, including
-tags and errors; see [session reset](protocol.md#session-reset). UNLISTEN
-and advisory locks, which ALL also releases in PostgreSQL, do not exist.
+tags and errors; see [session reset](protocol.md#session-reset).
 The `session_discard` case and six protocol transcripts cover it.
+
+## Advisory locks and notifications
+
+Both are in; see [advisory locks](mvcc.md#advisory-locks) and
+[notifications](protocol.md#notifications). Differences from PostgreSQL:
+
+- A session's notification queue holds 16 MB and overflowing it ends that
+  session. PostgreSQL has one shared queue and fails the NOTIFY instead.
+  `pg_notification_queue_usage()` is always 0.
+- A client that takes no bytes for 30 s while being sent notifications is
+  disconnected.
+- A statement that holds the schema lock or the writer reservation while
+  waiting for an advisory lock can end in 40P01 where PostgreSQL would wait.
+- `pg_locks.virtualtransaction` is null.
+- There is no `void` type: the functions that return it send its OID, but
+  `pg_typeof` says `text`.
+- At most 100,000 advisory locks per session in each scope.
+
+The `advisory_locks` and `notify` cases, isolation schedules under
+`advisory/`, `deadlock/` and `notify/` and protocol transcripts cover them.
 
 ## Roles and privileges
 

@@ -33,7 +33,7 @@ fn mutable(b:&Bound) -> bool {
         Kind::Call(name,args) => matches!(name.as_str(),"now"|"current_date"|"current_time"|"localtime"|
             "localtimestamp"|"statement_timestamp"|"transaction_timestamp"|"current_timestamp"|
             "clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|
-            "current_user"|"session_user"|"current_schema"|"current_setting"|"random") ||
+            "current_user"|"session_user"|"current_schema"|"current_setting"|"random") || crate::signals::volatile(name) ||
             matches!(name.as_str(),"to_char"|"to_date"|"make_timestamptz"|"to_json"|"to_jsonb") ||
             name=="age" && args.len()==1 || name=="to_timestamp" && args.len()==2 ||
             matches!(name.as_str(),"+"|"-"|"age"|"date_part"|"extract"|"date_trunc") && args.len()==2

@@ -213,3 +213,75 @@ fn digest512(b: &[u8], mut state: [u64; 8], n: usize) -> Vec<u8> {
 pub fn sha384(b: &[u8]) -> Vec<u8> { digest512(b, IV384, 6) }
 pub fn sha512(b: &[u8]) -> Vec<u8> { digest512(b, IV512, 8) }
 
+/// Bob Jenkins' lookup3, as PostgreSQL's hash indexes and `hashtext` use it.
+struct Lookup { a: u32, b: u32, c: u32 }
+
+impl Lookup {
+    fn new(len: usize) -> Lookup {
+        let n = 0x9e37_79b9u32.wrapping_add(len as u32).wrapping_add(3_923_095);
+        Lookup { a: n, b: n, c: n }
+    }
+
+    fn mix(&mut self) {
+        let Lookup { mut a, mut b, mut c } = *self;
+        a = a.wrapping_sub(c) ^ c.rotate_left(4); c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(6); a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(8); b = b.wrapping_add(a);
+        a = a.wrapping_sub(c) ^ c.rotate_left(16); c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(19); a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(4); b = b.wrapping_add(a);
+        *self = Lookup { a, b, c };
+    }
+
+    fn finish(&mut self) {
+        let Lookup { mut a, mut b, mut c } = *self;
+        c = (c ^ b).wrapping_sub(b.rotate_left(14));
+        a = (a ^ c).wrapping_sub(c.rotate_left(11));
+        b = (b ^ a).wrapping_sub(a.rotate_left(25));
+        c = (c ^ b).wrapping_sub(b.rotate_left(16));
+        a = (a ^ c).wrapping_sub(c.rotate_left(4));
+        b = (b ^ a).wrapping_sub(a.rotate_left(14));
+        c = (c ^ b).wrapping_sub(b.rotate_left(24));
+        *self = Lookup { a, b, c };
+    }
+
+    /// The bytes in little-endian order; the last block's third word leaves
+    /// its low byte free, as the length already went in.
+    fn bytes(&mut self, data: &[u8]) {
+        let word = |part: &[u8], from: usize, shift: u32| part.iter().skip(from).take(4).enumerate()
+            .fold(0u32, |w, (i, x)| w | u32::from(*x).checked_shl(shift.saturating_add(8 * i as u32)).unwrap_or(0));
+        for block in data.chunks(12) {
+            let last = block.len() < 12;
+            self.a = self.a.wrapping_add(word(block, 0, 0));
+            self.b = self.b.wrapping_add(word(block, 4, 0));
+            self.c = self.c.wrapping_add(word(block, 8, if last { 8 } else { 0 }));
+            if !last { self.mix(); }
+        }
+        self.finish();
+    }
+}
+
+/// PostgreSQL's `hash_bytes`.
+pub fn lookup3(data: &[u8]) -> u32 {
+    let mut state = Lookup::new(data.len());
+    state.bytes(data);
+    state.c
+}
+
+/// PostgreSQL's `hash_bytes_extended`: 64 bits, with a seed.
+pub fn lookup3_seeded(data: &[u8], seed: u64) -> u64 {
+    let mut state = Lookup::new(data.len());
+    if seed != 0 {
+        state.a = state.a.wrapping_add((seed >> 32) as u32);
+        state.b = state.b.wrapping_add(seed as u32);
+        state.mix();
+    }
+    state.bytes(data);
+    u64::from(state.b) << 32 | u64::from(state.c)
+}
+
+/// The word that stands for a bigint, equal to the int's for small values.
+pub fn fold(n: i64) -> [u8; 4] {
+    let high = (n >> 32) as u32;
+    (n as u32 ^ if n >= 0 { high } else { !high }).to_le_bytes()
+}

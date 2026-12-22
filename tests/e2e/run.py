@@ -257,6 +257,9 @@ def run_statement(conn, st, target, loose, constraints=False):
     out = []
     for r in resp.results:
         out.extend(render_result(r, loose, constraints))
+    for pid, channel, payload in resp.notifications:
+        out.append("notification: %s %s from %s" % (quote(channel, True), quote(payload),
+                   "this session" if pid == conn.backend_pid else "another session"))
     if resp.status != "I":
         out.append("transaction status: %s" % resp.status)
     return out

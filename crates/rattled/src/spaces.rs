@@ -55,6 +55,8 @@ pub struct Space {
     pub oid: u32,
     pub(super) store: store::Store,
     pub(super) locks: Arc<locks::Manager>,
+    /// The database's LISTEN and NOTIFY mailboxes.
+    pub(super) hub: crate::notify::Hub,
     pub(super) budget: Budget,
     pub(super) drained: std::sync::Condvar,
     pub(super) published: Mutex<Published>,
@@ -78,7 +80,7 @@ impl Space {
         root.image = image;
         let locks = Arc::new(locks::Manager::default());
         locks.publish(root.image.clone());
-        Arc::new(Space { oid: store.space(), store, locks, budget, drained: std::sync::Condvar::new(),
+        Arc::new(Space { oid: store.space(), store, locks, hub: Default::default(), budget, drained: std::sync::Condvar::new(),
             published: Mutex::new(root), dropped: AtomicBool::new(false) })
     }
 }

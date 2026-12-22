@@ -5,6 +5,13 @@ use engine::{Column, Description, QueryResult};
 use sql::Statement;
 use types::Value;
 use wire::Frontend;
+use std::time::Duration;
+
+/// How often an idle listening session looks at its mailbox.
+const POLL_MS: u64 = 10;
+/// How long a write of notifications may make no progress before the client
+/// counts as not reading.
+const DELIVERY_SECONDS: u64 = 30;
 mod cursor;
 
 pub(super) enum Failure {
@@ -663,14 +670,20 @@ impl<'a> Session<'a> {
                 wire::put_parameter_status(&mut out, name, &value);
             }
             reported = self.batch.settings.clone();
+            let mut delivering = false;
             if tag == b'Q' || tag == b'S' {
+                // Outside a transaction block, what has arrived goes out
+                // before the client hears that the session is ready.
+                if self.batch.status == b'I' { delivering = self.deliver(stream, &mut out)?; }
                 self.registry.idle(self.batch.settings.pid, self.batch.status, self.batch.writer_xid(),
                     self.batch.settings.application_name());
                 wire::put_ready_for_query(&mut out, self.batch.status);
                 self.ready = true;
             }
             if failed || matches!(tag, b'Q' | b'S' | b'H') || out.len() >= OUTPUT_LIMIT {
+                if delivering { socket(stream)?.set_write_timeout(Some(Duration::from_secs(DELIVERY_SECONDS)))?; }
                 socket(stream)?.flush_batch(&mut out,false)?;
+                if delivering { socket(stream)?.set_write_timeout(None)?; }
             }
         }
     }
@@ -678,12 +691,59 @@ impl<'a> Session<'a> {
 
 impl Session<'_> {
     /// Wait for the next request under the idle and transaction timeouts.
-    /// Without one the read that follows does the waiting.
+    /// Without one the read that follows does the waiting, unless the session
+    /// listens: then it looks at its mailbox between short waits.
+    ///
+    /// No notification is lost when it arrives as the session goes idle: it
+    /// stays in the mailbox, which is looked at again before every wait, so
+    /// one that comes between a look and the wait after it is sent `POLL_MS`
+    /// later.
     fn idle(&mut self, stream: &mut Arc<TcpStream>) -> Response {
-        let Some((limit,code,message)) = self.batch.settings.patience(self.batch.status != b'I')? else { return Ok(()); };
-        if socket(stream)?.wait(limit)? { return Ok(()); }
-        fatal(socket(stream)?,code,message)?;
-        Err(Failure::End)
+        let patience = self.batch.settings.patience(self.batch.status != b'I')?;
+        let poll = Duration::from_millis(POLL_MS);
+        let mut waited = Duration::ZERO;
+        loop {
+            let pid = self.batch.settings.pid;
+            let listening = match self.batch.hub().waiting(pid) {
+                notify::Waiting::Never => false,
+                notify::Waiting::Nothing => true,
+                notify::Waiting::Queued if self.batch.status != b'I' => true,
+                notify::Waiting::Queued | notify::Waiting::Overflowed => {
+                    let mut out = socket(stream)?.batch();
+                    self.deliver(stream, &mut out)?;
+                    socket(stream)?.set_write_timeout(Some(Duration::from_secs(DELIVERY_SECONDS)))?;
+                    socket(stream)?.flush_batch(&mut out,false)?;
+                    socket(stream)?.set_write_timeout(None)?;
+                    true
+                }
+            };
+            let left = patience.map(|(limit,..)| limit.saturating_sub(waited));
+            if !listening && left.is_none() { return Ok(()); }
+            let slice = match left {
+                Some(left) if !listening || left < poll => left,
+                _ => poll,
+            };
+            if socket(stream)?.wait(slice)? { return Ok(()); }
+            waited = waited.saturating_add(slice);
+            if let Some((limit,code,message)) = patience {
+                if waited < limit { continue; }
+                fatal(socket(stream)?,code,message)?;
+                return Err(Failure::End);
+            }
+        }
+    }
+
+    /// Append the queued notifications to `out`, and say whether there were
+    /// any. A session whose queue overflowed is ended instead.
+    fn deliver(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>) -> Result<bool,Failure> {
+        let Some(queued) = self.batch.hub().drain(self.batch.settings.pid) else {
+            socket(stream)?.set_write_timeout(Some(Duration::from_secs(DELIVERY_SECONDS)))?;
+            socket(stream)?.flush_batch(out,false)?;
+            fatal(socket(stream)?,"54000","terminating connection because its notification queue is full")?;
+            return Err(Failure::End);
+        };
+        for n in &queued { wire::put_notification(out, n.sender, &n.channel, &n.payload); }
+        Ok(!queued.is_empty())
     }
 }
 

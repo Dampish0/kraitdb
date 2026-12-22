@@ -713,6 +713,7 @@ impl Engine {
         child.runtime = self.runtime.clone();
         child.plans = self.plans.clone();
         child.temporary.cursors = self.temporary.cursors.clone();
+        child.temporary.signals = self.temporary.signals.clone();
         let mut slot = self.batch.try_borrow_mut().map_err(|_| no_transaction())?;
         *child.batch.get_mut() = slot.take();
         let result = child.invoke_inner(id,values,extra);
@@ -921,6 +922,11 @@ impl Runtime {
 impl Engine {
     pub fn set_plans(&mut self, plans: Plans) { self.plans = plans; }
 
+    /// A warning raised by a built-in function.
+    pub(super) fn warn(&self, error: SqlError) {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"WARNING",error });
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.changed_catalog=true;
         self.runtime.generation.fetch_add(1,Order::Relaxed);
@@ -1050,7 +1056,7 @@ impl Engine {
 }
 
 impl Spi for Engine {
-    type Mark = (store::Mark, Settings, (Option<u64>,u64), u64);
+    type Mark = (store::Mark, Settings, (Option<u64>,u64), (u64, signals::Mark));
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1120,13 +1126,14 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self),self.temporary.cursors.mark())) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),exclusion::enter(self),(self.temporary.cursors.mark(),self.temporary.signals.mark()))) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
         // The handler continues outside the exception block.
         exclusion::leave(self,mark.2,mark.2.0);
         self.settings = mark.1;
-        self.temporary.cursors.rewind(mark.3);
+        self.temporary.cursors.rewind((mark.3).0);
+        self.temporary.signals.rewind((mark.3).1);
         self.reload_transaction()
     }
     fn check(&self) -> Result<(), SqlError> { self.check_cancel() }

@@ -448,6 +448,12 @@ pub const TYPES: &str = "16|bool|boolean|b|B|0|1000|1|t|c|p|0|,|boolin|boolout
 // OID | name | arguments | result | kind | volatility | strict | set | symbol
 pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 89|version||25|f|s|t|f|pgsql_version
+400|hashtext|25|23|f|i|t|f|hashtext
+425|hashint4extended|23 20|20|f|i|t|f|hashint4extended
+442|hashint8extended|20 20|20|f|i|t|f|hashint8extended
+448|hashtextextended|25 20|20|f|i|t|f|hashtextextended
+450|hashint4|23|23|f|i|t|f|hashint4
+949|hashint8|20|23|f|i|t|f|hashint8
 1662|pg_get_triggerdef|26|25|f|s|t|f|pg_get_triggerdef
 2098|pg_get_functiondef|26|25|f|s|t|f|pg_get_functiondef
 2162|pg_get_function_arguments|26|25|f|s|t|f|pg_get_function_arguments
@@ -599,6 +605,30 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2020|date_trunc|25 1114|1114|f|i|t|f|timestamp_trunc
 2021|date_part|25 1114|701|f|i|t|f|timestamp_part
 2171|pg_cancel_backend|23|16|f|v|t|f|pg_cancel_backend
+2880|pg_advisory_lock|20|2278|f|v|t|f|pg_advisory_lock_int8
+2881|pg_advisory_lock_shared|20|2278|f|v|t|f|pg_advisory_lock_shared_int8
+2882|pg_try_advisory_lock|20|16|f|v|t|f|pg_try_advisory_lock_int8
+2883|pg_try_advisory_lock_shared|20|16|f|v|t|f|pg_try_advisory_lock_shared_int8
+2884|pg_advisory_unlock|20|16|f|v|t|f|pg_advisory_unlock_int8
+2885|pg_advisory_unlock_shared|20|16|f|v|t|f|pg_advisory_unlock_shared_int8
+2886|pg_advisory_lock|23 23|2278|f|v|t|f|pg_advisory_lock_int4
+2887|pg_advisory_lock_shared|23 23|2278|f|v|t|f|pg_advisory_lock_shared_int4
+2888|pg_try_advisory_lock|23 23|16|f|v|t|f|pg_try_advisory_lock_int4
+2889|pg_try_advisory_lock_shared|23 23|16|f|v|t|f|pg_try_advisory_lock_shared_int4
+2890|pg_advisory_unlock|23 23|16|f|v|t|f|pg_advisory_unlock_int4
+2891|pg_advisory_unlock_shared|23 23|16|f|v|t|f|pg_advisory_unlock_shared_int4
+2892|pg_advisory_unlock_all||2278|f|v|t|f|pg_advisory_unlock_all
+3035|pg_listening_channels||25|f|s|t|t|pg_listening_channels
+3036|pg_notify|25 25|2278|f|v|f|f|pg_notify
+3089|pg_advisory_xact_lock|20|2278|f|v|t|f|pg_advisory_xact_lock_int8
+3090|pg_advisory_xact_lock_shared|20|2278|f|v|t|f|pg_advisory_xact_lock_shared_int8
+3091|pg_try_advisory_xact_lock|20|16|f|v|t|f|pg_try_advisory_xact_lock_int8
+3092|pg_try_advisory_xact_lock_shared|20|16|f|v|t|f|pg_try_advisory_xact_lock_shared_int8
+3093|pg_advisory_xact_lock|23 23|2278|f|v|t|f|pg_advisory_xact_lock_int4
+3094|pg_advisory_xact_lock_shared|23 23|2278|f|v|t|f|pg_advisory_xact_lock_shared_int4
+3095|pg_try_advisory_xact_lock|23 23|16|f|v|t|f|pg_try_advisory_xact_lock_int4
+3096|pg_try_advisory_xact_lock_shared|23 23|16|f|v|t|f|pg_try_advisory_xact_lock_shared_int4
+3296|pg_notification_queue_usage||701|f|v|t|f|pg_notification_queue_usage
 2096|pg_terminate_backend|23 20|16|f|v|t|f|pg_terminate_backend
 2848|pg_switch_wal||3220|f|v|t|f|pg_switch_wal
 3098|pg_create_restore_point|25|3220|f|v|t|f|pg_create_restore_point

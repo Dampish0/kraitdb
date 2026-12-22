@@ -47,6 +47,33 @@ changes to indexes and definitions.
   Standalone SET TRANSACTION ISOLATION LEVEL and the pg_dump RR read-only
   form use the same settings. The grammar itself is unchanged.
 
+## Advisory locks
+
+`pg_advisory_lock`, `pg_try_advisory_lock` and `pg_advisory_unlock`, their
+`_shared` and `_xact` forms and `pg_advisory_unlock_all` take one bigint or
+two int keys and follow PostgreSQL 17. Session locks are counted, survive
+COMMIT and ROLLBACK and last until unlocked, `DISCARD ALL` or the end of the
+session. Transaction locks end with the transaction or with ROLLBACK TO. One
+session's holds never conflict with each other.
+
+They are kept in the same lock manager as row and table locks, so
+`lock_timeout`, `statement_timeout`, cancel and deadlock detection (40P01)
+cover them, also across kinds. `pg_locks` shows them as `advisory` with
+`classid`, `objid` and `objsubid` (1 for a bigint key, 2 for two ints). A
+session may hold 100,000 in each scope; more gives 53200.
+
+Waiting holds no engine lock and not the single-writer reservation, so other
+sessions go on writing and unlocking. A `SELECT` of nothing but these
+functions on constants, parameters or their `hashtext` also skips the schema lock, so that the
+holder's DDL doesn't wait for the waiter. Some waiters do hold more than in
+PostgreSQL, because of how they run:
+
+- a waiter in any other statement holds the schema lock in access mode, so
+  DDL by the holder gets 40P01 or makes a waiter get it;
+- a waiter in `DO` or `CALL`, or in a transaction that has run DDL, holds the
+  writer reservation, so a holder that then writes and can't proceed beside
+  it ends in 40P01.
+
 ## Session and admission
 
 The protocol session owns prepared statements, portals, settings, timer

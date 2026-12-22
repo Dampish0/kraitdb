@@ -84,6 +84,8 @@ fn sha224(b: &[u8]) -> Vec<u8>;
 fn sha256(b: &[u8]) -> Vec<u8>;
 fn sha384(b: &[u8]) -> Vec<u8>;
 fn sha512(b: &[u8]) -> Vec<u8>;
+fn lookup3(b: &[u8]) -> u32;                      // hashtext, hashint4
+fn lookup3_seeded(b: &[u8], seed: u64) -> u64;    // hashtextextended
 // uuid
 trait Entropy { fn fill(&mut self, b: &mut [u8]) -> Result<()>; }
 struct Urandom;

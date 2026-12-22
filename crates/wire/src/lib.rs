@@ -330,6 +330,15 @@ pub fn put_parameter_status(out: &mut Vec<u8>, name: &str, value: &str) {
     end(out, start);
 }
 
+/// Appends `NotificationResponse`: what a `NOTIFY` of backend `process_id` sent.
+pub fn put_notification(out: &mut Vec<u8>, process_id: u32, channel: &str, payload: &str) {
+    let start = begin(out, b'A');
+    out.extend_from_slice(&process_id.to_be_bytes());
+    put_cstr(out, channel);
+    put_cstr(out, payload);
+    end(out, start);
+}
+
 /// Appends `BackendKeyData`, the key that a `CancelRequest` must quote.
 pub fn put_backend_key_data(out: &mut Vec<u8>, process_id: u32, secret: u32) {
     let start = begin(out, b'K');
