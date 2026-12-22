@@ -54,6 +54,13 @@ not interrupted by the last three, as in PostgreSQL.
 [`tests/clients/timeouts.py`](../tests/clients/timeouts.py) runs against
 either server.
 
+## Prepared transactions
+
+`max_prepared_transactions` is read at startup, from
+`--max-prepared-transactions N`, and is 0 by default, which disables
+[`PREPARE TRANSACTION`](mvcc.md#two-phase-commit). Transactions prepared
+under a larger value stay, and can be finished, after it is lowered.
+
 ## Differences
 
 - A prepared statement reads its date and time literals again at each

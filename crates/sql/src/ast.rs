@@ -1,7 +1,20 @@
 //! The syntax tree that the parser produces. Positions are byte offsets into the query text.
 
+/// The statements of two-phase commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TwoPhase {
+    /// PREPARE TRANSACTION
+    Prepare,
+    /// COMMIT PREPARED
+    Commit,
+    /// ROLLBACK PREPARED
+    Rollback,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    /// Two-phase commit, with the global transaction identifier.
+    TwoPhase(TwoPhase, String),
     /// Routine and trigger utilities keep their source for the durable catalog.
     Routine(String),
     TypeDdl(QualifiedName,TypeAction,String),
@@ -17,7 +30,8 @@ pub enum Statement {
     Temporary(CreateTable, OnCommit),
     TableAs(CreateTable, Option<OnCommit>, Vec<Ident>, Box<Select>, bool),
     Call(Expr),
-    LockTable(Vec<QualifiedName>,u8,bool),
+    /// The tables, each with whether it was written with `ONLY`; mode; `NOWAIT`.
+    LockTable(Vec<(QualifiedName,bool)>,u8,bool),
     Owner(QualifiedName, bool, String),
     CreateSchema(String, bool, Option<String>),
     DropSchema(Vec<String>, bool, bool),
@@ -180,6 +194,10 @@ pub enum Alter {
     Detach(QualifiedName,bool),
     /// `ALTER INDEX i ATTACH PARTITION p`.
     AttachIndex(QualifiedName),
+    /// `INHERIT p`.
+    Inherit(QualifiedName),
+    /// `NO INHERIT p`.
+    NoInherit(QualifiedName),
 }
 
 /// `REPLICA IDENTITY`.
@@ -403,6 +421,8 @@ pub struct CreateTable {
     pub key_name: Option<String>,
     pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
     pub partition: Option<Box<PartitionBy>>,
+    /// `INHERITS (...)`, in written order.
+    pub inherits: Vec<QualifiedName>,
     /// `PARTITION OF`: the columns then have no types.
     pub parent: Option<Box<(QualifiedName, PartitionBound)>>,
 }

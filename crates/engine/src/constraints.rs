@@ -135,6 +135,10 @@ impl Engine {
                     full:*full,delete:delete.clone(),update:update.clone() }))
             }
         };
+        if let (Some(name),Test::Check(_)) = (given,&test) {
+            let new = Rule { oid:0,name:name.clone(),test:test.clone(),valid:!invalid,alone };
+            if self.join_rule(t,&new,false)? { return Ok(()); }
+        }
         let taken = |n: &str| t.rules.iter().any(|r| r.name == n) ||
             t.indexes.iter().any(|x| x.owner != index::Owner::None && x.spec.name == n);
         let mut name = given.clone().unwrap_or_else(|| index::generated(&t.name,&base,suffix));

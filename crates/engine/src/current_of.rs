@@ -114,8 +114,8 @@ impl Engine {
         if place.held { return Err(state(format!("cursor \"{}\" is held from a previous transaction",name))); }
         // PostgreSQL wants the cursor to scan each partition that the
         // statement would write, and reports the first that it doesn't.
-        let below = |a:&Table,b:u32| a.oid == b || self.above(a).iter().any(|t| t.oid == b);
-        let leaves = self.leaves(table);
+        let below = |a:&Table,b:u32| a.oid == b || self.above(a).iter().any(|t| t.oid == b) || self.ancestors(a).contains(&b);
+        let leaves: Vec<&Table> = self.members(table,target.only).into_iter().map(|m| m.table).collect();
         let shown = |t:Option<&&Table>| t.map_or_else(|| table.name.clone(),|t| t.name.clone());
         let not_simple = |t:String| state(format!("cursor \"{}\" is not a simply updatable scan of table \"{}\"",name,t));
         let found = place.updatable.ok_or_else(|| not_simple(shown(leaves.first())))?;

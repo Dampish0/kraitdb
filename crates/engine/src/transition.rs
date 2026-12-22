@@ -95,6 +95,9 @@ impl Engine {
             if t.row && table.part.parent.is_some() {
                 return Err(unsupported("ROW triggers with transition tables are not supported on partitions".to_string()));
             }
+            if t.row && !table.part.inherits.is_empty() {
+                return Err(unsupported("ROW triggers with transition tables are not supported on inheritance children".to_string()));
+            }
             if t.before { return Err(invalid("transition table name can only be specified for an AFTER trigger")); }
             if t.events.iter().any(|e| e == "TRUNCATE") {
                 return Err(unsupported("TRUNCATE triggers with transition tables are not supported".to_string()));

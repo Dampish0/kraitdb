@@ -160,6 +160,7 @@ impl Engine {
         if let Some(mut tx) = self.batch.get_mut().take() {
             let dirty = std::mem::take(&mut self.dirty);
             let data = std::mem::take(&mut tx.temp);
+            data.untouch();
             if !commit {
                 self.counters.flush(false);
                 self.finish_temporary(data,false)?;

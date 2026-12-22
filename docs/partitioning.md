@@ -66,7 +66,7 @@ table with its indexes. Indexes of one partition can be attached with
 | Catalog | Shows |
 |---|---|
 | `pg_partitioned_table` | strategy, key columns, default partition |
-| `pg_inherits` | parent of each partition and partition index |
+| `pg_inherits` | parent of each partition and partition index, and of each [inheriting table](inheritance.md) |
 | `pg_class` | `relkind` `p` and `I`, `relispartition`, `relpartbound` |
 | `pg_trigger` | row triggers on every partition, with `tgparentid` |
 

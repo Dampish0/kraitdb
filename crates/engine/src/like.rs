@@ -10,11 +10,13 @@ pub(super) enum Slot<'a> {
     Written(&'a sql::ColumnDef),
     /// A copy, with the options of its identity sequence.
     Copied(ColumnDef,Option<sql::SequenceOptions>),
+    /// Inherited and also written.
+    Merged(ColumnDef,&'a sql::ColumnDef),
 }
 
 impl Slot<'_> {
     pub fn name(&self) -> &str {
-        match self { Slot::Written(c) => &c.name.name, Slot::Copied(c,_) => &c.name }
+        match self { Slot::Written(c) => &c.name.name, Slot::Copied(c,_) | Slot::Merged(c,_) => &c.name }
     }
 }
 

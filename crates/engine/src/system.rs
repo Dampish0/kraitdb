@@ -289,6 +289,12 @@ impl Engine {
             }
             "pg_available_extensions" | "pg_available_extension_versions" => self.available_extension_rows(&mut rows),
             "pg_stat_statements" | "pg_stat_statements_info" => self.statement_rows(&mut rows),
+            "pg_prepared_xacts" => for p in self.store()?.prepared() {
+                let owner = self.sec().roles.get(&p.owner).map_or(N,|r| text(&r.name));
+                let database = self.sec().databases.get(&p.database).map_or(N,|d| text(&d.name));
+                rows.push(&[("transaction",i64::try_from(p.xid).map_or(N,Value::Int8)),("gid",text(&p.gid)),
+                    ("prepared",stamp(p.at)),("owner",owner),("database",database)]);
+            }
             "pg_stat_ssl" => {
                 let suite = &self.settings.cipher;
                 let bits = if suite.contains("AES_128") {128} else {256};
@@ -306,7 +312,7 @@ impl Engine {
                         ("classid",l.advisory.map_or(N,|a| id(a.0))),("objid",l.advisory.map_or(N,|a| id(a.1))),
                         ("objsubid",l.advisory.map_or(N,|a| I(i32::from(a.2)))),
                         ("relation",l.rel.map(id).unwrap_or(N)),("page",l.slot.map(I).unwrap_or(N)),
-                        ("transactionid",xid),("pid",I(l.pid as i32)),("mode",text(locks::name(l.mode))),
+                        ("transactionid",xid),("pid",if locks::stands_in(l.pid) { N } else { I(l.pid as i32) }),("mode",text(locks::name(l.mode))),
                         ("granted",B(l.granted)),("fastpath",B(false))]);
                 }
             }
@@ -381,7 +387,7 @@ impl Engine {
         } else if name == "pg_attribute" {
             for t in self.virtuals.values().filter(|t| !self.extension_hidden(&t.name)) {
                 self.check_cancel()?;
-                for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,t.part.parent.is_some()); }
+                for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,self.column_lineage(t,&c.name)); }
             }
         }
         for seq in self.objects.sequences.values() {
@@ -402,10 +408,13 @@ impl Engine {
                         }
                     }
                 }
+                "pg_inherits" => for (n,parent) in t.part.inherits.iter().enumerate() {
+                    rows.push(&[("inhrelid",id(t.oid)),("inhparent",id(*parent)),("inhseqno",num(n.saturating_add(1))),("inhdetachpending",B(false))]);
+                }
                 "pg_partitioned_table" => if let Some(key) = &t.part.key {
                     partitions::describe(self,&mut rows,t,key);
                 }
-                "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,t.part.parent.is_some()); }
+                "pg_attribute" => for (n,c) in t.columns.iter().enumerate() { attribute(self,&mut rows,t.oid,n,c,false,self.column_lineage(t,&c.name)); }
                 "pg_attrdef" => for (n,c) in t.columns.iter().enumerate() {
                     if let Some(expr) = generated(self,t,c).or_else(||default_sql(self,t,n,c,false)) {
                         let oid = t.oid.wrapping_mul(1601).wrapping_add(n as u32);
@@ -469,7 +478,7 @@ impl Engine {
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
                             attribute(self,rows,oid,i,&ColumnDef { collation:0,physical:Default::default(),generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
-                                dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,false);
+                                dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,(0,true));
                         }
                     }
                     ("c","C",0,-1,false,N)
