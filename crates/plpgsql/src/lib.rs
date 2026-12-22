@@ -9,6 +9,8 @@ mod aggregates;
 mod operators;
 mod casts;
 pub use casts::{CastDef, CastMethod};
+mod events;
+pub use events::{EventTriggerChange, EventTriggerDef};
 mod errors;
 pub use options::{Options, Config, Setting};
 pub use objects::{ObjectCommand, Target};

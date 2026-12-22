@@ -6,6 +6,7 @@ use aggregates::{AggregateDef, AggregateRef};
 use ddl::{Alteration, Argument};
 use operators::{OperatorChange, OperatorDef, OperatorRef};
 use casts::CastDef;
+use events::{EventTriggerChange, EventTriggerDef};
 use parser::Cursor;
 
 /// What `COMMENT ON` names. Relation names keep the schema before a NUL.
@@ -28,6 +29,8 @@ pub enum Target {
     Aggregate(String, Vec<Argument>),
     Operator(OperatorRef),
     Cast(Box<(Argument, Argument)>),
+    EventTrigger(String),
+    Statistics(String),
     /// A kind that isn't stored here.
     Unsupported(String),
 }
@@ -45,6 +48,10 @@ pub enum ObjectCommand {
     CreateCast(Box<CastDef>),
     /// Whether `IF EXISTS` was written, and the source and target types.
     DropCast(bool, Box<(Argument, Argument)>),
+    CreateEventTrigger(Box<EventTriggerDef>),
+    AlterEventTrigger(String, EventTriggerChange),
+    /// Whether `IF EXISTS` was written, the names and whether `CASCADE` was.
+    DropEventTrigger(bool, Vec<String>, bool),
 }
 
 impl Cursor<'_> {
@@ -98,8 +105,13 @@ impl Cursor<'_> {
                 let domain = self.eat("domain");
                 Target::Constraint(name, self.object()?, domain)
             }
+            "event" => {
+                self.need("trigger")?;
+                Target::EventTrigger(self.id()?)
+            }
+            "statistics" => Target::Statistics(self.object()?),
             "access" | "collation" | "conversion" | "foreign" | "language" | "large" | "publication" | "rule"
-            | "server" | "statistics" | "subscription" | "tablespace" | "text" | "transform" | "event"
+            | "server" | "subscription" | "tablespace" | "text" | "transform"
             | "procedural" => {
                 self.until(&["is"]);
                 Target::Unsupported(kind.to_ascii_uppercase())
@@ -128,6 +140,26 @@ impl Cursor<'_> {
             let types = self.cast_types()?;
             if !self.eat("cascade") { self.eat("restrict"); }
             return Ok(Some(ObjectCommand::DropCast(missing, Box::new(types))));
+        }
+        if self.word(1) == "event" && self.word(2) == "trigger" && matches!(self.word(0), "create" | "drop" | "alter") {
+            let verb = self.word(0).to_string();
+            for _ in 0..3 { self.bump(); }
+            return Ok(Some(match verb.as_str() {
+                "create" => ObjectCommand::CreateEventTrigger(Box::new(self.create_event_trigger()?)),
+                "drop" => {
+                    let missing = self.eat("if");
+                    if missing { self.need("exists")?; }
+                    let mut names = vec![self.id()?];
+                    while self.eat(",") { names.push(self.id()?); }
+                    let cascade = self.eat("cascade");
+                    if !cascade { self.eat("restrict"); }
+                    ObjectCommand::DropEventTrigger(missing, names, cascade)
+                }
+                _ => {
+                    let name = self.id()?;
+                    ObjectCommand::AlterEventTrigger(name, self.alter_event_trigger()?)
+                }
+            }));
         }
         let operator = self.word(skip) == "operator";
         if !operator && self.word(skip) != "aggregate" { return Ok(None); }

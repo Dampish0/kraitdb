@@ -356,6 +356,7 @@ impl Engine {
                 display.rsplit('.').next().unwrap_or(""), rel.relpages, rel.relpages, total, kept.len(), total)) });
         }
         Arc::make_mut(&mut self.stats_mut(relid).relations).insert(relid, Arc::new(rel));
+        if p.analyze { self.analyze_extended(relid)?; }
         Ok(notices)
     }
 
@@ -428,6 +429,7 @@ impl Engine {
 
     /// DROP TABLE removes every statistics record and counter of the relation and its indexes.
     pub(super) fn forget_statistics(&mut self, relid: u32, indexes: &[u32]) -> Result<(), SqlError> {
+        for key in self.statistics_on(relid) { self.delete_statistics(&key)?; }
         for id in self.stats_of(relid).ids(relid) { self.stat_delete(relid, id)?; }
         self.stats_mut(relid).forget(relid);
         self.counters.forget(relid, indexes);

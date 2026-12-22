@@ -1,0 +1,350 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE TABLE ts(a int, b text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 4)
+INSERT INTO ts SELECT g, repeat('x', 100) FROM generate_series(1, 10000) g;
+--
+tag: INSERT 0 10000
+
+=== #3 (line 5)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(100);
+--
+columns: count (int8 20)
+row: 10000
+tag: SELECT 1
+
+=== #4 (line 6)
+SELECT count(*) FROM ts TABLESAMPLE system(100);
+--
+columns: count (int8 20)
+row: 10000
+tag: SELECT 1
+
+=== #5 (line 7)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(0);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT count(*) FROM ts TABLESAMPLE system(0);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT count(*) BETWEEN 800 AND 1200 FROM ts TABLESAMPLE bernoulli(10);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT count(*) BETWEEN 4500 AND 5500 FROM ts TABLESAMPLE BERNOULLI (50.0) REPEATABLE (42);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT count(*) BETWEEN 2000 AND 8000 FROM ts TABLESAMPLE system(50) REPEATABLE (7);
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT count(*) FROM (SELECT a FROM ts TABLESAMPLE bernoulli(30) REPEATABLE (1) EXCEPT SELECT a FROM ts TABLESAMPLE bernoulli(30) REPEATABLE (1)) d;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT count(*) FROM (SELECT a FROM ts TABLESAMPLE system(30) REPEATABLE (1.5) EXCEPT SELECT a FROM ts TABLESAMPLE system(30) REPEATABLE (1.5)) d;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT count(*) > 0 FROM (SELECT a FROM ts TABLESAMPLE bernoulli(30) REPEATABLE (1) EXCEPT SELECT a FROM ts TABLESAMPLE bernoulli(30) REPEATABLE (2)) d;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT count(*) FROM ts x TABLESAMPLE bernoulli(100) WHERE x.a <= 10;
+--
+columns: count (int8 20)
+row: 10
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT count(*) FROM ts AS x(k, v) TABLESAMPLE bernoulli(100) WHERE k <= 10;
+--
+columns: count (int8 20)
+row: 10
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT count(*) FROM ONLY ts TABLESAMPLE pg_catalog.bernoulli(100);
+--
+columns: count (int8 20)
+row: 10000
+tag: SELECT 1
+
+=== #16 (line 18)
+CREATE MATERIALIZED VIEW tsm AS SELECT * FROM ts;
+--
+tag: SELECT 10000
+
+=== #17 (line 19)
+SELECT count(*) FROM tsm TABLESAMPLE system(100);
+--
+columns: count (int8 20)
+row: 10000
+tag: SELECT 1
+
+=== #18 (line 20)
+CREATE TABLE tsp(a int) PARTITION BY RANGE (a);
+--
+tag: CREATE TABLE
+
+=== #19 (line 21)
+CREATE TABLE tsp1 PARTITION OF tsp FOR VALUES FROM (0) TO (100);
+--
+tag: CREATE TABLE
+
+=== #20 (line 22)
+CREATE TABLE tsp2 PARTITION OF tsp FOR VALUES FROM (100) TO (200);
+--
+tag: CREATE TABLE
+
+=== #21 (line 23)
+INSERT INTO tsp SELECT generate_series(0, 199);
+--
+tag: INSERT 0 200
+
+=== #22 (line 24)
+SELECT count(*), min(a), max(a) FROM tsp TABLESAMPLE bernoulli(100);
+--
+columns: count (int8 20) | min (int4 23) | max (int4 23)
+row: 200 | 0 | 199
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT count(*) FROM tsp TABLESAMPLE system(0);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT count(*) FROM (VALUES (0), (100)) v(p), LATERAL (SELECT * FROM ts TABLESAMPLE bernoulli(v.p) LIMIT 1) s;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT count(*) FROM ts t1, ts t2 TABLESAMPLE bernoulli(100) WHERE t1.a = t2.a AND t1.a <= 5;
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #26 (line 28)
+PREPARE tsq(real) AS SELECT count(*) FROM ts TABLESAMPLE bernoulli($1);
+--
+tag: PREPARE
+
+=== #27 (line 29)
+EXECUTE tsq(100);
+--
+columns: count (int8 20)
+row: 10000
+tag: SELECT 1
+
+=== #28 (line 30)
+EXECUTE tsq(0);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #29 (line 31)
+EXPLAIN (COSTS OFF) SELECT * FROM ts TABLESAMPLE bernoulli(10);
+--
+columns: "QUERY PLAN" (text 25)
+row: Sample Scan on ts
+row: "  Sampling: bernoulli ('10'::real)"
+tag: EXPLAIN
+
+=== #30 (line 32)
+EXPLAIN (COSTS OFF) SELECT * FROM ts x TABLESAMPLE system(10.5) REPEATABLE (3) WHERE a > 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Sample Scan on ts x
+row: "  Sampling: system ('10.5'::real) REPEATABLE ('3'::double precision)"
+row: "  Filter: (a > 1)"
+tag: EXPLAIN
+
+=== #31 (line 33)
+CREATE VIEW tsv AS SELECT a FROM ts TABLESAMPLE bernoulli(100) REPEATABLE (1) WHERE a <= 3;
+--
+tag: CREATE VIEW
+
+=== #32 (line 34)
+SELECT * FROM tsv ORDER BY a;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #33 (line 35)
+SELECT pg_get_viewdef('tsv');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a\n   FROM ts TABLESAMPLE bernoulli (100) REPEATABLE (1)\n  WHERE (a <= 3);"
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT count(*) FROM tsv TABLESAMPLE bernoulli(10);
+--
+ERROR 0A000 TABLESAMPLE clause can only be applied to tables and materialized views [position 22]
+
+=== #35 (line 37)
+SELECT count(*) FROM (SELECT 1) x TABLESAMPLE bernoulli(10);
+--
+ERROR 42601 syntax error at or near "TABLESAMPLE" [position 35]
+
+=== #36 (line 38)
+WITH c AS (SELECT 1) SELECT count(*) FROM c TABLESAMPLE bernoulli(10);
+--
+ERROR 0A000 TABLESAMPLE clause can only be applied to tables and materialized views [position 43]
+
+=== #37 (line 39)
+CREATE SEQUENCE tsq_s;
+--
+tag: CREATE SEQUENCE
+
+=== #38 (line 40)
+SELECT count(*) FROM tsq_s TABLESAMPLE bernoulli(10);
+--
+ERROR 0A000 TABLESAMPLE clause can only be applied to tables and materialized views [position 22]
+
+=== #39 (line 41)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(NULL);
+--
+ERROR 2202H TABLESAMPLE parameter cannot be null
+
+=== #40 (line 42)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(101);
+--
+ERROR 2202H sample percentage must be between 0 and 100
+
+=== #41 (line 43)
+SELECT count(*) FROM ts TABLESAMPLE system(-1);
+--
+ERROR 2202H sample percentage must be between 0 and 100
+
+=== #42 (line 44)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli('NaN');
+--
+ERROR 2202H sample percentage must be between 0 and 100
+
+=== #43 (line 45)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(10) REPEATABLE (NULL);
+--
+ERROR 2202G TABLESAMPLE REPEATABLE parameter cannot be null
+
+=== #44 (line 46)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli('x');
+--
+ERROR 22P02 invalid input syntax for type real: "x" [position 47]
+
+=== #45 (line 47)
+SELECT count(*) FROM ts TABLESAMPLE nope(10);
+--
+ERROR 42704 tablesample method nope does not exist [position 37]
+
+=== #46 (line 48)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(10, 2);
+--
+ERROR 2202H tablesample method bernoulli requires 1 argument, not 2 [position 37]
+
+=== #47 (line 49)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(sum(1));
+--
+ERROR 42803 aggregate functions are not allowed in functions in FROM [position 47]
+
+=== #48 (line 50)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(a);
+--
+ERROR 42703 column "a" does not exist [position 47]
+
+=== #49 (line 51)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(10) x;
+--
+ERROR 42601 syntax error at or near "x" [position 51]
+
+=== #50 (line 52)
+DELETE FROM ts TABLESAMPLE bernoulli(10);
+--
+ERROR 42601 syntax error at or near "TABLESAMPLE" [position 16]
+
+=== #51 (line 53)
+CREATE ROLE tsr;
+--
+tag: CREATE ROLE
+
+=== #52 (line 54)
+SET ROLE tsr;
+--
+tag: SET
+
+=== #53 (line 55)
+SELECT count(*) FROM ts TABLESAMPLE bernoulli(10);
+--
+ERROR 42501 permission denied for table ts
+
+=== #54 (line 56)
+RESET ROLE;
+--
+tag: RESET
+
+=== #55 (line 57)
+DROP ROLE tsr;
+--
+tag: DROP ROLE
+
+=== #56 (line 58)
+DROP VIEW tsv;
+--
+tag: DROP VIEW
+
+=== #57 (line 59)
+DROP MATERIALIZED VIEW tsm;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #58 (line 60)
+DROP TABLE ts, tsp;
+--
+tag: DROP TABLE
+
+=== #59 (line 61)
+DROP SEQUENCE tsq_s;
+--
+tag: DROP SEQUENCE

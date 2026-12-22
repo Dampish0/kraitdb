@@ -145,6 +145,8 @@ pub struct Routine {
     pub replace: bool,
     pub set: bool,
     pub trigger: bool,
+    /// `RETURNS event_trigger`.
+    pub event: bool,
     pub language: String,
     pub body: String,
     pub strict: bool,
@@ -323,6 +325,7 @@ impl Cursor<'_> {
                     f.results.push(a.declared);
                 }
             } else if self.eat("trigger") { f.trigger = true; }
+            else if self.eat("event_trigger") { f.event = true; }
             else if !self.eat("void") && !self.eat("record") {
                 let (t, declared) = self.ty()?;
                 if f.outputs.is_empty() {

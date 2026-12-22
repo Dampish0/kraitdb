@@ -4,6 +4,7 @@ use super::*;
 
 pub(crate) fn routine_return(f: &plpgsql::Routine) -> u32 {
     if f.trigger { return 2279; }
+    if f.event { return 3838; }
     match f.outputs.as_slice() {
         [] => 2278,
         [(_,ty)] if !f.procedure => f.results.first().map_or(ty.oid(),|d| signature::declared_oid(*ty,d)),

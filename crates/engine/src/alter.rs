@@ -161,6 +161,12 @@ impl Engine {
             }
         }
         match action {
+            Alter::Drop(c,_) => self.statistics_column_dropped(table.oid,&c.name)?,
+            Alter::ColumnType(c,..) => self.statistics_column_changed(table.oid,&c.name,None)?,
+            Alter::Rename(old,new) => self.statistics_column_changed(table.oid,&old.name,Some(&new.name))?,
+            _ => {}
+        }
+        match action {
             Alter::Drop(c,_) | Alter::ColumnType(c,..) => self.column_changed(table.oid,&c.name,None)?,
             Alter::Rename(old,new) => {
                 self.column_changed(table.oid,&old.name,Some(&new.name))?;

@@ -224,7 +224,7 @@ impl Engine {
         let mut scope=Scope::default();
         for alias in ["old","new"] {
             let name=QualifiedName { name:table.name.clone(),schema:None,position:0 };
-            let r=sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:Some(alias.to_string()),
+            let r=sql::TableRef { sample: None, column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:Some(alias.to_string()),
                 function:None,derived:None,columns:Vec::new(),system_columns:0, known: Vec::new(), only: false };
             scope.append(Scope::table(table,&r)?)?;
         }

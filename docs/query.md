@@ -213,6 +213,16 @@ under READ COMMITTED may follow it to its new version. A cursor over a view
 is not updatable, and PostgreSQL may refuse or accept an `ORDER BY` query
 differently, as its plan decides.
 
+## TABLESAMPLE
+
+`t TABLESAMPLE BERNOULLI (percent) | SYSTEM (percent) [REPEATABLE (seed)]`
+reads a part of a table, materialized view or partitioned table. A row's
+fate is a hash of the seed, the table and the row's place: BERNOULLI hashes
+each row, SYSTEM each heap page, so it keeps whole pages. The same seed gives
+the same rows while the table doesn't change. Without REPEATABLE each
+statement takes another seed. The rows chosen differ from PostgreSQL's.
+The scan is sequential and `EXPLAIN` shows it as `Sample Scan`.
+
 ## Limits
 
 - Query nesting, expression height, set-operation height, and CTE count

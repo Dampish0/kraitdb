@@ -23,6 +23,8 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "current_schema"|"current_catalog"|"pg_encoding_to_char"|"cast_name" => (19,64),
         "current_schemas" => (1003,-1),
         "pg_my_temp_schema" => (26,4),
+        "pg_event_trigger_table_rewrite_oid" => (26,4),
+        "pg_get_statisticsobjdef_expressions" => (1009,-1),
         "pg_partition_root" => (2205,4),
         _ => (cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1,4),
     })
@@ -33,7 +35,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
     Some(match (name,n) {
         ("current_user"|"session_user"|"user"|"current_role"|"current_catalog"|"current_schema"|"current_database",0) => Text,
         ("acldefault",2)|("current_schemas",1) => Array(25),
-        ("pg_get_function_sqlbody"|"vector_text"|"pg_get_functiondef"|"pg_get_function_identity_arguments"|"quote_ident"|"quote_literal"|"pg_get_function_result"|"pg_get_function_arguments"|"pg_get_statisticsobjdef_columns",1) |
+        ("pg_get_function_sqlbody"|"vector_text"|"pg_get_functiondef"|"pg_get_function_identity_arguments"|"quote_ident"|"quote_literal"|"pg_get_function_result"|"pg_get_function_arguments",1) |
         ("pg_get_triggerdef",1|2) | ("catalog_byte",2) | ("set_config",3) => Text,
         ("pg_get_ruledef",1|2) | ("pg_get_viewdef",1|2) | ("current_setting",1|2) | ("format_type",2) | ("pg_get_indexdef",1|3) |
         ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char"|"pg_tablespace_location",1) |
@@ -50,6 +52,10 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_stat_reset"|"pg_stat_clear_snapshot"|"pg_stat_force_next_flush",0) | ("pg_stat_reset_single_table_counters"|"pg_stat_reset_shared",1) => Text,
         ("pg_stat_statements_reset",0..=4) => Timestamptz,
         ("pg_my_temp_schema",0) => Int8,
+        ("pg_event_trigger_table_rewrite_oid",0) => Int8,
+        ("pg_event_trigger_table_rewrite_reason",0) => Int4,
+        ("pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions",1) => Text,
+        ("pg_statistics_obj_is_visible",1) => Bool,
         ("ssl_is_used",0) => Bool,
         ("pg_backend_pid"|"inet_server_port",0) | ("pg_relation_is_updatable",2) => Int4,
         ("pg_postmaster_start_time",0) => Timestamptz,
@@ -347,6 +353,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "current_database"|"current_catalog" => S(db.sec().databases.get(&db.sec().database).map_or_else(|| settings.database.clone(),|d| d.name.clone())),
         "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
         "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
+        "pg_event_trigger_table_rewrite_oid" => L(i64::from(db.event_rewrite(name)?.0)),
+        "pg_event_trigger_table_rewrite_reason" => I(db.event_rewrite(name)?.1),
         "pg_my_temp_schema" => L(i64::from(db.space_id("pg_temp").unwrap_or(0))),
         "ssl_is_used" => B(settings.encrypted),
         "pg_backend_pid" => I(settings.pid as i32),
@@ -402,6 +410,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_encoding_to_char" => S(match oid { 0=>"SQL_ASCII",6=>"UTF8",8=>"LATIN1",_=>"" }.to_string()),
         "pg_get_userbyid" => S(db.sec().roles.get(&oid).map_or_else(||format!("unknown (OID={})",oid),|r|r.name.clone())),
         "pg_table_is_visible" => db.relation(oid).map_or(N,|_| B(db.visible(oid))),
+        "pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions" => db.statistics_text(name,oid),
+        "pg_statistics_obj_is_visible" => db.statistics_visible(oid),
         "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.type_label(oid).map_or(false,|s| !s.contains('.'))),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),

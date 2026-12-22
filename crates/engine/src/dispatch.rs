@@ -93,18 +93,16 @@ impl Engine {
 
     pub(crate) fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
         if let Statement::Existing(inner) = statement {
-            return match self.absent(inner) { Some(result) => Ok(result), None => self.run(inner) };
+            return match self.absent(inner) {
+                Some(result) => { self.fire_start(inner)?; Ok(result) }
+                None => self.run(inner),
+            };
         }
         if matches!(statement, Statement::ViewOwner(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
             | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(..)
-            | Statement::Reindex(_) | Statement::Cluster(_)) {
+            | Statement::Reindex(_) | Statement::Cluster(_) | Statement::Statistics(_)) {
             self.invalidate();
         }
-        // A change of definitions may move or drop what has a comment.
-        let settles = !self.objects.comments.is_empty() && matches!(statement, Statement::TypeDdl(..) | Statement::DropType(..)
-            | Statement::DropView(..) | Statement::DropSchema(..) | Statement::DropTable(_) | Statement::Alter(..) | Statement::DropSequence(_)
-            | Statement::DropIndex(..) | Statement::Extension { .. } | Statement::Routine(_));
-        let anchors = if settles { self.comment_anchors() } else { Vec::new() };
         let standby = self.replication.as_ref().map_or(false, |node| node.standby());
         self.check_write(match statement {
             Statement::Start(Some(false)) | Statement::BeginReadWrite if standby => return Err(SqlError::new("0A000",
@@ -132,6 +130,11 @@ impl Engine {
             Statement::DropIndex(..) => "DROP INDEX",
             Statement::Reindex(_) => "REINDEX",
             Statement::Cluster(_) => "CLUSTER",
+            Statement::Statistics(s) => match **s {
+                sql::StatisticsStmt::Create { .. } => "CREATE STATISTICS",
+                sql::StatisticsStmt::Alter { .. } => "ALTER STATISTICS",
+                sql::StatisticsStmt::Drop { .. } => "DROP STATISTICS",
+            },
             Statement::Alter(..) => "ALTER TABLE",
             Statement::Sequence { alter, .. } => if *alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" },
             Statement::DropSequence(_) => "DROP SEQUENCE",
@@ -145,6 +148,18 @@ impl Engine {
             | Statement::DeclareCursor(_) | Statement::Fetch { .. }) {
             self.settings.note_query();
         }
+        if !self.objects.events.is_empty() { return self.run_watched(statement); }
+        self.run_statement(statement)
+    }
+
+    /// The statement itself, after the checks that every statement gets.
+    pub(super) fn run_statement(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        // A change of definitions may move or drop what has a comment.
+        let settles = !self.objects.comments.is_empty() && matches!(statement, Statement::TypeDdl(..) | Statement::DropType(..)
+            | Statement::DropView(..) | Statement::DropSchema(..) | Statement::DropTable(_) | Statement::Alter(..) | Statement::DropSequence(_)
+            | Statement::DropIndex(..) | Statement::Extension { .. } | Statement::Routine(_));
+        let anchors = if settles { self.comment_anchors() } else { Vec::new() };
+        let standby = self.replication.as_ref().map_or(false, |node| node.standby());
         let result = match statement {
             Statement::Setting { command, name, value } => self.setting(command, name, value.as_deref()),
             Statement::Routine(src) => self.utility(src),
@@ -181,6 +196,7 @@ impl Engine {
             }
             Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
             Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
+            Statement::Statistics(s) => self.statistics_statement(s),
             Statement::RenameSchema(old,new) => self.rename_schema(old,new),
             Statement::Comment(src) => self.utility(src),
             Statement::Select(s) => self.select(s),

@@ -119,7 +119,29 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only })
+        let sample = if !dml && derived.is_none() && function.is_none() && self.eat_kw("tablesample") {
+            Some(Box::new(self.sample()?))
+        } else { None };
+        Ok(TableRef { sample, lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only })
+    }
+
+    /// What follows `TABLESAMPLE`.
+    fn sample(&mut self) -> Result<Sample, SqlError> {
+        let method = self.qualified_name()?;
+        self.expect(&TokenKind::LParen)?;
+        let mut args = Vec::new();
+        loop {
+            args.push(self.expr()?);
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        let repeatable = if self.eat_kw("repeatable") {
+            self.expect(&TokenKind::LParen)?;
+            let seed = self.expr()?;
+            self.expect(&TokenKind::RParen)?;
+            Some(seed)
+        } else { None };
+        Ok(Sample { method, args, repeatable })
     }
 
     /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.

@@ -14,6 +14,9 @@ pub(super) fn command_name(command: &ObjectCommand) -> &'static str {
         ObjectCommand::AlterOperator(..) => "ALTER OPERATOR",
         ObjectCommand::CreateCast(_) => "CREATE CAST",
         ObjectCommand::DropCast(..) => "DROP CAST",
+        ObjectCommand::CreateEventTrigger(_) => "CREATE EVENT TRIGGER",
+        ObjectCommand::AlterEventTrigger(..) => "ALTER EVENT TRIGGER",
+        ObjectCommand::DropEventTrigger(..) => "DROP EVENT TRIGGER",
     }
 }
 
@@ -29,6 +32,9 @@ impl Engine {
             ObjectCommand::AlterOperator(target, change) => self.alter_operator(target, change),
             ObjectCommand::CreateCast(def) => self.create_cast(*def),
             ObjectCommand::DropCast(missing, types) => self.drop_cast(missing, types.0, types.1),
+            ObjectCommand::CreateEventTrigger(def) => self.create_event_trigger(*def),
+            ObjectCommand::AlterEventTrigger(name, change) => self.alter_event_trigger(name, change),
+            ObjectCommand::DropEventTrigger(missing, names, _) => self.drop_event_triggers(missing, names),
         }
     }
 

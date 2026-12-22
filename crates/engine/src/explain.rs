@@ -7,7 +7,7 @@ pub fn node(lines: &mut Vec<String>, depth: usize, label: &str) {
     else { lines.push(format!("{}->  {}", " ".repeat(depth.saturating_sub(4)), label)); }
 }
 
-fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
+pub(super) fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) -> String {
     if depth == 0 { return "...".to_string(); }
     let child = |c: &Bound| expression(db, table, c, depth - 1);
     match &b.kind {

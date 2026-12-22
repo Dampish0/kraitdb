@@ -337,6 +337,14 @@ impl Engine {
                 if !self.owns(table, "table") { return Err(not_owner("relation", &label)); }
                 self.set_comment((POLICY, id, 0), &value)?;
             }
+            Target::EventTrigger(name) => {
+                let id = self.owned_event_trigger(&name)?.oid;
+                self.set_comment((event_triggers::CLASS, id, 0), &value)?;
+            }
+            Target::Statistics(name) => {
+                let id = self.owned_statistics(&functions_user::qualified(&name))?.oid;
+                self.set_comment((statistics_objects::CLASS, id, 0), &value)?;
+            }
             Target::Constraint(name, on, domain) => self.comment_on_constraint(&name, &on, domain, &value)?,
             Target::Unsupported(kind) => {
                 return Err(SqlError::new("0A000", format!("COMMENT ON {} is not supported yet", kind)));
@@ -354,6 +362,8 @@ impl Engine {
             PROC => self.objects.functions.contains_key(&id),
             OPERATOR => self.objects.operators.contains_key(&id),
             CAST => self.objects.casts.contains_key(&id),
+            event_triggers::CLASS => self.objects.events.values().any(|t| t.oid == id),
+            statistics_objects::CLASS => self.objects.extended.values().any(|s| s.oid == id),
             TYPE => id < 16384 || self.objects.types.contains_key(&id) || self.tables.values().any(|t| t.oid == id),
             CONSTRAINT => self.constraint(id, sub).is_some(),
             TRIGGER => self.objects.triggers.contains_key(&id),

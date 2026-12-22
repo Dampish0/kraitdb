@@ -195,7 +195,7 @@ static SETTINGS: [Setting; 225] = [
     row("escape_string_warning", Bool, "user", "", "on", ("", ""), "", "Version and Platform Compatibility / Previous PostgreSQL Versions",
         "Warn about backslash escapes in ordinary string literals.", "", Free),
     row("event_triggers", Bool, "superuser", "", "on", ("", ""), "", "Client Connection Defaults / Statement Behavior",
-        "Enables event triggers.", "When enabled, event triggers will fire for all applicable statements.", Fixed),
+        "Enables event triggers.", "When enabled, event triggers will fire for all applicable statements.", Free),
     row("exit_on_error", Bool, "user", "", "off", ("", ""), "", "Error Handling",
         "Terminate session on any error.", "", Fixed),
     row("extra_float_digits", Int, "user", "", "1", ("-15", "3"), "", "Client Connection Defaults / Locale and Formatting",

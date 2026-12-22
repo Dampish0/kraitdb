@@ -237,6 +237,14 @@ def objects(root):
                    comment on table own.kept is 'still here';
                    comment on aggregate own.total(int) is 'sum';
                    insert into own.kept values (1), (2)""")
+        query(c, """create table tallied(a int, b int);
+                   insert into tallied select g % 4, g % 2 from generate_series(1,100) g;
+                   create statistics own.tallied_ab on a, b, (a + b) from tallied;
+                   analyze tallied""")
+        query(c, """create function own.watch() returns event_trigger language plpgsql as $$
+                       begin raise exception 'watched %', tg_tag; end $$;
+                   create event trigger watch on ddl_command_start when tag in ('CREATE STATISTICS')
+                       execute function own.watch()""")
         stamp = query(c, "select xmin::text, ctid::text from loose").rows
         # A stored search vector with a GIN index over it, and one over an expression.
         query(c, """create table articles(id int primary key, body text,
@@ -334,6 +342,12 @@ def objects(root):
         assert query(c, """select obj_description('own.kept'::regclass), obj_description(oid, 'pg_proc')
             from pg_proc where proname = 'total'""").rows == [["still here","sum"]]
         error(c, "insert into own.kept values (-1)", "23514")
+        assert query(c, """select pg_get_statisticsobjdef(oid), d.stxdndistinct from pg_statistic_ext e
+            join pg_statistic_ext_data d on d.stxoid = e.oid where stxname = 'tallied_ab'""").rows == [[
+            "CREATE STATISTICS own.tallied_ab ON a, b, (a + b) FROM tallied",
+            '{"1, 2": 4, "1, -1": 4, "2, -1": 4, "1, 2, -1": 4}']]
+        error(c, "create statistics on a, b from tallied", "P0001")
+        query(c, "drop event trigger watch; create statistics own.again on a, b from tallied")
         error(c, "insert into names values ('ALICE')", "23505")
         assert query(c, "select tableoid::regclass::text,id,k,r from split order by id").rows == [
             ["split_low","1","x","1"],["split_mid_a","11","A","2"],["split_mid_a","12","a",None],["split_new","30","new","1"]]
