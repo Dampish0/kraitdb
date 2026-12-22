@@ -1,5 +1,6 @@
 //! PostgreSQL 17.11 operator classes rattleDB ships, read from the C locale
-//! reference: the default btree classes, the hash classes of the same
+//! reference: the default btree classes, the pattern_ops, varchar_ops and
+//! cidr_ops classes, the hash classes of the same
 //! types, GIN array_ops, jsonb_ops and jsonb_path_ops, and GiST range_ops
 //! and multirange_ops, with their families, operators and support procs.
 // oid | method | name | family | input type | default | key type
@@ -35,6 +36,16 @@ pub const OPCLASSES: &str = "1978|403|int4_ops|1976|23|t|0
 10027|405|macaddr8_ops|3372|774|t|0
 10030|405|numeric_ops|1998|1700|t|0
 10037|405|text_ops|1995|25|t|0
+4217|403|text_pattern_ops|2095|25|f|0
+4218|403|varchar_pattern_ops|2095|25|f|0
+4219|403|bpchar_pattern_ops|2097|1042|f|0
+10009|403|cidr_ops|1974|869|f|0
+10010|405|cidr_ops|1975|869|f|0
+10044|403|varchar_ops|1994|25|f|0
+10045|405|varchar_ops|1995|25|f|0
+10056|405|text_pattern_ops|2229|25|f|0
+10057|405|varchar_pattern_ops|2229|25|f|0
+10058|405|bpchar_pattern_ops|2231|1042|f|0
 10038|403|time_ops|1996|1083|t|0
 10039|405|time_ops|1997|1083|t|0
 10040|405|timestamptz_ops|1999|1184|t|0
@@ -84,6 +95,10 @@ pub const OPFAMILIES: &str = "397|403|array_ops
 1988|403|numeric_ops
 1994|403|text_ops
 1995|405|text_ops
+2095|403|text_pattern_ops
+2097|403|bpchar_pattern_ops
+2229|405|text_pattern_ops
+2231|405|bpchar_pattern_ops
 1996|403|time_ops
 1997|405|time_ops
 1998|405|numeric_ops
@@ -422,6 +437,16 @@ pub const AMOPS: &str = "10000|1976|21|21|1|s|95|403|0
 10462|4037|3802|3802|7|s|3246|2742|0
 10463|4037|3802|4072|15|s|4012|2742|0
 10464|4037|3802|4072|16|s|4013|2742|0
+10215|2095|25|25|1|s|2314|403|0
+10216|2095|25|25|2|s|2315|403|0
+10217|2095|25|25|3|s|98|403|0
+10218|2095|25|25|4|s|2317|403|0
+10219|2095|25|25|5|s|2318|403|0
+10220|2097|1042|1042|1|s|2326|403|0
+10221|2097|1042|1042|2|s|2327|403|0
+10222|2097|1042|1042|3|s|1054|403|0
+10223|2097|1042|1042|4|s|2329|403|0
+10224|2097|1042|1042|5|s|2330|403|0
 ";
 // oid | family | left | right | number | procedure
 pub const AMPROCS: &str = "10000|397|2277|2277|1|btarraycmp
@@ -601,6 +626,12 @@ pub const AMPROCS: &str = "10000|397|2277|2277|1|btarraycmp
 10275|4037|3802|3802|3|gin_extract_jsonb_query_path
 10276|4037|3802|3802|4|gin_consistent_jsonb_path
 10277|4037|3802|3802|6|gin_triconsistent_jsonb_path
+10093|2095|25|25|1|bttext_pattern_cmp
+10094|2095|25|25|2|bttext_pattern_sortsupport
+10095|2095|25|25|4|btequalimage
+10096|2097|1042|1042|1|btbpchar_pattern_cmp
+10097|2097|1042|1042|2|btbpchar_pattern_sortsupport
+10098|2097|1042|1042|4|btequalimage
 ";
 // oid | name | left | right | commutator
 pub const OPERATORS: &str = "15|=|23|20|416
@@ -880,4 +911,12 @@ pub const OPERATORS: &str = "15|=|23|20|416
 4539|@>|3831|4537|4540
 4540|<@|4537|3831|4539
 5005|<->|3615|3615|0
+2314|~<~|25|25|2318
+2315|~<=~|25|25|2317
+2317|~>=~|25|25|2315
+2318|~>~|25|25|2314
+2326|~<~|1042|1042|2330
+2327|~<=~|1042|1042|2329
+2329|~>=~|1042|1042|2327
+2330|~>~|1042|1042|2326
 ";

@@ -21,6 +21,7 @@ pub fn typmod(t: Type,a: &Array<Value>,n: usize,explicit: bool) -> Res<Value> {
             }
             Value::Text(v.chars().take(n).collect())
         }
+        Value::Temporal(v) => Value::Temporal(types::interval_modify(v, i32::try_from(n).unwrap_or(-1))?),
         _ => x.clone(),
     }))
 }

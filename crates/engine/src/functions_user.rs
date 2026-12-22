@@ -238,10 +238,12 @@ impl Engine {
 
     /// The implicit pg_catalog precedes user overloads with the same
     /// signature. Explicit placement in search_path can reverse the order.
-    pub(super) fn user_call(&self, name:&str, args:&[Bound]) -> Result<bool,SqlError> {
+    /// `system` marks a call written `pg_catalog.name`, which no user routine
+    /// takes. It still records its binding, for stored text that lost the schema.
+    pub(super) fn user_call(&self, name:&str, args:&[Bound], system:bool) -> Result<bool,SqlError> {
         let user=match self.pinned()? {
             Some(id) => id!=0,
-            None => self.resolve_call(name,args),
+            None => !system && self.resolve_call(name,args),
         };
         if !user { self.record_binding(0,false)?; }
         Ok(user)

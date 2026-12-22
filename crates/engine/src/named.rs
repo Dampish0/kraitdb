@@ -268,11 +268,13 @@ fn parse_record(s: &str) -> Result<Vec<Option<String>>,SqlError> {
 impl Engine {
     pub(super) fn named(&self,name: &str) -> Option<(u32,&Named)> {
         let name = name.strip_suffix("[]").unwrap_or(name);
-        let (path,local) = match name.split_once('.') {
-            Some((schema,n)) => (vec![self.space_id(schema)?],n),
-            None => (self.path_ids(true),name),
-        };
-        for schema in path {
+        let qualified = name.split_once('.').and_then(|(schema,n)| self.named_in(&[self.space_id(schema)?],n));
+        // A quoted name may hold dots itself.
+        qualified.or_else(|| self.named_in(&self.path_ids(true),name))
+    }
+
+    fn named_in(&self,path: &[u32],local: &str) -> Option<(u32,&Named)> {
+        for &schema in path {
             if let Some((&id,t)) = self.objects.types.iter().find(|(_,t)| t.schema == schema && t.name == local) {
                 return Some((id,t));
             }

@@ -24,6 +24,11 @@ pub fn supported(name: &str) -> bool {
         || crate::search::supported(name) || crate::hstore_ext::SETS.contains(&name)
 }
 
+/// The built-ins with several OUT parameters that a select list can call.
+pub fn has_outputs(name: &str) -> bool {
+    matches!(name, "json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text" | "pg_options_to_table" | "aclexplode")
+}
+
 /// The value a FROM item of functions has where its name stands for it.
 pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
     match parts {
@@ -42,8 +47,9 @@ pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
 /// `definitions` are the names and types of the FROM item's column definition list.
 pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, definitions: &[(sql::Ident,sql::TypeName)])
     -> Result<(Function,Vec<join::Slot>),SqlError> {
+    let system;
     let (name,args) = match &expr.kind {
-        ExprKind::Function { name,args,star:false,distinct:false } => (name,args),
+        ExprKind::Function { name,args,star:false,distinct:false,builtin } => { system = *builtin; (name,args) }
         _ => return Err(bad()),
     };
     let mut b = Binder::query(db,Some(scope),"functions in FROM");
@@ -69,7 +75,7 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         | "jsonb_populate_recordset") && matches!(values.len(),2 | 3) {
         return record_function(db,&mut b,name,values,definitions,alias,expr.position);
     }
-    if db.user_call(name,&values)? {
+    if db.user_call(name,&values,system)? {
         let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
         let columns = db.function_columns(&call,alias)?;
         let record = db.function_record(&call);
@@ -79,7 +85,18 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         let types: Vec<String> = values.iter().map(|b| b.ty.name().to_string()).collect();
         return Err(crate::call_names::no_match(name,args,&types,expr.position));
     }
-    resolve(&mut b,name,values,alias,expr.position)
+    let types: Vec<Type> = values.iter().map(|v| v.ty).collect();
+    match resolve(&mut b,name,values,alias,expr.position) {
+        // Any other function is a table of one row and one column.
+        Err(missing) if missing.code == "42883" => {
+            let call = b.bind(expr).map_err(|e| if e.code == "42883" && !types.is_empty() { missing.clone() } else { e })?;
+            let slot = join::Slot { wire: None, name: alias.to_string(), table: alias.to_string(), ty: call.ty,
+                typmod: -1, origin: None };
+            Ok((Function { args: vec![call],name: "#scalar".to_string(),pos: expr.position,user: None,
+                record: Vec::new(),table: None },vec![slot]))
+        }
+        found => found,
+    }
 }
 
 /// `json[b]_to_record(set)` and `json[b]_populate_record(set)`.
@@ -234,6 +251,10 @@ impl Function {
         if let Some(table) = &self.table {
             return engine.engine.json_table_rows(engine,table,&self.args,outer,finished);
         }
+        if self.name == "#scalar" {
+            let value = self.args.first().ok_or_else(bad)?;
+            return Ok(vec![vec![eval(engine,value,outer,finished)?]]);
+        }
         use Value::*;
         if matches!(self.name.as_str(),"json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset"
             | "json_populate_record" | "jsonb_populate_record" | "json_populate_recordset" | "jsonb_populate_recordset") {
@@ -299,7 +320,10 @@ impl Function {
             }
             _ => return Err(bad()),
         };
-        Ok(rows)
+        // In a select list each row is one record; in FROM `record` is empty.
+        if self.record.is_empty() { return Ok(rows); }
+        let names: types::FieldNames = Some(self.record.iter().map(|f| f.name.clone()).collect::<Vec<_>>().into());
+        Ok(rows.into_iter().map(|row| vec![Value::Record(2249,self.record.iter().map(|f| f.ty).zip(row).collect(),names.clone())]).collect())
     }
 }
 

@@ -343,7 +343,7 @@ impl Cursor<'_> {
             if self.option(&mut options, false)? { continue; }
             match self.word(0) {
                 "as" => { self.bump(); f.body = self.string()?; }
-                "language" => { self.bump(); f.language = self.id()?; }
+                "language" => { self.bump(); f.language = self.name_or_string()?; }
                 "return" => {
                     f.sql_body = true;
                     if f.language.is_empty() { f.language = "sql".to_string(); }
@@ -465,9 +465,9 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
         Utility::Object(command)
     } else if p.eat("do") {
         let mut lang = "plpgsql".to_string();
-        if p.eat("language") { lang = p.id()?; }
+        if p.eat("language") { lang = p.name_or_string()?; }
         let body = p.string()?;
-        if p.eat("language") { lang = p.id()?; }
+        if p.eat("language") { lang = p.name_or_string()?; }
         if lang != "plpgsql" { return Err(err("0A000", "only plpgsql supports inline code execution")); }
         Utility::Do(body)
     } else if p.eat("alter") {

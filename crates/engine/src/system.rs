@@ -387,11 +387,7 @@ impl Engine {
                 rule_rows(self,&mut rows,t)?;
             }
             match name {
-                "pg_type" => rows.push(&[("oid",id(t.oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),
-                    ("typowner",id(self.owner_id(t.oid))),("typlen",I(-1)),("typtype",text("c")),("typcategory",text("C")),
-                    ("typisdefined",B(true)),("typdelim",text(",")),("typrelid",id(t.oid)),("typelem",id(0)),
-                    ("typarray",id(0)),("typalign",text("d")),("typstorage",text("x")),("typcollation",id(0)),
-                    ("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]),
+                "pg_type" => relation_types(self,&mut rows,t),
                 "pg_class" => class(self,&mut rows,t,None),
                 "pg_inherits" if t.part.parent.is_some() => {
                     for oid in std::iter::once(t.oid).chain(t.indexes.iter().map(|x| x.oid)) {
@@ -435,6 +431,22 @@ impl Engine {
         }
         Ok(rows.rows)
     }
+}
+
+/// A relation's row type and its array type. Table oids are dense, so the
+/// array type's is in a range of its own. No value has that type.
+fn relation_types(db: &Engine,rows: &mut Rows,t: &Table) {
+    let array = t.oid | 0x4000_0000;
+    let owner = id(db.owner_id(t.oid));
+    rows.push(&[("oid",id(t.oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),
+        ("typowner",owner.clone()),("typlen",I(-1)),("typtype",text("c")),("typcategory",text("C")),
+        ("typisdefined",B(true)),("typdelim",text(",")),("typrelid",id(t.oid)),("typelem",id(0)),
+        ("typarray",id(array)),("typalign",text("d")),("typstorage",text("x")),("typcollation",id(0)),
+        ("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
+    rows.push(&[("oid",id(array)),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
+        ("typowner",owner),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),
+        ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(t.oid)),("typarray",id(0)),("typalign",text("d")),
+        ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
 }
 
 impl Engine {

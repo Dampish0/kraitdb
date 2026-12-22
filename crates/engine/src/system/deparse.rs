@@ -56,12 +56,19 @@ pub(crate) fn timing(mode:Option<bool>) -> &'static str {
     match mode { None=>"",Some(false)=>" DEFERRABLE",Some(true)=>" DEFERRABLE INITIALLY DEFERRED" }
 }
 
+/// The ` INCLUDE (...)` of an index's definition, or nothing.
+fn included(t: &Table,x: &Index) -> String {
+    if x.extra.include.is_empty() { return String::new(); }
+    let columns: Vec<_> = x.extra.include.iter().filter_map(|&i| t.columns.get(i).map(|c| quote(&c.name))).collect();
+    format!(" INCLUDE ({})",columns.join(", "))
+}
+
 pub(crate) fn constraint(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
     let opts = &x.extra.options;
     if !opts.exclude {
         let kind = if x.owner == Owner::Primary { "PRIMARY KEY" }
             else if opts.nulls_equal { "UNIQUE NULLS NOT DISTINCT" } else { "UNIQUE" };
-        return format!("{} ({}){}",kind,index_columns(db,t,x,false).join(", "),timing(opts.mode));
+        return format!("{} ({}){}{}",kind,index_columns(db,t,x,false).join(", "),included(t,x),timing(opts.mode));
     }
     let access = x.extra.access.as_deref();
     let mut keys = index_columns(db,t,x,true);
@@ -94,12 +101,9 @@ pub(crate) fn indexdef(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String {
         else { format!("{}.{}",quote(if t.schema==temporary::TEMP {"pg_temp"} else {db.space_name(t.schema)}),quote(&t.name)) };
     let table = if t.part.key.is_some() { format!("ONLY {}",table) } else { table };
     let method = x.extra.access.as_ref().map_or("btree",|a| a.method.name());
-    let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
+    let mut out = format!("CREATE {}INDEX {} ON {} USING {} ({})",if x.declared_unique() && !x.extra.options.exclude { "UNIQUE " } else { "" },
         quote(&x.spec.name),table,method,index_columns(db,t,x,true).join(", "));
-    if !x.extra.include.is_empty() {
-        let cols:Vec<_> = x.extra.include.iter().filter_map(|&i|t.columns.get(i).map(|c|quote(&c.name))).collect();
-        out.push_str(&format!(" INCLUDE ({})",cols.join(", ")));
-    }
+    out.push_str(&included(t,x));
     if x.extra.options.nulls_equal { out.push_str(" NULLS NOT DISTINCT"); }
     out.push_str(&storage(x));
     if let Some((e,_)) = &x.extra.predicate {

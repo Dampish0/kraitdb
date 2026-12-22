@@ -12,7 +12,7 @@ fn label(form: &str) -> String {
 
 impl<'a> Parser<'a> {
     fn call(&self, name: String, args: Vec<Expr>, position: usize) -> Result<Expr, SqlError> {
-        self.node(ExprKind::Function { name, args, star: false, distinct: false }, position)
+        self.node(ExprKind::Function { name, args, star: false, distinct: false,builtin:false }, position)
     }
 
     fn text_node(&self, text: String, position: usize) -> Result<Expr, SqlError> {

@@ -15,6 +15,7 @@ mod dml;
 mod expr;
 mod json;
 mod query;
+mod interval;
 mod statistics;
 
 use crate::ast::*;
@@ -379,6 +380,12 @@ impl<'a> Parser<'a> {
                     (String::from(name), Vec::new())
                 }
                 "dec" => (String::from("decimal"), self.type_modifiers()?),
+                "interval" => {
+                    let mut modifiers = self.type_modifiers()?;
+                    if modifiers.len() > 1 { return Err(self.unexpected()); }
+                    if modifiers.is_empty() { modifiers = self.interval_fields()?; }
+                    (text, modifiers)
+                }
                 _ => (text, self.type_modifiers()?),
             }
         };

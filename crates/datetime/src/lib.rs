@@ -13,6 +13,8 @@ pub use template::to_date;
 mod construct;
 mod arithmetic;
 mod interval;
+mod interval_modifier;
+pub use interval_modifier::{interval_fields, interval_modify, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 mod parse;
 mod posix;
 mod tzif;

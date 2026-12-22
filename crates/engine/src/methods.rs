@@ -93,6 +93,28 @@ fn hash_probe(engine: &Execution, index: &Index, ty: Type, tests: &[&Bound]) -> 
     None
 }
 
+/// Every `column = value` term narrows the rows, on whichever columns.
+fn bloom_probe(engine: &Execution, index: &Index, types: &[Type], tests: &[&Bound]) -> Option<(Probe,Vec<usize>)> {
+    let mut probe = Probe::default();
+    let mut used = Vec::new();
+    for (i,b) in tests.iter().enumerate() {
+        for (n,&ty) in types.iter().enumerate() {
+            let Some((op,v)) = term(engine,index,n,ty,b) else { continue; };
+            if op != "=" { continue; }
+            let spans = match am::bloom::key(n,ty,&v) {
+                Ok(Some(k)) => vec![(k.clone(),k)],
+                Ok(None) => Vec::new(),
+                Err(_) => continue,
+            };
+            probe.groups.push((false,spans));
+            used.push(i);
+            break;
+        }
+    }
+    if used.is_empty() { return None; }
+    Some((probe,used))
+}
+
 fn gin_probe(engine: &Execution, index: &Index, access: &Access, types: &[Type], tests: &[&Bound]) -> Option<(Probe,Vec<usize>)> {
     let mut probe = Probe::default();
     let mut used = Vec::new();
@@ -181,6 +203,7 @@ pub(super) fn probe<'a>(engine: &Execution, table: &'a Table, tests: &[&Bound]) 
             Method::Hash => hash_probe(engine,index,*types.first()?,tests),
             Method::Gin => gin_probe(engine,index,access,&types,tests),
             Method::Gist => gist_probe(engine,index,access,&types,tests),
+            Method::Bloom => bloom_probe(engine,index,&types,tests),
         };
         if let Some((p,used)) = found {
             if best.as_ref().map_or(true,|b| used.len() > b.2.len()) { best = Some((index,p,used)); }
@@ -214,6 +237,7 @@ pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
 /// The operator class name pg_get_indexdef shows after key column `n`:
 /// only a class that is not the column type's default.
 pub(super) fn shown_class(table: &Table, index: &Index, n: usize) -> Option<String> {
+    if let Some(&c) = index.extra.classes.get(&n) { return class(c).map(|c| c.name.to_string()); }
     let access = index.extra.access.as_ref()?;
     let oid = *access.classes.get(n)?;
     let c = class(oid)?;

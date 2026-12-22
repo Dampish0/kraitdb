@@ -16,7 +16,7 @@ impl Engine {
     pub(super) fn class_extensions(&self) -> crate::methods::Installed {
         crate::methods::Installed { btree_gist: self.extension_installed("btree_gist"),
             citext: self.extension_installed("citext"), trgm: self.extension_installed("pg_trgm"),
-            hstore: self.extension_installed("hstore") }
+            hstore: self.extension_installed("hstore"), bloom: self.extension_installed("bloom") }
     }
 
     /// Whether the statement table is collecting.

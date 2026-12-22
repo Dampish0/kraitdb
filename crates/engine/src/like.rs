@@ -140,7 +140,7 @@ impl Engine {
             (moved(slot),c.map_or(false,|c| c.desc),c.map_or(false,|c| c.nulls_first))
         }).collect();
         let mut extra = Extra { expressions:BTreeMap::new(),predicate:None,include:x.extra.include.iter().map(|&i| moved(i)).collect(),
-            clustered:false,replica:false,parent:None,..x.extra.clone() };
+            clustered:false,replica:false,invalid:false,parent:None,..x.extra.clone() };
         for (&n,(e,_)) in &x.extra.expressions {
             let mut e = e.clone();
             alter::rename_columns(vec![&mut e],&o.table.name,&t.name,true);

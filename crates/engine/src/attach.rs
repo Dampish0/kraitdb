@@ -38,7 +38,7 @@ fn alike(a: &Index, b: &Index) -> bool {
         _ => false,
     };
     access && a.keys == b.keys && a.spec.unique == b.spec.unique && a.spec.columns == b.spec.columns &&
-        a.extra.include == b.extra.include && a.extra.options == b.extra.options &&
+        a.extra.include == b.extra.include && a.extra.classes == b.extra.classes && a.extra.options == b.extra.options &&
         a.extra.expressions.len() == b.extra.expressions.len() && a.extra.predicate.is_some() == b.extra.predicate.is_some() &&
         bounds(a) == bounds(b) && (a.owner == Owner::None || a.owner == b.owner)
 }
@@ -207,7 +207,7 @@ impl Engine {
         };
         if !own.is_empty() {
             table.add_key(s.key_name.clone().or_else(|| s.columns.iter().find_map(|c| c.key_name.clone())),&own,0)?;
-            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)))?;
+            self.primary(&mut table,s.primary_mode.or_else(|| s.columns.iter().find_map(|c| c.primary_mode)),&[])?;
         }
         table.rename_stored(&parent.name,&table.name.clone(),true);
         self.finish_table(table,s,&[])

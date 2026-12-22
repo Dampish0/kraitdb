@@ -79,6 +79,9 @@ const DETAILS: u8 = 32;
 /// Columns or index keys have a `COLLATE`: (column, collation) pairs, then
 /// (index OID, key, collation) triples.
 const COLLATED: u8 = 64;
+/// Per-index details: btree operator classes, and the indexes that a failed
+/// CREATE INDEX CONCURRENTLY left invalid.
+const INDEX_DETAILS: u8 = 128;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -298,6 +301,9 @@ impl Table {
             if self.settings.options.is_empty() { 0 } else { OPTIONS } | if self.settings.replica == Replica::Default { 0 } else { REPLICA } |
             if self.columns.iter().any(|c| c.physical != Physical::default()) || self.rules.iter().any(|r| r.alone) { DETAILS } else { 0 } |
             if columns.is_empty() && keys.is_empty() { 0 } else { COLLATED };
+        let classes: Vec<_> = self.indexes.iter().flat_map(|x| x.extra.classes.iter().map(move |(&k,&c)| (x.oid,k,c))).collect();
+        let broken: Vec<_> = self.indexes.iter().filter(|x| x.extra.invalid).map(|x| x.oid).collect();
+        let flags = flags | if classes.is_empty() && broken.is_empty() { 0 } else { INDEX_DETAILS };
         if flags != 0 {
             w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
             if let Some(position) = clustered { w.short(position)?; }
@@ -319,6 +325,12 @@ impl Table {
                 for (n,c) in columns { w.short(n)?; w.oid(c.collation); }
                 w.short(keys.len())?;
                 for (index,key,c) in keys { w.oid(index); w.short(key)?; w.oid(c); }
+            }
+            if flags & INDEX_DETAILS != 0 {
+                w.short(classes.len())?;
+                for (index,key,c) in classes { w.oid(index); w.short(key)?; w.oid(c); }
+                w.short(broken.len())?;
+                for index in broken { w.oid(index); }
             }
         }
         tx.catalog_put(self.oid, &w.0)
@@ -480,7 +492,7 @@ impl Writer {
                 for n in &type_name.modifiers { self.0.extend_from_slice(&n.to_le_bytes()); }
                 self.expr(operand, d)?;
             }
-            Function { name, args, star, distinct } => {
+            Function { name, args, star, distinct, .. } => {
                 self.0.push(13);
                 self.text(name)?;
                 self.flag(*star);
@@ -657,6 +669,7 @@ impl<'a> Reader<'a> {
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
+                n if n >= 0 && ty.element().unwrap_or(ty) == Type::Interval => Some(n as usize),
                 n if ty.element().unwrap_or(ty).is_bits() && n >= 1 && n as usize <= types::MAX_BITS => Some(n as usize),
                 n if n >= 4 && ty.element().unwrap_or(ty) == Type::Numeric => {
                     let raw = (n - 4) as usize;
@@ -835,7 +848,7 @@ impl<'a> Reader<'a> {
         if version >= 5 && !self.0.is_empty() {
             if self.byte()? != TRAILER_VERSION { return Err(invalid()); }
             let flags = self.byte()?;
-            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED | OPTIONS | REPLICA | DETAILS | COLLATED) != 0 { return Err(invalid()); }
+            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED | OPTIONS | REPLICA | DETAILS | COLLATED | INDEX_DETAILS) != 0 { return Err(invalid()); }
             unlogged = flags & UNLOGGED != 0;
             if flags & CLUSTERED != 0 {
                 let position = self.short()?;
@@ -869,6 +882,19 @@ impl<'a> Reader<'a> {
                     let collation = self.word()?;
                     let x = indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?;
                     x.extra.collations.insert(key,collation);
+                }
+            }
+            if flags & INDEX_DETAILS != 0 {
+                for _ in 0..self.short()? {
+                    let oid = self.word()?;
+                    let key = self.short()?;
+                    let class = self.word()?;
+                    let x = indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?;
+                    x.extra.classes.insert(key,class);
+                }
+                for _ in 0..self.short()? {
+                    let oid = self.word()?;
+                    indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?.extra.invalid = true;
                 }
             }
         }
@@ -1015,7 +1041,7 @@ impl<'a> Reader<'a> {
                 let table = self.text()?;
                 Column { table: if table.is_empty() { None } else { Some(table) }, name:self.text()? }
             }
-            13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)? },
+            13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)?, builtin: false },
             14 => {
                 let operand = self.optional(d)?;
                 let mut whens = Vec::new();

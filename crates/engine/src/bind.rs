@@ -312,7 +312,8 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
         }
         return Ok((ty, Some(((p << 16) | (s & 2047)) as usize)));
     }
-    if matches!(scalar, Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval)
+    if scalar == Type::Interval { return interval_typmod(type_name).map(|m| (ty, m)); }
+    if matches!(scalar, Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz)
         && matches!(type_name.modifiers.as_slice(), [n] if *n >= 0) { return Ok((ty, None)); }
     if matches!(scalar, Type::Varchar | Type::Bpchar) {
         let label = if scalar == Type::Bpchar { "char" } else { "varchar" };
@@ -351,6 +352,20 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
     Ok((ty, None))
 }
 
+/// The modifier of `interval(p)` or `interval day to second(p)`: the parser
+/// gives `[p]`, or `[p or -1, mask of fields]`. None keeps everything.
+fn interval_typmod(type_name: &TypeName) -> Result<Option<usize>, SqlError> {
+    let (precision, mask) = match type_name.modifiers.as_slice() {
+        [] => return Ok(None),
+        [p] if *p >= 0 => (*p, i64::from(types::INTERVAL_ALL_FIELDS)),
+        [p, mask] => (*p, *mask),
+        _ => return Err(SqlError::at("42601", "invalid INTERVAL type modifier".to_string(), type_name.position)),
+    };
+    let precision = if precision < 0 { i64::from(types::INTERVAL_ANY_PRECISION) } else { precision.min(6) };
+    if mask == i64::from(types::INTERVAL_ALL_FIELDS) && precision == i64::from(types::INTERVAL_ANY_PRECISION) { return Ok(None); }
+    Ok(usize::try_from((mask << 16) | precision).ok())
+}
+
 /// PostgreSQL stores the signed scale in the low eleven bits.
 pub(crate) fn precision(raw: usize) -> (i32,i32) {
     ((raw >> 16) as i32, ((raw as i32 & 2047) ^ 1024) - 1024)
@@ -359,7 +374,8 @@ pub(crate) fn precision(raw: usize) -> (i32,i32) {
 /// PostgreSQL's type modifier: the declared length plus the four bytes of a
 /// value's header, except for bit strings, whose modifier is the length.
 pub(crate) fn typmod_of(ty: Type, max_length: Option<usize>) -> i32 {
-    let header = if ty.element().unwrap_or(ty).is_bits() { 0 } else { 4 };
+    let scalar = ty.element().unwrap_or(ty);
+    let header = if scalar.is_bits() || scalar == Type::Interval { 0 } else { 4 };
     max_length.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(header)).unwrap_or(-1)
 }
 
@@ -725,7 +741,8 @@ impl<'a> Binder<'a> {
                 }
                 // A citext operand folds case, unless the pattern has a type of its own.
                 let folded = a.ty == Type::Citext && matches!(p.ty, Type::Citext | Type::Unknown | Type::Text);
-                let a = self.coerce_implicit(a, Type::Text)?;
+                // LIKE has its own bpchar operator, which keeps the padding.
+                let a = if a.ty == Type::Bpchar { a } else { self.coerce_implicit(a, Type::Text)? };
                 let p = self.coerce_implicit(p, Type::Text)?;
                 let escape = match escape {
                     Some(e) => {
@@ -793,14 +810,14 @@ impl<'a> Binder<'a> {
                 self.cast(b, ty, max_length, at, pos)
             }
             ExprKind::Modified(call, opts) => match &call.kind {
-                ExprKind::Function { name,args,star,distinct } => self.function(name,args,*star,*distinct,at,pos,opts),
+                ExprKind::Function { name,args,star,distinct,builtin } => self.function(name,args,*star,*distinct,*builtin,at,pos,opts),
                 _ => Err(crate::scalar::bad()),
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
             ExprKind::Function { name, args, .. } if name == "#collate" => self.collate(args, at),
             ExprKind::Function { name, args, .. } if name == "#collation_for" => self.collation_for(args, pos),
-            ExprKind::Function { name, args, star, distinct } =>
-                self.function(name, args, *star, *distinct, at, pos, &sql::Options::default()),
+            ExprKind::Function { name, args, star, distinct, builtin } =>
+                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()),
             ExprKind::Case { operand, whens, else_result } => {
                 let old = self.srfs.len();
                 let subject = match operand {
@@ -971,6 +988,8 @@ impl<'a> Binder<'a> {
         let declared = match &row.kind {
             // Several OUT parameters make an unnamed row type.
             Kind::User(..) => self.engine.and_then(|db| db.output_fields(row)),
+            Kind::Extra(slot) if row.ty.oid() == 2249 => self.srfs.iter().find(|(s,_)| s == slot)
+                .map(|(_,f)| f.record.iter().map(|c| (c.name.clone(),c.ty)).collect()),
             _ => None,
         };
         match declared.or_else(|| self.engine.and_then(|db| db.row_fields(row.ty.oid()))) {
@@ -1070,7 +1089,7 @@ impl<'a> Binder<'a> {
                 return Ok(Some(Bound { typmod, ..call }));
             }
         }
-        let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric | Type::Bit | Type::Varbit) { max_length } else { None };
+        let truncate = if coercion == Coercion::Explicit && matches!(to.element().unwrap_or(to), Type::Varchar | Type::Bpchar | Type::Numeric | Type::Bit | Type::Varbit | Type::Interval) { max_length } else { None };
         if b.ty == Type::Unknown {
             if let (Kind::Param(n), Some(engine)) = (&b.kind, self.engine) {
                 engine.infer(*n, to.oid(), b.pos)?;
@@ -1078,6 +1097,8 @@ impl<'a> Binder<'a> {
             }
             if let Kind::Const(value) = &b.kind {
                 let value = match value {
+                    Value::Text(s) if to == Type::Interval && max_length.is_some() => types::parse_interval_of(s, typmod)
+                        .map_err(|e| e.or_at(b.pos))?,
                     Value::Text(s) if to.temporal().is_some() || to == Type::Timetz || to.element().is_some() || to.family().is_some() => {
                         // A DEFAULT is rebound without an engine. Literals that
                         // depend on the session wait until it's known.
@@ -1112,6 +1133,7 @@ impl<'a> Binder<'a> {
                     (Value::Text(s), Some(n)) => Value::Text(s.chars().take(n).collect()),
                     (Value::Bit(s), Some(n)) => Value::Bit(types::fit_bits(&s, n, false, true)?),
                     (Value::Varbit(s), Some(n)) => Value::Varbit(types::fit_bits(&s, n, true, true)?),
+                    (Value::Temporal(t), Some(_)) => Value::Temporal(types::interval_modify(&t, typmod)?),
                     (v, _) => v,
                 };
                 return Ok(Some(Bound { kind: Kind::Const(value), ty: to, typmod, pos }));
@@ -1464,7 +1486,7 @@ impl<'a> Binder<'a> {
         Ok(())
     }
 
-    fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
+    fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, builtin: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
         if let Some(pin) = self.engine.map_or_else(||crate::literals::Pin::read(name),|db|db.fitting(name)) {
             let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return self.pinned_call(&pin,args,at);
@@ -1615,7 +1637,7 @@ impl<'a> Binder<'a> {
         // A user aggregate, or the user function that its name also has.
         let mut user = None;
         if let Some(db) = self.engine.filter(|_| mine) {
-            if db.user_call(name,&bound)? {
+            if db.user_call(name,&bound,builtin)? {
                 if opts.within {
                     bound.extend(order.iter().map(|k| k.bound.clone()));
                     return Err(not_exist_function(name,&bound,at));
@@ -1635,7 +1657,7 @@ impl<'a> Binder<'a> {
         }
         if !star && !aggregate && !over {
             if let Some(db) = self.engine {
-                if db.user_call(name,&bound)? {
+                if db.user_call(name,&bound,builtin)? {
                     let call = db.bind_user(self, name, args, bound, at, false)?;
                     if !db.returns_set(&call) { return Ok(call); }
                     let ty = call.ty;
@@ -1740,7 +1762,7 @@ impl<'a> Binder<'a> {
                     if !reads.is_empty() && reads.iter().all(|i|*i>=width) {
                         let mut parent = Binder::query(db,Some(outer),"SELECT");
                         parent.aggregates_allowed = true;
-                        parent.function(name,args,star,distinct,at,pos,opts)?;
+                        parent.function(name,args,star,distinct,builtin,at,pos,opts)?;
                         let lifted = parent.aggregates.pop().ok_or_else(crate::scalar::bad)?;
                         let slot = self.lifted.len();
                         self.lifted.push(lifted);
@@ -1774,10 +1796,18 @@ impl<'a> Binder<'a> {
             let b = bound.pop().ok_or_else(crate::scalar::bad)?;
             return Ok(Bound::new(Kind::TypeOf(Box::new(b)),Type::Text,pos));
         }
-        if crate::srf::supported(name) {
-            let (f,cols) = crate::srf::resolve(self,name,bound,name,at)?;
-            if cols.len() != 1 { return Err(not_exist_function(name,&[],at)); }
-            let ty = cols.first().ok_or_else(crate::scalar::bad)?.ty;
+        let outputs = crate::srf::has_outputs(name);
+        if crate::srf::supported(name) || outputs {
+            let (mut f,cols) = crate::srf::resolve(self,name,bound,name,at)?;
+            let ty = match cols.as_slice() {
+                [one] if !outputs => one.ty,
+                _ if outputs => {
+                    // Several OUT parameters make one record per row.
+                    f.record = cols.into_iter().map(|c| crate::rows::Field { name: c.name,ty: c.ty,modifier: None,domain: 0 }).collect();
+                    Type::Named(2249)
+                }
+                _ => return Err(not_exist_function(name,&[],at)),
+            };
             return self.set_target(f,ty,pos);
         }
         if matches!(name, "concat" | "concat_ws" | "format" | "quote_literal" | "quote_nullable") {

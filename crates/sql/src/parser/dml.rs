@@ -295,7 +295,7 @@ impl<'a> Parser<'a> {
             let value = self.value_or_default()?;
             let value = if let Some((name,mut args)) = target {
                 args.push(value);
-                self.node(ExprKind::Function { name,args,star:false,distinct:false },column.position)?
+                self.node(ExprKind::Function { name,args,star:false,distinct:false,builtin:false },column.position)?
             } else { value };
             assignments.push(Assignment { column, value });
             if !self.eat(&TokenKind::Comma) {

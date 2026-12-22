@@ -51,7 +51,7 @@ fn candidates(access: &Access, types: &[Type], key: &[Value]) -> Result<Option<m
                 }
             }
         }
-        am::Method::Gin => return Err(bad()),
+        am::Method::Gin | am::Method::Bloom => return Err(bad()),
     };
     Ok(Some(methods::Probe { groups: vec![(false,spans)] }))
 }

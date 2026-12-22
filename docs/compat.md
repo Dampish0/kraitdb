@@ -30,8 +30,8 @@ PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
 
 Known differences: the physical layouts, hash codes, btree_gist OIDs
 (fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
-list, `0A000` for `brin`, `spgist` and non-default btree opclasses such as
-`text_pattern_ops`. `ON
+list, `0A000` for `brin` and `spgist`, and `bloom`'s hashed pairs in place
+of signatures. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
 skips the row.
@@ -101,6 +101,16 @@ Known differences, kept out of those files:
 | `ENABLE REPLICA` event triggers, `session_replication_role = replica` | the setting can be changed | it can't, so these fire only while applying a subscription |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
 | `DROP ROLE` of a role that owns an event trigger | refused (`2BP01`) | accepted |
+| `time(p)` and `timestamp(p)` | rounds to `p` digits | keeps all six; `interval(p)` does round |
+| `interval(7)` | warns and uses 6 | uses 6 without the warning |
+| Column default of an interval type, printed back | `'...'::interval day to second` | the text as written, `::interval` |
+| `PRIMARY KEY (a) INCLUDE (b)` in `CREATE TABLE` | accepted | only `UNIQUE` there; `ALTER TABLE ... ADD` takes both |
+| Row type of a relation as an array column (`orm_mv[]`) | accepted | 42704; the array type is only listed in `pg_type` |
+| `random(numeric, numeric)` | accepted | 42883 |
+| A stored `pg_catalog.f(...)` call when a user function shadows `f` | stays built in | resolved by name again |
+| `char(n) ~ 'x$'` | matches against the padded value | strips the padding first (`LIKE` keeps it) |
+| Type of `current_user`, `current_catalog` and the like | `name` | `text`, also from `SELECT * FROM current_user` |
+| `DROP EXTENSION ... CASCADE` over dependent indexes (`bloom`, `btree_gist`) | drops them | 0A000 |
 | `TABLESAMPLE` | its own row choice | another; the same seed still repeats |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |

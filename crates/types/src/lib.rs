@@ -17,6 +17,7 @@ mod text;
 
 pub use numeric::Numeric;
 pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, Order, Intervals, Zone, set_zone_directory, zone_abbrevs, zone_names};
+pub use datetime::{interval_fields, interval_modify, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};
@@ -24,6 +25,7 @@ pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
 pub use text::{format_in, format_json, format_text, parse_in, parse_text, settled};
+pub use text::parse_interval_of;
 
 /// A SQL type that a value or an expression can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

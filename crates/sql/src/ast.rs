@@ -158,7 +158,7 @@ pub enum Alter {
     Persistence(bool),
     /// `CLUSTER ON i`, or `SET WITHOUT CLUSTER` as `None`.
     Cluster(Option<Ident>),
-    PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
+    PrimaryKey { name: Option<String>, columns: Vec<Ident>, include: Vec<Ident>, mode: Option<bool>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
     /// Whether it may be missing, and whether what depends on it goes too.
     DropConstraint(Ident, bool, bool),
@@ -416,6 +416,8 @@ pub struct KeyOptions {
     /// A non-btree method, operator class or general exclusion. The
     /// engine moves it out before comparing stored options with defaults.
     pub access: Option<Box<Access>>,
+    /// `INCLUDE` columns. The engine moves them into the index's own list.
+    pub include: Vec<Ident>,
 }
 
 /// Index access method clauses beyond plain btree keys.
@@ -863,8 +865,9 @@ pub enum ExprKind {
     InList { operand: Box<Expr>, list: Vec<Expr>, negated: bool },
     Like { operand: Box<Expr>, pattern: Box<Expr>, escape: Option<Box<Expr>>, negated: bool, case_insensitive: bool },
     Cast { operand: Box<Expr>, type_name: TypeName },
-    /// A function call; `star` is `count(*)`. The name is lower case without `pg_catalog.`.
-    Function { name: String, args: Vec<Expr>, star: bool, distinct: bool },
+    /// A function call; `star` is `count(*)`. The name is lower case without
+    /// `pg_catalog.`, and `builtin` says that it was written with it.
+    Function { name: String, args: Vec<Expr>, star: bool, distinct: bool, builtin: bool },
     Case { operand: Option<Box<Expr>>, whens: Vec<WhenClause>, else_result: Option<Box<Expr>> },
 }
 

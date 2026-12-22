@@ -1,0 +1,369 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS opc_t, opc_like, opc_part, opc_u;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE TABLE opc_t (id int primary key, t text, v varchar(20), c char(8), n cidr, i inet, x int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+CREATE INDEX opc_t_t ON opc_t (t text_pattern_ops);
+--
+tag: CREATE INDEX
+
+=== #4 (line 5)
+CREATE INDEX opc_t_v ON opc_t (v varchar_pattern_ops);
+--
+tag: CREATE INDEX
+
+=== #5 (line 6)
+CREATE INDEX opc_t_c ON opc_t (c bpchar_pattern_ops);
+--
+tag: CREATE INDEX
+
+=== #6 (line 7)
+CREATE INDEX opc_t_vo ON opc_t (v varchar_ops DESC, t COLLATE "C" text_ops);
+--
+tag: CREATE INDEX
+
+=== #7 (line 8)
+CREATE INDEX opc_t_n ON opc_t USING btree (n cidr_ops);
+--
+tag: CREATE INDEX
+
+=== #8 (line 9)
+CREATE INDEX opc_t_i ON opc_t (i inet_ops, n inet_ops, x int4_ops);
+--
+tag: CREATE INDEX
+
+=== #9 (line 10)
+CREATE UNIQUE INDEX opc_t_e ON opc_t ((lower(t)) text_pattern_ops, t varchar_pattern_ops) WHERE x > 0;
+--
+tag: CREATE INDEX
+
+=== #10 (line 11)
+CREATE INDEX opc_t_d ON opc_t (n);
+--
+tag: CREATE INDEX
+
+=== #11 (line 12)
+INSERT INTO opc_t SELECT g, 'x' || g, 'y' || g, 'z' || g, '10.0.0.0/8', '10.0.0.1', g FROM generate_series(1, 300) g;
+--
+tag: INSERT 0 300
+
+=== #12 (line 13)
+INSERT INTO opc_t VALUES (1000, 'x_%', 'y ', 'z a', null, null, 1), (1001, 'xé1', 'x1', 'x1', null, null, 2), (1002, E'x\\y', '', '', null, null, 3);
+--
+tag: INSERT 0 3
+
+=== #13 (line 14)
+ANALYZE opc_t;
+--
+tag: ANALYZE
+
+=== #14 (line 15)
+SELECT c.relname, pg_get_indexdef(c.oid), x.indclass FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid WHERE x.indrelid = 'opc_t'::regclass ORDER BY 1;
+--
+columns: relname (name 19) | pg_get_indexdef (text 25) | indclass (? 30)
+row: opc_t_c | CREATE INDEX opc_t_c ON public.opc_t USING btree (c bpchar_pattern_ops) | 4219
+row: opc_t_d | CREATE INDEX opc_t_d ON public.opc_t USING btree (n) | 10015
+row: opc_t_e | CREATE UNIQUE INDEX opc_t_e ON public.opc_t USING btree (lower(t) text_pattern_ops, t varchar_pattern_ops) WHERE (x > 0) | 4217 4218
+row: opc_t_i | CREATE INDEX opc_t_i ON public.opc_t USING btree (i, n, x) | 10015 10015 1978
+row: opc_t_n | CREATE INDEX opc_t_n ON public.opc_t USING btree (n cidr_ops) | 10009
+row: opc_t_pkey | CREATE UNIQUE INDEX opc_t_pkey ON public.opc_t USING btree (id) | 1978
+row: opc_t_t | CREATE INDEX opc_t_t ON public.opc_t USING btree (t text_pattern_ops) | 4217
+row: opc_t_v | CREATE INDEX opc_t_v ON public.opc_t USING btree (v varchar_pattern_ops) | 4218
+row: opc_t_vo | "CREATE INDEX opc_t_vo ON public.opc_t USING btree (v varchar_ops DESC, t COLLATE \"C\")" | 10044 3126
+tag: SELECT 9
+
+=== #15 (line 16)
+SELECT o.oid, o.opcname, a.amname, f.opfname, o.opcintype::regtype, o.opcdefault FROM pg_opclass o JOIN pg_am a ON a.oid = o.opcmethod JOIN pg_opfamily f ON f.oid = o.opcfamily WHERE o.opcname LIKE '%pattern_ops' OR o.opcname IN ('cidr_ops', 'varchar_ops') ORDER BY 1;
+--
+columns: oid (oid 26) | opcname (name 19) | amname (name 19) | opfname (name 19) | opcintype (? 2206) | opcdefault (bool 16)
+row: 4217 | text_pattern_ops | btree | text_pattern_ops | text | f
+row: 4218 | varchar_pattern_ops | btree | text_pattern_ops | text | f
+row: 4219 | bpchar_pattern_ops | btree | bpchar_pattern_ops | character | f
+row: 10009 | cidr_ops | btree | network_ops | inet | f
+row: 10010 | cidr_ops | hash | network_ops | inet | f
+row: 10044 | varchar_ops | btree | text_ops | text | f
+row: 10045 | varchar_ops | hash | text_ops | text | f
+row: 10056 | text_pattern_ops | hash | text_pattern_ops | text | f
+row: 10057 | varchar_pattern_ops | hash | text_pattern_ops | text | f
+row: 10058 | bpchar_pattern_ops | hash | bpchar_pattern_ops | character | f
+tag: SELECT 10
+
+=== #16 (line 17)
+DROP INDEX opc_t_vo;
+--
+tag: DROP INDEX
+
+=== #17 (line 18)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #18 (line 19)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #19 (line 20)
+EXPLAIN (COSTS OFF) SELECT * FROM opc_t WHERE t LIKE 'x12%';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using opc_t_t on opc_t
+row: "  Index Cond: ((t ~>=~ 'x12'::text) AND (t ~<~ 'x13'::text))"
+row: "  Filter: (t ~~ 'x12%'::text)"
+tag: EXPLAIN
+
+=== #20 (line 21)
+EXPLAIN (COSTS OFF) SELECT * FROM opc_t WHERE v LIKE 'y12%';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using opc_t_v on opc_t
+row: "  Index Cond: (((v)::text ~>=~ 'y12'::text) AND ((v)::text ~<~ 'y13'::text))"
+row: "  Filter: ((v)::text ~~ 'y12%'::text)"
+tag: EXPLAIN
+
+=== #21 (line 22)
+EXPLAIN (COSTS OFF) SELECT * FROM opc_t WHERE c LIKE 'z12%';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using opc_t_c on opc_t
+row: "  Index Cond: ((c ~>=~ 'z12'::bpchar) AND (c ~<~ 'z13'::bpchar))"
+row: "  Filter: (c ~~ 'z12%'::text)"
+tag: EXPLAIN
+
+=== #22 (line 23)
+EXPLAIN (COSTS OFF) SELECT * FROM opc_t WHERE t = 'x12';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using opc_t_t on opc_t
+row: "  Index Cond: (t = 'x12'::text)"
+tag: EXPLAIN
+
+=== #23 (line 24)
+EXPLAIN (COSTS OFF) SELECT * FROM opc_t WHERE t LIKE 'x12';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using opc_t_t on opc_t
+row: "  Index Cond: (t = 'x12'::text)"
+row: "  Filter: (t ~~ 'x12'::text)"
+tag: EXPLAIN
+
+=== #24 (line 25)
+SELECT count(*), min(id), max(id) FROM opc_t WHERE t LIKE 'x12%';
+--
+columns: count (int8 20) | min (int4 23) | max (int4 23)
+row: 11 | 12 | 129
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT id FROM opc_t WHERE t LIKE 'x\_\%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1000
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT id FROM opc_t WHERE t LIKE 'xé%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1001
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT id FROM opc_t WHERE t LIKE E'x\\\\%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1002
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT id FROM opc_t WHERE v LIKE 'y %' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1000
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT id FROM opc_t WHERE c LIKE 'z a%' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1000
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT id FROM opc_t WHERE c LIKE 'x1' ORDER BY id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #31 (line 32)
+SELECT count(*) FROM opc_t WHERE t LIKE 'x1_' AND t > 'x14';
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #32 (line 33)
+SELECT 'x1'::char(8) LIKE 'x1', 'x1'::char(8) LIKE 'x1%', 'x1'::char(8) NOT ILIKE 'X1';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t
+tag: SELECT 1
+
+=== #33 (line 34)
+SELECT count(*) FROM opc_t WHERE t < 'x14';
+--
+columns: count (int8 20)
+row: 45
+tag: SELECT 1
+
+=== #34 (line 35)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #35 (line 36)
+RESET enable_bitmapscan;
+--
+tag: RESET
+
+=== #36 (line 37)
+CREATE INDEX opc_t_vo ON opc_t (v varchar_ops DESC, t COLLATE "C" text_ops);
+--
+tag: CREATE INDEX
+
+=== #37 (line 38)
+CREATE INDEX ON opc_t (x text_pattern_ops);
+--
+ERROR 42804 operator class "text_pattern_ops" does not accept data type integer
+
+=== #38 (line 39)
+CREATE INDEX opc_t_t1 ON opc_t (t bpchar_pattern_ops);
+--
+tag: CREATE INDEX
+
+=== #39 (line 40)
+CREATE INDEX ON opc_t (c text_pattern_ops);
+--
+ERROR 42804 operator class "text_pattern_ops" does not accept data type character
+
+=== #40 (line 41)
+CREATE INDEX ON opc_t (t no_such_ops);
+--
+ERROR 42704 operator class "no_such_ops" does not exist for access method "btree"
+
+=== #41 (line 42)
+CREATE INDEX ON opc_t USING hash (x text_pattern_ops);
+--
+ERROR 42804 operator class "text_pattern_ops" does not accept data type integer
+
+=== #42 (line 43)
+CREATE TABLE opc_like (LIKE opc_t INCLUDING INDEXES);
+--
+tag: CREATE TABLE
+
+=== #43 (line 44)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'opc_like' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX opc_like_c_idx ON public.opc_like USING btree (c bpchar_pattern_ops)
+row: CREATE INDEX opc_like_i_n_x_idx ON public.opc_like USING btree (i, n, x)
+row: CREATE UNIQUE INDEX opc_like_lower_t_idx ON public.opc_like USING btree (lower(t) text_pattern_ops, t varchar_pattern_ops) WHERE (x > 0)
+row: CREATE INDEX opc_like_n_idx ON public.opc_like USING btree (n cidr_ops)
+row: CREATE INDEX opc_like_n_idx1 ON public.opc_like USING btree (n)
+row: CREATE UNIQUE INDEX opc_like_pkey ON public.opc_like USING btree (id)
+row: CREATE INDEX opc_like_t_idx ON public.opc_like USING btree (t text_pattern_ops)
+row: CREATE INDEX opc_like_t_idx1 ON public.opc_like USING btree (t bpchar_pattern_ops)
+row: CREATE INDEX opc_like_v_idx ON public.opc_like USING btree (v varchar_pattern_ops)
+row: "CREATE INDEX opc_like_v_t_idx ON public.opc_like USING btree (v varchar_ops DESC, t COLLATE \"C\")"
+tag: SELECT 10
+
+=== #44 (line 45)
+ALTER TABLE opc_t ALTER COLUMN v TYPE text;
+--
+tag: ALTER TABLE
+
+=== #45 (line 46)
+SELECT indexdef FROM pg_indexes WHERE indexname IN ('opc_t_v', 'opc_t_vo') ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX opc_t_v ON public.opc_t USING btree (v varchar_pattern_ops)
+row: "CREATE INDEX opc_t_vo ON public.opc_t USING btree (v varchar_ops DESC, t COLLATE \"C\")"
+tag: SELECT 2
+
+=== #46 (line 47)
+DROP INDEX opc_t_e, opc_t_t1;
+--
+tag: DROP INDEX
+
+=== #47 (line 48)
+ALTER TABLE opc_t ALTER COLUMN t TYPE int USING 1;
+--
+ERROR 42804 operator class "text_pattern_ops" does not accept data type integer
+
+=== #48 (line 49)
+CREATE TABLE opc_part (a int, t text) PARTITION BY RANGE (a);
+--
+tag: CREATE TABLE
+
+=== #49 (line 50)
+CREATE TABLE opc_part_1 PARTITION OF opc_part FOR VALUES FROM (0) TO (10);
+--
+tag: CREATE TABLE
+
+=== #50 (line 51)
+CREATE INDEX opc_part_t ON opc_part (t text_pattern_ops);
+--
+tag: CREATE INDEX
+
+=== #51 (line 52)
+CREATE TABLE opc_part_2 (a int, t text);
+--
+tag: CREATE TABLE
+
+=== #52 (line 53)
+CREATE INDEX opc_part_2_t ON opc_part_2 (t text_pattern_ops);
+--
+tag: CREATE INDEX
+
+=== #53 (line 54)
+CREATE INDEX opc_part_2_plain ON opc_part_2 (t);
+--
+tag: CREATE INDEX
+
+=== #54 (line 55)
+ALTER TABLE opc_part ATTACH PARTITION opc_part_2 FOR VALUES FROM (10) TO (20);
+--
+tag: ALTER TABLE
+
+=== #55 (line 56)
+SELECT tablename, indexname, indexdef FROM pg_indexes WHERE tablename LIKE 'opc\_part%' ORDER BY 1, 2;
+--
+columns: tablename (name 19) | indexname (name 19) | indexdef (text 25)
+row: opc_part | opc_part_t | CREATE INDEX opc_part_t ON ONLY public.opc_part USING btree (t text_pattern_ops)
+row: opc_part_1 | opc_part_1_t_idx | CREATE INDEX opc_part_1_t_idx ON public.opc_part_1 USING btree (t text_pattern_ops)
+row: opc_part_2 | opc_part_2_plain | CREATE INDEX opc_part_2_plain ON public.opc_part_2 USING btree (t)
+row: opc_part_2 | opc_part_2_t | CREATE INDEX opc_part_2_t ON public.opc_part_2 USING btree (t text_pattern_ops)
+tag: SELECT 4
+
+=== #56 (line 57)
+SELECT i.inhrelid::regclass, i.inhparent::regclass FROM pg_inherits i WHERE i.inhparent = 'opc_part_t'::regclass ORDER BY 1;
+--
+columns: inhrelid (? 2205) | inhparent (? 2205)
+row: opc_part_1_t_idx | opc_part_t
+row: opc_part_2_t | opc_part_t
+tag: SELECT 2
+
+=== #57 (line 58)
+DROP TABLE opc_t, opc_like, opc_part;
+--
+tag: DROP TABLE

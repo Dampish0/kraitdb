@@ -123,15 +123,16 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
                 Some(a) => (x.keys.iter().map(|_| "0".to_string()).collect(),a.classes.iter().map(u32::to_string).collect(),
                     methods::types(t,x).iter().enumerate().map(|(n,ty)| key_collation(t,x,n,*ty).to_string()).collect()),
                 None => (x.spec.columns.iter().map(|c| (u8::from(c.desc)+2*u8::from(c.nulls_first)).to_string()).collect(),
-                    x.spec.columns.iter().map(|c| opclass(c.ty).to_string()).collect(),
+                    x.spec.columns.iter().enumerate()
+                        .map(|(n,c)| x.extra.classes.get(&n).copied().unwrap_or_else(|| opclass(c.ty)).to_string()).collect(),
                     x.spec.columns.iter().enumerate().map(|(n,c)| key_collation(t,x,n,c.ty).to_string()).collect()),
             };
             rows.push(&[("indexrelid",id(x.oid)),("indrelid",id(t.oid)),("indnatts",num(keys.len())),
-                ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.unique() && !x.extra.options.exclude)),
+                ("indnkeyatts",num(x.keys.len())),("indisunique",B(x.declared_unique() && !x.extra.options.exclude)),
                 ("indexprs",if exprs.is_empty() {N} else {text(&exprs.join(", "))}),
                 ("indpred",x.extra.predicate.as_ref().and_then(|(e,_)|expression(db,e)).map_or(N,Value::Text)),
                 ("indnullsnotdistinct",B(x.extra.options.nulls_equal)),("indisclustered",B(x.extra.clustered)),("indisreplident",B(x.extra.replica)),("indisexclusion",B(x.extra.options.exclude)),("indisprimary",B(x.owner==Owner::Primary)),
-                ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(db.index_whole(t,x))),("indisready",B(true)),("indislive",B(true)),
+                ("indimmediate",B(x.extra.options.mode.is_none())),("indisvalid",B(!x.extra.invalid && db.index_whole(t,x))),("indisready",B(!x.extra.invalid)),("indislive",B(true)),
                 ("indkey",vector(Type::Int2,&keys.join(" "))),("indoption",vector(Type::Int2,&opts.join(" "))),
                 ("indclass",vector(Type::Int8,&classes.join(" "))),
                 ("indcollation",vector(Type::Int8,&collations.join(" ")))]);
@@ -164,6 +165,18 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
             }
             _ => (N,N,N),
         };
+        let typmod = c.typmod();
+        let (seconds,interval_type) = match c.ty {
+            Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz => (I(6),N),
+            Type::Interval => {
+                let p = if typmod < 0 { types::INTERVAL_ANY_PRECISION } else { typmod & types::INTERVAL_ANY_PRECISION };
+                let mut words = if typmod < 0 { String::new() } else { types::interval_fields(typmod).to_ascii_uppercase() };
+                if !words.is_empty() && p != types::INTERVAL_ANY_PRECISION { words = format!("{}({})",words,p); }
+                (I(if p == types::INTERVAL_ANY_PRECISION { 6 } else { p }), if words.is_empty() { N } else { text(&words) })
+            }
+            Type::Date => (I(0),N),
+            _ => (N,N),
+        };
         let len = if c.ty.is_text() || c.ty.is_bits() { c.max_length } else { None };
         let mut fields = base.to_vec();
         if let Some(always) = c.identity {
@@ -181,6 +194,7 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
             ("column_default",default_sql(db,c).map(Value::Text).unwrap_or(N)),("is_nullable",yn(!c.not_null)),
             ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else if added(c.ty) {"USER-DEFINED"} else {c.ty.name()})),("udt_name",text(c.ty.internal_name())),
             ("udt_schema",text(if added(c.ty.element().unwrap_or(c.ty)) {"public"} else {"pg_catalog"})),
+            ("datetime_precision",seconds),("interval_type",interval_type),
             ("character_maximum_length",len.map(num).unwrap_or(N)),
             ("character_octet_length",len.filter(|_| c.ty.is_text()).and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),
             ("numeric_precision",precision),("numeric_scale",scale),("numeric_precision_radix",radix),

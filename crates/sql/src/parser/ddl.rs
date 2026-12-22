@@ -182,7 +182,7 @@ impl<'a> Parser<'a> {
                 Alter::UsingIndex { name, index, primary, mode: self.timing()?, position }
             } else if self.eat_kw("primary") {
                 self.expect_kw("key")?;
-                Alter::PrimaryKey { name, columns: self.name_list()?, mode:self.timing()?, position }
+                Alter::PrimaryKey { name, columns: self.name_list()?, include: self.include_list()?, mode:self.timing()?, position }
             } else if self.is_kw("unique") || self.is_kw("exclude") {
                 let (columns,options) = self.unique_key()?;
                 Alter::Unique { name, columns, options }

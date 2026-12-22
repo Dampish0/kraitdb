@@ -121,7 +121,7 @@ impl<'a> Parser<'a> {
             let rhs = self.expr()?;
             self.expect(&TokenKind::RParen)?;
             let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
-            return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false },position);
+            return self.node(ExprKind::Function { name,args:vec![left,rhs],star:false,distinct:false,builtin:false },position);
         }
         let query = self.subquery()?;
         self.node(ExprKind::Quantified { operand: Box::new(left), op, all, query }, position)
@@ -181,7 +181,7 @@ impl<'a> Parser<'a> {
                 let mut args = vec![*operand, self.other_expr()?];
                 if self.eat_kw("escape") { args.push(self.other_expr()?); }
                 let name = String::from(if negated { "!similar" } else { "similar" });
-                ExprKind::Function { name, args, star: false, distinct: false }
+                ExprKind::Function { name, args, star: false, distinct: false,builtin:false }
             }
             _ => return Ok(*operand),
         };
@@ -334,7 +334,7 @@ impl<'a> Parser<'a> {
             self.expect(&TokenKind::RBracket)?;
         }
         self.leave();
-        self.node(ExprKind::Function { name:"array".to_string(),args,star:false,distinct:false },position)
+        self.node(ExprKind::Function { name:"array".to_string(),args,star:false,distinct:false,builtin:false },position)
     }
 
     /// Keep omitted bounds distinct from expressions evaluating to NULL.
@@ -367,24 +367,24 @@ impl<'a> Parser<'a> {
             } else if self.is(&TokenKind::LBracket) {
                 let at = self.start();
                 let (name,args) = self.subscripts(expr,"#get")?;
-                expr = self.node(ExprKind::Function { name,args,star:false,distinct:false },at)?;
+                expr = self.node(ExprKind::Function { name,args,star:false,distinct:false,builtin:false },at)?;
             } else if self.eat(&TokenKind::Dot) {
                 let at = self.start();
                 let field = if self.is_op("*") { self.bump(); "*".to_string() } else { self.label()? };
-                expr = self.node(ExprKind::Function { name:format!("#field{}",field),args:vec![expr],star:false,distinct:false },at)?;
+                expr = self.node(ExprKind::Function { name:format!("#field{}",field),args:vec![expr],star:false,distinct:false,builtin:false },at)?;
             } else if self.is_kw("collate") {
                 let at = self.bump().start;
                 let name = self.collation_name()?;
                 let name = self.node(ExprKind::String(name.name), name.position)?;
                 expr = self.node(ExprKind::Function { name: "#collate".to_string(),
-                    args: vec![expr, name], star: false, distinct: false }, at)?;
+                    args: vec![expr, name], star: false, distinct: false,builtin:false }, at)?;
             } else if self.is_kw("at") && self.is_kw_n(1, "time") {
                 let position = self.bump().start;
                 self.bump();
                 self.expect_kw("zone")?;
                 let zone = self.primary()?;
                 expr = self.node(ExprKind::Function { name: "timezone".to_string(),
-                    args: vec![zone, expr], star: false, distinct: false }, position)?;
+                    args: vec![zone, expr], star: false, distinct: false,builtin:false }, position)?;
             } else {
                 return Ok(expr);
             }
@@ -446,7 +446,7 @@ impl<'a> Parser<'a> {
         }
         self.expect(&TokenKind::RParen)?;
         if self.is_kw("over") { return Err(unsupported("window functions", self.start())); }
-        self.node(ExprKind::Function { name: String::from(function), args, star: false, distinct: false }, position)
+        self.node(ExprKind::Function { name: String::from(function), args, star: false, distinct: false,builtin:false }, position)
     }
 
     pub(super) fn function_call(&mut self, name: String, position: usize) -> Result<Expr, SqlError> {
@@ -466,7 +466,7 @@ impl<'a> Parser<'a> {
                 if !self.eat(&TokenKind::Comma) { break; }
             }
             self.expect(&TokenKind::RParen)?;
-            return self.node(ExprKind::Function { name, args, star: false, distinct: false },position);
+            return self.node(ExprKind::Function { name, args, star: false, distinct: false,builtin:false },position);
         }
         if matches!(name.as_str(), "extract" | "substring" | "trim" | "position" | "overlay") {
             return self.special_call(&name, position);
@@ -494,7 +494,7 @@ impl<'a> Parser<'a> {
                     let at = self.start();
                     let arg = self.argument()?;
                     args.push(self.node(ExprKind::Function { name: "\0variadic".to_string(),
-                        args: vec![arg], star: false, distinct: false }, at)?);
+                        args: vec![arg], star: false, distinct: false,builtin:false }, at)?);
                     self.expect(&TokenKind::RParen)?;
                     break;
                 }
@@ -507,7 +507,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        let call = self.node(ExprKind::Function { name, args, star, distinct }, position)?;
+        let call = self.node(ExprKind::Function { name, args, star, distinct, builtin: false }, position)?;
         if self.eat_kw("within") {
             self.expect_kw("group")?;
             self.expect(&TokenKind::LParen)?;
@@ -543,7 +543,7 @@ impl<'a> Parser<'a> {
         if width == 0 || !quoted && is_reserved(&text) { return self.expr(); }
         for _ in 0..width { self.bump(); }
         let value = self.expr()?;
-        self.node(ExprKind::Function { name: format!("\0named:{}", text), args: vec![value], star: false, distinct: false }, at)
+        self.node(ExprKind::Function { name: format!("\0named:{}", text), args: vec![value], star: false, distinct: false,builtin:false }, at)
     }
 
     pub(super) fn edge(&mut self) -> Result<Edge, SqlError> {
@@ -642,6 +642,10 @@ impl<'a> Parser<'a> {
             type_name.modifiers.clear();
         }
         let string_position = self.bump().start;
+        // `interval '1' year`
+        if type_name.name == "interval" && type_name.modifiers.is_empty() {
+            type_name.modifiers = self.interval_fields()?;
+        }
         let operand = self.node(ExprKind::String(string), string_position)?;
         self.node(ExprKind::Cast { operand: Box::new(operand), type_name }, position).map(Some)
     }
@@ -665,7 +669,7 @@ impl<'a> Parser<'a> {
                 let operand = self.expr()?;
                 self.expect(&TokenKind::RParen)?;
                 return self.node(ExprKind::Function { name: "#collation_for".to_string(),
-                    args: vec![operand], star: false, distinct: false }, position);
+                    args: vec![operand], star: false, distinct: false,builtin:false }, position);
             }
             TokenKind::BitString(s) => {
                 self.bump();
@@ -689,7 +693,7 @@ impl<'a> Parser<'a> {
                     let mut args = vec![inner];
                     while self.eat(&TokenKind::Comma) { args.push(self.expr()?); }
                     self.expect(&TokenKind::RParen)?;
-                    return self.node(ExprKind::Function { name:"row".to_string(),args,star:false,distinct:false },position);
+                    return self.node(ExprKind::Function { name:"row".to_string(),args,star:false,distinct:false,builtin:false },position);
                 }
                 self.expect(&TokenKind::RParen)?;
                 return Ok(inner);
@@ -736,15 +740,15 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.type_modifiers()?;
                     return self.node(ExprKind::Function { name: text, args: Vec::new(),
-                        star: false, distinct: false }, position);
+                        star: false, distinct: false,builtin:false }, position);
                 }
                 "current_user" | "session_user" | "user" | "current_role" | "current_catalog" => {
                     self.bump();
-                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false }, position);
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false,builtin:false }, position);
                 }
                 "current_schema" if self.peek_n(1).kind != TokenKind::LParen => {
                     self.bump();
-                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false }, position);
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false,builtin:false }, position);
                 }
                 "coalesce" | "nullif" | "greatest" | "least" if self.peek_n(1).kind == TokenKind::LParen => {
                     self.bump();
@@ -755,7 +759,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.bump();
                     self.expect(&TokenKind::RParen)?;
-                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false }, position);
+                    return self.node(ExprKind::Function { name: text, args: Vec::new(), star: false, distinct: false,builtin:false }, position);
                 }
                 "double" | "character" | "char" | "timestamp" | "time" | "national" | "bit" | "interval" => {
                     if let Some(e) = self.typed_literal()? {
@@ -783,7 +787,10 @@ impl<'a> Parser<'a> {
             self.bump();
             self.bump();
             let name = self.label()?;
-            return self.function_call(if text == "pg_catalog" { name } else { format!("{}\0{}",text,name) }, position);
+            if text != "pg_catalog" { return self.function_call(format!("{}\0{}",text,name), position); }
+            let mut call = self.function_call(name, position)?;
+            written_builtin(&mut call);
+            return Ok(call);
         }
 
         // A column reference.
@@ -813,5 +820,14 @@ impl<'a> Parser<'a> {
             return Ok(String::from(crate::WHOLE_ROW));
         }
         self.label()
+    }
+}
+
+/// Mark a call that was written `pg_catalog.name`, also under its clauses.
+pub(super) fn written_builtin(call: &mut Expr) {
+    match &mut call.kind {
+        ExprKind::Function { builtin, .. } => *builtin = true,
+        ExprKind::Modified(inner, _) => if let ExprKind::Function { builtin, .. } = &mut inner.kind { *builtin = true; },
+        _ => {}
     }
 }
