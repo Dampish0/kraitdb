@@ -837,7 +837,7 @@ impl Engine {
         for row in &mut last.rows {
             if let [(_,Type::Named(oid))] = f.outputs.as_slice() {
                 let source = if let [v @ Value::Record(..)] = row.as_slice() { v.clone() }
-                    else { Value::Record(2249,last.columns.iter().zip(row.iter()).map(|((_,ty),v)| (*ty,v.clone())).collect()) };
+                    else { Value::Record(2249,last.columns.iter().zip(row.iter()).map(|((_,ty),v)| (*ty,v.clone())).collect(),None) };
                 *row = vec![self.named_value(Type::Named(*oid),&source)?];
                 continue;
             }

@@ -58,10 +58,14 @@ pub struct ArrayAgg {
 }
 
 impl ArrayAgg {
-    /// Append a row, including nulls.
-    pub fn add(&mut self, value: Input<'_>) -> Res<()> {
+    /// Append a row, including nulls. `new_line` is set for a composite or
+    /// array value, which json_agg starts on a line of its own.
+    pub fn add(&mut self, value: Input<'_>, new_line: bool) -> Res<()> {
         let v = value.to_json()?;
-        if !self.body.is_empty() { self.body.push_str(", "); }
+        if !self.body.is_empty() {
+            self.body.push_str(", ");
+            if new_line { self.body.push_str("\n "); }
+        }
         self.body.push_str(v.as_str());
         Ok(())
     }
@@ -134,7 +138,7 @@ impl Json {
     /// json_build_array.
     pub fn build_array(args: &[Input<'_>]) -> Res<Self> {
         let mut a = ArrayAgg::default();
-        for v in args { a.add(*v)?; }
+        for v in args { a.add(*v, false)?; }
         Json::parse(&format!("[{}]", a.body))
     }
 

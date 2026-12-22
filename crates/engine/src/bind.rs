@@ -346,6 +346,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             Some(sql::SelectItem::Expr { expr, alias }) => (Some(alias.clone().unwrap_or_else(|| column_name(expr))), 2),
             _ => (None, 0),
         },
+        ExprKind::Column { table: Some(table), name } if name == sql::WHOLE_ROW =>
+            (table.rsplit('\0').next().map(String::from), 2),
         ExprKind::Column { name, .. } => (Some(name.clone()), 2),
         ExprKind::Function { name, .. } if matches!(name.as_str(), "similar" | "!similar") => (None,0),
         ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or(name.as_str(),|p| p.1).to_string()), 2),
@@ -376,7 +378,7 @@ pub(crate) fn column_name(expr: &Expr) -> String {
     figure_name(expr).0.unwrap_or_else(|| String::from("?column?"))
 }
 
-use crate::join::Scope;
+use crate::join::{RowKind, Scope};
 
 pub(crate) struct Binder<'a> {
     engine: Option<&'a crate::Engine>,
@@ -781,6 +783,13 @@ impl<'a> Binder<'a> {
         if let Some((code, message)) = self.column_ban {
             return Err(SqlError::at(code, String::from(message), at));
         }
+        if let (sql::WHOLE_ROW, Some(t)) = (name, table) {
+            let (schema, t) = qualifier(self.engine, t, "*", at)?;
+            return match self.whole(schema, t, at)? {
+                Some(b) => Ok(b),
+                None => Err(self.scope.map_or_else(|| missing_from(t, at), |s| s.missing(t, at))),
+            };
+        }
         if let Some(db) = self.engine {
             if db.bindings.try_borrow().map_err(|_|crate::no_transaction())?.as_ref().map_or(true,|b|b.arguments) {
                 if let Some(b) = db.local(self.scope, table, name, at)? { return Ok(b); }
@@ -817,15 +826,88 @@ impl<'a> Binder<'a> {
         }
         match scope.find_in(schema, table, name, at)? {
             Some(index) => self.column_at(index, at),
-            None => Err(SqlError::at(
-                codes::UNDEFINED_COLUMN,
-                match table {
-                    Some(t) => format!("column {}.{} does not exist", t, name),
-                    None => format!("column \"{}\" does not exist", name),
-                },
-                at,
-            )),
+            None => {
+                // Columns of any level win over relations of any level.
+                if table.is_none() {
+                    if let Some(b) = self.whole(None, name, at)? { return Ok(b); }
+                }
+                Err(SqlError::at(
+                    codes::UNDEFINED_COLUMN,
+                    match table {
+                        Some(t) => format!("column {}.{} does not exist", t, name),
+                        None => format!("column \"{}\" does not exist", name),
+                    },
+                    at,
+                ))
+            }
         }
+    }
+
+    /// The FROM item `table` as one value, of its row type or of `record`;
+    /// `None` if there is no such item. See [`crate::rows`] for the encoding.
+    fn whole(&mut self, schema: Option<Option<u32>>, table: &str, at: usize) -> Result<Option<Bound>, SqlError> {
+        let Some(scope) = self.scope else { return Ok(None); };
+        let Some((slots, whole)) = scope.whole(schema, table, at)? else { return Ok(None); };
+        if let (RowKind::Scalar, &[slot]) = (whole.kind, slots.as_slice()) { return self.column_at(slot, at).map(Some); }
+        if self.clause == "column generation expression" {
+            return Err(SqlError::at("42P17", "cannot use whole-row variable in column generation expression".to_string(), at)
+                .with_detail("This would cause the generated column to depend on its own value.".to_string()));
+        }
+        let oid = match whole.kind { RowKind::Table(oid) if oid != 0 => oid, _ => 2249 };
+        // A table's row type keeps the table's names whatever aliases the FROM item gave.
+        let names = self.engine.filter(|_| oid != 2249).and_then(|db| db.row_fields(oid))
+            .map(|f| f.into_iter().map(|p| p.0).collect::<Vec<_>>())
+            .filter(|n| n.len() == slots.len())
+            .unwrap_or_else(|| slots.iter().filter_map(|&i| scope.columns.get(i)).map(|c| c.name.clone()).collect());
+        let present = match whole.present {
+            Some(i) => Kind::Column(i),
+            None => Kind::Const(Value::Bool(true)),
+        };
+        let mut args = vec![Bound::new(present, Type::Bool, at)];
+        for i in slots { args.push(self.column_at(i, at)?); }
+        Ok(Some(Bound::new(Kind::Call(crate::rows::whole_name(table, &names), args), Type::Named(oid), at)))
+    }
+
+    /// Whether values of `ty` have fields.
+    pub fn composite(&self, ty: Type) -> bool {
+        matches!(ty, Type::Named(_)) && (ty.oid() == 2249 || self.engine.map_or(false, |db| db.row_fields(ty.oid()).is_some()))
+    }
+
+    /// The fields of a composite value, for `(row).*`.
+    pub fn fields(&self, row: &Bound) -> Result<Vec<(String, Bound)>, SqlError> {
+        if let Kind::Call(name, parts) = &row.kind {
+            if let Some((_, names)) = crate::rows::whole_parts(name) {
+                return Ok(names.map(String::from).zip(parts.iter().skip(1).cloned()).collect());
+            }
+            if name == "#row" {
+                return Ok(parts.iter().enumerate().map(|(i, b)| (crate::rows::positional(i), b.clone())).collect());
+            }
+        }
+        match self.engine.and_then(|db| db.row_fields(row.ty.oid())) {
+            Some(fields) => Ok(fields.into_iter().enumerate().map(|(i, (name, ty))|
+                (name, Bound::new(Kind::Call(format!("#attr{}", i), vec![row.clone()]), ty, row.pos))).collect()),
+            None => Err(SqlError::at("42809", format!("type {} is not composite", row.ty.name()), row.pos)),
+        }
+    }
+
+    /// `(row).field`.
+    fn field(&mut self, row: Bound, field: &str) -> Result<Bound, SqlError> {
+        let composite = matches!(row.ty, Type::Named(_));
+        let fields = if composite { self.fields(&row).ok() } else { None };
+        if let Some((_, b)) = fields.iter().flatten().find(|(name, _)| name == field) { return Ok(b.clone()); }
+        let entry = match &row.kind {
+            Kind::Call(name, _) => crate::rows::whole_parts(name).map(|p| p.0),
+            _ => None,
+        };
+        Err(match entry {
+            Some(entry) => SqlError::at(codes::UNDEFINED_COLUMN, format!("column {}.{} does not exist", entry, field), row.pos),
+            None if !composite => SqlError::at("42809", format!(
+                "column notation .{} applied to type {}, which is not a composite type", field, row.ty.name()), row.pos),
+            None if row.ty.oid() == 2249 => SqlError::at(codes::UNDEFINED_COLUMN,
+                format!("could not identify column \"{}\" in record data type", field), row.pos),
+            None => SqlError::at(codes::UNDEFINED_COLUMN, format!("column \"{}\" not found in data type {}", field,
+                self.engine.map_or_else(|| row.ty.name().to_string(), |db| db.type_name(row.ty))), row.pos),
+        })
     }
 
     /// The scope's column at `index`, as `*` expands it or a name resolves to it.
@@ -958,6 +1040,17 @@ impl<'a> Binder<'a> {
         let from = b.ty;
         if to == Type::Text && b.wire().is_some() {
             return Ok(Bound::new(Kind::Cast { operand: Box::new(b), truncate: None },to,pos));
+        }
+        // A `ROW(...)` of the wrong width is refused here, where PostgreSQL points.
+        if let (Kind::Call(name, items), Some(db)) = (&b.kind, self.engine) {
+            if name == "#row" {
+                if let Some(fields) = db.row_fields(to.oid()).filter(|f| f.len() != items.len()) {
+                    let detail = if items.len() < fields.len() { "few" } else { "many" };
+                    return Err(SqlError::at(codes::CANNOT_COERCE,
+                        format!("cannot cast type record to {}", db.type_name(to)), at)
+                        .with_detail(format!("Input has too {} columns.", detail)));
+                }
+            }
         }
         match self.try_coerce(b, to, max_length, Coercion::Explicit, pos)? {
             Some(b) => Ok(b),
@@ -1222,19 +1315,23 @@ impl<'a> Binder<'a> {
             return Err(SqlError::at("42601","MERGE_ACTION() can only be used in the RETURNING list of a MERGE command".to_string(),at));
         }
         if name == "row" {
-            let fields = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
-            return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));
-        }
-        if let Some(field) = name.strip_prefix("#field") {
-            if let (Some(db),[arg]) = (self.engine,args) {
-                let b = self.bind(arg)?;
-                if let Some(crate::named::Named { kind:crate::named::Data::Composite(fields),.. }) = db.objects.types.get(&b.ty.oid()) {
-                    if let Some((i,(_,ty))) = fields.iter().enumerate().find(|(_,p)| p.0 == field) {
-                        return Ok(Bound::new(Kind::Call(format!("#attr{}",i),vec![b]),*ty,pos));
-                    }
+            let mut fields = Vec::new();
+            for e in args {
+                let b = self.bind(e)?;
+                // `ROW(t.*)` holds t's columns, unlike `f(t.*)`.
+                match &b.kind {
+                    Kind::Call(call, parts) if crate::rows::whole_parts(call).is_some()
+                        && matches!(&e.kind, ExprKind::Column { name, .. } if name == sql::WHOLE_ROW) =>
+                        fields.extend(parts.iter().skip(1).cloned()),
+                    _ => fields.push(b),
                 }
             }
-            return Err(SqlError::at("42703",format!("column \"{}\" does not exist",field),at));
+            return Ok(Bound::new(Kind::Call("#row".to_string(),fields),Type::Named(2249),pos));
+        }
+        if let (Some(field), [arg]) = (name.strip_prefix("#field"), args) {
+            let mut row = self.bind(arg)?;
+            row.pos = arg.position;
+            return self.field(row, field);
         }
         if matches!(name,"enum_first"|"enum_last"|"enum_range") {
             let values = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;

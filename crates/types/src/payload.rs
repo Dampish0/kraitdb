@@ -27,7 +27,7 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Int8(v) => v.to_be_bytes().to_vec(),
         Value::Float4(v) => v.to_be_bytes().to_vec(),
         Value::Float8(v) => v.to_be_bytes().to_vec(),
-        Value::Record(_,fields) => {
+        Value::Record(_,fields,_) => {
             let mut out = i32::try_from(fields.len()).map_err(|_| invalid())?.to_be_bytes().to_vec();
             for (ty,v) in fields {
                 out.extend_from_slice(&ty.oid().to_be_bytes());
@@ -117,5 +117,5 @@ pub fn record(id: u32, mut bytes: &[u8]) -> Result<Value,SqlError> {
         fields.push((ty,value));
     }
     if !bytes.is_empty() { return Err(invalid()); }
-    Ok(Value::Record(id,fields))
+    Ok(Value::Record(id,fields,None))
 }

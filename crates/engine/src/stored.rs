@@ -34,7 +34,7 @@ fn mutable(b:&Bound) -> bool {
             "localtimestamp"|"statement_timestamp"|"transaction_timestamp"|"current_timestamp"|
             "clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|
             "current_user"|"session_user"|"current_schema"|"current_setting"|"random") ||
-            matches!(name.as_str(),"to_char"|"to_date"|"make_timestamptz"|"to_json"|"to_jsonb") ||
+            matches!(name.as_str(),"to_char"|"to_date"|"make_timestamptz"|"to_json"|"to_jsonb"|"row_to_json"|"array_to_json") ||
             name=="age" && args.len()==1 || name=="to_timestamp" && args.len()==2 ||
             matches!(name.as_str(),"+"|"-"|"age"|"date_part"|"extract"|"date_trunc") && args.len()==2
                 && args.iter().any(|a|a.ty==Timestamptz) ||
@@ -48,7 +48,7 @@ fn mutable(b:&Bound) -> bool {
 impl Table {
     pub fn stored(&self,e:&sql::Expr,clause:&'static str,column:Option<&ColumnDef>) -> Result<Bound,SqlError> {
         let name = QualifiedName { name:self.name.clone(),schema:None,position:0 };
-        let r = sql::TableRef { lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
+        let r = sql::TableRef { column_types:Vec::new(), lateral:false, rows_from:Vec::new(), name, alias:None, function:None, derived:None, columns:Vec::new() };
         let scope = Scope::table(self,&r)?;
         let mut binder = Binder::new(Some(&scope),clause);
         let mut b = binder.bind(e)?;

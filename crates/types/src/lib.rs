@@ -143,6 +143,8 @@ impl Type {
             25 => Type::Text,
             114 => Type::Json,
             650 => Type::Cidr,
+            // Anonymous rows, so that `record[]` has an element type.
+            2249 => Type::Named(2249),
             700 => Type::Float4,
             701 => Type::Float8,
             774 => Type::Macaddr8,
@@ -192,6 +194,7 @@ impl Type {
         match oid {
             16 | 20 | 23 | 25 | 701 | 1042 | 1043 => None,
             1000 => Some(Type::Array(16)),
+            2287 => Some(Type::Array(2249)),
             1001 => Some(Type::Array(17)),
             1016 => Some(Type::Array(20)),
             1005 => Some(Type::Array(21)),
@@ -305,6 +308,9 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
     Ok(Some(if array { ty.array() } else { ty }))
 }
 
+/// The field names of an anonymous record; `None` shows as `f1`, `f2`, ...
+pub type FieldNames = Option<std::sync::Arc<[String]>>;
+
 /// A SQL value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -338,7 +344,9 @@ pub enum Value {
     SearchRecord(Vec<Value>),
     /// Declaration order is independent of the label's lexical order.
     Enum(u32,u32,String),
-    Record(u32,Vec<(Type,Value)>),
+    /// A composite value: its type oid, its fields and, only for an anonymous
+    /// record that has them, the field names JSON shows.
+    Record(u32,Vec<(Type,Value)>,FieldNames),
 }
 
 impl Value {

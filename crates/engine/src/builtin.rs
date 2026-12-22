@@ -205,7 +205,23 @@ impl Engine {
             schema: None,name: name.to_string(),position: 0 }) == schema)
     }
 
+    /// A value's type as `pg_typeof` prints it.
+    pub(super) fn type_name(&self,ty: Type) -> String {
+        let id = ty.element().unwrap_or(ty).oid();
+        let suffix = if ty.element().is_some() { "[]" } else { "" };
+        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_))) {
+            Some(name) => format!("{}{}",name,suffix),
+            None => ty.name().to_string(),
+        }
+    }
+
     fn type_label(&self,oid: u32) -> Option<String> {
+        if oid >= 16384 {
+            if let Some(t) = self.tables.values().find(|t| t.oid == oid) {
+                return Some(if self.visible(oid) { quote(&t.name) }
+                    else { format!("{}.{}",quote(self.space_name(t.schema)),quote(&t.name)) });
+            }
+        }
         let (id,ty,suffix) = match self.objects.types.get(&oid) {
             Some(t) => (oid,t,""),
             None => { let id = oid.checked_sub(1)?; (id,self.objects.types.get(&id)?,"[]") }

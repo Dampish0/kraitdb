@@ -93,7 +93,9 @@ Validation of an added constraint scans existing table rows.
 
 Composite fields support built-in types. Flat records use PostgreSQL text
 quoting and length-framed binary fields. Field access and expansion work
-on named results, including SQL functions. Nested user types, attribute
+on named results, including SQL functions, and on table row types
+([whole rows](query.md#qualified-names)). Functions cannot take a
+composite or table row type as a parameter. Nested user types, attribute
 typmods, composite indexes, general row-variable assignment and type
 dependency cascades are incomplete. DROP of a referenced type is rejected.
 

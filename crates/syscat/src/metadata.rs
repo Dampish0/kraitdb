@@ -766,6 +766,10 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 3062|reverse|25|25|f|i|t|f|text_reverse
 3166|pg_size_pretty|1700|25|f|i|t|f|pg_size_pretty_numeric
 3175|json_agg|2283|114|a|s|f|f|aggregate_dummy
+3153|array_to_json|2277|114|f|s|t|f|array_to_json
+3154|array_to_json|2277 16|114|f|s|t|f|array_to_json_pretty
+3155|row_to_json|2249|114|f|s|t|f|row_to_json
+3156|row_to_json|2249 16|114|f|s|t|f|row_to_json_pretty
 3176|to_json|2283|114|f|s|t|f|to_json
 3197|json_object_agg|2276 2276|114|a|s|f|f|aggregate_dummy
 3198|json_build_array|2276|114|f|s|f|f|json_build_array

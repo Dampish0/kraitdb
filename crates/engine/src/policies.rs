@@ -36,7 +36,7 @@ fn expression(t:&Table,src:&str) -> Result<Option<Bound>,SqlError> {
     let Some(Statement::Select(s))=stmts.first() else { return Err(no_transaction()); };
     let Some(SelectItem::Expr { expr,.. })=s.items.first() else { return Err(no_transaction()); };
     let name=QualifiedName { name:t.name.clone(),schema:None,position:0 };
-    let scope=Scope::table(t,&sql::TableRef { lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None })?;
+    let scope=Scope::table(t,&sql::TableRef { column_types:Vec::new(), lateral:false,rows_from:Vec::new(),name,alias:None,columns:Vec::new(),derived:None,function:None })?;
     let mut binder=Binder::new(Some(&scope),"POLICY");
     let b=binder.bind(expr)?;
     binder.require_bool(b,"POLICY").map(Some)

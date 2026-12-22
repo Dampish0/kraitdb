@@ -24,7 +24,7 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Jsonb(j) => Some(j.to_string()),
         Value::JsonPath(p) => Some(p.to_string()),
         Value::Enum(_,_,s) => Some(s.clone()),
-        Value::Record(_,fields) => {
+        Value::Record(_,fields,_) => {
             let mut parts = Vec::new();
             for (_,v) in fields {
                 let mut s = String::new();

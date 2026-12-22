@@ -58,7 +58,7 @@ pub fn type_of(value: &Value) -> Type {
         Value::Json(_) => Type::Json,
         Value::Jsonb(_) => Type::Jsonb,
         Value::JsonPath(_) => Type::JsonPath,
-        Value::Enum(id,..) | Value::Record(id,_) => Type::Named(*id),
+        Value::Enum(id,..) | Value::Record(id,..) => Type::Named(*id),
         Value::Array(t,_) => t.array(),
         Value::Range(t,_) => *t,
         Value::Int2(_) => Type::Int2,
@@ -240,7 +240,7 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
         (Value::Enum(a,x,_),Value::Enum(b,y,_)) if a == b => x.cmp(y),
-        (Value::Record(a,x),Value::Record(b,y)) if a == b => {
+        (Value::Record(a,x,_),Value::Record(b,y,_)) if a == b => {
             for ((_,l),(_,r)) in x.iter().zip(y) {
                 let ord = compare(l,r)?.unwrap_or_else(|| l.is_null().cmp(&r.is_null()));
                 if ord != Ordering::Equal { return Ok(Some(ord)); }

@@ -87,7 +87,7 @@ impl Engine {
             sql::CopySource::Query(q) => self.select(q),
             sql::CopySource::Table(name, list) => {
                 let mut query = Select::default();
-                let first = sql::TableRef { lateral: false, rows_from: Vec::new(), function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None };
+                let first = sql::TableRef { column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name: name.clone(), alias: None, columns: Vec::new(), derived: None };
                 query.from.push(sql::FromItem { first, joins: Vec::new() });
                 let table = self.lookup(name)?;
                 if let Some(list) = list {
