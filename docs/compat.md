@@ -86,6 +86,12 @@ Known differences, kept out of those files:
 | Nested CHECK deparse `CHECK (a <> 7 AND a < 100)` | minimal parentheses | fully parenthesized |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
 | tzdata | as built | host files under `--timezone-dir` |
+| SQL/JSON in a view's text (`pg_get_viewdef`) | prints JSON_TABLE, the JSON aggregates and every PASSING path | prints scalar forms only; a view over JSON_TABLE has no definition text |
+| `JSON_ARRAY(query)` whose column is an array | nests each array | flattens the elements |
+| The path name `AS name` in JSON_TABLE | appears in plans and view text | only checked for duplicates |
+| `JSON_SERIALIZE` of a `jsonb` value | returns the value's binary form as text | returns its JSON text |
+| SQL/JSON nested about 200 calls or `NESTED PATH`s deep, or `IS JSON` on a document about 100 levels deep | accepted | 54001 from the parser; `IS JSON` says false |
+| `json_agg_strict`, `json_object_agg_strict`, `_unique` and `_unique_strict` | listed in `pg_proc` | work, but aren't listed |
 
 ## Concurrent transactions
 

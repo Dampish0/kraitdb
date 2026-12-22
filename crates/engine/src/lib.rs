@@ -2,6 +2,10 @@
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
 mod dispatch;
+mod json_deparse;
+mod json_eval;
+mod json_sql;
+mod json_table;
 mod dml;
 mod lifecycle;
 mod tables;

@@ -11,6 +11,8 @@ pub(super) struct Function {
     pub user: Option<Bound>,
     /// The columns JSON fills, for the functions that make rows of it.
     pub record: Vec<rows::Field>,
+    /// JSON_TABLE's columns and paths.
+    pub table: Option<Box<json_table::Table>>,
 }
 
 pub fn supported(name: &str) -> bool {
@@ -26,6 +28,7 @@ pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
     match parts {
         [(f,n)] => match f.name.as_str() {
             "json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset" => join::RowKind::Record,
+            name if name.starts_with("#json table") => join::RowKind::Record,
             "json_populate_record" | "jsonb_populate_record" | "json_populate_recordset" | "jsonb_populate_recordset" =>
                 join::RowKind::Table(f.args.first().map_or(2249,|a| a.ty.oid())),
             _ if *n == 1 => join::RowKind::Scalar,
@@ -43,6 +46,9 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         _ => return Err(bad()),
     };
     let mut b = Binder::query(db,Some(scope),"functions in FROM");
+    if name.starts_with("#json table") {
+        return db.json_table(&mut b,name,args,alias,expr.position);
+    }
     let mut values = Vec::new();
     for a in args { values.push(b.bind(a)?); }
     let untyped = matches!(name.as_str(),"json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset");
@@ -101,7 +107,7 @@ fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,defi
     let columns = record.iter().map(|f| join::Slot { wire: None, name: f.name.clone(), table: alias.to_string(), ty: f.ty,
         typmod: f.modifier.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(4)).unwrap_or(-1), origin: None,
     }).collect();
-    Ok((Function { pos,name: name.to_string(),args,user:None,record },columns))
+    Ok((Function { pos,name: name.to_string(),args,user:None,record,table:None },columns))
 }
 
 pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,pos: usize)
@@ -158,12 +164,12 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         name: name.to_string(), table: alias.to_string(), ty, typmod: -1, origin: None,
     };
     let columns: Vec<_> = fields.into_iter().map(|(s,t)| slot(s,t)).collect();
-    Ok((Function { pos,name: name.to_string(),args,user:None,record:Vec::new() },columns))
+    Ok((Function { pos,name: name.to_string(),args,user:None,record:Vec::new(),table:None },columns))
 }
 
 impl Function {
     pub fn user(call: Bound,pos: usize) -> Function {
-        Function { pos, name:String::new(), args:Vec::new(), user:Some(call), record:Vec::new() }
+        Function { pos, name:String::new(), args:Vec::new(), user:Some(call), record:Vec::new(), table:None }
     }
 
     pub fn arguments(&self) -> &[Bound] {
@@ -213,6 +219,9 @@ impl Function {
                 Some(Value::Record(_,parts,_)) => parts.into_iter().map(|p| p.1).collect(),
                 _ => vec![Value::Null;self.record.len()],
             }).collect());
+        }
+        if let Some(table) = &self.table {
+            return engine.engine.json_table_rows(engine,table,&self.args,outer,finished);
         }
         use Value::*;
         if matches!(self.name.as_str(),"json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset"

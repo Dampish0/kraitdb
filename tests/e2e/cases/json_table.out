@@ -1,0 +1,243 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT * FROM json_table(jsonb '[{"a":1,"b":"x","n":[1,2],"m":[3]},{"a":2}]', '$[*]' COLUMNS (id FOR ORDINALITY, a int,
+    b text PATH '$.b', ex boolean EXISTS PATH '$.b', exi int EXISTS PATH '$.b', j jsonb PATH '$',
+    NESTED PATH '$.n[*]' COLUMNS (nid FOR ORDINALITY, n int PATH '$'), NESTED '$.m[*]' COLUMNS (m int PATH '$')));
+--
+columns: id (int4 23) | a (int4 23) | b (text 25) | ex (bool 16) | exi (int4 23) | j (? 3802) | nid (int4 23) | n (int4 23) | m (int4 23)
+row: 1 | 1 | x | t | 1 | "{\"a\": 1, \"b\": \"x\", \"m\": [3], \"n\": [1, 2]}" | 1 | 1 | NULL
+row: 1 | 1 | x | t | 1 | "{\"a\": 1, \"b\": \"x\", \"m\": [3], \"n\": [1, 2]}" | 2 | 2 | NULL
+row: 1 | 1 | x | t | 1 | "{\"a\": 1, \"b\": \"x\", \"m\": [3], \"n\": [1, 2]}" | NULL | NULL | 3
+row: 2 | 2 | NULL | f | 0 | "{\"a\": 2}" | NULL | NULL | NULL
+tag: SELECT 4
+
+=== #2 (line 5)
+SELECT * FROM json_table(jsonb '[{"n":[{"k":[1,2]},{"k":[]}]}]', '$[*]' COLUMNS (NESTED '$.n[*]' COLUMNS (i FOR ORDINALITY, NESTED '$.k[*]' COLUMNS (k int PATH '$')), z FOR ORDINALITY));
+--
+columns: z (int4 23) | i (int4 23) | k (int4 23)
+row: 1 | 1 | 1
+row: 1 | 1 | 2
+row: 1 | 2 | NULL
+tag: SELECT 3
+
+=== #3 (line 6)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int PATH 'strict $.x'));
+--
+columns: a (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #4 (line 7)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int PATH 'strict $.x') ERROR ON ERROR);
+--
+columns: a (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int PATH 'strict $.x' ERROR ON ERROR));
+--
+ERROR 2203A jsonpath member accessor can only be applied to an object
+
+=== #6 (line 9)
+SELECT * FROM json_table(jsonb '1', 'strict $.x' COLUMNS (a int PATH '$'));
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #7 (line 10)
+SELECT * FROM json_table(jsonb '1', 'strict $.x' COLUMNS (a int PATH '$') ERROR ON ERROR);
+--
+ERROR 2203A jsonpath member accessor can only be applied to an object
+
+=== #8 (line 11)
+SELECT * FROM json_table(jsonb '{}', '$.x' COLUMNS (a int PATH '$') ERROR ON ERROR);
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #9 (line 12)
+SELECT * FROM json_table(jsonb '{}', '$' COLUMNS (a int, b int DEFAULT 5 ON EMPTY, c int ERROR ON EMPTY));
+--
+ERROR 22035 no SQL/JSON item found for specified path of column "c"
+
+=== #10 (line 13)
+SELECT * FROM json_table(jsonb '{}', '$' COLUMNS (a int, b int DEFAULT 5 ON EMPTY));
+--
+columns: a (int4 23) | b (int4 23)
+row: NULL | 5
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT * FROM json_table(jsonb '{"a":[1,2], "s":"q"}', '$' COLUMNS (a jsonb, a2 int[] PATH '$.a', s text FORMAT JSON,
+    s2 text PATH '$.s', s3 jsonb PATH '$.s' OMIT QUOTES, w jsonb PATH '$.a[*]' WITH WRAPPER, x int PATH '$.a'));
+--
+columns: a (? 3802) | a2 (? 1007) | s (text 25) | s2 (text 25) | s3 (? 3802) | w (? 3802) | x (int4 23)
+row: [1, 2] | {1,2} | "\"q\"" | q | NULL | [1, 2] | NULL
+tag: SELECT 1
+
+=== #12 (line 16)
+SELECT * FROM json_table(jsonb '[1]', '$[*]' AS root COLUMNS (a int PATH '$', NESTED PATH '$' AS p1 COLUMNS (b int PATH '$')));
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+tag: SELECT 1
+
+=== #13 (line 17)
+SELECT * FROM json_table(NULL::jsonb, '$' COLUMNS (a int PATH '$'));
+--
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #14 (line 18)
+SELECT * FROM json_table('[1,2]', '$[*] ? (@ > $v)' PASSING 1 AS v COLUMNS (a int PATH '$')) t;
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #15 (line 19)
+SELECT t.i, j.* FROM (VALUES (jsonb '[1,2]', 1), ('[]', 2)) t(d, i), json_table(t.d, '$[*]' COLUMNS (v int PATH '$')) j;
+--
+columns: i (int4 23) | v (int4 23)
+row: 1 | 1
+row: 1 | 2
+tag: SELECT 2
+
+=== #16 (line 20)
+SELECT t.i, j.v FROM (VALUES (jsonb '[1,2]', 1), ('[]', 2)) t(d, i) LEFT JOIN LATERAL json_table(t.d, '$[*]' COLUMNS (v int PATH '$')) j ON true ORDER BY 1, 2;
+--
+columns: i (int4 23) | v (int4 23)
+row: 1 | 1
+row: 1 | 2
+row: 2 | NULL
+tag: SELECT 3
+
+=== #17 (line 21)
+SELECT * FROM json_table(jsonb '[1,2]', '$[*]' COLUMNS (v int PATH '$')) AS t(renamed);
+--
+columns: renamed (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #18 (line 22)
+SELECT json_table FROM json_table(jsonb '1', '$' COLUMNS (a int PATH '$'));
+--
+columns: json_table (? 2249)
+row: "(1)"
+tag: SELECT 1
+
+=== #19 (line 23)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int, a text));
+--
+ERROR 42712 duplicate JSON_TABLE column or path name: a [position 57]
+
+=== #20 (line 24)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int PATH '$', NESTED PATH '$' COLUMNS (a int PATH '$')));
+--
+ERROR 42712 duplicate JSON_TABLE column or path name: a [position 91]
+
+=== #21 (line 25)
+SELECT * FROM json_table(jsonb '1', '$'||'.a' COLUMNS (a int PATH '$'));
+--
+ERROR 0A000 only string constants are supported in JSON_TABLE path specification [position 37]
+
+=== #22 (line 26)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int PATH '$' EMPTY ARRAY ON ERROR));
+--
+ERROR 42601 invalid ON ERROR behavior for column "a" [position 65]
+
+=== #23 (line 27)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a int) NULL ON ERROR);
+--
+ERROR 42601 invalid ON ERROR behavior [position 57]
+
+=== #24 (line 28)
+SELECT * FROM json_table(jsonb '1', '$.a.' COLUMNS (a int));
+--
+ERROR 42601 syntax error at end of jsonpath input [position 37]
+
+=== #25 (line 29)
+SELECT * FROM json_table(1, '$' COLUMNS (a int));
+--
+ERROR 42846 cannot cast type integer to jsonb [position 26]
+
+=== #26 (line 30)
+SELECT * FROM json_table(jsonb '1', '$');
+--
+ERROR 42601 syntax error at or near ")" [position 40]
+
+=== #27 (line 31)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS ());
+--
+ERROR 42601 syntax error at or near ")" [position 50]
+
+=== #28 (line 32)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (a nosuch));
+--
+ERROR 42704 type "nosuch" does not exist [position 52]
+
+=== #29 (line 33)
+SELECT * FROM json_table(jsonb '1', '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (NESTED '$' COLUMNS (a int))))))))))))))))))))))))))))))))))))))))))))))))))));
+--
+columns: a (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #30 (line 35)
+CREATE TABLE jt_t (d jsonb);
+--
+tag: CREATE TABLE
+
+=== #31 (line 36)
+INSERT INTO jt_t VALUES ('[{"a":1},{"a":2}]');
+--
+tag: INSERT 0 1
+
+=== #32 (line 37)
+CREATE VIEW jt_v AS SELECT j.* FROM jt_t t, json_table(t.d, '$[*]' COLUMNS (id FOR ORDINALITY, a int, b int DEFAULT 9 ON EMPTY)) j;
+--
+tag: CREATE VIEW
+
+=== #33 (line 38)
+CREATE FUNCTION jt_f(jsonb) RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM json_table($1, ''$[*]'' COLUMNS (a int PATH ''$''))';
+--
+tag: CREATE FUNCTION
+
+=== #34 (line 39)
+ALTER TABLE jt_t RENAME d TO doc;
+--
+tag: ALTER TABLE
+
+=== #35 (line 40)
+SELECT * FROM jt_v ORDER BY id;
+--
+columns: id (int4 23) | a (int4 23) | b (int4 23)
+row: 1 | 1 | 9
+row: 2 | 2 | 9
+tag: SELECT 2
+
+=== #36 (line 41)
+SELECT jt_f('[1,2,3]');
+--
+columns: jt_f (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #37 (line 42)
+DROP VIEW jt_v;
+--
+tag: DROP VIEW
+
+=== #38 (line 43)
+DROP TABLE jt_t;
+--
+tag: DROP TABLE
+
+=== #39 (line 44)
+DROP FUNCTION jt_f(jsonb);
+--
+tag: DROP FUNCTION

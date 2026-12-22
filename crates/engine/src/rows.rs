@@ -218,7 +218,7 @@ impl Engine {
         Ok(row)
     }
 
-    fn from_json(&self, doc: &json::Json, field: &Field, depth: u32) -> Result<Value, SqlError> {
+    pub(crate) fn from_json(&self, doc: &json::Json, field: &Field, depth: u32) -> Result<Value, SqlError> {
         if depth > MAX_DEPTH { return Err(too_deep()); }
         let ty = field.ty;
         let value = if doc.kind() == "null" {

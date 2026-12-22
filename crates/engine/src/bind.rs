@@ -39,8 +39,10 @@ pub(crate) enum AggFunc {
     Stats(numeric::Aggregate),
     FloatStats(&'static str),
     Ordered(&'static str),
-    JsonArray(bool),
-    JsonObject(bool),
+    /// jsonb; strict skips NULL values.
+    JsonArray(bool, bool),
+    /// jsonb; strict skips pairs with NULL values; unique keys.
+    JsonObject(bool, bool, bool),
     /// A user aggregate, which `AggSpec::user` holds.
     User,
     BoolAnd,
@@ -370,6 +372,9 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
             (table.rsplit('\0').next().map(String::from), 2),
         ExprKind::Column { name, .. } => (Some(name.clone()), 2),
         ExprKind::Function { name, .. } if matches!(name.as_str(), "similar" | "!similar") => (None,0),
+        ExprKind::Function { name, args, .. } if name == "#json format" => args.first().map(figure_name).unwrap_or((None,0)),
+        ExprKind::Function { name, .. } if name.starts_with("#json") =>
+            crate::json_sql::label(name).map_or((None,0), |n| (Some(n.to_string()),2)),
         ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or(name.as_str(),|p| p.1).to_string()), 2),
         ExprKind::Cast { operand, type_name } => {
             let (inner, strength) = figure_name(operand);
@@ -768,6 +773,7 @@ impl<'a> Binder<'a> {
                 ExprKind::Function { name,args,star,distinct } => self.function(name,args,*star,*distinct,at,pos,opts),
                 _ => Err(crate::scalar::bad()),
             },
+            ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
             ExprKind::Function { name, args, star, distinct } =>
                 self.function(name, args, *star, *distinct, at, pos, &sql::Options::default()),
             ExprKind::Case { operand, whens, else_result } => {
@@ -1492,7 +1498,7 @@ impl<'a> Binder<'a> {
         let aggregate = mine || opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
             "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
-            | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg");
+            ) || crate::json_sql::aggregate(name).is_some();
         let old = self.srfs.len();
         if over {
             if self.in_aggregate {
@@ -1613,7 +1619,7 @@ impl<'a> Binder<'a> {
         }
         if aggregate {
             let mut separator = None;
-            if matches!(name, "json_object_agg" | "jsonb_object_agg") {
+            if crate::json_sql::aggregate(name).map_or(false, |a| a.1) {
                 if bound.len() != 2 { return Err(not_exist_function(name, &bound, at)); }
                 separator = bound.pop();
             }
@@ -1675,7 +1681,7 @@ impl<'a> Binder<'a> {
                     at,
                 ));
             }
-            if distinct && matches!(func,AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(_) | AggFunc::JsonObject(_)) {
+            if distinct && matches!(func,AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
                 for b in arg.iter().chain(separator.iter()) {
                     if !order.iter().any(|k| k.bound == *b) {
                         order.push(crate::SortKey { bound:b.clone(), descending:false, nulls_first:false });
@@ -1895,9 +1901,9 @@ impl<'a> Binder<'a> {
                     };
                     Ok((AggFunc::Stats(op),Some(arg),Numeric))
                 }
-            "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg" => {
-                let b = name.starts_with("jsonb");
-                let f = if name.contains("object") { AggFunc::JsonObject(b) } else { AggFunc::JsonArray(b) };
+            _ if crate::json_sql::aggregate(name).is_some() => {
+                let (b, object, strict, unique) = crate::json_sql::aggregate(name).ok_or_else(crate::scalar::bad)?;
+                let f = if object { AggFunc::JsonObject(b, strict, unique) } else { AggFunc::JsonArray(b, strict) };
                 Ok((f,Some(arg),if b { Jsonb } else { Json }))
             }
             "count" => Ok((AggFunc::Count, Some(arg), Int8)),
