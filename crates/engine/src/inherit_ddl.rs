@@ -118,7 +118,6 @@ impl Engine {
             if let Some(schema) = name.schema.as_ref().filter(|s| self.space_id(s).is_none()) {
                 return Err(namespace::missing(schema));
             }
-            self.known_schema(name)?;
             let p = self.lookup(name).map_err(|mut e| { e.position = None; e })?.clone();
             if parents.iter().any(|q| q.oid == p.oid) {
                 return fail("42P07",format!("relation \"{}\" would be inherited from more than once",p.name));
