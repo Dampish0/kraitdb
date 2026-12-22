@@ -1,0 +1,46 @@
+-- Statements that Django's contrib.postgres.search, Rails' pg_search and SQLAlchemy generate.
+-- setup
+DROP SCHEMA IF EXISTS w18_fts CASCADE;
+-- setup
+CREATE SCHEMA w18_fts;
+SET search_path = w18_fts;
+CREATE TABLE blog_entry (id serial PRIMARY KEY, headline varchar(200) NOT NULL, body_text text NOT NULL, search_vector tsvector NULL);
+INSERT INTO blog_entry (headline, body_text) VALUES ('Cheese on toast', 'Some cheeses are better on toast than others'), ('Cheese rolling', 'A hill and a round of cheese'), ('Pizza', 'Tomato and mozzarella');
+CREATE INDEX blog_entry_search ON blog_entry USING gin (search_vector);
+CREATE INDEX blog_entry_expr ON blog_entry USING gin (to_tsvector('english'::regconfig, COALESCE(body_text, '')));
+SELECT "blog_entry"."id" FROM "blog_entry" WHERE to_tsvector(COALESCE("blog_entry"."body_text", '')) @@ (plainto_tsquery('Cheese')) ORDER BY 1;
+SELECT "blog_entry"."id", to_tsvector(COALESCE("blog_entry"."headline", '') || ' ' || COALESCE("blog_entry"."body_text", '')) AS "search" FROM "blog_entry" WHERE to_tsvector(COALESCE("blog_entry"."headline", '') || ' ' || COALESCE("blog_entry"."body_text", '')) @@ (plainto_tsquery('cheese')) ORDER BY 1;
+UPDATE "blog_entry" SET "search_vector" = (setweight(to_tsvector('english'::regconfig, COALESCE("blog_entry"."headline", '')), 'A') || setweight(to_tsvector('english'::regconfig, COALESCE("blog_entry"."body_text", '')), 'B'));
+SELECT "blog_entry"."id", ts_rank("blog_entry"."search_vector", plainto_tsquery('english'::regconfig, 'cheese toast')) AS "rank" FROM "blog_entry" WHERE "blog_entry"."search_vector" @@ (plainto_tsquery('english'::regconfig, 'cheese toast')) ORDER BY "rank" DESC;
+SELECT "blog_entry"."id", ts_rank("blog_entry"."search_vector", websearch_to_tsquery('english'::regconfig, 'cheese -rolling'), 2) AS "rank" FROM "blog_entry" ORDER BY "rank" DESC, "blog_entry"."id";
+SELECT "blog_entry"."id", ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', "blog_entry"."search_vector", phraseto_tsquery('english'::regconfig, 'on toast')) AS "rank" FROM "blog_entry" ORDER BY 1;
+SELECT "blog_entry"."id", ts_headline('english'::regconfig, "blog_entry"."body_text", plainto_tsquery('english'::regconfig, 'toast'), 'StartSel=''<span>'', StopSel=''</span>''') AS "headline_hit" FROM "blog_entry" ORDER BY 1;
+SELECT "blog_entry"."id" FROM "blog_entry" WHERE to_tsvector('english'::regconfig, COALESCE("blog_entry"."body_text", '')) @@ (to_tsquery('english'::regconfig, 'chees:* & !hill')) ORDER BY 1;
+SELECT "blog_entry"."id" FROM "blog_entry" WHERE "blog_entry"."search_vector" @@ ((plainto_tsquery('tomato') || plainto_tsquery('toast')) && !!(plainto_tsquery('rolling'))) ORDER BY 1;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+SELECT "blog_entry".* FROM "blog_entry" INNER JOIN (SELECT "blog_entry"."id" AS pg_search_id, (ts_rank((to_tsvector('simple', coalesce(("blog_entry"."headline")::text, '')) || to_tsvector('simple', coalesce(("blog_entry"."body_text")::text, ''))), (to_tsquery('simple', ''' ' || 'cheese' || ' ''')), 0)) AS rank FROM "blog_entry" WHERE ((to_tsvector('simple', coalesce(("blog_entry"."headline")::text, '')) || to_tsvector('simple', coalesce(("blog_entry"."body_text")::text, ''))) @@ (to_tsquery('simple', ''' ' || 'cheese' || ' ''')))) AS pg_search_1 ON "blog_entry"."id" = pg_search_1.pg_search_id ORDER BY pg_search_1.rank DESC, "blog_entry"."id" ASC;
+SELECT id, (ts_headline('english', coalesce(headline::text, ''), (to_tsquery('english', ''' ' || 'chees' || ' ''' || ':*')), 'StartSel="<b>", StopSel="</b>"')) AS pg_search_highlight FROM blog_entry ORDER BY id;
+SELECT id FROM blog_entry WHERE (to_tsvector('english', unaccent(coalesce(headline::text, ''))) @@ (to_tsquery('english', ''' ' || unaccent('pízza') || ' '''))) ORDER BY id;
+CREATE TABLE sa_doc (id SERIAL NOT NULL, title VARCHAR, body VARCHAR, ts TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', title || ' ' || body)) STORED, PRIMARY KEY (id));
+CREATE INDEX ix_sa_doc_ts ON sa_doc USING gin (ts);
+INSERT INTO sa_doc (title, body) VALUES ('Cats', 'cats chase rats'), ('Dogs', 'dogs chase cats') RETURNING sa_doc.id, sa_doc.ts;
+SELECT sa_doc.id, sa_doc.title FROM sa_doc WHERE sa_doc.ts @@ plainto_tsquery('rats'::VARCHAR) ORDER BY 1;
+SELECT sa_doc.id FROM sa_doc WHERE sa_doc.ts @@ websearch_to_tsquery('english'::REGCONFIG, 'chase -dogs'::VARCHAR) ORDER BY 1;
+SELECT sa_doc.id FROM sa_doc WHERE to_tsvector('english', sa_doc.body) @@ to_tsquery('english', 'rat'::VARCHAR) ORDER BY 1;
+SELECT sa_doc.id, ts_rank_cd(sa_doc.ts, plainto_tsquery($$cats$$)) AS rank FROM sa_doc ORDER BY rank DESC, 1;
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_schema = 'w18_fts' AND table_name = 'sa_doc' ORDER BY ordinal_position;
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), d.adbin IS NOT NULL FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'sa_doc'::regclass AND a.attnum > 0 ORDER BY a.attnum;
+SELECT indexdef FROM pg_indexes WHERE schemaname = 'w18_fts' AND tablename = 'blog_entry' AND indexname <> 'blog_entry_expr' ORDER BY indexname;
+SELECT cfgname FROM pg_ts_config WHERE cfgname IN ('english', 'simple') ORDER BY 1;
+SELECT dictname, dictinitoption FROM pg_ts_dict WHERE dictname IN ('english_stem', 'simple') ORDER BY 1;
+SELECT prsname FROM pg_ts_parser;
+SELECT cfgname, pg_ts_config_is_visible(oid) FROM pg_ts_config WHERE cfgname IN ('english', 'simple') ORDER BY 1;
+SELECT obj_description(oid, 'pg_ts_config') FROM pg_ts_config WHERE cfgname = 'english';
+SELECT obj_description(oid, 'pg_ts_dict') FROM pg_ts_dict WHERE dictname = 'english_stem';
+SELECT prsstart::regproc, prsheadline::regproc FROM pg_ts_parser;
+SELECT * FROM ts_token_type(3722::oid) LIMIT 3;
+SELECT pg_ts_dict_is_visible(3765), pg_ts_parser_is_visible(3722), pg_ts_template_is_visible(3727), pg_ts_config_is_visible(1);
+SELECT tmplname FROM pg_ts_template WHERE tmplname IN ('simple', 'snowball') ORDER BY 1;
+SELECT c.cfgname, m.maptokentype, d.dictname FROM pg_ts_config_map m JOIN pg_ts_config c ON c.oid = m.mapcfg JOIN pg_ts_dict d ON d.oid = m.mapdict WHERE c.cfgname IN ('english', 'simple') ORDER BY 1, 2, m.mapseqno;
+DROP EXTENSION unaccent;
+DROP SCHEMA w18_fts CASCADE;

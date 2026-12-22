@@ -11,7 +11,7 @@ rattle_library(
         "//crates/statistics",
         "//crates/store",
         "//crates/syscat",
-        "//crates/array", "//crates/builtins", "//crates/net", "//crates/range",
+        "//crates/array", "//crates/builtins", "//crates/fts", "//crates/net", "//crates/range",
         "//crates/types",
         "//crates/numeric", "//crates/datetime", "//crates/json", "//crates/regex", "@rattle//library/std",
     ],

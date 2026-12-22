@@ -71,6 +71,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Durability** | [Write-ahead log](docs/wal.md) with crash recovery, [archiving and point-in-time recovery](docs/backup.md) |
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
+| **Full-text search** | [`tsvector` and `tsquery`, the `simple` and `english` configurations, ranking, headlines and GIN](docs/search.md) |
 | **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
 | **Observability** | [`ANALYZE`, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
@@ -171,7 +172,7 @@ The first build also proves the standard library, which takes several minutes. T
 | Topic | Guides |
 |---|---|
 | **Operate** | [Authentication](docs/auth.md) · [Settings](docs/settings.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
-| **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
+| **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [Full-text search](docs/search.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
 | **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) |
 
 ## License

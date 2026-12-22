@@ -22,6 +22,8 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Temporal(t) => Some(t.format(zone)),
         Value::Json(j) => Some(j.as_str().to_string()),
         Value::Jsonb(j) => Some(j.to_string()),
+        Value::TsVector(v) => Some(v.format()),
+        Value::TsQuery(v) => Some(v.format()),
         Value::JsonPath(p) => Some(p.to_string()),
         Value::Enum(_,_,s) => Some(s.clone()),
         Value::Record(_,fields,_) => {
@@ -252,6 +254,9 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         Type::Float8 => builtins::numbers::float8(input).map(Value::Float8),
         Type::Bpchar => Ok(Value::Bpchar(String::from(input))),
         Type::Citext => Ok(Value::Citext(String::from(input))),
+        Type::TsVector => fts::Vector::parse(input).map(|v| Value::TsVector(Box::new(v))),
+        Type::TsQuery => fts::Query::parse(input).map(|v| Value::TsQuery(Box::new(v))),
+        Type::Regconfig | Type::Regdictionary => crate::search::reg_parse(ty, input),
         Type::Named(_) | Type::Text | Type::Varchar | Type::Unknown => Ok(Value::Text(String::from(input))),
         _ => Err(invalid(ty,input)),
     }

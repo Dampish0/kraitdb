@@ -1,0 +1,344 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_fts CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+CREATE SCHEMA w18_fts;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+SET search_path = w18_fts;
+--
+tag: SET
+
+=== #4 (line 7)
+CREATE TABLE blog_entry (id serial PRIMARY KEY, headline varchar(200) NOT NULL, body_text text NOT NULL, search_vector tsvector NULL);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+INSERT INTO blog_entry (headline, body_text) VALUES ('Cheese on toast', 'Some cheeses are better on toast than others'), ('Cheese rolling', 'A hill and a round of cheese'), ('Pizza', 'Tomato and mozzarella');
+--
+tag: INSERT 0 3
+
+=== #6 (line 9)
+CREATE INDEX blog_entry_search ON blog_entry USING gin (search_vector);
+--
+tag: CREATE INDEX
+
+=== #7 (line 10)
+CREATE INDEX blog_entry_expr ON blog_entry USING gin (to_tsvector('english'::regconfig, COALESCE(body_text, '')));
+--
+tag: CREATE INDEX
+
+=== #8 (line 11)
+SELECT "blog_entry"."id" FROM "blog_entry" WHERE to_tsvector(COALESCE("blog_entry"."body_text", '')) @@ (plainto_tsquery('Cheese')) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #9 (line 12)
+SELECT "blog_entry"."id", to_tsvector(COALESCE("blog_entry"."headline", '') || ' ' || COALESCE("blog_entry"."body_text", '')) AS "search" FROM "blog_entry" WHERE to_tsvector(COALESCE("blog_entry"."headline", '') || ' ' || COALESCE("blog_entry"."body_text", '')) @@ (plainto_tsquery('cheese')) ORDER BY 1;
+--
+columns: id (int4 23) | search (? 3614)
+row: 1 | 'better':7 'chees':1,5 'other':11 'toast':3,9
+row: 2 | 'chees':1,9 'hill':4 'roll':2 'round':7
+tag: SELECT 2
+
+=== #10 (line 13)
+UPDATE "blog_entry" SET "search_vector" = (setweight(to_tsvector('english'::regconfig, COALESCE("blog_entry"."headline", '')), 'A') || setweight(to_tsvector('english'::regconfig, COALESCE("blog_entry"."body_text", '')), 'B'));
+--
+tag: UPDATE 3
+
+=== #11 (line 14)
+SELECT "blog_entry"."id", ts_rank("blog_entry"."search_vector", plainto_tsquery('english'::regconfig, 'cheese toast')) AS "rank" FROM "blog_entry" WHERE "blog_entry"."search_vector" @@ (plainto_tsquery('english'::regconfig, 'cheese toast')) ORDER BY "rank" DESC;
+--
+columns: id (int4 23) | rank (float4 700)
+row: 1 | 0.99792755
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT "blog_entry"."id", ts_rank("blog_entry"."search_vector", websearch_to_tsquery('english'::regconfig, 'cheese -rolling'), 2) AS "rank" FROM "blog_entry" ORDER BY "rank" DESC, "blog_entry"."id";
+--
+columns: id (int4 23) | rank (float4 700)
+row: 2 | 0.19907022
+row: 3 | 3.3333333e-21
+row: 1 | 1.6666666e-21
+tag: SELECT 3
+
+=== #13 (line 16)
+SELECT "blog_entry"."id", ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', "blog_entry"."search_vector", phraseto_tsquery('english'::regconfig, 'on toast')) AS "rank" FROM "blog_entry" ORDER BY 1;
+--
+columns: id (int4 23) | rank (float4 700)
+row: 1 | 1.4
+row: 2 | 0
+row: 3 | 0
+tag: SELECT 3
+
+=== #14 (line 17)
+SELECT "blog_entry"."id", ts_headline('english'::regconfig, "blog_entry"."body_text", plainto_tsquery('english'::regconfig, 'toast'), 'StartSel=''<span>'', StopSel=''</span>''') AS "headline_hit" FROM "blog_entry" ORDER BY 1;
+--
+columns: id (int4 23) | headline_hit (text 25)
+row: 1 | Some cheeses are better on <span>toast</span> than others
+row: 2 | A hill and a round of cheese
+row: 3 | Tomato and mozzarella
+tag: SELECT 3
+
+=== #15 (line 18)
+SELECT "blog_entry"."id" FROM "blog_entry" WHERE to_tsvector('english'::regconfig, COALESCE("blog_entry"."body_text", '')) @@ (to_tsquery('english'::regconfig, 'chees:* & !hill')) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT "blog_entry"."id" FROM "blog_entry" WHERE "blog_entry"."search_vector" @@ ((plainto_tsquery('tomato') || plainto_tsquery('toast')) && !!(plainto_tsquery('rolling'))) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #17 (line 20)
+CREATE EXTENSION IF NOT EXISTS unaccent;
+--
+tag: CREATE EXTENSION
+
+=== #18 (line 21)
+SELECT "blog_entry".* FROM "blog_entry" INNER JOIN (SELECT "blog_entry"."id" AS pg_search_id, (ts_rank((to_tsvector('simple', coalesce(("blog_entry"."headline")::text, '')) || to_tsvector('simple', coalesce(("blog_entry"."body_text")::text, ''))), (to_tsquery('simple', ''' ' || 'cheese' || ' ''')), 0)) AS rank FROM "blog_entry" WHERE ((to_tsvector('simple', coalesce(("blog_entry"."headline")::text, '')) || to_tsvector('simple', coalesce(("blog_entry"."body_text")::text, ''))) @@ (to_tsquery('simple', ''' ' || 'cheese' || ' ''')))) AS pg_search_1 ON "blog_entry"."id" = pg_search_1.pg_search_id ORDER BY pg_search_1.rank DESC, "blog_entry"."id" ASC;
+--
+columns: id (int4 23) | headline (varchar 1043) | body_text (text 25) | search_vector (? 3614)
+row: 2 | Cheese rolling | A hill and a round of cheese | 'chees':1A,9B 'hill':4B 'roll':2A 'round':7B
+row: 1 | Cheese on toast | Some cheeses are better on toast than others | 'better':7B 'chees':1A,5B 'other':11B 'toast':3A,9B
+tag: SELECT 2
+
+=== #19 (line 22)
+SELECT id, (ts_headline('english', coalesce(headline::text, ''), (to_tsquery('english', ''' ' || 'chees' || ' ''' || ':*')), 'StartSel="<b>", StopSel="</b>"')) AS pg_search_highlight FROM blog_entry ORDER BY id;
+--
+columns: id (int4 23) | pg_search_highlight (text 25)
+row: 1 | <b>Cheese</b> on toast
+row: 2 | <b>Cheese</b> rolling
+row: 3 | Pizza
+tag: SELECT 3
+
+=== #20 (line 23)
+SELECT id FROM blog_entry WHERE (to_tsvector('english', unaccent(coalesce(headline::text, ''))) @@ (to_tsquery('english', ''' ' || unaccent('pízza') || ' '''))) ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #21 (line 24)
+CREATE TABLE sa_doc (id SERIAL NOT NULL, title VARCHAR, body VARCHAR, ts TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', title || ' ' || body)) STORED, PRIMARY KEY (id));
+--
+tag: CREATE TABLE
+
+=== #22 (line 25)
+CREATE INDEX ix_sa_doc_ts ON sa_doc USING gin (ts);
+--
+tag: CREATE INDEX
+
+=== #23 (line 26)
+INSERT INTO sa_doc (title, body) VALUES ('Cats', 'cats chase rats'), ('Dogs', 'dogs chase cats') RETURNING sa_doc.id, sa_doc.ts;
+--
+columns: id (int4 23) | ts (? 3614)
+row: 1 | 'cat':1,2 'chase':3 'rat':4
+row: 2 | 'cat':4 'chase':3 'dog':1,2
+tag: INSERT 0 2
+
+=== #24 (line 27)
+SELECT sa_doc.id, sa_doc.title FROM sa_doc WHERE sa_doc.ts @@ plainto_tsquery('rats'::VARCHAR) ORDER BY 1;
+--
+columns: id (int4 23) | title (varchar 1043)
+row: 1 | Cats
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT sa_doc.id FROM sa_doc WHERE sa_doc.ts @@ websearch_to_tsquery('english'::REGCONFIG, 'chase -dogs'::VARCHAR) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT sa_doc.id FROM sa_doc WHERE to_tsvector('english', sa_doc.body) @@ to_tsquery('english', 'rat'::VARCHAR) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT sa_doc.id, ts_rank_cd(sa_doc.ts, plainto_tsquery($$cats$$)) AS rank FROM sa_doc ORDER BY rank DESC, 1;
+--
+columns: id (int4 23) | rank (float4 700)
+row: 1 | 0.2
+row: 2 | 0.1
+tag: SELECT 2
+
+=== #28 (line 31)
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_schema = 'w18_fts' AND table_name = 'sa_doc' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19)
+row: id | integer | int4
+row: title | character varying | varchar
+row: body | character varying | varchar
+row: ts | tsvector | tsvector
+tag: SELECT 4
+
+=== #29 (line 32)
+SELECT a.attname, format_type(a.atttypid, a.atttypmod), d.adbin IS NOT NULL FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = 'sa_doc'::regclass AND a.attnum > 0 ORDER BY a.attnum;
+--
+columns: attname (name 19) | format_type (text 25) | ?column? (bool 16)
+row: id | integer | t
+row: title | character varying | f
+row: body | character varying | f
+row: ts | tsvector | t
+tag: SELECT 4
+
+=== #30 (line 33)
+SELECT indexdef FROM pg_indexes WHERE schemaname = 'w18_fts' AND tablename = 'blog_entry' AND indexname <> 'blog_entry_expr' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE UNIQUE INDEX blog_entry_pkey ON w18_fts.blog_entry USING btree (id)
+row: CREATE INDEX blog_entry_search ON w18_fts.blog_entry USING gin (search_vector)
+tag: SELECT 2
+
+=== #31 (line 34)
+SELECT cfgname FROM pg_ts_config WHERE cfgname IN ('english', 'simple') ORDER BY 1;
+--
+columns: cfgname (name 19)
+row: english
+row: simple
+tag: SELECT 2
+
+=== #32 (line 35)
+SELECT dictname, dictinitoption FROM pg_ts_dict WHERE dictname IN ('english_stem', 'simple') ORDER BY 1;
+--
+columns: dictname (name 19) | dictinitoption (text 25)
+row: english_stem | language = 'english', stopwords = 'english'
+row: simple | NULL
+tag: SELECT 2
+
+=== #33 (line 36)
+SELECT prsname FROM pg_ts_parser;
+--
+columns: prsname (name 19)
+row: default
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT cfgname, pg_ts_config_is_visible(oid) FROM pg_ts_config WHERE cfgname IN ('english', 'simple') ORDER BY 1;
+--
+columns: cfgname (name 19) | pg_ts_config_is_visible (bool 16)
+row: english | t
+row: simple | t
+tag: SELECT 2
+
+=== #35 (line 38)
+SELECT obj_description(oid, 'pg_ts_config') FROM pg_ts_config WHERE cfgname = 'english';
+--
+columns: obj_description (text 25)
+row: configuration for english language
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT obj_description(oid, 'pg_ts_dict') FROM pg_ts_dict WHERE dictname = 'english_stem';
+--
+columns: obj_description (text 25)
+row: snowball stemmer for english language
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT prsstart::regproc, prsheadline::regproc FROM pg_ts_parser;
+--
+columns: prsstart (? 24) | prsheadline (? 24)
+row: prsd_start | prsd_headline
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT * FROM ts_token_type(3722::oid) LIMIT 3;
+--
+columns: tokid (int4 23) | alias (text 25) | description (text 25)
+row: 1 | asciiword | Word, all ASCII
+row: 2 | word | Word, all letters
+row: 3 | numword | Word, letters and digits
+tag: SELECT 3
+
+=== #39 (line 42)
+SELECT pg_ts_dict_is_visible(3765), pg_ts_parser_is_visible(3722), pg_ts_template_is_visible(3727), pg_ts_config_is_visible(1);
+--
+columns: pg_ts_dict_is_visible (bool 16) | pg_ts_parser_is_visible (bool 16) | pg_ts_template_is_visible (bool 16) | pg_ts_config_is_visible (bool 16)
+row: t | t | t | NULL
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT tmplname FROM pg_ts_template WHERE tmplname IN ('simple', 'snowball') ORDER BY 1;
+--
+columns: tmplname (name 19)
+row: simple
+row: snowball
+tag: SELECT 2
+
+=== #41 (line 44)
+SELECT c.cfgname, m.maptokentype, d.dictname FROM pg_ts_config_map m JOIN pg_ts_config c ON c.oid = m.mapcfg JOIN pg_ts_dict d ON d.oid = m.mapdict WHERE c.cfgname IN ('english', 'simple') ORDER BY 1, 2, m.mapseqno;
+--
+columns: cfgname (name 19) | maptokentype (int4 23) | dictname (name 19)
+row: english | 1 | english_stem
+row: english | 2 | english_stem
+row: english | 3 | simple
+row: english | 4 | simple
+row: english | 5 | simple
+row: english | 6 | simple
+row: english | 7 | simple
+row: english | 8 | simple
+row: english | 9 | simple
+row: english | 10 | english_stem
+row: english | 11 | english_stem
+row: english | 15 | simple
+row: english | 16 | english_stem
+row: english | 17 | english_stem
+row: english | 18 | simple
+row: english | 19 | simple
+row: english | 20 | simple
+row: english | 21 | simple
+row: english | 22 | simple
+row: simple | 1 | simple
+row: simple | 2 | simple
+row: simple | 3 | simple
+row: simple | 4 | simple
+row: simple | 5 | simple
+row: simple | 6 | simple
+row: simple | 7 | simple
+row: simple | 8 | simple
+row: simple | 9 | simple
+row: simple | 10 | simple
+row: simple | 11 | simple
+row: simple | 15 | simple
+row: simple | 16 | simple
+row: simple | 17 | simple
+row: simple | 18 | simple
+row: simple | 19 | simple
+row: simple | 20 | simple
+row: simple | 21 | simple
+row: simple | 22 | simple
+tag: SELECT 38
+
+=== #42 (line 45)
+DROP EXTENSION unaccent;
+--
+tag: DROP EXTENSION
+
+=== #43 (line 46)
+DROP SCHEMA w18_fts CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

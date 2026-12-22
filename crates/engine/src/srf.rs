@@ -17,8 +17,8 @@ pub fn supported(name: &str) -> bool {
     matches!(name, "pg_partition_ancestors" | "regexp_matches" | "regexp_split_to_table" | "jsonb_path_query" |
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
-        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" |
-        "pg_partition_tree" | "pg_partition_ancestors")
+        "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" | "pg_partition_tree")
+        || crate::search::supported(name)
 }
 
 /// The value a FROM item of functions has where its name stands for it.
@@ -111,7 +111,9 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
     let first = values.first().map_or(Unknown,|a| a.ty);
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
     let result = if name.ends_with("_text") { Text } else { json };
+    let types: Vec<Type> = values.iter().map(|v| v.ty).collect();
     let (params,fields) = match (name,n) {
+        _ if crate::search::table(name,&types).is_some() => crate::search::table(name,&types).ok_or_else(bad)?,
         ("unnest",1..) => {
             let mut fields = Vec::new();
             for v in &values {
@@ -234,6 +236,8 @@ impl Function {
                 vec![Int8(i64::from(o)),parent.map_or(Null,|p| Int8(i64::from(p))),Bool(leaf),Int4(level)]).collect(),
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => series(db,&args)?,
+            ("unnest",[TsVector(_)]) => crate::search::rows(db,name,&args)?,
+            (_,_) if crate::search::supported(name) => crate::search::rows(db,name,&args)?,
             ("unnest",_) => crate::arrays::unnest(&args)?,
             ("generate_subscripts",[Array(_,a),Int4(d),..]) => a.generate_subscripts(*d,
                 args.get(2) == Some(&Bool(true))).map(|x| vec![Int4(x)]).collect(),

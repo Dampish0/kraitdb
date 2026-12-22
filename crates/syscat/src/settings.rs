@@ -55,7 +55,7 @@ pub fn find(name: &str) -> Option<&'static Setting> {
 /// Every parameter, sorted by lower-case name.
 pub fn all() -> &'static [Setting] { &SETTINGS }
 
-static SETTINGS: [Setting; 224] = [
+static SETTINGS: [Setting; 225] = [
     row("allow_in_place_tablespaces", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
         "Allows tablespaces directly inside pg_tblspc, for testing.", "", Fixed),
     row("allow_system_table_mods", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
@@ -132,6 +132,8 @@ static SETTINGS: [Setting; 224] = [
         "Sets the default table access method for new tables.", "", Fixed),
     row("default_tablespace", Text, "user", "", "", ("", ""), "", "Client Connection Defaults / Statement Behavior",
         "Sets the default tablespace to create tables and indexes in.", "An empty string selects the database's default tablespace.", Fixed),
+    row("default_text_search_config", Text, "user", "", "pg_catalog.english", ("", ""), "", "Client Connection Defaults / Locale and Formatting",
+        "Sets default text search configuration.", "", Used),
     row("default_toast_compression", Enum, "user", "", "pglz", ("", ""), "pglz,lz4", "Client Connection Defaults / Statement Behavior",
         "Sets the default compression method for compressible values.", "", Free),
     row("default_transaction_deferrable", Bool, "user", "", "off", ("", ""), "", "Client Connection Defaults / Statement Behavior",

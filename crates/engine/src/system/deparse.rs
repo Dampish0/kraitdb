@@ -169,6 +169,7 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
             } else if name.starts_with("current_") { name.to_ascii_uppercase() }
             else {
                 let mut args = args.iter().map(|e|expression(db,e)).collect::<Option<Vec<_>>>()?;
+                crate::search::deparse_config(name,&mut args);
                 let name = match literals::Pin::read(name) {
                     Some(p) => {
                         if let Some(n) = p.pack {

@@ -560,6 +560,8 @@ impl<'a> Parser<'a> {
                 let name = self.qualified_name()?;
                 Ok(Statement::Refresh(name,concurrent,self.with_data()?))
             }
+            "create" | "alter" | "drop" if self.is_kw_n(1,"text") && self.is_kw_n(2,"search") =>
+                Err(unsupported("changing text search parsers, templates, dictionaries or configurations", position)),
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),

@@ -71,6 +71,7 @@ constraint uses one of its classes (CASCADE over them gives `0A000`).
 | `jsonb_path_ops` | `@>` | hashes of each scalar's full path |
 | `array_ops` (default for arrays) | `&&` `@>` `<@` `=` | distinct non-NULL elements |
 | `gin_trgm_ops` ([pg_trgm](extensions.md#pg_trgm)) | `~~` `~~*` `=` `%` `<%` `<<%` | distinct trigrams |
+| `tsvector_ops` (default for [`tsvector`](search.md#indexes)) | `@@` | distinct lexemes |
 
 - The physical key is `[int2 key column, bytea entry]`, one pair per
   distinct entry. A value with no entries (an empty array or object) gets
@@ -224,6 +225,7 @@ and set `pg_index.indisclustered`; heap order does not change.
 | Hash codes | FNV-1a over the canonical encoding | `hashint4`, `hashtext`, ... |
 | btree_gist | fixed OIDs; 18 scalar classes | OIDs assigned by CREATE EXTENSION; 26 classes |
 | `brin`, `spgist` | `0A000` | supported |
+| GiST on `tsvector`, `tsquery` | `0A000` | supported |
 | GIN pending list | none; `fastupdate` ignored | buffered inserts |
 | Planner | fixed preference: btree equality/order, then hash/GIN/GiST, then btree range | cost-based |
 | Non-default btree opclasses (`text_pattern_ops`, ...) | `0A000` | supported |

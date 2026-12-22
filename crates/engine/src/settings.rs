@@ -543,6 +543,9 @@ impl Settings {
                 self.zone = self.zone.styled(style);
             }
             "search_path" if value::names(raw).is_none() => return Err(bad().with_detail("List syntax is invalid.".to_string())),
+            "default_text_search_config" => {
+                value = format!("pg_catalog.{}",types::search::config(raw).map_err(|_| bad())?.name());
+            }
             "client_encoding" => {
                 if !matches!(raw.to_ascii_lowercase().as_str(),"utf8"|"utf-8"|"unicode") { return Err(bad()); }
                 value = "UTF8".to_string();

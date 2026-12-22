@@ -94,8 +94,8 @@ sequentially.
   searched, as in PostgreSQL.
 - citext has no `citext_pattern_ops`, and `regexp_matches`,
   `regexp_split_to_table` match it case-sensitively.
-- `unaccent` takes the dictionary's name as text; there is no `regdictionary`
-  type and no other text search dictionary.
+- `unaccent` takes the dictionary's name as text. There is no `unaccent`
+  [text search](search.md) dictionary, so `'unaccent'::regdictionary` fails.
 - A levenshtein distance over `levenshtein_less_equal`'s bound comes back as
   the bound plus one.
 - pg_trgm has no `gist_trgm_ops` (`0A000`), so no index orders by distance.

@@ -1,0 +1,111 @@
+# Full-text search
+
+rattleDB runs PostgreSQL 17's full-text search: the `tsvector` and `tsquery`
+types, the `simple` and `english` configurations, matching and ranking,
+`ts_headline`, generated and trigger-maintained columns, and GIN indexes.
+Nothing has to be installed.
+
+```sql
+CREATE TABLE doc (
+    id serial PRIMARY KEY,
+    title text,
+    body text,
+    search tsvector GENERATED ALWAYS AS (
+        setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+        setweight(to_tsvector('english', coalesce(body, '')), 'B')) STORED
+);
+CREATE INDEX doc_search ON doc USING gin (search);
+
+SELECT id, ts_rank(search, query) AS rank,
+       ts_headline('english', body, query)
+FROM doc, websearch_to_tsquery('english', '"fat cat" or rat -dog') AS query
+WHERE search @@ query
+ORDER BY rank DESC;
+```
+
+## Types
+
+- `tsvector`: sorted distinct lexemes, each with up to 255 positions (1 to
+  16383) weighted `A` to `D`. Text and binary formats, comparison, btree
+  indexes, arrays, `COPY`.
+- `tsquery`: `&`, `|`, `!`, `<->`, `<N>`, prefix `:*` and weights `:ABCD`.
+- `regconfig` and `regdictionary`: the OIDs of configurations and
+  dictionaries, written and read as names.
+
+`default_text_search_config` is `pg_catalog.english`, as on the reference
+server. `to_tsvector(x)` and the other forms without a configuration read it,
+so they are only stable; give the configuration in a generated column or an
+index expression.
+
+## Functions and operators
+
+| Group | Names |
+|---|---|
+| Build | `to_tsvector` (text, `json`, `jsonb`), `array_to_tsvector`, `to_tsquery`, `plainto_tsquery`, `phraseto_tsquery`, `websearch_to_tsquery` |
+| Match | `@@` (`tsvector`, `tsquery`, `text` in all forms) |
+| Combine | `\|\|`, `&&`, `!!`, `<->`, `@>`, `<@`, `tsquery_phrase`, `ts_rewrite` (three arguments) |
+| Change | `setweight`, `strip`, `ts_delete`, `ts_filter`, `unnest`, `tsvector_to_array`, `length`, `numnode`, `querytree` |
+| Rank and show | `ts_rank`, `ts_rank_cd`, `ts_headline` |
+| Inspect | `ts_lexize`, `ts_parse`, `ts_token_type`, `ts_debug`, `ts_stat`, `get_current_ts_config` |
+| Maintain | the triggers `tsvector_update_trigger` and `tsvector_update_trigger_column` |
+
+`ts_headline` takes `MaxWords`, `MinWords`, `ShortWord`, `HighlightAll`,
+`MaxFragments`, `StartSel`, `StopSel` and `FragmentDelimiter`.
+
+## Indexes
+
+GIN `tsvector_ops`, the default GIN class of `tsvector`, indexes a column or
+an expression and serves `@@`. See [indexes](indexes.md#gin).
+
+The index is asked for the lexemes that a matching row must hold: every side
+of `&` and of a phrase, one side of `|`, and every lexeme with a prefix.
+Negation asks for nothing, so a query such as `!cat` reads all of the index.
+The heap recheck then applies the whole query, with its phrases and weights.
+`ts_rank` ordering is a sort, as in PostgreSQL.
+
+## Catalogs
+
+`pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`, `pg_ts_config` and
+`pg_ts_config_map` list the built-in objects with PostgreSQL's OIDs, so
+psql's `\dF` and `\dFd` work.
+
+## Design
+
+- `crates/fts` holds the meaning, with no knowledge of SQL execution: the two
+  types and their formats, the default parser, the `english` Snowball
+  stemmer (written from the published Porter2 algorithm) and stop words,
+  matching, ranking and headlines.
+- `crates/engine/src/search.rs` binds and applies the functions and
+  operators; `search_triggers.rs` the two triggers.
+- `crates/am/src/gin_search.rs` turns a query into the index's clauses.
+- Rows store values in PostgreSQL's binary format under tags 37 (`tsvector`)
+  and 38 (`tsquery`).
+
+The stemmer is compared with PostgreSQL's on 4,523 words
+(`crates/fts/src/fixtures.rs`).
+
+## Limits and differences
+
+- Only the `simple` and `english` configurations, the `default` parser and
+  the `simple` and `english_stem` dictionaries exist. PostgreSQL's other
+  languages (`arabic` to `yiddish`) raise `42704`.
+- `CREATE`, `ALTER` and `DROP TEXT SEARCH ...` raise `0A000`, so there are no
+  user configurations or dictionaries, and `unaccent` can't be put in front
+  of a stemmer.
+- There is no GiST class for `tsvector` or `tsquery` (`0A000`), and no btree
+  class for `regconfig` beyond that of its OID.
+- `ts_headline` of `json` and `jsonb` documents and the two-argument form of
+  `ts_rewrite` are not implemented, nor are `json_to_tsvector` and
+  `jsonb_to_tsvector`.
+- Of the templates, only `simple` and `snowball` exist (no `ispell`, `synonym`
+  or `thesaurus`), and the parser's support functions have no `(internal)`
+  description in `\dFp+`.
+- Stored expressions and index definitions print `'english'::regconfig` as
+  PostgreSQL does, but the other constants and `coalesce` print as rattleDB
+  prints any expression, without `::text`.
+- The parser follows PostgreSQL on the inputs that were compared. Its rules
+  for URLs, file paths and tags in unusual punctuation may differ.
+- `ts_headline` chooses the same passage as PostgreSQL in the recorded cases.
+  Long documents with many competing passages may differ.
+- A GIN index has no pending list, and `gin_fuzzy_search_limit` isn't
+  supported.

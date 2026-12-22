@@ -35,7 +35,7 @@ fn mutable(b:&Bound,db:literals::Session) -> bool {
             "localtimestamp"|"statement_timestamp"|"transaction_timestamp"|"current_timestamp"|
             "clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|
             "current_user"|"session_user"|"current_schema"|"current_setting"|"random") || crate::signals::volatile(name) ||
-            crate::extensions::mutable(name) ||
+            crate::extensions::mutable(name) || crate::search::mutable(name) ||
             matches!(name.as_str(),"to_char"|"to_date"|"make_timestamptz"|"to_json"|"to_jsonb"|"row_to_json"|"array_to_json") ||
             name=="age" && args.len()==1 || name=="to_timestamp" && args.len()==2 ||
             matches!(name.as_str(),"+"|"-"|"age"|"date_part"|"extract"|"date_trunc") && args.len()==2
