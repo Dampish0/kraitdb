@@ -112,6 +112,21 @@ impl Txn {
 
     pub fn read_view(&self) -> bool { self.snapshot.is_some() }
     pub fn private_writer(&self) -> bool { self.private.enabled }
+
+    /// The root that this reader sees, to keep reading it after later
+    /// statements have taken newer ones. A writer has none, and a private
+    /// writer's root must stay unshared.
+    pub fn root(&self) -> Option<crate::SnapshotGuard> {
+        if self.private.enabled { None } else { self.snapshot.clone() }
+    }
+
+    /// Whether the relation exists for this transaction's reads.
+    pub fn has_relation(&self, rel: u32) -> bool {
+        match &self.snapshot {
+            Some(view) => view.has_relation(rel),
+            None => self.shared().and_then(|db| { let s = db.lock()?; self.resolve(&s, rel) }).is_ok(),
+        }
+    }
     pub fn pending(&self) -> bool { !self.private.edits.is_empty() }
 
     /// Record that a reader attempted a write. Only a writer clears it,

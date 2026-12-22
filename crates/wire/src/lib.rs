@@ -231,6 +231,7 @@ pub enum Frontend {
     CopyData(Vec<u8>),
     CopyDone,
     CopyFail(String),
+    FunctionCall(FunctionCall),
     /// Any other tag.
     Unknown(u8),
 }
@@ -261,7 +262,7 @@ pub fn decode(tag: u8, body: &[u8]) -> Result<Frontend, WireError> {
             }
             Ok(if tag == b'S' { Frontend::Sync } else { Frontend::Flush })
         }
-        b'P' | b'B' | b'E' | b'D' | b'C' | b'd' | b'c' | b'f' => extended::parse(tag, body),
+        b'P' | b'B' | b'E' | b'D' | b'C' | b'd' | b'c' | b'f' | b'F' => extended::parse(tag, body),
         other => Ok(Frontend::Unknown(other)),
     }
 }

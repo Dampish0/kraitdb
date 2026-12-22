@@ -36,6 +36,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 2618|11|pg_rewrite|r|oid:26 rulename:19 ev_class:26 ev_type:18 ev_enabled:18 is_instead:16 ev_qual:194 ev_action:194
 2620|11|pg_trigger|r|oid:26 tgrelid:26 tgparentid:26 tgname:19 tgfoid:26 tgtype:21 tgenabled:18 tgisinternal:16 tgconstrrelid:26 tgconstrindid:26 tgconstraint:26 tgdeferrable:16 tginitdeferred:16 tgnargs:21 tgattr:22 tgargs:17 tgqual:194 tgoldtable:19 tgnewtable:19
 2753|11|pg_opfamily|r|oid:26 opfmethod:26 opfname:19 opfnamespace:26 opfowner:26
+2613|11|pg_largeobject|r|loid:26 pageno:23 data:17
 2995|11|pg_largeobject_metadata|r|oid:26 lomowner:26 lomacl:1034
 3079|11|pg_extension|r|oid:26 extname:19 extowner:26 extnamespace:26 extrelocatable:16 extversion:25 extconfig:1028 extcondition:1009
 3118|11|pg_foreign_table|r|ftrelid:26 ftserver:26 ftoptions:1009
@@ -459,13 +460,33 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 442|hashint8extended|20 20|20|f|i|t|f|hashint8extended
 448|hashtextextended|25 20|20|f|i|t|f|hashtextextended
 450|hashint4|23|23|f|i|t|f|hashint4
+715|lo_create|26|26|f|v|t|f|be_lo_create
+764|lo_import|25|26|f|v|t|f|be_lo_import
+765|lo_export|26 25|23|f|v|t|f|be_lo_export
+767|lo_import|25 26|26|f|v|t|f|be_lo_import_with_oid
 949|hashint8|20|23|f|i|t|f|hashint8
+952|lo_open|26 23|23|f|v|t|f|be_lo_open
+953|lo_close|23|23|f|v|t|f|be_lo_close
+954|loread|23 23|17|f|v|t|f|be_loread
+955|lowrite|23 17|23|f|v|t|f|be_lowrite
+956|lo_lseek|23 23 23|23|f|v|t|f|be_lo_lseek
+957|lo_creat|23|26|f|v|t|f|be_lo_creat
+958|lo_tell|23|23|f|v|t|f|be_lo_tell
+964|lo_unlink|26|23|f|v|t|f|be_lo_unlink
+1004|lo_truncate|23 23|23|f|v|t|f|be_lo_truncate
 1662|pg_get_triggerdef|26|25|f|s|t|f|pg_get_triggerdef
 2098|pg_get_functiondef|26|25|f|s|t|f|pg_get_functiondef
 2162|pg_get_function_arguments|26|25|f|s|t|f|pg_get_function_arguments
 2165|pg_get_function_result|26|25|f|s|t|f|pg_get_function_result
 2232|pg_get_function_identity_arguments|26|25|f|s|t|f|pg_get_function_identity_arguments
 2730|pg_get_triggerdef|26 16|25|f|s|t|f|pg_get_triggerdef_ext
+3170|lo_lseek64|23 20 23|20|f|v|t|f|be_lo_lseek64
+3171|lo_tell64|23|20|f|v|t|f|be_lo_tell64
+3172|lo_truncate64|23 20|23|f|v|t|f|be_lo_truncate64
+3457|lo_from_bytea|26 17|26|f|v|t|f|be_lo_from_bytea
+3458|lo_get|26|17|f|v|t|f|be_lo_get
+3459|lo_get|26 20 23|17|f|v|t|f|be_lo_get_fragment
+3460|lo_put|26 20 17|2278|f|v|t|f|be_lo_put
 3914|int4range_canonical|3904|3904|f|i|t|f|int4range_canonical
 3915|daterange_canonical|3912|3912|f|i|t|f|daterange_canonical
 3922|int4range_subdiff|23 23|701|f|i|t|f|int4range_subdiff

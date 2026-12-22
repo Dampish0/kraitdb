@@ -118,11 +118,13 @@ impl Engine {
 const EFFECTS: &[&str] = &["insert","update","delete","merge","truncate","create","drop","alter",
     "grant","revoke","comment","refresh","lock","share","vacuum","analyze","reindex","cluster",
     "execute","call","do","copy","notify","listen","unlisten","nextval","setval","pg_switch_wal","pg_create_restore_point","pg_promote",
-    "pg_create_physical_replication_slot","pg_drop_replication_slot"];
+    "pg_create_physical_replication_slot","pg_drop_replication_slot",
+    "lo_creat","lo_create","lo_from_bytea","lo_import","lo_put","lo_truncate","lo_truncate64","lo_unlink","lowrite"];
 
 /// Effectful built-in calls that a stored domain expression could make.
 const CALLS: &[&str] = &["nextval","setval","pg_switch_wal","pg_create_restore_point","pg_promote","pg_create_physical_replication_slot",
-    "pg_drop_replication_slot"];
+    "pg_drop_replication_slot",
+    "lo_creat","lo_create","lo_from_bytea","lo_import","lo_put","lo_truncate","lo_truncate64","lo_unlink","lowrite"];
 
 fn words(text: &str) -> Option<BTreeSet<String>> {
     let tokens = sql::lexer::tokenize(text).ok()?;

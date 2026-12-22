@@ -42,7 +42,16 @@ CREATE VIEW knobs_seen WITH (security_barrier = true) AS SELECT id, body FROM kn
 INSERT INTO knobs VALUES (1, 'one', '\\x01'), (2, 'two', NULL);
 INSERT INTO knobs_copy SELECT * FROM knobs;
 """
-CLEAN = b"DROP VIEW public.knobs_seen; DROP TABLE public.knobs, public.knobs_copy; DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
+# pg_dump reads the data through lo_open and loread, and the script writes it with lowrite.
+LARGE = b"""
+SELECT lo_from_bytea(900200, decode(repeat('00ff41', 3000), 'hex'));
+ALTER LARGE OBJECT 900200 OWNER TO dump_owner;
+GRANT SELECT ON LARGE OBJECT 900200 TO dump_reader;
+COMMENT ON LARGE OBJECT 900200 IS 'Dumped object';
+"""
+LARGE_SEEN = b"""SELECT md5(lo_get(oid)), pg_get_userbyid(lomowner), lomacl, obj_description(oid, 'pg_largeobject')
+    FROM pg_largeobject_metadata WHERE oid = 900200;"""
+CLEAN = b"SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid = 900200; DROP VIEW public.knobs_seen; DROP TABLE public.knobs, public.knobs_copy; DROP TABLE public.notes, public.readings; DROP FUNCTION public.note_row(); DROP VIEW public.goods_view; DROP MATERIALIZED VIEW public.goods_saved; DROP TABLE public.shipments, public.directory; DROP TYPE public.location_pair,public.shipping_state; DROP DOMAIN public.item_count; DROP SEQUENCE warehouse.batch_no; DROP TABLE public.orders, public.goods, warehouse.stock; DROP FUNCTION public.price_plus(integer); DROP FUNCTION warehouse.stamp_goods(); DROP SCHEMA warehouse;"
 
 
 def sql(client, script):
@@ -86,6 +95,9 @@ def main():
             sql(client, fixture)
             assert sql(client, b"SELECT rolname,rolcanlogin FROM pg_roles WHERE rolname IN ('dump_reader','dump_owner') ORDER BY 1;") == b"dump_owner|f\ndump_reader|f\n"
         print("pg_dumpall restored two fixture roles on both servers")
+        sql(SOURCE, LARGE)
+        large = sql(SOURCE, LARGE_SEEN)
+        assert b"|dump_owner|" in large and large.endswith(b"|Dumped object\n"), large
         original = checksums(SOURCE)
         for args in (["--schema-only"], []):
             result = subprocess.run(SOURCE + ["pg_dump", *args], stdout=subprocess.PIPE,
@@ -120,10 +132,12 @@ def main():
                         b"WITH (security_barrier='true')", b"WITH LOCAL CHECK OPTION"]:
                 assert ddl in data, (ddl, [line for line in data.splitlines() if b"knobs" in line or b"STORAGE" in line])
             assert (b"COPY public.goods" in data) == (not args)
+            assert (b"lo_create('900200')" in data) == (not args)
             for name, client in [("PostgreSQL", REF), ("rattleDB", DEST)]:
                 sql(client, data)
                 try:
                     assert sql(client, b"SELECT tableowner FROM pg_tables WHERE tablename='goods';") == b"dump_owner\n"
+                    assert sql(client, LARGE_SEEN) == (b"" if args else large)
                     assert sql(client, b"SET ROLE dump_reader; SELECT id FROM goods;") == (b"" if args else b"1\n")
                     assert sql(client, b"""SELECT has_table_privilege('dump_reader','goods_view','SELECT'),
                         has_table_privilege('dump_reader','goods_saved','SELECT'),

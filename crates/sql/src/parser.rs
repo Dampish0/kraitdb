@@ -577,6 +577,7 @@ impl<'a> Parser<'a> {
             }
             "grant" | "revoke" | "reassign" => self.utility(),
             "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default"|"database")) => self.utility(),
+            "alter" if self.keyword_n(1) == Some("large") => self.utility(),
             "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
             "set" | "show" | "reset" => self.setting(),
             "call" => { self.bump(); self.expr().map(Statement::Call) }

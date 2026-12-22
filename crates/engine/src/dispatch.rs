@@ -22,8 +22,10 @@ impl Engine {
         let announced = exclusion::mark(self);
         let opened = self.temporary.cursors.mark();
         let signalled = self.temporary.signals.mark();
+        let descriptors = self.temporary.large.mark();
         // A reader's write denial reruns the statement, fetches and all.
         let positions = if self.tx()?.read_view() { self.temporary.cursors.save() } else { None };
+        let offsets = if self.tx()?.read_view() { self.temporary.large.offsets() } else { Vec::new() };
         if matches!(statement, Statement::Commit | Statement::Rollback) {
             let commit = matches!(statement, Statement::Commit);
             let explicit = self.explicit;
@@ -66,7 +68,11 @@ impl Engine {
             exclusion::rewind(self,announced);
             self.temporary.cursors.rewind(opened);
             self.temporary.signals.rewind(signalled);
-            if self.snapshot_denied() { self.temporary.signals.revert(signalled); }
+            self.temporary.large.rewind(descriptors);
+            if self.snapshot_denied() {
+                self.temporary.signals.revert(signalled);
+                self.temporary.large.restore_offsets(&offsets);
+            }
             if let Some(saved) = positions.filter(|_| self.snapshot_denied()) { self.temporary.cursors.restore(saved); }
         }
         if standalone && !self.explicit {

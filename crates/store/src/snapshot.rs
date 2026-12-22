@@ -542,6 +542,20 @@ impl SnapshotGuard {
     }
 }
 
+impl SnapshotGuard {
+    /// Whether the relation existed when this root was taken.
+    pub fn has_relation(&self, rel: u32) -> bool { self.0.image.sizes.contains_key(&rel) }
+
+    /// One tuple of this root, as `Txn::get` reads a reader's.
+    pub fn read_row(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>,SqlError> { self.get(rel,tid) }
+
+    /// One index range of this root, as `Txn::range` reads a reader's.
+    pub fn read_range<F>(&self, rel: u32, lo: Bound, hi: Bound, dir: Direction, visit: F) -> Result<(),SqlError>
+    where F: FnMut(&[u8],Tid) -> Result<bool,SqlError> {
+        self.range(rel,lo,hi,dir,visit)
+    }
+}
+
 impl Txn {
     /// Build while holding the installer lease. Existing memberships are
     /// updated logically. Newly created heaps and bulk-built indexes need

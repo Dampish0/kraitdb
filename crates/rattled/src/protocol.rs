@@ -13,6 +13,7 @@ const POLL_MS: u64 = 10;
 /// counts as not reading.
 const DELIVERY_SECONDS: u64 = 30;
 mod cursor;
+mod fastpath;
 
 pub(super) enum Failure {
     Sql(SqlError),
@@ -43,7 +44,7 @@ pub(super) fn frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>), Failure> {
             return Err(Failure::End);
         }
     };
-    if !b"QXSHBPDECdcf".contains(&tag) {
+    if !b"QXSHBPDECdcfF".contains(&tag) {
         fatal(stream, "08P01", &format!("invalid frontend message type {}", tag))?;
         return Err(Failure::End);
     }
@@ -699,6 +700,7 @@ impl<'a> Session<'a> {
                 else if self.portals.remove(&name).is_none() { self.batch.cursors().close(&name); }
                 wire::put_empty(out, b'3');
             }
+            Frontend::FunctionCall(call) => self.function_call(stream, out, call)?,
             Frontend::Sync => {
                 self.skip = false;
                 if self.batch.status == b'I' { self.finish(stream,true, out)?; }
@@ -752,7 +754,7 @@ impl<'a> Session<'a> {
                     }
                     if self.batch.status == b'T' { self.batch.status = b'E'; }
                     wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &error, &self.text), error.context.as_deref().or(self.context.as_deref()));
-                    self.skip = tag != b'Q' && tag != b'S';
+                    self.skip = !matches!(tag, b'Q' | b'S' | b'F');
                     true
                 }
                 Err(other) => return Err(other),
@@ -762,7 +764,7 @@ impl<'a> Session<'a> {
             }
             reported = self.batch.settings.clone();
             let mut delivering = false;
-            if tag == b'Q' || tag == b'S' {
+            if matches!(tag, b'Q' | b'S' | b'F') {
                 // Outside a transaction block, what has arrived goes out
                 // before the client hears that the session is ready.
                 if self.batch.status == b'I' { delivering = self.deliver(stream, &mut out)?; }
@@ -771,7 +773,7 @@ impl<'a> Session<'a> {
                 wire::put_ready_for_query(&mut out, self.batch.status);
                 self.ready = true;
             }
-            if failed || matches!(tag, b'Q' | b'S' | b'H') || out.len() >= OUTPUT_LIMIT {
+            if failed || matches!(tag, b'Q' | b'S' | b'H' | b'F') || out.len() >= OUTPUT_LIMIT {
                 if delivering { socket(stream)?.set_write_timeout(Some(Duration::from_secs(DELIVERY_SECONDS)))?; }
                 socket(stream)?.flush_batch(&mut out,false)?;
                 if delivering { socket(stream)?.set_write_timeout(None)?; }

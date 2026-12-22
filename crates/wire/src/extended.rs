@@ -10,6 +10,15 @@ pub struct Binding {
     pub results: Vec<i16>,
 }
 
+/// A call of one function by OID, which libpq's large object functions send.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionCall {
+    pub oid: u32,
+    pub formats: Vec<i16>,
+    pub values: Vec<Option<Vec<u8>>>,
+    pub result: i16,
+}
+
 pub fn format_at(formats: &[i16], i: usize) -> i16 {
     if formats.len() == 1 { formats.first() } else { formats.get(i) }.copied().unwrap_or(0)
 }
@@ -70,6 +79,25 @@ impl Cursor<'_> {
         }
         Ok(Binding { portal, statement, formats, values, results: self.formats()? })
     }
+
+    fn call(&mut self) -> Result<FunctionCall, WireError> {
+        let oid = self.int()?;
+        let formats = self.formats()?;
+        let count = self.word()? as usize;
+        if formats.len() > 1 && formats.len() != count {
+            return Err(WireError::protocol(&format!("function call message contains {} argument formats but {} arguments", formats.len(), count)));
+        }
+        let mut values = Vec::new();
+        for _ in 0..count {
+            let n = self.int()? as i32;
+            values.push(match n {
+                -1 => None,
+                0.. => Some(self.take(n as usize)?.to_vec()),
+                _ => return Err(WireError::protocol(&format!("invalid argument size {} in function call message", n))),
+            });
+        }
+        Ok(FunctionCall { oid, formats, values, result: self.word()? as i16 })
+    }
 }
 
 pub(super) fn parse(tag: u8, body: &[u8]) -> Result<Frontend, WireError> {
@@ -83,6 +111,7 @@ pub(super) fn parse(tag: u8, body: &[u8]) -> Result<Frontend, WireError> {
             Frontend::Parse(name, text, types)
         }
         b'B' => Frontend::Bind(c.bind()?),
+        b'F' => Frontend::FunctionCall(c.call()?),
         b'D' | b'C' => {
             let statement = match c.take(1)? {
                 b"S" => true,
@@ -121,6 +150,19 @@ pub fn put_copy_response(out: &mut Vec<u8>, input: bool, columns: usize) {
     out.push(0);
     out.extend_from_slice(&count_i16(columns).to_be_bytes());
     for _ in 0..columns { out.extend_from_slice(&[0, 0]); }
+    end(out, start);
+}
+
+/// FunctionCallResponse: the result's bytes, or null.
+pub fn put_function_response(out: &mut Vec<u8>, value: Option<&[u8]>) {
+    let start = begin(out, b'V');
+    match value {
+        Some(bytes) => {
+            out.extend_from_slice(&length_i32(bytes.len()).to_be_bytes());
+            out.extend_from_slice(bytes);
+        }
+        None => out.extend_from_slice(&(-1i32).to_be_bytes()),
+    }
     end(out, start);
 }
 

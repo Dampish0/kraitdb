@@ -394,6 +394,9 @@ impl Engine {
         let policy = self.row_filter(table,op,false)?;
         let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
         let calls = calls || policy.iter().chain(&read).any(|f| f.can_call());
+        // Only a call can write through the transaction that a scan reads.
+        let calls = calls && (!self.objects.functions.is_empty() || filter.as_ref().map_or(false, Bound::writes_large)
+            || assignments.map_or(false, |a| a.iter().any(|(_,b)| b.writes_large())));
         let system = if system_columns::carried(table,target.system_columns) { target.system_columns } else { 0 };
         // The target's row as the statement's expressions read it.
         let read_row = |old: &Row, part: &Table, tid: Option<store::Tid>| -> Result<Row,SqlError> {

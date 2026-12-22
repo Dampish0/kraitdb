@@ -33,6 +33,7 @@ pub enum Target {
     Collation(String),
     EventTrigger(String),
     Statistics(String),
+    LargeObject(u32),
     /// A kind that isn't stored here.
     Unsupported(String),
 }
@@ -114,7 +115,11 @@ impl Cursor<'_> {
                 Target::EventTrigger(self.id()?)
             }
             "statistics" => Target::Statistics(self.object()?),
-            "access" | "conversion" | "foreign" | "language" | "large" | "publication" | "rule"
+            "large" => {
+                self.need("object")?;
+                Target::LargeObject(self.large_object_id()?)
+            }
+            "access" | "conversion" | "foreign" | "language" | "publication" | "rule"
             | "server" | "subscription" | "tablespace" | "text" | "transform"
             | "procedural" => {
                 self.until(&["is"]);
