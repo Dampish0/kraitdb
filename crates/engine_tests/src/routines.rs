@@ -56,8 +56,9 @@ fn range_types_survive_a_restart() {
     assert!(row(&mut db, "select r, m, x, d from t") == "[1,5)|{[1,2),[3,4)}|{\"[sad,happy]\"}|[1,2)");
     run(&mut db, "insert into t(id, r) values (7, '[2,3)')").unwrap();
     assert!(row(&mut db, "select d from t where id = 7") == "[1,2)");
-    // No duplicate key here: undoing one through the bare `Engine` fails in
-    // the store wherever a user type exists, an enum as much as a range.
+    // Undoing the row needs the index's keys, which are of a user's type.
+    assert!(run(&mut db, "insert into t(id, r) values (8, '[1,5)')").err().map_or(false, |e| e.code == "23505"));
+    assert!(row(&mut db, "select count(*) from t") == "2");
     assert!(run(&mut db, "insert into t(id, r) values (9, '[1,500)')").err().map_or(false, |e| e.code == "23514"));
     assert!(row(&mut db, "select count(*) from pg_range where rngtypid::regtype::text in ('s.fr', 'moodrange')") == "2");
     run(&mut db, "drop table t; drop type s.fr; drop type mood cascade").unwrap();

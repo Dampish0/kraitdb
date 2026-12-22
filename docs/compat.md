@@ -84,6 +84,7 @@ Known differences, kept out of those files:
 | A constructor of a range type made by CREATE TYPE in a generated column, an index expression or predicate, or a domain's default or check | accepted | 42883 |
 | Dropping a `subtype_diff` function that a range type names | refused: 2BP01 | dropped; pg_range keeps no reference |
 | GiST and SP-GiST over the [geometric types](geometry.md), and exclusion constraints over them | index, KNN ordering | 0A000 |
+| `UPDATE ... SET p[0] = 9`, one coordinate or corner of a geometric value | changes it | 0A000 |
 | `IS DISTINCT FROM`, `GREATEST`, `NULLIF` and array equality over geometric values | 42883 | accepted |
 | Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
 | Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
