@@ -420,6 +420,12 @@ impl Settings {
     /// Outlives the statement, as what `begin` sets does.
     pub fn set_deferrable(&mut self) { self.change("transaction_deferrable","on"); }
 
+    /// Take over from the transaction that this one chains to.
+    pub fn resume(&mut self, read_only: bool, deferrable: bool) {
+        self.change("transaction_read_only",if read_only { "on" } else { "off" });
+        self.change("transaction_deferrable",if deferrable { "on" } else { "off" });
+    }
+
     /// The isolation level, and whether read only and deferrable, of the
     /// transaction, for `AND CHAIN`.
     pub fn characteristics(&self) -> (String,bool,bool) {

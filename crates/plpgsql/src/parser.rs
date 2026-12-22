@@ -60,8 +60,10 @@ impl<'a> Cursor<'a> {
 
     pub fn bad(&self) -> SqlError {
         let s = self.part(self.i, self.i.saturating_add(1));
-        if s.is_empty() { err("42601", "syntax error at end of input") }
-        else { err("42601", &format!("syntax error at or near \"{}\"", s)) }
+        let mut e = if s.is_empty() { err("42601", "syntax error at end of input") }
+            else { err("42601", &format!("syntax error at or near \"{}\"", s)) };
+        e.position = Some(self.at(self.i));
+        e
     }
 
     pub fn need(&mut self, s: &str) -> Result<()> {
@@ -183,6 +185,10 @@ pub(super) enum Op {
     Close(String),
     Raise(String),
     Assert(String, String),
+    /// `COMMIT` or, with false, `ROLLBACK`; then whether it has `AND CHAIN`.
+    End(bool, bool),
+    /// `CALL` or a nested `DO`, as text.
+    Call(String),
     Null,
 }
 
@@ -199,6 +205,8 @@ impl Cursor<'_> {
     fn body(&mut self, depth: usize) -> Result<Body> {
         let mut body = Vec::new();
         while !matches!(self.word(0), "end" | "else" | "elsif" | "elseif" | "exception" | "when" | "") {
+            // There is no empty statement.
+            if self.word(0) == ";" { return Err(self.bad()); }
             body.push(self.statement(depth)?);
             self.need(";")?;
         }
@@ -394,6 +402,17 @@ impl Cursor<'_> {
                     _ => self.fetch_statement(),
                 }
             }
+            "commit" | "rollback" if !matches!(self.word(1), ":" | "=" | "[" | ".") => {
+                let commit = self.eat("commit");
+                if !commit { self.bump(); }
+                let mut chain = false;
+                if self.eat("and") {
+                    chain = !self.eat("no");
+                    self.need("chain")?;
+                }
+                Ok(Op::End(commit, chain))
+            }
+            "call" | "do" if !matches!(self.word(1), ":" | "=" | "[" | ".") => Ok(Op::Call(self.until(&[";"]))),
             _ if matches!(self.word(1), ":" | "=" | "." | "[") => {
                 let target = self.qualified()?;
                 let mut subs = Vec::new();

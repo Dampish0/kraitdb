@@ -33,12 +33,14 @@ mod named;
 mod rows;
 mod temporary;
 pub use temporary::Temporary;
+pub use procedures::Turn;
 mod roles;
 mod databases;
 pub use roles::{Admission, DatabaseTarget};
 mod grants;
 mod policies;
 mod functions_user;
+mod procedures;
 mod trigger;
 use std::cell::{RefCell, Ref};
 pub use functions_user::{Plans, SESSION_STACK};
@@ -187,6 +189,10 @@ pub struct Engine {
     tx_start: i64,
     stmt_start: i64,
     temporary: Temporary,
+    /// Temporary state that a called routine changed (see `take_back`).
+    returned: RefCell<Option<temporary::Returned>>,
+    /// The count of `Runtime::edits` that the definitions here include.
+    edits: usize,
     view_depth: std::cell::Cell<usize>,
     view_role: std::cell::Cell<Option<u32>>,
     defining_view: std::cell::Cell<bool>,

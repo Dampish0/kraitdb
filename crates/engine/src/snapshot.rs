@@ -107,6 +107,7 @@ impl Engine {
         self.mount(&local);
         self.temporary = local;
         self.restore_counters();
+        self.current();
         self.stale = false;
         self.changed_catalog = false;
     }

@@ -83,6 +83,13 @@ with connect() as c:
     c._send(b'Q', b'do $$ begin loop null; end loop; end $$\0')
     ended(c, *TRANSACTION, 0.05)
 
+# Each transaction of a procedure or DO block has its own time.
+with connect() as c:
+    ok(c.query("set transaction_timeout = '300ms'"))
+    ok(c.query('do $$ begin for i in 1..4 loop perform pg_sleep(0.12); commit; end loop; end $$'))
+    c._send(b'Q', b'do $$ begin commit; loop null; end loop; end $$\0')
+    ended(c, *TRANSACTION, 0.2)
+
 # Set inside a transaction it starts then, and 0 stops it. A shorter
 # statement_timeout only cancels the statement.
 with connect() as c:

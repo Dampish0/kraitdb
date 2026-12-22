@@ -148,6 +148,11 @@ when the statement runs, without a position.
 variable gives 42704 `cursor variable "c" is null`, where PostgreSQL says
 `no value found for parameter N`.
 
+## Transactions in procedures
+
+Procedures and `DO` blocks may `COMMIT` and `ROLLBACK`; see
+[transactions in procedures](procedures.md).
+
 ## Engine interface and rollback
 
 The plpgsql crate parses the control structure with the SQL lexer.
@@ -266,8 +271,7 @@ and tags.
 * Not supported: `RETURNS SETOF record` called with a column definition list,
   named notation for built-in functions, and the field
   names of a multi-OUT row that has passed through a subquery (42809).
-* Procedure transaction control returns 0A000. No constraint triggers and no
-  `login` event triggers.
+* No constraint triggers and no `login` event triggers.
 * A record variable's pg_typeof is `record`. `VALUES (NEW.*)` expands, with
   the fields' names where PostgreSQL has `column1`, and `t.f` doesn't call
   `f(t)`. No lateral table functions or full

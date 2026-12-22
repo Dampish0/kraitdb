@@ -66,7 +66,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [partitioned tables](docs/partitioning.md), [several databases per cluster](docs/databases.md) |
 | **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md), [network addresses](docs/net.md) |
 | **Indexes** | [B-tree, hash, GIN and GiST](docs/indexes.md), with partial, expression and exclusion support |
-| **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers |
+| **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers; [COMMIT and ROLLBACK](docs/procedures.md) in procedures and `DO` |
 | **Transactions** | [MVCC with true `SERIALIZABLE`](docs/mvcc.md), [row locks](docs/locks.md), savepoints and deadlock detection |
 | **Durability** | [Write-ahead log](docs/wal.md) with crash recovery, [archiving and point-in-time recovery](docs/backup.md) |
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |

@@ -86,8 +86,33 @@ pub struct Rows {
     pub count: usize,
 }
 
+/// What a statement runs inside of, where that restricts COMMIT and ROLLBACK.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Nest {
+    /// A block with exception handlers.
+    Subtransaction,
+    /// A loop over the rows of a query that writes.
+    WritingLoop,
+}
+
 pub trait Spi {
     type Mark;
+    /// `COMMIT` or `ROLLBACK`, and begin the next transaction. With `chain`
+    /// it has the characteristics of the last one.
+    fn turn(&mut self, _commit: bool, _chain: bool) -> Result<()> {
+        Err(err("2D000", "invalid transaction termination"))
+    }
+    /// Run `CALL` or `DO`. Besides the row of output parameters, it returns
+    /// the variable that each of them goes to.
+    fn call(&mut self, sql: &str, vars: &[Var]) -> Result<(Rows, Vec<String>)>;
+    /// Code enters or leaves `what`. Every entry is left, also on errors.
+    fn nest(&mut self, _what: Nest, _enter: bool) {}
+    /// A loop over the cursor `name` starts or ends. Until it ends, the
+    /// cursor outlives the transaction.
+    fn pin(&mut self, _name: &str, _on: bool) {}
+    /// A loop over a query opens a cursor without a name. Only the number in
+    /// the names of later ones shows it.
+    fn portal(&mut self) {}
     fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
     fn declare(&self, name: &str, spec: &str) -> Result<Var>;
     /// Assign a whole row to a variable that has fields.

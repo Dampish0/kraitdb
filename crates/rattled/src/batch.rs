@@ -401,6 +401,17 @@ impl<'a> Batch<'a> {
         Ok(db)
     }
 
+    /// Hand the engine to a statement that may end its transactions. It has to
+    /// come back before anything else here is used.
+    pub fn lend(&mut self) -> Result<Engine, SqlError> {
+        self.acquire()?;
+        self.db.take().ok_or_else(missing)
+    }
+
+    pub fn lent(&self) -> bool { self.db.is_none() }
+
+    pub fn give_back(&mut self, db: Engine) { self.db = Some(db); }
+
     pub fn failed_build(&mut self) -> Option<SqlError> { self.db.as_mut().and_then(Engine::take_failed_build) }
 
     pub fn rollback_copy(&mut self, target: &engine::CopyTarget) -> Result<(), SqlError> {

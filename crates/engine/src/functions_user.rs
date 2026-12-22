@@ -565,11 +565,11 @@ impl Engine {
             Utility::Create(f) => self.create_routine(f, src),
             Utility::Drop(proc_, missing, targets, cascade) => self.drop_routine(proc_, missing, targets, cascade),
             Utility::Do(body) => {
-                let program = plpgsql::parse(&body)?;
+                let program = procedures::program(&body, src)?;
                 let marker = 0u8;
                 let saved = self.stack;
                 self.stack = saved.enter(&marker)?;
-                let result = plpgsql::execute(self, &program, Vec::new(), &Routine::default(), "inline_code_block");
+                let result = procedures::block(self, &program, None, Default::default());
                 self.stack = saved;
                 result?;
                 Ok(QueryResult::command("DO".to_string()))
@@ -866,7 +866,7 @@ impl Engine {
         Ok(None)
     }
 
-    fn procedure(&self, e: &sql::Expr) -> Result<Bound, SqlError> {
+    pub(super) fn procedure(&self, e: &sql::Expr) -> Result<Bound, SqlError> {
         if let ExprKind::Function { name, args, .. } = &e.kind {
             let mut binder = Binder::query(self,None,"CALL");
             let mut values = Vec::new();
@@ -949,14 +949,20 @@ impl Engine {
     }
 
     pub(super) fn function_rows(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value]) -> Result<Vec<Row>, SqlError> {
+        let (id, vals, types) = self.call_arguments(exec,b,row,aggs)?;
+        self.invoke(id, vals, types, Vec::new())
+    }
+
+    /// The routine that `b` calls, once its use is allowed, and the values
+    /// and types of its arguments.
+    pub(super) fn call_arguments(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value]) -> Result<(u32,Row,Vec<Type>), SqlError> {
         let (id, args) = match &b.kind { Kind::User(id,args) => (*id,args), _ => return Err(invalid()) };
         let f = self.objects.functions.get(&id).ok_or_else(invalid)?;
         self.require(id,if f.procedure {"procedure"} else {"function"},&f.name,"execute")?;
         if f.trigger || f.event { return Err(SqlError::new("0A000","trigger functions can only be called as triggers".to_string())); }
         let mut vals = Vec::new();
         for arg in args { vals.push(eval(exec,arg,row,aggs)?); }
-        let types = args.iter().map(|a| a.ty).collect();
-        self.invoke(id, vals, types, Vec::new())
+        Ok((id, vals, args.iter().map(|a| a.ty).collect()))
     }
 
     /// Relinquish the writer during the call, including on errors. The frame
@@ -974,25 +980,11 @@ impl Engine {
         let marker = 0u8;
         let stack = self.stack.enter(&marker)?;
         self.check_cancel()?;
-        let mut child = self.schema().0;
-        child.settings = self.settings.frame();
-        child.settings.forget_touched();
-        child.tx_start = self.tx_start;
-        child.stmt_start = self.stmt_start;
-        child.store = self.store.clone();
-        child.replication = self.replication.clone();
-        child.admin = self.admin;
-        child.cancel = self.cancel.clone();
-        child.stack = stack;
+        let mut child = self.callee(stack);
         child.transitions = transitions;
-        child.event = self.event.clone();
-        child.runtime = self.runtime.clone();
-        child.plans = self.plans.clone();
-        child.temporary.cursors = self.temporary.cursors.clone();
-        child.temporary.signals = self.temporary.signals.clone();
         let mut slot = self.batch.try_borrow_mut().map_err(|_| no_transaction())?;
         *child.batch.get_mut() = slot.take();
-        let result = child.invoke_inner(id,values,types,extra);
+        let result = child.refresh().and_then(|_| child.invoke_inner(id,values,types,extra,None,Default::default()));
         *slot = child.batch.get_mut().take();
         if result.is_ok() {
             child.settings.settle();
@@ -1003,8 +995,31 @@ impl Engine {
                 (kept,identity)
             });
             self.settings.adopt(&child.settings,&kept,identity);
+            self.take_back(&child);
         }
         result
+    }
+
+    /// The engine that a called routine runs in, still without a transaction.
+    pub(super) fn callee(&self, stack: CallStack) -> Engine {
+        let mut child = self.schema().0;
+        child.settings = self.settings.frame();
+        child.settings.forget_touched();
+        child.tx_start = self.tx_start;
+        child.stmt_start = self.stmt_start;
+        child.store = self.store.clone();
+        child.replication = self.replication.clone();
+        child.admin = self.admin;
+        child.cancel = self.cancel.clone();
+        child.stack = stack;
+        child.event = self.event.clone();
+        child.runtime = self.runtime.clone();
+        child.edits = self.edits;
+        child.plans = self.plans.clone();
+        child.temporary.cursors = self.temporary.cursors.clone();
+        child.temporary.signals = self.temporary.signals.clone();
+        self.hand_over(&mut child);
+        child
     }
 
     fn routine_relation(&self,n:&mut QualifiedName) -> Result<(),SqlError> {
@@ -1154,7 +1169,8 @@ impl Engine {
         Ok(())
     }
 
-    fn invoke_inner(&mut self, id: u32, values: Row, types: Vec<Type>, mut extra: Vec<Var>) -> Result<Vec<Row>, SqlError> {
+    pub(super) fn invoke_inner(&mut self, id: u32, values: Row, types: Vec<Type>, mut extra: Vec<Var>,
+        turn: Option<&mut dyn procedures::Turn>, guard: procedures::Guard) -> Result<Vec<Row>, SqlError> {
         let mut f = self.objects.functions.get(&id).cloned().ok_or_else(invalid)?;
         if polymorphic::is(&f) { f = Arc::new(self.instance(&f,&types)?); }
         let mut args = Vec::new();
@@ -1202,7 +1218,7 @@ impl Engine {
             None => Arc::new(plpgsql::parse(&f.body)?),
         };
         let signature = self.signature(&f.name,&f.args);
-        let rows = plpgsql::execute(self,&program,args,&f,&signature)?;
+        let rows = plpgsql::execute(&mut procedures::Session::new(self,turn,guard),&program,args,&f,&signature)?;
         self.check_results(&f,&rows).map_err(|mut e| {
             e.context = Some(format!("PL/pgSQL function {} while casting return value to function's return type",signature));
             e
@@ -1227,6 +1243,8 @@ enum Prepared {
 #[derive(Clone, Default)]
 pub(super) struct Runtime {
     generation: Arc<AtomicUsize>,
+    /// Counts the changes of definitions, whichever frame makes them.
+    edits: Arc<AtomicUsize>,
     changed: Arc<std::sync::atomic::AtomicBool>,
     notices: Arc<Mutex<Vec<Notice>>>,
 }
@@ -1256,7 +1274,28 @@ impl Engine {
         self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"WARNING",error });
     }
 
+    /// This engine is about to change its definitions.
     pub(super) fn invalidate(&mut self) {
+        let before = self.runtime.edits.fetch_add(1,Order::Relaxed);
+        // What a called routine changed is still to be loaded.
+        if self.edits == before { self.edits = before.wrapping_add(1); }
+        self.forget_plans();
+    }
+
+    /// The definitions are those of the transaction now.
+    pub(super) fn current(&mut self) {
+        self.edits = self.runtime.edits.load(Order::Relaxed);
+        self.forget_plans();
+    }
+
+    /// See the changes of definitions made by the routines called so far.
+    pub(super) fn refresh(&mut self) -> Result<(),SqlError> {
+        self.absorb();
+        if self.edits == self.runtime.edits.load(Order::Relaxed) { return Ok(()); }
+        self.reload_transaction()
+    }
+
+    fn forget_plans(&mut self) {
         self.changed_catalog=true;
         self.runtime.generation.fetch_add(1,Order::Relaxed);
         if self.stack.base.is_some() { self.runtime.changed.store(true, Order::Relaxed); }
@@ -1294,7 +1333,10 @@ impl Engine {
             Statement::Select(s) => return self.spi_select(&self.plan(s,None,None)?),
             Statement::Savepoint(_) | Statement::RollbackTo(_) | Statement::Release(_) |
             Statement::Commit | Statement::Rollback | Statement::Chain(_) | Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite =>
-                return Err(SqlError::new("0A000", "transaction control in procedures is not supported".to_string())),
+                return Err(SqlError::new("0A000", match procedures::control(stmt) {
+                    Some(tag) if self.sql_arguments => format!("{} is not allowed in an SQL function",tag),
+                    _ => "unsupported transaction command in PL/pgSQL".to_string(),
+                })),
             _ => {}
         }
         let result = self.run(stmt)?;
@@ -1351,6 +1393,9 @@ impl Engine {
             let mut last = Rows::default();
             let mut statements = sql::parse(text)?.into_iter().peekable();
             while let Some(stmt) = statements.next() {
+                if dynamic && procedures::control(&stmt).is_some() {
+                    return Err(SqlError::new("0A000", "EXECUTE of transaction commands is not implemented".to_string()));
+                }
                 if statements.peek().is_some() || dynamic {
                     last = self.spi_statement(&stmt)?;
                     continue;
@@ -1386,15 +1431,21 @@ impl Engine {
 }
 
 impl Spi for Engine {
+    fn portal(&mut self) { self.temporary.cursors.count_unnamed(); }
+
     type Mark = (store::Mark, Settings, (Option<u64>,u64), (u64, signals::Mark));
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
-        let result = self.spi_query(text,vars,dynamic);
+        let result = self.spi_query(text,vars,dynamic).and_then(|rows| self.refresh().map(|_| rows));
         if result.is_ok() { self.settings.settle(); } else { self.settings.discard_live(); }
         self.params = saved;
         self.locals = names;
         result
+    }
+
+    fn call(&mut self, text: &str, vars: &[Var]) -> Result<(Rows, Vec<String>), SqlError> {
+        procedures::Session::new(self,None,Default::default()).call(text,vars)
     }
 
     fn open(&mut self, name: Option<&str>, text: &str, vars: &[Var], dynamic: bool, scroll: Option<bool>) -> Result<String, SqlError> {
