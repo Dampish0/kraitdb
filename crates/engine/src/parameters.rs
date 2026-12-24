@@ -193,7 +193,8 @@ fn large(db: &Engine, ty: Type) -> bool {
 
 impl Engine {
     fn stored_label(&self, c: &ColumnDef) -> String {
-        self.type_label(c.domain).filter(|_| c.domain != 0).unwrap_or_else(|| self.type_name(c.ty))
+        builtin_domains::full_label(c.domain,c.ty.element().is_some())
+            .or_else(|| self.type_label(c.domain).filter(|_| c.domain != 0)).unwrap_or_else(|| self.type_name(c.ty))
     }
 
     fn set_storage(&self, c: &mut ColumnDef, word: &str) -> Result<(),SqlError> {

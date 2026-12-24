@@ -118,6 +118,32 @@ Dropping a type, domain or table follows the
 domains, columns and composite fields that use it are reported, and CASCADE
 removes them.
 
+## Object identifier types
+
+`oid`, `name`, `regclass`, `regtype`, `regproc`, `regprocedure`, `regrole`,
+`regnamespace`, `oid[]` and `name[]` (and the other arrays of these) work as
+types of columns, function arguments and results, PL/pgSQL variables and
+casts:
+
+    CREATE TABLE lob(id oid PRIMARY KEY, label name, owner regrole);
+    INSERT INTO lob VALUES (16400, 'first', current_user);
+
+They are built-in domains: an `oid` or `reg*` value is stored as a `bigint`
+and a `name` as `text`, while the column carries the type's own OID, which the
+wire, the catalogs and `pg_dump` show. Input follows PostgreSQL: `oid` text
+has 32 bits and a negative number wraps (22003 outside), a `name` is cut to
+63 bytes, and a `reg*` value is a name or a number (42P01, 42704, 42883).
+`oid` orders unsigned.
+
+Because the value is a `bigint` or `text`, some things differ from PostgreSQL:
+
+- arithmetic and `sum` on an `oid` work (PostgreSQL: 42883);
+- a field of a composite type, `(row).field`, is reported as `bigint` or
+  `text`;
+- a domain over one of these types has the input rules and the wire type of
+  `bigint` or `text`;
+- `RAISE` prints a `reg*` variable as its number.
+
 ## Comments
 
 `COMMENT ON` works for tables, views, materialized views, indexes,

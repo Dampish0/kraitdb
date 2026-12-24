@@ -9,7 +9,7 @@ use plpgsql::{Argument, Declared, Routine, TypePin, Var};
 /// values are those of the base type.
 pub(super) fn declared_oid(ty: Type, d: &Declared) -> u32 {
     if d.poly != 0 { return d.poly; }
-    if d.domain == 0 { ty.oid() } else { d.domain.saturating_add(u32::from(d.array)) }
+    if d.domain == 0 { ty.oid() } else { builtin_domains::wire_oid_or_next(d.domain,d.array) }
 }
 
 /// What identifies an overload.
@@ -138,7 +138,8 @@ impl Engine {
                 let suffix = if d.array || copied && ty.element().is_some() { "[]" } else { "" };
                 edits.insert(d.span.0, (d.span.1, format!("{}{}", pin.write(), suffix)));
             } else if copied {
-                edits.insert(d.span.0, (d.span.1, ty.name().to_string()));
+                let text = builtin_domains::full_label(d.domain,ty.element().is_some()).unwrap_or_else(|| ty.name().to_string());
+                edits.insert(d.span.0, (d.span.1, text));
             }
             d.name.clear();
         }
@@ -150,7 +151,7 @@ impl Engine {
         if d.poly != 0 { return plpgsql::polymorphic_name(d.poly).to_string(); }
         if d.domain == 0 { return self.type_name(ty); }
         let name = self.type_name(Type::Named(d.domain));
-        if d.array { format!("{}[]", name) } else { name }
+        if d.array || builtin_domains::is(d.domain) && ty.element().is_some() { format!("{}[]", name) } else { name }
     }
 
     pub(super) fn argument_labels(&self, args: &[Argument]) -> Vec<String> {

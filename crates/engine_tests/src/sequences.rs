@@ -86,3 +86,17 @@ fn broken_default_still_opens() {
     ok(&mut db, "alter table t alter a drop default; insert into t(k) values (2)");
     assert!(ok(&mut db, "select * from t") == vec!["2|NULL"]);
 }
+
+#[test]
+fn builtin_domain_columns_survive_restart() {
+    let mut db = open("builtin_domains");
+    ok(&mut db, "create table t(id oid primary key, n name, r regclass, a oid[], b name[])");
+    ok(&mut db, "insert into t values ('4294967295', 'first', 't', '{1,2}', '{x,y}'), (7, 'second', 'pg_class', null, null)");
+    drop(db);
+    let mut db = open("builtin_domains");
+    assert!(ok(&mut db, "select id, n, r, a, b from t order by id")
+        == vec!["7|second|pg_class|NULL|NULL", "4294967295|first|t|{1,2}|{x,y}"]);
+    assert!(refused(&mut db, "insert into t(id) values (4294967296)").0 == "22003");
+    assert!(ok(&mut db, "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 't'::regclass and attnum > 0 order by attnum")
+        == vec!["oid", "name", "regclass", "oid[]", "name[]"]);
+}

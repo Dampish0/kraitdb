@@ -375,6 +375,7 @@ impl Engine {
 
     pub(super) fn expression_type(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
         if let Some((ty,m))=self.plain_type(t) { return Ok((ty,m,0)); }
+        if builtin_domains::lookup(&t.name).is_some() { return self.resolve_column(t); }
         if self.named(&t.name).is_none() {
             if let Some(id) = self.relation_type(&t.name) {
                 return Ok((if t.dimensions>0 { Type::Array(id) } else { Type::Named(id) },None,0));
@@ -394,6 +395,9 @@ impl Engine {
     }
 
     pub(super) fn resolve_column(&self,t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+        if let Some((id,array)) = builtin_domains::lookup(&t.name) {
+            return Ok((builtin_domains::base(id,array || t.dimensions > 0),None,id));
+        }
         if let Some((ty,m)) = self.plain_type(t) { return Ok((ty,m,0)); }
         if let Some((id,n)) = self.named(&t.name) {
             if let Data::Domain(d) = &n.kind {
@@ -714,6 +718,10 @@ impl Engine {
 
     pub(super) fn check_domain(&self,id: u32,v: &Value) -> Result<(),SqlError> {
         if id == 0 { return Ok(()); }
+        if builtin_domains::is(id) {
+            // Input converts, so this only stops what came another way.
+            return self.builtin_value(id,matches!(v,Value::Array(..)),v).map(drop);
+        }
         let chain = self.domain_chain(id);
         if let (Value::Array(_,a),Some((_,_,base))) = (v,chain.first()) {
             // An array of the domain: each element holds its constraints.

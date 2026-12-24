@@ -122,7 +122,7 @@ fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,defi
             _ => b.coerce_implicit(a,json)?,
         });
     }
-    let columns = record.iter().map(|f| join::Slot { wire: None, name: f.name.clone(), table: alias.to_string(), ty: f.ty,
+    let columns = record.iter().map(|f| join::Slot { wire: crate::builtin_domains::column_wire(f.domain,f.ty), name: f.name.clone(), table: alias.to_string(), ty: f.ty,
         typmod: f.modifier.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(4)).unwrap_or(-1), origin: None,
     }).collect();
     Ok((Function { pos,name: name.to_string(),args,user:None,record,table:None },columns))

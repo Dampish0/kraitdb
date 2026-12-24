@@ -6,17 +6,53 @@ use system::quote;
 use Value::{Int8 as L,Int4 as I,Bool as B,Null as N,Text as S};
 
 pub(super) fn cast_alias(name: &str) -> Option<(Type,u32)> {
-    Some(match name {
-        "oid[]" => (Type::Array(20),1028),
-        "oid" => (Type::Int8,26), "regclass" => (Type::Int8,2205),
-        "regtype" => (Type::Int8,2206), "regproc" => (Type::Int8,24),
-        "regprocedure" => (Type::Int8,2202), "regoperator" => (Type::Int8,2204),
-        "regrole" => (Type::Int8,4096), "regnamespace" => (Type::Int8,4089), "name" => (Type::Text,19),
-        _ => return None,
-    })
+    if name == "regoperator" { return Some((Type::Int8,2204)); }
+    let (id,array) = builtin_domains::lookup(name)?;
+    Some((builtin_domains::base(id,array),builtin_domains::wire_oid(id,array)))
+}
+
+/// The type of a `CASE`, `COALESCE`, `GREATEST` or `LEAST` whose branches are all one of the
+/// built-in domains. NULL says nothing, a number beside an `oid` is one and
+/// a string beside a `name` is one.
+fn agreed<'a>(branches: impl Iterator<Item = &'a Bound>) -> Option<(u32,i16)> {
+    let mut found = None;
+    let (mut number,mut string) = (false,false);
+    for b in branches {
+        if matches!(b.kind,Kind::Const(N)) { continue; }
+        let oid = b.wire().or_else(|| wire(b).map(|w| w.0)).filter(|&o| builtin_domains::is_wire(o));
+        match oid {
+            Some(oid) if found.map_or(true,|f| f == oid) => found = Some(oid),
+            // A literal, which the common type may have widened.
+            None => match unwidened(b) {
+                Kind::Const(I(_) | L(_)) => number = true,
+                Kind::Const(S(_)) => string = true,
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    // A number can't be a `name`, and only a `name` takes a string.
+    found.filter(|&oid| if builtin_domains::of_wire(oid) == Some((19,false)) { !number } else { !string })
+        .map(|oid| (oid,builtin_domains::size(oid)))
+}
+
+fn unwidened(b: &Bound) -> &Kind {
+    match &b.kind { Kind::Cast { operand,.. } => &operand.kind,kind => kind }
 }
 
 pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
+    // An element of an array of `oid` or the like is one.
+    if let Kind::Call(name,args) = &b.kind {
+        if name.starts_with("#ext#get") && b.ty.element().is_none() {
+            let (id,array) = builtin_domains::of_wire(args.first()?.wire()?)?;
+            return array.then(|| (id,builtin_domains::size(id)));
+        }
+    }
+    match &b.kind {
+        Kind::Case { whens,else_result } => return agreed(whens.iter().map(|w| &w.1).chain(else_result.as_deref())),
+        Kind::Coalesce(args) | Kind::Extreme { args,.. } => return agreed(args.iter()),
+        _ => {}
+    }
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };
     Some(match name {
         "pg_get_userbyid"|"current_user"|"current_role"|"user"|"session_user"|"current_database"|
@@ -28,7 +64,10 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "pg_event_trigger_table_rewrite_oid" => (26,4),
         "pg_get_statisticsobjdef_expressions" => (1009,-1),
         "pg_partition_root" => (2205,4),
-        _ => (cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1,4),
+        _ => {
+            let oid = cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1;
+            (oid,if oid == 2204 { 4 } else { builtin_domains::size(oid) })
+        }
     })
 }
 
@@ -185,7 +224,7 @@ impl Engine {
     pub(super) fn literal_oid(&self,kind:&str,raw:&str,pos:usize) -> Result<u32,SqlError> {
         self.reg_oid(kind,raw).ok_or_else(|| {
             let (code,label)=match kind {
-                "regrole"=>("42704","role"),"regtype"=>("42704","type"),"regnamespace"=>("3F000","schema"),
+                "regprocedure"=>("42883","function"),"regrole"=>("42704","role"),"regtype"=>("42704","type"),"regnamespace"=>("3F000","schema"),
                 "regproc"=>("42883","function"),_=>("42P01","relation"),
             };
             SqlError::at(code,format!("{} \"{}\" does not exist",label,raw),pos)
@@ -231,6 +270,7 @@ impl Engine {
             return type_oid(&name).or_else(|| self.named(&name).map(|(id,_)| id.saturating_add(u32::from(array))));
         }
         if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
+        if kind == "regprocedure" { return self.procedure_oid(s); }
         let n = object(s)?;
         match kind {
             "regrole" => self.sec().id(&n.name),
@@ -278,6 +318,7 @@ impl Engine {
     }
 
     pub(super) fn type_label(&self,oid: u32) -> Option<String> {
+        if let Some(name) = builtin_domains::label(oid) { return Some(name.to_string()); }
         if oid >= 16384 {
             if let Some(t) = self.tables.of(oid) {
                 return Some(if self.visible(oid) { quote(&t.name) }
@@ -358,24 +399,15 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
     let settings = &db.settings;
     if v.is_null() && !a.is_empty() && name != "set_config" { return Ok(N); }
     if let Some(kind) = name.strip_prefix("regout_") {
-        return Ok(S(db.reg_name(kind.parse().unwrap_or(0),oid)));
+        return db.builtin_names(kind.parse().unwrap_or(0),v);
+    }
+    if let Some((id,array)) = name.strip_prefix("cast_").and_then(builtin_domains::lookup) {
+        return db.builtin_value(id,array,v);
     }
     if let Some(kind) = name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_").filter(|k| k.starts_with("reg"))) {
-        if kind == "name" { return Ok(S(s)); }
-        if kind == "oid" && matches!(v,I(_)|L(_)) {
-            return Ok(L(i64::from(oid)));
-        }
-        if let ("oid", Value::Enum(3734 | 3769, id, _)) = (kind, v) {
-            return Ok(L(i64::from(*id)));
-        }
-        if kind == "oid[]" { return types::parse_text(Type::Array(20),&s); }
         if let Some(id) = db.reg_oid(kind,&s) { return Ok(L(i64::from(id))); }
         if name.starts_with("to_") { return Ok(N); }
-        let (code,label) = match kind {
-            "regrole" => ("42704","role"),"regclass" => ("42P01","relation"),"regtype" => ("42704","type"),"regnamespace" => ("3F000","schema"),
-            "regproc" => ("42883","function"),_ => return Err(SqlError::new("22P02",format!("invalid input syntax for type oid: \"{}\"",s))),
-        };
-        return Err(SqlError::new(code,format!("{} \"{}\" does not exist",label,s)));
+        return Err(SqlError::new("22P02",format!("invalid input syntax for type oid: \"{}\"",s)));
     }
     Ok(match name {
         "session_user" => S(settings.identity().1),

@@ -34,9 +34,13 @@ pub fn parameter_type(oid: u32) -> Result<Type, SqlError> {
     Ok(match oid {
         0 | 705 => Type::Unknown,
         16 => Type::Bool,
-        20 | 26 => Type::Int8,
+        oid if crate::builtin_domains::is_wire(oid) => match crate::builtin_domains::of_wire(oid) {
+            Some((id,array)) => crate::builtin_domains::base(id,array),
+            None => Type::Int8,
+        },
+        20 => Type::Int8,
         23 => Type::Int4,
-        19 | 25 => Type::Text,
+        25 => Type::Text,
         701 => Type::Float8,
         1042 => Type::Bpchar,
         1043 => Type::Varchar,
@@ -128,13 +132,14 @@ impl Engine {
         if let Kind::User(oid, _) = b.kind {
             if self.objects.functions.get(&oid).map_or(false, |f| f.outputs.is_empty()) { return (2278, 4); }
         }
-        if let Some(oid) = b.wire() { return (oid,if oid == 2206 { 4 } else { -1 }); }
+        if let Some(oid) = b.wire() {
+            return (oid,if crate::builtin_domains::is_wire(oid) { crate::builtin_domains::size(oid) } else { -1 });
+        }
         if let Kind::Param(n) = b.kind {
             if let Some(p) = &self.params {
                 let oids = p.oids.lock().unwrap_or_else(|e| e.into_inner());
                 match oids.get(n.saturating_sub(1)).copied() {
-                    Some(19) => return (19,64),
-                    Some(26) => return (26,4),
+                    Some(oid) if crate::builtin_domains::is_wire(oid) => return (oid,crate::builtin_domains::size(oid)),
                     _ => {}
                 }
             }
@@ -175,7 +180,12 @@ impl Engine {
         let oid = p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(i).copied().unwrap_or(0);
         // A value from a client is still text or bytes; one that a routine
         // passed down has its type already.
-        let Some((ty,domain)) = self.user_parameter(oid) else { return Ok(value.clone()); };
+        let Some((ty,domain)) = self.user_parameter(oid) else {
+            return match (crate::builtin_domains::of_wire(oid),value) {
+                (Some((id,array)),Value::Text(_)) => self.builtin_value(id,array,value),
+                _ => Ok(value.clone()),
+            };
+        };
         let value = match value {
             Value::Bytea(bytes) if matches!(self.objects.types.get(&oid).map(|t| &t.kind),Some(named::Data::Composite(_))) =>
                 self.named_value(ty,&types::record(oid,bytes)?)?,
@@ -217,7 +227,7 @@ impl Engine {
             Err(e) => (Type::Named(self.relation_type(&t.name).ok_or(e)?),None,0),
         };
         let ty = if t.dimensions > 0 { ty.array() } else { ty };
-        Ok(if domain == 0 { ty.oid() } else { domain.saturating_add(u32::from(t.dimensions > 0)) })
+        Ok(if domain == 0 { ty.oid() } else { crate::builtin_domains::wire_oid_or_next(domain,t.dimensions > 0 || ty.element().is_some() && crate::builtin_domains::is(domain)) })
     }
 
     /// Bind without evaluating even a constant or opening a scan.
@@ -286,7 +296,11 @@ impl Engine {
             let b = binder.bind(expr)?;
             let (ty,domain) = match self.user_parameter(oid) { Some(found) => found, None => (parameter_type(oid)?,0) };
             let from = b.ty;
-            let cast = binder.try_coerce(b, ty, None, Coercion::Assignment, expr.position)?
+            let cast = match crate::builtin_domains::of_wire(oid) {
+                Some((id,array)) => binder.builtin_coerce(b,id,array,false)?,
+                None => binder.try_coerce(b, ty, None, Coercion::Assignment, expr.position)?,
+            };
+            let cast = cast
                 .ok_or_else(|| SqlError::at("42804", format!("parameter ${} of type {} cannot be coerced to the expected type {}",
                     i.saturating_add(1), from.name(), ty.name()), expr.position))?;
             let value = eval(&Execution::new(self), &cast, &[], &[])?;
