@@ -617,6 +617,8 @@ impl<'a> Session<'a> {
         -> Result<(QueryResult, bool), Failure> {
         if args.is_none() && self.turns(stmt) { return Ok((self.run_turning(stream, out, stmt, text, params)?, false)); }
         let mut retried = false;
+        // Each rerun has one more of the names that it defines.
+        let mut reruns = 0u32;
         loop {
             self.batch.note_statement(stmt, stream, text, mode)?;
             let db = self.batch.acquire()?;
@@ -629,8 +631,14 @@ impl<'a> Session<'a> {
             db.clear_probe();
             if result.is_err() && !retried && db.snapshot_denied() {
                 drop(db.error_notices());
-                retried = true;
-                self.batch.force_lease();
+                if db.outdated() && reruns < 64 {
+                    reruns = reruns.saturating_add(1);
+                    db.again();
+                    self.batch.rerun();
+                } else {
+                    retried = true;
+                    self.batch.force_lease();
+                }
                 continue;
             }
             if result.is_err() { error_notices(out,db,&self.text); }

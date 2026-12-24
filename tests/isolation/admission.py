@@ -132,23 +132,18 @@ def ddl_beside_readers(connect):
     assert drain(a) == ["UPDATE 1"]
     assert ok(a, "select * from ddl_v") == [["2"]]
     ok(a, "commit")
-    # Both have read before they create: neither waits for the other's reads.
+    # New tables are private until COMMIT: neither creator waits for the other.
     ok(w, "begin")
     ok(a, "begin")
     assert ok(w, "select i from ddl_t") == ok(a, "select i from ddl_t") == [["2"]]
     ok(w, "create table ddl_1(i int)")
-    send(a, "create table ddl_2(i int)")
-    blocked(a)
+    ok(a, "create table ddl_2(i int); commit")
     ok(w, "drop view ddl_v; commit")
-    assert drain(a) == ["CREATE TABLE"]
-    ok(a, "commit")
-    # A transaction that keeps its snapshot could not write afterwards.
+    # A new table beside a transaction that keeps its snapshot doesn't keep it from writing.
     ok(a, "begin isolation level repeatable read")
     assert ok(a, "select i from ddl_t") == [["2"]]
-    send(w, "create table ddl_3(i int)")
-    blocked(w)
+    ok(w, "create table ddl_3(i int)")
     ok(a, "update ddl_t set i = 3; commit")
-    assert drain(w) == ["CREATE TABLE"]
     ok(a, "begin isolation level repeatable read read only")
     assert ok(a, "select i from ddl_t") == [["3"]]
     ok(w, "create table ddl_4(i int)")

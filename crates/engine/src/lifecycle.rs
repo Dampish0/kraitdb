@@ -89,6 +89,7 @@ impl Engine {
         // definitions are already the ones pinned with the caller's cut.
         self.absorb();
         if self.tx()?.read_view() {
+            if self.tx()?.redefined() { return self.merge_definitions(); }
             self.stale = false;
             return Ok(());
         }
@@ -186,7 +187,8 @@ impl Engine {
     /// Cached SPI plans skip run(), so check permissions again at execution.
     pub(crate) fn check_write(&self, name: &str) -> Result<(), SqlError> {
         let private = (matches!(name,"INSERT"|"UPDATE"|"DELETE") && !self.reading.nested || matches!(name,"nextval()"|"setval()"))
-            && self.tx()?.private_writer();
+            && self.tx()?.private_writer()
+            || !matches!(name,"INSERT"|"UPDATE"|"DELETE"|"MERGE"|"nextval()"|"setval()") && self.tx()?.defining();
         if !name.is_empty() && !private { self.tx()?.deny(); }
         if !name.is_empty() && ((!private && self.tx()?.read_view()) || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));

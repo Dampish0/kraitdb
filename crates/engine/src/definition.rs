@@ -36,6 +36,8 @@ impl crate::named::Named {
         if let crate::named::Data::Range(r) = &self.kind { w.0.extend_from_slice(&r.multi_schema.to_le_bytes()); }
         w.short(self.history.len())?;
         for src in &self.history { w.text(src)?; }
+        claim(tx,self.schema,&self.name)?;
+        if let crate::named::Data::Range(r) = &self.kind { claim(tx,r.multi_schema,&r.multi_name)?; }
         tx.catalog_put(oid,&w.0)
     }
 
@@ -67,6 +69,8 @@ impl Namespace {
         w.text(&self.name)?;
         w.text(&self.owner)?;
         w.text(&self.comment)?;
+        // No object is in schema 0, so schema names can be there.
+        claim(tx,0,&self.name)?;
         tx.catalog_put(oid,&w.0)
     }
 }
@@ -92,6 +96,48 @@ const COLLATED: u8 = 64;
 /// Per-index details: btree operator classes, and the indexes that a failed
 /// CREATE INDEX CONCURRENTLY left invalid.
 const INDEX_DETAILS: u8 = 128;
+
+/// Hold a name in a schema, or a schema's own name in 0, for what the
+/// transaction defines.
+pub(super) fn claim(tx: &Txn, schema: u32, name: &str) -> Result<(), SqlError> {
+    tx.claim(schema, name, &|oid, bytes| takes(oid, bytes, schema, name))
+}
+
+/// Whether a catalog entry has this name. One that can't be read might.
+fn takes(oid: u32, bytes: &[u8], schema: u32, name: &str) -> bool {
+    let tag = bytes.first().copied().unwrap_or(0);
+    // Names are stored as they are, except that of a multirange.
+    if tag != 153 && !bytes.windows(name.len().max(1)).any(|w| w == name.as_bytes()) { return false; }
+    names(oid, bytes).map_or(true, |all| all.iter().any(|(s, n)| *s == schema && n == name))
+}
+
+/// The names that a catalog entry holds, each with its schema.
+fn names(oid: u32, bytes: &[u8]) -> Result<Vec<(u32, String)>, SqlError> {
+    if let [244, version, data @ ..] = bytes {
+        let s = crate::sequence::Sequence::decode(oid, *version, data)?;
+        return Ok(vec![(s.schema, s.name)]);
+    }
+    match bytes.first() {
+        Some(124 | 125 | 126 | 153) => {
+            let t = crate::named::Named::read(bytes)?;
+            let mut all = vec![(t.schema, t.name.clone())];
+            if let crate::named::Data::Range(r) = &t.kind { all.push((r.multi_schema, r.multi_name.clone())); }
+            Ok(all)
+        }
+        Some(&crate::large_objects::TAG) => Ok(Vec::new()),
+        Some(&SCHEMA) => {
+            let mut r = Reader(bytes);
+            r.byte()?;
+            Ok(vec![(0, r.text()?)])
+        }
+        _ if super::functions_user::Catalog::default().load(oid, bytes)? => Ok(Vec::new()),
+        _ => {
+            let t = Reader(bytes).table(oid)?;
+            let indexes = t.indexes.iter().map(|x| (t.schema, x.spec.name.clone()));
+            Ok(std::iter::once((t.schema, t.name.clone())).chain(indexes).collect())
+        }
+    }
+}
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -184,6 +230,8 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
 
 impl Table {
     pub fn save(&self, tx: &mut Txn) -> Result<(), SqlError> {
+        claim(tx,self.schema,&self.name)?;
+        for x in &self.indexes { claim(tx,self.schema,&x.spec.name)?; }
         // The view envelope precedes a complete versioned table record.
         let mut w = Writer(Vec::new());
         if let Some(view) = &self.view {

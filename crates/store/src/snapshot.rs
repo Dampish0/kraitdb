@@ -176,7 +176,16 @@ struct Index {
 pub enum Edit {
     Row(u32, Option<Tid>, Option<(Tid,Vec<u8>)>),
     Pair(u32, Vec<u8>, Tid, bool),
+    /// A new empty heap, or a new empty index. Only private sets hold this
+    /// and the two below: the installer's image reads the store instead.
+    Create(u32, Option<Arc<Spec>>),
+    Drop(u32),
+    /// A catalog entry's value before and after.
+    Define(u32, Option<Arc<Vec<u8>>>, Option<Arc<Vec<u8>>>),
 }
+
+/// Catalog entries by key.
+pub(crate) type Definitions = BTreeMap<u32,Arc<Vec<u8>>>;
 
 #[derive(Default)]
 pub(crate) struct Journal {
@@ -231,6 +240,8 @@ struct Image {
     rows: BTreeMap<u32,Pages<Tid,Tuple>>,
     indexes: BTreeMap<u32,Index>,
     sizes: BTreeMap<u32,i64>,
+    /// The catalog entries of this database and the cluster's.
+    catalog: Arc<Definitions>,
     /// Logical size of the complete image, shared leaves included.
     bytes: usize,
     meter: Arc<Meter>,
@@ -309,8 +320,36 @@ impl Image {
                 if *add { self.charge(key.len().saturating_add(112),limit)?; }
                 else { self.bytes = self.bytes.checked_sub(key.len().saturating_add(112)).ok_or_else(corrupt)?; }
             }
+            Edit::Create(rel,spec) => {
+                if self.sizes.insert(*rel,0).is_some() { return Err(corrupt()); }
+                match spec {
+                    Some(spec) => { self.indexes.insert(*rel,Index { spec: (**spec).clone(), pairs: Pages(Vec::new()) }); }
+                    None => { self.rows.insert(*rel,Pages(Vec::new())); }
+                }
+                self.charge(512,limit)?;
+            }
+            Edit::Drop(rel) => self.remove(*rel),
+            Edit::Define(key,before,after) => {
+                let entries = Arc::make_mut(&mut self.catalog);
+                let found = match after {
+                    Some(value) => entries.insert(*key,value.clone()),
+                    None => entries.remove(key),
+                };
+                if found != *before { return Err(locks::changed()); }
+            }
         }
         Ok(())
+    }
+
+    fn remove(&mut self, rel: u32) {
+        self.sizes.remove(&rel);
+        if let Some(rows) = self.rows.remove(&rel) {
+            for e in rows.entries() { self.bytes = self.bytes.saturating_sub(e.weight()); }
+        }
+        if let Some(index) = self.indexes.remove(&rel) {
+            for e in index.pairs.entries() { self.bytes = self.bytes.saturating_sub(e.weight()); }
+        }
+        self.bytes = self.bytes.saturating_sub(512);
     }
 
     /// Directory memory is never shared between roots.
@@ -546,6 +585,21 @@ impl SnapshotGuard {
     /// Whether the relation existed when this root was taken.
     pub fn has_relation(&self, rel: u32) -> bool { self.0.image.sizes.contains_key(&rel) }
 
+    pub(crate) fn definitions(&self) -> &Definitions { &self.0.image.catalog }
+
+    /// The catalog entries that `older` doesn't have, or has differently.
+    pub(crate) fn newer_definitions<'a>(&'a self, older: &'a Self) -> impl Iterator<Item = (u32,&'a [u8])> + 'a {
+        let same = Arc::ptr_eq(&self.0.image.catalog, &older.0.image.catalog);
+        self.definitions().iter().filter(move |_| !same)
+            .filter(move |(key,bytes)| older.definitions().get(key).map_or(true, |old| !Arc::ptr_eq(old,bytes) && old != *bytes))
+            .map(|(key,bytes)| (*key,bytes.as_slice()))
+    }
+
+    /// Whether catalog entry `key` is the same in both roots.
+    pub(crate) fn same_definition(&self, other: &Self, key: u32) -> bool {
+        self.definitions().get(&key) == other.definitions().get(&key)
+    }
+
     /// One tuple of this root, as `Txn::get` reads a reader's.
     pub fn read_row(&self, rel: u32, tid: Tid) -> Result<Option<Vec<Value>>,SqlError> { self.get(rel,tid) }
 
@@ -578,25 +632,19 @@ impl Txn {
         let live = |rel: &u32| s.names.phys(space,*rel).is_some();
         let mut image = match prior {
             Some(root) => root.0.image.clone(),
-            None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(),
+            None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(), catalog: Arc::default(),
                 generation: csn, next: 0, bytes: 0,
                 meter: budget.meter.clone(), private: budget.private.clone() },
         };
         let reset = prior.map_or(true, |r| r.changes().schema != schema);
         for (rel,_) in image.sizes.clone() {
-            if !live(&rel) {
-                image.sizes.remove(&rel);
-                if let Some(rows) = image.rows.remove(&rel) {
-                    for e in rows.entries() { image.bytes = image.bytes.saturating_sub(e.weight()); }
-                }
-                if let Some(index) = image.indexes.remove(&rel) {
-                    for e in index.pairs.entries() { image.bytes = image.bytes.saturating_sub(e.weight()); }
-                }
-                image.bytes = image.bytes.saturating_sub(512);
-            }
+            if !live(&rel) { image.remove(rel); }
+        }
+        if reset || self.local_write || self.shared_write {
+            image.catalog = Arc::new(crate::spaces::definitions(&s,space)?);
         }
         for (_,edit) in &self.journal.edits {
-            let rel = match edit { Edit::Row(r,..) | Edit::Pair(r,..) => r };
+            let rel = match edit { Edit::Row(r,..) | Edit::Pair(r,..) | Edit::Create(r,_) | Edit::Drop(r) | Edit::Define(r,..) => r };
             if image.sizes.contains_key(rel) { image.apply(edit,limit)?; }
         }
         for (rel,phys) in s.names.space(space) {

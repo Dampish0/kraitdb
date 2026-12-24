@@ -62,7 +62,8 @@ impl Engine {
         if let Ok(q) = &mut result { q.notices.extend(self.runtime.take_notices()); }
         if result.is_ok() { self.settings.settle(); } else { self.settings.discard_live(); }
         if result.is_err() {
-            self.stale |= writes && !self.tx()?.read_view();
+            // A private definition may be half made in memory too.
+            self.stale |= writes && (!self.tx()?.read_view() || self.tx()?.defining());
             if let Err(e) = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark) {
                 self.end_batch(false)?;
                 return Err(e);
@@ -114,6 +115,7 @@ impl Engine {
                 None => self.run(inner),
             };
         }
+        self.keep_private(statement)?;
         if matches!(statement, Statement::ViewOwner(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
             | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(..)
             | Statement::Reindex(_) | Statement::Cluster(_) | Statement::Statistics(_)) {

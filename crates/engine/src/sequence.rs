@@ -101,7 +101,9 @@ impl Sequence {
         bytes.extend_from_slice(&self.schema.to_le_bytes());
         bytes.extend(store::encode_row(&[Text(self.name.clone()),Int8(self.heap as i64),Int4(self.width),
             Int8(self.start),Int8(self.min),Int8(self.max),Int8(self.step),Bool(self.cycle),Int8(self.cache),Text(table),Text(col)])?);
-        db.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_put(self.id,&bytes)?;
+        let tx = db.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        crate::definition::claim(tx,self.schema,&self.name)?;
+        tx.catalog_put(self.id,&bytes)?;
         db.objects.sequences.insert(self.key(),self.clone());
         Ok(())
     }
@@ -158,7 +160,7 @@ impl Sequence {
             *cell = (next.value,next.called);
             return Ok(0);
         }
-        tx.sequencer()?.change(self.heap,f)
+        tx.sequence_change(self.heap,f)
     }
 
     fn steps(&self) -> store::Steps {

@@ -250,6 +250,8 @@ pub fn export_locks(held: Vec<(Resource, u8)>, image: Option<&SnapshotGuard>,
             Resource::Schema => out.push((Lock::Schema, mode)),
             Resource::Writers => out.push((Lock::Writers, mode)),
             Resource::Table(rel) => out.push((Lock::Table(rel), mode)),
+            // Nothing of that name was defined, or PREPARE had refused.
+            Resource::Name(..) => {}
             Resource::Key(index, key) => out.push((Lock::Key(index, key), mode)),
             Resource::Advisory(a, b, c) => out.push((Lock::Advisory(a, b, c), mode)),
             // The strongest mode of a row is all that needs keeping.
@@ -367,6 +369,8 @@ impl Txn {
                     let name = names.get(&(heap, *tid)).copied().unwrap_or(*tid);
                     Change::Pair(heap, *index, name, key, *add)
                 }
+                // Only a private set holds these.
+                Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => return Err(corrupt()),
             };
             log.push((*command, change));
         }
