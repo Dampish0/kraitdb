@@ -170,8 +170,11 @@ cut. [Row locks](locks.md) support all four modes, OF, NOWAIT and
 SKIP LOCKED. Plain INSERT, UPDATE and DELETE, ON CONFLICT upserts,
 sequence calls and serial or identity defaults, locking SELECT and
 LOCK TABLE run privately, with the triggers and referential actions
-they cause; COPY, effectful routines and DDL serialize writers (the
-[full list](locks.md#what-runs-privately)). Upserts wait for
+they cause, and so does DDL that makes
+[new objects](locks.md#new-objects); COPY, effectful routines and other
+DDL serialize writers (the
+[full list](locks.md#what-runs-privately)). Two transactions that create the
+same name get `42P07` or `42710` where PostgreSQL raises `23505`. Upserts wait for
 in-progress conflicting writers and raise `21000` and RR `40001` as
 PostgreSQL does. [MERGE](dml.md#merge) serializes writers; its
 snapshot follows the wait, which changes the outcome only for keys

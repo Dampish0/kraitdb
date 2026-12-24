@@ -587,9 +587,12 @@ impl SnapshotGuard {
 
     pub(crate) fn definitions(&self) -> &Definitions { &self.0.image.catalog }
 
-    /// Whether no definition was committed between the two roots.
-    pub(crate) fn same_definitions(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0.image.catalog, &other.0.image.catalog)
+    /// The catalog entries that `older` doesn't have, or has differently.
+    pub(crate) fn newer_definitions<'a>(&'a self, older: &'a Self) -> impl Iterator<Item = (u32,&'a [u8])> + 'a {
+        let same = Arc::ptr_eq(&self.0.image.catalog, &older.0.image.catalog);
+        self.definitions().iter().filter(move |_| !same)
+            .filter(move |(key,bytes)| older.definitions().get(key).map_or(true, |old| !Arc::ptr_eq(old,bytes) && old != *bytes))
+            .map(|(key,bytes)| (*key,bytes.as_slice()))
     }
 
     /// Whether catalog entry `key` is the same in both roots.

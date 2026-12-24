@@ -215,8 +215,9 @@ impl<'a> Batch<'a> {
 
     /// Take logical admission before physical ownership. In particular
     /// a DDL waiter must leave the installer free for existing writers.
-    fn begin(&mut self, stream: &Arc<TcpStream>, stmt: &Statement, text: &str, mode: Option<&str>, ddl:bool, define:bool)
-        -> Result<(),SqlError> {
+    /// Returns whether the new objects of the statement stay private.
+    fn begin(&mut self, stream: &Arc<TcpStream>, stmt: &Statement, text: &str, mode: Option<&str>, ddl:bool)
+        -> Result<bool,SqlError> {
         self.check_cancel()?;
         // A statement that runs again keeps the place it has among the writers.
         let again = std::mem::take(&mut self.again);
@@ -233,6 +234,8 @@ impl<'a> Batch<'a> {
         if let Some(level) = mode {
             if self.status != b'T' { self.settings.set_isolation(level)?; }
         }
+        let define = ddl && self.defines(stmt,first);
+        let ddl = ddl && !define;
         let client = self.client(stream);
         let repeatable = client.repeatable;
         if ddl { self.lock_schema(&client,stmt)?; }
@@ -259,7 +262,7 @@ impl<'a> Batch<'a> {
                     poisoned: self.ssi_poisoned.clone(),
                 }))?;
             }
-            return Ok(());
+            return Ok(false);
         }
         // Single-source monitoring queries (pg_stat_activity, cancel and
         // terminate) read only live session state, so they skip the schema
@@ -375,7 +378,7 @@ impl<'a> Batch<'a> {
             }
         }
         if first { db.attach(&mut self.local); self.attached = true; }
-        began
+        began.map(|_| define && read)
     }
 
     /// Take the lock on the definitions as a whole that a change of existing
@@ -394,11 +397,11 @@ impl<'a> Batch<'a> {
     }
 
     /// Whether the statement makes objects that stay private until COMMIT.
-    fn defines(&self, stmt: &Statement) -> bool {
+    fn defines(&self, stmt: &Statement, first: bool) -> bool {
         // A serializable transaction's DDL is not tracked for conflicts.
         if self.force || self.lease.is_some() || self.settings.isolation() == "serializable" { return false; }
         let known = match &self.db {
-            Some(db) if self.saved.is_some() => db.defines_privately(stmt),
+            Some(db) if !first => db.defines_privately(stmt),
             _ => engine::may_define(stmt),
         };
         known && self.space.lock().image.is_some()
@@ -506,8 +509,7 @@ impl<'a> Batch<'a> {
             | Statement::CreateIndex(_) | Statement::DropIndex(..) | Statement::Reindex(_) | Statement::Cluster(_) | Statement::CreateSchema(..) | Statement::Extension { .. }
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_))
             || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary();
-        let define = ddl && self.defines(stmt);
-        self.begin(stream,stmt,text,mode,ddl && !define,define)?;
+        let define = self.begin(stream,stmt,text,mode,ddl)?;
         self.ddl |= ddl;
         // COPY holds the stream during transfer and runs serialized.
         let mut client = self.client(stream);

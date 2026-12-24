@@ -313,7 +313,8 @@ def definitions():
     for level in ("begin", RR):
         yield "define/disjoint/" + level, [("r", level), ("r", make), ("s", level), ("s", other), ("r", row),
             ("s", "insert into iso_new2 values(1)"), ("w", first), ("w", there), ("r", there), ("s", there),
-            ("r", "commit"), ("w", there), ("s", there), ("s", "insert into iso_new2 values(2,'y')"),
+            # Not to_regclass: PostgreSQL may answer it from a name cache older than the commit.
+            ("r", "commit"), ("w", there), ("s", VISIBLE), ("s", "insert into iso_new2 values(2,'y')"),
             ("s", "commit"), ("w", "select * from iso_new, iso_new2 order by 3"), ("w", drop_both)]
         yield "define/writer/" + level, [("r", level), ("r", make), ("r", first), ("w", "begin"), ("w", second),
             ("w", "commit"), ("r", row), ("r", VISIBLE), ("r", "commit"), ("s", VISIBLE), ("s", drop)]
@@ -331,6 +332,11 @@ def definitions():
         for decision in ("commit", "rollback"):
             yield f"define/same_{kind}/{decision}", [("w", "begin"), ("w", sql), ("s", first), ("r", "@wait " + sql),
                 ("w", decision), ("r", "@drain"), ("s", gone)]
+    yield "define/same_multirange", [("w", "begin"),
+        ("w", "create type iso_new as range(subtype=int4, multirange_type_name=iso_new2)"),
+        ("r", "@wait create type iso_new2 as enum('a')"), ("w", "rollback"), ("r", "@drain"), ("s", "drop type iso_new2")]
+    yield "define/snapshot", [("r", RR), ("r", PAIR), ("s", other), ("r", make), ("r", row), ("r", "commit"),
+        ("s", "select * from iso_new, iso_new2"), ("s", drop_both)]
     yield "define/same_name_savepoint", [("w", "begin"), ("w", "savepoint x"), ("w", make), ("r", "@wait " + make),
         ("w", "rollback to x"), ("r", "@drain"), ("w", "commit"), ("s", there), ("s", drop)]
     yield "define/disconnect", [("w", "begin"), ("w", make), ("r", "@wait " + make), ("w", "@disconnect"),

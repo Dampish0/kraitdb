@@ -812,18 +812,22 @@ fn private_names() {
         tx
     };
     let mut one = start(1, 0);
-    ok(one.claim(2200, "t"));
+    // The entries of this test are their names.
+    let claim = |tx: &Txn, space: u32, name: &str| tx.claim(space, name, &|_, bytes| bytes == name.as_bytes());
+    ok(claim(&one, 2200, "t"));
     let rel = ok(one.create_relation());
     ok(one.catalog_put(rel, b"t"));
     assert!(one.owns_definition(rel));
     let two = start(2, 20);
-    ok(two.claim(2200, "other"));
-    ok(two.claim(2201, "t"));
-    assert!(matches!(two.claim(2200, "t"), Err(e) if e.code == "55P03") && !two.outdated());
+    ok(claim(&two, 2200, "other"));
+    ok(claim(&two, 2201, "t"));
+    assert!(matches!(claim(&two, 2200, "t"), Err(e) if e.code == "55P03") && !two.outdated());
     ok(install(&db, &one, &mut []));
     manager.publish(Some(image(&db, 2)));
     manager.end(1);
-    assert!(matches!(two.claim(2200, "t"), Err(e) if e.code == "XX000"));
+    ok(claim(&two, 2200, "unrelated"));
+    assert!(!two.outdated() && !two.denied());
+    assert!(matches!(claim(&two, 2200, "t"), Err(e) if e.code == "XX000"));
     assert!(two.outdated() && two.denied());
     two.again();
     assert!(!two.outdated() && !two.denied());

@@ -42,19 +42,41 @@ deletes raise `23503`.
 LOCK TABLE supports PostgreSQL's eight table modes and NOWAIT in
 explicit transactions. The default is ACCESS EXCLUSIVE. Ordinary
 scans request ACCESS SHARE, locking scans ROW SHARE and modifications
-ROW EXCLUSIVE. Schema changes take a coarse database-wide barrier: a
-transaction that altered or dropped something keeps out every other
-session's queries until it ends. One that only created tables, indexes,
-views, functions, sequences or schemas, set comments or used CALL lets
+ROW EXCLUSIVE. Making new objects needs no barrier (see
+[below](#new-objects)). Other schema changes take a coarse database-wide
+one: a transaction that altered or dropped something keeps out every other
+session's queries until it ends. One that only created functions or
+extensions, indexed an older table, set comments or used CALL lets
 READ COMMITTED and read-only queries go on, on the committed
-definitions. Two transactions can't both have open schema changes, even
-of unrelated objects: the second waits for the first, where PostgreSQL
-lets both go on.
+definitions, but no writers and no other schema changes, even of
+unrelated objects, where PostgreSQL lets them go on.
 Serialized operations exclude private writers before claiming the
 physical installer. SERIALIZABLE runs on snapshots and private write
 sets with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolation),
 only taking the installer lease when a statement falls back to the
 serialized path.
+
+## New objects
+
+These stay private to their transaction until COMMIT, while other sessions
+read, write and make their own objects:
+
+- CREATE TABLE, CREATE TABLE AS, CREATE VIEW, CREATE SEQUENCE, CREATE SCHEMA
+  and CREATE TYPE (enum, composite, range or domain);
+- CREATE INDEX, ALTER TABLE, DROP TABLE and DROP INDEX on tables that the same
+  transaction made, and all its writes to them.
+
+They need the serialized path after all when they refer to an older table
+with a foreign key, as a partition's parent, by INHERITS or by OWNED BY,
+when the database has event triggers, in SERIALIZABLE, and for temporary or
+replaced objects.
+
+A name that another open transaction is defining makes the second one wait,
+in the usual ways (`lock_timeout`, deadlock detection). If the first commits,
+the statement runs again and reports the name as taken: `42P07` or `42710`,
+or with IF NOT EXISTS the notice, where PostgreSQL raises `23505` on a
+catalog index. REPEATABLE READ raises `40001`. Definitions with other names
+that are committed meanwhile don't matter to either.
 
 ## What runs privately
 
@@ -69,7 +91,8 @@ SET DEFAULT) they cause. Every other write runs on the serialized path,
 holding exclusive writer admission through transaction end. That includes
 TRUNCATE, COPY FROM, DO, CALL, effectful functions in a statement of
 their own, row security policies that call them, MERGE (whatever its
-actions) and DDL. The classifier errs toward serializing.
+actions) and DDL other than of [new objects](#new-objects). The classifier
+errs toward serializing.
 
 A trigger function may write to any table. In READ COMMITTED each
 statement of a VOLATILE one sees the newest commits, and a STABLE one

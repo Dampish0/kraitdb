@@ -38,8 +38,9 @@ changes to indexes and definitions.
   defaults, locking SELECT and LOCK TABLE use private write sets.
   Disjoint writers can execute statements and remain open together.
   So do the triggers and referential actions of those statements.
-  COPY, MERGE, effectful routines called by a query and DDL take the
-  installer for the rest of the transaction.
+  So does DDL that makes [new objects](locks.md#new-objects). COPY, MERGE,
+  effectful routines called by a query and other DDL take the installer
+  for the rest of the transaction.
   See
   [locking](locks.md#what-runs-privately) for the exact list,
   the write-set allowance, waits and SQL support.
@@ -81,7 +82,8 @@ The protocol session owns prepared statements, portals, settings, timer
 and cancel state. Its batch owns a private engine, including identity,
 temporary objects, notices, the procedural plan cache, transaction clock
 and savepoints. A schema generation change replaces definitions and
-invalidates cached plans. Parse and Describe can use committed definitions
+invalidates cached plans. A transaction with new objects of its own keeps
+them among the newer ones. Parse and Describe can use committed definitions
 before installer admission. Privileges are rechecked at execution. During
 standby replay Parse and Describe keep the previous definitions. Only a
 failed reload fences the server.

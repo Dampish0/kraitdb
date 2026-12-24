@@ -121,6 +121,19 @@ impl Engine {
     /// Let the denied statement run again as it did.
     pub fn again(&self) { if let Ok(tx) = self.tx() { tx.again(); } }
 
+    /// A role can be dropped from another database, which doesn't see the
+    /// objects that the open transaction made for it.
+    fn check_roles(&self) -> Result<(), SqlError> {
+        let (tx, sec) = (self.tx()?, self.sec());
+        for a in sec.acls.values().filter(|a| tx.owns_definition(a.id)) {
+            let named = a.items.iter().flat_map(|g| [g.by, g.to]);
+            if let Some(gone) = std::iter::once(a.owner).chain(named).find(|r| *r != 0 && !sec.roles.contains_key(r)) {
+                return Err(SqlError::new("42704", format!("role {} was concurrently dropped", gone)));
+            }
+        }
+        Ok(())
+    }
+
     /// Read the definitions again: the committed ones that the transaction
     /// sees by now, with its own among them.
     pub fn merge_definitions(&mut self) -> Result<(), SqlError> {
@@ -132,6 +145,6 @@ impl Engine {
         self.restore_counters();
         self.current();
         self.stale = false;
-        Ok(())
+        self.check_roles()
     }
 }

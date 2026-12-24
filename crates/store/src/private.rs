@@ -101,10 +101,10 @@ impl Txn {
     }
 
     /// Hold a name that this statement defines until the transaction ends,
-    /// so that another definition of it waits. If definitions have been
-    /// committed since this statement's were read, the name may be among
-    /// them, and the statement has to run again.
-    pub fn claim(&self,space:u32,name:&str) -> Result<(),SqlError> {
+    /// so that another definition of it waits. Definitions may have been
+    /// committed since this statement's were read. If `takes` says that one
+    /// of those entries has the name, the statement has to run again.
+    pub fn claim(&self,space:u32,name:&str,takes:&dyn Fn(u32,&[u8]) -> bool) -> Result<(),SqlError> {
         if !self.private.definitions || self.temp.contains(space) { return Ok(()); }
         let l = self.locks.as_ref().ok_or_else(corrupt)?;
         let entry = Resource::Name(space,name.to_string());
@@ -112,7 +112,7 @@ impl Txn {
         if l.manager.holds(l.pid,&entry,locks::EXCLUSIVE) { return Ok(()); }
         l.acquire(entry,locks::EXCLUSIVE,locks::WAIT,name)?;
         let base = match &self.private.base { Some(b) => b, None => self.view()? };
-        if self.latest(l)?.same_definitions(base) { return Ok(()); }
+        if !self.latest(l)?.newer_definitions(base).any(|(key,bytes)| takes(key,bytes)) { return Ok(()); }
         if l.repeatable { return Err(locks::stale()); }
         self.outdated.set(true);
         self.deny();
