@@ -36,7 +36,7 @@ pub enum RuleCommand {
 fn parser(src: &str) -> Result<Parser<'_>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    Ok(Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false })
+    Ok(Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false })
 }
 
 /// The command in `src`, the text of one statement, if it is about a rule.
