@@ -75,6 +75,8 @@ mod params;
 mod places;
 mod snapshot;
 mod prepared;
+mod private_ddl;
+pub use private_ddl::may_define;
 mod copy;
 pub use params::{parameter_type, Description, Schema};
 pub use snapshot::Effects;

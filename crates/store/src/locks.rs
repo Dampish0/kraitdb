@@ -9,6 +9,8 @@ pub enum Resource {
     Schema,
     Writers,
     Table(u32),
+    /// A name in a schema that an open transaction defines.
+    Name(u32,String),
     Row(u32,u64,u64),
     Key(u32,Vec<u8>),
     /// An advisory lock as pg_locks shows it: classid, objid and objsubid
@@ -309,6 +311,28 @@ impl Manager {
         }
     }
 
+    /// Undo the grants after `mark` except those on names. The statement runs
+    /// again, and has waited for its names.
+    pub fn rewind_to_names(&self,pid:u32,mark:usize) {
+        let mut state = self.lock();
+        let Some(mut log) = state.history.remove(&pid) else { return };
+        let mut names = Vec::new();
+        while log.len() > mark {
+            match log.pop() {
+                Some((r,m)) if matches!(r,Resource::Name(..)) => names.push((r,m)),
+                Some((r,m)) => state.release(&r,pid,m),
+                None => break,
+            }
+        }
+        while let Some(entry) = names.pop() { log.push(entry); }
+        if !log.is_empty() { state.history.insert(pid,log); }
+    }
+
+    /// Whether `pid` has `r` in exactly this mode.
+    pub fn holds(&self,pid:u32,r:&Resource,mode:u8) -> bool {
+        self.lock().queues.get(r).map_or(false,|q| q.held.contains(&(pid,mode)))
+    }
+
     /// Give up `pid`'s grants on `r` before its transaction ends. The log
     /// keeps its length, since savepoints remember positions in it.
     pub fn forget(&self,pid:u32,r:&Resource) {
@@ -379,6 +403,11 @@ impl Manager {
 
 pub fn stale() -> SqlError {
     SqlError::new("40001","could not serialize access due to concurrent update".to_string())
+}
+
+/// Two transactions changed the same catalog entry.
+pub fn changed() -> SqlError {
+    SqlError::new("XX000","tuple concurrently updated".to_string())
 }
 
 pub fn deleted() -> SqlError {

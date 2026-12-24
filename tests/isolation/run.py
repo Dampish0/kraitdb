@@ -297,7 +297,61 @@ def schedules():
     yield from waits()
     yield from advisory()
     yield from notifications()
+    yield from definitions()
     yield from serializable()
+
+
+def definitions():
+    """New objects stay private until COMMIT, beside other sessions' work."""
+    make = "create table iso_new(k int primary key, v serial)"
+    other = "create table iso_new2(k int primary key, v text default 'x')"
+    there = "select to_regclass('iso_new') is not null, to_regclass('iso_new2') is not null"
+    row = "insert into iso_new values(1)"
+    first, second = "update iso_pair set v=41 where k=1", "update iso_pair set v=59 where k=2"
+    drop, drop_both = "drop table iso_new", "drop table iso_new, iso_new2"
+    patient, quick = "set deadlock_timeout='10s'", "set deadlock_timeout='100ms'"
+    for level in ("begin", RR):
+        yield "define/disjoint/" + level, [("r", level), ("r", make), ("s", level), ("s", other), ("r", row),
+            ("s", "insert into iso_new2 values(1)"), ("w", first), ("w", there), ("r", there), ("s", there),
+            ("r", "commit"), ("w", there), ("s", there), ("s", "insert into iso_new2 values(2,'y')"),
+            ("s", "commit"), ("w", "select * from iso_new, iso_new2 order by 3"), ("w", drop_both)]
+        yield "define/writer/" + level, [("r", level), ("r", make), ("r", first), ("w", "begin"), ("w", second),
+            ("w", "commit"), ("r", row), ("r", VISIBLE), ("r", "commit"), ("s", VISIBLE), ("s", drop)]
+        yield "define/beside_writer/" + level, [("w", level), ("w", first), ("s", make), ("w", second), ("s", row),
+            ("w", VISIBLE), ("w", "commit"), ("s", VISIBLE), ("s", drop)]
+        yield "define/savepoint/" + level, [("r", level), ("r", "savepoint x"), ("r", make), ("r", row),
+            ("r", "rollback to x"), ("r", there), ("s", other), ("r", "create table iso_new(a text)"),
+            ("r", "insert into iso_new values('b')"), ("r", "savepoint y"), ("r", "alter table iso_new add b int default 7"),
+            ("r", "select * from iso_new"), ("r", "rollback to y"), ("r", "select * from iso_new"), ("r", "commit"),
+            ("s", "select * from iso_new"), ("s", drop_both)]
+    for kind, sql, gone in [("table", make, drop), ("view", "create view iso_new as select 1 as a", "drop view iso_new"),
+                            ("sequence", "create sequence iso_new", "drop sequence iso_new"),
+                            ("type", "create type iso_new as enum('a')", "drop type iso_new"),
+                            ("schema", "create schema iso_new", "drop schema iso_new")]:
+        for decision in ("commit", "rollback"):
+            yield f"define/same_{kind}/{decision}", [("w", "begin"), ("w", sql), ("s", first), ("r", "@wait " + sql),
+                ("w", decision), ("r", "@drain"), ("s", gone)]
+    yield "define/same_name_savepoint", [("w", "begin"), ("w", "savepoint x"), ("w", make), ("r", "@wait " + make),
+        ("w", "rollback to x"), ("r", "@drain"), ("w", "commit"), ("s", there), ("s", drop)]
+    yield "define/disconnect", [("w", "begin"), ("w", make), ("r", "@wait " + make), ("w", "@disconnect"),
+        ("r", "@drain"), ("s", drop)]
+    yield "define/index", [("r", "begin"), ("r", "create table iso_new as select n%2 as k, n from generate_series(1,4) n"),
+        ("s", other), ("r", "savepoint x"), ("r", "create unique index iso_newk on iso_new(k)"), ("r", "rollback to x"),
+        ("r", "create index iso_newk on iso_new(k)"), ("r", "create unique index iso_newn on iso_new(n)"),
+        ("r", "select n from iso_new where k=1 order by n"), ("r", "drop index iso_newk"), ("s", first),
+        ("r", "alter table iso_new add primary key (n)"), ("r", "commit"),
+        ("s", "select count(*) from pg_indexes where tablename='iso_new'"), ("s", "insert into iso_new values(1,4)"), ("s", drop_both)]
+    yield "define/chain", [("r", "begin"), ("r", "create schema iso_new"), ("r", "create type iso_new.mood as enum('a','b')"),
+        ("r", "create table iso_new.t(k int primary key, m iso_new.mood check (m<>'b'))"), ("s", other),
+        ("r", "create table iso_new.u(k int references iso_new.t)"), ("r", "insert into iso_new.t values(1,'a')"),
+        ("r", "insert into iso_new.u values(1)"), ("r", "create view iso_new.v as select m from iso_new.t join iso_new.u using(k)"),
+        ("s", "insert into iso_new2 values(1)"), ("r", "alter table iso_new.u rename to w"), ("r", "select * from iso_new.v"),
+        ("r", "commit"), ("s", "select * from iso_new.v"), ("s", "drop table iso_new2; drop view iso_new.v; drop table iso_new.w; "
+         "drop table iso_new.t; drop type iso_new.mood; drop schema iso_new")]
+    yield "define/dropped", [("r", "begin"), ("r", make), ("r", row), ("s", other), ("r", drop), ("r", there), ("r", "commit"),
+        ("s", there), ("s", "drop table iso_new2")]
+    yield "deadlock/names", [("r", patient), ("s", quick), ("r", "begin"), ("s", "begin"), ("r", make), ("s", other),
+        ("r", "@wait " + other), ("s", make), ("r", "@drain"), ("s", "rollback"), ("r", "commit"), ("s", there), ("s", drop_both)]
 
 
 def serializable():
@@ -711,7 +765,11 @@ def run(conn, sql):
     result = conn.query(sql)
     rows = []
     for r in result:
-        if r.error:
+        if r.error and sql.startswith("create ") and r.error["C"] in ("23505", "42P07", "42710", "42P06") and "unique index" not in sql:
+            # PostgreSQL reports the catalog's unique index when the other
+            # definition came while it waited; rattleDB the usual error.
+            rows.append("duplicate")
+        elif r.error:
             assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01",
                                     "21000", "55000", "25006", "25P02", "23P01", "57014"), (sql, r.error)
             rows.append(r.error["C"])
@@ -731,9 +789,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--record", action="store_true")
+    parser.add_argument("--only", default="", help="schedules whose name starts with this")
     args = parser.parse_args()
     path = HERE / "expected.jsonl"
-    expected = {} if args.record else dict(json.loads(line) for line in path.read_text().splitlines())
+    expected = {} if args.record and not args.only else dict(json.loads(line) for line in path.read_text().splitlines())
     actual = {}
     connect = lambda: pgclient.connect("127.0.0.1", args.port, timeout=3)
     with connect() as admin:
@@ -743,6 +802,8 @@ def main():
         run(admin, SETUP)
         try:
             for name, steps in schedules():
+                if not name.startswith(args.only):
+                    continue
                 run(admin, RESET)
                 with ExitStack() as stack:
                     names = sorted(set("rsw") | {n for n, _ in steps})
@@ -770,10 +831,13 @@ def main():
         finally:
             run(admin, CLEAN)
     if args.record:
+        if args.only:
+            expected.update(actual)
+            actual = {name: expected[name] for name, _ in schedules() if name in expected}
         path.write_text("".join(json.dumps(item, separators=(",", ":")) + "\n" for item in actual.items()),
                         encoding="utf8", newline="\n")
     else:
-        assert actual == expected
+        assert actual == {name: v for name, v in expected.items() if name.startswith(args.only)}
     print(len(actual), "schedules", sum(map(len, actual.values())), "steps",
           "recorded" if args.record else "passed", version)
 

@@ -47,7 +47,7 @@ impl Engine {
         for (resource,pid,mode,granted) in &report {
             let (pid,mode,granted) = (*pid,*mode,*granted);
             match resource {
-                Schema | Writers => {}
+                Schema | Writers | Name(..) => {}
                 Table(oid) => out.push(LockRow { database, kind: "relation", rel: Some(*oid), slot: None, xid: None, pid, mode, granted, advisory: None }),
                 Row(oid,_,n) if !granted => {
                     let holder = report.iter().find(|(r,p,_,g)| r == resource && *g && *p != pid).map(|(_,p,_,_)| *p);

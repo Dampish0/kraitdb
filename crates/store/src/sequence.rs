@@ -165,6 +165,15 @@ impl Sequencer {
         Ok((c.counter, c.lsn))
     }
 
+    /// Reserve a permanent OID for a private transaction. Like a sequence
+    /// value it is not given back. The relation that takes it logs it when
+    /// it is installed.
+    pub(crate) fn reserve_oid(&self) -> Result<u32, SqlError> {
+        let mut s = self.0.lock()?;
+        if s.replica { return Err(read_only()); }
+        crate::spaces::allocate(&mut s)
+    }
+
     /// Allocate a transaction ID for a private write set at its first
     /// write. Nothing is logged: an ID whose set never installs is a gap,
     /// and after a crash an unlogged ID may be handed out again, exactly
@@ -227,8 +236,20 @@ impl crate::Txn {
         }
     }
 
+    /// `Sequencer::change`, or the same for a sequence that this transaction
+    /// created: nothing is logged for one that nobody else can see.
+    pub fn sequence_change(&self, rel: u32, f: &mut dyn FnMut(Counter) -> Result<Change, SqlError>) -> Result<u64, SqlError> {
+        if let Some(c) = self.own_counter(rel)? {
+            let (next, _) = f(c)?;
+            self.set_own_counter(rel, next)?;
+            return Ok(0);
+        }
+        self.sequencer()?.change(rel, f)
+    }
+
     /// Reading a counter never needs write rights.
     pub fn sequence_read(&self, rel: u32) -> Result<(Counter, u64), SqlError> {
+        if let Some(c) = self.own_counter(rel)? { return Ok((c, 0)); }
         if let Some(owner) = &self.owner { return Sequencer::of(owner.clone(), self.space).read(rel); }
         match &self.sequencer {
             Some(s) => s.read(rel),

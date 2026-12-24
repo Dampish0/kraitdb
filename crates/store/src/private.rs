@@ -12,6 +12,7 @@ use super::*;
 use crate::snapshot::Meter;
 use locks::{Client,Resource};
 use types::Value;
+use crate::Counter;
 
 /// One logical edit: `Row(relation, address, is an insert, new values)` and
 /// `Pair(relation, index, address, key, is an addition)`.
@@ -19,11 +20,26 @@ use types::Value;
 pub enum Change {
     Row(u32,Tid,bool,Option<Vec<Value>>),
     Pair(u32,u32,Tid,Vec<Value>,bool),
+    /// A new heap, or a new index, under a reserved OID.
+    Create(u32,Option<Arc<btree::Spec>>),
+    /// The end of a relation that this transaction created.
+    Drop(u32),
+    /// A catalog entry's value before and after.
+    Define(u32,Option<Arc<Vec<u8>>>,Option<Arc<Vec<u8>>>),
 }
 
 #[derive(Default)]
 pub(crate) struct Writes {
     pub enabled: bool,
+    /// The statement may create relations and change definitions here.
+    pub definitions: bool,
+    /// Whether any statement so far might have.
+    pub redefined: bool,
+    /// The last OID that was reserved, to log at the install.
+    reserved: std::cell::Cell<u32>,
+    /// Live counters of sequences created here. As everywhere, rolling back
+    /// to a savepoint doesn't take them back.
+    counters: std::cell::RefCell<BTreeMap<u32,Counter>>,
     base: Option<SnapshotGuard>,
     pub edits: Vec<(CommandId,Edit)>,
     pub(crate) log: Vec<Change>,
@@ -48,7 +64,8 @@ impl Drop for Writes {
 fn weight(e:&Edit) -> usize {
     let payload = match e {
         Edit::Row(_,_,Some((_,v))) | Edit::Pair(_,v,..) => v.len(),
-        Edit::Row(..) => 0,
+        Edit::Define(_,_,Some(v)) => v.len(),
+        Edit::Row(..) | Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => 0,
     };
     payload.saturating_mul(2).saturating_add(160)
 }
@@ -63,7 +80,98 @@ impl Txn {
         self.private.enabled |= write;
     }
 
-    fn view(&self) -> Result<&SnapshotGuard,SqlError> {
+    /// Whether the statement that starts may keep its new relations and
+    /// definitions in the private set. Without this they need the lease.
+    pub fn define_privately(&mut self,on:bool) {
+        self.private.definitions = on && self.private.enabled && self.snapshot.is_some();
+        self.private.redefined |= self.private.definitions;
+    }
+
+    /// Whether the running statement may define privately.
+    pub fn defining(&self) -> bool { self.private.definitions }
+
+    /// Whether any statement of this transaction might have.
+    pub fn redefined(&self) -> bool { self.private.redefined }
+
+    /// Whether this transaction made or dropped catalog entry `key` itself:
+    /// no other transaction has ever seen it.
+    pub fn owns_definition(&self,key:u32) -> bool {
+        self.temp.contains(key) || self.private.base.as_ref().map_or(false,|b| !b.definitions().contains_key(&key))
+            && self.snapshot.as_ref().map_or(false,|v| v.definitions().contains_key(&key))
+    }
+
+    /// Hold a name that this statement defines until the transaction ends,
+    /// so that another definition of it waits. If definitions have been
+    /// committed since this statement's were read, the name may be among
+    /// them, and the statement has to run again.
+    pub fn claim(&self,space:u32,name:&str) -> Result<(),SqlError> {
+        if !self.private.definitions || self.temp.contains(space) { return Ok(()); }
+        let l = self.locks.as_ref().ok_or_else(corrupt)?;
+        let entry = Resource::Name(space,name.to_string());
+        // Whoever had it before is among the definitions this statement read.
+        if l.manager.holds(l.pid,&entry,locks::EXCLUSIVE) { return Ok(()); }
+        l.acquire(entry,locks::EXCLUSIVE,locks::WAIT,name)?;
+        let base = match &self.private.base { Some(b) => b, None => self.view()? };
+        if self.latest(l)?.same_definitions(base) { return Ok(()); }
+        if l.repeatable { return Err(locks::stale()); }
+        self.outdated.set(true);
+        self.deny();
+        Err(locks::changed())
+    }
+
+    /// Whether the statement failed only because definitions have moved on.
+    pub fn outdated(&self) -> bool { self.outdated.get() }
+
+    /// Forget why the last run of the statement was denied.
+    pub fn again(&self) {
+        self.outdated.set(false);
+        self.allow();
+    }
+
+    /// The state of a sequence that only this transaction can see.
+    pub(crate) fn own_counter(&self,rel:u32) -> Result<Option<Counter>,SqlError> {
+        if !self.created(rel) { return Ok(None); }
+        if let Some(c) = self.private.counters.try_borrow().map_err(|_|corrupt())?.get(&rel) { return Ok(Some(*c)); }
+        let mut found = None;
+        self.view()?.visit(rel,|_,row| {
+            if let [Value::Int8(value),Value::Bool(called)] = row.as_slice() {
+                found = Some(Counter { value:*value,called:*called,log:0 });
+            }
+            Ok(true)
+        })?;
+        found.ok_or_else(corrupt).map(Some)
+    }
+
+    pub(crate) fn set_own_counter(&self,rel:u32,c:Counter) -> Result<(),SqlError> {
+        self.private.counters.try_borrow_mut().map_err(|_|corrupt())?.insert(rel,c);
+        Ok(())
+    }
+
+    /// Whether the private set holds new relations or definitions.
+    pub fn defined(&self) -> bool {
+        self.private.edits.iter().any(|(_,e)| matches!(e,Edit::Create(..) | Edit::Drop(_) | Edit::Define(..)))
+    }
+
+    /// Whether this transaction created the relation, unseen by others.
+    pub fn created(&self,rel:u32) -> bool {
+        self.private.base.as_ref().map_or(false,|b| !b.has_relation(rel))
+            && self.snapshot.as_ref().map_or(false,|v| v.has_relation(rel))
+    }
+
+    pub(crate) fn create_private(&mut self,spec:Option<btree::Spec>) -> Result<u32,SqlError> {
+        let rel = self.reserve_oid()?;
+        let spec = spec.map(Arc::new);
+        self.append_private(Edit::Create(rel,spec.clone()),Change::Create(rel,spec))?;
+        Ok(rel)
+    }
+
+    pub(crate) fn reserve_oid(&self) -> Result<u32,SqlError> {
+        let oid = self.sequencer()?.reserve_oid()?;
+        self.private.reserved.set(self.private.reserved.get().max(oid));
+        Ok(oid)
+    }
+
+    pub(crate) fn view(&self) -> Result<&SnapshotGuard,SqlError> {
         self.snapshot.as_ref().ok_or_else(corrupt)
     }
 
@@ -127,7 +235,7 @@ impl Txn {
         Ok(())
     }
 
-    fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
+    pub(crate) fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
         if let Some(s) = &self.ssi {
             let mut one = crate::ssi::WriteSet::default();
             match &e {
@@ -143,6 +251,7 @@ impl Txn {
                 }
                 Edit::Row(rel, None, None) => one.record_rel_all(*rel),
                 Edit::Pair(index, key, ..) => one.record_key(*index, key.clone()),
+                Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => {}
             }
             s.check_write(&one)?;
         }
@@ -370,6 +479,8 @@ impl Txn {
                     }
                     Edit::Row(rel, None, None) => out.record_rel_all(*rel),
                     Edit::Pair(index, key, ..) => out.record_key(*index, key.clone()),
+                    // Which readers a new definition affects is unknown.
+                    Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => return crate::ssi::WriteSet::everything(),
                 }
             }
             return out;
@@ -390,6 +501,7 @@ impl Txn {
                 }
                 Edit::Row(rel, None, None) => out.record_rel_all(*rel),
                 Edit::Pair(index, key, ..) => out.record_key(*index, key.clone()),
+                Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => return crate::ssi::WriteSet::everything(),
             }
         }
         out
@@ -399,6 +511,7 @@ impl Txn {
     /// No lock acquisition or user expression is allowed under installation.
     pub fn replay(&self,writer:&mut Txn,marks:&mut [Mark]) -> Result<(),SqlError> {
         writer.journal.limit = self.journal.limit;
+        if self.private.reserved.get() != 0 { writer.log_oids(self.private.reserved.get())?; }
         let mut moved = BTreeMap::new();
         let mut marks = marks.iter_mut().peekable();
         for n in 0..=self.private.log.len() {
@@ -414,6 +527,10 @@ impl Txn {
             writer.apply_change(&mut moved,change)?;
         }
         if marks.next().is_some() { return Err(corrupt()); }
+        // A counter's heap has one row, the first.
+        for (&rel,c) in self.private.counters.try_borrow().map_err(|_|corrupt())?.iter() {
+            if self.created(rel) { writer.update(rel,(0,0),&[Value::Int8(c.value),Value::Bool(c.called)])?; }
+        }
         Ok(())
     }
 
@@ -432,6 +549,18 @@ impl Txn {
             Change::Pair(heap,index,t,key,add) => {
                 let tid = moved.get(&(*heap,*t)).copied().unwrap_or(*t);
                 if !self.index_edit(*index,key,tid,*add)? { return Err(corrupt()); }
+            }
+            Change::Create(rel,spec) => {
+                self.create_reserved(*rel)?;
+                if let Some(spec) = spec { self.fill_index(*rel,(**spec).clone(),&[],||Ok(()))?; }
+            }
+            Change::Drop(rel) => self.drop_relation(*rel)?,
+            Change::Define(key,before,after) => {
+                if self.entry_bytes(*key)?.as_ref() != before.as_deref() { return Err(locks::changed()); }
+                match after {
+                    Some(value) => self.catalog_put(*key,value)?,
+                    None => self.catalog_delete(*key)?,
+                }
             }
         }
         Ok(())

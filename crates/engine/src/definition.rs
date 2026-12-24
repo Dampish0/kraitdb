@@ -33,6 +33,7 @@ impl crate::named::Named {
         if let crate::named::Data::Range(r) = &self.kind { w.0.extend_from_slice(&r.multi_schema.to_le_bytes()); }
         w.short(self.history.len())?;
         for src in &self.history { w.text(src)?; }
+        tx.claim(self.schema,&self.name)?;
         tx.catalog_put(oid,&w.0)
     }
 
@@ -64,6 +65,8 @@ impl Namespace {
         w.text(&self.name)?;
         w.text(&self.owner)?;
         w.text(&self.comment)?;
+        // No object is in schema 0, so schema names can be there.
+        tx.claim(0,&self.name)?;
         tx.catalog_put(oid,&w.0)
     }
 }
@@ -181,6 +184,8 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
 
 impl Table {
     pub fn save(&self, tx: &mut Txn) -> Result<(), SqlError> {
+        tx.claim(self.schema,&self.name)?;
+        for x in &self.indexes { tx.claim(self.schema,&x.spec.name)?; }
         // The view envelope precedes a complete versioned table record.
         let mut w = Writer(Vec::new());
         if let Some(view) = &self.view {

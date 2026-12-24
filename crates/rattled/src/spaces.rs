@@ -24,6 +24,9 @@ pub(super) struct Published {
     /// Generation of this database's own definitions. A private writer
     /// that started on an older one gets 40001 at commit.
     pub(super) version: u64,
+    /// The last version that changed more than a transaction's own new
+    /// objects. A private writer goes on beside later ones.
+    pub(super) breaks: u64,
     /// Generation of the cluster-wide rows (roles, memberships, databases)
     /// in `schema`. Sessions rebind when it changes, but no writer fails.
     pub(super) cluster: u64,
@@ -74,7 +77,7 @@ impl Space {
         let schema = db.schema();
         let effects = Arc::new(schema.effects());
         let limit = budget.limit();
-        let mut root = Published { schema, effects, version, cluster: 1, image: None, csn, readers: 0,
+        let mut root = Published { schema, effects, version, breaks: version, cluster: 1, image: None, csn, readers: 0,
             rr_bytes: 0, peak_rr: 0, offline: false, retry: 0, backoff: 1, want: 0 };
         if attempt { root.attempted(&image,csn,true,limit); }
         root.image = image;
@@ -340,6 +343,7 @@ impl Shared {
         let effects = Arc::new(schema.effects());
         let mut root = space.lock();
         root.version = version;
+        root.breaks = version;
         root.csn = csn;
         root.schema = schema;
         root.effects = effects;

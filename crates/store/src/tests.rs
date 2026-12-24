@@ -678,3 +678,173 @@ fn catalog_index_follows_undo() {
     assert!(all.iter().filter(|e| e.1 == b"third").count() == 2);
     ok(tx.commit());
 }
+
+/// A private transaction that may change definitions, over `root`.
+fn definer(db: &Store, root: &SnapshotGuard) -> Txn {
+    let mut tx = Txn::reader(root.clone());
+    tx.attach_sequencer(Some(db.sequencer()));
+    tx.participate(locks::Client { manager: Arc::default(), pid: 1, timeout: 0, deadlock: 0,
+        repeatable: false, check: None }, true);
+    tx.statement(1, 1 << 20);
+    tx.define_privately(true);
+    tx
+}
+
+fn image(db: &Store, csn: Csn) -> SnapshotGuard {
+    let mut tx = ok(db.begin());
+    let Some(root) = ok(tx.prepare_image(None, &Budget::new(1 << 22), csn, 1)) else { panic!("no image"); };
+    ok(tx.commit());
+    root
+}
+
+/// Install a private transaction as a session's COMMIT does.
+fn install(db: &Store, tx: &Txn, marks: &mut [Mark]) -> Result<(), SqlError> {
+    let mut writer = ok(db.begin());
+    if let Err(e) = tx.replay(&mut writer, marks) { ok(writer.abort()); return Err(e); }
+    writer.commit()
+}
+
+/// New relations and definitions stay private until they are installed,
+/// follow savepoints, and survive a restart.
+#[test]
+fn private_definitions() {
+    let dir = scratch("private_ddl");
+    let db = open(&dir);
+    let (old, _) = setup(&db);
+    let root = image(&db, 1);
+    let mut tx = definer(&db, &root);
+    let rel = ok(tx.create_relation());
+    ok(tx.catalog_put(rel, b"new table"));
+    let first = ok(tx.insert(rel, &row(1)));
+    let spec = btree::Spec { name: "key".to_string(), unique: true,
+        columns: vec![btree::Column { ty: types::Type::Int4, desc: false, nulls_first: false }] };
+    let index = ok(tx.index_heap(rel, spec.clone(), &[(vec![Value::Int4(1)], first)], || Ok(())));
+    assert!(tx.created(rel) && tx.created(index) && !tx.created(old));
+    let mark = tx.mark();
+    let lost = ok(tx.create_relation());
+    ok(tx.catalog_put(lost, b"lost"));
+    ok(tx.catalog_put(rel, b"changed"));
+    ok(tx.catalog_put(old, b"changed"));
+    let second = ok(tx.insert(rel, &row(2)));
+    assert!(ok(tx.membership(rel, index, &[Value::Int4(2)], second, true)));
+    ok(tx.rollback_to(mark));
+    assert!(!tx.has_relation(lost));
+    let kept = ok(tx.create_relation());
+    ok(tx.catalog_put(kept, b"kept"));
+    let gone = ok(tx.create_relation());
+    ok(tx.catalog_put(gone, b"gone"));
+    ok(tx.drop_relation(gone));
+    ok(tx.catalog_delete(gone));
+    let expected = vec![(old, b"table".to_vec()), (rel, b"new table".to_vec()), (kept, b"kept".to_vec())];
+    assert!(ok(tx.catalog_scan()) == expected);
+    // Nobody else sees any of it, and someone else's commit doesn't undo it.
+    let mut other = ok(db.begin());
+    assert!(ok(other.catalog_scan()) == vec![(old, b"table".to_vec())]);
+    let theirs = ok(other.create_relation());
+    ok(other.catalog_put(theirs, b"theirs"));
+    ok(other.commit());
+    ok(tx.repin(image(&db, 2)));
+    assert!(!tx.denied() && tx.defined());
+    assert!(ok(tx.catalog_scan()).len() == 4);
+    assert!(ok(tx.scan(rel)) == vec![(first, row(1))]);
+    let mut marks = [mark];
+    ok(install(&db, &tx, &mut marks));
+    drop(tx);
+    drop(db);
+    let db = open(&dir);
+    let tx = ok(db.begin());
+    let mut found = ok(tx.catalog_scan());
+    found.sort();
+    let mut all = expected;
+    all.push((theirs, b"theirs".to_vec()));
+    all.sort();
+    assert!(found == all);
+    assert!(!tx.has_relation(gone) && tx.has_relation(kept));
+    ok(tx.open_index(index, spec));
+    ok(tx.check_index(index));
+    let rows = ok(tx.scan(rel));
+    assert!(rows.len() == 1 && rows.first().map(|r| r.1.clone()) == Some(row(1)));
+}
+
+/// A sequence made privately counts without the store's counters. A later
+/// OID never repeats one that was reserved, even after a crash.
+#[test]
+fn private_sequences() {
+    let dir = scratch("private_sequence");
+    let db = open(&dir);
+    let _ = setup(&db);
+    let root = image(&db, 1);
+    let mut tx = definer(&db, &root);
+    let rel = ok(tx.create_relation());
+    ok(tx.insert(rel, &[Value::Int8(1), Value::Bool(false)]));
+    let mark = tx.mark();
+    let mut take = |c: Counter| {
+        let value = if c.called { c.value.saturating_add(1) } else { c.value };
+        Ok((Counter { value, called: true, log: 0 }, None))
+    };
+    for _ in 0..3 { assert!(ok(tx.sequence_change(rel, &mut take)) == 0); }
+    ok(tx.rollback_to(mark));
+    assert!(ok(tx.sequence_read(rel)).0 == Counter { value: 3, called: true, log: 0 });
+    let key = ok(tx.catalog_oid());
+    ok(tx.catalog_put(key, b"sequence"));
+    ok(install(&db, &tx, &mut []));
+    drop(tx);
+    assert!(ok(db.sequencer().read(rel)).0.value == 3);
+    drop(db);
+    let db = open(&dir);
+    assert!(ok(db.sequencer().read(rel)).0.value == 3);
+    let mut tx = ok(db.begin());
+    assert!(ok(tx.catalog_oid()) > key);
+}
+
+/// A name that is being defined can't be taken twice, and a definition
+/// read before someone else's commit is not trusted.
+#[test]
+fn private_names() {
+    let db = open(&scratch("private_names"));
+    let _ = setup(&db);
+    let root = image(&db, 1);
+    let manager: Arc<locks::Manager> = Arc::default();
+    manager.publish(Some(root.clone()));
+    let start = |pid: u32, timeout: u64| {
+        let mut tx = definer(&db, &root);
+        tx.participate(locks::Client { manager: manager.clone(), pid, timeout, deadlock: 0, repeatable: false, check: None }, true);
+        tx
+    };
+    let mut one = start(1, 0);
+    ok(one.claim(2200, "t"));
+    let rel = ok(one.create_relation());
+    ok(one.catalog_put(rel, b"t"));
+    assert!(one.owns_definition(rel));
+    let two = start(2, 20);
+    ok(two.claim(2200, "other"));
+    ok(two.claim(2201, "t"));
+    assert!(matches!(two.claim(2200, "t"), Err(e) if e.code == "55P03") && !two.outdated());
+    ok(install(&db, &one, &mut []));
+    manager.publish(Some(image(&db, 2)));
+    manager.end(1);
+    assert!(matches!(two.claim(2200, "t"), Err(e) if e.code == "XX000"));
+    assert!(two.outdated() && two.denied());
+    two.again();
+    assert!(!two.outdated() && !two.denied());
+}
+
+/// Two transactions that change one definition: the second one to commit
+/// fails, whether or not it saw the first one's commit.
+#[test]
+fn private_definitions_conflict() {
+    let db = open(&scratch("private_ddl_conflict"));
+    let (rel, _) = setup(&db);
+    let root = image(&db, 1);
+    let mut one = definer(&db, &root);
+    ok(one.catalog_put(rel, b"one"));
+    let mut two = definer(&db, &root);
+    ok(two.catalog_put(rel, b"two"));
+    ok(install(&db, &one, &mut []));
+    assert!(matches!(two.repin(image(&db, 2)), Err(e) if e.code == "XX000"));
+    let mut two = definer(&db, &root);
+    ok(two.catalog_delete(rel));
+    assert!(matches!(install(&db, &two, &mut []), Err(e) if e.code == "XX000"));
+    let tx = ok(db.begin());
+    assert!(ok(tx.catalog_scan()) == vec![(rel, b"one".to_vec())]);
+}

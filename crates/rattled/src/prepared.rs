@@ -115,7 +115,7 @@ impl<'a> Batch<'a> {
             let root = self.space.lock();
             if root.offline { return Err(offline()); }
             // Definitions that changed under a private write set.
-            if !physical && db.pending() && self.version != root.version { return Err(locks::stale()); }
+            if !physical && db.pending() && self.version < root.breaks { return Err(locks::stale()); }
             root.image.clone()
         };
         let log = db.prepared_log(physical)?;

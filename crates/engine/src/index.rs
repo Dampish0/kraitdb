@@ -498,7 +498,7 @@ impl Engine {
         let cancel = self.cancel.clone();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         index.oid = if table.schema == temporary::TEMP { tx.temp.build(index.spec.clone(),&rows)? }
-            else { tx.build_index_checked(index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))? };
+            else { tx.index_heap(table.oid, index.spec.clone(), &rows, || params::check_cancel(cancel.as_deref()))? };
         if general && index.extra.options.exclude { exclusion::validate(self,table,&index,true)?; }
         table.indexes.push(index);
         Ok(())
@@ -662,7 +662,7 @@ impl Engine {
         let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)|(key,tid)).collect();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = if t.schema==temporary::TEMP { tx.temp.build(x.spec.clone(),&rows)? }
-            else { tx.build_index(x.spec.clone(),&rows)? };
+            else { tx.index_heap(t.oid,x.spec.clone(),&rows,|| Ok(()))? };
         tx.drop_relation(x.oid)?;
         self.timing.rebuilt(x.oid,oid);
         if let Some(comment) = t.comments.remove(&(x.oid,0)) { t.comments.insert((oid,0),comment); }

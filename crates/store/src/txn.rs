@@ -59,6 +59,8 @@ pub struct Txn {
     /// Sticky: a snapshot reader reached a write path. Its statement
     /// result is void even if a procedural handler caught the error.
     denied: std::cell::Cell<bool>,
+    /// Definitions have moved on: the statement runs again on new ones.
+    pub(crate) outdated: std::cell::Cell<bool>,
 }
 
 pub(crate) fn missing() -> SqlError {
@@ -77,7 +79,8 @@ impl Txn {
     pub(super) fn new(owner: Arc<Shared>, xid: u64, space: u32) -> Txn {
         Txn { locks: None, ssi: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: Some(owner), snapshot: None,
             sequencer: None, early: std::cell::Cell::new(0), journal: crate::snapshot::Journal::default(), xid, space, shared_write: false,
-            local_write: false, force_sync: false, last: 0, steps: Vec::new(), failed: false, denied: std::cell::Cell::new(false) }
+            local_write: false, force_sync: false, last: 0, steps: Vec::new(), failed: false, denied: std::cell::Cell::new(false),
+            outdated: std::cell::Cell::new(false) }
     }
 
     /// Readers deliberately have no capability to access the live store.
@@ -85,7 +88,7 @@ impl Txn {
         Txn { locks: None, ssi: None, private: crate::private::Writes::default(), temp: crate::Temporary::default(), owner: None, snapshot: Some(root),
             sequencer: None, early: std::cell::Cell::new(0), journal: crate::snapshot::Journal::default(), xid: 0, space: SHARED_SPACE,
             shared_write: false, local_write: false, force_sync: false, last: 0, steps: Vec::new(), failed: false,
-            denied: std::cell::Cell::new(false) }
+            denied: std::cell::Cell::new(false), outdated: std::cell::Cell::new(false) }
     }
 
     pub fn attach_ssi(&mut self, session: Option<crate::ssi::Session>) {
@@ -133,6 +136,7 @@ impl Txn {
     /// by replacing this handle.
     pub fn deny(&self) { if self.snapshot.is_some() { self.denied.set(true); } }
     pub fn denied(&self) -> bool { self.denied.get() }
+    pub(crate) fn allow(&self) { self.denied.set(false); }
 
     /// Whether this writer logged or journaled anything. Redo-only sequence
     /// allocations are live store state instead (crate::sequence).
@@ -297,6 +301,7 @@ impl Txn {
 
     pub fn open_index(&self, rel: u32, spec: btree::Spec) -> Result<(), SqlError> {
         if self.temp.contains(rel) { return Ok(()); }
+        if let Some(view) = &self.snapshot { return if view.has_relation(rel) { Ok(()) } else { Err(corrupt()) }; }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let phys = self.resolve(&s, rel)?;
@@ -315,7 +320,32 @@ impl Txn {
         -> Result<u32, SqlError>
     where F: FnMut() -> Result<(), SqlError> {
         check()?;
+        // A private index is for a heap that `index_heap` names.
+        if self.private.definitions { self.deny(); }
         let rel = self.create_relation()?;
+        self.fill_index(rel, spec, rows, check)?;
+        Ok(rel)
+    }
+
+    /// `build_index_checked` for the rows of `heap`. Of a relation that this
+    /// transaction created, the index stays in the private set too.
+    pub fn index_heap<F>(&mut self, heap: u32, spec: btree::Spec, rows: &[(Vec<Value>, Tid)], mut check: F)
+        -> Result<u32, SqlError>
+    where F: FnMut() -> Result<(), SqlError> {
+        if !self.private.definitions || !self.created(heap) { return self.build_index_checked(spec, rows, check); }
+        check()?;
+        let rel = self.create_private(Some(spec))?;
+        for (key, tid) in rows {
+            check()?;
+            self.membership(heap, rel, key, *tid, true)?;
+        }
+        Ok(rel)
+    }
+
+    /// Make the empty relation `rel` an index of these rows.
+    pub(crate) fn fill_index<F>(&mut self, rel: u32, spec: btree::Spec, rows: &[(Vec<Value>, Tid)], mut check: F)
+        -> Result<(), SqlError>
+    where F: FnMut() -> Result<(), SqlError> {
         let db = self.shared()?;
         let mut s = db.lock()?;
         let phys = self.resolve(&s, rel)?;
@@ -326,7 +356,7 @@ impl Txn {
             crate::index::append(&db, &mut s, r, n, op)
         })?;
         s.trees.insert(phys, tree);
-        Ok(rel)
+        Ok(())
     }
 
     /// The physical relation and its open tree.
@@ -449,6 +479,7 @@ impl Txn {
     /// Allocation redo survives rollback, so a dropped signature cannot alias
     /// a cached plan that still holds its old OID.
     pub fn catalog_oid(&mut self) -> Result<u32, SqlError> {
+        if self.private.definitions { return self.reserve_oid(); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let rel = s.next_rel;
@@ -502,7 +533,10 @@ impl Txn {
     /// Undo through the statement boundary, retaining earlier changes.
     pub fn rollback_to(&mut self, mark: Mark) -> Result<(), SqlError> {
         if self.snapshot.is_some() {
-            if let Some(l) = &self.locks { l.manager.rewind(l.pid,mark.locks); }
+            if let Some(l) = &self.locks {
+                if self.outdated.get() { l.manager.rewind_to_names(l.pid,mark.locks); }
+                else { l.manager.rewind(l.pid,mark.locks); }
+            }
             self.rewind_private(mark.intents)?;
             return self.temp.rollback(mark.temporary);
         }
