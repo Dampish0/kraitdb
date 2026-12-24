@@ -167,6 +167,7 @@ impl Engine {
                             self.changes.get_mut().prior.insert((oid,only),rows);
                         }
                     }
+                    self.check_rules_in_with(stmt,true)?;
                     let result = self.run(stmt)?;
                     self.publish_change(c,result.columns,result.typed_rows)?;
                 } else {
@@ -175,6 +176,7 @@ impl Engine {
                     self.publish_change(c,Some(self.result_columns(&plan)),rows)?;
                 }
             }
+            self.check_rules_in_with(body,false)?;
             self.run(body)
         })();
         *self.changes.get_mut() = saved;

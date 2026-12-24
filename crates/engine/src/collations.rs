@@ -118,7 +118,7 @@ pub(crate) fn explicit(e: &Expr, depth: usize) -> Option<(&str, usize)> {
             Some(ExprKind::String(s)) => Some((s.as_str(), e.position)),
             _ => None,
         },
-        ExprKind::Function { name, args, .. } if PASSING.contains(&name.as_str()) =>
+        ExprKind::Function { name, args, .. } if PASSING.contains(&name.as_str()) || name.starts_with(crate::rules::PATH) =>
             args.iter().find_map(|a| explicit(a, depth)),
         ExprKind::Binary { op: sql::BinaryOp::Concat, left, right } =>
             explicit(left, depth).or_else(|| explicit(right, depth)),

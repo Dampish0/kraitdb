@@ -59,7 +59,7 @@ impl Table {
 /// Pin subqueries too. Otherwise a caller's search_path could substitute
 /// a different table to be read with the view owner's privileges. Keep the
 /// direct inputs first so old definitions retain their original ordering.
-fn window_exprs<'a>(w:&'a mut sql::Window, out:&mut Vec<&'a mut sql::Expr>) {
+pub(super) fn window_exprs<'a>(w:&'a mut sql::Window, out:&mut Vec<&'a mut sql::Expr>) {
     out.extend(w.partition.iter_mut());
     out.extend(w.order.iter_mut().map(|o| &mut o.expr));
     if let Some(f)=&mut w.frame {
@@ -607,6 +607,10 @@ impl Engine {
             out.add_at(oid,label,&parent);
             if cascade { self.drop_view(oid)?; }
         }
+        match col {
+            None => self.rule_dependents(&relations,gone,cascade,out)?,
+            Some(c) => self.rule_column_dependents(t.oid,c,&format!("column {} of table {}",c,t.name),cascade,out)?,
+        }
         for (id,label,parent) in self.policy_dependents(&relations) {
             let Some(p) = self.sec().policies.get(&id) else { continue; };
             if gone.objects.contains(&p.table) { continue; }
@@ -781,7 +785,7 @@ impl Engine {
         // A default of the view goes before the one of its base table.
         if op == "INSERT" { written.extend(table.columns.iter().enumerate().filter(|(_,c)| c.default.is_some()).map(|(i,_)| i)); }
         let mut changed = cols.to_vec();
-        let mut who=self.uid();
+        let mut who=self.relation_role();
         let mut only=false;
         while let Some(v) = &table.view {
             if v.materialized {

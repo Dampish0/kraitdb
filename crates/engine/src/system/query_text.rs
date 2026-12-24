@@ -37,6 +37,9 @@ impl<'a> Printer<'a> {
         Printer { db,pretty,out: String::new(),level: 0,prefix: false,sorting: false,names: Vec::new(),targets: Vec::new() }
     }
 
+    /// Where the lines of a query that another statement holds begin.
+    pub fn indent(&mut self, level: usize) { self.level = level; }
+
     /// One expression on its own. `prefix` puts the relation before every column.
     pub fn alone(&mut self, e: &Node, prefix: bool) -> Option<()> {
         self.prefix = prefix;

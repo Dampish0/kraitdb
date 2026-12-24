@@ -434,3 +434,21 @@ command ID) and the locks with their modes. The exact bytes are those of
 [`crates/store/src/prepared_codec.rs`](../crates/store/src/prepared_codec.rs). No
 catalog load reads this partition, so an older build opens the directory
 and ignores the records, without their locks.
+
+## Rules (tag 156)
+
+One record for each rule that `CREATE RULE` made, keyed by the rule's OID,
+which is its `pg_rewrite.oid`. A view's `_RETURN` rule has no record: it is
+the view's definition, and its `pg_rewrite` OID is still the view's.
+
+Tag 156, version 1, the relation's OID (`u32`), then one byte each for the
+event (`pg_rewrite.ev_type`), `INSTEAD`, and `ev_enabled`. Then the name, the
+`CREATE RULE` statement, the relation's column names, and each relation that
+the statement's condition and actions name: its OID and column names. A string
+is a `u32` length and UTF-8; a list is a `u32` count and its entries; all
+numbers are little-endian. The names recorded with each OID are those that the
+text was written with, so a rename is followed by position.
+
+There is nothing to upgrade: a directory without rules has no such record. A
+build without rules doesn't know the tag and doesn't open a directory that
+holds one.

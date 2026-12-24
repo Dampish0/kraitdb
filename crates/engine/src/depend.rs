@@ -54,6 +54,18 @@ impl Edges<'_> {
         for &f in ids.iter().filter(|&f| db.objects.functions.contains_key(f)) { self.add(from, (FUNCTION, f, 0), NORMAL); }
     }
 
+    /// A rule goes with its own relation and needs the others that it names.
+    fn rules(&mut self) {
+        let db = self.db;
+        for (&oid, rule) in &db.objects.rules.list {
+            let from = (RULE, oid, 0);
+            self.add(from, (RELATION, rule.rel, 0), AUTO);
+            for (other, _) in &rule.refs {
+                if *other != rule.rel { self.add(from, (RELATION, *other, 0), NORMAL); }
+            }
+        }
+    }
+
     /// The functions and sequences that a stored expression names.
     fn expression(&mut self, from: Object, e: &sql::Expr) -> Result<(), SqlError> {
         self.calls(from, &literals::calls(e));
@@ -354,6 +366,7 @@ impl Engine {
         edges.types()?;
         edges.routines();
         edges.attached()?;
+        edges.rules();
         for ((class, object, sub), (to, other, column), kind) in edges.found.into_iter().chain(edges.again) {
             rows.push(&[("classid", id(class)), ("objid", id(object)), ("objsubid", num(sub)), ("refclassid", id(to)),
                 ("refobjid", id(other)), ("refobjsubid", num(column)), ("deptype", text(kind))]);
@@ -368,10 +381,17 @@ impl Engine {
             rows.push(&[("oid", id(t.oid)), ("rulename", text("_RETURN")), ("ev_class", id(t.oid)), ("ev_type", text("1")),
                 ("ev_enabled", text("O")), ("is_instead", Value::Bool(true)), ("ev_qual", text("<>")), ("ev_action", text("<>"))]);
         }
+        for (&oid, rule) in &self.objects.rules.list {
+            let letter = |b: u8| char::from(b).to_string();
+            rows.push(&[("oid", id(oid)), ("rulename", text(&rule.name)), ("ev_class", id(rule.rel)), ("ev_type", text(&letter(rule.event))),
+                ("ev_enabled", text(&letter(rule.enabled))), ("is_instead", Value::Bool(rule.instead)),
+                ("ev_qual", text("<>")), ("ev_action", text("<>"))]);
+        }
     }
 
     /// `pg_get_ruledef()` of a view's rule.
     pub(super) fn rule_text(&self, oid: u32, pretty: bool) -> Option<String> {
+        if self.objects.rules.list.contains_key(&oid) { return self.ruledef(oid, pretty); }
         let t = self.tables.values().find(|t| t.oid == oid && t.view.is_some())?;
         let name = if pretty { self.reg_name(2205, oid) } else {
             format!("{}.{}", system::quote(self.space_name(t.schema)), system::quote(&t.name)) };

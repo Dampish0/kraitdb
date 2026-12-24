@@ -6,6 +6,7 @@ mod query_text;
 mod query_tree;
 pub(super) mod relations;
 mod resolve;
+pub(crate) use resolve::has_operator;
 mod routines;
 mod search;
 
@@ -29,6 +30,7 @@ use activity::*;
 pub(super) use resolve::oid as type_oid;
 pub(super) use query_text::Printer;
 pub(super) use query_tree::Reader;
+pub(super) use query_tree::{Body, Form, Node};
 use Value::{Int4 as I, Bool as B, Null as N};
 
 pub(super) use relations::{declared, declared_type};
@@ -431,6 +433,10 @@ impl Engine {
                 }
                 "pg_views" if t.kind()=="view" => rows.push(&[("schemaname",text(self.space_name(t.schema))),
                     ("viewname",text(&t.name)),("viewowner",text(self.sec().name(self.owner_id(t.oid)))),("definition",text(&self.view_sql(t,false)))]),
+                "pg_rules" => for (name,definition) in self.rule_definitions(t.oid) {
+                    rows.push(&[("schemaname",text(self.space_name(t.schema))),("tablename",text(&t.name)),
+                        ("rulename",text(&name)),("definition",text(&definition))]);
+                }
                 "pg_matviews" if t.kind()=="materialized view" => rows.push(&[("schemaname",text(self.space_name(t.schema))),
                     ("matviewname",text(&t.name)),("matviewowner",text(self.sec().name(self.owner_id(t.oid)))),("definition",text(&self.view_sql(t,false))),
                     ("hasindexes",B(!t.indexes.is_empty())),("ispopulated",B(t.view.as_ref().map_or(false,|v| v.populated)))]),

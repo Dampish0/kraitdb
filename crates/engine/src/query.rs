@@ -329,9 +329,21 @@ pub(crate) struct Plan {
     with_ties: bool,
     limit: Option<Bound>,
     offset: Option<Bound>,
+    /// Lists to evaluate one after the other over a row of `targets`. Only a
+    /// RETURNING list has any. See [`sql::Handed`].
+    pub(super) handed: Vec<Plan>,
 }
 
 impl Plan {
+    /// The slots of its row that its list reads.
+    pub(crate) fn listed(&self) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        for t in &self.targets { t.bound.read_columns(self.width, &mut out); }
+        out
+    }
+
+    pub(crate) fn row_width(&self) -> usize { self.width }
+
     /// Whether this is a list of expressions that reads no table, as in
     /// `SELECT f(1), 2`, so that nothing is being read when it calls `f`.
     pub(super) fn tableless(&self) -> bool {
@@ -986,8 +998,20 @@ impl Engine {
         Ok(())
     }
 
-    /// Bind a query and find out whether it reads anything of those around it.
+    /// Bind a query with the rights of the role that it names, if any.
     fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
+        resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
+        let Some(p) = &s.principal else { return self.plan_reaching(s,outer,hidden,resolve_unknown,target,preset); };
+        let role = self.view_role.replace(Some(p.role));
+        let cleared = self.cleared.replace(p.cleared);
+        let plan = self.under_path(&p.path,|| self.plan_reaching(s,outer,hidden,resolve_unknown,target,preset));
+        self.cleared.set(cleared);
+        self.view_role.set(role);
+        plan
+    }
+
+    /// Bind a query and find out whether it reads anything of those around it.
+    fn plan_reaching(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
         resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
         let saved = {
             let mut r = self.reaching()?;
@@ -1296,11 +1320,11 @@ impl Engine {
             }
             if marks.iter().all(|m| m.mode == 0) { marks.clear(); }
         }
-        Ok(Plan { pulled:false,marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset })
+        Ok(Plan { pulled:false,marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset, handed:Vec::new() })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
-        plan.targets.iter().map(|t| {
+        plan.handed.last().unwrap_or(plan).targets.iter().map(|t| {
             let (type_oid, type_size) = t.wire.unwrap_or_else(|| self.result_type(&t.bound));
             Column {
                 name: t.name.clone(), type_oid, type_size,

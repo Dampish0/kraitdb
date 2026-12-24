@@ -42,6 +42,7 @@ mod table_map;
 mod temporary;
 pub use temporary::Temporary;
 pub use procedures::Turn;
+mod rules;
 mod roles;
 mod databases;
 pub use roles::{Admission, DatabaseTarget};
@@ -213,6 +214,10 @@ pub struct Engine {
     reading: advance::Reading,
     view_depth: std::cell::Cell<usize>,
     view_role: std::cell::Cell<Option<u32>>,
+    /// The right to read what is being planned was checked before.
+    cleared: std::cell::Cell<bool>,
+    /// The search path of the text that is being bound, if not the session's.
+    path: RefCell<sql::SearchPath>,
     defining_view: std::cell::Cell<bool>,
     /// The error of a concurrent index build, raised once its invalid index is committed.
     failed_build: Option<SqlError>,

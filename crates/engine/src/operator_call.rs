@@ -38,9 +38,14 @@ impl Binder<'_> {
         let found = list.iter().copied().find(|id| db.objects.operators.get(id)
             .map_or(false, |o| exact(&o.def.left, as_l) && exact(&o.def.right, Some(as_r))));
         let own = l.map_or(false, user) || user(r);
-        // A built-in operator of the same operand types comes first in the
-        // search path.
-        if !qualified && !own && (found.is_none() || as_l.map_or(false, |t| t == as_r)) {
+        // A built-in operator of the same operand types comes first, unless
+        // the search path names pg_catalog after the user operator's schema.
+        let later = || {
+            let path = db.path_ids(true);
+            let space = found.and_then(|id| db.objects.operators.get(&id)).map(|o| o.schema);
+            path.iter().find(|&&s| s == 11 || Some(s) == space) != Some(&11)
+        };
+        if !qualified && !own && (found.is_none() || !later() && system::has_operator(symbol, as_l, as_r)) {
             let trial = self.builtin_operator(symbol, left, right, at);
             if trial.is_ok() { return Ok(None); }
         }

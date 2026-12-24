@@ -425,7 +425,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
     match &expr.kind {
         ExprKind::Exists(_) => (Some(String::from("exists")), 2),
         ExprKind::ArrayQuery(_) => (Some("array".to_string()),2),
-        ExprKind::Function { name,args,.. } if name == "#collate" => args.first().map(figure_name).unwrap_or((None,0)),
+        ExprKind::Function { name,args,.. } if name == "#collate" || name.starts_with(crate::rules::PATH) =>
+            args.first().map(figure_name).unwrap_or((None,0)),
         ExprKind::Function { name,.. } if name == "#collation_for" => (Some("pg_collation_for".to_string()),2),
         ExprKind::Function { name,.. } if name.starts_with("#field") =>
             (name.strip_prefix("#field").map(|s| s.to_string()),2),
@@ -848,6 +849,13 @@ impl<'a> Binder<'a> {
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
             ExprKind::Function { name, args, .. } if name == "#collate" => self.collate(args, at),
+            ExprKind::Function { name, args, .. } if name.starts_with(crate::rules::PATH) => {
+                let (inner, db) = (args.first().ok_or_else(crate::scalar::bad)?, self.engine.ok_or_else(crate::scalar::bad)?);
+                let around = db.set_path(crate::rules::marked(name));
+                let bound = self.bind(inner);
+                db.set_path(around);
+                bound
+            }
             ExprKind::Function { name, args, .. } if name == "#collation_for" || name == "pg_collation_for" && args.len() == 1 => self.collation_for(args, pos),
             ExprKind::Function { name, args, builtin, .. } if !*builtin && now_precision(name, args).is_some() => {
                 let (ty, n) = now_precision(name, args).unwrap_or((Type::Timestamptz, 6));
@@ -907,6 +915,7 @@ impl<'a> Binder<'a> {
 
     /// A column reference by name, as PostgreSQL resolves it.
     fn column(&mut self, table: Option<&str>, name: &str, at: usize) -> Result<Bound, SqlError> {
+        if table == Some(SLOT) { return self.slot_at(name.parse().map_err(|_| crate::no_transaction())?, at); }
         if let Some((code, message)) = self.column_ban {
             // A parameter or a PL/pgSQL variable is no column.
             if let Some(db) = self.engine {
@@ -2214,6 +2223,10 @@ pub(crate) fn qualifier<'a>(engine: Option<&crate::Engine>, table: &'a str, last
             format!("improper qualified name (too many dotted names): {}", list()), at)),
     }
 }
+
+/// As the table of a column: the column's name is its place in the row.
+/// No client can write a name with a NUL.
+pub(crate) const SLOT: &str = "\0slot";
 
 pub(crate) fn missing_from(table: &str, at: usize) -> SqlError {
     SqlError::at(codes::UNDEFINED_TABLE, format!("missing FROM-clause entry for table \"{}\"", table), at)

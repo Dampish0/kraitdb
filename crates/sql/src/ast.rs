@@ -554,6 +554,7 @@ pub struct Insert {
     /// True for OVERRIDING SYSTEM VALUE, false for USER.
     pub overriding: Option<bool>,
     pub returning: Vec<SelectItem>,
+    pub handed: Vec<Handed>,
     pub table: QualifiedName,
     pub columns: Option<Vec<Ident>>,
     /// For a query as the source: the targets that are only a part of their
@@ -716,8 +717,35 @@ pub struct RowLock {
     pub skip: bool,
 }
 
+/// The schemas that unqualified names are looked up in, by OID; `None` stands
+/// for the session's own setting.
+pub type SearchPath = Option<std::sync::Arc<Vec<u32>>>;
+
+/// The role whose rights and row policies apply to the relations of a query,
+/// and how it finds the names in it. The parser never sets one: it is for a
+/// query that the engine puts together from parts of different users.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Principal {
+    pub role: u32,
+    pub path: SearchPath,
+    /// The query was planned as this role before, so its right to read holds.
+    pub cleared: bool,
+}
+
+/// A RETURNING list that is evaluated over the rows which another one gives:
+/// each is a row of `table`, followed by one of `from`. The parser never sets
+/// one: it is for a write that a rule carries out by another write.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handed {
+    pub table: TableRef,
+    pub from: Vec<FromItem>,
+    pub items: Vec<SelectItem>,
+    pub principal: Principal,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Select {
+    pub principal: Option<Principal>,
     pub locks: Vec<RowLock>,
     pub with_ties: bool,
     pub ctes: Vec<Cte>,
@@ -751,6 +779,7 @@ pub struct Assignment {
 pub struct Update {
     pub from: Vec<FromItem>,
     pub returning: Vec<SelectItem>,
+    pub handed: Vec<Handed>,
     pub table: TableRef,
     pub assignments: Vec<Assignment>,
     pub filter: Option<Expr>,
@@ -760,6 +789,7 @@ pub struct Update {
 pub struct Delete {
     pub from: Vec<FromItem>,
     pub returning: Vec<SelectItem>,
+    pub handed: Vec<Handed>,
     pub table: TableRef,
     pub filter: Option<Expr>,
 }

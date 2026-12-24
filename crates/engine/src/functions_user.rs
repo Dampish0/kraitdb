@@ -73,6 +73,7 @@ pub(super) struct Catalog {
     pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
     pub(super) collations: BTreeMap<u32, collations::Collation>,
     pub(super) events: event_triggers::EventTriggers,
+    pub(super) rules: crate::rules::Rules,
     pub(super) extended: statistics_objects::StatisticsObjects,
 }
 
@@ -120,6 +121,7 @@ impl Catalog {
         if self.security.load(oid,bytes)? { return Ok(true); }
         if self.statistics.load(oid,bytes)? { return Ok(true); }
         if comments::load(&mut self.comments,oid,bytes)? { return Ok(true); }
+        if crate::rules::load(&mut self.rules,oid,bytes)? { return Ok(true); }
         if aggregates::load(self,oid,bytes)? { return Ok(true); }
         if operators::load(self,oid,bytes)? { return Ok(true); }
         if casts::load(self,oid,bytes)? { return Ok(true); }
@@ -463,6 +465,7 @@ impl Engine {
             self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.catalog_delete(id)?;
             self.objects.triggers.remove(&id);
         }
+        if name.is_none() { self.remove_rules(table)?; }
         Ok(())
     }
 
@@ -582,6 +585,7 @@ impl Engine {
     }
 
     pub(super) fn utility(&mut self, src: &str) -> Result<QueryResult, SqlError> {
+        if let Some(command) = sql::rule_command(src)? { return self.rule_command(command,src); }
         let mut cursor = plpgsql::Cursor::new(src)?;
         if let Some(result) = self.security_command(&mut cursor)? {
             if cursor.word(0) != "" { return Err(cursor.bad()); }
@@ -1065,6 +1069,8 @@ impl Engine {
         child.admin = self.admin;
         child.cancel = self.cancel.clone();
         child.stack = stack;
+        // What a routine does is not part of a rule's own rewriting.
+        child.objects.rules.active.clear();
         child.event = self.event.clone();
         child.timing = self.timing.share();
         child.runtime = self.runtime.clone();
@@ -1426,6 +1432,9 @@ impl Engine {
     fn prepare_spi(&self, stmt: Statement) -> Result<Arc<Prepared>,SqlError> {
         Ok(Arc::new(match stmt {
             Statement::Select(s) => Prepared::Select(self.plan(&s,None,None)?),
+            Statement::Insert(s) if self.ruled(&s.table,crate::rules::INSERT)?.is_some() => Prepared::Command(Statement::Insert(s)),
+            Statement::Update(s) if self.ruled(&s.table.name,crate::rules::UPDATE)?.is_some() => Prepared::Command(Statement::Update(s)),
+            Statement::Delete(s) if self.ruled(&s.table.name,crate::rules::DELETE)?.is_some() => Prepared::Command(Statement::Delete(s)),
             Statement::Insert(s) => {
                 let plan = self.bind_insert(&s)?;
                 Prepared::Insert(s,plan)
@@ -1485,9 +1494,19 @@ impl Engine {
         }
         let result = match p {
             Prepared::Select(_) | Prepared::Command(_) => return Err(invalid()),
-            Prepared::Insert(s,plan) => self.insert_bound(s,plan)?,
-            Prepared::Update(s,filter,values) => self.update_bound(s,filter,values)?,
-            Prepared::Delete(s,filter) => self.delete_bound(s,filter)?,
+            // A rule may have been made since the statement was bound.
+            Prepared::Insert(s,plan) => match self.ruled(&s.table,crate::rules::INSERT)? {
+                Some(_) => self.insert(s)?,
+                None => self.insert_bound(s,plan)?,
+            },
+            Prepared::Update(s,filter,values) => match self.ruled(&s.table.name,crate::rules::UPDATE)? {
+                Some(_) => self.update(s)?,
+                None => self.update_bound(s,filter,values)?,
+            },
+            Prepared::Delete(s,filter) => match self.ruled(&s.table.name,crate::rules::DELETE)? {
+                Some(_) => self.delete(s)?,
+                None => self.delete_bound(s,filter)?,
+            },
         };
         self.spi_result(result)
     }

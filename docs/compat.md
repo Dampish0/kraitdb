@@ -20,6 +20,13 @@ PRIMARY KEY; and the last digit of `tan(4)`.
 See the [client checks](catalog.md#reproducing-client-checks) for psql and
 pg_dump.
 
+## Rules
+
+[Rules](rules.md) behave as in PostgreSQL, except that rule DDL doesn't stop
+readers, an action's own result set isn't sent, and functions in actions are
+found by name in the creator's `search_path`; the page lists the rest.
+`tests/e2e/cases/rules.sql` records it.
+
 ## Index access methods
 
 Hash, GIN and GiST indexes and exclusion constraints are described in
