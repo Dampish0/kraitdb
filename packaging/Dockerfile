@@ -1,7 +1,8 @@
 # rattleDB server image. Built from the release binaries (static-pie, no libc needed).
-# Context: dist/ with rattled, rdb, zoneinfo/, passwd, group, data/ (empty).
+# Context: dist/ with LICENSE, NOTICE, rattled, rdb, zoneinfo/, passwd, group, data/ (empty).
 FROM scratch
 COPY passwd group /etc/
+COPY LICENSE NOTICE /usr/share/doc/rattledb/
 COPY zoneinfo/ /usr/share/zoneinfo/
 COPY rattled rdb /usr/local/bin/
 COPY --chown=65532:65532 data/ /var/lib/rattledb/
