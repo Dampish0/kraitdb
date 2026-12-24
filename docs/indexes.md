@@ -169,9 +169,11 @@ query compares are intersected. `length` (1-4096) and `col1`..`col32`
 
 ## Exclusion constraints
 
-`EXCLUDE [USING btree|hash|gist] (col [opclass] WITH op, ...) [WITH (...)]
+`EXCLUDE [USING btree|hash|gist] (element [opclass] WITH op, ...)
+[INCLUDE (col, ...)] [WITH (...)] [USING INDEX TABLESPACE pg_default]
 [WHERE (pred)] [DEFERRABLE [INITIALLY DEFERRED]]`, in CREATE TABLE and
-ALTER TABLE.
+ALTER TABLE. An element is a column or an expression, stored as an
+expression index stores it.
 
 - An all-`=` btree constraint without options is a unique btree, as before.
   A btree constraint with WHERE or fillfactor is also a unique btree, built
@@ -241,6 +243,18 @@ path that only bounds a range, and that beats a sequential scan. The e2e
 case sets `enable_seqscan = off` so that PostgreSQL also picks the index.
 `enable_seqscan`, `enable_indexscan` and `enable_bitmapscan` are accepted
 and ignored.
+
+## Options and tablespaces
+
+A btree index takes `WITH (deduplicate_items = .., fillfactor = ..)`. Both are
+checked as PostgreSQL does and shown in `reloptions`; nothing is deduplicated.
+
+Operator class parameters parse, and are refused with `operator class X has
+no options`. The classes that take any in PostgreSQL (GiST `tsvector_ops`,
+`gist_trgm_ops`) are not available here.
+
+`TABLESPACE pg_default` and `USING INDEX TABLESPACE pg_default` are accepted
+and not recorded. `pg_global` gives 22023 and any other name 42704.
 
 ## On-disk format
 

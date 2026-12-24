@@ -336,6 +336,95 @@ impl Engine {
         Ok(result)
     }
 
+    /// `ALTER SEQUENCE .. {RENAME TO | SET SCHEMA | OWNER TO | SET LOGGED}`.
+    pub(super) fn alter_sequence(&mut self, name: &QualifiedName, change: &sql::SequenceChange, missing: bool)
+        -> Result<QueryResult,SqlError> {
+        let done = QueryResult::command("ALTER SEQUENCE".to_string());
+        let schema = self.resolve_schema(name);
+        let Some(seq) = self.objects.sequences.get(&namespace::key(schema,&name.name)).cloned() else {
+            if self.relation_exists(schema,&name.name) {
+                return Err(SqlError::new("42809",format!("\"{}\" is not a sequence",name.name)));
+            }
+            if missing {
+                return Ok(done.with_notice("NOTICE",SqlError::new("00000",
+                    format!("relation \"{}\" does not exist, skipping",name.name))));
+            }
+            self.known_schema(name)?;
+            return Err(SqlError::new("42P01",format!("relation \"{}\" does not exist",name.name)));
+        };
+        match change {
+            sql::SequenceChange::Alter(action) => { self.alter_sequence_relation(seq,action)?; }
+            sql::SequenceChange::Owner(role) => self.change_owner(seq.id,"sequence",&seq.name,role,seq.schema)?,
+        }
+        Ok(done)
+    }
+
+    /// The few things `ALTER TABLE` does to a sequence. Its defaults and
+    /// its owning column hold it by number, so a new name reaches them.
+    pub(super) fn alter_sequence_relation(&mut self, mut seq: Sequence, action: &sql::Alter) -> Result<QueryResult,SqlError> {
+        use sql::Alter;
+        let done = QueryResult::command("ALTER TABLE".to_string());
+        self.require_owner(seq.id,"sequence",&seq.name)?;
+        let what = match action {
+            Alter::RenameRelation(new) => {
+                if self.relation_exists(seq.schema,&new.name) {
+                    return Err(SqlError::new("42P07",format!("relation \"{}\" already exists",new.name)));
+                }
+                self.objects.sequences.remove(&seq.key());
+                seq.name = new.name.clone();
+                seq.save(self)?;
+                return Ok(done);
+            }
+            Alter::SetSchema(dest) => {
+                let id = self.required_schema(dest)?;
+                namespace::allow(id)?;
+                if (seq.schema == temporary::TEMP) != (id == temporary::TEMP) {
+                    return Err(SqlError::new("0A000","cannot move objects into or out of temporary schemas".to_string()));
+                }
+                self.require(id,"schema",dest,"create")?;
+                if let Some((table,_)) = &seq.owner {
+                    let table = self.tables.get(table).map(|t| t.name.clone()).unwrap_or_default();
+                    return Err(SqlError::new("0A000","cannot move an owned sequence into another schema".to_string())
+                        .with_detail(format!("Sequence \"{}\" is linked to table \"{}\".",seq.name,table)));
+                }
+                if seq.schema == id { return Ok(done); }
+                if self.relation_exists(id,&seq.name) {
+                    return Err(SqlError::new("42P07",format!("relation \"{}\" already exists in schema \"{}\"",seq.name,dest)));
+                }
+                self.objects.sequences.remove(&seq.key());
+                seq.schema = id;
+                seq.save(self)?;
+                return Ok(done);
+            }
+            Alter::Persistence(false) => return Ok(done),
+            Alter::Persistence(true) => return Err(SqlError::new("0A000","unlogged sequences are not supported".to_string())),
+            Alter::Rename(..) => {
+                return Err(SqlError::new("42809",format!("cannot rename columns of relation \"{}\"",seq.name))
+                    .with_detail("This operation is not supported for sequences.".to_string()));
+            }
+            Alter::Add(_) | Alter::AddMissing(_) => "ADD COLUMN",
+            Alter::Drop(..) | Alter::DropExisting(..) => "DROP COLUMN",
+            Alter::Set(_) => "SET",
+            Alter::Reset(_) => "RESET",
+            Alter::Default(_,Some(_)) => "ALTER COLUMN ... SET DEFAULT",
+            Alter::Default(_,None) => "ALTER COLUMN ... DROP DEFAULT",
+            Alter::ColumnType(..) => "ALTER COLUMN ... SET DATA TYPE",
+            Alter::NotNull(_,true) => "ALTER COLUMN ... SET NOT NULL",
+            Alter::NotNull(_,false) => "ALTER COLUMN ... DROP NOT NULL",
+            Alter::PrimaryKey { .. } | Alter::Unique { .. } | Alter::Constraint(..) | Alter::UsingIndex { .. } => "ADD CONSTRAINT",
+            Alter::DropConstraint(..) => "DROP CONSTRAINT",
+            Alter::Cluster(Some(_)) => "CLUSTER ON",
+            Alter::Cluster(None) => "SET WITHOUT CLUSTER",
+            Alter::Replica(_) => "REPLICA IDENTITY",
+            Alter::Attach(..) => "ATTACH PARTITION",
+            Alter::Inherit(_) => "INHERIT",
+            Alter::NoInherit(_) => "NO INHERIT",
+            _ => return Err(SqlError::new("42809",format!("\"{}\" is not a table",seq.name))),
+        };
+        Err(SqlError::new("42809",format!("ALTER action {} cannot be performed on relation \"{}\"",what,seq.name))
+            .with_detail("This operation is not supported for sequences.".to_string()))
+    }
+
     /// `DROP SEQUENCE`. Every name is resolved before anything is dropped, so
     /// that the dependents of all of them restrict or cascade together.
     pub(super) fn drop_sequence(&mut self, s: &DropTable) -> Result<QueryResult,SqlError> {

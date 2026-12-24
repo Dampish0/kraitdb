@@ -118,13 +118,16 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
     let opts = &x.extra.options;
     match rows.table.name.as_str() {
         "pg_class" => class(db,rows,t,Some(x)),
-        "pg_attribute" => for (n,&k) in x.keys.iter().chain(&x.extra.include).enumerate() {
-            if let Some(c) = t.columns.get(k) { attribute(db,rows,x.oid,n,c,true,(0,true)); }
-            else if let Some((e,b)) = x.extra.expressions.get(&n) {
-                let name = match &e.kind { ExprKind::Function { name,.. }=>name.clone(),_=>"expr".to_string() };
-                attribute(db,rows,x.oid,n,&ColumnDef {collation:0,physical:Default::default(),generated:None,identity:None,small:false,domain:0,name,ty:b.ty,
-                    dimensions:0,max_length:None,not_null:false,default:None},true,(0,true));
-            }
+        "pg_attribute" => for ((n,&k),name) in x.keys.iter().chain(&x.extra.include).enumerate()
+                .zip(db.key_names(t,&x.keys,&x.extra)) {
+            let mut column = match (t.columns.get(k),x.extra.expressions.get(&n)) {
+                (Some(c),_) => c.clone(),
+                (None,Some((_,b))) => ColumnDef {collation:0,physical:Default::default(),generated:None,identity:None,small:false,domain:0,name:String::new(),ty:b.ty,
+                    dimensions:0,max_length:None,not_null:false,default:None},
+                _ => continue,
+            };
+            column.name = name;
+            attribute(db,rows,x.oid,n,&column,true,(0,true));
         }
         "pg_indexes" => rows.push(&[("schemaname",text(db.space_name(t.schema))),("tablename",text(&t.name)),
             ("indexname",name),("indexdef",text(&indexdef(db,t,x,false)))]),
@@ -154,7 +157,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
             ("convalidated",B(true)),("conrelid",id(t.oid)),("contypid",id(0)),("conindid",id(x.oid)),
             ("conparentid",id(db.up(x.oid).unwrap_or(0))),("confrelid",id(0)),("conislocal",B(x.extra.parent.is_none())),("coninhcount",I(i32::from(x.extra.parent.is_some()))),
             ("confupdtype",text(" ")),("confdeltype",text(" ")),("confmatchtype",text(" ")),
-            ("connoinherit",B(x.extra.parent.is_none())),("conkey",text(&format!("{{{}}}",keys.join(",")))),
+            ("connoinherit",B(x.extra.parent.is_none())),("conkey",text(&format!("{{{}}}",keys.get(..x.keys.len()).unwrap_or(&keys).join(",")))),
             ("conexclop",if opts.exclude { text(&methods::exclusion_operators(t,x)) } else { N })]),
         _ => {}
     }

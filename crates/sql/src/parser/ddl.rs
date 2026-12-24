@@ -44,9 +44,12 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::LParen)?;
                 let mut columns = Vec::new();
                 let mut opclasses = Vec::new();
+                let mut parameters = Vec::new();
                 loop {
                     let col = self.index_key()?;
-                    opclasses.push(self.opclass()?);
+                    let class = self.opclass()?;
+                    parameters.push(self.opclass_parameters(&class)?);
+                    opclasses.push(class);
                     let desc = self.eat_kw("desc");
                     if !desc { self.eat_kw("asc"); }
                     let first = if self.eat_kw("nulls") {
@@ -59,12 +62,10 @@ impl<'a> Parser<'a> {
                 let include = if self.eat_kw("include") { self.name_list()? } else { Vec::new() };
                 let nulls_equal = self.nulls_equal()?;
                 let (fillfactor,options) = self.index_with()?;
-                if method == "btree" && options.iter().any(|(k,_)| k != "fillfactor") {
-                    return Err(unsupported("CREATE TABLE options", self.start()));
-                }
+                self.tablespace()?;
                 let predicate = self.where_clause()?;
-                let access = if method == "btree" && opclasses.iter().all(Option::is_none) { None }
-                    else { Some(Box::new(Access { method, opclasses, options, ..Access::default() })) };
+                let access = if method == "btree" && options.is_empty() && opclasses.iter().all(Option::is_none) { None }
+                    else { Some(Box::new(Access { method, opclasses, parameters, options, ..Access::default() })) };
                 Ok(Statement::CreateIndex(CreateIndex { only, concurrently, name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
             }
             Some("table") => self.table_statement(false),
@@ -182,7 +183,10 @@ impl<'a> Parser<'a> {
                 Alter::UsingIndex { name, index, primary, mode: self.timing()?, position }
             } else if self.eat_kw("primary") {
                 self.expect_kw("key")?;
-                Alter::PrimaryKey { name, columns: self.name_list()?, include: self.include_list()?, mode:self.timing()?, position }
+                let columns = self.name_list()?;
+                let include = self.include_list()?;
+                self.index_tablespace()?;
+                Alter::PrimaryKey { name, columns, include, mode:self.timing()?, position }
             } else if self.is_kw("unique") || self.is_kw("exclude") {
                 let (columns,options) = self.unique_key()?;
                 Alter::Unique { name, columns, options }

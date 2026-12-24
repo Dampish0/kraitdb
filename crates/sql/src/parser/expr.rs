@@ -117,7 +117,7 @@ impl<'a> Parser<'a> {
         let all = self.is_kw("all");
         self.bump();
         self.expect(&TokenKind::LParen)?;
-        if !self.query_start() {
+        if !self.query_start() && self.parenthesised_query().is_none() {
             let rhs = self.expr()?;
             self.expect(&TokenKind::RParen)?;
             let name = format!("{}{}",if all { "#all" } else { "#any" },op.symbol());
@@ -160,7 +160,7 @@ impl<'a> Parser<'a> {
             Some("in") => {
                 self.bump();
                 self.expect(&TokenKind::LParen)?;
-                if self.query_start() {
+                if self.query_start() || self.parenthesised_query().is_some() {
                     let query = self.subquery()?;
                     let op = if negated { BinaryOp::NotEq } else { BinaryOp::Eq };
                     return self.node(ExprKind::Quantified { operand, op, all: negated, query }, position);
@@ -686,7 +686,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::LParen => {
                 self.bump();
-                if self.query_start() {
+                if self.query_start() || self.parenthesised_query() == Some(true) {
                     let q = self.subquery()?;
                     return self.node(ExprKind::Scalar(q), position);
                 }

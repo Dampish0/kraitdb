@@ -141,6 +141,7 @@ impl Engine {
             S::DropIndex(..) => "DROP INDEX",
             S::Reindex(_) => "REINDEX",
             S::DropTable(_) => "DROP TABLE",
+            S::AlterSequence(..) => "ALTER SEQUENCE",
             S::Sequence { alter, .. } => if *alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" },
             S::DropSequence(_) => "DROP SEQUENCE",
             S::Extension { create, .. } => if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },

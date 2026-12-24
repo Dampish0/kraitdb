@@ -1,0 +1,47 @@
+-- Exclusion constraints over expressions, and with INCLUDE.
+-- setup
+create extension if not exists btree_gist;
+-- setup
+drop schema if exists w19orm_excl cascade;
+create schema w19orm_excl;
+set search_path = w19orm_excl, public;
+create table e(id int, r int4range, ts tstzrange, x text, s timestamptz, j jsonb);
+alter table e add constraint e1 exclude using gist (r with -|-) include (id);
+alter table e add exclude using gist ((id::text) with =);
+alter table e add exclude using gist ((ts * tstzrange('2000-01-01+00', '2001-01-01+00')) with &&);
+alter table e add exclude using gist (tstzrange(s, null) with &&, id with =) include (x, j) where (id > 0);
+alter table e add exclude (lower(x) with =, id with =) include (s);
+alter table e add exclude using hash ((id + 1) with =);
+select conname, pg_get_constraintdef(oid), conkey, conexclop::text from pg_constraint where conrelid = 'e'::regclass order by conname;
+select indexname, indexdef from pg_indexes where schemaname = 'w19orm_excl' order by indexname;
+select c.relname, a.attname from pg_class c join pg_attribute a on a.attrelid = c.oid join pg_index i on i.indexrelid = c.oid where i.indrelid = 'e'::regclass order by c.relname, a.attnum;
+select c.relname, i.indnatts, i.indnkeyatts, i.indkey, i.indisunique, i.indisexclusion from pg_class c join pg_index i on i.indexrelid = c.oid where i.indrelid = 'e'::regclass order by c.relname;
+insert into e(id, r, x) values (1, '[1,2)', 'a');
+insert into e(id, r, x) values (1, '[5,6)', 'b');
+insert into e(id, r, x) values (2, '[2,3)', 'b');
+insert into e(id, r, x) values (2, '[7,8)', 'A');
+alter table e add exclude using hash ((id + 1) with =) include (x);
+alter table e add exclude (id with =) include (nope);
+alter table e add exclude ((random()) with =);
+alter table e add exclude ((nope + 1) with =);
+alter table e add exclude (nope with =);
+alter table e add exclude ((count(*)) with =);
+alter table e add exclude (((select 1)) with =);
+alter table e add exclude using gist (j with =);
+alter table e add exclude (lower(x) with =, (lower(x)) with =, (case when id > 0 then x end) with =, coalesce(x, 'z') with =, id with =, (id + 2) with =);
+select conname from pg_constraint where conrelid = 'e'::regclass order by conname;
+create table e2(id int, x text, exclude ((x || 'a') with =) include (id) deferrable initially deferred, exclude ((id * 2) with =));
+begin;
+insert into e2 values (1, 'q'), (3, 'q');
+commit;
+insert into e2 values (1, 'r'), (1, 's');
+create table e3(like e2 including all);
+select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint where conrelid in ('e2'::regclass, 'e3'::regclass) order by 1::text, 2;
+alter table e2 rename column x to y;
+select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = 'e2'::regclass order by conname;
+alter table e2 drop column id;
+alter table e2 drop constraint e2_expr_excl;
+alter table e2 drop constraint e2_expr_id_excl;
+insert into e2 values (1, 'q'), (1, 'q');
+select conname from pg_constraint where conrelid = 'e2'::regclass;
+drop schema w19orm_excl cascade;

@@ -498,6 +498,9 @@ pub fn operator_oid(op: &str, ty: Type) -> u32 {
     let (left,right) = if ty.multi() { (4537,4537) } else if ty.family().is_some() { (3831,3831) } else { (ty.oid(),ty.oid()) };
     let left = if left == 1043 { 25 } else { left };
     let right = if right == 1043 { 25 } else { right };
+    // Adjacency has no row in the operator list; these are PostgreSQL's OIDs.
+    if op == "-|-" && left == 3831 { return 3897; }
+    if op == "-|-" && left == 4537 { return 4198; }
     opclasses::OPERATORS.lines().find_map(|l| match l.split('|').collect::<Vec<_>>().as_slice() {
         [oid,name,l,r,_] if *name == op && number(l) == left && number(r) == right => Some(number(oid)),
         _ => None,
@@ -507,7 +510,9 @@ pub fn operator_oid(op: &str, ty: Type) -> u32 {
 /// `WITH (...)` as pg_get_indexdef prints storage parameters.
 pub fn reloptions(options: &[(String,String)]) -> String {
     let parts: Vec<_> = options.iter().map(|(k,v)| {
-        let plain = v.bytes().next().map_or(false,|c| c.is_ascii_lowercase() || c == b'_')
+        // A word that SQL reserves is quoted, as any identifier would be.
+        let plain = !matches!(v.as_str(),"on" | "true" | "false")
+            && v.bytes().next().map_or(false,|c| c.is_ascii_lowercase() || c == b'_')
             && v.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
         if plain { format!("{}={}",k,v) } else { format!("{}='{}'",k,v.replace('\'',"''")) }
     }).collect();

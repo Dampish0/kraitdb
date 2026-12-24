@@ -53,6 +53,16 @@ SRFs expand during projection. Aggregates in scalar subqueries whose
 arguments refer exclusively to the immediately enclosing SELECT are
 computed by that SELECT and passed down as finished values.
 
+`sum` and `avg` of `interval` keep a running total by interval addition, and
+`avg` divides it as `interval / n` does; `time` is taken as an interval, as
+is the argument of `date_trunc(text, time)`. `any_value` returns the first
+value that is not NULL in the order the rows arrive, or in its ORDER BY.
+
+A parenthesised query after `IN`, `ANY`, `ALL`, `EXISTS` or as a value may
+itself begin with parentheses, as in `((SELECT ..) UNION (SELECT ..))`.
+`IN ((1), (2))` and `IN ((SELECT 1), 2)` stay lists. The parser looks past
+at most 64 opening parentheses to tell them apart.
+
 ## Windows
 
 A window call binds its partition and order expressions separately from

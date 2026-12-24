@@ -120,6 +120,8 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("timezone",2) if matches!(ty(1),Time | Timetz) => (vec![if ty(0) == Interval { Interval } else { Text },Timetz],Timetz),
         ("timezone",2) => (vec![if ty(0) == Interval { Interval } else { Text },stamp(ty(1))],if ty(1) == Timestamp { Timestamptz } else { Timestamp }),
         ("extract" | "date_part",2) => (vec![Text,ty(1)], if name == "extract" { Numeric } else { Float8 }),
+        // A `time` is cast to `interval`; there is no three-argument form.
+        ("date_trunc",2) if ty(1) == Time => (vec![Text,Interval],Interval),
         ("date_trunc",2..=3) => {
             let t = if ty(1) == Interval { Interval } else { stamp(ty(1)) };
             optional(vec![Text,t,Text],t)

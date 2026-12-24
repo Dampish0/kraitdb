@@ -24,6 +24,8 @@ pub(super) struct Extra {
     pub include: Vec<usize>,
     pub options: sql::KeyOptions,
     pub fillfactor: Option<i64>,
+    /// `WITH (deduplicate_items = ...)` of a btree, kept and not acted on.
+    pub deduplicate: Option<parameters::Deduplicate>,
     /// `CLUSTER ON` this index: recorded, the rows are not reordered.
     pub clustered: bool,
     /// `REPLICA IDENTITY USING INDEX` this index.
@@ -399,21 +401,44 @@ impl Engine {
 
     pub fn unique(&mut self, table: &mut Table, name: Option<String>, ids: &[sql::Ident],options:&sql::KeyOptions) -> Result<(), SqlError> {
         let mut keys = Vec::new();
-        for id in ids {
-            let i = table.column_index(&id.name).ok_or_else(|| SqlError::at("42703",
-                format!("column \"{}\" named in key does not exist", id.name), id.position))?;
-            if keys.contains(&(i, false, false)) {
+        let mut expressions = BTreeMap::new();
+        // With an expression among them the elements are the keys, not `ids`.
+        for element in &options.elements {
+            let i = if let ExprKind::Column {table:None,name} = &element.kind {
+                table.column_index(name).ok_or_else(|| SqlError::new("42703",
+                    format!("column \"{}\" named in key does not exist", name)))?
+            } else {
+                expressions.insert(keys.len(),self.settled(table,element,"index expression")?);
+                EXPR
+            };
+            keys.push((i,false,false));
+        }
+        for id in ids.iter().filter(|_| options.elements.is_empty()) {
+            let i = table.column_index(&id.name).ok_or_else(|| {
+                let message = format!("column \"{}\" named in key does not exist", id.name);
+                if options.exclude { SqlError::new("42703",message) } else { SqlError::at("42703",message,id.position) }
+            })?;
+            if keys.contains(&(i, false, false)) && !options.exclude {
                 return Err(SqlError::at("42701", format!("column \"{}\" appears twice in unique constraint", id.name), id.position));
             }
             keys.push((i, false, false));
         }
-        let mut extra = Extra { options:options.clone(),include:key_positions(table,&options.include)?,..Extra::default() };
+        let include = key_positions(table,&options.include).map_err(|mut e| { if options.exclude { e.position = None; } e })?;
+        let mut extra = Extra { options:options.clone(),include,expressions,..Extra::default() };
         extra.options.include.clear();
+        extra.options.elements.clear();
         if let Some(spec) = extra.options.access.take() {
             let mut columns = Vec::new();
-            for &(i,_,_) in &keys { columns.push((table.columns.get(i).ok_or_else(invalid)?.ty,false,false)); }
+            for (n,&(i,_,_)) in keys.iter().enumerate() {
+                let ty = match extra.expressions.get(&n) {
+                    Some((_,b)) => b.ty,
+                    None => table.columns.get(i).ok_or_else(invalid)?.ty,
+                };
+                columns.push((ty,false,false));
+            }
             self.user_range_method(&spec,&columns)?;
-            let resolved = methods::resolve(&spec,&columns,false,false,self.class_extensions())?;
+            let resolved = methods::resolve(&spec,&columns,false,!extra.include.is_empty(),self.class_extensions())?;
+            parameters::class_parameters(&spec)?;
             if let Some(a) = &resolved { methods::check_enums(self,&spec,a,&columns)?; }
             extra.classes = self.btree_classes(&spec,&columns)?;
             if let Some(e) = &spec.predicate {
@@ -436,19 +461,41 @@ impl Engine {
         syscat::methods::btree_classes(spec,&types,self.class_extensions())
     }
 
+    /// The names PostgreSQL gives the columns of an index, the `INCLUDE`
+    /// ones after the keys: a number tells a repeated name apart.
+    pub(super) fn key_names(&self, table: &Table, keys: &[usize], extra: &Extra) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (n,&i) in keys.iter().chain(&extra.include).enumerate() {
+            let name = match extra.expressions.get(&n) {
+                Some((e,_)) => match &e.kind {
+                    ExprKind::Function {name,..} if !name.starts_with('#') =>
+                        crate::json_sql::label(name).map_or_else(|| self.called_name(name),String::from),
+                    _ => match bind::column_name(e) { x if x == "?column?" => "expr".to_string(), x => x },
+                },
+                None => table.columns.get(i).map(|c| c.name.clone()).unwrap_or_default(),
+            };
+            let mut unique = name.clone();
+            let mut serial = 0u32;
+            while names.contains(&unique) {
+                serial = serial.saturating_add(1);
+                unique = format!("{}{}",name,serial);
+            }
+            names.push(unique);
+        }
+        names
+    }
+
     pub(super) fn build(&mut self, table: &mut Table, name: Option<String>, order: Vec<(usize, bool, bool)>,
         unique: bool, owner: Owner, extra:Extra) -> Result<(), SqlError> {
         self.guard_unique(table,&order,unique,owner,&extra)?;
         if order.len().saturating_add(extra.include.len()) > 32 { return Err(SqlError::new("54011", "cannot use more than 32 columns in an index".to_string())); }
         let mut keys = Vec::new();
         let mut columns = Vec::new();
-        let mut labels = Vec::new();
         let general = extra.access.is_some();
         for (i, desc, nulls_first) in order {
-            if let Some((e,b)) = extra.expressions.get(&keys.len()) {
+            if let Some((_,b)) = extra.expressions.get(&keys.len()) {
                 keys.push(EXPR);
                 columns.push(btree::Column {ty:b.ty,desc,nulls_first});
-                labels.push(match &e.kind { ExprKind::Function {name,..}=>crate::json_sql::label(name).map_or_else(|| self.called_name(name),String::from),_=>"expr".to_string() });
                 continue;
             }
             let c = table.columns.get(i).ok_or_else(invalid)?;
@@ -458,12 +505,9 @@ impl Engine {
             }
             keys.push(i);
             columns.push(btree::Column { ty: c.ty, desc, nulls_first });
-            if owner != Owner::Primary { labels.push(c.name.clone()); }
         }
         // PostgreSQL's names for indexes and UNIQUE constraints have the INCLUDE columns too.
-        if owner != Owner::Primary {
-            for &i in &extra.include { labels.extend(table.columns.get(i).map(|c| c.name.clone())); }
-        }
+        let labels = if owner == Owner::Primary { Vec::new() } else { self.key_names(table,&keys,&extra) };
         let taken = |n: &str| (owner != Owner::None && table.rules.iter().any(|r| r.name==n)) || n == table.name || self.relation_exists(table.schema,n) || table.indexes.iter().any(|x| x.spec.name == n);
         let name = match name {
             Some(n) if taken(&n) => return Err(SqlError::new("42P07", format!("relation \"{}\" already exists", n))),
@@ -550,14 +594,20 @@ impl Engine {
             columns.push((ty,*desc,*first));
             keys.push((i,*desc,*first));
         }
-        if let Some(spec) = &s.access {
+        let btree_only = |a: &sql::Access| a.method == "btree" && a.opclasses.iter().all(Option::is_none);
+        if let Some(spec) = s.access.as_ref().filter(|a| !btree_only(a)) {
             self.user_range_method(spec,&columns)?;
             let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
             if let Some(a) = &resolved { methods::check_enums(self,spec,a,&columns)?; }
             extra.access = resolved.map(std::sync::Arc::new);
             extra.classes = self.btree_classes(spec,&columns)?;
+            parameters::class_parameters(spec)?;
         }
-        if extra.access.is_none() { extra.fillfactor = s.fillfactor.map(fillfactor).transpose()?; }
+        match s.access.as_ref().filter(|a| a.method == "btree") {
+            Some(spec) => (extra.fillfactor,extra.deduplicate) = parameters::btree(&spec.options)?,
+            None if extra.access.is_none() => extra.fillfactor = s.fillfactor.map(fillfactor).transpose()?,
+            None => {}
+        }
         if let Some(e) = &s.predicate {
             extra.predicate = Some(self.settled(&table,e,"index predicate")?);
         }

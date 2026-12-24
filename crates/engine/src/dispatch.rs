@@ -117,7 +117,7 @@ impl Engine {
         }
         self.keep_private(statement)?;
         if matches!(statement, Statement::ViewOwner(..) | Statement::Owner(..) | Statement::TypeDdl(..) | Statement::DropType(..) | Statement::View(_) | Statement::Refresh(..) | Statement::AlterView(..) | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateSchema(..) | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::CreateTable(_) | Statement::DropTable(_)
-            | Statement::Alter(..) | Statement::Sequence { .. } | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(..)
+            | Statement::Alter(..) | Statement::Sequence { .. } | Statement::AlterSequence(..) | Statement::DropSequence(_) | Statement::CreateIndex(_) | Statement::DropIndex(..)
             | Statement::Reindex(_) | Statement::Cluster(_) | Statement::Statistics(_)) {
             self.invalidate();
         }
@@ -154,6 +154,7 @@ impl Engine {
                 sql::StatisticsStmt::Drop { .. } => "DROP STATISTICS",
             },
             Statement::Alter(..) => "ALTER TABLE",
+            Statement::AlterSequence(..) => "ALTER SEQUENCE",
             Statement::Sequence { alter, .. } => if *alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" },
             Statement::DropSequence(_) => "DROP SEQUENCE",
             Statement::Truncate(..) => "TRUNCATE TABLE",
@@ -230,6 +231,7 @@ impl Engine {
             Statement::Release(name) => self.savepoint(name,"RELEASE SAVEPOINT"),
             Statement::RollbackTo(name) => self.savepoint(name,"ROLLBACK TO SAVEPOINT"),
             Statement::Sequence { name, alter, missing_ok, options } => self.sequence(name,*alter,*missing_ok,options),
+            Statement::AlterSequence(name,change,missing) => self.alter_sequence(name,change,*missing),
             Statement::DropSequence(s) => self.drop_sequence(s),
             Statement::Truncate(names, restart, cascade, only) => self.truncate(names,*restart,*cascade,only),
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),

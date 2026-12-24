@@ -77,6 +77,7 @@ pub(crate) fn constraint(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String
         k.push_str(op);
     }
     let mut out = format!("EXCLUDE USING {} ({})",access.map_or("btree",|a| a.method.name()),keys.join(", "));
+    out.push_str(&included(t,x));
     out.push_str(&storage(x));
     if let Some((p,_)) = x.extra.predicate.as_ref().and_then(|(e,_)| stored(db,Place::Table(t),e,pretty)) {
         out.push_str(&format!(" WHERE ({})",p));
@@ -90,7 +91,10 @@ pub(crate) fn storage(x: &Index) -> String {
     match &x.extra.access {
         Some(a) if !a.options.is_empty() => methods::reloptions(&a.options),
         Some(_) => String::new(),
-        None => x.extra.fillfactor.map_or_else(String::new,|n| format!(" WITH (fillfactor='{}')",n)),
+        None => {
+            let list = parameters::btree_list(&x.extra);
+            if list.is_empty() { String::new() } else { methods::reloptions(&list) }
+        }
     }
 }
 

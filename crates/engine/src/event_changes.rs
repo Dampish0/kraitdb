@@ -59,7 +59,7 @@ impl Engine {
             S::Alter(n, sql::Alter::Rename(_, new)) => self.inventory_relation(n, all).map(|k| (k.0, k.1, new.name.clone())),
             S::Alter(n, _) | S::Owner(n, false, _) | S::ViewOwner(n, _, _) | S::AlterView(n, _, _) | S::Refresh(n, ..) =>
                 self.inventory_relation(n, all),
-            S::Sequence { name, .. } => self.inventory_relation(name, all),
+            S::Sequence { name, .. } | S::AlterSequence(name, ..) => self.inventory_relation(name, all),
             S::View(v) => self.inventory_relation(&v.name, all),
             S::Owner(n, true, _) => schema(&n.name),
             S::RenameSchema(old, _) => schema(old),
