@@ -111,7 +111,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Durability** | [Write-ahead log](docs/wal.md) with crash recovery, [archiving and point-in-time recovery](docs/backup.md) |
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
-| **Full-text search** | [`tsvector` and `tsquery`, the `simple` and `english` configurations, ranking, headlines and GIN](docs/search.md) |
+| **Full-text search** | [`tsvector` and `tsquery`, the `simple`, `english` and `french` configurations, ranking, headlines and GIN](docs/search.md) |
 | **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
 | **Observability** | [`ANALYZE`, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 

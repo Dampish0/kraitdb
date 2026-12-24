@@ -1,23 +1,28 @@
 //! The built-in configurations and dictionaries, and `to_tsvector`.
 
 use crate::parser::{self, Token};
-use crate::stem::{is_stop_word, stem};
+use crate::{french, stem};
 use crate::vector::{pack, Builder, Vector};
 use crate::{Notice, MAX_POSITION, MAX_WORD};
 
 /// The most lexemes that one call of `to_tsvector` collects.
 const MAX_LEXEMES: usize = 1_000_000;
 
+/// The longest word in bytes that a stemmer looks at.
+const MAX_STEMMED: usize = 1000;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Config {
     Simple,
     English,
+    French,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Dictionary {
     Simple,
     EnglishStem,
+    FrenchStem,
 }
 
 /// Lower case as the reference's C locale has it: only ASCII letters change.
@@ -26,12 +31,13 @@ fn lower(word: &str) -> String {
 }
 
 impl Dictionary {
-    pub const ALL: [Dictionary; 2] = [Dictionary::Simple, Dictionary::EnglishStem];
+    pub const ALL: [Dictionary; 3] = [Dictionary::Simple, Dictionary::EnglishStem, Dictionary::FrenchStem];
 
     pub fn name(self) -> &'static str {
         match self {
             Dictionary::Simple => "simple",
             Dictionary::EnglishStem => "english_stem",
+            Dictionary::FrenchStem => "french_stem",
         }
     }
 
@@ -40,6 +46,7 @@ impl Dictionary {
         match self {
             Dictionary::Simple => 3765,
             Dictionary::EnglishStem => 13273,
+            Dictionary::FrenchStem => 13277,
         }
     }
 
@@ -56,19 +63,24 @@ impl Dictionary {
         let word = lower(word);
         match self {
             Dictionary::Simple => Some(word),
-            Dictionary::EnglishStem if is_stop_word(&word) => None,
-            Dictionary::EnglishStem => Some(stem(&word)),
+            // As in PostgreSQL, such a word is no word of any language.
+            _ if word.len() > MAX_STEMMED => Some(word),
+            Dictionary::EnglishStem if stem::is_stop_word(&word) => None,
+            Dictionary::EnglishStem => Some(stem::stem(&word)),
+            Dictionary::FrenchStem if french::is_stop_word(&word) => None,
+            Dictionary::FrenchStem => Some(french::stem(&word)),
         }
     }
 }
 
 impl Config {
-    pub const ALL: [Config; 2] = [Config::Simple, Config::English];
+    pub const ALL: [Config; 3] = [Config::Simple, Config::English, Config::French];
 
     pub fn name(self) -> &'static str {
         match self {
             Config::Simple => "simple",
             Config::English => "english",
+            Config::French => "french",
         }
     }
 
@@ -76,6 +88,7 @@ impl Config {
         match self {
             Config::Simple => 3748,
             Config::English => 13274,
+            Config::French => 13278,
         }
     }
 
@@ -95,6 +108,7 @@ impl Config {
             ASCII_WORD | WORD | WORD_PART | ASCII_PART | ASCII_HWORD | HWORD => Some(match self {
                 Config::Simple => Dictionary::Simple,
                 Config::English => Dictionary::EnglishStem,
+                Config::French => Dictionary::FrenchStem,
             }),
             1..=23 => Some(Dictionary::Simple),
             _ => None,

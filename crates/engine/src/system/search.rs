@@ -10,13 +10,15 @@ const OWNER: u32 = 10;
 const CATALOG: u32 = 11;
 
 /// Descriptions, as `\dF` and `\dFd` show them: the object's OID, its catalog's and the text.
-const COMMENTS: [(u32, u32, &str); 7] = [
+const COMMENTS: [(u32, u32, &str); 9] = [
     (3727, 3764, "simple dictionary: just lower case and check for stopword"),
     (13260, 3764, "snowball stemmer"),
     (3748, 3602, "simple configuration"),
     (13274, 3602, "configuration for english language"),
     (3765, 3600, "simple dictionary: just lower case and check for stopword"),
     (13273, 3600, "snowball stemmer for english language"),
+    (13278, 3602, "configuration for french language"),
+    (13277, 3600, "snowball stemmer for french language"),
     (3722, 3601, "default word parser"),
 ];
 
@@ -54,10 +56,11 @@ pub(super) fn rows(name: &str, rows: &mut Rows) {
             rows.push(&[("oid", id(oid)), ("tmplname", text(template)), ("tmplnamespace", id(CATALOG)),
                 ("tmplinit", id(init)), ("tmpllexize", id(lexize))]);
         },
-        "pg_ts_dict" => for dictionary in [fts::Dictionary::Simple, fts::Dictionary::EnglishStem] {
+        "pg_ts_dict" => for dictionary in fts::Dictionary::ALL {
             let (template, options) = match dictionary {
                 fts::Dictionary::Simple => (SIMPLE_TEMPLATE, N),
                 fts::Dictionary::EnglishStem => (SNOWBALL_TEMPLATE, text("language = 'english', stopwords = 'english'")),
+                fts::Dictionary::FrenchStem => (SNOWBALL_TEMPLATE, text("language = 'french', stopwords = 'french'")),
             };
             rows.push(&[("oid", id(dictionary.oid())), ("dictname", text(dictionary.name())),
                 ("dictnamespace", id(CATALOG)), ("dictowner", id(OWNER)), ("dicttemplate", id(template)),

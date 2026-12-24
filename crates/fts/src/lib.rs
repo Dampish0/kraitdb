@@ -1,10 +1,11 @@
-//! PostgreSQL's full-text search: `tsvector`, `tsquery`, the default parser, the `simple` and
-//! `english` configurations, ranking and headlines.
+//! PostgreSQL's full-text search: `tsvector`, `tsquery`, the default parser, the `simple`,
+//! `english` and `french` configurations, ranking and headlines.
 //!
 //! The crate knows nothing about SQL values or the engine. Everything here sees client text or
 //! stored bytes, so it is total.
 
 pub mod config;
+pub mod french;
 pub mod headline;
 pub mod matching;
 pub mod parser;

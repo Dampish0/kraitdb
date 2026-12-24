@@ -1,8 +1,8 @@
 # Full-text search
 
 rattleDB runs PostgreSQL 17's full-text search: the `tsvector` and `tsquery`
-types, the `simple` and `english` configurations, matching and ranking,
-`ts_headline`, generated and trigger-maintained columns, and GIN indexes.
+types, the `simple`, `english` and `french` configurations, matching and
+ranking, `ts_headline`, generated and trigger-maintained columns, and GIN indexes.
 Nothing has to be installed.
 
 ```sql
@@ -72,8 +72,9 @@ psql's `\dF` and `\dFd` work.
 ## Design
 
 - `crates/fts` holds the meaning, with no knowledge of SQL execution: the two
-  types and their formats, the default parser, the `english` Snowball
-  stemmer (written from the published Porter2 algorithm) and stop words,
+  types and their formats, the default parser, the English (`stem.rs`) and
+  French (`french.rs`) Snowball stemmers, written from the published
+  descriptions of the algorithms, and their stop words,
   matching, ranking and headlines.
 - `crates/engine/src/search.rs` binds and applies the functions and
   operators; `search_triggers.rs` the two triggers.
@@ -81,14 +82,15 @@ psql's `\dF` and `\dFd` work.
 - Rows store values in PostgreSQL's binary format under tags 37 (`tsvector`)
   and 38 (`tsquery`).
 
-The stemmer is compared with PostgreSQL's on 4,523 words
-(`crates/fts/src/fixtures.rs`).
+The stemmers are compared with PostgreSQL's on 4,523 English and 4,269
+French words (`crates/fts/src/fixtures.rs`). As in PostgreSQL, words over
+1,000 bytes are kept as they are.
 
 ## Limits and differences
 
-- Only the `simple` and `english` configurations, the `default` parser and
-  the `simple` and `english_stem` dictionaries exist. PostgreSQL's other
-  languages (`arabic` to `yiddish`) raise `42704`.
+- Only the `simple`, `english` and `french` configurations, the `default`
+  parser and the `simple`, `english_stem` and `french_stem` dictionaries
+  exist. PostgreSQL's other languages (`arabic` to `yiddish`) raise `42704`.
 - `CREATE`, `ALTER` and `DROP TEXT SEARCH ...` raise `0A000`, so there are no
   user configurations or dictionaries, and `unaccent` can't be put in front
   of a stemmer.

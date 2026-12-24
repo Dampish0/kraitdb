@@ -1,0 +1,224 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA fts_french;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path = fts_french;
+--
+tag: SET
+
+=== #3 (line 4)
+SELECT to_tsvector('french', 'L''amour piqué par une abeille');
+--
+columns: to_tsvector (? 3614)
+row: 'abeil':6 'amour':2 'piqu':3
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT to_tsvector('french', 'Les chevaux mangeaient lentement; les acheteuses, naïves, n''étaient pas amoureuses.');
+--
+columns: to_tsvector (? 3614)
+row: 'achet':6 'amour':11 'cheval':2 'le':1,5 'lent':4 'mang':3 'naïv':7
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT plainto_tsquery('french', 'les chevaux naïfs'), phraseto_tsquery('french', 'piqué par une abeille');
+--
+columns: plainto_tsquery (? 3615) | phraseto_tsquery (? 3615)
+row: 'le' & 'cheval' & 'naïf' | 'piqu' <3> 'abeil'
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT to_tsquery('french', 'cheval & !abeilles | aim:*'), websearch_to_tsquery('french', '"cadeau de moi" -vous');
+--
+columns: to_tsquery (? 3615) | websearch_to_tsquery (? 3615)
+row: "'cheval' & !'abeil' | 'aim':*" | 'cadeau'
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT to_tsquery('french', 'le');
+--
+notice: NOTICE 00000 text-search query contains only stop words or doesn't contain lexemes, ignored
+columns: to_tsquery (? 3615)
+row: ""
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT ts_lexize('french_stem', 'continuellement'), ts_lexize('french_stem', 'été'), ts_lexize('french_stem', 'ambiguë');
+--
+columns: ts_lexize (? 1009) | ts_lexize (? 1009) | ts_lexize (? 1009)
+row: {continuel} | {} | {ambigu}
+tag: SELECT 1
+
+=== #9 (line 10)
+SELECT length((ts_lexize('french_stem', repeat('abeille', 150)))[1]), length((ts_lexize('english_stem', repeat('running', 150)))[1]);
+--
+columns: length (int4 23) | length (int4 23)
+row: 1050 | 1050
+tag: SELECT 1
+
+=== #10 (line 11)
+SELECT ts_headline('french', 'Je suis allé au marché avec trois abeilles', plainto_tsquery('french', 'abeille'), 'StartSel=<, StopSel=>');
+--
+columns: ts_headline (text 25)
+row: Je suis allé au marché avec trois <abeilles>
+tag: SELECT 1
+
+=== #11 (line 12)
+CREATE TABLE line (id int PRIMARY KEY, dialogue text, dialogue_config regconfig, config_name text);
+--
+tag: CREATE TABLE
+
+=== #12 (line 13)
+INSERT INTO line VALUES (1, 'Oh. Un cadeau. Oui oui.', 'french', 'french'), (2, 'My brave gifts', 'english', 'english'), (3, 'cadeaux', 'simple', 'simple');
+--
+tag: INSERT 0 3
+
+=== #13 (line 14)
+SELECT id FROM line WHERE to_tsvector('french'::regconfig, dialogue) @@ plainto_tsquery('french'::regconfig, 'cadeaux') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #14 (line 15)
+SELECT id, to_tsvector(dialogue_config, dialogue) FROM line ORDER BY id;
+--
+columns: id (int4 23) | to_tsvector (? 3614)
+row: 1 | 'cadeau':3 'oh':1 'oui':4,5
+row: 2 | 'brave':2 'gift':3
+row: 3 | 'cadeaux':1
+tag: SELECT 3
+
+=== #15 (line 16)
+SELECT id FROM line WHERE to_tsvector(config_name::regconfig, coalesce(dialogue, '')) @@ plainto_tsquery(config_name::regconfig, 'cadeaux') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #16 (line 17)
+SELECT id FROM line WHERE to_tsvector('french', dialogue) @@ (plainto_tsquery('french', 'cadeaux') || plainto_tsquery('english', 'gift')) ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #17 (line 18)
+CREATE INDEX line_fr ON line USING gin (to_tsvector('french', dialogue));
+--
+tag: CREATE INDEX
+
+=== #18 (line 19)
+SELECT pg_get_indexdef('line_fr'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX line_fr ON fts_french.line USING gin (to_tsvector('french'::regconfig, dialogue))
+tag: SELECT 1
+
+=== #19 (line 20)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #20 (line 21)
+SELECT id FROM line WHERE to_tsvector('french', dialogue) @@ to_tsquery('french', 'cadeau') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #21 (line 22)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #22 (line 23)
+SET default_text_search_config = 'french';
+--
+tag: SET
+
+=== #23 (line 24)
+SHOW default_text_search_config;
+--
+columns: default_text_search_config (text 25)
+row: pg_catalog.french
+tag: SHOW
+
+=== #24 (line 25)
+SELECT to_tsvector('Les abeilles'), get_current_ts_config();
+--
+columns: to_tsvector (? 3614) | get_current_ts_config (? 3734)
+row: 'abeil':2 'le':1 | french
+tag: SELECT 1
+
+=== #25 (line 26)
+RESET default_text_search_config;
+--
+tag: RESET
+
+=== #26 (line 27)
+SELECT oid, cfgname FROM pg_ts_config WHERE cfgname = 'french';
+--
+columns: oid (oid 26) | cfgname (name 19)
+row: 13278 | french
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT oid, dictname, dictinitoption FROM pg_ts_dict WHERE dictname = 'french_stem';
+--
+columns: oid (oid 26) | dictname (name 19) | dictinitoption (text 25)
+row: 13277 | french_stem | language = 'french', stopwords = 'french'
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT maptokentype, mapdict FROM pg_ts_config_map WHERE mapcfg = 'french'::regconfig ORDER BY 1;
+--
+columns: maptokentype (int4 23) | mapdict (oid 26)
+row: 1 | 13277
+row: 2 | 13277
+row: 3 | 3765
+row: 4 | 3765
+row: 5 | 3765
+row: 6 | 3765
+row: 7 | 3765
+row: 8 | 3765
+row: 9 | 3765
+row: 10 | 13277
+row: 11 | 13277
+row: 15 | 3765
+row: 16 | 13277
+row: 17 | 13277
+row: 18 | 3765
+row: 19 | 3765
+row: 20 | 3765
+row: 21 | 3765
+row: 22 | 3765
+tag: SELECT 19
+
+=== #29 (line 30)
+SELECT obj_description('french'::regconfig, 'pg_ts_config');
+--
+columns: obj_description (text 25)
+row: configuration for french language
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT to_tsvector('klingon', 'x');
+--
+ERROR 42704 text search configuration "klingon" does not exist [position 20]
+
+=== #31 (line 32)
+DROP SCHEMA fts_french CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table line
+tag: DROP SCHEMA
