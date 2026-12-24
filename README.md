@@ -175,6 +175,8 @@ The first build also proves the standard library, which takes several minutes. T
 
 ## License
 
-rattleDB is licensed under the [Apache License 2.0](LICENSE).
+rattleDB is licensed under the [Apache License 2.0](LICENSE), copyright 2026 Dampish0. You may use, change and sell it.
+
+If you distribute rattleDB or something built from its code, you must credit it: pass on the license and the credits in [NOTICE](NOTICE), and mark the files you changed. Section 4 of the license has the exact terms.
 
 It isn't affiliated with or endorsed by the PostgreSQL Global Development Group or Anthropic.
