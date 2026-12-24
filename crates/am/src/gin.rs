@@ -9,7 +9,9 @@ const LONGEST: usize = 512;
 mod search;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector, HstoreOps }
+pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector, HstoreOps,
+    /// btree_gin: one entry per value, ordered as the type's B+tree keys.
+    Scalar }
 
 /// Which rows a qualifying operator can match, before recheck.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +37,23 @@ fn bounded(mut entry: Vec<u8>) -> Vec<u8> {
         entry.extend_from_slice(&h.to_be_bytes());
     }
     entry
+}
+
+/// The entry of a scalar value: its B+tree key, cut to a bounded length. A
+/// prefix keeps the order (never reversing two keys), so spans with
+/// inclusive ends still cover every match; the heap recheck does the rest.
+fn scalar(v: &Value) -> Res<Vec<u8>> {
+    let mut e = canonical(types::type_of(v), v)?;
+    e.truncate(LONGEST);
+    Ok(e)
+}
+
+/// The entries from the operand of `<`, `<=`, `>` or `>=` to that end of the
+/// column. Entries start with the B+tree's non-NULL marker, below `[0xff]`.
+fn span(below: bool, operand: &Value) -> Res<Need> {
+    let e = scalar(operand)?;
+    let span = if below { (Vec::new(), e) } else { (e, vec![0xff]) };
+    Ok(Need::Clauses(vec![vec![span]]))
 }
 
 fn elements(v: &Value) -> Res<Vec<Vec<u8>>> {
@@ -77,6 +96,7 @@ pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
         (Class::HstoreOps, Value::Hstore(h)) => Ok(hstore(h)),
         (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
         (Class::TsVector, Value::TsVector(v)) => Ok(search::entries(v)),
+        (Class::Scalar, _) => Ok(vec![scalar(v)?]),
         _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
     }
 }
@@ -180,6 +200,9 @@ pub fn query(class: Class, op: &str, q: &Value) -> Res<Option<Need>> {
         (Class::HstoreOps, "?|", _) => Need::Any(keys_of(q)?),
         (Class::HstoreOps, "?&", _) => all(keys_of(q)?),
         (Class::TsVector, "@@", Value::TsQuery(q)) => Need::Clauses(search::need(q)),
+        (Class::Scalar, "=", _) => Need::All(vec![scalar(q)?]),
+        (Class::Scalar, "<" | "<=", _) => span(true, q)?,
+        (Class::Scalar, ">" | ">=", _) => span(false, q)?,
         _ => return Ok(None),
     }))
 }
@@ -215,6 +238,20 @@ mod tests {
         let Some(Need::Any(e)) = query(Class::ArrayOps, "<@", &ints(&[Some(1)])).unwrap() else { panic!() };
         assert!(e.len() == 2 && e.contains(&EMPTY.to_vec()));
         assert!(query(Class::ArrayOps, "?", &ints(&[])).unwrap().is_none());
+    }
+
+    #[test]
+    fn scalars() {
+        let one = |v: i32| entries(Class::Scalar, &Value::Int4(v)).unwrap();
+        assert!(one(-1) < one(0) && one(0) < one(256));
+        assert!(entries(Class::Scalar, &Value::Null).unwrap().is_empty());
+        let text = |s: &str| entries(Class::Scalar, &Value::Text(s.to_string())).unwrap().remove(0);
+        assert!(text("a") < text("ab") && text("ab") < text("b"));
+        let long = "x".repeat(2 * LONGEST);
+        assert!(text(&long).len() == LONGEST && text(&long) >= text("x"));
+        let Some(Need::Clauses(c)) = query(Class::Scalar, ">", &Value::Int4(0)).unwrap() else { panic!() };
+        let (lo, hi) = c[0][0].clone();
+        assert!(lo == one(0)[0] && one(i32::MAX)[0] < hi);
     }
 
     #[test]

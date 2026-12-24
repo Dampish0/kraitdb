@@ -35,7 +35,8 @@ PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
 Known differences: the physical layouts, hash codes, btree_gist OIDs
 (fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
 list, `0A000` for `brin` and `spgist`, and `bloom`'s hashed pairs in place
-of signatures. `ON
+of signatures, and [btree_gin](indexes.md#btree_gin)'s missing `name`, `oid`
+and `"char"` classes. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
 skips the row.
@@ -134,7 +135,7 @@ Known differences, kept out of those files:
 | A stored `pg_catalog.f(...)` call when a user function shadows `f` | stays built in | resolved by name again |
 | `char(n) ~ 'x$'` | matches against the padded value | strips the padding first (`LIKE` keeps it) |
 | Type of `current_user`, `current_catalog` and the like | `name` | `text`, also from `SELECT * FROM current_user` |
-| `DROP EXTENSION ... CASCADE` over dependent indexes (`bloom`, `btree_gist`) | drops them | 0A000 |
+| `DROP EXTENSION ... CASCADE` over dependent indexes (`bloom`, `btree_gin`, `btree_gist`) | drops them | 0A000 |
 | `TABLESAMPLE` | its own row choice | another; the same seed still repeats |
 | `FOR UPDATE` on a table with `TABLESAMPLE` | locks the sampled rows | error `0A000` |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |

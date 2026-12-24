@@ -120,6 +120,30 @@ query compares are intersected. `length` (1-4096) and `col1`..`col32`
   (default `4MB`) are accepted and ignored.
 - A GIN index can have several key columns.
 
+### btree_gin
+
+`CREATE EXTENSION btree_gin` adds a default GIN class `<type>_ops` for
+`bit`, `bool`, `bpchar`, `bytea`, `cidr`, `date`, `enum`, `float4`,
+`float8`, `inet`, `int2`, `int4`, `int8`, `interval`, `macaddr`,
+`macaddr8`, `money`, `numeric`, `text`, `time`, `timestamp`,
+`timestamptz`, `timetz`, `uuid`, `varbit` and `varchar`. PostgreSQL's
+`name_ops`, `oid_ops` and `char_ops` are missing.
+
+- `=` `<` `<=` `>` `>=`, `BETWEEN` and `IN (...)` use the index. `IS NULL`
+  and `<>` don't. NULLs have no entry; the other columns of the row do.
+- A row has one entry per column: the value's B+tree key, so entries sort as
+  the type does and a comparison reads one span of them. The key is cut to
+  512 bytes, which keeps the order; the heap recheck separates longer values.
+- The classes, their families and `pg_amop` rows exist only while the
+  extension is installed. There are no `pg_amproc` rows and no
+  `gin_extract_*` functions.
+
+| | rattleDB | PostgreSQL 17 |
+|---|---|---|
+| A comparison with another integer type (`int8col = 1`, `int2col = 1`) | uses the index | no such operator in the family: not indexed |
+| A value too long for an index entry | accepted | 54000 |
+| `= ANY (array)`, also as a parameter | not indexed (`IN (...)` is) | indexed |
+
 ## GiST
 
 `range_ops` and `multirange_ops` support `&&` `@>` (range or element) `<@`
