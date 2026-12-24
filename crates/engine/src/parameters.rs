@@ -118,6 +118,75 @@ pub(super) fn heap(options: &[(String,String)]) -> Result<Vec<(String,String)>,S
     Ok(kept)
 }
 
+/// A btree's `deduplicate_items`: the spelling that was written, and
+/// whether it was written after `fillfactor`.
+#[derive(Clone,Copy,PartialEq)]
+pub(super) struct Deduplicate { spelling: u8, pub last: bool }
+
+/// The spellings of a boolean that are kept as written.
+const SPELLINGS: [&str; 14] = ["true","false","on","off","yes","no","1","0","t","f","y","n","tr","fa"];
+
+impl Deduplicate {
+    fn read(value: &str) -> Result<Deduplicate,SqlError> {
+        let on = boolean("deduplicate_items",value)?;
+        let lower = value.to_ascii_lowercase();
+        let spelling = SPELLINGS.iter().position(|w| *w == lower).unwrap_or(usize::from(!on));
+        Ok(Deduplicate { spelling: u8::try_from(spelling).unwrap_or(0), last: false })
+    }
+
+    /// The number that the table record keeps.
+    pub(super) fn code(self) -> u32 { u32::from(self.spelling) * 2 + u32::from(self.last) }
+
+    pub(super) fn from_code(code: u32) -> Option<Deduplicate> {
+        let spelling = u8::try_from(code / 2).ok().filter(|&n| usize::from(n) < SPELLINGS.len())?;
+        Some(Deduplicate { spelling, last: code % 2 == 1 })
+    }
+}
+
+/// The parameters of a btree index, checked.
+pub(super) fn btree(options: &[(String,String)]) -> Result<(Option<i64>,Option<Deduplicate>),SqlError> {
+    distinct(options,false)?;
+    let mut fillfactor = None;
+    let mut deduplicate: Option<Deduplicate> = None;
+    for (name,value) in options {
+        match name.as_str() {
+            "fillfactor" => {
+                whole(name,value,10,100)?;
+                fillfactor = value.parse::<i64>().ok();
+                if let Some(d) = &mut deduplicate { d.last = false; }
+            }
+            "deduplicate_items" => {
+                let mut d = Deduplicate::read(value)?;
+                d.last = fillfactor.is_some();
+                deduplicate = Some(d);
+            }
+            _ => return Err(unrecognized(name)),
+        }
+    }
+    Ok((fillfactor,deduplicate))
+}
+
+/// The kept parameters of a btree index, in the order PostgreSQL keeps.
+pub(super) fn btree_list(extra: &index::Extra) -> Vec<(String,String)> {
+    let mut list: Vec<(String,String)> = extra.fillfactor.map(|n| ("fillfactor".to_string(),n.to_string())).into_iter().collect();
+    if let Some(d) = extra.deduplicate {
+        let word = SPELLINGS.get(usize::from(d.spelling)).map_or("true",|w| *w);
+        let entry = ("deduplicate_items".to_string(),word.to_string());
+        if d.last { list.push(entry); } else { list.insert(0,entry); }
+    }
+    list
+}
+
+/// No operator class that rattleDB has takes parameters, so any that is
+/// written after one is refused as PostgreSQL refuses it.
+pub(super) fn class_parameters(spec: &sql::Access) -> Result<(),SqlError> {
+    let written = spec.parameters.iter().zip(&spec.opclasses).find(|(options,_)| !options.is_empty());
+    match written {
+        Some((_,class)) => Err(invalid(format!("operator class {} has no options",class.as_deref().unwrap_or_default()))),
+        None => Ok(()),
+    }
+}
+
 /// Check the parameters of a view, and take `check_option` out of them.
 pub(super) fn view(options: &[(String,String)]) -> Result<(Vec<(String,String)>,Option<String>),SqlError> {
     distinct(options,false)?;
@@ -163,7 +232,7 @@ pub(super) fn shown(options: &[(String,String)]) -> Value {
 pub(super) fn relation(t: &Table, index: Option<&index::Index>) -> Value {
     if let Some(x) = index {
         if let Some(a) = &x.extra.access { return shown(&a.options); }
-        return x.extra.fillfactor.map_or(Value::Null,|n| shown(&[("fillfactor".to_string(),n.to_string())]));
+        return shown(&btree_list(&x.extra));
     }
     let mut all = t.settings.options.clone();
     if let Some(v) = &t.view {
@@ -321,12 +390,19 @@ impl Engine {
                 return Err(SqlError::new("0A000","storage parameters of this index can only be set when it is created".to_string()));
             }
             match action {
-                Alter::Set(new) => for (option,value) in new {
-                    if option != "fillfactor" { return Err(unrecognized(option)); }
-                    whole(option,value,10,100)?;
-                    x.extra.fillfactor = value.parse::<i64>().ok();
-                },
-                Alter::Reset(names) => if names.iter().any(|n| n == "fillfactor") { x.extra.fillfactor = None; },
+                // What is set moves behind what stays.
+                Alter::Set(new) => {
+                    let (fillfactor,deduplicate) = btree(new)?;
+                    if let Some(mut d) = deduplicate {
+                        if fillfactor.is_none() { d.last = true; }
+                        x.extra.deduplicate = Some(d);
+                    } else if let Some(d) = &mut x.extra.deduplicate { if fillfactor.is_some() { d.last = false; } }
+                    if fillfactor.is_some() { x.extra.fillfactor = fillfactor; }
+                }
+                Alter::Reset(names) => {
+                    if names.iter().any(|n| n == "fillfactor") { x.extra.fillfactor = None; }
+                    if names.iter().any(|n| n == "deduplicate_items") { x.extra.deduplicate = None; }
+                }
                 _ => {}
             }
         }

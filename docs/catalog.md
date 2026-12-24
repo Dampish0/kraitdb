@@ -194,7 +194,7 @@ this order. It is written only when a flag is set.
 | 32 | For each column its storage byte, its compression byte (0 is the default of the type) and counted (name, value) options; then for each constraint whether it is `NO INHERIT` |
 | 64 | Collations written with `COLLATE`: a u16 count of (u16 column position, u32 collation OID) pairs, then a u16 count of (u32 index OID, u16 key position, u32 collation OID) triples |
 
-| 128 | Index details: a u16 count of (u32 index OID, u16 key position, u32 operator class OID) triples for written btree classes, then a u16 count of u32 OIDs of invalid indexes |
+| 128 | Index details: a u16 count of (u32 index OID, u16 key position, u32 operator class OID) triples for written btree classes, then a u16 count of u32 OIDs of invalid indexes. Key position 0x4000, which no class has, holds `deduplicate_items` in the same triples; the value codes its spelling. Older servers ignore it |
 
 Older servers refuse such a record with `XX001`.
 

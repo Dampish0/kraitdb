@@ -525,7 +525,7 @@ impl AggState {
             }
             _ => {}
         }
-        if spec.func == AggFunc::Avg && spec.ty == Type::Float8 {
+        if spec.func == AggFunc::Avg && matches!(spec.ty, Type::Float8 | Type::Interval) {
             self.count = self.count.checked_add(1).ok_or_else(overflow)?;
         }
         self.value.add(spec.func, value, sep)
@@ -556,7 +556,8 @@ impl AggState {
             Count(n) => Value::Int8(*n),
             SumInt(n) => n.map(Value::Int8).unwrap_or(Value::Null),
             SumFloat(n) => n.map(|v| Value::Float8(if self.count == 0 { v } else { v / self.count as f64 })).unwrap_or(Value::Null),
-            Extreme(v) | Fold(_,v) => v.clone(),
+            Extreme(v) => v.clone(),
+            Fold(_,v) => divided(v.clone(),self.count)?,
             Numbers(a) => a.finish()?.map(Value::Number).unwrap_or(Value::Null),
             FloatStats(op,a) => a.finish(op),
             _ => return Ok(None),
@@ -585,12 +586,18 @@ impl AggState {
             return state.result(engine,call);
         }
         let value = self.value.finish()?;
-        if self.count == 0 { return Ok(value); }
-        match value {
-            Value::Float8(x) => Ok(Value::Float8(x / self.count as f64)),
-            v => Ok(v),
-        }
+        divided(value,self.count)
     }
+}
+
+/// The running sum as `avg(float8)` or `avg(interval)` reports it; other
+/// aggregates count no rows.
+fn divided(value: Value, count: i64) -> Result<Value,SqlError> {
+    Ok(match value {
+        Value::Float8(x) if count != 0 => Value::Float8(x / count as f64),
+        Value::Temporal(x) if count != 0 => Value::Temporal(x.div(count as f64)?),
+        v => v,
+    })
 }
 
 enum Accumulator {
@@ -629,14 +636,14 @@ impl Accumulator {
                 unique.then(Default::default)),
             AggFunc::Sum | AggFunc::Avg => match spec.ty {
                 Type::Int8 => Accumulator::SumInt(None),
-                Type::Float4 | Type::Money => Accumulator::Fold("+",Value::Null),
+                Type::Float4 | Type::Money | Type::Interval => Accumulator::Fold("+",Value::Null),
                 Type::Float8 => Accumulator::SumFloat(None),
                 _ => Accumulator::Numbers(numeric::Accumulator::new(
                     if spec.func == AggFunc::Avg { numeric::Aggregate::Avg } else { numeric::Aggregate::Sum })),
             },
             AggFunc::StringAgg if spec.ty == Type::Bytea => Accumulator::Bytes(None),
             AggFunc::StringAgg => Accumulator::Strings(None),
-            AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr => Accumulator::Extreme(Value::Null),
+            AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr | AggFunc::Any => Accumulator::Extreme(Value::Null),
         }
     }
 
@@ -704,7 +711,9 @@ impl Accumulator {
             Accumulator::Collect(..) => {}
             Accumulator::Ranges(_,_,items) => items.push(value),
             Accumulator::Fold(op,v) => {
-                *v = if v.is_null() { value } else if *op == "+" {
+                *v = if v.is_null() { value } else if let (Value::Temporal(a),Value::Temporal(b),"+") = (&*v,&value,*op) {
+                    Value::Temporal(a.clone().add(b.clone(),datetime::Zone::UTC)?)
+                } else if *op == "+" {
                     arithmetic(types::ArithmeticOp::Add,v,&value)?
                 } else { crate::extras::bits(op,v,&value)? };
             }
@@ -729,6 +738,9 @@ impl Accumulator {
             }
             // `AggState` runs these, with the engine.
             Accumulator::User(_) => return Err(crate::scalar::bad()),
+            Accumulator::Extreme(best) if func == AggFunc::Any => {
+                if best.is_null() { *best = value; }
+            }
             Accumulator::Extreme(best) => {
                 let greatest = func == AggFunc::Max || func == AggFunc::BoolOr;
                 let better = match compare(&value, best)? {

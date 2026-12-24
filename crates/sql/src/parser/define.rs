@@ -27,9 +27,20 @@ impl<'a> Parser<'a> {
             self.expect_kw("exists")?;
         }
         let name = self.qualified_name()?;
-        if alter && self.eat_kw("owner") {
-            self.expect_kw("to")?;
-            return Ok(Statement::Owner(name,false,self.label()?));
+        if alter {
+            let change = if self.eat_kw("owner") {
+                self.expect_kw("to")?;
+                Some(SequenceChange::Owner(self.label()?))
+            } else if self.eat_kw("rename") {
+                self.expect_kw("to")?;
+                Some(SequenceChange::Alter(Alter::RenameRelation(self.col_id()?)))
+            } else if self.eat_kw("set") {
+                if self.eat_kw("schema") { Some(SequenceChange::Alter(Alter::SetSchema(self.col_id()?.name))) }
+                else if self.eat_kw("logged") { Some(SequenceChange::Alter(Alter::Persistence(false))) }
+                else if self.eat_kw("unlogged") { Some(SequenceChange::Alter(Alter::Persistence(true))) }
+                else { return Err(self.unexpected()); }
+            } else { None };
+            if let Some(change) = change { return Ok(Statement::AlterSequence(name,change,missing_ok)); }
         }
         Ok(Statement::Sequence { name, alter, missing_ok, options: self.sequence_options()? })
     }
@@ -334,16 +345,19 @@ impl<'a> Parser<'a> {
             matches!(self.peek_n(2).kind,TokenKind::Comma|TokenKind::RParen)
             && !matches!(self.peek_n(1).kind,TokenKind::RParen) {
             self.name_list()?
-        } else if matches!(self.keyword(),Some("as" | "with" | "without" | "using")) || temporary && self.is_kw("on") {
+        } else if matches!(self.keyword(),Some("as" | "with" | "without" | "using" | "tablespace")) || temporary && self.is_kw("on") {
             Vec::new()
         } else {
             self.pos = start;
             let table = self.create_table()?;
             if !temporary { return Ok(Statement::CreateTable(table)); }
-            return Ok(Statement::Temporary(table,self.on_commit()?));
+            let action = self.on_commit()?;
+            self.tablespace()?;
+            return Ok(Statement::Temporary(table,action));
         };
         let parameters = self.table_parameters()?;
         let action = if temporary { Some(self.on_commit()?) } else { None };
+        self.tablespace()?;
         self.expect_kw("as")?;
         let table = CreateTable { name, if_not_exists, parameters, ..CreateTable::default() };
         let query = Box::new(self.select()?);
@@ -359,6 +373,7 @@ impl<'a> Parser<'a> {
         let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
         let parameters = if materialized { self.table_parameters()? }
             else if self.eat_kw("with") { self.parameters()? } else { Vec::new() };
+        if materialized { self.tablespace()?; }
         self.expect_kw("as")?;
         let start = self.start();
         let query = Box::new(self.select()?);
@@ -407,20 +422,29 @@ impl<'a> Parser<'a> {
         let mut nulls_equal = false;
         let mut access = None;
         let mut include = Vec::new();
+        let mut elements = Vec::new();
         if exclude {
             let method = if self.eat_kw("using") { self.label()?.to_ascii_lowercase() } else { "btree".to_string() };
             let mut spec = Access { method, ..Access::default() };
             self.expect(&TokenKind::LParen)?;
             loop {
-                columns.push(self.col_id()?);
-                spec.opclasses.push(self.opclass()?);
+                let element = self.index_key()?;
+                if let ExprKind::Column { table: None, name } = &element.kind {
+                    columns.push(Ident { name: name.clone(), position: element.position });
+                }
+                elements.push(element);
+                let class = self.opclass()?;
+                spec.parameters.push(self.opclass_parameters(&class)?);
+                spec.opclasses.push(class);
                 self.expect_kw("with")?;
                 spec.operators.push(self.exclusion_operator()?);
                 if !self.eat(&TokenKind::Comma) { break; }
             }
             self.expect(&TokenKind::RParen)?;
-            if self.is_kw("include") { return Err(unsupported("INCLUDE in exclusion constraints",self.start())); }
+            include = self.include_list()?;
             spec.options = self.index_with()?.1;
+            self.index_tablespace()?;
+            if columns.len() == elements.len() { elements.clear(); }
             if self.eat_kw("where") {
                 self.expect(&TokenKind::LParen)?;
                 spec.predicate = Some(self.expr()?);
@@ -434,8 +458,9 @@ impl<'a> Parser<'a> {
             nulls_equal = self.nulls_equal()?;
             columns = self.name_list()?;
             include = self.include_list()?;
+            self.index_tablespace()?;
         }
-        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal,access,include }))
+        Ok((columns,KeyOptions { mode:self.timing()?,exclude,nulls_equal,access,include,elements }))
     }
 
     /// `op` or `OPERATOR(schema.op)` after WITH in an exclusion element.
@@ -465,8 +490,33 @@ impl<'a> Parser<'a> {
         }
         let mut name = self.label()?;
         if self.eat(&TokenKind::Dot) { name = self.label()?; }
-        if self.is(&TokenKind::LParen) { return Err(unsupported("operator class parameters",self.start())); }
         Ok(Some(name))
+    }
+
+    /// The `(name = value, ...)` that may follow a written operator class.
+    pub(super) fn opclass_parameters(&mut self, class: &Option<String>) -> Result<Vec<(String,String)>,SqlError> {
+        if class.is_some() && self.is(&TokenKind::LParen) { self.parameters() } else { Ok(Vec::new()) }
+    }
+
+    /// `TABLESPACE name`, if written. Only the default one exists.
+    pub(super) fn tablespace(&mut self) -> Result<(),SqlError> {
+        if !self.eat_kw("tablespace") { return Ok(()); }
+        let name = self.col_id()?.name;
+        match name.as_str() {
+            "pg_default" => Ok(()),
+            "pg_global" => Err(SqlError::new("22023", "only shared relations can be placed in pg_global tablespace".to_string())),
+            _ => Err(SqlError::new("42704", format!("tablespace \"{}\" does not exist", name))),
+        }
+    }
+
+    /// The `USING INDEX TABLESPACE name` of a key constraint.
+    pub(super) fn index_tablespace(&mut self) -> Result<(),SqlError> {
+        if self.is_kw("using") && self.is_kw_n(1,"index") && self.is_kw_n(2,"tablespace") {
+            self.bump();
+            self.bump();
+            self.tablespace()?;
+        }
+        Ok(())
     }
 
     /// `WITH (name [= value], ...)` storage parameters of an index, in
@@ -585,7 +635,7 @@ impl<'a> Parser<'a> {
         }
         table.partition = self.partition_by()?;
         table.parameters = self.table_parameters()?;
-        if self.is_kw("tablespace") { return Err(unsupported("CREATE TABLE options", self.start())); }
+        self.tablespace()?;
         Ok(table)
     }
 
@@ -675,6 +725,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 *primary_include = self.include_list()?;
+                self.index_tablespace()?;
                 *primary_mode = self.timing()?;
                 *key_name = constraint;
                 *primary_key = Some(list);
@@ -747,6 +798,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     primary_key = true;
+                    self.index_tablespace()?;
                     primary_mode = self.timing()?;
                     key_name = constraint;
                 }
@@ -754,6 +806,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     unique = true;
                     options.nulls_equal = self.nulls_equal()?;
+                    self.index_tablespace()?;
                     options.mode = self.timing()?;
                     unique_name = constraint;
                 }

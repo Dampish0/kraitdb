@@ -47,6 +47,8 @@ pub(crate) enum AggFunc {
     User,
     BoolAnd,
     BoolOr,
+    /// `any_value`: the first value that is not NULL.
+    Any,
     StringAgg,
     CountStar,
     Count,
@@ -1716,7 +1718,7 @@ impl<'a> Binder<'a> {
         let stats = crate::stats::pair(name);
         let mine = self.engine.map_or(false,|db| db.has_aggregate(name));
         let aggregate = mine || opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
-            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and"
+            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and" | "any_value"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             ) || crate::json_sql::aggregate(name).is_some();
         let old = self.srfs.len();
@@ -1913,11 +1915,12 @@ impl<'a> Binder<'a> {
             if !self.aggregates_allowed {
                 return Err(SqlError::at(
                     codes::GROUPING_ERROR,
-                    format!("aggregate functions are not allowed in {}",if self.clause=="trigger WHEN condition" { "trigger WHEN conditions" } else { self.clause }),
+                    format!("aggregate functions are not allowed in {}",if self.clause=="trigger WHEN condition" { "trigger WHEN conditions" }
+                        else if self.clause=="index expression" { "index expressions" } else { self.clause }),
                     at,
                 ));
             }
-            if distinct && matches!(func,AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
+            if distinct && matches!(func,AggFunc::Any | AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
                 for b in arg.iter().chain(separator.iter()) {
                     if !order.iter().any(|k| k.bound == *b) {
                         order.push(crate::SortKey { bound:b.clone(), descending:false, nulls_first:false });
@@ -1961,6 +1964,7 @@ impl<'a> Binder<'a> {
                 .and_then(crate::builtin_domains::of_wire);
             return match (name,argument) {
                 // The `reg*` types have only `oid`'s.
+                ("any_value",Some((id,array))) => Ok(self.builtin_coerce(value,id,array,true)?.ok_or_else(crate::scalar::bad)?),
                 ("min"|"max",Some((id,false))) if id != 19 => Ok(self.builtin_coerce(value,26,false,true)?.ok_or_else(crate::scalar::bad)?),
                 ("array_agg",Some((id,false))) => Ok(self.builtin_coerce(value,id,true,true)?.ok_or_else(crate::scalar::bad)?),
                 _ => Ok(value),
@@ -2186,7 +2190,15 @@ impl<'a> Binder<'a> {
                 let func = if name != "bool_or" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
                 Ok((func, Some(self.coerce_implicit(arg, Bool)?), Bool))
             }
+            "any_value" if arg.ty == Unknown => Err(SqlError::new(codes::DATATYPE_MISMATCH,
+                "could not determine polymorphic type because input has type unknown".to_string())),
+            "any_value" => { let ty = arg.ty; Ok((AggFunc::Any, Some(arg), ty)) }
             "sum" if arg.ty == Money => Ok((AggFunc::Sum, Some(arg), Money)),
+            // `time` is cast to `interval`.
+            "sum" | "avg" if matches!(arg.ty, Interval | Time) => {
+                let func = if name == "avg" { AggFunc::Avg } else { AggFunc::Sum };
+                Ok((func, Some(self.coerce_implicit(arg, Interval)?), Interval))
+            }
             "sum" | "avg" => {
                 let ty = match arg.ty {
                     Int2 | Int4 => Int8,

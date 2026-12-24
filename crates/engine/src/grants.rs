@@ -539,8 +539,10 @@ impl Engine {
         if !self.superuser() && schema!=0 && !self.allowed(new,schema,"schema","create","",false) {
             return Err(denied(format!("permission denied for schema {}",self.space_name(schema))));
         }
-        if kind=="sequence" && self.objects.sequences.values().any(|s|s.id==id && s.owner.is_some()) {
-            return Err(SqlError::new("0A000","cannot change owner of linked sequence".to_string()));
+        if let Some((table,_)) = self.objects.sequences.values().find(|s|kind=="sequence" && s.id==id).and_then(|s|s.owner.as_ref()) {
+            let table = self.tables.get(table).map(|t| t.name.clone()).unwrap_or_default();
+            return Err(SqlError::new("0A000",format!("cannot change owner of sequence \"{}\"",name))
+                .with_detail(format!("Sequence \"{}\" is linked to table \"{}\".",name,table)));
         }
         self.transfer(id,kind,new)
     }

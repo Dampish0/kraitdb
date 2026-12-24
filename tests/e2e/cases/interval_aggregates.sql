@@ -1,0 +1,41 @@
+-- sum and avg of interval and time, any_value, date_trunc of a time.
+-- setup
+drop schema if exists w19orm_agg cascade;
+create schema w19orm_agg;
+set search_path = w19orm_agg;
+create table a(id int, g int, t time, i interval, x text, tz timetz);
+insert into a values (1,1,'03:04:05.5','1 day','b','03:00+01'), (2,1,'10:00','24 hours','a','04:00+01'),
+  (3,2,null,null,null,null), (4,2,'00:00:01','-2 mons 3 days 04:00:00.000001','c',null);
+select id, date_trunc('second', t), date_trunc('minute', t), date_trunc('hour', t), date_trunc('day', t), date_trunc('month', t) from a order by id;
+select pg_typeof(date_trunc('minute', '12:34:56'::time));
+select date_trunc('week', t) from a;
+select date_trunc('fortnight', t) from a;
+select date_trunc('hour', t, 'UTC') from a;
+select date_trunc('hour', tz) from a;
+select sum(t), avg(t), sum(i), avg(i) from a;
+select pg_typeof(sum(t)), pg_typeof(avg(t)), pg_typeof(sum(i)), pg_typeof(avg(i)) from a;
+select g, sum(i), avg(i), sum(distinct i), avg(i) filter (where id > 1) from a group by g order by g;
+select sum(distinct i), avg(distinct t) from a;
+select id, sum(i) over (order by id), avg(i) over (order by id rows between 1 preceding and current row) from a order by id;
+select id, sum(t) over (partition by g), avg(t) filter (where id <> 2) over (partition by g) from a order by id;
+select sum(i), avg(i) from a where false;
+select sum(v) from (values ('infinity'::interval), ('1 day'::interval)) s(v);
+select avg(v) from (values ('-infinity'::interval), ('1 day'::interval)) s(v);
+select sum(v) from (values ('infinity'::interval), ('-infinity'::interval)) s(v);
+select sum(v) from (values ('178000000 years'::interval), ('178000000 years'::interval)) s(v);
+select sum(tz) from a;
+select sum('1 day') from a;
+select any_value(x), any_value(t), any_value(i) from a where id = 2;
+select g, any_value(x order by id desc), any_value(x) filter (where id > 1) from a group by g order by g;
+select any_value(distinct x) from a;
+select any_value(x order by x desc nulls last) from a;
+select id, any_value(x) over (order by id rows between current row and unbounded following) from a order by id;
+select any_value(x), any_value(id) from a where false;
+select pg_typeof(any_value(id)), pg_typeof(any_value(x)) from a;
+select any_value('a') from a;
+select any_value(null) from a;
+select any_value(*) from a;
+select any_value(id, g) from a;
+create view v as select g, any_value(x) as x, sum(i) as s, date_trunc('hour', any_value(t)) as h from a group by g;
+select * from v order by g;
+drop schema w19orm_agg cascade;

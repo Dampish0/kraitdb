@@ -136,6 +136,8 @@ impl Engine {
             return Ok(result);
         }
         if let Alter::RenameIndex(id) = action { return self.alter_index(name,Some(id)); }
+        let sequence = namespace::key(self.resolve_schema(name),&name.name);
+        if let Some(seq) = self.objects.sequences.get(&sequence).cloned() { return self.alter_sequence_relation(seq,action); }
         if let Some(done) = self.alter_index_parameters(name,action)? { return Ok(done); }
         self.alter_kind(name,action)?;
         let mut table = self.ddl_table(name)?.clone();
@@ -395,6 +397,15 @@ impl Engine {
                         policies.push(sequence::Found { what: sequence::Dependent::Check { table,rule },label: label.clone(),on: root.clone() });
                     }
                     policies.push(sequence::Found { what: sequence::Dependent::Check { table: child,rule },label,on: root.clone() });
+                }
+                // An exclusion constraint needs the columns that its expressions
+                // and predicate read; the loop below drops it with them.
+                if let Some(i) = table.column_index(&old.name) {
+                    for x in table.indexes.iter().filter(|x| x.extra.options.exclude) {
+                        if x.extra.expressions.values().chain(x.extra.predicate.iter()).any(|(_,b)| constraints::references(b).contains(&i)) {
+                            found.add_at(x.oid,format!("constraint {} on table {}",x.spec.name,self.reg_name(2205,table.oid)),&root);
+                        }
+                    }
                 }
                 if *cascade { self.remove_dependents(policies)?; }
                 found.finish(*cascade,Some(&root),&mut result)?;

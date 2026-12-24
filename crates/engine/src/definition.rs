@@ -3,7 +3,7 @@
 //! All lengths are checked before reading. Never allocate from a stored count.
 
 use super::{alter, ColumnDef, Row, SqlError, Table, Type, Value, MAX_COLUMNS};
-use crate::parameters::{Physical, Replica};
+use crate::parameters::{Deduplicate, Physical, Replica};
 use crate::partitions::{End, Key, KeyPart, Part, Span};
 use sql::{BinaryOp, Expr, ExprKind, TypeName, UnaryOp, WhenClause};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +92,9 @@ const COLLATED: u8 = 64;
 /// Per-index details: btree operator classes, and the indexes that a failed
 /// CREATE INDEX CONCURRENTLY left invalid.
 const INDEX_DETAILS: u8 = 128;
+/// The key in the list of operator classes that holds a parameter instead:
+/// `deduplicate_items`.
+const DEDUPLICATE_KEY: usize = 0x4000;
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -325,6 +328,10 @@ impl Table {
             if columns.is_empty() && keys.is_empty() { 0 } else { COLLATED };
         let classes: Vec<_> = self.indexes.iter().flat_map(|x| x.extra.classes.iter().map(move |(&k,&c)| (x.oid,k,c))).collect();
         let broken: Vec<_> = self.indexes.iter().filter(|x| x.extra.invalid).map(|x| x.oid).collect();
+        // A parameter that only the catalog shows, under a key that no class has.
+        let classes: Vec<_> = classes.into_iter()
+            .chain(self.indexes.iter().flat_map(|x| x.extra.deduplicate.iter().map(move |d| (x.oid,DEDUPLICATE_KEY,d.code()))))
+            .collect();
         let flags = flags | if classes.is_empty() && broken.is_empty() { 0 } else { INDEX_DETAILS };
         if flags != 0 {
             w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
@@ -928,7 +935,9 @@ impl<'a> Reader<'a> {
                     let key = self.short()?;
                     let class = self.word()?;
                     let x = indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?;
-                    x.extra.classes.insert(key,class);
+                    if key == DEDUPLICATE_KEY {
+                        x.extra.deduplicate = Some(Deduplicate::from_code(class).ok_or_else(invalid)?);
+                    } else { x.extra.classes.insert(key,class); }
                 }
                 for _ in 0..self.short()? {
                     let oid = self.word()?;

@@ -1,0 +1,248 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists w19orm_agg cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema w19orm_agg;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path = w19orm_agg;
+--
+tag: SET
+
+=== #4 (line 6)
+create table a(id int, g int, t time, i interval, x text, tz timetz);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+insert into a values (1,1,'03:04:05.5','1 day','b','03:00+01'), (2,1,'10:00','24 hours','a','04:00+01'),
+  (3,2,null,null,null,null), (4,2,'00:00:01','-2 mons 3 days 04:00:00.000001','c',null);
+--
+tag: INSERT 0 4
+
+=== #6 (line 9)
+select id, date_trunc('second', t), date_trunc('minute', t), date_trunc('hour', t), date_trunc('day', t), date_trunc('month', t) from a order by id;
+--
+columns: id (int4 23) | date_trunc (? 1186) | date_trunc (? 1186) | date_trunc (? 1186) | date_trunc (? 1186) | date_trunc (? 1186)
+row: 1 | 03:04:05 | 03:04:00 | 03:00:00 | 00:00:00 | 00:00:00
+row: 2 | 10:00:00 | 10:00:00 | 10:00:00 | 00:00:00 | 00:00:00
+row: 3 | NULL | NULL | NULL | NULL | NULL
+row: 4 | 00:00:01 | 00:00:00 | 00:00:00 | 00:00:00 | 00:00:00
+tag: SELECT 4
+
+=== #7 (line 10)
+select pg_typeof(date_trunc('minute', '12:34:56'::time));
+--
+columns: pg_typeof (? 2206)
+row: interval
+tag: SELECT 1
+
+=== #8 (line 11)
+select date_trunc('week', t) from a;
+--
+ERROR 0A000 unit "week" not supported for type interval
+
+=== #9 (line 12)
+select date_trunc('fortnight', t) from a;
+--
+ERROR 22023 unit "fortnight" not recognized for type interval
+
+=== #10 (line 13)
+select date_trunc('hour', t, 'UTC') from a;
+--
+ERROR 42883 function date_trunc(unknown, time without time zone, unknown) does not exist [position 8]
+
+=== #11 (line 14)
+select date_trunc('hour', tz) from a;
+--
+ERROR 42883 function date_trunc(unknown, time with time zone) does not exist [position 8]
+
+=== #12 (line 15)
+select sum(t), avg(t), sum(i), avg(i) from a;
+--
+columns: sum (? 1186) | avg (? 1186) | sum (? 1186) | avg (? 1186)
+row: 13:04:06.5 | 04:21:22.166667 | -2 mons +4 days 28:00:00.000001 | -19 days +17:20:00
+tag: SELECT 1
+
+=== #13 (line 16)
+select pg_typeof(sum(t)), pg_typeof(avg(t)), pg_typeof(sum(i)), pg_typeof(avg(i)) from a;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: interval | interval | interval | interval
+tag: SELECT 1
+
+=== #14 (line 17)
+select g, sum(i), avg(i), sum(distinct i), avg(i) filter (where id > 1) from a group by g order by g;
+--
+columns: g (int4 23) | sum (? 1186) | avg (? 1186) | sum (? 1186) | avg (? 1186)
+row: 1 | 1 day 24:00:00 | 24:00:00 | 1 day | 24:00:00
+row: 2 | -2 mons +3 days 04:00:00.000001 | -2 mons +3 days 04:00:00.000001 | -2 mons +3 days 04:00:00.000001 | -2 mons +3 days 04:00:00.000001
+tag: SELECT 2
+
+=== #15 (line 18)
+select sum(distinct i), avg(distinct t) from a;
+--
+columns: sum (? 1186) | avg (? 1186)
+row: -2 mons +4 days 04:00:00.000001 | 04:21:22.166667
+tag: SELECT 1
+
+=== #16 (line 19)
+select id, sum(i) over (order by id), avg(i) over (order by id rows between 1 preceding and current row) from a order by id;
+--
+columns: id (int4 23) | sum (? 1186) | avg (? 1186)
+row: 1 | 1 day | 1 day
+row: 2 | 1 day 24:00:00 | 24:00:00
+row: 3 | 1 day 24:00:00 | 24:00:00
+row: 4 | -2 mons +4 days 28:00:00.000001 | -2 mons +3 days 04:00:00.000001
+tag: SELECT 4
+
+=== #17 (line 20)
+select id, sum(t) over (partition by g), avg(t) filter (where id <> 2) over (partition by g) from a order by id;
+--
+columns: id (int4 23) | sum (? 1186) | avg (? 1186)
+row: 1 | 13:04:05.5 | 03:04:05.5
+row: 2 | 13:04:05.5 | 03:04:05.5
+row: 3 | 00:00:01 | 00:00:01
+row: 4 | 00:00:01 | 00:00:01
+tag: SELECT 4
+
+=== #18 (line 21)
+select sum(i), avg(i) from a where false;
+--
+columns: sum (? 1186) | avg (? 1186)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #19 (line 22)
+select sum(v) from (values ('infinity'::interval), ('1 day'::interval)) s(v);
+--
+columns: sum (? 1186)
+row: infinity
+tag: SELECT 1
+
+=== #20 (line 23)
+select avg(v) from (values ('-infinity'::interval), ('1 day'::interval)) s(v);
+--
+columns: avg (? 1186)
+row: -infinity
+tag: SELECT 1
+
+=== #21 (line 24)
+select sum(v) from (values ('infinity'::interval), ('-infinity'::interval)) s(v);
+--
+ERROR 22008 interval out of range
+
+=== #22 (line 25)
+select sum(v) from (values ('178000000 years'::interval), ('178000000 years'::interval)) s(v);
+--
+ERROR 22008 interval out of range
+
+=== #23 (line 26)
+select sum(tz) from a;
+--
+ERROR 42883 function sum(time with time zone) does not exist [position 8]
+
+=== #24 (line 27)
+select sum('1 day') from a;
+--
+ERROR 42725 function sum(unknown) is not unique [position 8]
+
+=== #25 (line 28)
+select any_value(x), any_value(t), any_value(i) from a where id = 2;
+--
+columns: any_value (text 25) | any_value (time 1083) | any_value (? 1186)
+row: a | 10:00:00 | 24:00:00
+tag: SELECT 1
+
+=== #26 (line 29)
+select g, any_value(x order by id desc), any_value(x) filter (where id > 1) from a group by g order by g;
+--
+columns: g (int4 23) | any_value (text 25) | any_value (text 25)
+row: 1 | a | a
+row: 2 | c | c
+tag: SELECT 2
+
+=== #27 (line 30)
+select any_value(distinct x) from a;
+--
+columns: any_value (text 25)
+row: a
+tag: SELECT 1
+
+=== #28 (line 31)
+select any_value(x order by x desc nulls last) from a;
+--
+columns: any_value (text 25)
+row: c
+tag: SELECT 1
+
+=== #29 (line 32)
+select id, any_value(x) over (order by id rows between current row and unbounded following) from a order by id;
+--
+columns: id (int4 23) | any_value (text 25)
+row: 1 | b
+row: 2 | a
+row: 3 | c
+row: 4 | c
+tag: SELECT 4
+
+=== #30 (line 33)
+select any_value(x), any_value(id) from a where false;
+--
+columns: any_value (text 25) | any_value (int4 23)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #31 (line 34)
+select pg_typeof(any_value(id)), pg_typeof(any_value(x)) from a;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: integer | text
+tag: SELECT 1
+
+=== #32 (line 35)
+select any_value('a') from a;
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #33 (line 36)
+select any_value(null) from a;
+--
+ERROR 42804 could not determine polymorphic type because input has type unknown
+
+=== #34 (line 37)
+select any_value(*) from a;
+--
+ERROR 42883 function any_value() does not exist [position 8]
+
+=== #35 (line 38)
+select any_value(id, g) from a;
+--
+ERROR 42883 function any_value(integer, integer) does not exist [position 8]
+
+=== #36 (line 39)
+create view v as select g, any_value(x) as x, sum(i) as s, date_trunc('hour', any_value(t)) as h from a group by g;
+--
+tag: CREATE VIEW
+
+=== #37 (line 40)
+select * from v order by g;
+--
+columns: g (int4 23) | x (text 25) | s (? 1186) | h (? 1186)
+row: 1 | b | 1 day 24:00:00 | 03:00:00
+row: 2 | c | -2 mons +3 days 04:00:00.000001 | 00:00:00
+tag: SELECT 2
+
+=== #38 (line 41)
+drop schema w19orm_agg cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

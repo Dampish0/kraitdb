@@ -24,6 +24,9 @@ pub enum Statement {
     DropView(DropTable, bool),
     /// The flag says `MATERIALIZED`.
     AlterView(QualifiedName, Alter, bool),
+    /// `ALTER SEQUENCE` where it changes what a sequence is called or who
+    /// has it rather than how it counts. The flag is `IF EXISTS`.
+    AlterSequence(QualifiedName, SequenceChange, bool),
     /// `ALTER ... IF EXISTS`: the statement to run if its relation is there.
     Existing(Box<Statement>),
     ViewOwner(QualifiedName, bool, String),
@@ -161,6 +164,13 @@ pub struct Maintain {
     pub analyze: bool,
     pub options: Vec<MaintOption>,
     pub targets: Vec<(QualifiedName, Vec<Ident>)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SequenceChange {
+    /// A change that `ALTER TABLE` can also make.
+    Alter(Alter),
+    Owner(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -471,6 +481,9 @@ pub struct KeyOptions {
     pub access: Option<Box<Access>>,
     /// `INCLUDE` columns. The engine moves them into the index's own list.
     pub include: Vec<Ident>,
+    /// The elements of an exclusion constraint if one is an expression,
+    /// else empty. The engine moves them into the index's keys.
+    pub elements: Vec<Expr>,
 }
 
 /// Index access method clauses beyond plain btree keys.
@@ -480,6 +493,8 @@ pub struct Access {
     pub method: String,
     /// Operator class per key column, if written.
     pub opclasses: Vec<Option<String>>,
+    /// The `(name = value, ...)` after each written operator class.
+    pub parameters: Vec<Vec<(String, String)>>,
     /// Exclusion operator per key column (empty for CREATE INDEX).
     pub operators: Vec<String>,
     /// Storage parameters in written order, fillfactor included.

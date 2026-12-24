@@ -108,6 +108,7 @@ impl<'a> Parser<'a> {
         table.parent = Some(Box::new((parent, bound)));
         table.partition = self.partition_by()?;
         table.parameters = self.table_parameters()?;
+        self.tablespace()?;
         Ok(table)
     }
 }

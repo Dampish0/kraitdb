@@ -168,7 +168,7 @@ pub(super) fn builtin_aggregate(name: &str) -> bool {
     matches!(name, "count" | "sum" | "min" | "max" | "avg" | "array_agg" | "string_agg" | "every" | "bool_and"
         | "bool_or" | "bit_and" | "bit_or" | "bit_xor" | "json_agg" | "jsonb_agg" | "json_object_agg"
         | "jsonb_object_agg" | "range_agg" | "range_intersect_agg" | "stddev" | "stddev_pop" | "stddev_samp"
-        | "variance" | "var_pop" | "var_samp") || crate::json_sql::aggregate(name).is_some()
+        | "variance" | "var_pop" | "var_samp" | "any_value") || crate::json_sql::aggregate(name).is_some()
 }
 
 /// Whether a user aggregate of a built-in aggregate's name may take these
@@ -183,7 +183,7 @@ fn past_builtin(name: &str, args: &[Bound]) -> bool {
         "count" | "array_agg" | "string_agg" | "every" | "bool_and" | "bool_or" | "bit_and" | "bit_or"
         | "bit_xor" | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg" | "range_agg"
         | "range_intersect_agg" | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop"
-        | "var_samp" => user,
+        | "var_samp" | "any_value" => user,
         _ => true,
     }
 }

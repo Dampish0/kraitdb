@@ -289,6 +289,36 @@ impl<'a> Parser<'a> {
         matches!(self.keyword(), Some("select" | "with" | "values" | "table"))
     }
 
+    /// Whether the parenthesis at the cursor opens a query rather than an
+    /// expression: `((SELECT ..) UNION ..)`, or a query only parenthesised.
+    /// `Some(true)` if a set operation or a query clause follows one of
+    /// them. Looks ahead over at most 64 parentheses.
+    pub(super) fn parenthesised_query(&self) -> Option<bool> {
+        let parens = (0..=64).take_while(|&n| self.peek_n(n).kind == TokenKind::LParen).count();
+        if parens == 0 || parens > 64 || !matches!(self.keyword_n(parens), Some("select" | "with" | "values" | "table")) {
+            return None;
+        }
+        for level in 0..parens {
+            let mut open = 0usize;
+            let mut at = level;
+            loop {
+                match self.peek_n(at).kind {
+                    TokenKind::LParen => open = open.saturating_add(1),
+                    TokenKind::RParen => { open = open.saturating_sub(1); if open == 0 { break; } }
+                    _ => {}
+                }
+                at = at.saturating_add(1);
+                if self.pos.saturating_add(at) >= self.tokens.len() { return None; }
+            }
+            let after = at.saturating_add(1);
+            if matches!(self.keyword_n(after), Some("union" | "intersect" | "except" | "order" | "limit" | "offset" | "fetch" | "for")) {
+                return Some(true);
+            }
+            if self.peek_n(after).kind != TokenKind::RParen { return None; }
+        }
+        Some(false)
+    }
+
     /// The caller consumed '('. Keep query recursion bounded independently
     /// of expression recursion, including subqueries in FROM.
     pub(super) fn subquery(&mut self) -> Result<Box<Select>, SqlError> {

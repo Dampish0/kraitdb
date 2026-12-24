@@ -1,0 +1,275 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+drop schema if exists w19orm_opt cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+create schema w19orm_opt;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 6)
+set search_path = w19orm_opt;
+--
+tag: SET
+
+=== #4 (line 7)
+create table t(id int, x text, v tsvector, r int4range);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+create index a1 on t(id) with (deduplicate_items = off, fillfactor = 80);
+--
+tag: CREATE INDEX
+
+=== #6 (line 9)
+create index a2 on t(x) with (fillfactor = 70, deduplicate_items = yes);
+--
+tag: CREATE INDEX
+
+=== #7 (line 10)
+create index a3 on t(id, x) with (deduplicate_items);
+--
+tag: CREATE INDEX
+
+=== #8 (line 11)
+select relname, reloptions from pg_class where relname in ('a1', 'a2', 'a3') order by relname;
+--
+columns: relname (name 19) | reloptions (? 1009)
+row: a1 | {deduplicate_items=off,fillfactor=80}
+row: a2 | {fillfactor=70,deduplicate_items=yes}
+row: a3 | {deduplicate_items=true}
+tag: SELECT 3
+
+=== #9 (line 12)
+select indexdef from pg_indexes where schemaname = 'w19orm_opt' order by indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX a1 ON w19orm_opt.t USING btree (id) WITH (deduplicate_items=off, fillfactor='80')
+row: CREATE INDEX a2 ON w19orm_opt.t USING btree (x) WITH (fillfactor='70', deduplicate_items=yes)
+row: CREATE INDEX a3 ON w19orm_opt.t USING btree (id, x) WITH (deduplicate_items='true')
+tag: SELECT 3
+
+=== #10 (line 13)
+create index on t(id) with (deduplicate_items = maybe);
+--
+ERROR 22023 invalid value for boolean option "deduplicate_items": maybe
+
+=== #11 (line 14)
+create index on t(id) with (fillfactor = 5);
+--
+ERROR 22023 value 5 out of bounds for option "fillfactor"
+
+=== #12 (line 15)
+create index on t(id) with (deduplicate_items = off, deduplicate_items = on);
+--
+ERROR 22023 parameter "deduplicate_items" specified more than once
+
+=== #13 (line 16)
+create index on t(id) with (pages_per_range = 4);
+--
+ERROR 22023 unrecognized parameter "pages_per_range"
+
+=== #14 (line 17)
+create index on t(id) with (toast.fillfactor = 40);
+--
+ERROR 22023 unrecognized parameter namespace "toast"
+
+=== #15 (line 18)
+create index on t using hash (id) with (deduplicate_items = off);
+--
+ERROR 22023 unrecognized parameter "deduplicate_items"
+
+=== #16 (line 19)
+alter index a1 set (deduplicate_items = on);
+--
+tag: ALTER INDEX
+
+=== #17 (line 20)
+alter index a2 set (deduplicate_items = off);
+--
+tag: ALTER INDEX
+
+=== #18 (line 21)
+alter index a3 reset (deduplicate_items);
+--
+tag: ALTER INDEX
+
+=== #19 (line 22)
+select relname, reloptions from pg_class where relname in ('a1', 'a2', 'a3') order by relname;
+--
+columns: relname (name 19) | reloptions (? 1009)
+row: a1 | {fillfactor=80,deduplicate_items=on}
+row: a2 | {fillfactor=70,deduplicate_items=off}
+row: a3 | NULL
+tag: SELECT 3
+
+=== #20 (line 23)
+create index t1 on t(id) tablespace pg_default;
+--
+tag: CREATE INDEX
+
+=== #21 (line 24)
+create index t2 on t(id) tablespace nope;
+--
+ERROR 42704 tablespace "nope" does not exist
+
+=== #22 (line 25)
+create index t2 on t(id) tablespace "PG_DEFAULT";
+--
+ERROR 42704 tablespace "PG_DEFAULT" does not exist
+
+=== #23 (line 26)
+create index t2 on t(id) tablespace pg_global;
+--
+ERROR 22023 only shared relations can be placed in pg_global tablespace
+
+=== #24 (line 27)
+create index t2 on t(id) include (x) with (fillfactor = 90) tablespace pg_default where id > 0;
+--
+tag: CREATE INDEX
+
+=== #25 (line 28)
+create index t3 on t(id) where id > 0 tablespace pg_default;
+--
+ERROR 42601 syntax error at or near "tablespace" [position 39]
+
+=== #26 (line 29)
+create table u(id int primary key using index tablespace pg_default, k int unique using index tablespace pg_default deferrable) with (fillfactor = 90) tablespace pg_default;
+--
+tag: CREATE TABLE
+
+=== #27 (line 30)
+create table u2(id int, k int, primary key (id) using index tablespace pg_default, unique (k) using index tablespace pg_default, exclude (k with =) using index tablespace pg_default where (k > 0)) tablespace pg_default;
+--
+tag: CREATE TABLE
+
+=== #28 (line 31)
+alter table t add constraint tu unique (id) using index tablespace pg_default;
+--
+tag: ALTER TABLE
+
+=== #29 (line 32)
+alter table t add constraint tp primary key (x) using index tablespace nope;
+--
+ERROR 42704 tablespace "nope" does not exist
+
+=== #30 (line 33)
+create table u3(id int) tablespace nope;
+--
+ERROR 42704 tablespace "nope" does not exist
+
+=== #31 (line 34)
+create table u3(id int primary key using index tablespace nope);
+--
+ERROR 42704 tablespace "nope" does not exist
+
+=== #32 (line 35)
+create table u4 tablespace pg_default as select 1 as one;
+--
+tag: SELECT 1
+
+=== #33 (line 36)
+create temp table u5(id int) on commit drop tablespace pg_default;
+--
+tag: CREATE TABLE
+
+=== #34 (line 37)
+create materialized view m1 tablespace pg_default as select 1 as one;
+--
+tag: SELECT 1
+
+=== #35 (line 38)
+create materialized view m2 tablespace nope as select 1 as one;
+--
+ERROR 42704 tablespace "nope" does not exist
+
+=== #36 (line 39)
+select relname from pg_class where relnamespace = 'w19orm_opt'::regnamespace and relname ~ '^(u|m|t)' order by relname;
+--
+columns: relname (name 19)
+row: m1
+row: t
+row: t1
+row: t2
+row: tu
+row: u
+row: u2
+row: u2_k_excl
+row: u2_k_key
+row: u2_pkey
+row: u4
+row: u_k_key
+row: u_pkey
+tag: SELECT 13
+
+=== #37 (line 40)
+create index g1 on t using gist (r range_ops(siglen = 1));
+--
+ERROR 22023 operator class range_ops has no options
+
+=== #38 (line 41)
+create index g1 on t using gin (v tsvector_ops(siglen = 1));
+--
+ERROR 22023 operator class tsvector_ops has no options
+
+=== #39 (line 42)
+create index g1 on t using btree (x text_ops(siglen = 1));
+--
+ERROR 22023 operator class text_ops has no options
+
+=== #40 (line 43)
+create index g1 on t (x text_pattern_ops(nope = 1));
+--
+ERROR 22023 operator class text_pattern_ops has no options
+
+=== #41 (line 44)
+create index g1 on t using gist (r range_ops());
+--
+ERROR 42601 syntax error at or near ")" [position 46]
+
+=== #42 (line 45)
+create index g1 on t using gist (r nope_ops(siglen = 1));
+--
+ERROR 42704 operator class "nope_ops" does not exist for access method "gist"
+
+=== #43 (line 46)
+create index g1 on t using gist (r range_ops);
+--
+tag: CREATE INDEX
+
+=== #44 (line 47)
+create index g2 on t using gin (v tsvector_ops);
+--
+tag: CREATE INDEX
+
+=== #45 (line 48)
+create index g3 on t (x text_pattern_ops) include (id) tablespace pg_default;
+--
+tag: CREATE INDEX
+
+=== #46 (line 49)
+create index g4 on t (x text_pattern_ops desc nulls last) tablespace pg_default where x like 'a%';
+--
+tag: CREATE INDEX
+
+=== #47 (line 50)
+select indexname, indexdef from pg_indexes where schemaname = 'w19orm_opt' and indexname like 'g%' order by indexname;
+--
+columns: indexname (name 19) | indexdef (text 25)
+row: g1 | CREATE INDEX g1 ON w19orm_opt.t USING gist (r)
+row: g2 | CREATE INDEX g2 ON w19orm_opt.t USING gin (v)
+row: g3 | CREATE INDEX g3 ON w19orm_opt.t USING btree (x text_pattern_ops) INCLUDE (id)
+row: g4 | CREATE INDEX g4 ON w19orm_opt.t USING btree (x text_pattern_ops DESC NULLS LAST) WHERE (x ~~ 'a%'::text)
+tag: SELECT 4
+
+=== #48 (line 51)
+drop schema w19orm_opt cascade;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA

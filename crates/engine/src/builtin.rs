@@ -302,6 +302,17 @@ impl Engine {
             self.candidates(&f.name).map_or(false,|ids| ids.contains(&oid)))
     }
 
+    /// Whether a user type is found by its name alone. A built-in type of
+    /// the same name hides it unless its schema precedes `pg_catalog`.
+    pub(super) fn type_visible(&self,id: u32,name: &str) -> bool {
+        let Some((found,t)) = self.named(name) else { return false; };
+        if found != id { return false; }
+        if !metadata::TYPES.lines().any(|line| line.split('|').nth(1) == Some(name)) { return true; }
+        let path = self.path_ids(true);
+        let place = |schema: u32| path.iter().position(|&s| s == schema);
+        t.schema == 11 || place(t.schema).is_some_and(|mine| place(11).is_some_and(|catalog| mine < catalog))
+    }
+
     pub(super) fn visible(&self,oid: u32) -> bool {
         self.relation(oid).map_or(false,|(schema,name)| self.resolve_schema(&QualifiedName {
             schema: None,name: name.to_string(),position: 0 }) == schema)
@@ -329,7 +340,7 @@ impl Engine {
             Some(t) => (oid,t,""),
             None => { let id = oid.checked_sub(1)?; (id,self.objects.types.get(&id)?,"[]") }
         };
-        let prefix = if self.named(&ty.name).map(|p| p.0) == Some(id) { String::new() }
+        let prefix = if self.type_visible(id,&ty.name) { String::new() }
             else { format!("{}.",quote(self.space_name(ty.schema))) };
         Some(format!("{}{}{}",prefix,quote(&ty.name),suffix))
     }
@@ -479,10 +490,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_table_is_visible" => db.relation(oid).map_or(N,|_| B(db.visible(oid))),
         "pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions" => db.statistics_text(name,oid),
         "pg_statistics_obj_is_visible" => db.statistics_visible(oid),
-        "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.objects.types.get(&oid).and_then(|t| db.named(&t.name)).is_some_and(|t| t.0 == oid)),
+        "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.objects.types.get(&oid).is_some_and(|t| db.type_visible(oid,&t.name))),
         // The array types of named and relation row types.
         "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))
-            .and_then(|t| db.named(&t.name)).is_some_and(|t| t.0 == oid.wrapping_sub(1))),
+            .is_some_and(|t| db.type_visible(oid.wrapping_sub(1),&t.name))),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => fields(metadata::PROCS,oid).map_or(N,|_| B(true)),

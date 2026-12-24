@@ -234,7 +234,13 @@ No TLS 1.2, RSA certificates, client certificates or session tickets.
 SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
 [system columns](query.md#system-columns) are in. Differences:
 
-- Unlogged tables are fully logged and replicated. Unlogged sequences give 0A000.
+- Unlogged tables are fully logged and replicated. Unlogged sequences give 0A000,
+  also from `ALTER SEQUENCE .. SET UNLOGGED`.
+- `deduplicate_items` is recorded and changes nothing. GiST over `tsvector` and
+  `gist_trgm_ops` are missing, so no `siglen` is accepted. `WITH (..)`
+  on a UNIQUE or PRIMARY KEY constraint takes only what it took before.
+- A built-in type that a user type hides, with `pg_catalog` last on the path,
+  is still shown without its schema.
 - CONCURRENTLY takes the ordinary locks. CLUSTER moves no rows and, with
   VERBOSE, sends no INFO. REINDEX SYSTEM does nothing, and REINDEX DATABASE
   skips tables the role does not own.
