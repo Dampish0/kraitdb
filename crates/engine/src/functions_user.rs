@@ -22,13 +22,16 @@ pub const SESSION_STACK: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) struct CallStack {
+    /// Where the outermost routine was entered.
     base: Option<usize>,
+    /// Where the session's thread began to use the engine.
+    floor: Option<usize>,
     budget: usize,
 }
 
 impl Default for CallStack {
     fn default() -> Self {
-        Self { base: None, budget: 1024 * 1024 }
+        Self { base: None, floor: None, budget: 1024 * 1024 }
     }
 }
 
@@ -41,19 +44,41 @@ impl CallStack {
     pub(super) fn enter(self, marker: &u8) -> Result<Self,SqlError> {
         let here = std::ptr::from_ref(marker).addr();
         let base = self.base.unwrap_or(here);
-        let used = base.abs_diff(here);
-        if used >= self.budget {
+        self.within(self.floor.unwrap_or(base), here)?;
+        Ok(Self { base: Some(base), ..self })
+    }
+
+    /// Fail before the thread's stack ends. Queries, views and expressions
+    /// recurse natively, and an overflow would end every session. Without a
+    /// floor, as in an embedded engine, nothing is known about the thread.
+    pub(super) fn check(&self) -> Result<(),SqlError> {
+        let marker = 0u8;
+        match self.floor {
+            Some(floor) => self.within(floor, std::ptr::from_ref(&marker).addr()),
+            None => Ok(()),
+        }
+    }
+
+    fn within(&self, from: usize, here: usize) -> Result<(),SqlError> {
+        if from.abs_diff(here) >= self.budget {
             let mut e = SqlError::new("54001","stack depth limit exceeded".to_string());
             e.hint = Some(format!("Increase the configuration parameter \"max_stack_depth\" (currently {}kB), after ensuring the platform's stack depth limit is adequate.",self.budget / 1024));
             return Err(e);
         }
-        Ok(Self { base: Some(base), budget: self.budget })
+        Ok(())
     }
 }
 
 impl Engine {
     /// Only sessions running on an explicitly sized thread opt in.
     pub fn session_stack(&mut self) { self.stack.budget = SESSION_STACK - 16 * 1024 * 1024; }
+
+    /// Measure the stack from here on. Only the thread that runs the
+    /// session may call this, near the start of its stack.
+    pub fn ground(&mut self) {
+        let marker = 0u8;
+        self.stack.floor = Some(std::ptr::from_ref(&marker).addr());
+    }
 }
 
 #[derive(Clone, Default)]
@@ -393,6 +418,7 @@ impl Engine {
             // SQL-standard RETURN / BEGIN ATOMIC bodies are parsed at
             // definition. Quoted SQL and PL/pgSQL retain runtime lookup.
             let mut db=self.schema().0;
+            db.stack=self.stack;
             db.settings=self.settings.clone();
             db.sql_arguments=true;
             let vars=f.args.iter().filter(|a|a.mode!="out").map(|a|self.typed_var(&a.name,a.ty,a.declared.domain,Value::Null)).collect::<Vec<_>>();
@@ -1188,7 +1214,9 @@ impl Engine {
     /// frames. Most invocations supply all arguments.
     fn omitted_argument(&self,a:&plpgsql::Argument) -> Result<Value,SqlError> {
         let b=if a.bindings.is_empty() {
-            self.schema().0.argument_default(&a.default,None)?.0
+            let mut db = self.schema().0;
+            db.stack = self.stack;
+            db.argument_default(&a.default,None)?.0
         } else { self.argument_default(&a.default,Some(&a.bindings))?.0 };
         let value=eval(&Execution::new(self),&b,&[],&[])?;
         self.converted(&value,b.ty,a.ty)

@@ -27,6 +27,14 @@ use types::{codes, SqlError};
 pub const MAX_NESTING: usize = 200;
 /// The tallest expression tree the parser builds.
 pub const MAX_HEIGHT: usize = 1000;
+/// How deeply queries nest in each other.
+pub const MAX_QUERIES: usize = 128;
+/// The longest chain of set operations.
+pub const MAX_CHAIN: usize = 500;
+/// The tallest expressions of a query and those of the queries inside it,
+/// added up. A subquery is a leaf to `MAX_HEIGHT`, but not to the code that
+/// walks the tree.
+pub const MAX_TOTAL: usize = 5000;
 
 /// PostgreSQL's reserved keywords, which can't be column, table or function names unquoted.
 fn is_reserved(w: &str) -> bool {
@@ -87,6 +95,10 @@ struct Parser<'a> {
     pos: usize,
     depth: usize,
     query_depth: usize,
+    /// The tallest expression of the current query so far.
+    tallest: std::cell::Cell<usize>,
+    /// The largest total height among the queries inside the current one.
+    below: usize,
     cte_count: usize,
     eof: Token,
     /// The session's database: `db.schema.name` naming it is accepted.
@@ -238,6 +250,7 @@ impl<'a> Parser<'a> {
         if height > MAX_HEIGHT {
             return Err(too_deep(position));
         }
+        self.tallest.set(self.tallest.get().max(height));
         Ok(Expr { kind, position, height })
     }
 
@@ -856,7 +869,7 @@ pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Re
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -880,7 +893,7 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)
@@ -1148,8 +1161,16 @@ mod tests {
     #[test]
     fn nested_queries() {
         assert!(parse("SELECT (SELECT 1) FROM (SELECT 2) s WHERE EXISTS(SELECT 1) AND 1=ANY(SELECT 1)").is_ok());
-        let deep = format!("{}1{}", "SELECT (".repeat(18), ")".repeat(18));
-        assert!(err(&deep).code == "54001");
+        let nested = |n: usize| format!("{}1{}", "SELECT (".repeat(n), ")".repeat(n));
+        assert!(parse(&nested(100)).is_ok());
+        assert!(err(&nested(MAX_QUERIES + 2)).code == "54001");
+        // Each level is short enough, but not all of them together.
+        let tall = |n: usize| format!("SELECT {}1{}", "(SELECT ".repeat(n), format!("{})", "+1".repeat(900)).repeat(n));
+        assert!(parse(&tall(5)).is_ok());
+        assert!(err(&tall(6)).code == "54001");
+        // Neighbours don't add up.
+        let wide = format!("SELECT {}1", format!("(SELECT 1{}), ", "+1".repeat(900)).repeat(20));
+        assert!(parse(&wide).is_ok());
     }
 
     #[test]

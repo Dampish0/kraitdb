@@ -156,12 +156,7 @@ impl<'a> Parser<'a> {
         let mut args = Vec::new();
         let mut name;
         if self.query_start() {
-            if self.query_depth >= 16 { return Err(too_deep(self.start())); }
-            self.enter()?;
-            self.query_depth += 1;
-            let query = self.select()?;
-            self.query_depth -= 1;
-            self.leave();
+            let query = self.nested_select()?;
             name = String::from("#json arrayquery");
             if self.format_json()?.is_some() { name.push_str(" format"); }
             args.push(self.node(ExprKind::ArrayQuery(Box::new(query)), position)?);

@@ -62,6 +62,10 @@ pub(crate) struct Memo {
 }
 pub(crate) type SharedMemo = Arc<Mutex<Memo>>;
 
+/// How deeply queries, set operations and views nest in one plan. The
+/// session's stack is checked as well, since the cost of a level varies.
+const MAX_PLANS: usize = 600;
+
 #[derive(Clone)]
 pub(crate) struct Execution<'a> {
     pub engine: &'a Engine,
@@ -730,6 +734,7 @@ impl Plan {
     pub fn scans_only(&self) -> bool { self.windows.is_empty() && self.srfs.is_empty() && self.aggregates.is_empty() }
 
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        engine.engine.stack.check()?;
         let mut nested;
         let engine = if self.ctes.is_empty() && engine.missing.is_empty() {
             engine
@@ -1013,9 +1018,10 @@ impl Engine {
     fn plan_body(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
         resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
         let depth = hidden.map_or(0,|s| s.plan_depth).max(outer.map_or(0,|s| s.plan_depth));
-        if depth >= 80 {
+        if depth >= MAX_PLANS {
             return Err(SqlError::new("54001","stack depth limit exceeded".to_string()));
         }
+        self.stack.check()?;
         let mut env = hidden.cloned().unwrap_or_default();
         env.plan_depth = depth + 1;
         env.locks = s.locks.clone();

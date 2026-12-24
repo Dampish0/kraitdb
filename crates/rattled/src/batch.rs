@@ -167,7 +167,9 @@ impl<'a> Batch<'a> {
         let root = self.space.lock();
         if root.offline { return Err(offline()); }
         if self.version != root.version || self.cluster != root.cluster {
-            self.db = Some(root.schema.session(self.space.store.clone(),self.shared.node.clone()));
+            let mut db = root.schema.session(self.space.store.clone(), self.shared.node.clone());
+            db.ground();
+            self.db = Some(db);
             self.version = root.version;
             self.cluster = root.cluster;
         }
@@ -335,7 +337,9 @@ impl<'a> Batch<'a> {
             } else if !first {
                 self.db.as_mut().ok_or_else(missing)?.rebind(&root.schema);
             } else {
-                self.db = Some(root.schema.session(self.space.store.clone(), self.shared.node.clone()));
+                let mut db = root.schema.session(self.space.store.clone(), self.shared.node.clone());
+                db.ground();
+                self.db = Some(db);
             }
             self.version = root.version;
             self.cluster = root.cluster;
@@ -486,6 +490,7 @@ impl<'a> Batch<'a> {
             if root.offline { return Err(offline()); }
             root.schema.session(self.space.store.clone(), self.shared.node.clone())
         };
+        db.ground();
         db.settings = self.settings.clone();
         db.refresh_identity()?;
         db.set_admin(self.admin);

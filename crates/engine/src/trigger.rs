@@ -210,7 +210,8 @@ impl Engine {
                 else if t.bindings.is_empty() {
                     // Legacy records contain no creator path. Use the fixed
                     // bootstrap namespace, never the firing session's path.
-                    let db=self.schema().0;
+                    let mut db=self.schema().0;
+                    db.stack=self.stack;
                     Some(db.bind_when(from,t,None)?.0)
                 } else { Some(self.bind_when(from,t,Some(&t.bindings))?.0) };
             let mut t = t.clone();

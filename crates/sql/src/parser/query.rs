@@ -292,15 +292,26 @@ impl<'a> Parser<'a> {
     /// The caller consumed '('. Keep query recursion bounded independently
     /// of expression recursion, including subqueries in FROM.
     pub(super) fn subquery(&mut self) -> Result<Box<Select>, SqlError> {
-        if self.query_depth >= 16 { return Err(too_deep(self.start())); }
         if !self.query_start() && !self.is(&TokenKind::LParen) { return Err(unsupported("non-SELECT subqueries", self.start())); }
-        self.enter()?;
-        self.query_depth += 1;
-        let q = self.select()?;
-        self.query_depth -= 1;
-        self.leave();
+        let q = self.nested_select()?;
         self.expect(&TokenKind::RParen)?;
         Ok(Box::new(q))
+    }
+
+    /// A query inside another one.
+    pub(super) fn nested_select(&mut self) -> Result<Select, SqlError> {
+        let at = self.start();
+        if self.query_depth >= MAX_QUERIES { return Err(too_deep(at)); }
+        self.enter()?;
+        self.query_depth += 1;
+        let (tallest, below) = (self.tallest.replace(0), std::mem::take(&mut self.below));
+        let q = self.select()?;
+        let total = self.tallest.replace(tallest).saturating_add(self.below).saturating_add(1);
+        if total > MAX_TOTAL { return Err(too_deep(at)); }
+        self.below = below.max(total);
+        self.query_depth -= 1;
+        self.leave();
+        Ok(q)
     }
 
     pub(super) fn branch(&mut self) -> Result<Select, SqlError> {
@@ -519,7 +530,7 @@ impl<'a> Parser<'a> {
             let right = if upper { self.branch()? } else { self.set_expr(true)? };
             let height = left.set.as_ref().map_or(0, |s| s.height)
                 .max(right.set.as_ref().map_or(0, |s| s.height)).saturating_add(1);
-            if height > 64 { return Err(too_deep(at)); }
+            if height > MAX_CHAIN { return Err(too_deep(at)); }
             let set = Some(Box::new(Compound { op, all, left, right, rows: None, height }));
             left = Select { set, ..Select::default() };
         }

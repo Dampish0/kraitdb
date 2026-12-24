@@ -205,6 +205,12 @@ the work between checks and unwinding. The max_stack_depth hint describes
 a build-time limit. There is no runtime setting. Embedded engines default
 to a 1 MiB call budget unless the caller provisions a session stack.
 
+Queries check the same budget, measured from the start of the session's
+engine: planning a query, running a plan and binding an expression each
+compare addresses first. A deeply nested query or view therefore reports
+54001 and never ends the server. The parser also limits nesting by count
+(see [compat.md](compat.md)), because it runs before any of these checks.
+
 The initial address probe in rattled measured 27,584 bytes per recursive
 PL/pgSQL call and 16,304 per SQL call between levels 100 and 900. A
 self-firing trigger used 19,232 bytes per call and an alternating EXECUTE

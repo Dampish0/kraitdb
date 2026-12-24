@@ -602,6 +602,7 @@ impl<'a> Binder<'a> {
     }
 
     pub fn bind(&mut self, e: &Expr) -> Result<Bound, SqlError> {
+        if let Some(engine) = self.engine { engine.stack.check()?; }
         let at = e.position;
         let pos = leftmost(e);
         match &e.kind {
