@@ -184,8 +184,8 @@ concurrently with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolatio
 raising `40001` on write skew, phantom write skew, read-only anomalies
 and 3-transaction rw-cycles while reporting `SIReadLock` in `pg_locks`.
 
-The [isolation runner](../tests/isolation/run.py) matched all 5,590
-steps in 602 schedules recorded on PostgreSQL 17.11, including
+The [isolation runner](../tests/isolation/run.py) matched all 5,836
+steps in 629 schedules recorded on PostgreSQL 17.11, including
 sequences, MERGE against concurrent writers, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
 drained 1,000 jobs exactly once across eight workers. The
