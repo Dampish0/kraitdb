@@ -1,5 +1,6 @@
 //! Each connection owns its statements, portals and store batch. Only
 //! materialized values and metadata survive suspension, never a heap pin.
+use crate::encoding;
 use super::*;
 use engine::{Column, Description, QueryResult};
 use sql::Statement;
@@ -178,6 +179,8 @@ struct Session<'a> {
     chained: Option<(String,bool,bool)>,
     text: String,
     context: Option<String>,
+    /// What of the output is in the client's encoding.
+    border: encoding::Border,
 }
 
 fn absent(name: &str) -> SqlError {
@@ -231,8 +234,8 @@ fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result
     Ok(value)
 }
 
-fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<String>], formats: &[i16]) -> Response {
-    if formats.is_empty() || formats == [0] {
+fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<String>], formats: &[i16], latin1: bool) -> Response {
+    if !latin1 && (formats.is_empty() || formats == [0]) {
         let fields: Vec<Option<&[u8]>> = values.iter().map(|v| v.as_ref().map(|s| s.as_bytes())).collect();
         wire::put_data_row(out, &fields);
         return Ok(());
@@ -250,6 +253,14 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
             }
             Some(s) => Some(s.as_bytes().to_vec()),
         });
+    }
+    if latin1 {
+        for (i, v) in encoded.iter_mut().enumerate() {
+            let Some(bytes) = v else { continue };
+            let column = result.columns.as_ref().and_then(|cols| cols.get(i));
+            let (oid, size) = column.map_or((0, 0), |c| (c.type_oid, c.type_size));
+            *bytes = encoding::value(oid, size, wire::format_at(formats, i), bytes)?;
+        }
     }
     let fields: Vec<Option<&[u8]>> = encoded.iter().map(|v| v.as_deref()).collect();
     wire::put_data_row(out, &fields);
@@ -353,7 +364,19 @@ impl<'a> Session<'a> {
         for (i, (&oid, bytes)) in oids.iter().zip(&b.values).enumerate() {
             values.push(match bytes {
                 None => Value::Null,
-                Some(bytes) => parameter(oid, bytes, wire::format_at(&b.formats, i), self.batch.settings.clock()?)?,
+                Some(bytes) => {
+                    let format = wire::format_at(&b.formats, i);
+                    let converted;
+                    let bytes = if encoding::latin1(&self.batch.settings) {
+                        converted = encoding::parameter(oid, format, bytes).map_err(|mut e| {
+                            let portal = if b.portal.is_empty() { "unnamed portal".to_string() } else { format!("portal \"{}\"", b.portal) };
+                            e.context = Some(format!("{} parameter ${}", portal, i.saturating_add(1)));
+                            e
+                        })?;
+                        &converted
+                    } else { bytes };
+                    parameter(oid, bytes, format, self.batch.settings.clock()?)?
+                }
             });
         }
         self.portals.insert(b.portal, Portal { columns, prepared: p, formats: b.results, values, next: 0, result: None, pin: None });
@@ -529,6 +552,8 @@ impl<'a> Session<'a> {
                 }
                 let mut context = None;
                 let result = copy::run(socket(stream)?, out, &mut self.batch, spec, &mut context);
+                // COPY converts what it frames, and flushes on the way.
+                self.border.done(out);
                 self.context = context;
                 let count = result?;
                 return Ok(command(format!("COPY {}", count)));
@@ -597,12 +622,17 @@ impl<'a> Session<'a> {
             }
             if simple && result.columns.is_some() { describe(out, &result.columns, formats); }
         }
+        // Before the commit below, so that an untranslatable message aborts.
+        let latin1 = encoding::latin1(&self.batch.settings);
+        self.border.seal(out, latin1)?;
         let max = if limit <= 0 { usize::MAX } else { limit as usize };
         let mut count = 0usize;
         for values in result.rows.iter().skip(*next).take(max) {
             self.batch.check_cancel()?;
-            row(out, result, next.saturating_add(count), values, formats)?;
+            row(out, result, next.saturating_add(count), values, formats, latin1)?;
+            self.border.done(out);
             flush_large(socket(stream)?, out)?;
+            self.border.done(out);
             count = count.saturating_add(1);
         }
         // The last simple-query tag waits for commit. Delivery failures
@@ -757,6 +787,7 @@ impl<'a> Session<'a> {
     fn exchange(&mut self, stream: &mut Arc<TcpStream>) -> Response {
         let mut out = socket(stream)?.batch();
         let mut reported = self.batch.settings.clone();
+        self.border.done(&out);
         loop {
             if std::mem::take(&mut self.ready) { self.idle(stream)?; }
             let (tag, body) = frame(socket(stream)?)?;
@@ -764,6 +795,7 @@ impl<'a> Session<'a> {
             self.batch.cancel.store(false, Ordering::Relaxed);
             if self.stopped.load(Ordering::Acquire) { return Err(Failure::End); }
             self.context = None;
+            let body = if encoding::latin1(&self.batch.settings) { encoding::request(tag, body) } else { body };
             let decoded = wire::decode(tag, &body);
             drop(body);
             let result = match decoded {
@@ -771,12 +803,17 @@ impl<'a> Session<'a> {
                 Err(e) => Err(e.into()),
             };
             if self.stopped.load(Ordering::Acquire) { return Err(Failure::End); }
+            let result = result.and_then(|()| {
+                let latin1 = encoding::latin1(&self.batch.settings);
+                Ok(self.border.seal(&mut out, latin1)?)
+            });
             let failed = match result {
                 Ok(()) => false,
                 Err(Failure::Sql(error)) => {
                     let mut error = error;
                     if error.code == "57014" && self.batch.settings.transaction_expired().unwrap_or(false) {
                         socket(stream)?.flush_batch(&mut out,false)?;
+                        self.border.done(&out);
                         let (code,message) = engine::TRANSACTION_TIMEOUT;
                         fatal(socket(stream)?,code,message)?;
                         return Err(Failure::End);
@@ -793,6 +830,11 @@ impl<'a> Session<'a> {
                     }
                     if self.batch.status == b'T' { self.batch.status = b'E'; }
                     wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &error, &self.text), error.context.as_deref().or(self.context.as_deref()));
+                    let latin1 = encoding::latin1(&self.batch.settings);
+                    if let Err(e) = self.border.seal(&mut out, latin1) {
+                        wire::diagnostic(&mut out, b'E', &diagnostic("ERROR", &e, ""), None);
+                        self.border.done(&out);
+                    }
                     self.skip = !matches!(tag, b'Q' | b'S' | b'F');
                     true
                 }
@@ -802,6 +844,9 @@ impl<'a> Session<'a> {
                 wire::put_parameter_status(&mut out, name, &value);
             }
             reported = self.batch.settings.clone();
+            // A setting that the client's encoding can't spell goes unreported.
+            let latin1 = encoding::latin1(&self.batch.settings);
+            let _ = self.border.seal(&mut out, latin1);
             let mut delivering = false;
             if matches!(tag, b'Q' | b'S' | b'F') {
                 // Outside a transaction block, what has arrived goes out
@@ -815,6 +860,7 @@ impl<'a> Session<'a> {
             if failed || matches!(tag, b'Q' | b'S' | b'H' | b'F') || out.len() >= OUTPUT_LIMIT {
                 if delivering { socket(stream)?.set_write_timeout(Some(Duration::from_secs(DELIVERY_SECONDS)))?; }
                 socket(stream)?.flush_batch(&mut out,false)?;
+                self.border.done(&out);
                 if delivering { socket(stream)?.set_write_timeout(None)?; }
             }
         }
@@ -842,6 +888,7 @@ impl Session<'_> {
                 notify::Waiting::Queued if self.batch.status != b'I' => true,
                 notify::Waiting::Queued | notify::Waiting::Overflowed => {
                     let mut out = socket(stream)?.batch();
+                    self.border.done(&out);
                     self.deliver(stream, &mut out)?;
                     socket(stream)?.set_write_timeout(Some(Duration::from_secs(DELIVERY_SECONDS)))?;
                     socket(stream)?.flush_batch(&mut out,false)?;
@@ -875,6 +922,12 @@ impl Session<'_> {
             return Err(Failure::End);
         };
         for n in &queued { wire::put_notification(out, n.sender, &n.channel, &n.payload); }
+        let latin1 = encoding::latin1(&self.batch.settings);
+        if let Err(e) = self.border.seal(out, latin1) {
+            socket(stream)?.flush_batch(out,false)?;
+            fatal(socket(stream)?,e.code,&e.message)?;
+            return Err(Failure::End);
+        }
         Ok(!queued.is_empty())
     }
 }
@@ -893,6 +946,7 @@ pub(super) fn messages(stream: &mut Arc<TcpStream>, shared: &Shared, space: Arc<
     let mut session = Session { registry, stopped,
         batch: batch::Batch::new(shared, space, cancel, admin), skip: false, ready: true,
         portals: BTreeMap::new(), statements: BTreeMap::new(), chained: None, text: String::new(), context: None,
+        border: encoding::Border::default(),
     };
     session.batch.settings = settings;
     session.batch.settings.database = database.to_string();

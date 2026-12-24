@@ -2,6 +2,7 @@
 //! don't exist until `CREATE EXTENSION`), what depends on them, and their
 //! rows in the catalogs.
 use super::*;
+use system::quote;
 use builtins::{aes, crypt, dmetaphone, fuzzy, hash, trgm, unaccent};
 use builtins::uuid::{Entropy, Urandom, Uuid};
 use sql::ExprKind;
@@ -469,6 +470,20 @@ fn provides(ext: &str, ty: Type) -> bool {
     ext == "citext" && oid == 15500 || ext == HSTORE && oid == 15502
 }
 
+/// An object that holds back `DROP EXTENSION`.
+pub(super) struct Dependent {
+    /// PostgreSQL's DETAIL line: the object, "depends on", what it uses.
+    pub(super) line: String,
+    /// The statement by which `CASCADE` drops the object; empty for a
+    /// routine, and for what goes with another object.
+    pub(super) drop: String,
+    /// A routine is dropped by its OID, as its signature may name any type.
+    pub(super) routine: Option<u32>,
+    /// `CASCADE` drops in this order: views, then what hangs on a table,
+    /// its columns, routines and types.
+    pub(super) rank: u8,
+}
+
 /// The first thing from `ext` that a stored expression uses.
 fn used(ext: &str, e: &sql::Expr) -> Option<String> {
     let mut e = e.clone();
@@ -530,8 +545,10 @@ fn mentioned(ext: &str, text: &str) -> Option<String> {
 impl Engine {
     /// The objects that keep `ext` from being dropped, oldest first, each
     /// with the line of PostgreSQL's DETAIL.
-    pub(super) fn extension_dependents(&self, ext: &str) -> Vec<String> {
-        let mut out: Vec<(u32, String)> = Vec::new();
+    pub(super) fn extension_dependents(&self, ext: &str) -> Vec<Dependent> {
+        let mut out: Vec<(u32, Dependent)> = Vec::new();
+        let qualified = |schema: u32, name: &str| format!("{}.{}", quote(self.space_name(schema)), quote(name));
+        let found_in = |line: String, drop: String, rank: u8| Dependent { line, drop, routine: None, rank };
         for t in self.tables.values().filter(|t| t.oid >= 16384) {
             if let Some(view) = &t.view {
                 // The statement views are read by name; other extensions by call.
@@ -539,26 +556,44 @@ impl Engine {
                     view.source.to_ascii_lowercase().contains(ext).then(|| format!("view {}", ext))
                 } else { mentioned(ext, &view.source) };
                 let found = found.or_else(|| t.columns.iter().any(|c| provides(ext, c.ty)).then(|| format!("type {}", ext)));
-                if let Some(what) = found { out.push((t.oid, format!("{} {} depends on {}", t.kind(), t.name, what))); }
+                if let Some(what) = found {
+                    let kind = if view.materialized { "MATERIALIZED VIEW" } else { "VIEW" };
+                    let drop = format!("DROP {} IF EXISTS {} CASCADE", kind, qualified(t.schema, &t.name));
+                    out.push((t.oid, found_in(format!("{} {} depends on {}", t.kind(), self.reg_name(2205, t.oid), what), drop, 0)));
+                }
                 if !view.materialized { continue; }
             }
+            let table = qualified(t.schema, &t.name);
+            let shown = self.reg_name(2205, t.oid);
             // PostgreSQL reports a table's columns last first.
             for c in t.columns.iter().rev() {
+                // A partition's column goes with its parent's, and a
+                // materialized view's with the view.
+                let inherited = t.part.parent.is_some() || t.view.is_some();
+                let column = format!("ALTER TABLE IF EXISTS {} DROP COLUMN IF EXISTS {} CASCADE", table, quote(&c.name));
+                let column = if inherited { String::new() } else { column };
                 if provides(ext, c.ty) {
                     let array = if c.ty.element().is_some() { "[]" } else { "" };
-                    out.push((t.oid, format!("column {} of table {} depends on type {}{}", c.name, t.name, ext, array)));
+                    let line = format!("column {} of table {} depends on type {}{}", c.name, shown, ext, array);
+                    out.push((t.oid, found_in(line, column.clone(), 3)));
                 }
                 if let Some(what) = c.default.as_ref().and_then(|e| used(ext, e)) {
-                    out.push((t.oid, format!("default value for column {} of table {} depends on {}", c.name, t.name, what)));
+                    let line = format!("default value for column {} of table {} depends on {}", c.name, shown, what);
+                    let drop = format!("ALTER TABLE IF EXISTS {} ALTER COLUMN {} DROP DEFAULT", table, quote(&c.name));
+                    out.push((t.oid, found_in(line, drop, 2)));
                 }
                 if let Some(what) = c.generated.as_ref().and_then(|e| used(ext, e)) {
-                    out.push((t.oid, format!("column {} of table {} depends on {}", c.name, t.name, what)));
+                    let line = format!("column {} of table {} depends on {}", c.name, shown, what);
+                    out.push((t.oid, found_in(line, column, 3)));
                 }
             }
             for rule in &t.rules {
                 if let constraints::Test::Check(e) = &rule.test {
                     if let Some(what) = used(ext, e) {
-                        out.push((rule.oid, format!("constraint {} on table {} depends on {}", rule.name, t.name, what)));
+                        let line = format!("constraint {} on table {} depends on {}", rule.name, shown, what);
+                        let drop = format!("ALTER TABLE IF EXISTS {} DROP CONSTRAINT IF EXISTS {} CASCADE",
+                            table, quote(&rule.name));
+                        out.push((rule.oid, found_in(line, drop, 1)));
                     }
                 }
             }
@@ -572,9 +607,12 @@ impl Engine {
                     None => x.extra.expressions.values().chain(&x.extra.predicate).find_map(|(e, _)| used(ext, e)),
                 };
                 if let Some(what) = what {
-                    let object = if x.extra.options.exclude { format!("constraint {} on table {}", x.spec.name, t.name) }
-                        else { format!("index {}", x.spec.name) };
-                    out.push((x.oid, format!("{} depends on {}", object, what)));
+                    let object = if x.extra.options.exclude { format!("constraint {} on table {}", x.spec.name, shown) }
+                        else { format!("index {}", self.reg_name(2205, x.oid)) };
+                    let drop = if x.extra.options.exclude {
+                        format!("ALTER TABLE IF EXISTS {} DROP CONSTRAINT IF EXISTS {} CASCADE", table, quote(&x.spec.name))
+                    } else { format!("DROP INDEX IF EXISTS {} CASCADE", qualified(t.schema, &x.spec.name)) };
+                    out.push((x.oid, found_in(format!("{} depends on {}", object, what), drop, 1)));
                 }
             }
         }
@@ -583,16 +621,23 @@ impl Engine {
             let what = if typed { Some(format!("type {}", ext)) }
                 else if f.sql_body { mentioned(ext, &f.body) } else { None };
             if let Some(what) = what {
-                let args: Vec<_> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty.name()).collect();
-                out.push((oid, format!("function {}({}) depends on {}", f.name, args.join(","), what)));
+                let line = format!("{} depends on {}", self.routine_label(oid), what);
+                out.push((oid, Dependent { line, drop: String::new(), routine: Some(oid), rank: 4 }));
             }
         }
         for (&oid, t) in &self.objects.types {
+            let shown = self.type_label(oid).unwrap_or_else(|| quote(&t.name));
             match &t.kind {
-                named::Data::Domain(d) if provides(ext, d.ty) => out.push((oid, format!("type {} depends on type {}", t.name, ext))),
+                named::Data::Domain(d) if provides(ext, d.ty) => {
+                    let drop = format!("DROP DOMAIN IF EXISTS {} CASCADE", qualified(t.schema, &t.name));
+                    out.push((oid, found_in(format!("type {} depends on type {}", shown, ext), drop, 5)));
+                }
                 named::Data::Composite(fields) => for (field, ty) in fields.iter() {
                     if provides(ext, *ty) {
-                        out.push((oid, format!("column {} of composite type {} depends on type {}", field, t.name, ext)));
+                        let line = format!("column {} of composite type {} depends on type {}", field, shown, ext);
+                        let drop = format!("ALTER TYPE {} DROP ATTRIBUTE IF EXISTS {} CASCADE",
+                            qualified(t.schema, &t.name), quote(field));
+                        out.push((oid, found_in(line, drop, 5)));
                     }
                 }
                 _ => {}

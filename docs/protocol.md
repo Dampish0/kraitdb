@@ -138,6 +138,31 @@ and disconnect roll back the load. COPY TO reads through the same transaction,
 materializes the query and emits one CopyData per record. Server
 files, programs and binary COPY are unsupported.
 
+## Client encoding
+
+The server stores and works in UTF8. `client_encoding` is `UTF8`, `LATIN1`
+(also `ISO_8859_1`) or `SQL_ASCII`, set at startup, by `SET`, `SET NAMES` or
+`set_config`; other names give `22023`.
+
+Under `LATIN1` the session converts at the protocol border: query text,
+statement and portal names, text and binary parameters, `COPY` data both
+ways, column names, row values, notices, errors and notification payloads.
+A character that LATIN1 lacks gives `22P05` in place of the message that
+holds it (rows sent before it stand); in a notification it closes the
+connection. `SQL_ASCII` converts nothing, and input must still be UTF8.
+
+`convert`, `convert_from` and `convert_to` accept `UTF8`, `LATIN1` and
+`SQL_ASCII`. `pg_client_encoding()` gives the session's encoding.
+
+Differences from PostgreSQL:
+
+- PostgreSQL has many more encodings. `pg_char_to_encoding` returns -1 for
+  them.
+- Not converted: the startup packet's user, database and application name,
+  the parameter values reported at startup, fatal errors at login, and the
+  fast-path function call's arguments and result.
+- A non-ASCII `application_name` is not escaped as `\x..`.
+
 ## Cancellation
 
 BackendKeyData contains a session ID and four bytes from /dev/urandom.

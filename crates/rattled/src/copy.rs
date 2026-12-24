@@ -1,5 +1,6 @@
 //! COPY records may span any number of CopyData frames, including a split
 //! UTF-8 sequence, escape, doubled quote or CRLF. Buffer one logical row.
+use crate::encoding;
 use super::*;
 use batch::Batch;
 use protocol::{Failure, Response};
@@ -48,8 +49,11 @@ struct Input<'a, 'b> {
 impl Input<'_, '_> {
     fn read(&mut self, stream: &mut TcpStream) -> Result<usize, Failure> {
         loop {
-            let (tag, body) = protocol::frame(stream)?;
+            let (tag, mut body) = protocol::frame(stream)?;
             self.batch.check_cancel()?;
+            if matches!(tag, b'd' | b'f') && encoding::latin1(&self.batch.settings) {
+                body = encoding::request(tag, body);
+            }
             match tag {
                 b'd' => {
                     for byte in body { self.byte(byte)?; }
@@ -257,6 +261,7 @@ fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &Copy
         if names.is_empty() { for f in &mut force { *f = true; } }
     }
     wire::put_copy_response(out, false, columns.len());
+    let latin1 = encoding::latin1(&batch.settings);
     let mut line = Vec::new();
     if s.header {
         for (i,c) in columns.iter().enumerate() {
@@ -264,6 +269,7 @@ fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &Copy
             encode(s, &mut line, &c.name, false, columns.len() == 1);
         }
         line.push(b'\n');
+        if latin1 { line = encoding::encode(&line)?; }
         wire::put_copy_data(out, &line);
     }
     for row in &result.rows {
@@ -277,7 +283,11 @@ fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &Copy
             }
         }
         line.push(b'\n');
-        wire::put_copy_data(out, &line);
+        if latin1 {
+            wire::put_copy_data(out, &encoding::encode(&line)?);
+        } else {
+            wire::put_copy_data(out, &line);
+        }
         flush_large(stream, out)?;
     }
     wire::put_empty(out, b'c');

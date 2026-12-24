@@ -297,6 +297,42 @@ def cases():
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
 
     yield from cursors()
+    yield from latin1()
+
+
+def latin1():
+    """A LATIN1 session: every byte below is sent and compared as it is."""
+    def query(sql):
+        return b'Q', sql + b'\0'
+
+    def statement(sql, types=()):
+        return b'P', b'\0' + sql + b'\0' + vector('I', types)
+
+    yield 'latin1 session', query(b"set client_encoding = 'latin1'")
+    yield 'latin1 table', query(b'create table proto_latin(t text); insert into proto_latin values (\'\xe9t\xe9\')')
+    yield 'latin1 rows', query(b'select t as "\xe9", length(t), octet_length(t), convert_to(t, \'utf8\') from proto_latin')
+    yield 'latin1 notice and error', query(b'drop table if exists "\xe9"; ' +
+        b"do $$begin raise exception '\xfc' using detail = '\xf6', hint = '\xe4'; end$$")
+    yield 'latin1 untranslatable row', query(
+        b"insert into proto_latin values (chr(8364)); select t from proto_latin")
+    yield 'latin1 untranslatable rows after a row', query(b"select chr(n) from (values (233), (8364)) v(n)")
+    yield 'latin1 untranslatable name', query(b'select 1 as U&"\\20AC"')
+    yield 'latin1 untranslatable notice', query(b"do $$begin raise notice '%', chr(8364); end$$")
+    yield 'latin1 untranslatable error', query(b"do $$begin raise exception '%', chr(8364); end$$")
+    yield 'latin1 zero byte', statement(b'select $1::text', [25]), bind([b'a\0']), execute(), sync
+    yield 'latin1 text parameter', statement(b'select $1::text, length($1), \'\xe9\'', [25]), \
+        bind([b'\xe9\xff']), portal, execute(), sync
+    array = pack('!iiiiii', 1, 0, 25, 1, 1, 1) + b'\xe9'
+    yield 'latin1 binary parameters', statement(b'select $1::text, $2::text[], $3::jsonb, $4::bytea', [25, 1009, 3802, 17]), \
+        bind([b'\xe9', array, b'\x01"\xe9"', b'\xe9'], formats=[1], results=[1]), execute(), sync
+    yield 'latin1 untranslatable binary', statement(b'select chr(8364)'), bind(results=[1]), execute(), sync
+    yield 'latin1 described', statement(b'select t as "\xe9" from proto_latin'), describe, sync
+    yield 'latin1 notification', query(b"listen proto_ch; select pg_notify('proto_ch', '\xe9'); ")
+    yield 'latin1 copy out', query(b'copy proto_latin to stdout with (header)')
+    yield 'latin1 copy delete', query(b"delete from proto_latin where t = U&'\\20AC'")
+    yield 'latin1 copy in', query(b'copy proto_latin from stdin'), (b'd', b'\xfc\xfe\n'), done
+    yield 'latin1 copy back', query(b'copy proto_latin to stdout')
+    yield 'latin1 cleanup', query(b"drop table proto_latin; unlisten *; reset client_encoding")
 
 
 def cursors():

@@ -20,7 +20,7 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };
     Some(match name {
         "pg_get_userbyid"|"current_user"|"current_role"|"user"|"session_user"|"current_database"|
-        "current_schema"|"current_catalog"|"pg_encoding_to_char"|"cast_name" => (19,64),
+        "current_schema"|"current_catalog"|"pg_encoding_to_char"|"pg_client_encoding"|"cast_name" => (19,64),
         "current_schemas" => (1003,-1),
         "pg_my_temp_schema" => (26,4),
         "acldefault" => (1034,-1),
@@ -35,7 +35,7 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
 pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
     use Type::*;
     Some(match (name,n) {
-        ("current_user"|"session_user"|"user"|"current_role"|"current_catalog"|"current_schema"|"current_database",0) => Text,
+        ("current_user"|"session_user"|"user"|"current_role"|"current_catalog"|"current_schema"|"current_database"|"pg_client_encoding",0) => Text,
         ("acldefault",2)|("current_schemas",1) => Array(25),
         ("pg_get_function_sqlbody"|"vector_text"|"pg_get_functiondef"|"pg_get_function_identity_arguments"|"quote_ident"|"quote_literal"|"pg_get_function_result"|"pg_get_function_arguments",1) |
         ("pg_get_triggerdef",1|2) | ("catalog_byte",2) | ("set_config",3) => Text,
@@ -241,7 +241,7 @@ impl Engine {
                 if !ids.is_empty() { return if ids.len()==1 { ids.first().copied() } else { None }; }
                 if n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return None; }
                 if let Some(id) = methods::handler_oid(&n.name) { return Some(id); }
-                let mut matches = metadata::PROCS.lines().filter(|l| l.split('|').nth(1) == Some(n.name.as_str()));
+                let mut matches = system::proc_lines().filter(|l| l.split('|').nth(1) == Some(n.name.as_str()));
                 let id = matches.next()?.split('|').next()?.parse().ok();
                 if matches.next().is_some() { None } else { id }
             }
@@ -304,7 +304,7 @@ impl Engine {
                 .then(|| self.operator_label(oid).replacen("operator ","",1)),
             4096 => self.sec().roles.get(&oid).map(|r|quote(&r.name)),
             4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
-            24 => fields(metadata::PROCS,oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
+            24 => system::proc_line(oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
                 .or_else(|| system::text_search_function(oid)).map(quote)
                 .or_else(|| self.objects.functions.get(&oid).map(|f|
                     if self.function_visible(oid) { quote(&f.name) }
@@ -382,6 +382,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "current_user"|"current_role"|"user" => S(settings.identity().0),
         "current_database"|"current_catalog" => S(db.sec().databases.get(&db.sec().database).map_or_else(|| settings.database.clone(),|d| d.name.clone())),
         "current_schema" => db.path_ids(false).first().map_or(N,|id| S(db.space_name(*id).to_string())),
+        "pg_client_encoding" => S(settings.current("client_encoding")?.unwrap_or_else(|| "UTF8".to_string())),
         "current_schemas" => types::arrays::strings(db.path_ids(matches!(v,B(true))).iter().map(|id| Some(db.space_name(*id).to_string())).collect())?,
         "pg_event_trigger_table_rewrite_oid" => L(i64::from(db.event_rewrite(name)?.0)),
         "pg_event_trigger_table_rewrite_reason" => I(db.event_rewrite(name)?.1),
@@ -453,7 +454,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             .and_then(|t| db.named(&t.name)).is_some_and(|t| t.0 == oid.wrapping_sub(1))),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
-        "pg_function_is_visible" => fields(metadata::PROCS,oid).map_or(N,|_| B(true)),
+        "pg_function_is_visible" => system::proc_line(oid).map_or(N,|_| B(true)),
         // Every text search object is built in, so each is visible.
         "pg_ts_config_is_visible" => fts::Config::of_oid(oid).map_or(N,|_| B(true)),
         "pg_ts_dict_is_visible" => if fts::Dictionary::ALL.iter().any(|d| d.oid() == oid) { B(true) } else { N },

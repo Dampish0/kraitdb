@@ -16,9 +16,7 @@ pub fn ended_early(message: &str, text: &str, position: Option<usize>) -> Option
 }
 
 pub fn supports_encoding(value: &str) -> bool {
-    value.eq_ignore_ascii_case("UTF8")
-        || value.eq_ignore_ascii_case("UTF-8")
-        || value.eq_ignore_ascii_case("UNICODE")
+    engine::encoding::Encoding::parse(value).is_some()
 }
 
 /// Apply the settings a client sends at login. They override those of the role and database and
@@ -89,7 +87,9 @@ mod tests {
         assert!(supports_encoding("Utf8"));
         assert!(supports_encoding("utf-8"));
         assert!(supports_encoding("UnICode"));
-        assert!(!supports_encoding("LATIN1"));
+        assert!(supports_encoding("iso_8859_1"));
+        assert!(supports_encoding("SQL_ASCII"));
+        assert!(!supports_encoding("LATIN2"));
         assert!(!supports_encoding(""));
     }
 

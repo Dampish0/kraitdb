@@ -103,8 +103,11 @@ sequentially.
 ## Differences from PostgreSQL
 
 - Every object is in `public`; another `SCHEMA` is refused with `0A000`.
-- `DROP EXTENSION ... CASCADE` drops an unused extension. With dependent
-  objects it gives `0A000`: drop them first.
+- `DROP EXTENSION ... CASCADE` drops the views, indexes, constraints, column
+  defaults, columns, routines and domains that use the extension, as far as
+  `DROP EXTENSION` finds them (below). The notice lists these objects, not the
+  ones that go with them in turn, such as a view on a dropped view, and their
+  order can differ.
 - Dependencies are found from the stored definitions when `DROP EXTENSION`
   runs, not from `pg_depend`. PL/pgSQL and quoted SQL function bodies are not
   searched, as in PostgreSQL.

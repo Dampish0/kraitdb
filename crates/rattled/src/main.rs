@@ -6,6 +6,7 @@ mod admission;
 mod batch;
 mod spaces;
 mod session;
+mod encoding;
 mod protocol;
 mod copy;
 mod login;

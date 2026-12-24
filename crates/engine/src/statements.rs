@@ -114,10 +114,26 @@ impl Engine {
                 if !cascade {
                     let subject = if doomed.len() == 1 { "it" } else { "them" };
                     return Err(hinted(SqlError::new("2BP01", format!("cannot drop {} because other objects depend on {}", what, subject))
-                        .with_detail(uses.join("\n")),
+                        .with_detail(uses.iter().map(|d| d.line.as_str()).collect::<Vec<_>>().join("\n")),
                         "Use DROP ... CASCADE to drop the dependent objects too."));
                 }
-                return Err(SqlError::new("0A000", format!("DROP EXTENSION CASCADE of dependent objects is not supported; drop them first: {}", uses.join(", "))));
+                let lines: Vec<String> = uses.iter()
+                    .filter_map(|d| d.line.split(" depends on ").next())
+                    .map(|object| format!("drop cascades to {}", object))
+                    .collect();
+                uses.sort_by_key(|d| d.rank);
+                // What the drops themselves report is part of this notice.
+                for d in &uses {
+                    if let Some(id) = d.routine { self.cascade_routine(id)?; }
+                    if d.drop.is_empty() { continue; }
+                    let Some(statement) = sql::parse(&d.drop)?.pop() else { continue };
+                    self.run(&statement)?;
+                }
+                result = result.with_notice("NOTICE", match lines.as_slice() {
+                    [one] => SqlError::new("00000", one.clone()),
+                    many => SqlError::new("00000", format!("drop cascades to {} other objects", many.len()))
+                        .with_detail(many.join("\n")),
+                });
             }
             for (name, id) in doomed {
                 self.tx_mut()?.catalog_delete(id)?;

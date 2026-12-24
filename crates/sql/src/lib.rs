@@ -7,4 +7,7 @@ pub mod lexer;
 mod parser;
 
 pub use ast::*;
+/// The storage parameter as which a table's `USING` clause is passed on; no
+/// written parameter can have this name.
+pub const ACCESS_METHOD: &str = "\0access method";
 pub use parser::{parse, parse_in, parse_place, parse_type, MAX_HEIGHT, MAX_NESTING};

@@ -397,3 +397,31 @@ fn window_exclusion() {
     assert!(frame("unbounded preceding and 1 preceding exclude ties") == vec![vec![s("{0,1}")]]);
     assert!(frame("4 following and 5 following exclude group") == vec![vec![None]]);
 }
+
+/// The tag of an access method record; its third byte is 1 for a relation's.
+const ACCESS_METHOD: u8 = 157;
+
+fn bound_relations(db: &Engine) -> Result<usize,SqlError> {
+    let mut tx = db.store()?.begin()?;
+    let n = tx.catalog_scan()?.into_iter()
+        .filter(|(_,r)| r.first()==Some(&ACCESS_METHOD) && r.get(2)==Some(&1)).count();
+    tx.commit()?;
+    Ok(n)
+}
+
+#[test]
+fn dropped_relations_leave_no_access_method_record() {
+    let mut db = database("access_method_records");
+    assert!(run(&mut db,"create access method other type table handler heap_tableam_handler;
+        create schema s; create table a(i int) using other; create table s.b(i int) using other;
+        create materialized view m using other as select 1 as i;
+        create table p(i int) partition by range(i) using other;
+        create table p1 partition of p for values from (0) to (1);
+        create temp table t(i int) using other").is_ok());
+    assert!(db.end_batch(true).is_ok());
+    assert!(bound_relations(&db).is_ok_and(|n| n==6));
+    assert!(run(&mut db,"drop table a, p, t; drop materialized view m; drop schema s cascade").is_ok());
+    assert!(db.end_batch(true).is_ok());
+    assert!(bound_relations(&db).is_ok_and(|n| n==0));
+    assert!(db.close().is_ok());
+}

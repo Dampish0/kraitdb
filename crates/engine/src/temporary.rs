@@ -219,6 +219,7 @@ impl Engine {
             tx.catalog_delete(table.oid)?;
             tx.drop_relation(table.oid)?;
             self.forget_statistics(table.oid,&indexes)?;
+            self.forget_access_method(table.oid)?;
         }
         let sequences: Vec<sequence::Sequence> = self.objects.sequences.values().filter(|s| s.schema == TEMP).cloned().collect();
         for sequence in sequences { sequence.remove(self)?; }

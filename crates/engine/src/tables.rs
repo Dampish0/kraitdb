@@ -14,7 +14,7 @@ impl Engine {
             ));
         }
 
-        if s.partition.is_some() && !s.parameters.is_empty() { return Err(parameters::partitioned()); }
+        if s.partition.is_some() && s.parameters.iter().any(|p| p.0 != access_methods::CLAUSE) { return Err(parameters::partitioned()); }
         let settings = parameters::Settings { options: parameters::heap(&s.parameters)?, ..Default::default() };
 
         if let Some(of) = &s.parent { return self.create_partition(s,of,schema); }
@@ -192,6 +192,7 @@ impl Engine {
                     tx.catalog_delete(table.oid)?;
                     tx.drop_relation(table.oid)?;
                     self.forget_statistics(table.oid,&index_ids)?;
+                    self.forget_access_method(table.oid)?;
                 }
                 None if self.relation_exists(schema,&name.name) => {
                     return Err(SqlError::new("42809", format!("\"{}\" is not a table", name.name)));

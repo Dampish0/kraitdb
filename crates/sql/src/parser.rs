@@ -494,7 +494,14 @@ impl<'a> Parser<'a> {
         let name = if self.is_kw("time") && self.is_kw_n(1,"zone") { self.bump(); self.bump(); "timezone".to_string() }
             else if self.is_kw("session") && self.is_kw_n(1,"authorization") { self.bump(); self.bump(); "session_authorization".to_string() }
             else if self.is_kw("role") && !self.is_kw_n(1,"to") && !matches!(&self.peek_n(1).kind,TokenKind::Op(o) if o == "=") { self.bump(); "role".to_string() }
-            else if !set && self.is_kw("transaction") {
+            else if set && self.is_kw("names") {
+                // `SET NAMES` alone is the default.
+                self.bump();
+                if self.is(&TokenKind::Semicolon) || self.is(&TokenKind::Eof) {
+                    return Ok(Statement::Setting { command, name: "client_encoding".to_string(), value: None });
+                }
+                "client_encoding".to_string()
+            } else if !set && self.is_kw("transaction") {
                 self.bump();
                 self.expect_kw("isolation")?;
                 self.expect_kw("level")?;
@@ -613,6 +620,7 @@ impl<'a> Parser<'a> {
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
                 Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast" | "collation")) => self.utility(),
             "create" | "alter" | "drop" if self.is_kw_n(1,"event") && self.is_kw_n(2,"trigger") => self.utility(),
+            "create" | "drop" if self.is_kw_n(1,"access") && self.is_kw_n(2,"method") => self.utility(),
             "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"trigger"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),

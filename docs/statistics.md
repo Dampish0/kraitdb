@@ -190,3 +190,9 @@ reports dependents with `2BP01`/`CASCADE` through the existing dependency
 walk (`views.rs::dependents`). `load` decodes version 1 as an empty member
 list with `public` and the bootstrap superuser, so version-1 directories stay
 readable; version 2 is written only for extensions that have members.
+
+## pg_stat_io
+
+`pg_stat_io` has PostgreSQL 17's rows and columns. The storage layer keeps no
+I/O counters, so every count and time that PostgreSQL would have is 0, and
+`stats_reset` is NULL.

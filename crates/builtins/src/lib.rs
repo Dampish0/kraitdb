@@ -4,6 +4,7 @@ use sqlbase::SqlError;
 pub mod numbers;
 pub mod math;
 pub mod bytea;
+pub mod encoding;
 pub mod bits;
 pub mod hstore;
 pub mod money;
