@@ -49,6 +49,12 @@ fn line(data: &'static str, key: &str) -> Option<&'static str> {
     data.lines().find_map(|l| l.split_once(' ').filter(|(k,_)| *k == key).map(|(_,rest)| rest))
 }
 
+/// Whether PostgreSQL has an operator of its own for exactly these types.
+pub(crate) fn has_operator(symbol: &str, left: Option<Type>, right: Type) -> bool {
+    let types = format!("{},{},",left.map_or(0,oid),oid(right));
+    line(OPERATORS,symbol).map_or(false,|rest| rest.split(' ').any(|word| word.starts_with(&types)))
+}
+
 fn number(s: &str) -> u32 { s.parse().unwrap_or(0) }
 
 fn field(oid: u32, n: usize) -> Option<&'static str> { builtin::fields(metadata::TYPES,oid)?.split('|').nth(n) }

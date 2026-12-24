@@ -243,6 +243,7 @@ impl Engine {
     }
 
     pub(super) fn table_right(&self,t:&Table,right:&str,columns:&[usize]) -> Result<(),SqlError> {
+        if right=="select" && self.cleared.get() { return Ok(()); }
         self.table_right_as(self.relation_role(),t,right,columns)
     }
 

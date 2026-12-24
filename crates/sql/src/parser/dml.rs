@@ -337,7 +337,7 @@ impl<'a> Parser<'a> {
             }
             Some(Conflict { predicate, columns: keys, constraint, assignments, filter })
         } else { None };
-        Ok(Insert { places: parts, alias, conflict, overriding, returning: self.returning()?, table, columns, source, system_columns: self.system_columns })
+        Ok(Insert { places: parts, alias, conflict, overriding, returning: self.returning()?, handed: Vec::new(), table, columns, source, system_columns: self.system_columns })
     }
 
     pub(super) fn returning(&mut self) -> Result<Vec<SelectItem>, SqlError> {
@@ -357,7 +357,7 @@ impl<'a> Parser<'a> {
         let assignments = self.assignments(table.alias.as_ref().unwrap_or(&table.name.name))?;
         let from = self.dml_source("from")?;
         let filter = self.where_clause()?;
-        Ok(Update { from, returning: self.returning()?, table, assignments, filter })
+        Ok(Update { from, returning: self.returning()?, handed: Vec::new(), table, assignments, filter })
     }
 
     pub(super) fn dml_source(&mut self, keyword: &str) -> Result<Vec<FromItem>, SqlError> {
@@ -464,7 +464,7 @@ impl<'a> Parser<'a> {
         let table = self.table_ref(true)?;
         let from = self.dml_source("using")?;
         let filter = self.where_clause()?;
-        Ok(Delete { from, returning: self.returning()?, table, filter })
+        Ok(Delete { from, returning: self.returning()?, handed: Vec::new(), table, filter })
     }
 
     /// `MERGE INTO [ONLY] target USING source ON condition WHEN ... [RETURNING]`.

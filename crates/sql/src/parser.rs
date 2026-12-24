@@ -16,6 +16,8 @@ mod explain;
 mod expr;
 mod json;
 mod query;
+mod rule;
+pub use rule::{rule_command, RuleCommand, RuleDef, RuleEvent};
 mod interval;
 mod statistics;
 
@@ -597,6 +599,7 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
+            "create" | "alter" | "drop" | "comment" if self.starts_rule() => self.rule_statement(),
             "reindex" => self.reindex(),
             "cluster" => self.cluster(),
             "set" if self.is_kw_n(1,"constraints") => {

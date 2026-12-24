@@ -406,8 +406,11 @@ impl Source {
                 plan
             };
             let name = r.alias.clone().unwrap_or_default();
+            // Another role read these columns, so the one here needs no right to.
+            let foreign = r.derived.as_ref().map_or(false, |q| q.principal.is_some());
             let columns = plan.targets.iter().map(|t| Slot { wire: t.seen(),
-                name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod, origin: t.origin,
+                name: t.name.clone(), table: name.clone(), ty: t.bound.ty, typmod: t.bound.typmod,
+                origin: t.origin.filter(|_| !foreign),
             }).collect();
             let mut scope = Scope::default();
             scope.add(name, r, columns)?;

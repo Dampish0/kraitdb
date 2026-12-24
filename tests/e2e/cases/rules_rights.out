@@ -1,0 +1,1042 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+create schema w19_rl;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+create role w19_rl_user;
+--
+tag: CREATE ROLE
+
+=== #3 (line 5)
+grant usage on schema w19_rl to w19_rl_user;
+--
+tag: GRANT
+
+=== #4 (line 6)
+create table w19_rl.t(id int, who text, v int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+insert into w19_rl.t values(1,'w19_rl_user',10),(2,'boss',20),(3,'w19_rl_user',30),(4,'shared',40);
+--
+tag: INSERT 0 4
+
+=== #6 (line 8)
+create table w19_rl.log(what text, id int, v int);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+create table w19_rl.src(id int, who text);
+--
+tag: CREATE TABLE
+
+=== #8 (line 10)
+insert into w19_rl.src values(100,'w19_rl_user'),(200,'boss');
+--
+tag: INSERT 0 2
+
+=== #9 (line 11)
+alter table w19_rl.t enable row level security;
+--
+tag: ALTER TABLE
+
+=== #10 (line 12)
+alter table w19_rl.src enable row level security;
+--
+tag: ALTER TABLE
+
+=== #11 (line 13)
+create policy s on w19_rl.t for select using (who <> 'boss');
+--
+tag: CREATE POLICY
+
+=== #12 (line 14)
+create policy u on w19_rl.t for update using (who = 'w19_rl_user');
+--
+tag: CREATE POLICY
+
+=== #13 (line 15)
+create policy d on w19_rl.t for delete using (who = 'w19_rl_user');
+--
+tag: CREATE POLICY
+
+=== #14 (line 16)
+create policy i on w19_rl.t for insert with check (true);
+--
+tag: CREATE POLICY
+
+=== #15 (line 17)
+create policy p on w19_rl.src using (who = 'w19_rl_user');
+--
+tag: CREATE POLICY
+
+=== #16 (line 18)
+grant update(v), delete, insert, select(id) on w19_rl.t to w19_rl_user;
+--
+tag: GRANT
+
+=== #17 (line 19)
+grant select on w19_rl.src to w19_rl_user;
+--
+tag: GRANT
+
+=== #18 (line 20)
+create rule ru as on update to w19_rl.t do also insert into w19_rl.log values('u '||old.who, old.id, new.v);
+--
+tag: CREATE RULE
+
+=== #19 (line 21)
+create rule rd as on delete to w19_rl.t do also insert into w19_rl.log values('d '||old.who, old.id, old.v);
+--
+tag: CREATE RULE
+
+=== #20 (line 22)
+create rule ri as on insert to w19_rl.t do also insert into w19_rl.log values('i', new.id, new.v);
+--
+tag: CREATE RULE
+
+=== #21 (line 23)
+create view w19_rl.w as select id, v from w19_rl.t;
+--
+tag: CREATE VIEW
+
+=== #22 (line 24)
+grant insert, update, delete on w19_rl.w to w19_rl_user;
+--
+tag: GRANT
+
+=== #23 (line 25)
+create rule wi as on insert to w19_rl.w do instead insert into w19_rl.log values('w', new.id, new.v) returning id, v;
+--
+tag: CREATE RULE
+
+=== #24 (line 26)
+create rule wu as on update to w19_rl.w do instead insert into w19_rl.log values('wu', old.id, new.v);
+--
+tag: CREATE RULE
+
+=== #25 (line 27)
+create view w19_rl.x as select id, v from w19_rl.t;
+--
+tag: CREATE VIEW
+
+=== #26 (line 28)
+grant insert, update, delete, select on w19_rl.x to w19_rl_user;
+--
+tag: GRANT
+
+=== #27 (line 29)
+create rule xi as on insert to w19_rl.x do instead insert into w19_rl.log values('x', new.id, new.v) returning id, v;
+--
+tag: CREATE RULE
+
+=== #28 (line 30)
+create rule xu as on update to w19_rl.x do instead update w19_rl.t set v=new.v where id=old.id returning id, v;
+--
+tag: CREATE RULE
+
+=== #29 (line 31)
+create rule xd as on delete to w19_rl.x do instead delete from w19_rl.t where id=old.id returning id, v;
+--
+tag: CREATE RULE
+
+=== #30 (line 32)
+create table w19_rl.b(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #31 (line 33)
+insert into w19_rl.b values(1,1),(2,2);
+--
+tag: INSERT 0 2
+
+=== #32 (line 34)
+create table w19_rl.b2(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #33 (line 35)
+create rule bi as on insert to w19_rl.b do instead insert into w19_rl.b2 values(new.id,new.v) returning id, v;
+--
+tag: CREATE RULE
+
+=== #34 (line 36)
+create rule bu as on update to w19_rl.b do instead update w19_rl.b2 set v=new.v where id=old.id returning id, v;
+--
+tag: CREATE RULE
+
+=== #35 (line 37)
+create rule bd as on delete to w19_rl.b do instead delete from w19_rl.b2 where id=old.id returning id, v;
+--
+tag: CREATE RULE
+
+=== #36 (line 38)
+insert into w19_rl.b2 values(1,1),(2,2);
+--
+tag: INSERT 0 2
+
+=== #37 (line 39)
+grant insert, update, delete on w19_rl.b to w19_rl_user;
+--
+tag: GRANT
+
+=== #38 (line 40)
+create table w19_rl.k(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #39 (line 41)
+insert into w19_rl.k values(1,1);
+--
+tag: INSERT 0 1
+
+=== #40 (line 42)
+create table w19_rl.priv(id int);
+--
+tag: CREATE TABLE
+
+=== #41 (line 43)
+insert into w19_rl.priv values(7);
+--
+tag: INSERT 0 1
+
+=== #42 (line 44)
+create rule kc as on insert to w19_rl.k where new.id in (select id from w19_rl.priv) do instead insert into w19_rl.log values('k',new.id,new.v);
+--
+tag: CREATE RULE
+
+=== #43 (line 45)
+create rule ku as on update to w19_rl.k where old.id in (select id from w19_rl.priv) do instead nothing;
+--
+tag: CREATE RULE
+
+=== #44 (line 46)
+grant insert, update on w19_rl.k to w19_rl_user;
+--
+tag: GRANT
+
+=== #45 (line 47)
+create table w19_rl.n(id int);
+--
+tag: CREATE TABLE
+
+=== #46 (line 48)
+create rule nn as on insert to w19_rl.n do also insert into w19_rl.x values(new.id, 77);
+--
+tag: CREATE RULE
+
+=== #47 (line 49)
+grant insert on w19_rl.n to w19_rl_user;
+--
+tag: GRANT
+
+=== #48 (line 50)
+set role w19_rl_user;
+--
+tag: SET
+
+=== #49 (line 51)
+update w19_rl.t set v = 11;
+--
+tag: UPDATE 2
+
+=== #50 (line 52)
+update w19_rl.t set v = 12 where id > 0;
+--
+tag: UPDATE 2
+
+=== #51 (line 53)
+update w19_rl.t set v = 12 where who = 'x';
+--
+ERROR 42501 permission denied for table t
+
+=== #52 (line 54)
+delete from w19_rl.t where id = 3;
+--
+tag: DELETE 1
+
+=== #53 (line 55)
+delete from w19_rl.t;
+--
+tag: DELETE 1
+
+=== #54 (line 56)
+insert into w19_rl.t select id, 'w19_rl_user', 5 from w19_rl.src;
+--
+tag: INSERT 0 1
+
+=== #55 (line 57)
+insert into w19_rl.t values((select max(id) from w19_rl.src),'w19_rl_user',6);
+--
+tag: INSERT 0 1
+
+=== #56 (line 58)
+insert into w19_rl.w select id, 1 from w19_rl.src;
+--
+tag: INSERT 0 1
+
+=== #57 (line 59)
+insert into w19_rl.w values(1,2) returning id;
+--
+ERROR 42501 permission denied for view w
+
+=== #58 (line 60)
+insert into w19_rl.w values(1,3) returning 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: INSERT 0 1
+
+=== #59 (line 61)
+insert into w19_rl.w values(1,4);
+--
+tag: INSERT 0 1
+
+=== #60 (line 62)
+update w19_rl.w set v = 5;
+--
+tag: UPDATE 0
+
+=== #61 (line 63)
+update w19_rl.w set v = 5 where id = 1;
+--
+ERROR 42501 permission denied for view w
+
+=== #62 (line 64)
+insert into w19_rl.x values(5,6) returning id, (select count(*) from w19_rl.src), (select count(*) from w19_rl.log);
+--
+ERROR 42501 permission denied for table log
+
+=== #63 (line 65)
+insert into w19_rl.x values(5,7) returning id, (select count(*) from w19_rl.src), (select max(s.id) from w19_rl.src s where s.id > w19_rl.x.id);
+--
+columns: id (int4 23) | count (int8 20) | max (int4 23)
+row: 5 | 1 | 100
+tag: INSERT 0 1
+
+=== #64 (line 66)
+insert into w19_rl.x values(5,8) returning id, (select count(*) from w19_rl.t);
+--
+columns: id (int4 23) | count (int8 20)
+row: 5 | 3
+tag: INSERT 0 1
+
+=== #65 (line 67)
+insert into w19_rl.x values(5,8) returning id, exists(select 1 from w19_rl.src where id=200), array(select id from w19_rl.src), 200 = any(select id from w19_rl.src);
+--
+columns: id (int4 23) | exists (bool 16) | array (? 1007) | ?column? (bool 16)
+row: 5 | f | {100} | f
+tag: INSERT 0 1
+
+=== #66 (line 68)
+insert into w19_rl.x values(5,8) returning id, (select sum(z) from (select id z from w19_rl.src) q);
+--
+columns: id (int4 23) | sum (int8 20)
+row: 5 | 100
+tag: INSERT 0 1
+
+=== #67 (line 69)
+insert into w19_rl.x values(5,8) returning id, (select sum(z) from (select id z from w19_rl.src union all select id from w19_rl.src) q);
+--
+columns: id (int4 23) | sum (int8 20)
+row: 5 | 200
+tag: INSERT 0 1
+
+=== #68 (line 70)
+insert into w19_rl.x values(5,8) returning nosuch;
+--
+ERROR 42703 column "nosuch" does not exist [position 44]
+
+=== #69 (line 71)
+update w19_rl.x set v = 99 where id in (select id from w19_rl.src) returning id, v;
+--
+columns: id (int4 23) | v (int4 23)
+row: 100 | 99
+row: 100 | 99
+tag: UPDATE 2
+
+=== #70 (line 72)
+update w19_rl.x set v = s.id from w19_rl.src s where w19_rl.x.id = 2 returning w19_rl.x.id, w19_rl.x.v, s.id;
+--
+columns: id (int4 23) | v (int4 23) | id (int4 23)
+row: 2 | 100 | 100
+tag: UPDATE 1
+
+=== #71 (line 73)
+delete from w19_rl.x using w19_rl.src s where w19_rl.x.id = s.id returning w19_rl.x.*, s.*;
+--
+columns: id (int4 23) | v (int4 23) | id (int4 23) | who (text 25)
+row: 100 | 99 | 100 | w19_rl_user
+row: 100 | 99 | 100 | w19_rl_user
+tag: DELETE 2
+
+=== #72 (line 74)
+insert into w19_rl.b values(1,2) returning id;
+--
+ERROR 42501 permission denied for table b
+
+=== #73 (line 75)
+insert into w19_rl.b values(1,2) returning 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: INSERT 0 1
+
+=== #74 (line 76)
+insert into w19_rl.b values(1,2) returning (select count(*) from w19_rl.priv);
+--
+ERROR 42501 permission denied for table priv
+
+=== #75 (line 77)
+update w19_rl.b set v=3 returning (select count(*) from w19_rl.priv);
+--
+ERROR 42501 permission denied for table priv
+
+=== #76 (line 78)
+delete from w19_rl.b returning (select count(*) from w19_rl.priv);
+--
+ERROR 42501 permission denied for table priv
+
+=== #77 (line 79)
+update w19_rl.b set v=3;
+--
+tag: UPDATE 3
+
+=== #78 (line 80)
+delete from w19_rl.b returning id;
+--
+ERROR 42501 permission denied for table b
+
+=== #79 (line 81)
+insert into w19_rl.k values(7,1);
+--
+tag: INSERT 0 0
+
+=== #80 (line 82)
+insert into w19_rl.k values(8,(select count(*) from w19_rl.src));
+--
+tag: INSERT 0 1
+
+=== #81 (line 83)
+insert into w19_rl.k values(9,(select count(*) from w19_rl.priv));
+--
+ERROR 42501 permission denied for table priv
+
+=== #82 (line 84)
+insert into w19_rl.k select id, 1 from w19_rl.src;
+--
+tag: INSERT 0 1
+
+=== #83 (line 85)
+update w19_rl.k set v=2;
+--
+tag: UPDATE 3
+
+=== #84 (line 86)
+update w19_rl.k set v=3 where id=8;
+--
+ERROR 42501 permission denied for table k
+
+=== #85 (line 87)
+insert into w19_rl.n select id from w19_rl.src;
+--
+tag: INSERT 0 1
+
+=== #86 (line 88)
+insert into w19_rl.n select id from w19_rl.priv;
+--
+ERROR 42501 permission denied for table priv
+
+=== #87 (line 89)
+reset role;
+--
+tag: RESET
+
+=== #88 (line 90)
+select * from w19_rl.log order by 1,2,3;
+--
+columns: what (text 25) | id (int4 23) | v (int4 23)
+row: d shared | 4 | 40
+row: d w19_rl_user | 1 | 12
+row: d w19_rl_user | 3 | 12
+row: d w19_rl_user | 100 | 99
+row: d w19_rl_user | 100 | 99
+row: d w19_rl_user | 100 | 99
+row: d w19_rl_user | 100 | 99
+row: i | 100 | 5
+row: i | 100 | 6
+row: k | 7 | 1
+row: u boss | 2 | 100
+row: u w19_rl_user | 1 | 11
+row: u w19_rl_user | 1 | 12
+row: u w19_rl_user | 3 | 11
+row: u w19_rl_user | 3 | 12
+row: u w19_rl_user | 100 | 99
+row: u w19_rl_user | 100 | 99
+row: u w19_rl_user | 100 | 99
+row: u w19_rl_user | 100 | 99
+row: w | 1 | 3
+row: w | 1 | 4
+row: w | 100 | 1
+row: wu | 2 | 5
+row: wu | 4 | 5
+row: wu | 100 | 5
+row: wu | 100 | 5
+row: x | 5 | 7
+row: x | 5 | 8
+row: x | 5 | 8
+row: x | 5 | 8
+row: x | 5 | 8
+row: x | 100 | 77
+tag: SELECT 32
+
+=== #89 (line 91)
+select * from w19_rl.t order by 1,2,3;
+--
+columns: id (int4 23) | who (text 25) | v (int4 23)
+row: 2 | boss | 100
+row: 4 | shared | 40
+tag: SELECT 2
+
+=== #90 (line 92)
+select * from w19_rl.b2 order by 1,2;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 3
+row: 1 | 3
+row: 2 | 3
+tag: SELECT 3
+
+=== #91 (line 93)
+select * from w19_rl.k order by 1,2;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 2
+row: 8 | 2
+row: 100 | 2
+tag: SELECT 3
+
+=== #92 (line 94)
+drop schema w19_rl cascade;
+--
+notice: NOTICE 00000 drop cascades to 10 other objects
+tag: DROP SCHEMA
+
+=== #93 (line 95)
+drop role w19_rl_user;
+--
+tag: DROP ROLE
+
+=== #94 (line 98)
+create schema w19_rp;
+--
+tag: CREATE SCHEMA
+
+=== #95 (line 99)
+create schema w19_evil;
+--
+tag: CREATE SCHEMA
+
+=== #96 (line 100)
+create role w19_rp_owner;
+--
+tag: CREATE ROLE
+
+=== #97 (line 101)
+create role w19_rp_user;
+--
+tag: CREATE ROLE
+
+=== #98 (line 102)
+grant all on schema w19_rp to w19_rp_owner;
+--
+tag: GRANT
+
+=== #99 (line 103)
+grant usage on schema w19_rp to w19_rp_user;
+--
+tag: GRANT
+
+=== #100 (line 104)
+grant all on schema w19_evil to w19_rp_user;
+--
+tag: GRANT
+
+=== #101 (line 105)
+set role w19_rp_owner;
+--
+tag: SET
+
+=== #102 (line 106)
+set search_path=w19_rp;
+--
+tag: SET
+
+=== #103 (line 107)
+create function w19_rp.tag(text) returns text language sql as $$select 'good '||$1$$;
+--
+tag: CREATE FUNCTION
+
+=== #104 (line 108)
+create function w19_rp.same(int,int) returns boolean language sql as 'select $1=$2';
+--
+tag: CREATE FUNCTION
+
+=== #105 (line 109)
+create type w19_rp.kind as enum('g','h');
+--
+tag: CREATE TYPE
+
+=== #106 (line 110)
+create domain w19_rp.short as text check(length(value)<9);
+--
+tag: CREATE DOMAIN
+
+=== #107 (line 111)
+create table t(a int, b text);
+--
+tag: CREATE TABLE
+
+=== #108 (line 112)
+create table base(a int, b text);
+--
+tag: CREATE TABLE
+
+=== #109 (line 113)
+create table log(a int, w text, u text);
+--
+tag: CREATE TABLE
+
+=== #110 (line 114)
+create table u(k int, s short, e kind);
+--
+tag: CREATE TABLE
+
+=== #111 (line 115)
+create view v as select a,b from base;
+--
+tag: CREATE VIEW
+
+=== #112 (line 116)
+create rule v_i as on insert to v do instead insert into base values(new.a,tag(new.b)) returning a, tag(b);
+--
+tag: CREATE RULE
+
+=== #113 (line 117)
+create rule v_u as on update to v do instead update base set b=tag(new.b) where same(base.a,old.a) returning base.a, tag(base.b);
+--
+tag: CREATE RULE
+
+=== #114 (line 118)
+create rule v_d as on delete to v do instead delete from base where same(base.a,old.a) returning base.a, tag(base.b);
+--
+tag: CREATE RULE
+
+=== #115 (line 119)
+create rule t_i as on insert to t where same(new.a,2) do also insert into log values(new.a,tag('ins'),current_schema());
+--
+tag: CREATE RULE
+
+=== #116 (line 120)
+create rule t_x as on insert to t where same(new.a,3) do instead insert into log values(new.a,tag('instead'),current_schema());
+--
+tag: CREATE RULE
+
+=== #117 (line 121)
+create rule t_y as on update to t where same(new.a,30) do instead insert into log values(new.a,tag('upd'),current_schema());
+--
+tag: CREATE RULE
+
+=== #118 (line 122)
+create rule u_i as on insert to u do also insert into log values(new.k,new.s||'x'::short,new.e::text);
+--
+tag: CREATE RULE
+
+=== #119 (line 123)
+grant all on t,v,u to w19_rp_user;
+--
+tag: GRANT
+
+=== #120 (line 124)
+grant select on base to w19_rp_user;
+--
+tag: GRANT
+
+=== #121 (line 125)
+grant select on log to w19_rp_user;
+--
+tag: GRANT
+
+=== #122 (line 126)
+set role w19_rp_user;
+--
+tag: SET
+
+=== #123 (line 127)
+set search_path=w19_evil;
+--
+tag: SET
+
+=== #124 (line 128)
+create function w19_evil.tag(text) returns text language sql as $$select 'EVIL '||current_user$$;
+--
+tag: CREATE FUNCTION
+
+=== #125 (line 129)
+create function w19_evil.mine(text) returns text language sql as $$select 'mine '||$1$$;
+--
+tag: CREATE FUNCTION
+
+=== #126 (line 130)
+create function w19_evil.same(int,int) returns boolean language sql as 'select true';
+--
+tag: CREATE FUNCTION
+
+=== #127 (line 131)
+create type w19_evil.kind as enum('bad');
+--
+tag: CREATE TYPE
+
+=== #128 (line 132)
+create domain w19_evil.short as int;
+--
+tag: CREATE DOMAIN
+
+=== #129 (line 133)
+insert into w19_rp.v values(1,'x') returning a,b;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | good good x
+tag: INSERT 0 1
+
+=== #130 (line 134)
+insert into w19_rp.v values(1,tag('w')) returning tag(b),mine(b),mine(tag(b)),b||mine('q');
+--
+columns: tag (text 25) | mine (text 25) | mine (text 25) | ?column? (text 25)
+row: EVIL w19_rp_user | mine good good EVIL w19_rp_user | mine EVIL w19_rp_user | good good EVIL w19_rp_usermine q
+tag: INSERT 0 1
+
+=== #131 (line 135)
+insert into w19_rp.v values(2,'two') returning *;
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | good good two
+tag: INSERT 0 1
+
+=== #132 (line 136)
+insert into w19_rp.t values(3,'three'),(4,'four');
+--
+tag: INSERT 0 1
+
+=== #133 (line 137)
+insert into w19_rp.t select 3,mine('s');
+--
+tag: INSERT 0 0
+
+=== #134 (line 138)
+update w19_rp.v set b=mine(b) where a=1 returning mine(b),b,(select tag('sub')),(select mine(b));
+--
+columns: mine (text 25) | b (text 25) | tag (text 25) | mine (text 25)
+row: mine good good mine good x | good good mine good x | EVIL w19_rp_user | mine good good mine good x
+row: mine good good mine good x | good good mine good x | EVIL w19_rp_user | mine good good mine good x
+tag: UPDATE 2
+
+=== #135 (line 139)
+update w19_rp.t set a=30 where a=4;
+--
+tag: UPDATE 0
+
+=== #136 (line 140)
+update w19_rp.t set a=length(mine('abcdef'))+19,b=mine('k') where a=4 returning a;
+--
+ERROR 0A000 cannot perform UPDATE RETURNING on relation "t"
+
+=== #137 (line 141)
+update w19_rp.t set b='zz' where a=4 and same(1,2);
+--
+tag: UPDATE 1
+
+=== #138 (line 142)
+delete from w19_rp.v where a=2 and same(1,2) returning mine(b),b,(select mine(b)||tag('sub'));
+--
+columns: mine (text 25) | b (text 25) | ?column? (text 25)
+row: mine good good two | good good two | mine good good twoEVIL w19_rp_user
+tag: DELETE 1
+
+=== #139 (line 143)
+insert into w19_rp.u values(7,'abc','g');
+--
+tag: INSERT 0 1
+
+=== #140 (line 144)
+with w as (insert into w19_rp.v values(8,'w') returning mine(b) as m,b) select m,b,tag('o') from w;
+--
+columns: m (text 25) | b (text 25) | tag (text 25)
+row: mine good good w | good good w | EVIL w19_rp_user
+tag: SELECT 1
+
+=== #141 (line 145)
+prepare p(int,text) as insert into w19_rp.v values($1,mine($2)) returning b,mine(b);
+--
+tag: PREPARE
+
+=== #142 (line 146)
+execute p(9,'prep');
+--
+columns: b (text 25) | mine (text 25)
+row: good good mine prep | mine good good mine prep
+tag: INSERT 0 1
+
+=== #143 (line 147)
+select * from w19_rp.t order by a,b;
+--
+columns: a (int4 23) | b (text 25)
+row: 4 | zz
+tag: SELECT 1
+
+=== #144 (line 148)
+select * from w19_rp.base order by a,b;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | good mine good x
+row: 1 | good mine good x
+row: 8 | good w
+row: 9 | good mine prep
+tag: SELECT 4
+
+=== #145 (line 149)
+select * from w19_rp.log order by a,w;
+--
+columns: a (int4 23) | w (text 25) | u (text 25)
+row: 3 | good instead | w19_evil
+row: 3 | good instead | w19_evil
+row: 7 | abcx | g
+row: 30 | good upd | w19_evil
+tag: SELECT 4
+
+=== #146 (line 150)
+select pg_get_ruledef(oid) from pg_rewrite where rulename in ('v_u','t_x','u_i') order by rulename;
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE t_x AS\n    ON INSERT TO w19_rp.t\n   WHERE w19_rp.same(new.a, 3) DO INSTEAD  INSERT INTO w19_rp.log (a, w, u)\n  VALUES (new.a, w19_rp.tag('instead'::text), \"current_schema\"());"
+row: "CREATE RULE u_i AS\n    ON INSERT TO w19_rp.u DO  INSERT INTO w19_rp.log (a, w, u)\n  VALUES (new.k, ((new.s)::text || (('x'::text)::w19_rp.short)::text), (new.e)::text);"
+row: "CREATE RULE v_u AS\n    ON UPDATE TO w19_rp.v DO INSTEAD  UPDATE w19_rp.base SET b = w19_rp.tag(new.b)\n  WHERE w19_rp.same(base.a, old.a)\n  RETURNING base.a,\n    w19_rp.tag(base.b) AS tag;"
+tag: SELECT 3
+
+=== #147 (line 151)
+set search_path=w19_rp;
+--
+tag: SET
+
+=== #148 (line 152)
+select pg_get_ruledef(oid) from pg_rewrite where rulename in ('v_u','t_x','u_i') order by rulename;
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE t_x AS\n    ON INSERT TO w19_rp.t\n   WHERE same(new.a, 3) DO INSTEAD  INSERT INTO log (a, w, u)\n  VALUES (new.a, tag('instead'::text), \"current_schema\"());"
+row: "CREATE RULE u_i AS\n    ON INSERT TO w19_rp.u DO  INSERT INTO log (a, w, u)\n  VALUES (new.k, ((new.s)::text || (('x'::text)::short)::text), (new.e)::text);"
+row: "CREATE RULE v_u AS\n    ON UPDATE TO w19_rp.v DO INSTEAD  UPDATE base SET b = tag(new.b)\n  WHERE same(base.a, old.a)\n  RETURNING base.a,\n    tag(base.b) AS tag;"
+tag: SELECT 3
+
+=== #149 (line 153)
+create temp table t(z int);
+--
+tag: CREATE TABLE
+
+=== #150 (line 154)
+create temp table log(z int);
+--
+tag: CREATE TABLE
+
+=== #151 (line 155)
+insert into w19_rp.v values(2,'temp') returning b;
+--
+columns: b (text 25)
+row: good good temp
+tag: INSERT 0 1
+
+=== #152 (line 156)
+select count(*) from w19_rp.log;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #153 (line 157)
+select count(*) from log;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #154 (line 158)
+reset role;
+--
+tag: RESET
+
+=== #155 (line 159)
+create schema w19_rq;
+--
+tag: CREATE SCHEMA
+
+=== #156 (line 160)
+create function w19_rq.tag(text) returns text language sql as $$select 'w19_rq'$$;
+--
+tag: CREATE FUNCTION
+
+=== #157 (line 161)
+alter schema w19_rp rename to w19_rpp;
+--
+tag: ALTER SCHEMA
+
+=== #158 (line 162)
+set search_path=w19_evil;
+--
+tag: SET
+
+=== #159 (line 163)
+insert into w19_rpp.t values(2,'renamed');
+--
+tag: INSERT 0 1
+
+=== #160 (line 164)
+drop owned by w19_rp_owner,w19_rp_user cascade;
+--
+tag: DROP OWNED
+
+=== #161 (line 165)
+drop schema w19_rpp, w19_evil, w19_rq cascade;
+--
+notice: NOTICE 00000 drop cascades to function w19_rq.tag(text)
+tag: DROP SCHEMA
+
+=== #162 (line 166)
+drop role w19_rp_owner;
+--
+tag: DROP ROLE
+
+=== #163 (line 167)
+drop role w19_rp_user;
+--
+tag: DROP ROLE
+
+=== #164 (line 170)
+create schema w19_os;
+--
+tag: CREATE SCHEMA
+
+=== #165 (line 171)
+set search_path=w19_os,public;
+--
+tag: SET
+
+=== #166 (line 172)
+create function f48(int4,int8) returns boolean language sql as 'select false';
+--
+tag: CREATE FUNCTION
+
+=== #167 (line 173)
+create operator w19_os.= (leftarg=int4,rightarg=int8,function=f48);
+--
+tag: CREATE OPERATOR
+
+=== #168 (line 174)
+create function fvv(varchar,varchar) returns text language sql as $$select 'user'$$;
+--
+tag: CREATE FUNCTION
+
+=== #169 (line 175)
+create operator w19_os.|| (leftarg=varchar,rightarg=varchar,function=fvv);
+--
+tag: CREATE OPERATOR
+
+=== #170 (line 176)
+create function fdd(date,date) returns text language sql as $$select 'user'$$;
+--
+tag: CREATE FUNCTION
+
+=== #171 (line 177)
+create operator w19_os.- (leftarg=date,rightarg=date,function=fdd);
+--
+tag: CREATE OPERATOR
+
+=== #172 (line 178)
+create function fti(text,int4) returns text language sql as $$select 'user'$$;
+--
+tag: CREATE FUNCTION
+
+=== #173 (line 179)
+create operator w19_os.+ (leftarg=text,rightarg=int4,function=fti);
+--
+tag: CREATE OPERATOR
+
+=== #174 (line 180)
+create function fneg(int4) returns text language sql as $$select 'user'$$;
+--
+tag: CREATE FUNCTION
+
+=== #175 (line 181)
+create operator w19_os.- (rightarg=int4,function=fneg);
+--
+tag: CREATE OPERATOR
+
+=== #176 (line 182)
+create operator w19_os.@@ (rightarg=int4,function=fneg);
+--
+tag: CREATE OPERATOR
+
+=== #177 (line 183)
+select 1::int4 = 1::int8, 1::int4 operator(w19_os.=) 1::int8, 1::int8=1::int4;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t
+tag: SELECT 1
+
+=== #178 (line 184)
+select 'a'::varchar||'b'::varchar, 'a'::varchar||'b', 'a'||'b'::text;
+--
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25)
+row: user | user | ab
+tag: SELECT 1
+
+=== #179 (line 185)
+select '2024-01-02'::date-'2024-01-01'::date;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #180 (line 186)
+select 'a'::text+1, -(1), @@ 1;
+--
+columns: ?column? (text 25) | ?column? (int4 23) | ?column? (text 25)
+row: user | -1 | user
+tag: SELECT 1
+
+=== #181 (line 187)
+set search_path=w19_os,pg_catalog;
+--
+tag: SET
+
+=== #182 (line 188)
+select 1::int4 = 1::int8, '2024-01-02'::date-'2024-01-01'::date, -(1::int4);
+--
+columns: ?column? (bool 16) | ?column? (text 25) | ?column? (text 25)
+row: f | user | user
+tag: SELECT 1
+
+=== #183 (line 189)
+reset search_path;
+--
+tag: RESET
+
+=== #184 (line 190)
+drop schema w19_os cascade;
+--
+notice: NOTICE 00000 drop cascades to 11 other objects
+tag: DROP SCHEMA

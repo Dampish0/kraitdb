@@ -72,8 +72,33 @@ impl Engine {
         self.spaces.get(&id).map_or("",|s| s.name.as_str())
     }
 
-    /// Missing entries (including pg_temp before its creation) are invisible.
+    /// The search path of the text being bound, if it isn't the session's.
+    pub(super) fn path_now(&self) -> sql::SearchPath { self.path.try_borrow().ok().and_then(|p| p.clone()) }
+
+    /// Set the search path of the text to be bound next; gives the one before.
+    pub(super) fn set_path(&self,path: sql::SearchPath) -> sql::SearchPath {
+        match self.path.try_borrow_mut() { Ok(mut now) => std::mem::replace(&mut *now,path),Err(_) => None }
+    }
+
+    /// Bind something that was written under the search path `path`.
+    pub(super) fn under_path<T>(&self,path: &sql::SearchPath,bind: impl FnOnce() -> T) -> T {
+        let around = self.set_path(path.clone());
+        let done = bind();
+        self.set_path(around);
+        done
+    }
+
+    /// The schemas where unqualified names in the text being bound are looked
+    /// up. A stored path had its rights checked when it was stored.
     pub(super) fn path_ids(&self,implicit: bool) -> Vec<u32> {
+        match self.path_now() {
+            Some(path) => path.iter().copied().filter(|id| self.spaces.contains_key(id)).collect(),
+            None => self.session_path(implicit),
+        }
+    }
+
+    /// Missing entries (including pg_temp before its creation) are invisible.
+    pub(super) fn session_path(&self,implicit: bool) -> Vec<u32> {
         let mut path = Vec::new();
         for text in self.settings.path_names() {
             let name = if text == "$user" { &self.settings.user } else { &text };
@@ -90,7 +115,7 @@ impl Engine {
         if let Some(s) = &n.schema { return self.space_id(s).unwrap_or(0); }
         // The default path is on every bind and every heap lookup. Avoid
         // allocating lexer tokens when no role schema shadows public.
-        if !self.spaces.contains_key(&temporary::TEMP) && self.settings.search_path() == crate::settings::SEARCH_PATH
+        if self.path_now().is_none() && !self.spaces.contains_key(&temporary::TEMP) && self.settings.search_path() == crate::settings::SEARCH_PATH
             && self.space_id(&self.settings.user).is_none() && self.space_name(2200) == "public" {
             if self.virtuals.contains_key(&key(11,&n.name)) { return 11; }
             if self.tables.contains_key(&n.name) && self.allowed(self.uid(),2200,"schema","usage","",false) { return 2200; }

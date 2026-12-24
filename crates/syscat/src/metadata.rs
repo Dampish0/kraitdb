@@ -86,6 +86,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 2964|11|pg_db_role_setting|r|setdatabase:26 setrole:26 setconfig:1009
 12000|11|pg_roles|v|rolname:19 rolsuper:16 rolinherit:16 rolcreaterole:16 rolcreatedb:16 rolcanlogin:16 rolreplication:16 rolconnlimit:23 rolpassword:25 rolvaliduntil:1184 rolbypassrls:16 rolconfig:1009 oid:26
 12038|11|pg_matviews|v|schemaname:19 matviewname:19 matviewowner:19 tablespace:19 hasindexes:16 ispopulated:16 definition:25
+12023|11|pg_rules|v|schemaname:19 tablename:19 rulename:19 definition:25
 12028|11|pg_views|v|schemaname:19 viewname:19 viewowner:19 definition:25
 12033|11|pg_tables|v|schemaname:19 tablename:19 tableowner:19 tablespace:19 hasindexes:16 hasrules:16 hastriggers:16 rowsecurity:16
 12043|11|pg_indexes|v|schemaname:19 tablename:19 indexname:19 tablespace:19 indexdef:25
@@ -1159,6 +1160,7 @@ pub const COMPOSITES: &str = "71|pg_type|1247|210
 10109|pg_publication_namespace|6237|10108
 10111|pg_publication_rel|6106|10110
 12002|pg_roles|12000|12001
+12025|pg_rules|12023|12024
 12030|pg_views|12028|12029
 12035|pg_tables|12033|12034
 12045|pg_indexes|12043|12044

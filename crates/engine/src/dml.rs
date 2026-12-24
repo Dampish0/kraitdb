@@ -223,6 +223,7 @@ impl Engine {
 
     /// Materialize the source first, including when reading the target itself.
     pub(crate) fn insert(&mut self, s: &Insert) -> Result<QueryResult, SqlError> {
+        if let Some(rel) = self.ruled(&s.table,rules::INSERT)? { return self.rewrite(rel,rules::Original::Insert(s)); }
         self.insert_bound(s, &self.bind_insert(s)?)
     }
 
@@ -245,6 +246,7 @@ impl Engine {
         };
         let conflict = self.bind_conflict(s)?;
         let projection = self.returning(&conflict::target(s),&[],&s.returning)?;
+        let projection = self.hand_on(&s.table,projection,&s.handed)?;
         let mut events = self.projected_events(&s.table,"INSERT",&written,projection,Vec::new(),conflict.as_ref())?;
         let mut update = if let Some(c) = s.conflict.as_ref().filter(|c| !c.assignments.is_empty()) {
             let cols: Vec<_> = c.assignments.iter().map(|a| a.column.name.clone()).collect();
@@ -351,13 +353,14 @@ impl Engine {
     }
 
     pub(crate) fn update(&mut self, s: &Update) -> Result<QueryResult, SqlError> {
+        if let Some(rel) = self.ruled(&s.table.name,rules::UPDATE)? { return self.rewrite(rel,rules::Original::Update(s)); }
         let (filter, assignments) = self.bind_update(s)?;
         self.update_bound(s, &filter, &assignments)
     }
 
     pub(crate) fn update_bound(&mut self, s: &Update, filter: &Option<Bound>, assignments: &[(usize, Bound)]) -> Result<QueryResult, SqlError> {
         let columns: Vec<_> = s.assignments.iter().map(|a| a.column.name.clone()).collect();
-        self.modify(&s.table,&s.from,filter,Some(assignments),&columns,&s.returning)
+        self.modify(&s.table,&s.from,filter,Some(assignments),&columns,&s.returning,&s.handed)
     }
 
     /// The new tuple of an UPDATE: `old` with each SET value, read from `input`.
@@ -383,14 +386,15 @@ impl Engine {
     /// Materialize both inputs before edits. The first matching source row
     /// supplies SET and RETURNING, and each target TID is visited once.
     pub(crate) fn modify(&mut self, target: &sql::TableRef, from: &[sql::FromItem], filter: &Option<Bound>,
-        assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem]) -> Result<QueryResult,SqlError> {
-        self.writing(false,|db| db.modify_rows(target,from,filter,assignments,columns,returning))
+        assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem], handed: &[sql::Handed]) -> Result<QueryResult,SqlError> {
+        self.writing(false,|db| db.modify_rows(target,from,filter,assignments,columns,returning,handed))
     }
 
     fn modify_rows(&mut self, target: &sql::TableRef, from: &[sql::FromItem], filter: &Option<Bound>,
-        assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem]) -> Result<QueryResult,SqlError> {
+        assignments: Option<&[(usize,Bound)]>, columns: &[String], returning: &[SelectItem], handed: &[sql::Handed]) -> Result<QueryResult,SqlError> {
         let op = if assignments.is_some() { "UPDATE" } else { "DELETE" };
         let projection = self.returning(target,from,returning)?;
+        let projection = self.hand_on(&target.name,projection,handed)?;
         let reads = filter.iter().chain(assignments.into_iter().flatten().map(|(_,b)| b)).collect();
         let mut events = self.projected_events(&target.name,op,columns,projection,reads,None)?;
         let table = self.lookup(&target.name)?;
@@ -400,8 +404,8 @@ impl Engine {
         let plan = access::Path::over(&execution,table,filter.as_ref(),&[],target.only)?;
         let calls = filter.as_ref().map_or(false, Bound::can_call) ||
             assignments.map_or(false, |a| a.iter().any(|(_,b)| b.can_call()));
-        let policy = self.row_filter(table,op,false)?;
-        let read = if events.reads { self.row_filter(table,"select",false)? } else { None };
+        let policy = self.row_filter_as(table,op,false,self.relation_role())?;
+        let read = if events.reads { self.row_filter_as(table,"select",false,self.relation_role())? } else { None };
         let calls = calls || policy.iter().chain(&read).any(|f| f.can_call());
         // Only a call can write through the transaction that a scan reads.
         let calls = calls && (!self.objects.functions.is_empty() || filter.as_ref().map_or(false, Bound::writes_large)
@@ -503,11 +507,12 @@ impl Engine {
     }
 
     pub(crate) fn delete(&mut self, s: &Delete) -> Result<QueryResult, SqlError> {
+        if let Some(rel) = self.ruled(&s.table.name,rules::DELETE)? { return self.rewrite(rel,rules::Original::Delete(s)); }
         self.delete_bound(s, &self.bind_delete(s)?)
     }
 
     pub(crate) fn delete_bound(&mut self, s: &Delete, filter: &Option<Bound>) -> Result<QueryResult, SqlError> {
-        self.modify(&s.table,&s.from,filter,None,&[],&s.returning)
+        self.modify(&s.table,&s.from,filter,None,&[],&s.returning,&s.handed)
     }
 }
 

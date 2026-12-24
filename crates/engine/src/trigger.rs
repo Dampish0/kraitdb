@@ -126,6 +126,21 @@ impl Engine {
         self.between_writes(table,|| self.target_plan(&s,table,false)).map(Some)
     }
 
+    /// `plan` with the lists that take over the rows it returns.
+    pub(super) fn hand_on(&self, target: &QualifiedName, plan: Option<query::Plan>, lists: &[sql::Handed]) -> Result<Option<query::Plan>,SqlError> {
+        let Some(mut plan) = plan else { return Ok(None); };
+        // Their subqueries, too, see the target as it was before the write.
+        let target = self.writable(target)?;
+        for h in lists {
+            let mut s = Select { principal: Some(h.principal.clone()), items: h.items.clone(), ..Select::default() };
+            s.from.push(sql::FromItem { first:h.table.clone(), joins:Vec::new() });
+            s.from.extend(h.from.iter().cloned());
+            let table = self.writable(&h.table.name)?;
+            plan.handed.push(self.between_writes(target,|| self.between_writes(table,|| self.target_plan(&s,table,false)))?);
+        }
+        Ok(Some(plan))
+    }
+
     pub(super) fn events(&mut self, name: &QualifiedName, op: &'static str, cols: &[String])
         -> Result<Events,SqlError> {
         self.projected_events(name,op,cols,None,Vec::new(),None)
@@ -141,7 +156,7 @@ impl Engine {
             for t in &p.targets { t.bound.read_columns(table.columns.len(),&mut selected); }
         }
         if let Some(c) = conflict { selected.extend(c.selected.iter().copied()); }
-        self.table_events(&table,op,cols,projection,self.uid(),selected)
+        self.table_events(&table,op,cols,projection,self.relation_role(),selected)
     }
 
     /// The relation principal selects policies. Triggers and error detail
@@ -757,6 +772,10 @@ impl Events {
             input.extend(source.iter().cloned());
             let mut row = Vec::new();
             for target in &p.targets { row.push(eval(&Execution::sharing(db,self.memo.clone()),&target.bound,&input,&[])?); }
+            for list in &p.handed {
+                let given = std::mem::take(&mut row);
+                for target in &list.targets { row.push(eval(&Execution::sharing(db,self.memo.clone()),&target.bound,&given,&[])?); }
+            }
             self.result.rows.extend(db.text_rows(self.result.columns.as_deref().unwrap_or_default(),std::slice::from_ref(&row)));
             self.result.typed_rows.push(row);
         }

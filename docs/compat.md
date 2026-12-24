@@ -20,6 +20,13 @@ PRIMARY KEY; and the last digit of `tan(4)`.
 See the [client checks](catalog.md#reproducing-client-checks) for psql and
 pg_dump.
 
+## Rules
+
+[Rules](rules.md) behave as in PostgreSQL, except that rule DDL doesn't stop
+readers, an action's own result set isn't sent, and functions in actions are
+found by name in the creator's `search_path`; the page lists the rest.
+`tests/e2e/cases/rules.sql` records it.
+
 ## Index access methods
 
 Hash, GIN and GiST indexes and exclusion constraints are described in
@@ -121,6 +128,7 @@ Known differences, kept out of those files:
 | `JSON_SERIALIZE` of a `jsonb` value | returns the value's binary form as text | returns its JSON text |
 | SQL/JSON nested about 200 calls or `NESTED PATH`s deep, or `IS JSON` on a document about 100 levels deep | accepted | 54001 from the parser; `IS JSON` says false |
 | `json_agg_strict`, `json_object_agg_strict`, `_unique` and `_unique_strict` | listed in `pg_proc` | work, but aren't listed |
+| `PREPARE` of a statement that the role may not run | accepted; `EXECUTE` fails | 42501 already at `PREPARE` |
 | `PREPARE TRANSACTION` when a deferred trigger's function changes the schema | accepted | 0A000 |
 | `login` event triggers | run at login | `CREATE EVENT TRIGGER ... ON login` returns `0A000` |
 | `ENABLE REPLICA` event triggers, `session_replication_role = replica` | the setting can be changed | it can't, so these fire only while applying a subscription |

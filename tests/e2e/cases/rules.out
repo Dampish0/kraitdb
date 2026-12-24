@@ -1,0 +1,999 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+DROP SCHEMA IF EXISTS w19_rules CASCADE;
+--
+notice: NOTICE 00000 schema "w19_rules" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 4)
+DROP ROLE IF EXISTS w19_rules_r;
+--
+notice: NOTICE 00000 role "w19_rules_r" does not exist, skipping
+tag: DROP ROLE
+
+=== #3 (line 5)
+CREATE SCHEMA w19_rules;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 6)
+SET search_path = w19_rules;
+--
+tag: SET
+
+=== #5 (line 7)
+CREATE TABLE t (a int PRIMARY KEY, b text DEFAULT 'none', c int DEFAULT 7);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+CREATE TABLE log (id serial, what text, a int, b text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+CREATE TABLE u (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #8 (line 12)
+CREATE RULE r_ins AS ON INSERT TO t DO ALSO INSERT INTO log (what, a, b) VALUES ('ins', new.a, new.b);
+--
+tag: CREATE RULE
+
+=== #9 (line 13)
+CREATE RULE r_upd AS ON UPDATE TO t WHERE old.a <> new.a DO INSERT INTO log (what, a) VALUES ('upd', old.a);
+--
+tag: CREATE RULE
+
+=== #10 (line 14)
+CREATE RULE r_del AS ON DELETE TO t DO ALSO (INSERT INTO log (what, a) VALUES ('del', old.a); INSERT INTO log (what, b) SELECT 'del2', old.b);
+--
+tag: CREATE RULE
+
+=== #11 (line 15)
+INSERT INTO t VALUES (1, 'x'), (2, 'y');
+--
+tag: INSERT 0 2
+
+=== #12 (line 16)
+INSERT INTO t (a) VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #13 (line 17)
+INSERT INTO t SELECT a + 10, b FROM t WHERE a < 3;
+--
+tag: INSERT 0 2
+
+=== #14 (line 18)
+UPDATE t SET b = 'z' WHERE a = 1;
+--
+tag: UPDATE 1
+
+=== #15 (line 19)
+UPDATE t SET a = a + 100 WHERE a > 10;
+--
+tag: UPDATE 2
+
+=== #16 (line 20)
+DELETE FROM t WHERE a > 100;
+--
+tag: DELETE 2
+
+=== #17 (line 21)
+SELECT what, a, b FROM log ORDER BY id;
+--
+columns: what (text 25) | a (int4 23) | b (text 25)
+row: ins | 1 | x
+row: ins | 2 | y
+row: ins | 3 | none
+row: ins | 11 | x
+row: ins | 12 | y
+row: upd | 11 | NULL
+row: upd | 12 | NULL
+row: del | 111 | NULL
+row: del | 112 | NULL
+row: del2 | NULL | x
+row: del2 | NULL | y
+tag: SELECT 11
+
+=== #18 (line 22)
+SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23)
+row: 1 | z | 7
+row: 2 | y | 7
+row: 3 | none | 7
+tag: SELECT 3
+
+=== #19 (line 25)
+CREATE RULE zz AS ON INSERT TO u DO INSERT INTO log (what) VALUES ('zz');
+--
+tag: CREATE RULE
+
+=== #20 (line 26)
+CREATE RULE aa AS ON INSERT TO u DO INSERT INTO log (what) VALUES ('aa');
+--
+tag: CREATE RULE
+
+=== #21 (line 27)
+INSERT INTO u VALUES (1, 'a');
+--
+tag: INSERT 0 1
+
+=== #22 (line 28)
+SELECT what FROM log WHERE what IN ('aa', 'zz') ORDER BY id;
+--
+columns: what (text 25)
+row: aa
+row: zz
+tag: SELECT 2
+
+=== #23 (line 29)
+DROP RULE zz ON u;
+--
+tag: DROP RULE
+
+=== #24 (line 30)
+DROP RULE aa ON u;
+--
+tag: DROP RULE
+
+=== #25 (line 33)
+CREATE TABLE counter (n int);
+--
+tag: CREATE TABLE
+
+=== #26 (line 34)
+INSERT INTO counter VALUES (0);
+--
+tag: INSERT 0 1
+
+=== #27 (line 35)
+CREATE RULE r_count AS ON INSERT TO u DO UPDATE counter SET n = n + 1;
+--
+tag: CREATE RULE
+
+=== #28 (line 36)
+INSERT INTO u VALUES (2, 'b'), (3, 'c'), (4, 'd');
+--
+tag: INSERT 0 3
+
+=== #29 (line 37)
+SELECT n FROM counter;
+--
+columns: n (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #30 (line 38)
+DROP RULE r_count ON u;
+--
+tag: DROP RULE
+
+=== #31 (line 41)
+CREATE RULE guard AS ON INSERT TO u WHERE new.a > 100 DO INSTEAD NOTHING;
+--
+tag: CREATE RULE
+
+=== #32 (line 42)
+INSERT INTO u VALUES (50, 'kept'), (500, 'left out'), (60, 'kept');
+--
+tag: INSERT 0 2
+
+=== #33 (line 43)
+INSERT INTO u VALUES (600, 'left out');
+--
+tag: INSERT 0 0
+
+=== #34 (line 44)
+CREATE RULE keep AS ON DELETE TO u WHERE old.a >= 50 DO INSTEAD NOTHING;
+--
+tag: CREATE RULE
+
+=== #35 (line 45)
+DELETE FROM u;
+--
+tag: DELETE 4
+
+=== #36 (line 46)
+SELECT * FROM u ORDER BY a;
+--
+columns: a (int4 23) | b (text 25)
+row: 50 | kept
+row: 60 | kept
+tag: SELECT 2
+
+=== #37 (line 47)
+CREATE RULE frozen AS ON UPDATE TO u DO INSTEAD NOTHING;
+--
+tag: CREATE RULE
+
+=== #38 (line 48)
+UPDATE u SET b = 'changed';
+--
+tag: UPDATE 0
+
+=== #39 (line 49)
+SELECT * FROM u ORDER BY a;
+--
+columns: a (int4 23) | b (text 25)
+row: 50 | kept
+row: 60 | kept
+tag: SELECT 2
+
+=== #40 (line 50)
+CREATE OR REPLACE RULE frozen AS ON UPDATE TO u DO INSTEAD INSERT INTO log (what, a, b) VALUES ('frozen', old.a, new.b);
+--
+tag: CREATE RULE
+
+=== #41 (line 51)
+UPDATE u SET b = 'changed';
+--
+tag: UPDATE 0
+
+=== #42 (line 52)
+SELECT what, a, b FROM log WHERE what = 'frozen' ORDER BY a;
+--
+columns: what (text 25) | a (int4 23) | b (text 25)
+row: frozen | 50 | changed
+row: frozen | 60 | changed
+tag: SELECT 2
+
+=== #43 (line 53)
+DROP RULE frozen ON u;
+--
+tag: DROP RULE
+
+=== #44 (line 54)
+DROP RULE keep ON u;
+--
+tag: DROP RULE
+
+=== #45 (line 55)
+DROP RULE guard ON u;
+--
+tag: DROP RULE
+
+=== #46 (line 58)
+CREATE RULE moved AS ON DELETE TO t DO INSTEAD (DELETE FROM u WHERE u.a >= 0; INSERT INTO u VALUES (old.a, 'gone'));
+--
+tag: CREATE RULE
+
+=== #47 (line 59)
+DELETE FROM t WHERE a = 1;
+--
+tag: DELETE 2
+
+=== #48 (line 60)
+SELECT count(*) FROM t WHERE a = 1;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #49 (line 61)
+DROP RULE moved ON t;
+--
+tag: DROP RULE
+
+=== #50 (line 64)
+SELECT pg_get_ruledef(oid) FROM pg_rewrite WHERE ev_class = 't'::regclass ORDER BY rulename;
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE r_del AS\n    ON DELETE TO w19_rules.t DO ( INSERT INTO log (what, a)\n  VALUES ('del'::text, old.a);\n INSERT INTO log (what, b)  SELECT 'del2',\n            old.b;\n);"
+row: "CREATE RULE r_ins AS\n    ON INSERT TO w19_rules.t DO  INSERT INTO log (what, a, b)\n  VALUES ('ins'::text, new.a, new.b);"
+row: "CREATE RULE r_upd AS\n    ON UPDATE TO w19_rules.t\n   WHERE (old.a <> new.a) DO  INSERT INTO log (what, a)\n  VALUES ('upd'::text, old.a);"
+tag: SELECT 3
+
+=== #51 (line 65)
+SELECT pg_get_ruledef(oid, true) FROM pg_rewrite WHERE ev_class = 't'::regclass AND rulename = 'r_upd';
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE r_upd AS\n    ON UPDATE TO t\n   WHERE old.a <> new.a DO  INSERT INTO log (what, a)\n  VALUES ('upd'::text, old.a);"
+tag: SELECT 1
+
+=== #52 (line 66)
+SELECT rulename, ev_type, ev_enabled, is_instead FROM pg_rewrite WHERE ev_class = 't'::regclass ORDER BY rulename;
+--
+columns: rulename (name 19) | ev_type (char 18) | ev_enabled (char 18) | is_instead (bool 16)
+row: r_del | 4 | O | f
+row: r_ins | 3 | O | f
+row: r_upd | 2 | O | f
+tag: SELECT 3
+
+=== #53 (line 67)
+SELECT schemaname, tablename, rulename FROM pg_rules WHERE schemaname = 'w19_rules' ORDER BY 2, 3;
+--
+columns: schemaname (name 19) | tablename (name 19) | rulename (name 19)
+row: w19_rules | t | r_del
+row: w19_rules | t | r_ins
+row: w19_rules | t | r_upd
+tag: SELECT 3
+
+=== #54 (line 68)
+SELECT definition FROM pg_rules WHERE rulename = 'r_ins' AND schemaname = 'w19_rules';
+--
+columns: definition (text 25)
+row: "CREATE RULE r_ins AS\n    ON INSERT TO w19_rules.t DO  INSERT INTO log (what, a, b)\n  VALUES ('ins'::text, new.a, new.b);"
+tag: SELECT 1
+
+=== #55 (line 69)
+SELECT relname, relhasrules FROM pg_class WHERE oid IN ('t'::regclass, 'log'::regclass) ORDER BY 1;
+--
+columns: relname (name 19) | relhasrules (bool 16)
+row: log | f
+row: t | t
+tag: SELECT 2
+
+=== #56 (line 72)
+CREATE VIEW v AS SELECT a, b FROM t;
+--
+tag: CREATE VIEW
+
+=== #57 (line 73)
+CREATE RULE v_ins AS ON INSERT TO v DO INSTEAD INSERT INTO t (a, b) VALUES (new.a, new.b) RETURNING a, b;
+--
+tag: CREATE RULE
+
+=== #58 (line 74)
+CREATE RULE v_upd AS ON UPDATE TO v DO INSTEAD UPDATE t SET a = new.a, b = new.b WHERE t.a = old.a RETURNING t.a, t.b;
+--
+tag: CREATE RULE
+
+=== #59 (line 75)
+CREATE RULE v_del AS ON DELETE TO v DO INSTEAD DELETE FROM t WHERE t.a = old.a RETURNING t.a, t.b;
+--
+tag: CREATE RULE
+
+=== #60 (line 76)
+INSERT INTO v VALUES (20, 'view') RETURNING *;
+--
+columns: a (int4 23) | b (text 25)
+row: 20 | view
+tag: INSERT 0 1
+
+=== #61 (line 77)
+INSERT INTO v VALUES (21, 'view') RETURNING a + 1 AS next, v.b, b;
+--
+columns: next (int4 23) | b (text 25) | b (text 25)
+row: 22 | view | view
+tag: INSERT 0 1
+
+=== #62 (line 78)
+INSERT INTO v VALUES (22, 'view');
+--
+tag: INSERT 0 1
+
+=== #63 (line 79)
+UPDATE v SET b = 'seen' WHERE a >= 20 RETURNING a, b;
+--
+columns: a (int4 23) | b (text 25)
+row: 20 | seen
+row: 21 | seen
+row: 22 | seen
+tag: UPDATE 3
+
+=== #64 (line 80)
+DELETE FROM v WHERE a = 22 RETURNING *;
+--
+columns: a (int4 23) | b (text 25)
+row: 22 | seen
+tag: DELETE 1
+
+=== #65 (line 81)
+DELETE FROM v WHERE a = 21;
+--
+tag: DELETE 1
+
+=== #66 (line 82)
+SELECT * FROM v WHERE a >= 20 ORDER BY a;
+--
+columns: a (int4 23) | b (text 25)
+row: 20 | seen
+tag: SELECT 1
+
+=== #67 (line 83)
+SELECT pg_get_ruledef(oid) FROM pg_rewrite WHERE ev_class = 'v'::regclass AND rulename LIKE 'v%' ORDER BY rulename;
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE v_del AS\n    ON DELETE TO w19_rules.v DO INSTEAD  DELETE FROM t\n  WHERE (t.a = old.a)\n  RETURNING t.a,\n    t.b;"
+row: "CREATE RULE v_ins AS\n    ON INSERT TO w19_rules.v DO INSTEAD  INSERT INTO t (a, b)\n  VALUES (new.a, new.b)\n  RETURNING t.a,\n    t.b;"
+row: "CREATE RULE v_upd AS\n    ON UPDATE TO w19_rules.v DO INSTEAD  UPDATE t SET a = new.a, b = new.b\n  WHERE (t.a = old.a)\n  RETURNING t.a,\n    t.b;"
+tag: SELECT 3
+
+=== #68 (line 84)
+CREATE VIEW ro AS SELECT a, count(*) AS n FROM u GROUP BY a;
+--
+tag: CREATE VIEW
+
+=== #69 (line 85)
+CREATE RULE ro_ins AS ON INSERT TO ro DO INSTEAD NOTHING;
+--
+tag: CREATE RULE
+
+=== #70 (line 86)
+INSERT INTO ro VALUES (1, 1);
+--
+tag: INSERT 0 0
+
+=== #71 (line 88)
+-- expect: ERROR 0A000
+INSERT INTO ro VALUES (1, 1) RETURNING a;
+--
+ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #72 (line 89)
+DROP RULE ro_ins ON ro;
+--
+tag: DROP RULE
+
+=== #73 (line 90)
+CREATE RULE ro_ins AS ON INSERT TO ro WHERE new.a > 0 DO INSTEAD NOTHING;
+--
+tag: CREATE RULE
+
+=== #74 (line 92)
+-- expect: ERROR 55000
+INSERT INTO ro VALUES (1, 1);
+--
+ERROR 55000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #75 (line 93)
+CREATE OR REPLACE RULE "_RETURN" AS ON SELECT TO ro DO INSTEAD SELECT a, count(*) AS n FROM u WHERE a > 0 GROUP BY a;
+--
+tag: CREATE RULE
+
+=== #76 (line 94)
+SELECT * FROM ro ORDER BY a;
+--
+columns: a (int4 23) | n (int8 20)
+row: 1 | 1
+tag: SELECT 1
+
+=== #77 (line 96)
+-- expect: ERROR 55000
+CREATE RULE "_RETURN" AS ON SELECT TO ro DO INSTEAD SELECT a, count(*) AS n FROM u GROUP BY a;
+--
+ERROR 55000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #78 (line 98)
+-- expect: ERROR 2BP01
+DROP RULE "_RETURN" ON ro;
+--
+ERROR 2BP01 (M1 deviation: only the SQLSTATE is checked)
+
+=== #79 (line 101)
+CREATE TABLE s (a int);
+--
+tag: CREATE TABLE
+
+=== #80 (line 102)
+CREATE RULE self AS ON INSERT TO s DO INSERT INTO s VALUES (new.a);
+--
+tag: CREATE RULE
+
+=== #81 (line 104)
+-- expect: ERROR 42P17
+INSERT INTO s VALUES (1);
+--
+ERROR 42P17 (M1 deviation: only the SQLSTATE is checked)
+
+=== #82 (line 105)
+DROP RULE self ON s;
+--
+tag: DROP RULE
+
+=== #83 (line 106)
+CREATE TABLE s2 (a int);
+--
+tag: CREATE TABLE
+
+=== #84 (line 107)
+CREATE RULE there AS ON INSERT TO s DO INSERT INTO s2 VALUES (new.a);
+--
+tag: CREATE RULE
+
+=== #85 (line 108)
+CREATE RULE back AS ON INSERT TO s2 DO INSERT INTO s VALUES (new.a);
+--
+tag: CREATE RULE
+
+=== #86 (line 110)
+-- expect: ERROR 42P17
+INSERT INTO s VALUES (1);
+--
+ERROR 42P17 (M1 deviation: only the SQLSTATE is checked)
+
+=== #87 (line 111)
+SELECT count(*) FROM s;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #88 (line 112)
+DROP RULE back ON s2;
+--
+tag: DROP RULE
+
+=== #89 (line 115)
+ALTER TABLE s DISABLE RULE there;
+--
+tag: ALTER TABLE
+
+=== #90 (line 116)
+INSERT INTO s VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #91 (line 117)
+SELECT count(*) FROM s2;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #92 (line 118)
+ALTER TABLE s ENABLE REPLICA RULE there;
+--
+tag: ALTER TABLE
+
+=== #93 (line 119)
+INSERT INTO s VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #94 (line 120)
+SELECT ev_enabled FROM pg_rewrite WHERE rulename = 'there' AND ev_class = 's'::regclass;
+--
+columns: ev_enabled (char 18)
+row: R
+tag: SELECT 1
+
+=== #95 (line 121)
+ALTER TABLE s ENABLE ALWAYS RULE there;
+--
+tag: ALTER TABLE
+
+=== #96 (line 122)
+INSERT INTO s VALUES (5);
+--
+tag: INSERT 0 1
+
+=== #97 (line 123)
+SELECT ev_enabled FROM pg_rewrite WHERE rulename = 'there' AND ev_class = 's'::regclass;
+--
+columns: ev_enabled (char 18)
+row: A
+tag: SELECT 1
+
+=== #98 (line 124)
+SELECT a FROM s2 ORDER BY a;
+--
+columns: a (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #99 (line 125)
+ALTER TABLE s ENABLE RULE there;
+--
+tag: ALTER TABLE
+
+=== #100 (line 128)
+ALTER RULE there ON s RENAME TO forward;
+--
+tag: ALTER RULE
+
+=== #101 (line 129)
+ALTER TABLE s RENAME COLUMN a TO x;
+--
+tag: ALTER TABLE
+
+=== #102 (line 130)
+ALTER TABLE s2 RENAME COLUMN a TO y;
+--
+tag: ALTER TABLE
+
+=== #103 (line 131)
+ALTER TABLE s2 RENAME TO s3;
+--
+tag: ALTER TABLE
+
+=== #104 (line 132)
+INSERT INTO s VALUES (6);
+--
+tag: INSERT 0 1
+
+=== #105 (line 133)
+SELECT y FROM s3 WHERE y = 6;
+--
+columns: y (int4 23)
+row: 6
+tag: SELECT 1
+
+=== #106 (line 134)
+SELECT pg_get_ruledef(oid) FROM pg_rewrite WHERE rulename = 'forward' AND ev_class = 's'::regclass;
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE forward AS\n    ON INSERT TO w19_rules.s DO  INSERT INTO s3 (y)\n  VALUES (new.x);"
+tag: SELECT 1
+
+=== #107 (line 137)
+COMMENT ON RULE forward ON s IS 'copies';
+--
+tag: COMMENT
+
+=== #108 (line 138)
+SELECT obj_description(oid, 'pg_rewrite') FROM pg_rewrite WHERE rulename = 'forward' AND ev_class = 's'::regclass;
+--
+columns: obj_description (text 25)
+row: copies
+tag: SELECT 1
+
+=== #109 (line 139)
+COMMENT ON RULE forward ON s IS NULL;
+--
+tag: COMMENT
+
+=== #110 (line 140)
+SELECT obj_description(oid, 'pg_rewrite') FROM pg_rewrite WHERE rulename = 'forward' AND ev_class = 's'::regclass;
+--
+columns: obj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #111 (line 144)
+-- expect: ERROR 2BP01
+DROP TABLE s3;
+--
+ERROR 2BP01 (M1 deviation: only the SQLSTATE is checked)
+
+=== #112 (line 146)
+-- expect: ERROR 2BP01
+ALTER TABLE s3 DROP COLUMN y;
+--
+ERROR 2BP01 (M1 deviation: only the SQLSTATE is checked)
+
+=== #113 (line 147)
+DROP TABLE s3 CASCADE;
+--
+notice: NOTICE 00000 drop cascades to rule forward on table s
+tag: DROP TABLE
+
+=== #114 (line 148)
+SELECT count(*) FROM pg_rules WHERE schemaname = 'w19_rules' AND tablename = 's';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #115 (line 149)
+INSERT INTO s VALUES (7);
+--
+tag: INSERT 0 1
+
+=== #116 (line 150)
+CREATE RULE gone AS ON INSERT TO s DO ALSO NOTHING;
+--
+tag: CREATE RULE
+
+=== #117 (line 151)
+DROP TABLE s;
+--
+tag: DROP TABLE
+
+=== #118 (line 152)
+SELECT count(*) FROM pg_rewrite WHERE rulename = 'gone';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #119 (line 155)
+CREATE TABLE p (a int);
+--
+tag: CREATE TABLE
+
+=== #120 (line 156)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #121 (line 157)
+CREATE RULE p_log AS ON INSERT TO p DO INSERT INTO log (what, a) VALUES ('p', new.a);
+--
+tag: CREATE RULE
+transaction status: T
+
+=== #122 (line 158)
+INSERT INTO p VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #123 (line 159)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #124 (line 160)
+INSERT INTO p VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #125 (line 161)
+SELECT count(*) FROM log WHERE what = 'p';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #126 (line 162)
+CREATE FUNCTION add_p(n int) RETURNS void LANGUAGE plpgsql AS 'begin insert into p values (n); end';
+--
+tag: CREATE FUNCTION
+
+=== #127 (line 163)
+SELECT add_p(3);
+--
+columns: add_p (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #128 (line 164)
+CREATE RULE p_log AS ON INSERT TO p DO INSERT INTO log (what, a) VALUES ('p', new.a);
+--
+tag: CREATE RULE
+
+=== #129 (line 165)
+SELECT add_p(4);
+--
+columns: add_p (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #130 (line 166)
+SELECT a FROM log WHERE what = 'p';
+--
+columns: a (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #131 (line 169)
+CREATE TABLE w (a int, b text DEFAULT 'd');
+--
+tag: CREATE TABLE
+
+=== #132 (line 170)
+CREATE TABLE w2 (a int, b text);
+--
+tag: CREATE TABLE
+
+=== #133 (line 171)
+CREATE VIEW wv AS SELECT a, b FROM w;
+--
+tag: CREATE VIEW
+
+=== #134 (line 172)
+CREATE RULE w_ins AS ON INSERT TO w DO INSERT INTO w2 VALUES (new.a, DEFAULT);
+--
+tag: CREATE RULE
+
+=== #135 (line 174)
+-- expect: ERROR 0A000
+WITH x AS (INSERT INTO w VALUES (1) RETURNING *) SELECT * FROM x;
+--
+ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #136 (line 175)
+CREATE RULE wv_ins AS ON INSERT TO wv DO INSTEAD INSERT INTO w2 VALUES (new.*) RETURNING w2.a, w2.b;
+--
+tag: CREATE RULE
+
+=== #137 (line 176)
+WITH x AS (INSERT INTO wv VALUES (2, 'two') RETURNING *) SELECT * FROM x;
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | two
+tag: SELECT 1
+
+=== #138 (line 177)
+SELECT * FROM w2 ORDER BY a;
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | two
+tag: SELECT 1
+
+=== #139 (line 178)
+CREATE RULE w_del AS ON DELETE TO w DO (SELECT old.a, old.b AS bee);
+--
+tag: CREATE RULE
+
+=== #140 (line 179)
+SELECT pg_get_ruledef(oid) FROM pg_rewrite WHERE ev_class IN ('w'::regclass, 'wv'::regclass) AND rulename LIKE 'w%' ORDER BY rulename;
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE w_del AS\n    ON DELETE TO w19_rules.w DO  SELECT old.a,\n    old.b AS bee;"
+row: "CREATE RULE w_ins AS\n    ON INSERT TO w19_rules.w DO  INSERT INTO w2 (a, b)\n  VALUES (new.a, DEFAULT);"
+row: "CREATE RULE wv_ins AS\n    ON INSERT TO w19_rules.wv DO INSTEAD  INSERT INTO w2 (a, b)\n  VALUES (new.a, new.b)\n  RETURNING w2.a,\n    w2.b;"
+tag: SELECT 3
+
+=== #141 (line 181)
+-- expect: ERROR 2BP01
+ALTER TABLE w2 DROP COLUMN b;
+--
+ERROR 2BP01 (M1 deviation: only the SQLSTATE is checked)
+
+=== #142 (line 182)
+ALTER TABLE w2 DROP COLUMN b CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: ALTER TABLE
+
+=== #143 (line 183)
+SELECT rulename FROM pg_rules WHERE schemaname = 'w19_rules' AND tablename IN ('w', 'wv') ORDER BY 1;
+--
+columns: rulename (name 19)
+row: w_del
+tag: SELECT 1
+
+=== #144 (line 187)
+-- expect: ERROR 42710
+CREATE RULE p_log AS ON INSERT TO p DO NOTHING;
+--
+ERROR 42710 (M1 deviation: only the SQLSTATE is checked)
+
+=== #145 (line 189)
+-- expect: ERROR 42P01
+CREATE RULE r AS ON INSERT TO nosuch DO NOTHING;
+--
+ERROR 42P01 (M1 deviation: only the SQLSTATE is checked)
+
+=== #146 (line 191)
+-- expect: ERROR 42P17
+CREATE RULE r AS ON INSERT TO p DO INSERT INTO log (a) VALUES (old.a);
+--
+ERROR 42P17 (M1 deviation: only the SQLSTATE is checked)
+
+=== #147 (line 193)
+-- expect: ERROR 42P17
+CREATE RULE r AS ON DELETE TO p DO INSERT INTO log (a) VALUES (new.a);
+--
+ERROR 42P17 (M1 deviation: only the SQLSTATE is checked)
+
+=== #148 (line 195)
+-- expect: ERROR 42703
+CREATE RULE r AS ON INSERT TO p DO INSERT INTO log (a) VALUES (new.nosuch);
+--
+ERROR 42703 (M1 deviation: only the SQLSTATE is checked)
+
+=== #149 (line 197)
+-- expect: ERROR 0A000
+CREATE RULE r AS ON INSERT TO p DO ALSO INSERT INTO log (a) VALUES (1) RETURNING *;
+--
+ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #150 (line 199)
+-- expect: ERROR 42P17
+CREATE RULE r AS ON INSERT TO p DO INSTEAD INSERT INTO log (a) VALUES (1) RETURNING what;
+--
+ERROR 42P17 (M1 deviation: only the SQLSTATE is checked)
+
+=== #151 (line 201)
+-- expect: ERROR 42601
+CREATE RULE r AS ON INSERT TO p DO TRUNCATE log;
+--
+ERROR 42601 (M1 deviation: only the SQLSTATE is checked)
+
+=== #152 (line 203)
+-- expect: ERROR 42809
+CREATE RULE r AS ON SELECT TO p DO INSTEAD SELECT 1;
+--
+ERROR 42809 (M1 deviation: only the SQLSTATE is checked)
+
+=== #153 (line 205)
+-- expect: ERROR 42704
+DROP RULE nosuch ON p;
+--
+ERROR 42704 (M1 deviation: only the SQLSTATE is checked)
+
+=== #154 (line 206)
+DROP RULE IF EXISTS nosuch ON p;
+--
+notice: NOTICE 00000 rule "nosuch" for relation "p" does not exist, skipping
+tag: DROP RULE
+
+=== #155 (line 208)
+-- expect: ERROR 0A000
+MERGE INTO p USING u ON p.a = u.a WHEN MATCHED THEN DELETE;
+--
+ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #156 (line 210)
+-- expect: ERROR 0A000
+INSERT INTO p VALUES (1) ON CONFLICT DO NOTHING;
+--
+ERROR 0A000 (M1 deviation: only the SQLSTATE is checked)
+
+=== #157 (line 213)
+CREATE ROLE w19_rules_r;
+--
+tag: CREATE ROLE
+
+=== #158 (line 214)
+GRANT USAGE ON SCHEMA w19_rules TO w19_rules_r;
+--
+tag: GRANT
+
+=== #159 (line 215)
+GRANT INSERT ON p TO w19_rules_r;
+--
+tag: GRANT
+
+=== #160 (line 216)
+SET ROLE w19_rules_r;
+--
+tag: SET
+
+=== #161 (line 217)
+INSERT INTO p VALUES (8);
+--
+ERROR 42501 permission denied for sequence log_id_seq
+
+=== #162 (line 219)
+-- expect: ERROR 42501
+INSERT INTO log (what) VALUES ('no');
+--
+ERROR 42501 (M1 deviation: only the SQLSTATE is checked)
+
+=== #163 (line 221)
+-- expect: ERROR 42501
+UPDATE p SET a = 1;
+--
+ERROR 42501 (M1 deviation: only the SQLSTATE is checked)
+
+=== #164 (line 223)
+-- expect: ERROR 42501
+INSERT INTO p SELECT a FROM log;
+--
+ERROR 42501 (M1 deviation: only the SQLSTATE is checked)
+
+=== #165 (line 225)
+-- expect: ERROR 42501
+CREATE RULE r AS ON INSERT TO p DO NOTHING;
+--
+ERROR 42501 (M1 deviation: only the SQLSTATE is checked)
+
+=== #166 (line 227)
+-- expect: ERROR 42501
+DROP RULE p_log ON p;
+--
+ERROR 42501 (M1 deviation: only the SQLSTATE is checked)
+
+=== #167 (line 228)
+RESET ROLE;
+--
+tag: RESET
+
+=== #168 (line 229)
+SELECT a FROM log WHERE what = 'p' ORDER BY a;
+--
+columns: a (int4 23)
+row: 4
+tag: SELECT 1
+
+=== #169 (line 231)
+DROP SCHEMA w19_rules CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 11 other objects
+tag: DROP SCHEMA
+
+=== #170 (line 232)
+DROP ROLE w19_rules_r;
+--
+tag: DROP ROLE

@@ -132,7 +132,12 @@ impl Engine {
             return Err(refused("sequences"));
         }
         if self.lookup(name)?.view.as_ref().map_or(false,|v|v.materialized) { return Err(refused("materialized views")); }
-        self.writable(name)
+        let table = self.writable(name)?;
+        if self.has_rules(table.oid) {
+            return Err(SqlError::new("0A000",format!("cannot execute MERGE on relation \"{}\"",name.name))
+                .with_detail("MERGE is not supported for relations with rules.".to_string()));
+        }
+        Ok(table)
     }
 
     fn bind_merge(&self, s: &Merge) -> Result<MergePlan,SqlError> {

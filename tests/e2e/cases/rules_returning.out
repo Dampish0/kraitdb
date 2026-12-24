@@ -1,0 +1,447 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+create schema w19_rr;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+set search_path=w19_rr;
+--
+tag: SET
+
+=== #3 (line 5)
+create table l(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+create table src(id int, v int, w varchar(5));
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+insert into src values(100,1,'a'),(200,2,'b');
+--
+tag: INSERT 0 2
+
+=== #6 (line 8)
+create table t(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+insert into t values(1,1),(2,2),(3,3);
+--
+tag: INSERT 0 3
+
+=== #8 (line 10)
+create view x as select id, v from t;
+--
+tag: CREATE VIEW
+
+=== #9 (line 11)
+create rule xu as on update to x do instead update t set v=new.v where id=old.id returning t.id+1000, t.v;
+--
+tag: CREATE RULE
+
+=== #10 (line 12)
+create rule xi as on insert to x do instead insert into l values(new.id,new.v) returning id+1000, v;
+--
+tag: CREATE RULE
+
+=== #11 (line 13)
+create rule xd as on delete to x do instead delete from t where id=old.id returning *;
+--
+tag: CREATE RULE
+
+=== #12 (line 14)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning x.id, s.id;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1001 | 100
+tag: UPDATE 1
+
+=== #13 (line 15)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning x.id, w, s.w;
+--
+columns: id (int4 23) | w (varchar 1043) | w (varchar 1043)
+row: 1001 | a | a
+tag: UPDATE 1
+
+=== #14 (line 16)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning *;
+--
+columns: id (int4 23) | v (int4 23) | id (int4 23) | v (int4 23) | w (varchar 1043)
+row: 1001 | 9 | 100 | 1 | a
+tag: UPDATE 1
+
+=== #15 (line 17)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning s.*, x.*;
+--
+columns: id (int4 23) | v (int4 23) | w (varchar 1043) | id (int4 23) | v (int4 23)
+row: 100 | 1 | a | 1001 | 9
+tag: UPDATE 1
+
+=== #16 (line 18)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning s::text, x::text;
+--
+columns: s (text 25) | x (text 25)
+row: "(100,1,a)" | "(1001,9)"
+tag: UPDATE 1
+
+=== #17 (line 19)
+update x set v = 9 from src s, (select 7 as q) z where s.id = 100 and x.id = 1 returning q, z.q+1, (select max(src.id) from src where src.id > s.id and x.id > 5);
+--
+columns: q (int4 23) | ?column? (int4 23) | max (int4 23)
+row: 7 | 8 | 200
+tag: UPDATE 1
+
+=== #18 (line 20)
+update x set v = 9 from src s join l on true where s.id = 100 and x.id = 1 returning s.id, l.id;
+--
+columns: id (int4 23) | id (int4 23)
+tag: UPDATE 0
+
+=== #19 (line 21)
+insert into x values(5,8) returning id, array(select id from src);
+--
+columns: id (int4 23) | array (? 1007)
+row: 1005 | {100,200}
+tag: INSERT 0 1
+
+=== #20 (line 22)
+insert into x values(5,8) returning id, array(select id from src where v < x.v), (select max(src.id) from src where src.id < x.id);
+--
+columns: id (int4 23) | array (? 1007) | max (int4 23)
+row: 1005 | {100,200} | 200
+tag: INSERT 0 1
+
+=== #21 (line 23)
+insert into x values(5,8) returning (select x::text from src limit 1);
+--
+columns: x (text 25)
+row: "(1005,8)"
+tag: INSERT 0 1
+
+=== #22 (line 24)
+insert into x values(5,8) returning x::text, (x).v, to_json(x);
+--
+columns: x (text 25) | v (int4 23) | to_json (? 114)
+row: "(1005,8)" | 8 | "{\"id\":1005,\"v\":8}"
+tag: INSERT 0 1
+
+=== #23 (line 25)
+delete from x using src s where x.id = 2 and s.id = 100 returning x.*, s.id, (select s.w);
+--
+columns: id (int4 23) | v (int4 23) | id (int4 23) | w (varchar 1043)
+row: 2 | 2 | 100 | a
+tag: DELETE 1
+
+=== #24 (line 26)
+delete from x using src where x.id = 3 returning x.*, src.id, (select count(*) from src z where z.id < src.id);
+--
+columns: id (int4 23) | v (int4 23) | id (int4 23) | count (int8 20)
+row: 3 | 3 | 100 | 0
+tag: DELETE 1
+
+=== #25 (line 27)
+select (row(1,2)::x)::text;
+--
+columns: row (text 25)
+row: "(1,2)"
+tag: SELECT 1
+
+=== #26 (line 28)
+delete from l;
+--
+tag: DELETE 4
+
+=== #27 (line 29)
+drop view x;
+--
+tag: DROP VIEW
+
+=== #28 (line 30)
+create view x as select id, v from t;
+--
+tag: CREATE VIEW
+
+=== #29 (line 31)
+create rule xi as on insert to x do instead insert into l values(new.id,new.v) returning id, v;
+--
+tag: CREATE RULE
+
+=== #30 (line 32)
+create rule xu as on update to x do instead update t set v=new.v where id=old.id returning t.*;
+--
+tag: CREATE RULE
+
+=== #31 (line 33)
+create rule xd as on delete to x do instead delete from t where id=old.id returning t.id, t.v+1;
+--
+tag: CREATE RULE
+
+=== #32 (line 34)
+insert into t values(2,2),(3,3);
+--
+tag: INSERT 0 2
+
+=== #33 (line 35)
+insert into x values(5,8) returning id, array(select id from src);
+--
+columns: id (int4 23) | array (? 1007)
+row: 5 | {100,200}
+tag: INSERT 0 1
+
+=== #34 (line 36)
+insert into x values(5,8) returning id, array(select id from src where v = x.v), (select max(src.id) from src where src.id > x.id);
+--
+columns: id (int4 23) | array (? 1007) | max (int4 23)
+row: 5 | {} | 200
+tag: INSERT 0 1
+
+=== #35 (line 37)
+insert into x values(5,8) returning id, (select sum(z) from (select id z from src where v < 2) q);
+--
+columns: id (int4 23) | sum (int8 20)
+row: 5 | 100
+tag: INSERT 0 1
+
+=== #36 (line 38)
+insert into x values(5,8) returning id, (select x.id from src x order by 1 limit 1);
+--
+columns: id (int4 23) | id (int4 23)
+row: 5 | 100
+tag: INSERT 0 1
+
+=== #37 (line 39)
+insert into x values(5,8) returning (select count(*) from src where src.id > x.id and v in (select v from l));
+--
+columns: count (int8 20)
+row: 0
+tag: INSERT 0 1
+
+=== #38 (line 40)
+insert into x values(5,8) returning w19_rr.x.id, w19_rr.x.*, x.*, (select w19_rr.x.id from src limit 1);
+--
+columns: id (int4 23) | id (int4 23) | v (int4 23) | id (int4 23) | v (int4 23) | id (int4 23)
+row: 5 | 5 | 8 | 5 | 8 | 5
+tag: INSERT 0 1
+
+=== #39 (line 41)
+insert into x as y values(5,8) returning y.id, y.*, id;
+--
+columns: id (int4 23) | id (int4 23) | v (int4 23) | id (int4 23)
+row: 5 | 5 | 8 | 5
+tag: INSERT 0 1
+
+=== #40 (line 42)
+insert into x as y values(5,8) returning x.id;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "x" [position 42]
+
+=== #41 (line 43)
+insert into x as y values(5,8) returning w19_rr.x.id;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "x" [position 42]
+
+=== #42 (line 44)
+insert into x values(5,8) returning nosuch.x.id;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "x" [position 37]
+
+=== #43 (line 45)
+insert into x values(5,8) returning x::text;
+--
+columns: x (text 25)
+row: "(5,8)"
+tag: INSERT 0 1
+
+=== #44 (line 46)
+insert into x values(5,8) returning nosuch.x.*;
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "x" [position 37]
+
+=== #45 (line 47)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning id, s.id;
+--
+ERROR 42702 column reference "id" is ambiguous [position 71]
+
+=== #46 (line 48)
+update x set v = 9 from src s where s.id = 100 and x.id = 1 returning w19_rr.x.id, s.id, *;
+--
+columns: id (int4 23) | id (int4 23) | id (int4 23) | v (int4 23) | id (int4 23) | v (int4 23) | w (varchar 1043)
+row: 1 | 100 | 1 | 9 | 100 | 1 | a
+tag: UPDATE 1
+
+=== #47 (line 49)
+update w19_rr.x set v = 7 where w19_rr.x.id = 2 returning w19_rr.x.id, w19_rr.x.v;
+--
+columns: id (int4 23) | v (int4 23)
+row: 2 | 7
+tag: UPDATE 1
+
+=== #48 (line 50)
+delete from w19_rr.x where w19_rr.x.id = 2 returning w19_rr.x.*, w19_rr.x.id;
+--
+columns: id (int4 23) | v (int4 23) | id (int4 23)
+row: 2 | 8 | 2
+tag: DELETE 1
+
+=== #49 (line 51)
+insert into x values(6,1),(7,2) returning id, (select count(*) from l), (select count(*) from t);
+--
+columns: id (int4 23) | count (int8 20) | count (int8 20)
+row: 6 | 8 | 2
+row: 7 | 8 | 2
+tag: INSERT 0 2
+
+=== #50 (line 52)
+update x set v = v + 1 returning id, v, (select sum(v) from t), (select sum(t.v) from t where t.id = x.id);
+--
+columns: id (int4 23) | v (int4 23) | sum (int8 20) | sum (int8 20)
+row: 1 | 10 | 12 | 9
+row: 3 | 4 | 12 | 3
+tag: UPDATE 2
+
+=== #51 (line 53)
+create table top(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #52 (line 54)
+create rule ti as on insert to top do instead insert into x values(new.id, new.v) returning id * 10, v;
+--
+tag: CREATE RULE
+
+=== #53 (line 55)
+create rule tu as on update to top do instead update x set v = s.v from src s where x.id = old.id returning x.id, s.v + x.v;
+--
+tag: CREATE RULE
+
+=== #54 (line 56)
+insert into top values(1,2) returning id, (select max(src.id) from src where src.v < top.id), top.*;
+--
+columns: id (int4 23) | max (int4 23) | id (int4 23) | v (int4 23)
+row: 10 | 200 | 10 | 2
+tag: INSERT 0 1
+
+=== #55 (line 57)
+insert into top values(1,2),(3,4) returning id + v as total;
+--
+columns: total (int4 23)
+row: 12
+row: 34
+tag: INSERT 0 2
+
+=== #56 (line 58)
+create function note(int) returns int language plpgsql as $$begin raise notice 'read %', $1; return $1; end$$;
+--
+tag: CREATE FUNCTION
+
+=== #57 (line 59)
+create table lazy(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #58 (line 60)
+create rule li as on insert to lazy do instead insert into l values(new.id, new.v) returning note(id), note(v);
+--
+tag: CREATE RULE
+
+=== #59 (line 61)
+insert into lazy values(1,2) returning v;
+--
+notice: NOTICE 00000 read 2
+columns: v (int4 23)
+row: 2
+tag: INSERT 0 1
+
+=== #60 (line 62)
+insert into lazy values(1,2) returning id;
+--
+notice: NOTICE 00000 read 1
+columns: id (int4 23)
+row: 1
+tag: INSERT 0 1
+
+=== #61 (line 63)
+insert into lazy values(1,2) returning 5;
+--
+columns: ?column? (int4 23)
+row: 5
+tag: INSERT 0 1
+
+=== #62 (line 64)
+with q as (select 3 as n) insert into x values(1,2) returning id + (select n from q);
+--
+columns: ?column? (int4 23)
+row: 4
+tag: INSERT 0 1
+
+=== #63 (line 65)
+with q as (update x set v = 0 where id = 2 returning id, v) select * from q;
+--
+columns: id (int4 23) | v (int4 23)
+tag: SELECT 0
+
+=== #64 (line 66)
+create rule xn as on delete to lazy do instead delete from t where id=old.id returning id as other, 3;
+--
+tag: CREATE RULE
+
+=== #65 (line 67)
+create table t3(a int, b int, c int, d int, e int, f int);
+--
+tag: CREATE TABLE
+
+=== #66 (line 68)
+create rule xm as on insert to t3 do instead insert into l values(1,2) returning id as a1, (v), l.v::int, coalesce(id,1), 1 as one, v+1;
+--
+tag: CREATE RULE
+
+=== #67 (line 69)
+create rule xo as on insert to t3 do also select new.a, new.a as b, new.a+1, new.a+1 as z, coalesce(new.b,1);
+--
+tag: CREATE RULE
+
+=== #68 (line 70)
+select rulename, pg_get_ruledef(oid) from pg_rewrite where rulename in ('xi','xu','xd','xn','xm','xo','ti','tu','li') order by rulename;
+--
+columns: rulename (name 19) | pg_get_ruledef (text 25)
+row: li | "CREATE RULE li AS\n    ON INSERT TO w19_rr.lazy DO INSTEAD  INSERT INTO l (id, v)\n  VALUES (new.id, new.v)\n  RETURNING note(l.id) AS note,\n    note(l.v) AS note;"
+row: ti | "CREATE RULE ti AS\n    ON INSERT TO w19_rr.top DO INSTEAD  INSERT INTO x (id, v)\n  VALUES (new.id, new.v)\n  RETURNING (x.id * 10) AS \"?column?\",\n    x.v;"
+row: tu | "CREATE RULE tu AS\n    ON UPDATE TO w19_rr.top DO INSTEAD  UPDATE x SET v = s.v\n   FROM src s\n  WHERE (x.id = old.id)\n  RETURNING x.id,\n    (s.v + x.v) AS \"?column?\";"
+row: xd | "CREATE RULE xd AS\n    ON DELETE TO w19_rr.x DO INSTEAD  DELETE FROM t\n  WHERE (t.id = old.id)\n  RETURNING t.id,\n    (t.v + 1) AS \"?column?\";"
+row: xi | "CREATE RULE xi AS\n    ON INSERT TO w19_rr.x DO INSTEAD  INSERT INTO l (id, v)\n  VALUES (new.id, new.v)\n  RETURNING l.id,\n    l.v;"
+row: xm | "CREATE RULE xm AS\n    ON INSERT TO w19_rr.t3 DO INSTEAD  INSERT INTO l (id, v)\n  VALUES (1, 2)\n  RETURNING l.id AS a1,\n    l.v,\n    l.v,\n    COALESCE(l.id, 1) AS \"coalesce\",\n    1 AS one,\n    (l.v + 1) AS \"?column?\";"
+row: xn | "CREATE RULE xn AS\n    ON DELETE TO w19_rr.lazy DO INSTEAD  DELETE FROM t\n  WHERE (t.id = old.id)\n  RETURNING t.id AS other,\n    3 AS \"?column?\";"
+row: xo | "CREATE RULE xo AS\n    ON INSERT TO w19_rr.t3 DO  SELECT new.a,\n    new.a AS b,\n    (new.a + 1) AS \"?column?\",\n    (new.a + 1) AS z,\n    COALESCE(new.b, 1) AS \"coalesce\";"
+row: xu | "CREATE RULE xu AS\n    ON UPDATE TO w19_rr.x DO INSTEAD  UPDATE t SET v = new.v\n  WHERE (t.id = old.id)\n  RETURNING t.id,\n    t.v;"
+tag: SELECT 9
+
+=== #69 (line 71)
+insert into t3 values(1) returning *;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23) | e (int4 23) | f (int4 23)
+row: 1 | 2 | 2 | 1 | 1 | 3
+tag: INSERT 0 1
+
+=== #70 (line 72)
+insert into t3 values(1) returning t3::text, f, a;
+--
+columns: t3 (text 25) | f (int4 23) | a (int4 23)
+row: "(1,2,2,1,1,3)" | 3 | 1
+tag: INSERT 0 1
+
+=== #71 (line 73)
+set client_min_messages=warning;
+--
+tag: SET
+
+=== #72 (line 74)
+drop schema w19_rr cascade;
+--
+tag: DROP SCHEMA

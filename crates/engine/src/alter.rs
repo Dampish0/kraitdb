@@ -431,6 +431,7 @@ impl Engine {
                     result.notices.extend(inner.notices);
                     return Ok(result.with_notice("NOTICE",SqlError::new("00000",format!("drop cascades to column {} of table {}",col,table.name))));
                 }
+                self.drop_rule_column(table.oid,index)?;
                 self.keep_columns(&table,views::Change::Drop(index))?;
                 let rules = self.rules_of(&table,&old.name)?;
                 table.rules.retain(|r| !rules.contains(&r.name));

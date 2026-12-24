@@ -39,7 +39,7 @@ impl Engine {
         };
         let (left, right) = (operators::sig(&o.def.left), operators::sig(&o.def.right));
         // The first schema on the path with this name and these arguments.
-        let first = self.path_ids(true).into_iter().find(|&space| self.objects.operators.values().any(|p|
+        let first = self.session_path(true).into_iter().find(|&space| self.objects.operators.values().any(|p|
             p.schema == space && p.name == o.name && operators::sig(&p.def.left) == left && operators::sig(&p.def.right) == right)
             || space == 11 && builtin_operator(&o.name, left, right));
         Some(first == Some(o.schema))

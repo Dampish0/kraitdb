@@ -838,9 +838,11 @@ impl Drop for Batch<'_> {
 fn beside_readers(stmt: &Statement) -> bool {
     match stmt {
         Statement::CreateTable(_) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateIndex(_) |
-        Statement::CreateSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_) |
+        Statement::CreateSchema(..) | Statement::Comment(..) | Statement::Call(_) |
         Statement::Sequence { alter: false, .. } | Statement::Extension { create: true, .. } => true,
         Statement::View(v) => !v.replace,
+        Statement::Routine(src) => !matches!(sql::rule_command(src),
+            Ok(Some(sql::RuleCommand::Create(_) | sql::RuleCommand::Drop { .. } | sql::RuleCommand::Rename { .. }))),
         _ => false,
     }
 }
