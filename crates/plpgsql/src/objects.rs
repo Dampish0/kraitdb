@@ -48,6 +48,10 @@ pub enum ObjectCommand {
     /// Whether `IF EXISTS` was written, the operators and whether `CASCADE` was.
     DropOperator(bool, Vec<OperatorRef>, bool),
     AlterOperator(OperatorRef, OperatorChange),
+    /// The name, whether the method is an index's, and the handler function.
+    CreateAccessMethod(String, bool, String),
+    /// Whether `IF EXISTS` was written, the name and whether `CASCADE` was.
+    DropAccessMethod(bool, String, bool),
     CreateCast(Box<CastDef>),
     /// Whether `IF EXISTS` was written, and the source and target types.
     DropCast(bool, Box<(Argument, Argument)>),
@@ -174,6 +178,24 @@ impl Cursor<'_> {
                     ObjectCommand::AlterEventTrigger(name, self.alter_event_trigger()?)
                 }
             }));
+        }
+        if self.word(1) == "access" && self.word(2) == "method" && matches!(self.word(0), "create" | "drop") {
+            let create = self.word(0) == "create";
+            for _ in 0..3 { self.bump(); }
+            if create {
+                let name = self.id()?;
+                self.need("type")?;
+                let index = self.eat("index");
+                if !index { self.need("table")?; }
+                self.need("handler")?;
+                return Ok(Some(ObjectCommand::CreateAccessMethod(name, index, self.object()?)));
+            }
+            let missing = self.eat("if");
+            if missing { self.need("exists")?; }
+            let name = self.id()?;
+            let cascade = self.eat("cascade");
+            if !cascade { self.eat("restrict"); }
+            return Ok(Some(ObjectCommand::DropAccessMethod(missing, name, cascade)));
         }
         let operator = self.word(skip) == "operator";
         if !operator && self.word(skip) != "aggregate" { return Ok(None); }

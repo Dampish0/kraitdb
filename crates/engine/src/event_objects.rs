@@ -76,7 +76,7 @@ fn utility_tag(src: &str) -> Option<String> {
         "function" => Some("FUNCTION"), "procedure" => Some("PROCEDURE"), "routine" => Some("ROUTINE"),
         "aggregate" => Some("AGGREGATE"), "operator" => Some("OPERATOR"), "cast" => Some("CAST"),
         "trigger" => Some("TRIGGER"), "policy" => Some("POLICY"), "statistics" => Some("STATISTICS"),
-        "collation" => Some("COLLATION"),
+        "collation" => Some("COLLATION"), "access" => Some("ACCESS METHOD"),
         "table" => Some("TABLE"), _ => None,
     };
     let verb = word(0).to_ascii_uppercase();

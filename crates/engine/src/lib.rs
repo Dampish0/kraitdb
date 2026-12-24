@@ -1,6 +1,7 @@
 //! SQL execution over a single durable store transaction. A Query message
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
+mod access_methods;
 mod advance;
 mod cascades;
 mod dispatch;
@@ -58,6 +59,8 @@ mod namespace;
 mod depend;
 mod system;
 mod builtin;
+mod builtin_rows;
+mod stat_io;
 mod index;
 mod index_ddl;
 mod system_columns;
@@ -71,7 +74,7 @@ mod explain;
 mod explained;
 use store::{Options, Store, Txn, locks};
 use statistics::counters;
-use syscat::metadata;
+use syscat::{builtin_objects, metadata};
 mod bind;
 mod params;
 mod places;
@@ -82,6 +85,7 @@ pub use private_ddl::may_define;
 mod copy;
 pub use params::{parameter_type, Description, Schema};
 pub use builtin_domains::{converted_parameter,element_parameter};
+pub use builtins::encoding;
 pub use snapshot::Effects;
 
 /// Exclusion constraint keys announced by transactions in progress; zero

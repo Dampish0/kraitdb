@@ -573,8 +573,7 @@ impl Settings {
                 value = format!("pg_catalog.{}",types::search::config(raw).map_err(|_| bad())?.name());
             }
             "client_encoding" => {
-                if !matches!(raw.to_ascii_lowercase().as_str(),"utf8"|"utf-8"|"unicode") { return Err(bad()); }
-                value = "UTF8".to_string();
+                value = builtins::encoding::Encoding::parse(raw).ok_or_else(bad)?.name().to_string();
             }
             "statement_timeout" => self.timeout = i64::try_from(value::millis(s,&value)).unwrap_or(i64::MAX).saturating_mul(1000),
             "transaction_timeout" => match value::millis(s,&value) {

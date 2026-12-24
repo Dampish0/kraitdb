@@ -424,6 +424,24 @@ then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
 u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
 servers do not open a database that holds one.
 
+## Access methods (tag 157)
+
+`CREATE ACCESS METHOD` writes one record: tag 157, version 1, a 0 byte, the
+kind (`t` or `i`), the handler's OID (u32), then the name. A table made
+`USING` one has a second record: tag 157, version 1, a 1 byte, the table's
+OID and the method's OID (u32 each). Integers are little-endian. The records
+are additions: older directories hold none, and servers without them refuse a
+directory that does (XX001).
+
+## Built-in casts and operators
+
+`pg_cast`, `pg_operator` and `pg_conversion` list PostgreSQL 17's built-in rows
+under its OIDs, for the types that rattleDB has, and `pg_proc` lists the
+functions behind them
+([`builtin_objects.rs`](../crates/syscat/src/builtin_objects.rs), taken from a
+reference server). The rows are for tools to read: nothing resolves or runs
+through them, so a listed function can't always be called by name.
+
 ## Extended statistics
 
 `CREATE STATISTICS` over columns and expressions of one table or

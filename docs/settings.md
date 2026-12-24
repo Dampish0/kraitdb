@@ -74,7 +74,8 @@ under a larger value stay, and can be finished, after it is lowered.
 - Defaults of function arguments and `WHEN` conditions of triggers are not
   fixed at creation. Write their dates in ISO form.
 - `EXPLAIN` and the row values in constraint errors always use ISO dates.
-- `SET client_encoding` accepts UTF-8 only.
+- `SET client_encoding` accepts `UTF8`, `LATIN1` and `SQL_ASCII` only
+  ([protocol](protocol.md#client-encoding)).
 - `check_function_bodies` has no effect. `CREATE FUNCTION` checks only the
   body's own syntax, and other errors appear when the function runs.
 - `extra_float_digits` set by `set_config` in a `SELECT` list applies from the

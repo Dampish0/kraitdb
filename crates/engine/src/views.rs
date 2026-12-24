@@ -636,6 +636,7 @@ impl Engine {
         tx.catalog_delete(table.oid)?;
         tx.drop_relation(table.oid)?;
         self.forget_statistics(table.oid,&index_ids)?;
+        self.forget_access_method(table.oid)?;
         Ok(())
     }
 }

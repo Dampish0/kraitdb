@@ -20,7 +20,7 @@ impl Engine {
             // extension's, and none shares a name and method with another.
             "pg_opclass_is_visible" => self.listed("pg_opclass", oid),
             "pg_opfamily_is_visible" => self.listed("pg_opfamily", oid),
-            // There are no rows in pg_conversion.
+            "pg_conversion_is_visible" => if builtin_rows::has_conversion(oid) { Value::Bool(true) } else { Value::Null },
             _ => Value::Null,
         }
     }
@@ -35,7 +35,9 @@ impl Engine {
     fn operator_visible(&self, oid: u32) -> Option<bool> {
         let Some(o) = self.objects.operators.get(&oid) else {
             let prefix = format!("{}|", oid);
-            return syscat::opclasses::OPERATORS.lines().any(|l| l.starts_with(&prefix)).then_some(true);
+            let listed = builtin_rows::has_operator(oid)
+                || syscat::opclasses::OPERATORS.lines().any(|l| l.starts_with(&prefix));
+            return listed.then_some(true);
         };
         let (left, right) = (operators::sig(&o.def.left), operators::sig(&o.def.right));
         // The first schema on the path with this name and these arguments.
@@ -47,7 +49,7 @@ impl Engine {
 }
 
 fn builtin_operator(name: &str, left: u32, right: u32) -> bool {
-    syscat::opclasses::OPERATORS.lines().any(|line| {
+    builtin_rows::operator_named(name, left, right) || syscat::opclasses::OPERATORS.lines().any(|line| {
         let mut parts = line.split('|').skip(1);
         let number = |p: Option<&str>| p.and_then(|n| n.parse::<u32>().ok());
         parts.next() == Some(name) && number(parts.next()) == Some(left) && number(parts.next()) == Some(right)

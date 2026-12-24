@@ -1319,3 +1319,102 @@ T [('pg_advisory_unlock_all', False, 0, 2278, 4, -1, 0)]
 D 000100000000
 C 53454c454354203100
 Z 49
+-- latin1 session
+C 53455400
+S 636c69656e745f656e636f64696e67004c4154494e3100
+Z 49
+-- latin1 table
+C 435245415445205441424c4500
+C 494e534552542030203100
+Z 49
+-- latin1 rows
+T [('\\xe9', True, 1, 25, -1, -1, 0), ('length', False, 0, 23, 4, -1, 0), ('octet_length', False, 0, 23, 4, -1, 0), ('convert_to', False, 0, 17, -1, -1, 0)]
+D 000400000003e974e9000000013300000001350000000c5c7863336139373463336139
+C 53454c454354203100
+Z 49
+-- latin1 notice and error
+N {'S': 'NOTICE', 'C': '00000', 'M': 'table "\\xe9" does not exist, skipping'}
+C 44524f50205441424c4500
+E {'S': 'ERROR', 'C': 'P0001', 'M': '\\xfc', 'D': '\\xf6', 'W': 'PL/pgSQL function inline_code_block line 1 at RAISE'}
+Z 49
+-- latin1 untranslatable row
+C 494e534552542030203100
+T [('t', True, 1, 25, -1, -1, 0)]
+D 000100000003e974e9
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable rows after a row
+T [('chr', False, 0, 25, -1, -1, 0)]
+D 000100000001e9
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable name
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable notice
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable error
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 zero byte
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "LATIN1": 0x00', 'W': 'unnamed portal parameter $1'}
+Z 49
+-- latin1 text parameter
+1
+2
+T [('text', False, 0, 25, -1, -1, 0), ('length', False, 0, 23, 4, -1, 0), ('?column?', False, 0, 25, -1, -1, 0)]
+D 000300000002e9ff000000013200000001e9
+C 53454c454354203100
+Z 49
+-- latin1 binary parameters
+1
+2
+D 000400000001e900000019000000010000000000000019000000010000000100000001e9000000040122e92200000001e9
+C 53454c454354203100
+Z 49
+-- latin1 untranslatable binary
+1
+2
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 described
+1
+t 0000
+T [('\\xe9', True, 1, 25, -1, -1, 0)]
+Z 49
+-- latin1 notification
+C 4c495354454e00
+T [('pg_notify', False, 0, 2278, 4, -1, 0)]
+D 000100000000
+C 53454c454354203100
+A self 'proto_ch' '\\xe9'
+Z 49
+-- latin1 copy out
+H 0000010000
+d 740a
+d e974e90a
+c
+C 434f5059203100
+Z 49
+-- latin1 copy delete
+C 44454c455445203000
+Z 49
+-- latin1 copy in
+G 0000010000
+C 434f5059203100
+Z 49
+-- latin1 copy back
+H 0000010000
+d e974e90a
+d fcfe0a
+c
+C 434f5059203200
+Z 49
+-- latin1 cleanup
+C 44524f50205441424c4500
+C 554e4c495354454e00
+C 524553455400
+S 636c69656e745f656e636f64696e67005554463800
+Z 49

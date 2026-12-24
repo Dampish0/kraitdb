@@ -1,0 +1,342 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop table if exists dxt_t, dxt_u cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+drop extension if exists citext, pg_trgm cascade;
+--
+notice: NOTICE 00000 extension "citext" does not exist, skipping
+notice: NOTICE 00000 extension "pg_trgm" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #3 (line 5)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #4 (line 6)
+create extension pg_trgm;
+--
+tag: CREATE EXTENSION
+
+=== #5 (line 7)
+create table dxt_t (id int primary key, name citext, plain text, score real default similarity('a', 'b'),
+  check (similarity(plain, 'x') >= 0));
+--
+tag: CREATE TABLE
+
+=== #6 (line 9)
+create view dxt_v as select name from dxt_t;
+--
+tag: CREATE VIEW
+
+=== #7 (line 10)
+create view dxt_w as select * from dxt_v;
+--
+tag: CREATE VIEW
+
+=== #8 (line 11)
+create index dxt_i on dxt_t using gin (plain gin_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #9 (line 12)
+create table dxt_u (a int, b citext primary key);
+--
+tag: CREATE TABLE
+
+=== #10 (line 13)
+create function dxt_f(x citext) returns int language sql as 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 14)
+insert into dxt_t (id, name, plain) values (1, 'A', 'x');
+--
+tag: INSERT 0 1
+
+=== #12 (line 16)
+drop extension citext;
+--
+ERROR 2BP01 cannot drop extension citext because other objects depend on it
+
+=== #13 (line 17)
+drop extension pg_trgm;
+--
+ERROR 2BP01 cannot drop extension pg_trgm because other objects depend on it
+
+=== #14 (line 18)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #15 (line 19)
+drop extension pg_trgm cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP EXTENSION
+transaction status: T
+
+=== #16 (line 20)
+select indexname from pg_indexes where tablename = 'dxt_t' order by 1;
+--
+columns: indexname (name 19)
+row: dxt_t_pkey
+tag: SELECT 1
+transaction status: T
+
+=== #17 (line 21)
+select column_name, column_default from information_schema.columns where table_name = 'dxt_t' order by ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043)
+row: id | NULL
+row: name | NULL
+row: plain | NULL
+row: score | NULL
+tag: SELECT 4
+transaction status: T
+
+=== #18 (line 22)
+select count(*) from pg_constraint where conrelid = 'dxt_t'::regclass and contype = 'c';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #19 (line 23)
+rollback;
+--
+tag: ROLLBACK
+
+=== #20 (line 24)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP EXTENSION
+
+=== #21 (line 25)
+select column_name from information_schema.columns where table_name in ('dxt_t', 'dxt_u') order by table_name, ordinal_position;
+--
+columns: column_name (name 19)
+row: id
+row: plain
+row: score
+row: a
+tag: SELECT 4
+
+=== #22 (line 26)
+select count(*) from pg_class where relname in ('dxt_v', 'dxt_w', 'dxt_u_pkey');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #23 (line 27)
+select count(*) from pg_proc where proname = 'dxt_f';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #24 (line 28)
+select * from dxt_t;
+--
+columns: id (int4 23) | plain (text 25) | score (float4 700)
+row: 1 | x | 0
+tag: SELECT 1
+
+=== #25 (line 29)
+drop extension citext;
+--
+ERROR 42704 extension "citext" does not exist
+
+=== #26 (line 30)
+drop extension if exists citext cascade;
+--
+notice: NOTICE 00000 extension "citext" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #27 (line 31)
+drop extension pg_trgm cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP EXTENSION
+
+=== #28 (line 32)
+select * from dxt_t;
+--
+columns: id (int4 23) | plain (text 25) | score (float4 700)
+row: 1 | x | 0
+tag: SELECT 1
+
+=== #29 (line 35)
+drop schema if exists "Dxs" cascade;
+--
+notice: NOTICE 00000 schema "Dxs" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #30 (line 36)
+create schema "Dxs";
+--
+tag: CREATE SCHEMA
+
+=== #31 (line 37)
+create type "Dxs"."My Enum" as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #32 (line 38)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #33 (line 39)
+create function "Dxs"."Odd Name"(x citext, y "Dxs"."My Enum") returns int language sql as 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #34 (line 40)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to function "Dxs"."Odd Name"(citext,"Dxs"."My Enum")
+tag: DROP EXTENSION
+
+=== #35 (line 41)
+select count(*) from pg_proc where proname in ('Odd Name', 'dxt_p');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #36 (line 42)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #37 (line 43)
+create procedure dxt_p(x citext[], y "Dxs"."My Enum") language sql as 'select 1';
+--
+tag: CREATE PROCEDURE
+
+=== #38 (line 44)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to function dxt_p(citext[],"Dxs"."My Enum")
+tag: DROP EXTENSION
+
+=== #39 (line 45)
+select count(*) from pg_proc where proname in ('Odd Name', 'dxt_p');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #40 (line 46)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #41 (line 47)
+create domain "Dxs"."D om" as citext;
+--
+tag: CREATE DOMAIN
+
+=== #42 (line 48)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to type "Dxs"."D om"
+tag: DROP EXTENSION
+
+=== #43 (line 49)
+select count(*) from pg_type where typname = 'D om';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #44 (line 50)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #45 (line 51)
+create type "Dxs"."C t" as ("F 1" citext, g int);
+--
+tag: CREATE TYPE
+
+=== #46 (line 52)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to column F 1 of composite type "Dxs"."C t"
+tag: DROP EXTENSION
+
+=== #47 (line 53)
+select attname from pg_attribute a join pg_type t on t.typrelid = a.attrelid where t.typname = 'C t' and attnum > 0 and not attisdropped;
+--
+columns: attname (name 19)
+row: g
+tag: SELECT 1
+
+=== #48 (line 54)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #49 (line 55)
+create table "Dxs"."T b" (id int, "C 1" citext);
+--
+tag: CREATE TABLE
+
+=== #50 (line 56)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to column C 1 of table "Dxs"."T b"
+tag: DROP EXTENSION
+
+=== #51 (line 57)
+select attname from pg_attribute where attrelid = '"Dxs"."T b"'::regclass and attnum > 0 and not attisdropped;
+--
+columns: attname (name 19)
+row: id
+tag: SELECT 1
+
+=== #52 (line 58)
+create extension citext;
+--
+tag: CREATE EXTENSION
+
+=== #53 (line 59)
+create view "Dxs"."V w" as select 'a'::citext as c;
+--
+tag: CREATE VIEW
+
+=== #54 (line 60)
+drop extension citext cascade;
+--
+notice: NOTICE 00000 drop cascades to view "Dxs"."V w"
+tag: DROP EXTENSION
+
+=== #55 (line 61)
+select count(*) from pg_views where viewname = 'V w';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #56 (line 62)
+drop schema "Dxs" cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #57 (line 65)
+drop table dxt_t, dxt_u;
+--
+tag: DROP TABLE

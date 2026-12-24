@@ -653,16 +653,15 @@ impl<'a> Parser<'a> {
     /// What follows the partitioning of a table: `USING heap`,
     /// `WITH (...)`, `WITHOUT OIDS`.
     pub(super) fn table_parameters(&mut self) -> Result<Vec<(String,String)>,SqlError> {
-        if self.eat_kw("using") {
-            let method = self.col_id()?.name;
-            if method != "heap" { return Err(SqlError::new("42704",format!("access method \"{}\" does not exist",method))); }
-        }
+        let using = if self.eat_kw("using") { Some(self.col_id()?.name) } else { None };
+        let mut parameters = Vec::new();
         if self.is_kw("without") && self.is_kw_n(1,"oids") {
             self.bump(); self.bump();
         } else if self.eat_kw("with") {
-            return self.parameters();
+            parameters = self.parameters()?;
         }
-        Ok(Vec::new())
+        parameters.extend(using.map(|method| (crate::ACCESS_METHOD.to_string(),method)));
+        Ok(parameters)
     }
 
     /// `LIKE source {INCLUDING | EXCLUDING} ...`.

@@ -107,7 +107,8 @@ pub(super) fn heap(options: &[(String,String)]) -> Result<Vec<(String,String)>,S
     distinct(options,true)?;
     let mut kept = Vec::new();
     for (name,value) in options {
-        if name == "oids" {
+        if name == access_methods::CLAUSE {
+        } else if name == "oids" {
             if boolean(name,value)? { return Err(SqlError::new("0A000","tables declared WITH OIDS are not supported".to_string())); }
         } else if let Some(rest) = name.strip_prefix("toast.") { heap_option(rest,value,true)?; }
         else {

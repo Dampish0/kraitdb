@@ -191,6 +191,21 @@ refused.
 WITH FUNCTION, WITHOUT FUNCTION and WITH INOUT, explicit, AS ASSIGNMENT or
 AS IMPLICIT, where one of the two types is a user type.
 
+## Access methods
+
+A superuser can give heap another name with `CREATE ACCESS METHOD name TYPE
+TABLE HANDLER heap_tableam_handler` and use it in `CREATE TABLE ... USING`,
+`CREATE TABLE AS` and `CREATE MATERIALIZED VIEW`. Such a table is an ordinary
+heap table; only `pg_class.relam` shows the name. `TYPE INDEX` with a built-in
+handler is recorded in `pg_am` too. `DROP ACCESS METHOD` refuses with `2BP01`
+while tables use the method; `CASCADE` drops them.
+
+Differences from PostgreSQL: an index method made this way can't build an
+index, `ALTER TABLE ... SET ACCESS METHOD` is missing,
+`default_table_access_method` accepts only `heap` (so a dump of such tables
+reports an error on restore and makes them heap tables), and `pg_depend` has
+no row for a table's access method.
+
 ## Reproduction
 
 The six original object recordings contain 632 statements.

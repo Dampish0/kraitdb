@@ -149,14 +149,25 @@ pub(super) fn vector_text(v: &Value) -> Option<String> {
     None
 }
 
+/// The `pg_proc` line of each built-in function that the catalog lists.
+pub(super) fn proc_lines() -> impl Iterator<Item = &'static str> {
+    metadata::PROCS.lines().chain(builtin_objects::procs())
+}
+
+/// The line of a built-in function that the catalog lists.
+pub(super) fn proc_line(oid: u32) -> Option<&'static str> {
+    let key = oid.to_string();
+    proc_lines().find(|line| line.split('|').next() == Some(key.as_str()))
+}
+
 fn procs(rows: &mut Rows) {
-    for line in metadata::PROCS.lines() {
-        let f: Vec<_> = line.split('|').collect();
+    for line in proc_lines() {
+        let f: Vec<_> = line.splitn(9, '|').collect();
         if let [oid,name,args,ret,kind,vol,strict,set,src] = f.as_slice() {
             rows.push(&[("oid",id(int(oid))),("proname",text(name)),("pronamespace",id(11)),("proowner",id(10)),
                 ("proargtypes",vector(Type::Int8,args)),("pronargs",num(args.split_whitespace().count())),("prorettype",id(int(ret))),
                 ("prokind",text(kind)),("provolatile",text(vol)),("proisstrict",B(*strict=="t")),("proretset",B(*set=="t")),
-                ("prosrc",text(src)),("prolang",id(12)),("provariadic",id(0)),("pronargdefaults",I(0))]);
+                ("prosrc",text(src)),("prolang",id(if src.starts_with("select ") { 14 } else { 12 })),("provariadic",id(0)),("pronargdefaults",I(0))]);
         }
     }
 }
@@ -180,8 +191,9 @@ impl Engine {
             "pg_largeobject" | "pg_largeobject_metadata" => for row in self.large_rows(name=="pg_largeobject")? {
                 rows.push(&row);
             }
-            "pg_operator" => self.operator_rows(&mut rows)?,
-            "pg_cast" => self.cast_rows(&mut rows)?,
+            "pg_operator" => { builtin_rows::operators(&mut rows); self.operator_rows(&mut rows)?; }
+            "pg_cast" => { builtin_rows::casts(&mut rows); self.cast_rows(&mut rows)?; }
+            "pg_conversion" => builtin_rows::conversions(&mut rows),
             "pg_depend" => { self.depend_rows(&mut rows)?; return Ok(rows.rows); }
             "pg_rewrite" => self.rewrite_rows(&mut rows),
             "pg_event_trigger" => self.event_trigger_rows(&mut rows),
@@ -198,8 +210,11 @@ impl Engine {
                     ("rngcollation",id(0)),("rngsubopc",id(opc)),
                     ("rngcanonical",id(canonical)),("rngsubdiff",id(diff))]);
             }
-            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => for row in methods::catalog(name,self.class_extensions()).unwrap_or_default() {
-                rows.push(&row);
+            "pg_am"|"pg_opclass"|"pg_opfamily"|"pg_amop"|"pg_amproc" => {
+                if name == "pg_am" { self.access_method_rows(&mut rows); }
+                for row in methods::catalog(name,self.class_extensions()).unwrap_or_default() {
+                    rows.push(&row);
+                }
             }
             "pg_collation" => self.collation_rows(&mut rows),
             "pg_roles"|"pg_authid"|"pg_shadow"|"pg_user"|"pg_db_role_setting" => {
@@ -271,6 +286,7 @@ impl Engine {
             "pg_tablespace" => for (oid,name) in [(1663u32,"pg_default"),(1664,"pg_global")] {
                 rows.push(&[("oid",id(oid)),("spcname",text(name)),("spcowner",id(10)),("spcacl",N),("spcoptions",N)]);
             }
+            "pg_stat_io" => stat_io::rows(&mut rows),
             "pg_stat_database" => {
                 let sessions = self.replication.as_ref().map_or_else(Vec::new,|n| n.sessions.list());
                 let mut all = vec![(0u32,N)];

@@ -33,7 +33,8 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
                 None if t.part.key.is_some() => "p",
                 None => layout(t.oid).map_or("r",|v| v.0),
             };
-            (t.oid,t.name.as_str(),kind,t.columns.len(),if matches!(kind,"r"|"m") { 2 } else { 0 })
+            let method = match kind { "r" | "m" => db.table_method(t.oid), "p" => db.named_method(t.oid), _ => 0 };
+            (t.oid,t.name.as_str(),kind,t.columns.len(),method)
         }
     };
     // ANALYZE and VACUUM leave the row count; an index shares its table's count.

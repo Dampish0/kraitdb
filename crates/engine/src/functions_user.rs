@@ -96,6 +96,7 @@ pub(super) struct Catalog {
     pub(super) aggregates: BTreeMap<u32, Arc<aggregates::Aggregate>>,
     pub(super) operators: BTreeMap<u32, Arc<operators::Operator>>,
     pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
+    pub(super) access_methods: access_methods::AccessMethods,
     pub(super) collations: BTreeMap<u32, collations::Collation>,
     pub(super) events: event_triggers::EventTriggers,
     pub(super) rules: crate::rules::Rules,
@@ -150,6 +151,7 @@ impl Catalog {
         if aggregates::load(self,oid,bytes)? { return Ok(true); }
         if operators::load(self,oid,bytes)? { return Ok(true); }
         if casts::load(self,oid,bytes)? { return Ok(true); }
+        if access_methods::load(&mut self.access_methods,oid,bytes)? { return Ok(true); }
         if collations::load(self,oid,bytes)? { return Ok(true); }
         if event_triggers::load(&mut self.events,oid,bytes)? { return Ok(true); }
         if statistics_objects::load(&mut self.extended,oid,bytes)? { return Ok(true); }
@@ -587,6 +589,15 @@ impl Engine {
         found.finish(cascade,root.as_deref(),&mut result)?;
         for id in ids { self.delete_function(id)?; }
         Ok(result)
+    }
+
+    /// Drops a routine, if it's still there, with what depends on it.
+    pub(super) fn cascade_routine(&mut self, id: u32) -> Result<(),SqlError> {
+        if !self.objects.functions.contains_key(&id) { return Ok(()); }
+        let ids = [id];
+        let gone = sequence::Gone { objects: ids.iter().copied().collect(),column: None };
+        self.drop_dependents(&ids,&gone,true,&mut views::Cascade::default())?;
+        self.delete_function(id)
     }
 
     pub(super) fn delete_function(&mut self, id: u32) -> Result<(),SqlError> {

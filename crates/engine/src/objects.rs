@@ -12,6 +12,8 @@ pub(super) fn command_name(command: &ObjectCommand) -> &'static str {
         ObjectCommand::CreateOperator(_) => "CREATE OPERATOR",
         ObjectCommand::DropOperator(..) => "DROP OPERATOR",
         ObjectCommand::AlterOperator(..) => "ALTER OPERATOR",
+        ObjectCommand::CreateAccessMethod(..) => "CREATE ACCESS METHOD",
+        ObjectCommand::DropAccessMethod(..) => "DROP ACCESS METHOD",
         ObjectCommand::CreateCast(_) => "CREATE CAST",
         ObjectCommand::DropCast(..) => "DROP CAST",
         ObjectCommand::Collation(CollationCommand::Create { .. }) => "CREATE COLLATION",
@@ -33,6 +35,9 @@ impl Engine {
             ObjectCommand::CreateOperator(def) => self.create_operator(*def),
             ObjectCommand::DropOperator(missing, list, cascade) => self.drop_operator(missing, list, cascade),
             ObjectCommand::AlterOperator(target, change) => self.alter_operator(target, change),
+            ObjectCommand::CreateAccessMethod(name, index, handler) =>
+                self.create_access_method(name, index, &handler.replace('\0', ".")),
+            ObjectCommand::DropAccessMethod(missing, name, cascade) => self.drop_access_method(missing, &name, cascade),
             ObjectCommand::CreateCast(def) => self.create_cast(*def),
             ObjectCommand::DropCast(missing, types) => self.drop_cast(missing, types.0, types.1),
             ObjectCommand::Collation(command) => self.collation_command(command),
