@@ -91,7 +91,8 @@ impl Scope {
         let mut columns = Vec::new();
         for (i, c) in t.columns.iter().enumerate() {
             let seen = if r.known.is_empty() { c.name.clone() } else { r.known.get(i).map_or_else(|| UNSEEN.to_string(), |n| n.clone()) };
-            columns.push(Slot { wire: None,
+            let wire = crate::builtin_domains::column_wire(c.domain,c.ty);
+            columns.push(Slot { wire,
                 name: seen, table: name.clone(), ty: c.ty, typmod: c.typmod(),
                 origin: Some((t.oid, column_number(i))),
             });

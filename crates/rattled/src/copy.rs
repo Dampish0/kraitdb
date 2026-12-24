@@ -117,9 +117,10 @@ impl Input<'_, '_> {
             return Err(bad(&format!("missing data for column \"{}\"", name)).into());
         }
         let mut row = Vec::new();
-        for ((name, ty), field) in columns.iter().zip(&values) {
+        for (i, ((name, ty), field)) in columns.iter().zip(&values).enumerate() {
             row.push(match field {
                 None => Value::Null,
+                Some(value) if self.target.unparsed(i) => Value::Text(value.to_string()),
                 Some(value) => match types::parse_in(*ty, &value, self.batch.settings.clock()?) {
                     Ok(v) => v,
                     Err(error) => {

@@ -43,8 +43,14 @@ fn assign(spi: &impl Spi, v: &mut Var, from: Type, value: &Value) -> Result<()> 
         return Err(err("22004", &format!("null value cannot be assigned to variable \"{}\" declared NOT NULL", v.name)));
     }
     if v.fields.is_some() { return spi.assign_row(v,from,value); }
-    let assigned = spi.coerce(value,from,v.ty,v.modifier)?;
-    if v.domain != 0 { spi.domain(v.domain,&assigned)?; }
+    let assigned = match if v.domain != 0 { spi.input(v.domain,v.ty.element().is_some(),value)? } else { None } {
+        Some(converted) => converted,
+        None => {
+            let coerced = spi.coerce(value,from,v.ty,v.modifier)?;
+            if v.domain != 0 { spi.domain(v.domain,&coerced)?; }
+            coerced
+        }
+    };
     v.value = assigned;
     Ok(())
 }

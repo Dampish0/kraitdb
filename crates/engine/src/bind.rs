@@ -254,12 +254,13 @@ fn explicit_cast(from: Type, to: Type) -> bool {
 
 /// A value of an object-name type such as `regclass`, which is held as a
 /// number, turned to its text. Any other value stays as it is.
-fn named(b: Bound) -> Bound {
+pub(crate) fn named(b: Bound) -> Bound {
     let wire = match &b.kind { Kind::WireColumn(_, oid) => Some(*oid), _ => crate::builtin::wire(&b).map(|w| w.0) };
     match wire {
-        Some(oid @ (24 | 2202 | 2204 | 2205 | 2206 | 4089 | 4096)) if b.ty == Type::Int8 => {
+        Some(oid) if (oid == 2204 || crate::builtin_domains::is_wire(oid)) && b.ty.element().unwrap_or(b.ty) == Type::Int8 => {
             let pos = b.pos;
-            Bound::new(Kind::Call(format!("regout_{}", oid), vec![b]), Type::Text, pos)
+            let ty = if b.ty.element().is_some() { Type::Text.array() } else { Type::Text };
+            Bound::new(Kind::Call(format!("regout_{}", oid), vec![b]), ty, pos)
         }
         _ => b,
     }
@@ -452,6 +453,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
                 return (inner, strength);
             }
             let name = match lookup_type(&type_name.name) {
+                _ if crate::builtin_domains::lookup(&type_name.name).is_some() => String::from(crate::builtin_domains::lookup(&type_name.name)
+                    .and_then(|(id,_)| crate::builtin_domains::label(id)).unwrap_or_default()),
                 Ok(Some(ty)) => String::from(ty.element().unwrap_or(ty).internal_name()),
                 _ => crate::builtin::object(&type_name.name).map_or_else(|| type_name.name.clone(),|n| n.name),
             };
@@ -811,7 +814,12 @@ impl<'a> Binder<'a> {
                 if let Some((ty,_)) = crate::builtin::cast_alias(&type_name.name) {
                     let mut arg = self.bind(operand)?;
                     if let Some(db)=self.engine {
-                        if type_name.name.starts_with("reg") { db.stored_literal(&type_name.name,operand,&mut arg)?; }
+                        if type_name.name.starts_with("reg") && !type_name.name.ends_with("[]") { db.stored_literal(&type_name.name,operand,&mut arg)?; }
+                    }
+                    if let Some((id,array)) = crate::builtin_domains::lookup(&type_name.name) {
+                        let from = arg.ty;
+                        return self.builtin_coerce(arg,id,array,true)?.ok_or_else(|| SqlError::at(codes::CANNOT_COERCE,
+                            format!("cannot cast type {} to {}", from.name(), type_name.name), at));
                     }
                     return Ok(Bound::new(Kind::Call(format!("cast_{}",type_name.name),vec![arg]),ty,pos));
                 }
@@ -1259,14 +1267,20 @@ impl<'a> Binder<'a> {
     /// Converts a value for a column in `INSERT` or `UPDATE`.
     pub fn assign(&mut self, b: Bound, column: &ColumnDef) -> Result<Bound, SqlError> {
         let (from, pos) = (b.ty, b.pos);
-        match self.try_coerce(b, column.ty, column.max_length, Coercion::Assignment, pos)? {
+        let coerced = if crate::builtin_domains::is(column.domain) {
+            self.builtin_coerce(b, column.domain, column.ty.element().is_some(), false)?
+        } else {
+            self.try_coerce(b, column.ty, column.max_length, Coercion::Assignment, pos)?
+        };
+        match coerced {
             Some(b) => Ok(b),
             None => Err(SqlError::at(
                 codes::DATATYPE_MISMATCH,
                 format!(
                     "column \"{}\" is of type {} but expression is of type {}",
                     column.name,
-                    column.ty.name(),
+                    crate::builtin_domains::full_label(column.domain, column.ty.element().is_some())
+                        .unwrap_or_else(|| column.ty.name().to_string()),
                     from.name()
                 ),
                 pos,
@@ -1502,6 +1516,14 @@ impl<'a> Binder<'a> {
         if matches!(l.ty, Json | JsonPath) || matches!(r.ty, Json | JsonPath) {
             return Err(not_exist_operator(l.ty,symbol,r.ty,at));
         }
+        // A literal beside an `oid`, `name` or `reg*` value is read as one.
+        let (l, r) = if r.ty == Unknown {
+            let r = self.beside(&l, r)?;
+            (l, r)
+        } else if l.ty == Unknown {
+            let l = self.beside(&r, l)?;
+            (l, r)
+        } else { (l, r) };
         match (l.ty, r.ty) {
             (Unknown, Unknown) => {
                 let l = self.coerce_implicit(l, Text)?;
@@ -1933,7 +1955,16 @@ impl<'a> Binder<'a> {
                     self.aggregates.len().saturating_sub(1)
                 }
             };
-            return Ok(Bound::new(Kind::Agg(index), ty, pos));
+            let value = Bound::new(Kind::Agg(index), ty, pos);
+            // `max(oid)` is an `oid`, and `array_agg(name)` a `name[]`.
+            let argument = self.aggregates.get(index).and_then(|a| a.arg.as_ref()).and_then(|a| a.wire())
+                .and_then(crate::builtin_domains::of_wire);
+            return match (name,argument) {
+                // The `reg*` types have only `oid`'s.
+                ("min"|"max",Some((id,false))) if id != 19 => Ok(self.builtin_coerce(value,26,false,true)?.ok_or_else(crate::scalar::bad)?),
+                ("array_agg",Some((id,false))) => Ok(self.builtin_coerce(value,id,true,true)?.ok_or_else(crate::scalar::bad)?),
+                _ => Ok(value),
+            };
         }
         if distinct {
             return Err(SqlError::at("42809", format!("DISTINCT specified, but {} is not an aggregate function", name), at));

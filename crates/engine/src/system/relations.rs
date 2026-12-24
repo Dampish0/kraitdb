@@ -64,13 +64,17 @@ pub(crate) fn declared_type(db: &Engine,c: &ColumnDef) -> u32 { declared(db,c.ty
 /// The OID of a type or, if it is written as one, of the domain or its array.
 pub(crate) fn declared(db: &Engine,ty: Type,domain: u32) -> u32 {
     if domain == 0 { return ty.oid(); }
+    if builtin_domains::is(domain) { return builtin_domains::wire_oid(domain,ty.element().is_some()); }
     let array = ty.element().is_some() && db.domain_chain(domain).first().map_or(false,|(_,_,d)| d.ty.element().is_none());
     domain.saturating_add(u32::from(array))
 }
 
 pub(crate) fn attribute(db: &Engine,rows: &mut Rows,oid: u32,n: usize,c: &ColumnDef,index: bool,lineage: (usize,bool)) {
     let at = n.saturating_add(1);
-    let (ty,len) = wire(oid,column_number(n)).unwrap_or_else(|| (declared_type(db,c),c.ty.size()));
+    let (ty,len) = wire(oid,column_number(n)).unwrap_or_else(|| {
+        let ty = declared_type(db,c);
+        (ty,if builtin_domains::is_wire(ty) { builtin_domains::size(ty) } else { c.ty.size() })
+    });
     let len = if matches!(db.objects.types.get(&ty).map(|t| &t.kind),Some(named::Data::Enum(_))) { 4 } else { len };
     let align = match len { 1 => "c", 2 => "s", 8 => "d", _ => "i" };
     let storage = match c.physical.storage {
@@ -199,7 +203,9 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
         fields.extend([
             ("column_name",text(&c.name)),("ordinal_position",num(n.saturating_add(1))),
             ("column_default",default_sql(db,t,n,c,false).map(Value::Text).unwrap_or(N)),("is_nullable",yn(!c.not_null)),
-            ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else if added(c.ty) {"USER-DEFINED"} else {c.ty.name()})),("udt_name",text(c.ty.internal_name())),
+            ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else if added(c.ty) {"USER-DEFINED"} else {builtin_domains::label(c.domain).unwrap_or_else(|| c.ty.name())})),
+            ("udt_name",text(&builtin_domains::label(c.domain).map_or_else(|| c.ty.internal_name().to_string(),
+                |n| if c.ty.element().is_some() { format!("_{}",n) } else { n.to_string() }))),
             ("udt_schema",text(if added(c.ty.element().unwrap_or(c.ty)) {"public"} else {"pg_catalog"})),
             ("datetime_precision",seconds),("interval_type",interval_type),
             ("character_maximum_length",len.map(num).unwrap_or(N)),

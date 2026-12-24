@@ -91,9 +91,10 @@ impl Engine {
                     rows.push(&[("specific_catalog",text(db)),("specific_schema",text(schema)),("specific_name",text(&specific)),
                         ("ordinal_position",num(i.saturating_add(1))),("parameter_mode",text(mode)),("is_result",yn(false)),
                         ("as_locator",yn(false)),("parameter_name",if name.is_empty() {N} else {text(name)}),
-                        ("data_type",text(if ty.element().is_some() {"ARRAY"} else if udt.is_some() {"USER-DEFINED"} else {ty.name()})),
+                        ("data_type",text(if ty.element().is_some() {"ARRAY"} else if udt.is_some() {"USER-DEFINED"}
+                            else {builtin_domains::label(declared.domain).unwrap_or_else(|| ty.name())})),
                         ("udt_catalog",text(db)),("udt_schema",text(udt.as_ref().map_or("pg_catalog",|u| &u.0))),
-                        ("udt_name",text(udt.as_ref().map_or(ty.internal_name(),|u| &u.1))),
+                        ("udt_name",text(&udt.as_ref().map_or_else(|| internal(*ty,declared.domain),|u| u.1.clone()))),
                         ("dtd_identifier",text(&i.saturating_add(1).to_string())),
                         ("parameter_default",if default.is_empty() {N} else {text(default)})]);
                 }
@@ -105,8 +106,10 @@ impl Engine {
                 let ty = match &user {
                     Some((_,name)) if name.starts_with('_') => "ARRAY".to_string(),
                     Some(_) => "USER-DEFINED".to_string(),
-                    None => builtin::format_type(ret,None).unwrap_or_default(),
+                    None => builtin::format_type(f.results.first().filter(|d| builtin_domains::is(d.domain))
+                        .map_or(ret,|d| builtin_domains::wire_oid(d.domain,d.array)),None).unwrap_or_default(),
                 };
+                let ret = f.results.first().filter(|d| builtin_domains::is(d.domain)).map_or(ret,|d| builtin_domains::wire_oid(d.domain,d.array));
                 let (udt_schema,udt) = user.clone().unwrap_or_else(|| ("pg_catalog".to_string(),
                     metadata::TYPES.lines().find(|line| line.split('|').next().and_then(|n| n.parse::<u32>().ok())==Some(ret))
                         .and_then(|line| line.split('|').nth(1)).unwrap_or("").to_string()));
@@ -242,5 +245,14 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+/// The `udt_name` of a built-in type, `oid` or `_oid` for one held as another.
+fn internal(ty: Type,domain: u32) -> String {
+    match builtin_domains::label(domain) {
+        Some(name) if ty.element().is_some() => format!("_{}",name),
+        Some(name) => name.to_string(),
+        None => ty.internal_name().to_string(),
     }
 }

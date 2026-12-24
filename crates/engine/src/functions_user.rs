@@ -791,18 +791,38 @@ impl Engine {
             &concrete
         } else { f.as_ref() };
         let (args,order) = self.in_order(binder,f,args,&order,procedure)?;
+        // A literal for an `oid` or `reg*` parameter is read as one.
+        let mut converted = Vec::new();
+        let mut parameters = f.args.iter().filter(|a| procedure || a.mode != "out");
+        for b in args {
+            let (id,array) = parameters.next().filter(|a| a.mode != "variadic").map_or((0,false),|a| (a.declared.domain,a.ty.element().is_some()));
+            converted.push(match b.ty.element().unwrap_or(b.ty) {
+                Type::Unknown | Type::Int2 | Type::Int4 if builtin_domains::is(id) => {
+                    binder.builtin_coerce(b.clone(),id,array,false)?.unwrap_or(b)
+                }
+                _ => b,
+            });
+        }
+        let args = converted;
         self.check_constants(f,&args,&types,procedure)?;
         let pin = literals::Pin { oid,result: result_type(f),arguments: types,pack,order };
         self.note_call(at,&pin);
         // The arguments are in the order of the parameters already.
         let call = binder.pinned_call(&literals::Pin { order: Vec::new(),..pin },args,at)?;
         self.record_binding(oid,true)?;
+        // A function that returns an `oid` or the like shows as one.
+        let result = f.results.first().filter(|_| f.results.len() == 1 && !procedure).map_or(0,|d| d.domain);
+        let wrapped = builtin_domains::is(result) && !self.objects.aggregates.contains_key(&oid) && !self.returns_set(&call);
         if !self.defining_view.get() {
             let aggregate = self.objects.aggregates.contains_key(&oid);
             self.require(oid,if f.procedure {"procedure"} else {"function"},&f.name,"execute").map_err(|mut e| {
                 if aggregate { e.message = e.message.replacen("function","aggregate",1); }
                 e
             })?;
+        }
+        if wrapped {
+            let array = call.ty.element().is_some();
+            return binder.builtin_coerce(call,result,array,true)?.ok_or_else(invalid);
         }
         Ok(call)
     }
@@ -819,7 +839,7 @@ impl Engine {
                         .with_detail(format!("Input has too {} columns.",detail)));
                 }
             }
-            if a.declared.domain != 0 && b.ty == Type::Unknown {
+            if a.declared.domain != 0 && !builtin_domains::is(a.declared.domain) && b.ty == Type::Unknown {
                 if let Kind::Const(v @ Value::Text(_)) = &b.kind {
                     let value = self.converted(v,Type::Unknown,*to).map_err(|e| e.or_at(b.pos))?;
                     self.check_typed(a.declared.domain,*to,&value).map_err(|e| e.or_at(b.pos))?;
@@ -845,7 +865,8 @@ impl Engine {
                     }
                 }
             }
-            return self.parameter(i.saturating_add(1),pos).map(Some);
+            let oid = self.params.as_ref().and_then(|p| p.oid(i)).unwrap_or(0);
+            return self.parameter(i.saturating_add(1),pos).map(|b| Some(builtin_domains::shown_as(b,oid)));
         }
         // A field that a record variable doesn't have, unless a FROM item of
         // that name has it.
@@ -889,8 +910,8 @@ impl Engine {
     pub(super) fn function_columns(&self, b: &Bound, alias: &str) -> Result<Vec<join::Slot>,SqlError> {
         let record = self.function_record(b);
         if !record.is_empty() {
-            return Ok(record.iter().map(|f| join::Slot { wire: None, name: f.name.clone(), table: alias.to_string(),
-                ty: f.ty, typmod: -1, origin: None }).collect());
+            return Ok(record.iter().map(|f| join::Slot { wire: builtin_domains::column_wire(f.domain,f.ty),
+                name: f.name.clone(), table: alias.to_string(), ty: f.ty, typmod: -1, origin: None }).collect());
         }
         Ok(self.called(b)?.outputs.iter().map(|(n,ty)| join::Slot { wire: None,
             name: if n.is_empty() { alias.to_string() } else { n.clone() },
@@ -1315,7 +1336,8 @@ impl Engine {
         // One parameter for each variable, so that `$n` counts them, and
         // then one for each field of those that have fields.
         for v in vars {
-            shape.push((v.name.clone(),v.ty.oid()));
+            let oid = if builtin_domains::is(v.domain) { builtin_domains::wire_oid(v.domain,v.ty.element().is_some()) } else { v.ty.oid() };
+            shape.push((v.name.clone(),oid));
             values.push(v.whole());
         }
         for v in vars {
@@ -1500,6 +1522,10 @@ impl Spi for Engine {
     fn fields(&self, ty: Type) -> Option<Vec<Var>> { self.field_vars(ty) }
 
     fn domain(&self,id: u32,v: &Value) -> Result<(),SqlError> { self.check_domain(id,v) }
+    fn input(&self,id: u32,array: bool,v: &Value) -> Result<Option<Value>,SqlError> {
+        if !builtin_domains::is(id) { return Ok(None); }
+        self.builtin_value(id,array,v).map(Some)
+    }
 
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value, SqlError> {
         let clock = self.clock()?;

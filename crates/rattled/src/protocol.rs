@@ -201,12 +201,55 @@ fn describe(out: &mut Vec<u8>, columns: &Option<Vec<Column>>, formats: &[i16]) {
     }
 }
 
+/// A binary array of `oid`, `reg*` or `name`. It's read as the array of
+/// `integer` or `text` with the same layout; an `oid` has no sign.
+fn builtin_array(element: u32, bytes: &[u8]) -> Result<Value, Failure> {
+    let name = element == 19;
+    let (header,array,held) = if name { (25u32,1009,types::Type::Text) } else { (23,1007,types::Type::Int8) };
+    let mut copy = bytes.to_vec();
+    match copy.get_mut(8..12) {
+        Some(at) if *at == element.to_be_bytes() => at.copy_from_slice(&header.to_be_bytes()),
+        _ => return Err(SqlError::new("42804", "binary data has a wrong array element type".to_string()).into()),
+    }
+    let ty = types::Type::extended(array).ok_or_else(|| SqlError::new("XX000", "no array type".to_string()))?;
+    let value = types::receive(ty, &copy)?;
+    let Value::Array(_,a) = &value else { return Ok(value); };
+    Ok(types::arrays::map(a,held,|x| match x {
+        Value::Int4(n) => Ok(Value::Int8(i64::from(*n as u32))),
+        Value::Text(s) if s.len() > 63 => Err(SqlError::new("42622", "identifier too long".to_string())),
+        other => Ok(other.clone()),
+    })?)
+}
+
+/// The binary form of an array of `oid`, `reg*` or `name`, the reverse of
+/// `builtin_array`.
+fn builtin_array_bytes(element: u32, value: &Value) -> Result<Vec<u8>, Failure> {
+    let held = if element == 19 { types::Type::Text } else { types::Type::Int4 };
+    let narrowed = match value {
+        Value::Array(_,a) => types::arrays::map(a,held,|x| Ok(match x {
+            Value::Int8(n) => Value::Int4(*n as u32 as i32),
+            other => other.clone(),
+        }))?,
+        other => other.clone(),
+    };
+    let mut bytes = types::send(&narrowed)?;
+    if let Some(at) = bytes.get_mut(8..12) { at.copy_from_slice(&element.to_be_bytes()); }
+    Ok(bytes)
+}
+
 fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
     if oid >= 16384 {
         if format == 1 { return Ok(Value::Bytea(bytes.to_vec())); }
         if format == 0 { return Ok(Value::Text(wire::binary::text(bytes)?)); }
     }
+    // The engine converts the text of an `oid` or `reg*` parameter, or of an
+    // array of them; a binary one is four bytes.
+    if let Some(array) = engine::converted_parameter(oid) {
+        if format == 0 { return Ok(Value::Text(wire::binary::text(bytes)?)); }
+        if format == 1 && !array { return Ok(Value::Text(wire::binary::receive(26, bytes)?)); }
+    }
     if format == 1 {
+        if let Some(element) = engine::element_parameter(oid) { return builtin_array(element,bytes); }
         if let Some(ty) = types::Type::extended(oid) { return Ok(types::receive(ty, bytes)?); }
     }
     let text = match format {
@@ -243,9 +286,18 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
         encoded.push(match v {
             None => None,
             Some(s) if wire::format_at(formats, i) == 1 => {
+                // A `reg*` value prints as a name and is sent as its number.
+                if let (Some(false),Some(types::Value::Int8(n))) = (engine::converted_parameter(oid),
+                    result.typed_rows.get(index).and_then(|r| r.get(i))) {
+                    encoded.push(Some((*n as u32).to_be_bytes().to_vec()));
+                    continue;
+                }
                 match result.typed_rows.get(index).and_then(|r| r.get(i)) {
                     Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => Some(types::send(v)?),
-                    _ => Some(wire::binary::send(oid,s)?),
+                    typed => match (engine::element_parameter(oid),typed) {
+                        (Some(element),Some(v)) => Some(builtin_array_bytes(element,v)?),
+                        _ => Some(wire::binary::send(oid,s)?),
+                    },
                 }
             }
             Some(s) => Some(s.as_bytes().to_vec()),

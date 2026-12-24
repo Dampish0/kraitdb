@@ -48,9 +48,11 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::TypeOf(arg) => {
             eval(engine,arg,row,aggregates)?;
-            Ok(Value::Text(match arg.wire() {
+            Ok(Value::Text(match arg.wire().or_else(|| crate::builtin::wire(arg).map(|w| w.0).filter(|&o| crate::builtin_domains::is_wire(o))) {
                 Some(2206) => "regtype".to_string(), Some(2249) => "record".to_string(),
                 Some(2287) => "record[]".to_string(),
+                Some(oid) if crate::builtin_domains::of_wire(oid).is_some() => crate::builtin_domains::of_wire(oid)
+                    .and_then(|(id,array)| crate::builtin_domains::full_label(id,array)).unwrap_or_default(),
                 _ => engine.engine.type_name(arg.ty),
             }))
         }
@@ -91,6 +93,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 // Database lookups fail at run time, which PostgreSQL reports
                 // without a position.
                 let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege" | "set_config" | "current_setting")
+                    || name.strip_prefix("cast_").map_or(false,|n| crate::builtin_domains::lookup(n).is_some())
                     || name.starts_with("pg_event_trigger_");
                 return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) });
             }

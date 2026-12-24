@@ -17,6 +17,14 @@ pub struct CopyTarget {
     pub invalid_field: Option<usize>,
 }
 
+impl CopyTarget {
+    /// Whether this field's text goes to `copy_row` as it is, because the
+    /// type's input function needs the catalog (`oid`, `regclass`).
+    pub fn unparsed(&self,field: usize) -> bool {
+        self.domains.get(field).map_or(false,|&id| builtin_domains::is(id))
+    }
+}
+
 impl Engine {
     pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
         self.known_schema(name)?;
@@ -65,11 +73,16 @@ impl Engine {
         for (slot, default) in row.iter_mut().zip(&target.defaults) {
             if let Some(b) = default { *slot = eval(&Execution::new(self), b, &[], &[])?; }
         }
-        for (field,(&i, value)) in target.slots.iter().zip(values).enumerate() {
+        for (field,(&i, mut value)) in target.slots.iter().zip(values).enumerate() {
             if let Some(&id) = target.domains.get(field) {
                 if id != 0 {
                     target.invalid_field = Some(field);
-                    self.check_domain(id,&value)?;
+                    if builtin_domains::is(id) {
+                        let array = target.columns.get(field).map_or(false,|(_,ty)| ty.element().is_some());
+                        value = self.builtin_value(id,array,&value)?;
+                    } else {
+                        self.check_domain(id,&value)?;
+                    }
                     target.invalid_field = None;
                 }
             }

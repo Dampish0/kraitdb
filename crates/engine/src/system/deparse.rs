@@ -349,7 +349,10 @@ pub(crate) fn default_sql(db:&Engine,t: &Table,n: usize,c: &ColumnDef,pretty: bo
     }
     if let Some((text,_)) = settled(db,Place::Default(t,n),e,&literals::Literals::default(),Vec::new(),pretty) { return Some(text); }
     let mut s = expression(db,e)?;
-    if matches!(e.kind,ExprKind::String(_)) { s.push_str("::"); s.push_str(c.ty.name()); }
+    if matches!(e.kind,ExprKind::String(_)) {
+        s.push_str("::");
+        match builtin_domains::full_label(c.domain,c.ty.element().is_some()) { Some(name) => s.push_str(&name), None => s.push_str(c.ty.name()) }
+    }
     Some(s)
 }
 

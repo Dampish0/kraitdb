@@ -17,6 +17,9 @@ const VERSION: u8 = 6;
 const EXTENDED: u8 = 160;
 /// Access method envelope (hash, GIN, GiST indexes); see docs/catalog.md.
 const ACCESS: u8 = 220;
+/// The column type extension (123) of a table that has a built-in domain, such
+/// as `oid`; see `builtin_domains`.
+const BUILTIN_TYPES: u8 = 158;
 /// Precedes the column names that a view knows.
 const KNOWN: u8 = 119;
 
@@ -203,7 +206,8 @@ impl Table {
         }
         // OID extensions live outside the base format, including on views.
         if self.columns.iter().any(|c| c.domain != 0 || matches!(c.ty.element().unwrap_or(c.ty),Type::Named(_))) {
-            w.0.push(123);
+            // An older server would take these for bigint and text, and check nothing.
+            w.0.push(if self.columns.iter().any(|c| crate::builtin_domains::is(c.domain)) { BUILTIN_TYPES } else { 123 });
             w.short(self.columns.len())?;
             for c in &self.columns {
                 w.0.extend_from_slice(&c.domain.to_le_bytes());
@@ -653,7 +657,7 @@ impl<'a> Reader<'a> {
             Some(crate::views::Definition { materialized,invoker,populated,check,source,dependencies,calls,known })
         } else { None };
         let mut types = Vec::new();
-        if version == 123 {
+        if version == 123 || version == BUILTIN_TYPES {
             for _ in 0..self.short()? { types.push((self.word()?,self.word()?)); }
             version = self.byte()?;
         }

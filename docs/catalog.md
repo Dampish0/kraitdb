@@ -38,6 +38,7 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 121 | Materialized view envelope followed by the relation definition |
 | 122 | Security invoker view envelope followed by the relation definition |
 | 123 | Column type extension followed by the base table version |
+| 158 | The same, when a column has a built-in domain (`oid`, `name`, `reg*`) |
 | 124 | Enum definition and changes |
 | 125 | Domain definition and changes |
 | 126 | Composite definition |
@@ -148,7 +149,14 @@ then one list for the policy's own table.
 A changed binding or missing input fails closed. Replace legacy
 views with unrecorded nested inputs or routines before use. A column type
 extension contains a u16 column count and two u32 OIDs per column, for
-the domain and named scalar respectively. Zero indicates absence. The
+the domain and named scalar respectively. Zero indicates absence. The domain
+OID is a catalog domain, or a built-in one: `oid` 26, `name` 19, `regproc` 24,
+`regprocedure` 2202, `regclass` 2205, `regtype` 2206, `regrole` 4096 or
+`regnamespace` 4089. Such a column, or its array, has the layout of `bigint`
+(`text` for `name`). The extension then starts with 158 instead of 123, so
+that an older server refuses the database (XX001) rather than take the columns
+for `bigint` or `text` and check nothing. No upgrade step is needed: 123 is read
+as before, and a table is written with 158 once it has such a column. The
 underlying table uses text or text[] as a placeholder for a named scalar
 or its array. An envelope may contain an extension. Both precede the
 ordinary table version byte so the table layout can evolve independently.

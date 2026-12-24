@@ -158,6 +158,7 @@ impl Engine {
     /// The collation a column of this domain gets: its own or its base
     /// domain's.
     pub(super) fn domain_collation(&self, domain: u32) -> Res<u32> {
+        if domain == 19 { return self.collation_oid("C"); }
         match self.domain_chain(domain).iter().find_map(|(_,_,d)| d.collation.as_ref()) {
             Some(name) => self.collation_oid(name),
             None => Ok(0),

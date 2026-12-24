@@ -1299,6 +1299,7 @@ impl<'a> Reader<'a> {
 
 /// The type and modifier of the table's column `n`, counted from zero.
 pub(crate) fn column_type(t: &Table, n: usize, c: &ColumnDef) -> (u32,i32) {
+    if crate::builtin_domains::is(c.domain) { return (crate::builtin_domains::wire_oid(c.domain,c.ty.element().is_some()),-1); }
     if c.domain != 0 { return (c.domain,-1); }
     let wire = i16::try_from(n.saturating_add(1)).ok().and_then(|n| wire(t.oid,n)).map(|w| w.0);
     (wire.unwrap_or_else(|| resolve::oid(c.ty)),c.typmod())

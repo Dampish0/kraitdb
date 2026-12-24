@@ -18,6 +18,7 @@ mod statistics_show;
 mod lifecycle;
 mod like;
 mod like_range;
+mod builtin_domains;
 mod large_objects;
 mod lo_catalog;
 mod lo_functions;
@@ -74,6 +75,7 @@ mod snapshot;
 mod prepared;
 mod copy;
 pub use params::{parameter_type, Description, Schema};
+pub use builtin_domains::{converted_parameter,element_parameter};
 pub use snapshot::Effects;
 
 /// Exclusion constraint keys announced by transactions in progress; zero
@@ -270,7 +272,7 @@ struct Target {
 impl Target {
     /// The type a query around this one sees, where that isn't the one the values have.
     fn seen(&self) -> Option<u32> {
-        self.bound.wire().or_else(|| self.wire.map(|w| w.0).filter(|oid| matches!(oid, 24 | 2202 | 2204 | 2205 | 2206 | 4089 | 4096)))
+        self.bound.wire().or_else(|| self.wire.map(|w| w.0).filter(|&oid| oid == 2204 || builtin_domains::is_wire(oid)))
     }
 }
 

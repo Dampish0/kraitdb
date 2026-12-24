@@ -128,6 +128,9 @@ pub trait Spi {
     fn fetch(&mut self, name: &str, direction: sql::FetchDirection, is_move: bool) -> Result<Rows>;
     fn close(&mut self, name: &str) -> Result<()>;
     fn domain(&self,id: u32,value: &Value) -> Result<()>;
+    /// `value` as a variable of a built-in domain (`oid`, `name`, `reg*`)
+    /// reads it, or `None` for any other domain.
+    fn input(&self,id: u32,array: bool,value: &Value) -> Result<Option<Value>>;
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value>;
     fn format(&self, value: &Value) -> Option<String>;
     fn mark(&self) -> Result<Self::Mark>;

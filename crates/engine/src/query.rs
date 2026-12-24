@@ -1118,7 +1118,7 @@ impl Engine {
                         if let Some(column) = scope.columns.get(i) {
                             if column.name == join::UNSEEN { continue; }
                             let bound = binder.column_at(i, *position)?;
-                            let wire = column.origin.and_then(|(id,n)| system::wire(id,n));
+                            let wire = column.origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| column_wire(&bound));
                             targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire });
                         }
                     }
@@ -1152,7 +1152,8 @@ impl Engine {
                                 _ => None,
                             }
                         }
-                        _ => origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| builtin::wire(&bound)),
+                        _ => origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| builtin::wire(&bound))
+                            .or_else(|| column_wire(&bound)),
                     };
                     targets.push(Target { bound, name, origin,wire });
                 }
@@ -1322,6 +1323,10 @@ impl Engine {
                         *formatted = Some(self.reg_name(col.type_oid,*n as u32));
                     }
                 }
+                // An array of `reg*` prints each element's name.
+                if matches!(v,Value::Array(..)) && builtin_domains::of_wire(col.type_oid).map_or(false,|(id,_)| id != 26 && id != 19) {
+                    if let Ok(names) = self.builtin_names(col.type_oid,v) { *formatted = self.settings.format(&names); }
+                }
             }
             out
         }).collect()
@@ -1333,7 +1338,7 @@ impl Engine {
         let columns = self.result_columns(&plan);
         let rows = self.text_rows(&columns, &values);
         let tag = format!("SELECT {}", rows.len());
-        let typed_rows = if self.params.is_some() && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some()) {
+        let typed_rows = if self.params.is_some() && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some() || builtin_domains::converted_parameter(c.type_oid) == Some(false) || builtin_domains::element_parameter(c.type_oid).is_some()) {
             values
         } else { Vec::new() };
         Ok(QueryResult { columns: Some(columns), rows, typed_rows, tag, notices: Vec::new() })
@@ -1677,4 +1682,10 @@ impl Engine {
         }
         Ok((plan,cols))
     }
+}
+
+/// The wire type of a column that is an `oid`, `name` or the like, which the
+/// arms of a set operation must agree on to keep.
+fn column_wire(b: &Bound) -> Option<(u32,i16)> {
+    b.wire().filter(|&oid| builtin_domains::is_wire(oid)).map(|oid| (oid,builtin_domains::size(oid)))
 }

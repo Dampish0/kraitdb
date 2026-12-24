@@ -263,7 +263,8 @@ impl Cursor<'_> {
         let name = sql::parse_type(&text)?.name;
         let poly = polymorphic_oid(name.strip_prefix("pg_catalog.").unwrap_or(&name));
         if poly != 0 { return Ok((Type::Unknown, Declared { poly, ..Declared::default() })); }
-        let builtin = if name.contains('.') { None }
+        // `oid` and `name` are resolved by name, as a user's types are.
+        let builtin = if name.contains('.') || matches!(name.trim_end_matches("[]"),"oid"|"name"|"_oid"|"_name") { None }
             else { types::lookup_type(if name == "refcursor" { "text" } else { &name })? };
         Ok(match builtin {
             Some(ty) => (ty, Declared::default()),

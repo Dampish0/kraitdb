@@ -259,6 +259,10 @@ impl Engine {
             "string" => doc.text()?.unwrap_or_default(),
             _ => doc.as_str().to_string(),
         };
+        if builtin_domains::is(field.domain) {
+            let array = doc.kind() == "string" && field.ty.element().is_some();
+            return self.builtin_value(field.domain,array,&Value::Text(text));
+        }
         if matches!(field.ty.element().unwrap_or(field.ty), Type::Named(_)) {
             return self.named_value(field.ty, &Value::Text(text));
         }

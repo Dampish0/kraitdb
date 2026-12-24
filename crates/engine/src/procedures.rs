@@ -339,6 +339,7 @@ impl Spi for Session<'_> {
     }
     fn close(&mut self, name: &str) -> Result<(), SqlError> { Spi::close(self.db, name) }
     fn domain(&self, id: u32, value: &Value) -> Result<(), SqlError> { Spi::domain(self.db, id, value) }
+    fn input(&self, id: u32, array: bool, value: &Value) -> Result<Option<Value>, SqlError> { Spi::input(self.db, id, array, value) }
     fn coerce(&self, value: &Value, from: Type, to: Type, modifier: Option<usize>) -> Result<Value, SqlError> {
         Spi::coerce(self.db, value, from, to, modifier)
     }
