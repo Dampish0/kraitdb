@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.crc32c.crate.given {𝓁} use castagnoli-extend-given
+from Rattle.crc32c.specs use byte_step
+from native.Bits use bit_not
+from RattleGenerated.Prelude use ◌<◌
+from std.List use foldl
+from std.Path use ◌≡◌
+
+-- The bytes still to come take the register to where all of `data` takes the first one.
+abbrev pub castagnoli-extend : castagnoli-extend-given
+castagnoli-extend = record {
+  loop-b = λ now.
+      (now.c < 4294967296)
+      × (foldl byte_step now.c now.b-iterator ≡ foldl byte_step (bit_not 32 now.args.crc) now.args.data.now);
+}

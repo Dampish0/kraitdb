@@ -1,6 +1,7 @@
 //! Disk indexes on storage's exclusive pins. See docs/btree.md for recovery.
 
 mod key;
+mod suffix;
 mod node;
 mod ops;
 mod tree;

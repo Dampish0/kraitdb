@@ -1,0 +1,20 @@
+-- The 256 entries: entry `i` is `i` after eight steps.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.crc32c.specs use bit_steps
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- The `n` entries from `first` on, as the definition gives them.
+abbrev pub entries : ℕ → ℕ → List ℕ
+entries zero first = []
+entries (suc n) first = bit_steps 8 first ∷ entries n (suc first)
+
+pub entry : (n first i v : ℕ) → get_elem? (entries n first) i ≡ some v → v ≡ bit_steps 8 (first + i)
+entry zero first i v found = absurd grind
+entry (suc n) first zero v found = grind
+entry (suc n) first (suc i) v found =
+    let same : suc first + i ≡ first + suc i = omega in
+    entry n (suc first) i v found ∙ ap (bit_steps 8) same

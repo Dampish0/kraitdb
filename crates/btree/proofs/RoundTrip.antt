@@ -1,0 +1,49 @@
+-- `unpack (physical prefix place)` gives back `prefix` and `place`: whatever answer meets `unpack`'s contract on the
+-- bytes that `physical`'s contract promises is that one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from Rattle.btree.specs use RoundTrip, Unpacked, suffix
+from native.List use length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Equal lists that end in equally long pieces end in the same piece.
+cancel : (a b s t : List ℕ) → length s ≡ length t → a ++ s ≡ b ++ t → (a ≡ b) × (s ≡ t)
+cancel [] [] s t same whole = (refl, whole)
+cancel [] (y ∷ b) s t same whole = absurd (omega (ap length whole, length-append (y ∷ b) t))
+cancel (x ∷ a) [] s t same whole = absurd (omega (ap length whole, length-append (x ∷ a) s))
+cancel (x ∷ a) (y ∷ b) s t same whole =
+    let heads : x ≡ y = grind whole in
+    let tails : a ++ s ≡ b ++ t = grind whole in
+    let rest = cancel a b s t same tails in
+    (grind (heads, rest.0), rest.1)
+
+-- The byte at `i`, or 0 past the end.
+abbrev byte_at : List ℕ → ℕ → ℕ
+byte_at [] _ = 0
+byte_at (x ∷ _) zero = x
+byte_at (_ ∷ rest) (suc i) = byte_at rest i
+
+-- Two places with the same six bytes are one place.
+suffix_one_place : (block line other_block other_line : ℕ)
+    → block < 4294967296 → other_block < 4294967296 → line < 65536 → other_line < 65536
+    → suffix block line ≡ suffix other_block other_line
+    → (block ≡ other_block) × (line ≡ other_line)
+suffix_one_place block line other_block other_line b ob l ol same =
+    let digit : (i : ℕ) → byte_at (suffix block line) i ≡ byte_at (suffix other_block other_line) i =
+      λ i. ap (λ bytes. byte_at bytes i) same in
+    (omega (digit 0, digit 1, digit 2, digit 3), omega (digit 4, digit 5))
+
+pub round_trip : {E : Type 0} (prefix : List ℕ) (block line : ℕ)
+    (answer : Result (RefValue (List ℕ) × (ℕ × ℕ)) E)
+    → 0 < length prefix → block < 4294967296 → line < 65536
+    → Unpacked (prefix ++ suffix block line) answer
+    → RoundTrip prefix block line answer
+round_trip prefix block line (Ok found) nonempty b l split =
+    let parts = cancel prefix found.0.now (suffix block line) (suffix found.1.0 found.1.1) refl split.0 in
+    let place = suffix_one_place block line found.1.0 found.1.1 b split.2 l split.3 parts.1 in
+    (sym parts.0, sym place.0, sym place.1)
+round_trip prefix block line (Err _) nonempty b l short =
+    omega (short, length-append prefix (suffix block line))
