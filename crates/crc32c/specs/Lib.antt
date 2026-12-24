@@ -1,0 +1,28 @@
+-- CRC32C (Castagnoli) one bit at a time: the definition that the table-driven code is proved to compute.
+-- The register holds 32 bits, least significant first ("reflected"), so each step shifts right.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌/◌
+from native.Bits use bit_not
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, foldl
+
+-- The Castagnoli polynomial 0x1edc6f41, with its bits in reverse order.
+abbrev pub polynomial : ℕ
+polynomial = 0x82f63b78
+
+-- One bit of division: shift right, and subtract the polynomial if a 1 fell out.
+abbrev pub bit_step : ℕ → ℕ
+bit_step r = cond (eqb (r % 2) 1) (bit_xor (r / 2) polynomial) (r / 2)
+
+abbrev pub bit_steps : ℕ → ℕ → ℕ
+bit_steps zero r = r
+bit_steps (suc n) r = bit_steps n (bit_step r)
+
+-- A byte is added into the low end of the register, which then takes eight steps.
+abbrev pub byte_step : ℕ → ℕ → ℕ
+byte_step r byte = bit_steps 8 (bit_xor r byte)
+
+-- The CRC32C `crc`, continued over `bytes`. The register starts and ends inverted, all 32 bits of it.
+abbrev pub extend : ℕ → List ℕ → ℕ
+extend crc bytes = bit_not 32 (foldl byte_step (bit_not 32 crc) bytes)

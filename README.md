@@ -156,7 +156,9 @@ Today each connection has its own thread and queries run one row at a time. The 
 
 Rattle is Anthropic's Rust-like language with formal verification. Every rattleDB release build is proved free of undefined behavior, such as out-of-bounds access, use-after-free and data races.
 
-The proofs don't yet show that queries return correct results or that recovery never loses a commit. Tests against PostgreSQL and repeated crash runs check those today, and functional proofs of the core are a [later milestone](#roadmap).
+For two small pieces the build also proves what they compute: the CRC32C checksum matches its textbook definition for every input, and the row address at the end of a B-tree key decodes to what was encoded. [Functional proofs](docs/proofs.md) states each claim and what it leaves out.
+
+The proofs don't yet show that queries return correct results or that recovery never loses a commit. Tests against PostgreSQL and repeated crash runs check those today, and proofs of the larger parts are a [later milestone](#roadmap).
 
 ## Roadmap
 
@@ -213,7 +215,7 @@ The first build also proves the standard library, which takes several minutes. T
 |---|---|
 | **Operate** | [Authentication](docs/auth.md) · [Settings](docs/settings.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
 | **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [Full-text search](docs/search.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
-| **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) |
+| **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) · [Functional proofs](docs/proofs.md) |
 
 ## Contributing
 

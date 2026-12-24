@@ -185,16 +185,4 @@ fn bytes_key(out: &mut Vec<u8>, text: &[u8]) {
     out.extend_from_slice(&[0, 0]);
 }
 
-pub(crate) fn physical(mut key: Vec<u8>, tid: Tid) -> Vec<u8> {
-    key.extend_from_slice(&tid.0.to_be_bytes());
-    key.extend_from_slice(&tid.1.to_be_bytes());
-    key
-}
-
-pub(crate) fn unpack(key: &[u8]) -> Result<(&[u8], Tid), SqlError> {
-    match key {
-        [prefix @ .., a, b, c, d, e, f] if !prefix.is_empty() =>
-            Ok((prefix, (u32::from_be_bytes([*a, *b, *c, *d]), u16::from_be_bytes([*e, *f])))),
-        _ => Err(crate::corrupt()),
-    }
-}
+pub(crate) use crate::suffix::{physical, unpack};

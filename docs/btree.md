@@ -131,7 +131,8 @@ the absent-link sentinel. Traversal is iterative with at most 32 levels.
 Each logical column is prefix-free. A separate marker orders NULLs.
 Descending inverts payload bytes. C text escapes NUL as 00 FF and ends
 in 00 00. Numeric compares sign, decimal point position and padded digits.
-All indexes suffix the key with a big-endian TID for version ordering.
+All indexes suffix the key with a big-endian TID for version ordering
+(its round trip is proved: [proofs.md](proofs.md)).
 A leaf split keeps the shortest prefix of the right minimum exceeding the
 left maximum. Inner splits promote that boundary unchanged. SQLSTATE 54000
 reports encoded size including the six-byte TID, maximum 2700 bytes.
