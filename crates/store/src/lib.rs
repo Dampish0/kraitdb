@@ -6,6 +6,7 @@ mod recovery;
 mod replication;
 mod txn;
 mod spaces;
+mod spill;
 mod entries;
 pub mod locks;
 pub mod ssi;

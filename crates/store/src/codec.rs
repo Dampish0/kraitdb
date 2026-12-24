@@ -27,8 +27,9 @@ pub(crate) fn encode_stamped(row: &[Value], xmin: u32) -> Result<Vec<u8>, SqlErr
 /// A row written before version two counts as frozen, PostgreSQL's id 2.
 pub(crate) const FROZEN_XID: u32 = 2;
 
+/// Takes a whole row or the first tuple of a long one (crate::spill).
 pub(crate) fn stamp(bytes: &[u8]) -> Result<u32, SqlError> {
-    let mut input = Input(bytes);
+    let mut input = Input(crate::spill::start(bytes));
     match input.byte()? {
         1 => Ok(FROZEN_XID),
         2 => input.word(),

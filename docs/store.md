@@ -58,8 +58,9 @@ immediately on success. A stale savepoint gives 3B001.
 Use the returned relation id as the table OID. Put the definition under
 that key in the same transaction. Delete both on DROP. Keys are independent
 of the registry. Put replaces an existing entry and deleting a missing key
-succeeds. A large value takes [several rows](catalog.md). Heap rows have at most
-8160 encoded bytes (54000). TIDs are `(u32, u16)`. Scan materializes rows
+succeeds. A large value takes [several rows](catalog.md). A table row may
+encode to 1 GB (0x3fffffff bytes, 54000 above it); longer than 8160 bytes it
+takes several tuples (see Long rows). TIDs are `(u32, u16)`. Scan materializes rows
 in TID order so mutations cannot revisit moved rows. Always retain the
 new TID from update. Deleted slots are immediately reusable.
 
@@ -77,6 +78,36 @@ column count. Tags 0, 1 and 2 mean NULL, false and true. Tags 3 through
 7 carry i32, i64, raw f64 bits, u32 length plus UTF-8 bytes, or i128
 mantissa and u32 scale. The decoder rejects unknown tags, truncation,
 invalid UTF-8 and trailing bytes. Float payloads and numeric scale survive.
+A table row is version 2: the writing transaction's id (u32) takes the place
+of the column count.
+
+### Long rows
+
+A row of a user table that encodes to more than 8160 bytes is split inside its
+own heap (`crates/store/src/spill.rs`). There is no second relation and no
+compression. A shorter row is one tuple, as before.
+
+* Head: 3, the row's length (u32), the first part's address (u32 block, u16
+  slot), then the first bytes of the row, at least 5 so that it holds the
+  `xmin`. The head's address is the row's address: indexes, `ctid` and
+  snapshots see no other.
+* Part: 4, the next part's address (0xffffffff, 0xffff in the last), then the
+  following bytes.
+
+The joined bytes are the row as version 2 encodes it. Parts are written last
+to first, then the head, each as an ordinary logged tuple edit, so undo,
+recovery, replication and database copies treat them like any row. An update
+writes new parts, changes the head, then removes the old parts. A chain that
+does not add up to the head's length, or that names a missing or other tuple,
+gives XX001.
+
+A build without long rows opens such a directory and reports the table as
+invalid (XX001) when it reads a head or a part. Directories without long rows
+are unchanged.
+
+There is no free space map that outlives the process, so after a restart the
+pages that deleted parts left empty are reused only as the heap's own hints
+find them.
 
 System heap 1 stores a tag and u32 key followed by bytes. Tag 0 registers
 a live relation with an empty value. Tag 1 holds opaque engine metadata.

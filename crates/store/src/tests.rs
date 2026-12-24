@@ -958,3 +958,135 @@ fn large_catalog_entries() {
     assert!(stored(&db.in_space(20000)).is_empty());
     assert!(stored(&db) == expected);
 }
+
+/// A row whose encoded length is `n` plus ten.
+fn long(n: usize) -> Vec<Value> {
+    vec![Value::Text((0..n).map(|i| char::from(b'a' + (i % 23) as u8)).collect())]
+}
+
+/// Every tuple of a heap, parts included.
+fn tuples(db: &Store, rel: u32) -> usize {
+    let s = ok(db.inner.lock());
+    let mut count = 0;
+    ok(s.heaps.get(&rel).map_or(Err(corrupt()), |h| h.scan(|_, _| { count += 1; Ok(()) })));
+    count
+}
+
+#[test]
+fn long_rows_round_trip_and_reopen() {
+    let dir = scratch("long_rows");
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.catalog_put(rel, b"table"));
+    let mut rows = Vec::new();
+    // A full tuple, one byte more, and many pages.
+    for n in [8150, 8151, 8160, 16000, 16296, 100_000, 3] {
+        let tid = ok(tx.insert(rel, &long(n)));
+        assert!(ok(tx.get(rel, tid)) == Some(long(n)));
+        assert!(ok(tx.stamp(rel, tid)) == ok(tx.row_xid()));
+        rows.push((tid, long(n)));
+    }
+    rows.sort_by_key(|r| r.0);
+    assert!(ok(tx.scan(rel)) == rows);
+    ok(tx.commit());
+    drop(db);
+    let db = open(&dir);
+    let tx = ok(db.begin());
+    assert!(ok(tx.scan(rel)) == rows);
+}
+
+#[test]
+fn long_row_updates_and_savepoints_leave_no_parts() {
+    let db = open(&scratch("long_updates"));
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    let tid = ok(tx.insert(rel, &long(50_000)));
+    let parts = tuples(&db, rel);
+    assert!(parts == 7);
+    let mark = tx.mark();
+    let short = ok(tx.update(rel, tid, &long(5)));
+    assert!(tuples(&db, rel) == 1);
+    let again = ok(tx.update(rel, short, &long(90_000)));
+    assert!(ok(tx.get(rel, again)) == Some(long(90_000)));
+    ok(tx.delete(rel, again));
+    assert!(tuples(&db, rel) == 0);
+    ok(tx.rollback_to(mark));
+    assert!(tuples(&db, rel) == parts);
+    assert!(ok(tx.scan(rel)) == vec![(tid, long(50_000))]);
+    ok(tx.commit());
+    let mut tx = ok(db.begin());
+    ok(tx.update(rel, tid, &long(20_000)));
+    ok(tx.insert(rel, &long(30_000)));
+    ok(tx.abort());
+    assert!(tuples(&db, rel) == parts);
+    let mut tx = ok(db.begin());
+    assert!(ok(tx.scan(rel)) == vec![(tid, long(50_000))]);
+    ok(tx.delete(rel, tid));
+    ok(tx.commit());
+    assert!(tuples(&db, rel) == 0);
+}
+
+#[test]
+fn an_unfinished_long_row_is_undone_at_restart() {
+    let dir = scratch("long_crash");
+    let db = open(&dir);
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.catalog_put(rel, b"table"));
+    let tid = ok(tx.insert(rel, &long(40_000)));
+    ok(tx.commit());
+    let parts = tuples(&db, rel);
+    let mut tx = ok(db.begin());
+    ok(tx.update(rel, tid, &long(70_000)));
+    ok(tx.insert(rel, &long(25_000)));
+    drop(tx);
+    drop(db);
+    let db = open(&dir);
+    assert!(tuples(&db, rel) == parts);
+    let tx = ok(db.begin());
+    assert!(ok(tx.scan(rel)) == vec![(tid, long(40_000))]);
+}
+
+/// A chain is file content: each way it can lie is refused.
+#[test]
+fn broken_chains_are_refused() {
+    let db = open(&scratch("long_broken"));
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    let head = |length: u32, next: Tid| {
+        let mut out = vec![3];
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&next.0.to_le_bytes());
+        out.extend_from_slice(&next.1.to_le_bytes());
+        out.extend_from_slice(&[2, 3, 0, 0, 0]);
+        out
+    };
+    let part = |next: Tid| {
+        let mut out = vec![4];
+        out.extend_from_slice(&next.0.to_le_bytes());
+        out.extend_from_slice(&next.1.to_le_bytes());
+        out.push(0);
+        out
+    };
+    let h = ok(db.inner.lock()).heaps.get(&rel).cloned();
+    let h = ok(h.ok_or_else(corrupt));
+    let mut lsn = 1_000_000;
+    let mut put = |bytes: &[u8]| {
+        ok(h.insert(bytes, &mut |_, _, _| { lsn += 1; Ok(lsn) })).0
+    };
+    // A part that names itself, one that is missing, a short chain, a head
+    // that claims the most there is, and a head that names a row.
+    let looped = put(&part((0, 0)));
+    assert!(looped == (0, 0));
+    let bad = [put(&head(1000, looped)), put(&head(100, (9, 9))), put(&head(7, (u32::MAX, u16::MAX))),
+        put(&head(u32::MAX, (u32::MAX, u16::MAX)))];
+    let other = put(&head(6, bad[0]));
+    for tid in bad.into_iter().chain([other]) {
+        assert!(matches!(tx.get(rel, tid), Err(e) if e.code == "XX001"));
+    }
+    assert!(tx.scan(rel).is_err());
+    // A part is not a row.
+    assert!(ok(tx.get(rel, looped)) == None);
+    assert!(matches!(tx.delete(rel, looped), Err(e) if e.code == "02000"));
+}
