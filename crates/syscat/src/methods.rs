@@ -3,7 +3,7 @@
 //! key, and the pg_am/pg_opclass/pg_opfamily/pg_amop/pg_amproc rows.
 use am::Method;
 use std::collections::BTreeMap;
-use crate::opclasses;
+use crate::{btree_gin, opclasses};
 use types::{SqlError, Type, Value};
 
 type Row = Vec<Value>;
@@ -63,6 +63,7 @@ pub struct Installed {
     pub trgm: bool,
     pub hstore: bool,
     pub bloom: bool,
+    pub btree_gin: bool,
 }
 
 fn listed(list: &'static [(u32,u32,&'static str,u32,u32,bool)]) -> impl Iterator<Item=Class> {
@@ -83,7 +84,7 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
 /// Every class rattleDB knows, the extensions' included: stored definitions
 /// and names resolve against this (an index on an extension's class keeps
 /// it installed, since DROP EXTENSION refuses with 2BP01).
-pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true, bloom: true }) }
+pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true, bloom: true, btree_gin: true }) }
 
 /// The classes a new index may use: the core ones, plus those of the
 /// extensions installed in the current database.
@@ -101,6 +102,7 @@ fn available(installed: Installed) -> Vec<Class> {
     if installed.trgm { out.extend(listed(&TRGM_CLASSES)); }
     if installed.hstore { out.extend(listed(&HSTORE_CLASSES)); }
     if installed.bloom { out.extend(listed(&BLOOM_CLASSES)); }
+    if installed.btree_gin { out.extend(btree_gin::classes()); }
     out
 }
 
@@ -117,6 +119,7 @@ pub fn register_btree_gist() -> Vec<Class> {
 /// access method: what DROP EXTENSION names as the dependency (2BP01).
 pub fn extension_class(ext: &str, access: &Access) -> Option<(&'static str, &'static str)> {
     match ext {
+        "btree_gin" => btree_gin::classes().find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
         "btree_gist" => btree_gist_class(access).map(|c| (c, "gist")),
         "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
         "hstore" => listed(&HSTORE_CLASSES).find(|c| c.method == 2742 && access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
@@ -155,6 +158,18 @@ fn accepts(intype: u32, ty: Type) -> bool {
 /// binary-coercible to bpchar, though not for choosing a default class.
 fn takes(intype: u32, ty: Type) -> bool { accepts(intype,ty) || intype == 1042 && matches!(ty,Type::Text | Type::Varchar) }
 
+/// [`takes`] for a class: btree_gin's enum class (`anyenum`, 3500) also
+/// takes a named type. The catalog layer refuses a composite, which only
+/// it can tell from an enum.
+fn fits(c: &Class, ty: Type) -> bool {
+    takes(c.intype,ty) || c.method == 2742 && c.intype == ANYENUM && matches!(ty,Type::Named(_))
+}
+
+const ANYENUM: u32 = 3500;
+
+/// Whether the class is for enum types only.
+pub fn enum_class(oid: u32) -> bool { btree_gin::classes().any(|c| c.oid == oid && c.intype == ANYENUM) }
+
 fn method_of(name: &str, installed: Installed) -> Result<Option<Method>,SqlError> {
     match name {
         "bloom" if installed.bloom => Ok(Some(Method::Bloom)),
@@ -181,7 +196,8 @@ pub fn default_class(am: u32, ty: Type) -> Option<Class> { default_in(classes(),
 
 fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
     all.iter().find(|c| c.method == am && c.default && c.intype == ty.oid()).copied()
-        .or_else(|| all.into_iter().find(|c| c.method == am && c.default && accepts(c.intype,ty)))
+        .or_else(|| all.into_iter().find(|c| c.method == am && c.default
+            && (accepts(c.intype,ty) || c.intype == ANYENUM && am == 2742 && matches!(ty,Type::Named(_)))))
 }
 
 fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed: Installed) -> Result<Class,SqlError> {
@@ -206,7 +222,7 @@ fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed:
     if named.is_empty() {
         return Err(SqlError::new("42704",format!("operator class \"{}\" does not exist for access method \"{}\"",name,method)));
     }
-    named.into_iter().find(|c| takes(c.intype,ty)).ok_or_else(|| SqlError::new("42804",
+    named.into_iter().find(|c| fits(c,ty)).ok_or_else(|| SqlError::new("42804",
         format!("operator class \"{}\" does not accept data type {}",name,ty.name())))
 }
 
@@ -307,7 +323,7 @@ pub fn btree_classes(spec: &sql::Access, types: &[Type], installed: Installed) -
 /// Refuse a type that a written class can't index, as after ALTER COLUMN TYPE.
 pub fn check_class(oid: u32, ty: Type) -> Result<(),SqlError> {
     let c = class(oid).ok_or_else(corrupt)?;
-    if takes(c.intype,ty) { return Ok(()); }
+    if fits(&c,ty) { return Ok(()); }
     Err(SqlError::new("42804",format!("operator class \"{}\" does not accept data type {}",c.name,ty.name())))
 }
 
@@ -319,7 +335,7 @@ pub fn pattern_class(oid: u32) -> bool { matches!(oid,4217..=4219) }
 pub fn stored(access: &Access, types: &[Type]) -> bool {
     access.classes.len() == types.len() && (access.operators.is_empty() || access.operators.len() == types.len())
         && !(access.method == Method::Hash && types.len() != 1)
-        && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && takes(c.intype,ty)))
+        && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && fits(&c,ty)))
         && check_options(access.method,&access.options).is_ok()
 }
 
@@ -340,7 +356,8 @@ pub fn gin_class(oid: u32) -> Option<am::gin::Class> {
     match oid { 10064 => Some(am::gin::Class::ArrayOps), 10090 => Some(am::gin::Class::JsonbOps),
         10091 => Some(am::gin::Class::JsonbPathOps), 15511 => Some(am::gin::Class::TrgmOps),
         15517 => Some(am::gin::Class::HstoreOps),
-        10073 => Some(am::gin::Class::TsVector), _ => None }
+        10073 => Some(am::gin::Class::TsVector),
+        _ => btree_gin::is_class(oid).then_some(am::gin::Class::Scalar) }
 }
 
 fn corrupt() -> SqlError { SqlError::new("XX001","index does not match its access method".to_string()) }
@@ -426,7 +443,8 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
             let trgm = installed.trgm.then(|| listed(&TRGM_CLASSES)).into_iter().flatten();
             let hstore = installed.hstore.then(|| listed(&HSTORE_CLASSES)).into_iter().flatten();
             let bloom = installed.bloom.then(|| listed(&BLOOM_CLASSES)).into_iter().flatten();
-            for c in citext.chain(trgm).chain(hstore).chain(bloom) {
+            let scalar = installed.btree_gin.then(btree_gin::classes).into_iter().flatten();
+            for c in citext.chain(trgm).chain(hstore).chain(bloom).chain(scalar) {
                 rows.push(vec![("oid",id(c.family)),("opfmethod",id(c.method)),("opfname",text(c.name)),
                     ("opfnamespace",id(11)),("opfowner",id(10))]);
             }
@@ -445,6 +463,11 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
                         ("amoppurpose",text(purpose)),("amopopr",id(number(opr))),("amopmethod",id(number(method))),
                         ("amopsortfamily",id(number(sort)))]);
                 }
+            }
+            for (oid,family,ty,strategy,opr) in btree_gin::operators().filter(|_| installed.btree_gin) {
+                rows.push(vec![("oid",id(oid)),("amopfamily",id(family)),("amoplefttype",id(ty)),("amoprighttype",id(ty)),
+                    ("amopstrategy",Value::Int4(strategy)),("amoppurpose",text("s")),("amopopr",id(opr)),
+                    ("amopmethod",id(2742)),("amopsortfamily",id(0))]);
             }
             for (oid,family,ty,opr) in BLOOM_AMOPS.into_iter().filter(|_| installed.bloom) {
                 rows.push(vec![("oid",id(oid)),("amopfamily",id(family)),("amoplefttype",id(ty)),("amoprighttype",id(ty)),
@@ -504,7 +527,12 @@ mod tests {
         assert!(default_class(783,Type::Int4Range).map(|c| c.oid) == Some(10078));
         assert!(default_class(783,Type::Int4Multi).map(|c| c.oid) == Some(10082));
         assert!(default_class(783,Type::Int4).map(|c| c.name) == Some("gist_int4_ops"));
-        assert!(default_class(2742,Type::Int4).is_none());
+        // A scalar type has a GIN class only with btree_gin installed.
+        assert!(default_class(2742,Type::Int4).map(|c| c.oid) == Some(15600 + 7 * 13 + 1));
+        let none = Installed { btree_gist: false, citext: false, trgm: false, hstore: false, bloom: false, btree_gin: false };
+        assert!(default_in(available(none),2742,Type::Int4).is_none());
+        assert!(default_class(2742,Type::Varchar).map(|c| c.name) == Some("varchar_ops"));
+        assert!(gin_class(15601) == Some(am::gin::Class::Scalar) && gin_class(15600).is_none());
         assert!(operator_oid("&&",Type::TsRange) == 3888);
         assert!(operator_oid("=",Type::Int4) == 96);
         assert!(reloptions(&[("fastupdate".to_string(),"off".to_string()),("fillfactor".to_string(),"80".to_string())])

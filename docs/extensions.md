@@ -8,6 +8,7 @@ visible. Any other name gives `0A000 extension "x" is not available`.
 | Extension | Version | Trusted |
 |---|---|---|
 | `bloom` ([indexes](indexes.md#bloom)) | 1.0 | no (superuser) |
+| `btree_gin` ([indexes](indexes.md#btree_gin)) | 1.3 | yes |
 | `btree_gist` ([indexes](indexes.md)) | 1.7 | yes |
 | `citext` | 1.6 | yes |
 | `fuzzystrmatch` | 1.2 | yes |

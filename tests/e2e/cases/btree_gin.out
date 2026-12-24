@@ -1,0 +1,6105 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar, bg_m, bg_c;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP EXTENSION IF EXISTS btree_gin;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP TYPE IF EXISTS bg_mood, bg_pair;
+--
+(setup: output not checked)
+
+=== #4 (line 8)
+CREATE TABLE bg_c (i int, t text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 9)
+CREATE INDEX ON bg_c USING gin (i);
+--
+ERROR 42704 data type integer has no default operator class for access method "gin"
+
+=== #6 (line 10)
+CREATE INDEX ON bg_c USING gin (i int4_ops);
+--
+ERROR 42704 operator class "int4_ops" does not exist for access method "gin"
+
+=== #7 (line 11)
+SELECT count(*) FROM pg_opclass WHERE opcname IN ('int4_ops','text_ops') AND opcmethod = 2742;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #8 (line 12)
+CREATE EXTENSION btree_gin;
+--
+tag: CREATE EXTENSION
+
+=== #9 (line 13)
+CREATE EXTENSION btree_gin;
+--
+ERROR 42710 extension "btree_gin" already exists
+
+=== #10 (line 14)
+CREATE EXTENSION IF NOT EXISTS btree_gin;
+--
+notice: NOTICE 42710 extension "btree_gin" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #11 (line 15)
+SELECT extversion, extrelocatable FROM pg_extension WHERE extname = 'btree_gin';
+--
+columns: extversion (text 25) | extrelocatable (bool 16)
+row: 1.3 | t
+tag: SELECT 1
+
+=== #12 (line 16)
+SELECT default_version, installed_version, comment FROM pg_available_extensions WHERE name = 'btree_gin';
+--
+columns: default_version (text 25) | installed_version (text 25) | comment (text 25)
+row: 1.3 | 1.3 | support for indexing common datatypes in GIN
+tag: SELECT 1
+
+=== #13 (line 17)
+SELECT c.opcname, c.opcintype, c.opcdefault, c.opckeytype, f.opfname FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.opcmethod = 2742 AND c.opcname IN ('bit_ops','bool_ops','bpchar_ops','bytea_ops','cidr_ops','date_ops','enum_ops','float4_ops','float8_ops','inet_ops','int2_ops','int4_ops','int8_ops','interval_ops','macaddr_ops','macaddr8_ops','money_ops','numeric_ops','text_ops','time_ops','timestamp_ops','timestamptz_ops','timetz_ops','uuid_ops','varbit_ops','varchar_ops') ORDER BY 1;
+--
+columns: opcname (name 19) | opcintype (oid 26) | opcdefault (bool 16) | opckeytype (oid 26) | opfname (name 19)
+row: bit_ops | 1560 | t | 0 | bit_ops
+row: bool_ops | 16 | t | 0 | bool_ops
+row: bpchar_ops | 1042 | t | 0 | bpchar_ops
+row: bytea_ops | 17 | t | 0 | bytea_ops
+row: cidr_ops | 650 | t | 0 | cidr_ops
+row: date_ops | 1082 | t | 0 | date_ops
+row: enum_ops | 3500 | t | 0 | enum_ops
+row: float4_ops | 700 | t | 0 | float4_ops
+row: float8_ops | 701 | t | 0 | float8_ops
+row: inet_ops | 869 | t | 0 | inet_ops
+row: int2_ops | 21 | t | 0 | int2_ops
+row: int4_ops | 23 | t | 0 | int4_ops
+row: int8_ops | 20 | t | 0 | int8_ops
+row: interval_ops | 1186 | t | 0 | interval_ops
+row: macaddr8_ops | 774 | t | 0 | macaddr8_ops
+row: macaddr_ops | 829 | t | 0 | macaddr_ops
+row: money_ops | 790 | t | 0 | money_ops
+row: numeric_ops | 1700 | t | 0 | numeric_ops
+row: text_ops | 25 | t | 0 | text_ops
+row: time_ops | 1083 | t | 0 | time_ops
+row: timestamp_ops | 1114 | t | 0 | timestamp_ops
+row: timestamptz_ops | 1184 | t | 0 | timestamptz_ops
+row: timetz_ops | 1266 | t | 0 | timetz_ops
+row: uuid_ops | 2950 | t | 0 | uuid_ops
+row: varbit_ops | 1562 | t | 0 | varbit_ops
+row: varchar_ops | 1043 | t | 0 | varchar_ops
+tag: SELECT 26
+
+=== #14 (line 18)
+SELECT c.opcname, a.amopstrategy, a.amopopr, a.amoplefttype, a.amoprighttype, a.amoppurpose FROM pg_opclass c JOIN pg_amop a ON a.amopfamily = c.opcfamily WHERE c.opcmethod = 2742 AND c.opcname IN ('bit_ops','bool_ops','bpchar_ops','bytea_ops','cidr_ops','date_ops','enum_ops','float4_ops','float8_ops','inet_ops','int2_ops','int4_ops','int8_ops','interval_ops','macaddr_ops','macaddr8_ops','money_ops','numeric_ops','text_ops','time_ops','timestamp_ops','timestamptz_ops','timetz_ops','uuid_ops','varbit_ops','varchar_ops') ORDER BY 1, 2;
+--
+columns: opcname (name 19) | amopstrategy (int2 21) | amopopr (oid 26) | amoplefttype (oid 26) | amoprighttype (oid 26) | amoppurpose (char 18)
+row: bit_ops | 1 | 1786 | 1560 | 1560 | s
+row: bit_ops | 2 | 1788 | 1560 | 1560 | s
+row: bit_ops | 3 | 1784 | 1560 | 1560 | s
+row: bit_ops | 4 | 1789 | 1560 | 1560 | s
+row: bit_ops | 5 | 1787 | 1560 | 1560 | s
+row: bool_ops | 1 | 58 | 16 | 16 | s
+row: bool_ops | 2 | 1694 | 16 | 16 | s
+row: bool_ops | 3 | 91 | 16 | 16 | s
+row: bool_ops | 4 | 1695 | 16 | 16 | s
+row: bool_ops | 5 | 59 | 16 | 16 | s
+row: bpchar_ops | 1 | 1058 | 1042 | 1042 | s
+row: bpchar_ops | 2 | 1059 | 1042 | 1042 | s
+row: bpchar_ops | 3 | 1054 | 1042 | 1042 | s
+row: bpchar_ops | 4 | 1061 | 1042 | 1042 | s
+row: bpchar_ops | 5 | 1060 | 1042 | 1042 | s
+row: bytea_ops | 1 | 1957 | 17 | 17 | s
+row: bytea_ops | 2 | 1958 | 17 | 17 | s
+row: bytea_ops | 3 | 1955 | 17 | 17 | s
+row: bytea_ops | 4 | 1960 | 17 | 17 | s
+row: bytea_ops | 5 | 1959 | 17 | 17 | s
+row: cidr_ops | 1 | 1203 | 869 | 869 | s
+row: cidr_ops | 2 | 1204 | 869 | 869 | s
+row: cidr_ops | 3 | 1201 | 869 | 869 | s
+row: cidr_ops | 4 | 1206 | 869 | 869 | s
+row: cidr_ops | 5 | 1205 | 869 | 869 | s
+row: date_ops | 1 | 1095 | 1082 | 1082 | s
+row: date_ops | 2 | 1096 | 1082 | 1082 | s
+row: date_ops | 3 | 1093 | 1082 | 1082 | s
+row: date_ops | 4 | 1098 | 1082 | 1082 | s
+row: date_ops | 5 | 1097 | 1082 | 1082 | s
+row: enum_ops | 1 | 3518 | 3500 | 3500 | s
+row: enum_ops | 2 | 3520 | 3500 | 3500 | s
+row: enum_ops | 3 | 3516 | 3500 | 3500 | s
+row: enum_ops | 4 | 3521 | 3500 | 3500 | s
+row: enum_ops | 5 | 3519 | 3500 | 3500 | s
+row: float4_ops | 1 | 622 | 700 | 700 | s
+row: float4_ops | 2 | 624 | 700 | 700 | s
+row: float4_ops | 3 | 620 | 700 | 700 | s
+row: float4_ops | 4 | 625 | 700 | 700 | s
+row: float4_ops | 5 | 623 | 700 | 700 | s
+row: float8_ops | 1 | 672 | 701 | 701 | s
+row: float8_ops | 2 | 673 | 701 | 701 | s
+row: float8_ops | 3 | 670 | 701 | 701 | s
+row: float8_ops | 4 | 675 | 701 | 701 | s
+row: float8_ops | 5 | 674 | 701 | 701 | s
+row: inet_ops | 1 | 1203 | 869 | 869 | s
+row: inet_ops | 2 | 1204 | 869 | 869 | s
+row: inet_ops | 3 | 1201 | 869 | 869 | s
+row: inet_ops | 4 | 1206 | 869 | 869 | s
+row: inet_ops | 5 | 1205 | 869 | 869 | s
+row: int2_ops | 1 | 95 | 21 | 21 | s
+row: int2_ops | 2 | 522 | 21 | 21 | s
+row: int2_ops | 3 | 94 | 21 | 21 | s
+row: int2_ops | 4 | 524 | 21 | 21 | s
+row: int2_ops | 5 | 520 | 21 | 21 | s
+row: int4_ops | 1 | 97 | 23 | 23 | s
+row: int4_ops | 2 | 523 | 23 | 23 | s
+row: int4_ops | 3 | 96 | 23 | 23 | s
+row: int4_ops | 4 | 525 | 23 | 23 | s
+row: int4_ops | 5 | 521 | 23 | 23 | s
+row: int8_ops | 1 | 412 | 20 | 20 | s
+row: int8_ops | 2 | 414 | 20 | 20 | s
+row: int8_ops | 3 | 410 | 20 | 20 | s
+row: int8_ops | 4 | 415 | 20 | 20 | s
+row: int8_ops | 5 | 413 | 20 | 20 | s
+row: interval_ops | 1 | 1332 | 1186 | 1186 | s
+row: interval_ops | 2 | 1333 | 1186 | 1186 | s
+row: interval_ops | 3 | 1330 | 1186 | 1186 | s
+row: interval_ops | 4 | 1335 | 1186 | 1186 | s
+row: interval_ops | 5 | 1334 | 1186 | 1186 | s
+row: macaddr8_ops | 1 | 3364 | 774 | 774 | s
+row: macaddr8_ops | 2 | 3365 | 774 | 774 | s
+row: macaddr8_ops | 3 | 3362 | 774 | 774 | s
+row: macaddr8_ops | 4 | 3367 | 774 | 774 | s
+row: macaddr8_ops | 5 | 3366 | 774 | 774 | s
+row: macaddr_ops | 1 | 1222 | 829 | 829 | s
+row: macaddr_ops | 2 | 1223 | 829 | 829 | s
+row: macaddr_ops | 3 | 1220 | 829 | 829 | s
+row: macaddr_ops | 4 | 1225 | 829 | 829 | s
+row: macaddr_ops | 5 | 1224 | 829 | 829 | s
+row: money_ops | 1 | 902 | 790 | 790 | s
+row: money_ops | 2 | 904 | 790 | 790 | s
+row: money_ops | 3 | 900 | 790 | 790 | s
+row: money_ops | 4 | 905 | 790 | 790 | s
+row: money_ops | 5 | 903 | 790 | 790 | s
+row: numeric_ops | 1 | 1754 | 1700 | 1700 | s
+row: numeric_ops | 2 | 1755 | 1700 | 1700 | s
+row: numeric_ops | 3 | 1752 | 1700 | 1700 | s
+row: numeric_ops | 4 | 1757 | 1700 | 1700 | s
+row: numeric_ops | 5 | 1756 | 1700 | 1700 | s
+row: text_ops | 1 | 664 | 25 | 25 | s
+row: text_ops | 2 | 665 | 25 | 25 | s
+row: text_ops | 3 | 98 | 25 | 25 | s
+row: text_ops | 4 | 667 | 25 | 25 | s
+row: text_ops | 5 | 666 | 25 | 25 | s
+row: time_ops | 1 | 1110 | 1083 | 1083 | s
+row: time_ops | 2 | 1111 | 1083 | 1083 | s
+row: time_ops | 3 | 1108 | 1083 | 1083 | s
+row: time_ops | 4 | 1113 | 1083 | 1083 | s
+row: time_ops | 5 | 1112 | 1083 | 1083 | s
+row: timestamp_ops | 1 | 2062 | 1114 | 1114 | s
+row: timestamp_ops | 2 | 2063 | 1114 | 1114 | s
+row: timestamp_ops | 3 | 2060 | 1114 | 1114 | s
+row: timestamp_ops | 4 | 2065 | 1114 | 1114 | s
+row: timestamp_ops | 5 | 2064 | 1114 | 1114 | s
+row: timestamptz_ops | 1 | 1322 | 1184 | 1184 | s
+row: timestamptz_ops | 2 | 1323 | 1184 | 1184 | s
+row: timestamptz_ops | 3 | 1320 | 1184 | 1184 | s
+row: timestamptz_ops | 4 | 1325 | 1184 | 1184 | s
+row: timestamptz_ops | 5 | 1324 | 1184 | 1184 | s
+row: timetz_ops | 1 | 1552 | 1266 | 1266 | s
+row: timetz_ops | 2 | 1553 | 1266 | 1266 | s
+row: timetz_ops | 3 | 1550 | 1266 | 1266 | s
+row: timetz_ops | 4 | 1555 | 1266 | 1266 | s
+row: timetz_ops | 5 | 1554 | 1266 | 1266 | s
+row: uuid_ops | 1 | 2974 | 2950 | 2950 | s
+row: uuid_ops | 2 | 2976 | 2950 | 2950 | s
+row: uuid_ops | 3 | 2972 | 2950 | 2950 | s
+row: uuid_ops | 4 | 2977 | 2950 | 2950 | s
+row: uuid_ops | 5 | 2975 | 2950 | 2950 | s
+row: varbit_ops | 1 | 1806 | 1562 | 1562 | s
+row: varbit_ops | 2 | 1808 | 1562 | 1562 | s
+row: varbit_ops | 3 | 1804 | 1562 | 1562 | s
+row: varbit_ops | 4 | 1809 | 1562 | 1562 | s
+row: varbit_ops | 5 | 1807 | 1562 | 1562 | s
+row: varchar_ops | 1 | 664 | 25 | 25 | s
+row: varchar_ops | 2 | 665 | 25 | 25 | s
+row: varchar_ops | 3 | 98 | 25 | 25 | s
+row: varchar_ops | 4 | 667 | 25 | 25 | s
+row: varchar_ops | 5 | 666 | 25 | 25 | s
+tag: SELECT 130
+
+=== #15 (line 19)
+CREATE TYPE bg_mood AS ENUM ('sad', 'ok', 'happy');
+--
+tag: CREATE TYPE
+
+=== #16 (line 20)
+CREATE TYPE bg_pair AS (a int, b int);
+--
+tag: CREATE TYPE
+
+=== #17 (line 21)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #18 (line 23)
+CREATE TABLE bg_bit (id int, v bit(4));
+--
+tag: CREATE TABLE
+
+=== #19 (line 24)
+INSERT INTO bg_bit VALUES (0, '0000'), (1, '0001'), (2, '1010'), (3, '1010'), (4, '1111'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 7
+
+=== #20 (line 25)
+CREATE INDEX bg_bit_v ON bg_bit USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #21 (line 26)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v = '0001';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #22 (line 27)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v = '1010';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #23 (line 28)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v < '0001';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #24 (line 29)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v < '1010';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #25 (line 30)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v <= '0001';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #26 (line 31)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v <= '1010';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #27 (line 32)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v > '0001';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #28 (line 33)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v > '1010';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #29 (line 34)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v >= '0001';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #30 (line 35)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v >= '1010';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #31 (line 36)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v >= '0001' AND v <= '1010';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #32 (line 37)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v IN ('0001', '1010', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #33 (line 38)
+SELECT count(*) FROM bg_bit WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #34 (line 39)
+UPDATE bg_bit SET v = '1010' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #35 (line 40)
+UPDATE bg_bit SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #36 (line 41)
+DELETE FROM bg_bit WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #37 (line 42)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v = '0001';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #38 (line 43)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v = '1010';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #39 (line 44)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v < '0001';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #40 (line 45)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v < '1010';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #41 (line 46)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v <= '0001';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #42 (line 47)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v <= '1010';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #43 (line 48)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v > '0001';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #44 (line 49)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v > '1010';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #45 (line 50)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v >= '0001';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #46 (line 51)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bit WHERE v >= '1010';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #47 (line 52)
+SELECT pg_get_indexdef('bg_bit_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_bit_v ON public.bg_bit USING gin (v)
+tag: SELECT 1
+
+=== #48 (line 54)
+CREATE TABLE bg_bool (id int, v boolean);
+--
+tag: CREATE TABLE
+
+=== #49 (line 55)
+INSERT INTO bg_bool VALUES (0, 'f'), (1, 't'), (2, 't'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 5
+
+=== #50 (line 56)
+CREATE INDEX bg_bool_v ON bg_bool USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #51 (line 57)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v = 'f';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #52 (line 58)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v = 't';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #53 (line 59)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v < 'f';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #54 (line 60)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v < 't';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #55 (line 61)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v <= 'f';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #56 (line 62)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v <= 't';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #57 (line 63)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v > 'f';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #58 (line 64)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v > 't';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #59 (line 65)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v >= 'f';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #60 (line 66)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v >= 't';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #61 (line 67)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v >= 'f' AND v <= 't';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #62 (line 68)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v IN ('f', 't', NULL);
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #63 (line 69)
+SELECT count(*) FROM bg_bool WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #64 (line 70)
+UPDATE bg_bool SET v = 't' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #65 (line 71)
+UPDATE bg_bool SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #66 (line 72)
+DELETE FROM bg_bool WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #67 (line 73)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v = 'f';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #68 (line 74)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v = 't';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #69 (line 75)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v < 'f';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #70 (line 76)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v < 't';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #71 (line 77)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v <= 'f';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #72 (line 78)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v <= 't';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #73 (line 79)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v > 'f';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #74 (line 80)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v > 't';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #75 (line 81)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v >= 'f';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #76 (line 82)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bool WHERE v >= 't';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #77 (line 83)
+SELECT pg_get_indexdef('bg_bool_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_bool_v ON public.bg_bool USING gin (v)
+tag: SELECT 1
+
+=== #78 (line 85)
+CREATE TABLE bg_bpchar (id int, v char(5));
+--
+tag: CREATE TABLE
+
+=== #79 (line 86)
+INSERT INTO bg_bpchar VALUES (0, ''), (1, 'a'), (2, 'ab'), (3, 'ab '), (4, 'abc'), (5, 'b'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #80 (line 87)
+CREATE INDEX bg_bpchar_v ON bg_bpchar USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #81 (line 88)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v = 'ab';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #82 (line 89)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v = 'b';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #83 (line 90)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v < 'ab';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #84 (line 91)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v < 'b';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #85 (line 92)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v <= 'ab';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #86 (line 93)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v <= 'b';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5
+tag: SELECT 1
+
+=== #87 (line 94)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v > 'ab';
+--
+columns: string_agg (text 25)
+row: 4,5
+tag: SELECT 1
+
+=== #88 (line 95)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v > 'b';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #89 (line 96)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v >= 'ab';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #90 (line 97)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v >= 'b';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #91 (line 98)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v >= 'ab' AND v <= 'b';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #92 (line 99)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v IN ('ab', 'b', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,5
+tag: SELECT 1
+
+=== #93 (line 100)
+SELECT count(*) FROM bg_bpchar WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #94 (line 101)
+UPDATE bg_bpchar SET v = 'b' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #95 (line 102)
+UPDATE bg_bpchar SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #96 (line 103)
+DELETE FROM bg_bpchar WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #97 (line 104)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v = 'ab';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #98 (line 105)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v = 'b';
+--
+columns: string_agg (text 25)
+row: 0,5,100
+tag: SELECT 1
+
+=== #99 (line 106)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v < 'ab';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #100 (line 107)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v < 'b';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #101 (line 108)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v <= 'ab';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #102 (line 109)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v <= 'b';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #103 (line 110)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v > 'ab';
+--
+columns: string_agg (text 25)
+row: 0,4,5,100
+tag: SELECT 1
+
+=== #104 (line 111)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v > 'b';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #105 (line 112)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v >= 'ab';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #106 (line 113)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bpchar WHERE v >= 'b';
+--
+columns: string_agg (text 25)
+row: 0,5,100
+tag: SELECT 1
+
+=== #107 (line 114)
+SELECT pg_get_indexdef('bg_bpchar_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_bpchar_v ON public.bg_bpchar USING gin (v)
+tag: SELECT 1
+
+=== #108 (line 116)
+CREATE TABLE bg_bytea (id int, v bytea);
+--
+tag: CREATE TABLE
+
+=== #109 (line 117)
+INSERT INTO bg_bytea VALUES (0, '\x'), (1, '\x00'), (2, '\x0001'), (3, '\x01'), (4, '\x01'), (5, '\xff'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #110 (line 118)
+CREATE INDEX bg_bytea_v ON bg_bytea USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #111 (line 119)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v = '\x0001';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #112 (line 120)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v = '\x01';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #113 (line 121)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v < '\x0001';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #114 (line 122)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v < '\x01';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #115 (line 123)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v <= '\x0001';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #116 (line 124)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v <= '\x01';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #117 (line 125)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v > '\x0001';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #118 (line 126)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v > '\x01';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #119 (line 127)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v >= '\x0001';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #120 (line 128)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v >= '\x01';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #121 (line 129)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v >= '\x0001' AND v <= '\x01';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #122 (line 130)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v IN ('\x0001', '\x01', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #123 (line 131)
+SELECT count(*) FROM bg_bytea WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #124 (line 132)
+UPDATE bg_bytea SET v = '\x01' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #125 (line 133)
+UPDATE bg_bytea SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #126 (line 134)
+DELETE FROM bg_bytea WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #127 (line 135)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v = '\x0001';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #128 (line 136)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v = '\x01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #129 (line 137)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v < '\x0001';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #130 (line 138)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v < '\x01';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #131 (line 139)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v <= '\x0001';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #132 (line 140)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v <= '\x01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #133 (line 141)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v > '\x0001';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #134 (line 142)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v > '\x01';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #135 (line 143)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v >= '\x0001';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #136 (line 144)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_bytea WHERE v >= '\x01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #137 (line 145)
+SELECT pg_get_indexdef('bg_bytea_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_bytea_v ON public.bg_bytea USING gin (v)
+tag: SELECT 1
+
+=== #138 (line 147)
+CREATE TABLE bg_cidr (id int, v cidr);
+--
+tag: CREATE TABLE
+
+=== #139 (line 148)
+INSERT INTO bg_cidr VALUES (0, '10.0.0.0/8'), (1, '10.0.0.0/16'), (2, '10.0.0.0/16'), (3, '10.1.0.0/16'), (4, '192.168.0.0/24'), (5, '::/0'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #140 (line 149)
+CREATE INDEX bg_cidr_v ON bg_cidr USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #141 (line 150)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v = '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #142 (line 151)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v = '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #143 (line 152)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v < '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #144 (line 153)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v < '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #145 (line 154)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v <= '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #146 (line 155)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v <= '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #147 (line 156)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v > '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #148 (line 157)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v > '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #149 (line 158)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v >= '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4,5
+tag: SELECT 1
+
+=== #150 (line 159)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v >= '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 4,5
+tag: SELECT 1
+
+=== #151 (line 160)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v >= '10.0.0.0/16' AND v <= '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #152 (line 161)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v IN ('10.0.0.0/16', '192.168.0.0/24', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2,4
+tag: SELECT 1
+
+=== #153 (line 162)
+SELECT count(*) FROM bg_cidr WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #154 (line 163)
+UPDATE bg_cidr SET v = '192.168.0.0/24' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #155 (line 164)
+UPDATE bg_cidr SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #156 (line 165)
+DELETE FROM bg_cidr WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #157 (line 166)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v = '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #158 (line 167)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v = '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 0,4,100
+tag: SELECT 1
+
+=== #159 (line 168)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v < '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #160 (line 169)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v < '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #161 (line 170)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v <= '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #162 (line 171)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v <= '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #163 (line 172)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v > '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #164 (line 173)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v > '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #165 (line 174)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v >= '10.0.0.0/16';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #166 (line 175)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_cidr WHERE v >= '192.168.0.0/24';
+--
+columns: string_agg (text 25)
+row: 0,4,5,100
+tag: SELECT 1
+
+=== #167 (line 176)
+SELECT pg_get_indexdef('bg_cidr_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_cidr_v ON public.bg_cidr USING gin (v)
+tag: SELECT 1
+
+=== #168 (line 178)
+CREATE TABLE bg_date (id int, v date);
+--
+tag: CREATE TABLE
+
+=== #169 (line 179)
+INSERT INTO bg_date VALUES (0, '-infinity'), (1, '0044-03-15 BC'), (2, '1969-12-31'), (3, '2000-01-01'), (4, '2000-01-01'), (5, 'infinity'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #170 (line 180)
+CREATE INDEX bg_date_v ON bg_date USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #171 (line 181)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v = '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #172 (line 182)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v = '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #173 (line 183)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v < '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #174 (line 184)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v < '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #175 (line 185)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v <= '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #176 (line 186)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v <= '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #177 (line 187)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v > '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #178 (line 188)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v > '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #179 (line 189)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v >= '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #180 (line 190)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v >= '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #181 (line 191)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v >= '1969-12-31' AND v <= '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #182 (line 192)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v IN ('1969-12-31', '2000-01-01', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #183 (line 193)
+SELECT count(*) FROM bg_date WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #184 (line 194)
+UPDATE bg_date SET v = '2000-01-01' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #185 (line 195)
+UPDATE bg_date SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #186 (line 196)
+DELETE FROM bg_date WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #187 (line 197)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v = '1969-12-31';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #188 (line 198)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v = '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #189 (line 199)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v < '1969-12-31';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #190 (line 200)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v < '2000-01-01';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #191 (line 201)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v <= '1969-12-31';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #192 (line 202)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v <= '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #193 (line 203)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v > '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #194 (line 204)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v > '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #195 (line 205)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v >= '1969-12-31';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #196 (line 206)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_date WHERE v >= '2000-01-01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #197 (line 207)
+SELECT pg_get_indexdef('bg_date_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_date_v ON public.bg_date USING gin (v)
+tag: SELECT 1
+
+=== #198 (line 209)
+CREATE TABLE bg_enum (id int, v bg_mood);
+--
+tag: CREATE TABLE
+
+=== #199 (line 210)
+INSERT INTO bg_enum VALUES (0, 'sad'), (1, 'ok'), (2, 'ok'), (3, 'happy'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 6
+
+=== #200 (line 211)
+CREATE INDEX bg_enum_v ON bg_enum USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #201 (line 212)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v = 'ok';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #202 (line 213)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v = 'happy';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #203 (line 214)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'ok';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #204 (line 215)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'happy';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #205 (line 216)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v <= 'ok';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #206 (line 217)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v <= 'happy';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #207 (line 218)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'ok';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #208 (line 219)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'happy';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #209 (line 220)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v >= 'ok';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #210 (line 221)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v >= 'happy';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #211 (line 222)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v >= 'ok' AND v <= 'happy';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #212 (line 223)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v IN ('ok', 'happy', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #213 (line 224)
+SELECT count(*) FROM bg_enum WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #214 (line 225)
+UPDATE bg_enum SET v = 'happy' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #215 (line 226)
+UPDATE bg_enum SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #216 (line 227)
+DELETE FROM bg_enum WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #217 (line 228)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v = 'ok';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #218 (line 229)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v = 'happy';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #219 (line 230)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'ok';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #220 (line 231)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'happy';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #221 (line 232)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v <= 'ok';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #222 (line 233)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v <= 'happy';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #223 (line 234)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'ok';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #224 (line 235)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'happy';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #225 (line 236)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v >= 'ok';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #226 (line 237)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v >= 'happy';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #227 (line 238)
+SELECT pg_get_indexdef('bg_enum_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_enum_v ON public.bg_enum USING gin (v)
+tag: SELECT 1
+
+=== #228 (line 240)
+CREATE TABLE bg_float4 (id int, v real);
+--
+tag: CREATE TABLE
+
+=== #229 (line 241)
+INSERT INTO bg_float4 VALUES (0, '-Infinity'), (1, '-1.5'), (2, '-0'), (3, '0'), (4, '1.5'), (5, '1.5'), (6, 'Infinity'), (7, 'NaN'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 10
+
+=== #230 (line 242)
+CREATE INDEX bg_float4_v ON bg_float4 USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #231 (line 243)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #232 (line 244)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v = '1.5';
+--
+columns: string_agg (text 25)
+row: 4,5
+tag: SELECT 1
+
+=== #233 (line 245)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #234 (line 246)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v < '1.5';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #235 (line 247)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #236 (line 248)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v <= '1.5';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5
+tag: SELECT 1
+
+=== #237 (line 249)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 4,5,6,7
+tag: SELECT 1
+
+=== #238 (line 250)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v > '1.5';
+--
+columns: string_agg (text 25)
+row: 6,7
+tag: SELECT 1
+
+=== #239 (line 251)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5,6,7
+tag: SELECT 1
+
+=== #240 (line 252)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v >= '1.5';
+--
+columns: string_agg (text 25)
+row: 4,5,6,7
+tag: SELECT 1
+
+=== #241 (line 253)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v >= '0' AND v <= '1.5';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #242 (line 254)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v IN ('0', '1.5', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #243 (line 255)
+SELECT count(*) FROM bg_float4 WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #244 (line 256)
+UPDATE bg_float4 SET v = '1.5' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #245 (line 257)
+UPDATE bg_float4 SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #246 (line 258)
+DELETE FROM bg_float4 WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #247 (line 259)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #248 (line 260)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v = '1.5';
+--
+columns: string_agg (text 25)
+row: 0,4,5,100
+tag: SELECT 1
+
+=== #249 (line 261)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #250 (line 262)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v < '1.5';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #251 (line 263)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #252 (line 264)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v <= '1.5';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #253 (line 265)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,4,5,6,7,100
+tag: SELECT 1
+
+=== #254 (line 266)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v > '1.5';
+--
+columns: string_agg (text 25)
+row: 6,7
+tag: SELECT 1
+
+=== #255 (line 267)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,7,100
+tag: SELECT 1
+
+=== #256 (line 268)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float4 WHERE v >= '1.5';
+--
+columns: string_agg (text 25)
+row: 0,4,5,6,7,100
+tag: SELECT 1
+
+=== #257 (line 269)
+SELECT pg_get_indexdef('bg_float4_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_float4_v ON public.bg_float4 USING gin (v)
+tag: SELECT 1
+
+=== #258 (line 271)
+CREATE TABLE bg_float8 (id int, v double precision);
+--
+tag: CREATE TABLE
+
+=== #259 (line 272)
+INSERT INTO bg_float8 VALUES (0, '-Infinity'), (1, '-1.5'), (2, '-0'), (3, '0'), (4, '1.5'), (5, '1e300'), (6, 'Infinity'), (7, 'NaN'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 10
+
+=== #260 (line 273)
+CREATE INDEX bg_float8_v ON bg_float8 USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #261 (line 274)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #262 (line 275)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v = 'Infinity';
+--
+columns: string_agg (text 25)
+row: 6
+tag: SELECT 1
+
+=== #263 (line 276)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #264 (line 277)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v < 'Infinity';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5
+tag: SELECT 1
+
+=== #265 (line 278)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #266 (line 279)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v <= 'Infinity';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5,6
+tag: SELECT 1
+
+=== #267 (line 280)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 4,5,6,7
+tag: SELECT 1
+
+=== #268 (line 281)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v > 'Infinity';
+--
+columns: string_agg (text 25)
+row: 7
+tag: SELECT 1
+
+=== #269 (line 282)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5,6,7
+tag: SELECT 1
+
+=== #270 (line 283)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v >= 'Infinity';
+--
+columns: string_agg (text 25)
+row: 6,7
+tag: SELECT 1
+
+=== #271 (line 284)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v >= '0' AND v <= 'Infinity';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5,6
+tag: SELECT 1
+
+=== #272 (line 285)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v IN ('0', 'Infinity', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,6
+tag: SELECT 1
+
+=== #273 (line 286)
+SELECT count(*) FROM bg_float8 WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #274 (line 287)
+UPDATE bg_float8 SET v = 'Infinity' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #275 (line 288)
+UPDATE bg_float8 SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #276 (line 289)
+DELETE FROM bg_float8 WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #277 (line 290)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #278 (line 291)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v = 'Infinity';
+--
+columns: string_agg (text 25)
+row: 0,6,100
+tag: SELECT 1
+
+=== #279 (line 292)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #280 (line 293)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v < 'Infinity';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #281 (line 294)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #282 (line 295)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v <= 'Infinity';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #283 (line 296)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,4,5,6,7,100
+tag: SELECT 1
+
+=== #284 (line 297)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v > 'Infinity';
+--
+columns: string_agg (text 25)
+row: 7
+tag: SELECT 1
+
+=== #285 (line 298)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,7,100
+tag: SELECT 1
+
+=== #286 (line 299)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_float8 WHERE v >= 'Infinity';
+--
+columns: string_agg (text 25)
+row: 0,6,7,100
+tag: SELECT 1
+
+=== #287 (line 300)
+SELECT pg_get_indexdef('bg_float8_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_float8_v ON public.bg_float8 USING gin (v)
+tag: SELECT 1
+
+=== #288 (line 302)
+CREATE TABLE bg_inet (id int, v inet);
+--
+tag: CREATE TABLE
+
+=== #289 (line 303)
+INSERT INTO bg_inet VALUES (0, '10.0.0.1'), (1, '10.0.0.1/8'), (2, '10.0.0.2'), (3, '10.0.0.2'), (4, '192.168.1.1/24'), (5, '::1'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #290 (line 304)
+CREATE INDEX bg_inet_v ON bg_inet USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #291 (line 305)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v = '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #292 (line 306)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v = '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #293 (line 307)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v < '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #294 (line 308)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v < '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #295 (line 309)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v <= '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #296 (line 310)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v <= '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #297 (line 311)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v > '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #298 (line 312)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v > '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 4,5
+tag: SELECT 1
+
+=== #299 (line 313)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v >= '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 0,2,3,4,5
+tag: SELECT 1
+
+=== #300 (line 314)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v >= '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #301 (line 315)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v >= '10.0.0.1' AND v <= '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 0,2,3
+tag: SELECT 1
+
+=== #302 (line 316)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v IN ('10.0.0.1', '10.0.0.2', NULL);
+--
+columns: string_agg (text 25)
+row: 0,2,3
+tag: SELECT 1
+
+=== #303 (line 317)
+SELECT count(*) FROM bg_inet WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #304 (line 318)
+UPDATE bg_inet SET v = '10.0.0.2' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #305 (line 319)
+UPDATE bg_inet SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #306 (line 320)
+DELETE FROM bg_inet WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #307 (line 321)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v = '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #308 (line 322)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v = '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #309 (line 323)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v < '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #310 (line 324)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v < '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #311 (line 325)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v <= '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #312 (line 326)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v <= '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #313 (line 327)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v > '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #314 (line 328)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v > '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 4,5
+tag: SELECT 1
+
+=== #315 (line 329)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v >= '10.0.0.1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #316 (line 330)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_inet WHERE v >= '10.0.0.2';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #317 (line 331)
+SELECT pg_get_indexdef('bg_inet_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_inet_v ON public.bg_inet USING gin (v)
+tag: SELECT 1
+
+=== #318 (line 333)
+CREATE TABLE bg_int2 (id int, v smallint);
+--
+tag: CREATE TABLE
+
+=== #319 (line 334)
+INSERT INTO bg_int2 VALUES (0, '-32768'), (1, '-1'), (2, '0'), (3, '1'), (4, '1'), (5, '32767'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #320 (line 335)
+CREATE INDEX bg_int2_v ON bg_int2 USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #321 (line 336)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #322 (line 337)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #323 (line 338)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #324 (line 339)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #325 (line 340)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #326 (line 341)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #327 (line 342)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #328 (line 343)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #329 (line 344)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #330 (line 345)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #331 (line 346)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v >= '0' AND v <= '1';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #332 (line 347)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v IN ('0', '1', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #333 (line 348)
+SELECT count(*) FROM bg_int2 WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #334 (line 349)
+UPDATE bg_int2 SET v = '1' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #335 (line 350)
+UPDATE bg_int2 SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #336 (line 351)
+DELETE FROM bg_int2 WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #337 (line 352)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #338 (line 353)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #339 (line 354)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #340 (line 355)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #341 (line 356)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #342 (line 357)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #343 (line 358)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #344 (line 359)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #345 (line 360)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #346 (line 361)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int2 WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #347 (line 362)
+SELECT pg_get_indexdef('bg_int2_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_int2_v ON public.bg_int2 USING gin (v)
+tag: SELECT 1
+
+=== #348 (line 364)
+CREATE TABLE bg_int4 (id int, v integer);
+--
+tag: CREATE TABLE
+
+=== #349 (line 365)
+INSERT INTO bg_int4 VALUES (0, '-2147483648'), (1, '-256'), (2, '-1'), (3, '0'), (4, '255'), (5, '256'), (6, '256'), (7, '2147483647'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 10
+
+=== #350 (line 366)
+CREATE INDEX bg_int4_v ON bg_int4 USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #351 (line 367)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #352 (line 368)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v = '256';
+--
+columns: string_agg (text 25)
+row: 5,6
+tag: SELECT 1
+
+=== #353 (line 369)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #354 (line 370)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v < '256';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #355 (line 371)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #356 (line 372)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v <= '256';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5,6
+tag: SELECT 1
+
+=== #357 (line 373)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 4,5,6,7
+tag: SELECT 1
+
+=== #358 (line 374)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v > '256';
+--
+columns: string_agg (text 25)
+row: 7
+tag: SELECT 1
+
+=== #359 (line 375)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 3,4,5,6,7
+tag: SELECT 1
+
+=== #360 (line 376)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v >= '256';
+--
+columns: string_agg (text 25)
+row: 5,6,7
+tag: SELECT 1
+
+=== #361 (line 377)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v >= '0' AND v <= '256';
+--
+columns: string_agg (text 25)
+row: 3,4,5,6
+tag: SELECT 1
+
+=== #362 (line 378)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v IN ('0', '256', NULL);
+--
+columns: string_agg (text 25)
+row: 3,5,6
+tag: SELECT 1
+
+=== #363 (line 379)
+SELECT count(*) FROM bg_int4 WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #364 (line 380)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_int4 WHERE v = '0';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_int4
+row: "  Recheck Cond: (v = 0)"
+row: "  ->  Bitmap Index Scan on bg_int4_v"
+row: "        Index Cond: (v = 0)"
+tag: EXPLAIN
+
+=== #365 (line 381)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_int4 WHERE v > '0' AND v <= '256';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_int4
+row: "  Recheck Cond: ((v > 0) AND (v <= 256))"
+row: "  ->  Bitmap Index Scan on bg_int4_v"
+row: "        Index Cond: ((v > 0) AND (v <= 256))"
+tag: EXPLAIN
+
+=== #366 (line 382)
+UPDATE bg_int4 SET v = '256' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #367 (line 383)
+UPDATE bg_int4 SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #368 (line 384)
+DELETE FROM bg_int4 WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #369 (line 385)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #370 (line 386)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v = '256';
+--
+columns: string_agg (text 25)
+row: 0,5,6,100
+tag: SELECT 1
+
+=== #371 (line 387)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #372 (line 388)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v < '256';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #373 (line 389)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #374 (line 390)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v <= '256';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #375 (line 391)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,4,5,6,7,100
+tag: SELECT 1
+
+=== #376 (line 392)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v > '256';
+--
+columns: string_agg (text 25)
+row: 7
+tag: SELECT 1
+
+=== #377 (line 393)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,7,100
+tag: SELECT 1
+
+=== #378 (line 394)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int4 WHERE v >= '256';
+--
+columns: string_agg (text 25)
+row: 0,5,6,7,100
+tag: SELECT 1
+
+=== #379 (line 395)
+SELECT pg_get_indexdef('bg_int4_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_int4_v ON public.bg_int4 USING gin (v)
+tag: SELECT 1
+
+=== #380 (line 397)
+CREATE TABLE bg_int8 (id int, v bigint);
+--
+tag: CREATE TABLE
+
+=== #381 (line 398)
+INSERT INTO bg_int8 VALUES (0, '-9223372036854775808'), (1, '-1'), (2, '0'), (3, '1'), (4, '1'), (5, '9223372036854775807'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #382 (line 399)
+CREATE INDEX bg_int8_v ON bg_int8 USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #383 (line 400)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #384 (line 401)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #385 (line 402)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #386 (line 403)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #387 (line 404)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #388 (line 405)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #389 (line 406)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #390 (line 407)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #391 (line 408)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #392 (line 409)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #393 (line 410)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v >= '0' AND v <= '1';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #394 (line 411)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v IN ('0', '1', NULL);
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #395 (line 412)
+SELECT count(*) FROM bg_int8 WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #396 (line 413)
+UPDATE bg_int8 SET v = '1' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #397 (line 414)
+UPDATE bg_int8 SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #398 (line 415)
+DELETE FROM bg_int8 WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #399 (line 416)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #400 (line 417)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #401 (line 418)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #402 (line 419)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #403 (line 420)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #404 (line 421)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #405 (line 422)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #406 (line 423)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #407 (line 424)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #408 (line 425)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_int8 WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #409 (line 426)
+SELECT pg_get_indexdef('bg_int8_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_int8_v ON public.bg_int8 USING gin (v)
+tag: SELECT 1
+
+=== #410 (line 428)
+CREATE TABLE bg_interval (id int, v interval);
+--
+tag: CREATE TABLE
+
+=== #411 (line 429)
+INSERT INTO bg_interval VALUES (0, '-1 day'), (1, '0'), (2, '23:59:59'), (3, '30 days'), (4, '1 month'), (5, '1 year'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 8
+
+=== #412 (line 430)
+CREATE INDEX bg_interval_v ON bg_interval USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #413 (line 431)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #414 (line 432)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v = '1 month';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #415 (line 433)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #416 (line 434)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v < '1 month';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #417 (line 435)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #418 (line 436)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v <= '1 month';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #419 (line 437)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #420 (line 438)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v > '1 month';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #421 (line 439)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4,5
+tag: SELECT 1
+
+=== #422 (line 440)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v >= '1 month';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #423 (line 441)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v >= '0' AND v <= '1 month';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #424 (line 442)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v IN ('0', '1 month', NULL);
+--
+columns: string_agg (text 25)
+row: 1,3,4
+tag: SELECT 1
+
+=== #425 (line 443)
+SELECT count(*) FROM bg_interval WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #426 (line 444)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_interval WHERE v = '0';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_interval
+row: "  Recheck Cond: (v = '00:00:00'::interval)"
+row: "  ->  Bitmap Index Scan on bg_interval_v"
+row: "        Index Cond: (v = '00:00:00'::interval)"
+tag: EXPLAIN
+
+=== #427 (line 445)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_interval WHERE v > '0' AND v <= '1 month';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_interval
+row: "  Recheck Cond: ((v > '00:00:00'::interval) AND (v <= '1 mon'::interval))"
+row: "  ->  Bitmap Index Scan on bg_interval_v"
+row: "        Index Cond: ((v > '00:00:00'::interval) AND (v <= '1 mon'::interval))"
+tag: EXPLAIN
+
+=== #428 (line 446)
+UPDATE bg_interval SET v = '1 month' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #429 (line 447)
+UPDATE bg_interval SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #430 (line 448)
+DELETE FROM bg_interval WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #431 (line 449)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #432 (line 450)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v = '1 month';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #433 (line 451)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #434 (line 452)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v < '1 month';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #435 (line 453)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #436 (line 454)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v <= '1 month';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #437 (line 455)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #438 (line 456)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v > '1 month';
+--
+columns: string_agg (text 25)
+row: 5
+tag: SELECT 1
+
+=== #439 (line 457)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #440 (line 458)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_interval WHERE v >= '1 month';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #441 (line 459)
+SELECT pg_get_indexdef('bg_interval_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_interval_v ON public.bg_interval USING gin (v)
+tag: SELECT 1
+
+=== #442 (line 461)
+CREATE TABLE bg_macaddr (id int, v macaddr);
+--
+tag: CREATE TABLE
+
+=== #443 (line 462)
+INSERT INTO bg_macaddr VALUES (0, '00:00:00:00:00:00'), (1, '08:00:2b:01:02:03'), (2, '08:00:2b:01:02:03'), (3, 'ff:ff:ff:ff:ff:ff'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 6
+
+=== #444 (line 463)
+CREATE INDEX bg_macaddr_v ON bg_macaddr USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #445 (line 464)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v = '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #446 (line 465)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v = '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #447 (line 466)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v < '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #448 (line 467)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v < '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #449 (line 468)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v <= '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #450 (line 469)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v <= '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #451 (line 470)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v > '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #452 (line 471)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v > '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #453 (line 472)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v >= '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #454 (line 473)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v >= '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #455 (line 474)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v >= '00:00:00:00:00:00' AND v <= '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #456 (line 475)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v IN ('00:00:00:00:00:00', '08:00:2b:01:02:03', NULL);
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #457 (line 476)
+SELECT count(*) FROM bg_macaddr WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #458 (line 477)
+UPDATE bg_macaddr SET v = '08:00:2b:01:02:03' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #459 (line 478)
+UPDATE bg_macaddr SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #460 (line 479)
+DELETE FROM bg_macaddr WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #461 (line 480)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v = '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #462 (line 481)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v = '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #463 (line 482)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v < '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #464 (line 483)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v < '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #465 (line 484)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v <= '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #466 (line 485)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v <= '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #467 (line 486)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v > '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #468 (line 487)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v > '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #469 (line 488)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v >= '00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #470 (line 489)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr WHERE v >= '08:00:2b:01:02:03';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #471 (line 490)
+SELECT pg_get_indexdef('bg_macaddr_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_macaddr_v ON public.bg_macaddr USING gin (v)
+tag: SELECT 1
+
+=== #472 (line 492)
+CREATE TABLE bg_macaddr8 (id int, v macaddr8);
+--
+tag: CREATE TABLE
+
+=== #473 (line 493)
+INSERT INTO bg_macaddr8 VALUES (0, '00:00:00:00:00:00:00:00'), (1, '08:00:2b:01:02:03:04:05'), (2, '08:00:2b:01:02:03:04:05'), (3, 'ff:ff:ff:ff:ff:ff:ff:ff'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 6
+
+=== #474 (line 494)
+CREATE INDEX bg_macaddr8_v ON bg_macaddr8 USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #475 (line 495)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v = '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #476 (line 496)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v = '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #477 (line 497)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v < '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #478 (line 498)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v < '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #479 (line 499)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v <= '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #480 (line 500)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v <= '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #481 (line 501)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v > '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #482 (line 502)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v > '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #483 (line 503)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v >= '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #484 (line 504)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v >= '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #485 (line 505)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v >= '00:00:00:00:00:00:00:00' AND v <= '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #486 (line 506)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v IN ('00:00:00:00:00:00:00:00', '08:00:2b:01:02:03:04:05', NULL);
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #487 (line 507)
+SELECT count(*) FROM bg_macaddr8 WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #488 (line 508)
+UPDATE bg_macaddr8 SET v = '08:00:2b:01:02:03:04:05' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #489 (line 509)
+UPDATE bg_macaddr8 SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #490 (line 510)
+DELETE FROM bg_macaddr8 WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #491 (line 511)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v = '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #492 (line 512)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v = '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #493 (line 513)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v < '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #494 (line 514)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v < '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #495 (line 515)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v <= '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #496 (line 516)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v <= '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #497 (line 517)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v > '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #498 (line 518)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v > '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #499 (line 519)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v >= '00:00:00:00:00:00:00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #500 (line 520)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_macaddr8 WHERE v >= '08:00:2b:01:02:03:04:05';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #501 (line 521)
+SELECT pg_get_indexdef('bg_macaddr8_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_macaddr8_v ON public.bg_macaddr8 USING gin (v)
+tag: SELECT 1
+
+=== #502 (line 523)
+CREATE TABLE bg_money (id int, v money);
+--
+tag: CREATE TABLE
+
+=== #503 (line 524)
+INSERT INTO bg_money VALUES (0, '-1.00'), (1, '0'), (2, '1.50'), (3, '1.50'), (4, '1000000'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 7
+
+=== #504 (line 525)
+CREATE INDEX bg_money_v ON bg_money USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #505 (line 526)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #506 (line 527)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v = '1.50';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #507 (line 528)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #508 (line 529)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v < '1.50';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #509 (line 530)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #510 (line 531)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v <= '1.50';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #511 (line 532)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #512 (line 533)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v > '1.50';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #513 (line 534)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #514 (line 535)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v >= '1.50';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #515 (line 536)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v >= '0' AND v <= '1.50';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #516 (line 537)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v IN ('0', '1.50', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #517 (line 538)
+SELECT count(*) FROM bg_money WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #518 (line 539)
+UPDATE bg_money SET v = '1.50' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #519 (line 540)
+UPDATE bg_money SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #520 (line 541)
+DELETE FROM bg_money WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #521 (line 542)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #522 (line 543)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v = '1.50';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #523 (line 544)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #524 (line 545)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v < '1.50';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #525 (line 546)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #526 (line 547)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v <= '1.50';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #527 (line 548)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #528 (line 549)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v > '1.50';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #529 (line 550)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #530 (line 551)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_money WHERE v >= '1.50';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #531 (line 552)
+SELECT pg_get_indexdef('bg_money_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_money_v ON public.bg_money USING gin (v)
+tag: SELECT 1
+
+=== #532 (line 554)
+CREATE TABLE bg_numeric (id int, v numeric);
+--
+tag: CREATE TABLE
+
+=== #533 (line 555)
+INSERT INTO bg_numeric VALUES (0, '-Infinity'), (1, '-12345678901234567890.5'), (2, '-1'), (3, '0'), (4, '0.0'), (5, '1.0'), (6, '1.00'), (7, '10'), (8, 'Infinity'), (9, 'NaN'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 12
+
+=== #534 (line 556)
+CREATE INDEX bg_numeric_v ON bg_numeric USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #535 (line 557)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #536 (line 558)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 5,6
+tag: SELECT 1
+
+=== #537 (line 559)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #538 (line 560)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #539 (line 561)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #540 (line 562)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5,6
+tag: SELECT 1
+
+=== #541 (line 563)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 5,6,7,8,9
+tag: SELECT 1
+
+=== #542 (line 564)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 7,8,9
+tag: SELECT 1
+
+=== #543 (line 565)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 3,4,5,6,7,8,9
+tag: SELECT 1
+
+=== #544 (line 566)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 5,6,7,8,9
+tag: SELECT 1
+
+=== #545 (line 567)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v >= '0' AND v <= '1';
+--
+columns: string_agg (text 25)
+row: 3,4,5,6
+tag: SELECT 1
+
+=== #546 (line 568)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v IN ('0', '1', NULL);
+--
+columns: string_agg (text 25)
+row: 3,4,5,6
+tag: SELECT 1
+
+=== #547 (line 569)
+SELECT count(*) FROM bg_numeric WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #548 (line 570)
+UPDATE bg_numeric SET v = '1' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #549 (line 571)
+UPDATE bg_numeric SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #550 (line 572)
+DELETE FROM bg_numeric WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #551 (line 573)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v = '0';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #552 (line 574)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 0,5,6,100
+tag: SELECT 1
+
+=== #553 (line 575)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v < '0';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #554 (line 576)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #555 (line 577)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v <= '0';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #556 (line 578)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #557 (line 579)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v > '0';
+--
+columns: string_agg (text 25)
+row: 0,5,6,7,8,9,100
+tag: SELECT 1
+
+=== #558 (line 580)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 7,8,9
+tag: SELECT 1
+
+=== #559 (line 581)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v >= '0';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,7,8,9,100
+tag: SELECT 1
+
+=== #560 (line 582)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_numeric WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 0,5,6,7,8,9,100
+tag: SELECT 1
+
+=== #561 (line 583)
+SELECT pg_get_indexdef('bg_numeric_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_numeric_v ON public.bg_numeric USING gin (v)
+tag: SELECT 1
+
+=== #562 (line 585)
+CREATE TABLE bg_text (id int, v text);
+--
+tag: CREATE TABLE
+
+=== #563 (line 586)
+INSERT INTO bg_text VALUES (0, ''), (1, 'A'), (2, 'a'), (3, 'ab'), (4, 'b'), (5, 'é'), (6, 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1'), (7, 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 10
+
+=== #564 (line 587)
+CREATE INDEX bg_text_v ON bg_text USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #565 (line 588)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v = 'a';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #566 (line 589)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 6
+tag: SELECT 1
+
+=== #567 (line 590)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v < 'a';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #568 (line 591)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v < 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #569 (line 592)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v <= 'a';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #570 (line 593)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v <= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,6
+tag: SELECT 1
+
+=== #571 (line 594)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v > 'a';
+--
+columns: string_agg (text 25)
+row: 3,4,5,6,7
+tag: SELECT 1
+
+=== #572 (line 595)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v > 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 5,7
+tag: SELECT 1
+
+=== #573 (line 596)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v >= 'a';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5,6,7
+tag: SELECT 1
+
+=== #574 (line 597)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v >= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 5,6,7
+tag: SELECT 1
+
+=== #575 (line 598)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v >= 'a' AND v <= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 2,3,4,6
+tag: SELECT 1
+
+=== #576 (line 599)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v IN ('a', 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1', NULL);
+--
+columns: string_agg (text 25)
+row: 2,6
+tag: SELECT 1
+
+=== #577 (line 600)
+SELECT count(*) FROM bg_text WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #578 (line 601)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_text WHERE v = 'a';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_text
+row: "  Recheck Cond: (v = 'a'::text)"
+row: "  ->  Bitmap Index Scan on bg_text_v"
+row: "        Index Cond: (v = 'a'::text)"
+tag: EXPLAIN
+
+=== #579 (line 602)
+UPDATE bg_text SET v = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #580 (line 603)
+UPDATE bg_text SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #581 (line 604)
+DELETE FROM bg_text WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #582 (line 605)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v = 'a';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #583 (line 606)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 0,6,100
+tag: SELECT 1
+
+=== #584 (line 607)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v < 'a';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #585 (line 608)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v < 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #586 (line 609)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v <= 'a';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #587 (line 610)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v <= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,6,100
+tag: SELECT 1
+
+=== #588 (line 611)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v > 'a';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,7,100
+tag: SELECT 1
+
+=== #589 (line 612)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v > 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 5,7
+tag: SELECT 1
+
+=== #590 (line 613)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v >= 'a';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,7,100
+tag: SELECT 1
+
+=== #591 (line 614)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_text WHERE v >= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1';
+--
+columns: string_agg (text 25)
+row: 0,5,6,7,100
+tag: SELECT 1
+
+=== #592 (line 615)
+SELECT pg_get_indexdef('bg_text_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_text_v ON public.bg_text USING gin (v)
+tag: SELECT 1
+
+=== #593 (line 617)
+CREATE TABLE bg_time (id int, v time);
+--
+tag: CREATE TABLE
+
+=== #594 (line 618)
+INSERT INTO bg_time VALUES (0, '00:00'), (1, '12:00'), (2, '12:00'), (3, '23:59:59.999999'), (4, '24:00'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 7
+
+=== #595 (line 619)
+CREATE INDEX bg_time_v ON bg_time USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #596 (line 620)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v = '00:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #597 (line 621)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v = '12:00';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #598 (line 622)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v < '00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #599 (line 623)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v < '12:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #600 (line 624)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v <= '00:00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #601 (line 625)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v <= '12:00';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #602 (line 626)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v > '00:00';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #603 (line 627)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v > '12:00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #604 (line 628)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v >= '00:00';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4
+tag: SELECT 1
+
+=== #605 (line 629)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v >= '12:00';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #606 (line 630)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v >= '00:00' AND v <= '12:00';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #607 (line 631)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v IN ('00:00', '12:00', NULL);
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #608 (line 632)
+SELECT count(*) FROM bg_time WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #609 (line 633)
+UPDATE bg_time SET v = '12:00' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #610 (line 634)
+UPDATE bg_time SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #611 (line 635)
+DELETE FROM bg_time WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #612 (line 636)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v = '00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #613 (line 637)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v = '12:00';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #614 (line 638)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v < '00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #615 (line 639)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v < '12:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #616 (line 640)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v <= '00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #617 (line 641)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v <= '12:00';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #618 (line 642)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v > '00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #619 (line 643)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v > '12:00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #620 (line 644)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v >= '00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #621 (line 645)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_time WHERE v >= '12:00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #622 (line 646)
+SELECT pg_get_indexdef('bg_time_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_time_v ON public.bg_time USING gin (v)
+tag: SELECT 1
+
+=== #623 (line 648)
+CREATE TABLE bg_timestamp (id int, v timestamp);
+--
+tag: CREATE TABLE
+
+=== #624 (line 649)
+INSERT INTO bg_timestamp VALUES (0, '-infinity'), (1, '1969-12-31 23:59:59'), (2, '2000-01-01 00:00'), (3, '2000-01-01 00:00'), (4, 'infinity'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 7
+
+=== #625 (line 650)
+CREATE INDEX bg_timestamp_v ON bg_timestamp USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #626 (line 651)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v = '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #627 (line 652)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v = '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 2,3
+tag: SELECT 1
+
+=== #628 (line 653)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v < '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #629 (line 654)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v < '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #630 (line 655)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v <= '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #631 (line 656)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v <= '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #632 (line 657)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v > '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #633 (line 658)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v > '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #634 (line 659)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v >= '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #635 (line 660)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v >= '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 2,3,4
+tag: SELECT 1
+
+=== #636 (line 661)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v >= '1969-12-31 23:59:59' AND v <= '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #637 (line 662)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v IN ('1969-12-31 23:59:59', '2000-01-01 00:00', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #638 (line 663)
+SELECT count(*) FROM bg_timestamp WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #639 (line 664)
+UPDATE bg_timestamp SET v = '2000-01-01 00:00' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #640 (line 665)
+UPDATE bg_timestamp SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #641 (line 666)
+DELETE FROM bg_timestamp WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #642 (line 667)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v = '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #643 (line 668)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v = '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #644 (line 669)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v < '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #645 (line 670)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v < '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #646 (line 671)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v <= '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #647 (line 672)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v <= '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #648 (line 673)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v > '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #649 (line 674)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v > '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #650 (line 675)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v >= '1969-12-31 23:59:59';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #651 (line 676)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamp WHERE v >= '2000-01-01 00:00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #652 (line 677)
+SELECT pg_get_indexdef('bg_timestamp_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_timestamp_v ON public.bg_timestamp USING gin (v)
+tag: SELECT 1
+
+=== #653 (line 679)
+CREATE TABLE bg_timestamptz (id int, v timestamptz);
+--
+tag: CREATE TABLE
+
+=== #654 (line 680)
+INSERT INTO bg_timestamptz VALUES (0, '-infinity'), (1, '2000-01-01 00:00+00'), (2, '2000-01-01 01:00+01'), (3, '2000-01-01 00:00-05'), (4, 'infinity'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 7
+
+=== #655 (line 681)
+CREATE INDEX bg_timestamptz_v ON bg_timestamptz USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #656 (line 682)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v = '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #657 (line 683)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v = '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #658 (line 684)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v < '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #659 (line 685)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v < '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #660 (line 686)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v <= '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #661 (line 687)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v <= '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #662 (line 688)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v > '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #663 (line 689)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v > '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #664 (line 690)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v >= '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #665 (line 691)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v >= '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #666 (line 692)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v >= '2000-01-01 00:00+00' AND v <= '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #667 (line 693)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v IN ('2000-01-01 00:00+00', '2000-01-01 05:00+00', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #668 (line 694)
+SELECT count(*) FROM bg_timestamptz WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #669 (line 695)
+UPDATE bg_timestamptz SET v = '2000-01-01 05:00+00' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #670 (line 696)
+UPDATE bg_timestamptz SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #671 (line 697)
+DELETE FROM bg_timestamptz WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #672 (line 698)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v = '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #673 (line 699)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v = '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #674 (line 700)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v < '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #675 (line 701)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v < '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #676 (line 702)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v <= '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #677 (line 703)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v <= '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #678 (line 704)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v > '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #679 (line 705)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v > '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 4
+tag: SELECT 1
+
+=== #680 (line 706)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v >= '2000-01-01 00:00+00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #681 (line 707)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timestamptz WHERE v >= '2000-01-01 05:00+00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #682 (line 708)
+SELECT pg_get_indexdef('bg_timestamptz_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_timestamptz_v ON public.bg_timestamptz USING gin (v)
+tag: SELECT 1
+
+=== #683 (line 710)
+CREATE TABLE bg_timetz (id int, v timetz);
+--
+tag: CREATE TABLE
+
+=== #684 (line 711)
+INSERT INTO bg_timetz VALUES (0, '00:00+14'), (1, '12:00+00'), (2, '13:00+01'), (3, '12:00-05'), (4, '23:00+00'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 7
+
+=== #685 (line 712)
+CREATE INDEX bg_timetz_v ON bg_timetz USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #686 (line 713)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v = '12:00+00';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #687 (line 714)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v = '13:00+01';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #688 (line 715)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v < '12:00+00';
+--
+columns: string_agg (text 25)
+row: 0,2
+tag: SELECT 1
+
+=== #689 (line 716)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v < '13:00+01';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #690 (line 717)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v <= '12:00+00';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #691 (line 718)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v <= '13:00+01';
+--
+columns: string_agg (text 25)
+row: 0,2
+tag: SELECT 1
+
+=== #692 (line 719)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v > '12:00+00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #693 (line 720)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v > '13:00+01';
+--
+columns: string_agg (text 25)
+row: 1,3,4
+tag: SELECT 1
+
+=== #694 (line 721)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v >= '12:00+00';
+--
+columns: string_agg (text 25)
+row: 1,3,4
+tag: SELECT 1
+
+=== #695 (line 722)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v >= '13:00+01';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4
+tag: SELECT 1
+
+=== #696 (line 723)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v >= '12:00+00' AND v <= '13:00+01';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #697 (line 724)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v IN ('12:00+00', '13:00+01', NULL);
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #698 (line 725)
+SELECT count(*) FROM bg_timetz WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #699 (line 726)
+UPDATE bg_timetz SET v = '13:00+01' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #700 (line 727)
+UPDATE bg_timetz SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #701 (line 728)
+DELETE FROM bg_timetz WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #702 (line 729)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v = '12:00+00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #703 (line 730)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v = '13:00+01';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #704 (line 731)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v < '12:00+00';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #705 (line 732)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v < '13:00+01';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #706 (line 733)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v <= '12:00+00';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #707 (line 734)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v <= '13:00+01';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #708 (line 735)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v > '12:00+00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #709 (line 736)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v > '13:00+01';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #710 (line 737)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v >= '12:00+00';
+--
+columns: string_agg (text 25)
+row: 3,4
+tag: SELECT 1
+
+=== #711 (line 738)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_timetz WHERE v >= '13:00+01';
+--
+columns: string_agg (text 25)
+row: 0,3,4,100
+tag: SELECT 1
+
+=== #712 (line 739)
+SELECT pg_get_indexdef('bg_timetz_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_timetz_v ON public.bg_timetz USING gin (v)
+tag: SELECT 1
+
+=== #713 (line 741)
+CREATE TABLE bg_uuid (id int, v uuid);
+--
+tag: CREATE TABLE
+
+=== #714 (line 742)
+INSERT INTO bg_uuid VALUES (0, '00000000-0000-0000-0000-000000000000'), (1, '11111111-1111-1111-1111-111111111111'), (2, '11111111-1111-1111-1111-111111111111'), (3, 'ffffffff-ffff-ffff-ffff-ffffffffffff'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 6
+
+=== #715 (line 743)
+CREATE INDEX bg_uuid_v ON bg_uuid USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #716 (line 744)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v = '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #717 (line 745)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v = '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 1,2
+tag: SELECT 1
+
+=== #718 (line 746)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v < '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #719 (line 747)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v < '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #720 (line 748)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v <= '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #721 (line 749)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v <= '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #722 (line 750)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v > '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #723 (line 751)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v > '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #724 (line 752)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v >= '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #725 (line 753)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v >= '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 1,2,3
+tag: SELECT 1
+
+=== #726 (line 754)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v >= '00000000-0000-0000-0000-000000000000' AND v <= '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #727 (line 755)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v IN ('00000000-0000-0000-0000-000000000000', '11111111-1111-1111-1111-111111111111', NULL);
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #728 (line 756)
+SELECT count(*) FROM bg_uuid WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #729 (line 757)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_uuid WHERE v = '00000000-0000-0000-0000-000000000000';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_uuid
+row: "  Recheck Cond: (v = '00000000-0000-0000-0000-000000000000'::uuid)"
+row: "  ->  Bitmap Index Scan on bg_uuid_v"
+row: "        Index Cond: (v = '00000000-0000-0000-0000-000000000000'::uuid)"
+tag: EXPLAIN
+
+=== #730 (line 758)
+EXPLAIN (COSTS OFF) SELECT id FROM bg_uuid WHERE v > '00000000-0000-0000-0000-000000000000' AND v <= '11111111-1111-1111-1111-111111111111';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_uuid
+row: "  Recheck Cond: ((v > '00000000-0000-0000-0000-000000000000'::uuid) AND (v <= '11111111-1111-1111-1111-111111111111'::uuid))"
+row: "  ->  Bitmap Index Scan on bg_uuid_v"
+row: "        Index Cond: ((v > '00000000-0000-0000-0000-000000000000'::uuid) AND (v <= '11111111-1111-1111-1111-111111111111'::uuid))"
+tag: EXPLAIN
+
+=== #731 (line 759)
+UPDATE bg_uuid SET v = '11111111-1111-1111-1111-111111111111' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #732 (line 760)
+UPDATE bg_uuid SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #733 (line 761)
+DELETE FROM bg_uuid WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #734 (line 762)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v = '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #735 (line 763)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v = '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #736 (line 764)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v < '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #737 (line 765)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v < '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #738 (line 766)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v <= '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #739 (line 767)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v <= '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 0,100
+tag: SELECT 1
+
+=== #740 (line 768)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v > '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #741 (line 769)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v > '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #742 (line 770)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v >= '00000000-0000-0000-0000-000000000000';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #743 (line 771)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_uuid WHERE v >= '11111111-1111-1111-1111-111111111111';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #744 (line 772)
+SELECT pg_get_indexdef('bg_uuid_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_uuid_v ON public.bg_uuid USING gin (v)
+tag: SELECT 1
+
+=== #745 (line 774)
+CREATE TABLE bg_varbit (id int, v varbit);
+--
+tag: CREATE TABLE
+
+=== #746 (line 775)
+INSERT INTO bg_varbit VALUES (0, ''), (1, '0'), (2, '00'), (3, '01'), (4, '1'), (5, '1'), (6, '10'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 9
+
+=== #747 (line 776)
+CREATE INDEX bg_varbit_v ON bg_varbit USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #748 (line 777)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v = '00';
+--
+columns: string_agg (text 25)
+row: 2
+tag: SELECT 1
+
+=== #749 (line 778)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 4,5
+tag: SELECT 1
+
+=== #750 (line 779)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v < '00';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #751 (line 780)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3
+tag: SELECT 1
+
+=== #752 (line 781)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v <= '00';
+--
+columns: string_agg (text 25)
+row: 0,1,2
+tag: SELECT 1
+
+=== #753 (line 782)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5
+tag: SELECT 1
+
+=== #754 (line 783)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v > '00';
+--
+columns: string_agg (text 25)
+row: 3,4,5,6
+tag: SELECT 1
+
+=== #755 (line 784)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 6
+tag: SELECT 1
+
+=== #756 (line 785)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v >= '00';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5,6
+tag: SELECT 1
+
+=== #757 (line 786)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 4,5,6
+tag: SELECT 1
+
+=== #758 (line 787)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v >= '00' AND v <= '1';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5
+tag: SELECT 1
+
+=== #759 (line 788)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v IN ('00', '1', NULL);
+--
+columns: string_agg (text 25)
+row: 2,4,5
+tag: SELECT 1
+
+=== #760 (line 789)
+SELECT count(*) FROM bg_varbit WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #761 (line 790)
+UPDATE bg_varbit SET v = '1' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #762 (line 791)
+UPDATE bg_varbit SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #763 (line 792)
+DELETE FROM bg_varbit WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #764 (line 793)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v = '00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #765 (line 794)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v = '1';
+--
+columns: string_agg (text 25)
+row: 0,4,5,100
+tag: SELECT 1
+
+=== #766 (line 795)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v < '00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #767 (line 796)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v < '1';
+--
+columns: string_agg (text 25)
+row: 3
+tag: SELECT 1
+
+=== #768 (line 797)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v <= '00';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #769 (line 798)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v <= '1';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,100
+tag: SELECT 1
+
+=== #770 (line 799)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v > '00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #771 (line 800)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v > '1';
+--
+columns: string_agg (text 25)
+row: 6
+tag: SELECT 1
+
+=== #772 (line 801)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v >= '00';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #773 (line 802)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varbit WHERE v >= '1';
+--
+columns: string_agg (text 25)
+row: 0,4,5,6,100
+tag: SELECT 1
+
+=== #774 (line 803)
+SELECT pg_get_indexdef('bg_varbit_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_varbit_v ON public.bg_varbit USING gin (v)
+tag: SELECT 1
+
+=== #775 (line 805)
+CREATE TABLE bg_varchar (id int, v varchar(700));
+--
+tag: CREATE TABLE
+
+=== #776 (line 806)
+INSERT INTO bg_varchar VALUES (0, ''), (1, 'a'), (2, 'a '), (3, 'ab'), (4, 'b'), (5, 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1'), (6, 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2'), (100, NULL), (101, NULL);
+--
+tag: INSERT 0 9
+
+=== #777 (line 807)
+CREATE INDEX bg_varchar_v ON bg_varchar USING gin (v);
+--
+tag: CREATE INDEX
+
+=== #778 (line 808)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v = 'a';
+--
+columns: string_agg (text 25)
+row: 1
+tag: SELECT 1
+
+=== #779 (line 809)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 6
+tag: SELECT 1
+
+=== #780 (line 810)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v < 'a';
+--
+columns: string_agg (text 25)
+row: 0
+tag: SELECT 1
+
+=== #781 (line 811)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v < 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5
+tag: SELECT 1
+
+=== #782 (line 812)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v <= 'a';
+--
+columns: string_agg (text 25)
+row: 0,1
+tag: SELECT 1
+
+=== #783 (line 813)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v <= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 0,1,2,3,4,5,6
+tag: SELECT 1
+
+=== #784 (line 814)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v > 'a';
+--
+columns: string_agg (text 25)
+row: 2,3,4,5,6
+tag: SELECT 1
+
+=== #785 (line 815)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v > 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #786 (line 816)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v >= 'a';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4,5,6
+tag: SELECT 1
+
+=== #787 (line 817)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v >= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 6
+tag: SELECT 1
+
+=== #788 (line 818)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v >= 'a' AND v <= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 1,2,3,4,5,6
+tag: SELECT 1
+
+=== #789 (line 819)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v IN ('a', 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2', NULL);
+--
+columns: string_agg (text 25)
+row: 1,6
+tag: SELECT 1
+
+=== #790 (line 820)
+SELECT count(*) FROM bg_varchar WHERE v IS NULL;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #791 (line 821)
+UPDATE bg_varchar SET v = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2' WHERE id IN (0, 100);
+--
+tag: UPDATE 2
+
+=== #792 (line 822)
+UPDATE bg_varchar SET v = NULL WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #793 (line 823)
+DELETE FROM bg_varchar WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #794 (line 824)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v = 'a';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #795 (line 825)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 0,6,100
+tag: SELECT 1
+
+=== #796 (line 826)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v < 'a';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #797 (line 827)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v < 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 3,4,5
+tag: SELECT 1
+
+=== #798 (line 828)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v <= 'a';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #799 (line 829)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v <= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #800 (line 830)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v > 'a';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #801 (line 831)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v > 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #802 (line 832)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v >= 'a';
+--
+columns: string_agg (text 25)
+row: 0,3,4,5,6,100
+tag: SELECT 1
+
+=== #803 (line 833)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_varchar WHERE v >= 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2';
+--
+columns: string_agg (text 25)
+row: 0,6,100
+tag: SELECT 1
+
+=== #804 (line 834)
+SELECT pg_get_indexdef('bg_varchar_v'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_varchar_v ON public.bg_varchar USING gin (v)
+tag: SELECT 1
+
+=== #805 (line 836)
+CREATE INDEX ON bg_c USING gin (i);
+--
+tag: CREATE INDEX
+
+=== #806 (line 837)
+CREATE UNIQUE INDEX ON bg_c USING gin (i);
+--
+ERROR 0A000 access method "gin" does not support unique indexes
+
+=== #807 (line 838)
+CREATE INDEX ON bg_c USING gin (i text_ops);
+--
+ERROR 42804 operator class "text_ops" does not accept data type integer
+
+=== #808 (line 839)
+CREATE INDEX ON bg_c USING gin (i enum_ops);
+--
+ERROR 42804 operator class "enum_ops" does not accept data type integer
+
+=== #809 (line 840)
+CREATE INDEX ON bg_c USING gin (i nonsense_ops);
+--
+ERROR 42704 operator class "nonsense_ops" does not exist for access method "gin"
+
+=== #810 (line 841)
+CREATE INDEX ON bg_c USING gin (i DESC);
+--
+ERROR 0A000 access method "gin" does not support ASC/DESC options
+
+=== #811 (line 842)
+CREATE TABLE bg_m (id int, k int, s text, j jsonb, a int[], d tsvector, p bg_pair);
+--
+tag: CREATE TABLE
+
+=== #812 (line 843)
+CREATE INDEX ON bg_m USING gin (p);
+--
+ERROR 42704 data type bg_pair has no default operator class for access method "gin"
+
+=== #813 (line 845)
+INSERT INTO bg_m SELECT g, g % 10, 's' || (g % 7), ('{"n": ' || (g % 4) || '}')::jsonb, ARRAY[g % 3, g % 5], to_tsvector('simple', 'w' || (g % 6)) FROM generate_series(1, 400) g;
+--
+tag: INSERT 0 400
+
+=== #814 (line 846)
+INSERT INTO bg_m VALUES (1001, NULL, 's1', '{"n": 1}', '{1}', 'w1'), (1002, 1, NULL, '{"n": 1}', NULL, NULL), (1003, 1, 's1', NULL, '{1}', 'w1'), (1004, NULL, NULL, NULL, NULL, NULL);
+--
+tag: INSERT 0 4
+
+=== #815 (line 847)
+CREATE INDEX bg_m_i ON bg_m USING gin (k, s, j, a, d);
+--
+tag: CREATE INDEX
+
+=== #816 (line 848)
+SELECT pg_get_indexdef('bg_m_i'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_m_i ON public.bg_m USING gin (k, s, j, a, d)
+tag: SELECT 1
+
+=== #817 (line 849)
+SELECT count(*), sum(id) FROM bg_m WHERE k = 1;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 42 | 9845
+tag: SELECT 1
+
+=== #818 (line 850)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #819 (line 851)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #820 (line 852)
+SELECT count(*), sum(id) FROM bg_m WHERE k = 1;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 42 | 9845
+tag: SELECT 1
+
+=== #821 (line 853)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #822 (line 854)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #823 (line 855)
+SELECT count(*), sum(id) FROM bg_m WHERE s = 's1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 60 | 13633
+tag: SELECT 1
+
+=== #824 (line 856)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #825 (line 857)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #826 (line 858)
+SELECT count(*), sum(id) FROM bg_m WHERE s = 's1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 60 | 13633
+tag: SELECT 1
+
+=== #827 (line 859)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #828 (line 860)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #829 (line 861)
+SELECT count(*), sum(id) FROM bg_m WHERE j @> '{"n": 1}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 102 | 21903
+tag: SELECT 1
+
+=== #830 (line 862)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #831 (line 863)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #832 (line 864)
+SELECT count(*), sum(id) FROM bg_m WHERE j @> '{"n": 1}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 102 | 21903
+tag: SELECT 1
+
+=== #833 (line 865)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #834 (line 866)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #835 (line 867)
+SELECT count(*), sum(id) FROM bg_m WHERE k = 1 AND j @> '{"n": 1}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 4822
+tag: SELECT 1
+
+=== #836 (line 868)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #837 (line 869)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #838 (line 870)
+SELECT count(*), sum(id) FROM bg_m WHERE k = 1 AND j @> '{"n": 1}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 4822
+tag: SELECT 1
+
+=== #839 (line 871)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #840 (line 872)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #841 (line 873)
+SELECT count(*), sum(id) FROM bg_m WHERE s >= 's5' AND a @> '{1}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 53 | 10575
+tag: SELECT 1
+
+=== #842 (line 874)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #843 (line 875)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #844 (line 876)
+SELECT count(*), sum(id) FROM bg_m WHERE s >= 's5' AND a @> '{1}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 53 | 10575
+tag: SELECT 1
+
+=== #845 (line 877)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #846 (line 878)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #847 (line 879)
+SELECT count(*), sum(id) FROM bg_m WHERE k < 2 AND d @@ 'w1'::tsquery AND s = 's1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 3 | 1215
+tag: SELECT 1
+
+=== #848 (line 880)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #849 (line 881)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #850 (line 882)
+SELECT count(*), sum(id) FROM bg_m WHERE k < 2 AND d @@ 'w1'::tsquery AND s = 's1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 3 | 1215
+tag: SELECT 1
+
+=== #851 (line 883)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #852 (line 884)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #853 (line 885)
+SELECT count(*), sum(id) FROM bg_m WHERE k > 7 AND k <= 8 AND s < 's2';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2316
+tag: SELECT 1
+
+=== #854 (line 886)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #855 (line 887)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #856 (line 888)
+SELECT count(*), sum(id) FROM bg_m WHERE k > 7 AND k <= 8 AND s < 's2';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2316
+tag: SELECT 1
+
+=== #857 (line 889)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #858 (line 890)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #859 (line 891)
+SELECT count(*), sum(id) FROM bg_m WHERE k IN (2, 3) AND a && '{2}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 53 | 10519
+tag: SELECT 1
+
+=== #860 (line 892)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #861 (line 893)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #862 (line 894)
+SELECT count(*), sum(id) FROM bg_m WHERE k IN (2, 3) AND a && '{2}';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 53 | 10519
+tag: SELECT 1
+
+=== #863 (line 895)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #864 (line 896)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #865 (line 897)
+SELECT count(*), sum(id) FROM bg_m WHERE s = 's1' AND k IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 1001
+tag: SELECT 1
+
+=== #866 (line 898)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #867 (line 899)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #868 (line 900)
+SELECT count(*), sum(id) FROM bg_m WHERE s = 's1' AND k IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 1001
+tag: SELECT 1
+
+=== #869 (line 901)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #870 (line 902)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #871 (line 903)
+SELECT count(*), sum(id) FROM bg_m WHERE k = 1 AND s IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 1002
+tag: SELECT 1
+
+=== #872 (line 904)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #873 (line 905)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #874 (line 906)
+SELECT count(*), sum(id) FROM bg_m WHERE k = 1 AND s IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 1002
+tag: SELECT 1
+
+=== #875 (line 907)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #876 (line 908)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #877 (line 909)
+SELECT count(*), sum(id) FROM bg_m WHERE k BETWEEN 3 AND 4 AND s > 's5';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2382
+tag: SELECT 1
+
+=== #878 (line 910)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #879 (line 911)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #880 (line 912)
+SELECT count(*), sum(id) FROM bg_m WHERE k BETWEEN 3 AND 4 AND s > 's5';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2382
+tag: SELECT 1
+
+=== #881 (line 913)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #882 (line 914)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #883 (line 915)
+SELECT count(*), sum(id) FROM bg_m WHERE 5 > k AND 3 <= k AND s = 's3';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2262
+tag: SELECT 1
+
+=== #884 (line 916)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #885 (line 917)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #886 (line 918)
+SELECT count(*), sum(id) FROM bg_m WHERE 5 > k AND 3 <= k AND s = 's3';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2262
+tag: SELECT 1
+
+=== #887 (line 919)
+SET enable_bitmapscan = on;
+--
+tag: SET
+
+=== #888 (line 920)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #889 (line 921)
+EXPLAIN (COSTS OFF) SELECT * FROM bg_m WHERE k = 1;
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_m
+row: "  Recheck Cond: (k = 1)"
+row: "  ->  Bitmap Index Scan on bg_m_i"
+row: "        Index Cond: (k = 1)"
+tag: EXPLAIN
+
+=== #890 (line 922)
+EXPLAIN (COSTS OFF) SELECT * FROM bg_m WHERE 5 > k AND k >= 2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bg_m
+row: "  Recheck Cond: ((5 > k) AND (k >= 2))"
+row: "  ->  Bitmap Index Scan on bg_m_i"
+row: "        Index Cond: ((k < 5) AND (k >= 2))"
+tag: EXPLAIN
+
+=== #891 (line 923)
+EXPLAIN (COSTS OFF) SELECT * FROM bg_m WHERE k IS NULL;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on bg_m
+row: "  Filter: (k IS NULL)"
+tag: EXPLAIN
+
+=== #892 (line 924)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #893 (line 925)
+INSERT INTO bg_m (id, k, s) VALUES (2000, 77, 'zz');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #894 (line 926)
+UPDATE bg_m SET k = 78 WHERE id = 5;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #895 (line 927)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_m WHERE k >= 77;
+--
+columns: string_agg (text 25)
+row: 5,2000
+tag: SELECT 1
+transaction status: T
+
+=== #896 (line 928)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #897 (line 929)
+SELECT count(*) FROM bg_m WHERE k >= 77;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #898 (line 931)
+ALTER TYPE bg_mood ADD VALUE 'meh' BEFORE 'ok';
+--
+tag: ALTER TYPE
+
+=== #899 (line 932)
+INSERT INTO bg_enum VALUES (50, 'meh');
+--
+tag: INSERT 0 1
+
+=== #900 (line 933)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v = 'ok';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #901 (line 934)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v = 'meh';
+--
+columns: string_agg (text 25)
+row: 50
+tag: SELECT 1
+
+=== #902 (line 935)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'ok';
+--
+columns: string_agg (text 25)
+row: 50
+tag: SELECT 1
+
+=== #903 (line 936)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'meh';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #904 (line 937)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'ok';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #905 (line 938)
+SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'meh';
+--
+columns: string_agg (text 25)
+row: 0,3,100
+tag: SELECT 1
+
+=== #906 (line 940)
+DROP EXTENSION btree_gin;
+--
+ERROR 2BP01 cannot drop extension btree_gin because other objects depend on it
+
+=== #907 (line 941)
+DROP TABLE bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar;
+--
+tag: DROP TABLE
+
+=== #908 (line 942)
+DROP EXTENSION btree_gin;
+--
+ERROR 2BP01 cannot drop extension btree_gin because other objects depend on it
+
+=== #909 (line 943)
+DROP TABLE bg_m, bg_c;
+--
+tag: DROP TABLE
+
+=== #910 (line 944)
+DROP TYPE bg_mood, bg_pair;
+--
+tag: DROP TYPE
+
+=== #911 (line 945)
+DROP EXTENSION btree_gin;
+--
+tag: DROP EXTENSION
+
+=== #912 (line 946)
+SELECT count(*) FROM pg_opclass WHERE opcname IN ('int4_ops','text_ops') AND opcmethod = 2742;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #913 (line 947)
+SELECT count(*) FROM pg_opfamily WHERE opfname IN ('int4_ops','text_ops') AND opfmethod = 2742;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

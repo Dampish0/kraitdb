@@ -151,7 +151,7 @@ pub(super) fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> 
     compatible(v, ty)
 }
 
-fn comparison(engine: &Execution, b: &Bound, index:&Index, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
+pub(super) fn comparison(engine: &Execution, b: &Bound, index:&Index, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
     use CmpOp::*;
     if let Kind::Cmp(op, a, c) = &b.kind {
         if index.matches(i,a) { return Some((*op, literal(engine, c, ty)?)); }

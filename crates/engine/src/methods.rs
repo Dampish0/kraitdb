@@ -7,7 +7,7 @@ use super::*;
 use am::Method;
 use index::Index;
 use store::Tid;
-pub(super) use syscat::methods::{Installed, catalog, extension_class, class, default_class, gin_class, handler_name, handler_oid, operator_oid,
+pub(super) use syscat::methods::{Installed, catalog, extension_class, class, default_class, gin_class, enum_class, handler_name, handler_oid, operator_oid,
     reloptions, resolve, stored, Access};
 
 /// A bitmap probe: the intersection of groups, each the union (or, if
@@ -115,14 +115,57 @@ fn bloom_probe(engine: &Execution, index: &Index, types: &[Type], tests: &[&Boun
     Some((probe,used))
 }
 
+/// What a btree_gin column needs for a comparison or an IN list. The entry
+/// is made from the value alone, so the value has to encode as a key of the
+/// column's type.
+fn scalar_need(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound) -> Option<am::gin::Need> {
+    use bind::CmpOp::*;
+    let ask = |test: &Bound| {
+        let (op,v) = access::comparison(engine,test,index,n,ty)?;
+        if !v.is_null() { btree::encode(&[btree::Column::new(ty,false)],std::slice::from_ref(&v)).ok()?; }
+        let op = match op { Eq => "=", Lt => "<", LtEq => "<=", Gt => ">", GtEq => ">=", NotEq => return None };
+        am::gin::query(am::gin::Class::Scalar,op,&v).ok().flatten()
+    };
+    let Kind::InList { tests, negated: false } = &b.kind else { return ask(b); };
+    let mut any = Vec::new();
+    for test in tests {
+        match ask(test)? {
+            am::gin::Need::All(e) | am::gin::Need::Any(e) => any.extend(e),
+            _ => return None,
+        }
+    }
+    Some(am::gin::Need::Any(any))
+}
+
+/// btree_gin's `enum_ops` takes a named type, which `syscat` can't tell from a
+/// composite one.
+pub(super) fn check_enums(db: &Engine, spec: &sql::Access, access: &Access, columns: &[(Type,bool,bool)]) -> Result<(),SqlError> {
+    for (n,(&oid,(ty,..))) in access.classes.iter().zip(columns).enumerate() {
+        if !enum_class(oid) { continue; }
+        if matches!(db.objects.types.get(&ty.oid()),Some(named::Named { kind: named::Data::Enum(_),.. })) { continue; }
+        let name = db.type_name(*ty);
+        return Err(match spec.opclasses.get(n).and_then(|c| c.as_deref()) {
+            Some(class) => SqlError::new("42804",format!("operator class \"{}\" does not accept data type {}",class,name)),
+            None => {
+                let mut e = SqlError::new("42704",format!(
+                    "data type {} has no default operator class for access method \"gin\"",name));
+                e.hint = Some("You must specify an operator class for the index or define a default operator class for the data type.".to_string());
+                e
+            }
+        });
+    }
+    Ok(())
+}
+
 fn gin_probe(engine: &Execution, index: &Index, access: &Access, types: &[Type], tests: &[&Bound]) -> Option<(Probe,Vec<usize>)> {
     let mut probe = Probe::default();
     let mut used = Vec::new();
     for (i,b) in tests.iter().enumerate() {
         for (n,ty) in types.iter().enumerate() {
             let Some(class) = access.classes.get(n).and_then(|c| gin_class(*c)) else { continue; };
-            let Some((op,v)) = term(engine,index,n,*ty,b) else { continue; };
-            let Ok(Some(need)) = am::gin::query(class,&op,&v) else { continue; };
+            let need = if class == am::gin::Class::Scalar { scalar_need(engine,index,n,*ty,b) }
+                else { term(engine,index,n,*ty,b).and_then(|(op,v)| am::gin::query(class,&op,&v).ok().flatten()) };
+            let Some(need) = need else { continue; };
             let column = Value::Int2(i16::try_from(n).ok()?);
             let span = |e: Vec<u8>| { let k = vec![column.clone(),Value::Bytea(e)]; (k.clone(),k) };
             let whole = || vec![(vec![column.clone()],vec![column.clone()])];
@@ -217,7 +260,11 @@ pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
     let swap = |l: &Bound, r: &Bound| (0..index.keys.len()).any(|n| index.matches(n,r)) && !(0..index.keys.len()).any(|n| index.matches(n,l));
     let mut out = b.clone();
     match &b.kind {
-        Kind::Cmp(op,l,r) if swap(l,r) => out.kind = Kind::Cmp(*op,r.clone(),l.clone()),
+        Kind::Cmp(op,l,r) if swap(l,r) => {
+            use bind::CmpOp::*;
+            let op = match op { Lt => Gt, Gt => Lt, LtEq => GtEq, GtEq => LtEq, other => *other };
+            out.kind = Kind::Cmp(op,r.clone(),l.clone());
+        }
         Kind::Call(name,args) if folds(name) => if let [l,r] = args.as_slice() {
             if let Some(swapped) = crate::search::swapped(name).filter(|_| swap(l,r)) {
                 out.kind = Kind::Call(swapped,vec![r.clone(),l.clone()]);
