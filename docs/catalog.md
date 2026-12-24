@@ -194,6 +194,15 @@ The `bloom` extension's objects have fixed OIDs: access method 15520, its
 handler 15521, `int4_ops` 15523 in family 15522, `text_ops` 15525 in family
 15524, pg_amop rows 15526-15527 and pg_amproc rows 15528-15529.
 
+The `btree_gin` extension has a block of seven fixed OIDs per class from
+15600: the family, the class and five `pg_amop` rows (strategies 1 to 5).
+In order: bit, bool, bpchar, bytea, cidr, date, enum, float4, float8, inet,
+int2, int4, int8, interval, macaddr, macaddr8, money, numeric, text, time,
+timestamp, timestamptz, timetz, uuid, varbit, varchar (15600 to 15781).
+Later classes are appended. Index definitions store the class OID in the
+tag 220 record as for any GIN class; there is no new record or key layout,
+and an older server refuses such an index with `XX001`.
+
 Table rows carry the writer for `xmin`. Row format 2 is byte 2, the u32
 transaction id, then the values up to the end of the tuple, so a row is as
 long as in format 1. Format 1 (byte 1, u32 count, values) still

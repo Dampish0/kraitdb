@@ -524,7 +524,7 @@ impl Txn {
             if let Some((mut pin, op)) = heap {
                 apply(pin.page_mut()?, &op, self.last)?;
             }
-            if let Some(ddl) = &step.ddl { ddl.undo(db, s, self.last)?; }
+            if let Some(ddl) = &step.ddl { ddl.undo(db, s)?; }
             self.steps.pop();
         }
         Ok(())
@@ -571,6 +571,14 @@ impl Txn {
         let mut s = db.lock()?;
         let sync = db.options.synchronous_commit || self.force_sync
             || self.steps.iter().any(|st| st.ddl.as_ref().map_or(false, |d| d.dropped().is_some()));
+        if self.steps.iter().any(|st| st.ddl.as_ref().map_or(false, |d| d.created())) {
+            // A committed relation must have its file after a power loss.
+            if let Err(e) = db.sync_base() {
+                s.failed = true;
+                db.available.notify_all();
+                return Err(e);
+            }
+        }
         if self.last != 0 {
             let end = db.wal.append(&Record::new(self.xid, self.last, Kind::CommitAt(crate::replication::timestamp()?)))?;
             if sync {

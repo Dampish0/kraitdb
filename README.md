@@ -14,6 +14,7 @@
   <a href="docs/compat.md"><img src="https://img.shields.io/badge/PostgreSQL_17_corpus-3%2C911_%2F_3%2C919-0fb9a6" alt="PostgreSQL 17 corpus: 3,911 of 3,919 statements match"></a>
   <img src="https://img.shields.io/badge/platform-Linux_x86--64-1f2937" alt="Platform: Linux x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-1f2937" alt="License: Apache 2.0"></a>
+  <a href="https://madewithrattle.com/p/rattledb"><img src="https://madewithrattle.com/badge/rattledb" alt="Listed on made with rattle"></a>
 </p>
 
 <p align="center">
@@ -53,6 +54,45 @@ psql -h 127.0.0.1 -U postgres
 
 The server creates a new cluster in an empty or missing data directory and recovers an existing one. Stop it with Ctrl+C, and it writes a checkpoint before it exits.
 
+<details>
+<summary><b>See a session</b>: JSON, a GIN index, window functions and EXPLAIN from <code>psql</code></summary>
+
+```
+postgres=# CREATE TABLE orders (
+             id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+             customer text NOT NULL,
+             item     jsonb NOT NULL);
+CREATE TABLE
+postgres=# CREATE INDEX ON orders USING gin (item);
+CREATE INDEX
+postgres=# INSERT INTO orders (customer, item)
+           SELECT 'customer ' || n % 100, jsonb_build_object('sku', n % 5000, 'qty', n % 7 + 1)
+           FROM generate_series(1, 100000) n;
+INSERT 0 100000
+postgres=# SELECT customer, count(*) AS orders, sum((item->>'qty')::int) AS units,
+                  rank() OVER (ORDER BY sum((item->>'qty')::int) DESC, customer)
+           FROM orders GROUP BY customer ORDER BY rank LIMIT 3;
+  customer   | orders | units | rank
+-------------+--------+-------+------
+ customer 0  |   1000 |  4003 |    1
+ customer 16 |   1000 |  4003 |    2
+ customer 2  |   1000 |  4003 |    3
+(3 rows)
+
+postgres=# ANALYZE orders;
+ANALYZE
+postgres=# EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE item @> '{"sku": 42}';
+                     QUERY PLAN
+----------------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (item @> '{"sku": 42}'::jsonb)
+   ->  Bitmap Index Scan on orders_item_idx
+         Index Cond: (item @> '{"sku": 42}'::jsonb)
+(4 rows)
+```
+
+</details>
+
 > [!IMPORTANT]
 > Without `--hba`, the server trusts every connection, and anyone who can reach it is a superuser. Keep it on loopback until you have set up [passwords and access rules](docs/auth.md).
 
@@ -72,7 +112,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
 | **Full-text search** | [`tsvector` and `tsquery`, the `simple` and `english` configurations, ranking, headlines and GIN](docs/search.md) |
-| **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
+| **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
 | **Observability** | [`ANALYZE`, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
 This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.
@@ -174,6 +214,10 @@ The first build also proves the standard library, which takes several minutes. T
 | **Operate** | [Authentication](docs/auth.md) · [Settings](docs/settings.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
 | **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [Full-text search](docs/search.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
 | **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) |
+
+## Contributing
+
+Found SQL, a driver or a tool that behaves differently than with PostgreSQL 17? [Report it](https://github.com/Dampish0/rattledb/issues/new?template=compatibility.yml), and it becomes a test. [CONTRIBUTING.md](CONTRIBUTING.md) covers bug reports, code changes and the rules they follow, and [SECURITY.md](SECURITY.md) covers vulnerabilities.
 
 ## License
 

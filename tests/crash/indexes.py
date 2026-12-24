@@ -33,6 +33,7 @@ def amfuzz(root, n):
     with server(root), connect(120) as c:
         # Scalar GiST keys (b with =, the btree_gist scenario) need the extension, as in PostgreSQL.
         query(c, "create extension btree_gist")
+        query(c, "create extension btree_gin")
         for i in range(n):
             scenario = amcases.SCENARIOS[i % len(amcases.SCENARIOS)]
             name, using, create, steps = amcases.workload(rng, scenario, rng.randint(20, 120))

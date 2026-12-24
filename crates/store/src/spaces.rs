@@ -24,11 +24,14 @@ pub(crate) enum Ddl {
 }
 
 impl Ddl {
-    /// Called after the step's compensation record `clr` is logged.
-    pub(crate) fn undo(&self, db: &Shared, s: &mut State, clr: u64) -> Result<(), SqlError> {
+    pub(crate) fn created(&self) -> bool { matches!(self, Ddl::Created(_)) }
+
+    /// Called after the step's compensation record is logged.
+    pub(crate) fn undo(&self, db: &Shared, s: &mut State) -> Result<(), SqlError> {
         match *self {
             Ddl::Created(rel) => {
-                db.wal.flush_to(clr)?;
+                // The file may go before that record is durable: recovery
+                // undoes the same step of the loser, and skips its pages.
                 s.trees.remove(&rel);
                 s.heaps.remove(&rel);
                 s.names.remove(rel);
@@ -188,11 +191,14 @@ impl Txn {
     /// Allocate a physical relation for a logical OID of `space` and
     /// publish its file and registry row. Rollback unlinks it.
     fn register(&mut self, db: &Shared, s: &mut State, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
-        let end = db.wal.append(&Record::new(0, 0, recovery::allocation(phys)))?;
-        db.wal.flush_to(end)?;
+        // No disk sync here. Without the reservation, no later record of the
+        // relation survives a crash either, and recovery removes the file.
+        // Without the file, recovery skips the records of an uncommitted
+        // relation; `commit` syncs the directory before it decides.
+        db.wal.append(&Record::new(0, 0, recovery::allocation(phys)))?;
         db.pool.files().create(phys)?;
         let row = relation_row(phys, space, logical);
-        if let Err(e) = db.sync_base().and_then(|_| self.edit(db, s, SYSTEM, SYSTEM, None, Some(&row))) {
+        if let Err(e) = self.edit(db, s, SYSTEM, SYSTEM, None, Some(&row)) {
             db.unlink(phys)?;
             return Err(e);
         }

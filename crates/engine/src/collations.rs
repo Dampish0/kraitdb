@@ -115,7 +115,7 @@ pub(crate) fn explicit(e: &Expr, depth: usize) -> Option<(&str, usize)> {
     let depth = depth.checked_sub(1)?;
     match &e.kind {
         ExprKind::Function { name, args, .. } if name == "#collate" => match args.get(1).map(|a| &a.kind) {
-            Some(ExprKind::String(s)) => Some((s.strip_prefix("pg_catalog\0").unwrap_or(s), e.position)),
+            Some(ExprKind::String(s)) => Some((s.as_str(), e.position)),
             _ => None,
         },
         ExprKind::Function { name, args, .. } if PASSING.contains(&name.as_str()) =>
@@ -130,7 +130,8 @@ pub(crate) fn explicit(e: &Expr, depth: usize) -> Option<(&str, usize)> {
 /// 42P21 for two operands that name different collations.
 pub(crate) fn conflict(left: &Expr, right: &Expr) -> Res<()> {
     let (Some((a, _)), Some((b, at))) = (explicit(left, DEPTH), explicit(right, DEPTH)) else { return Ok(()); };
-    if a == b { return Ok(()); }
+    let bare = |n: &str| n.strip_prefix("pg_catalog\0").unwrap_or(n).to_string();
+    if bare(a) == bare(b) { return Ok(()); }
     Err(SqlError::at("42P21", format!("collation mismatch between explicit collations \"{}\" and \"{}\"",
         parts(a).1, parts(b).1), at))
 }

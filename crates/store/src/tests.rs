@@ -848,3 +848,54 @@ fn private_definitions_conflict() {
     let tx = ok(db.begin());
     assert!(ok(tx.catalog_scan()) == vec![(rel, b"one".to_vec())]);
 }
+
+/// A power loss can forget the files that an open transaction created,
+/// whatever part of its log survives.
+#[test]
+fn uncommitted_files_may_vanish() {
+    let dir = scratch("vanish");
+    let db = open(&dir);
+    let (rel, tid) = setup(&db);
+    let mut tx = ok(db.begin());
+    let mark = tx.mark();
+    let undone = ok(tx.create_relation());
+    ok(tx.insert(undone, &row(5)));
+    ok(tx.rollback_to(mark));
+    let new = ok(tx.create_relation());
+    ok(tx.catalog_put(new, b"new"));
+    ok(db.checkpoint());
+    let first = ok(tx.insert(new, &row(1)));
+    let spec = btree::Spec { name: "key".to_string(), unique: true,
+        columns: vec![btree::Column { ty: types::Type::Int4, desc: false, nulls_first: false }] };
+    let index = ok(tx.build_index(spec, &[(vec![Value::Int4(1)], first)]));
+    let second = ok(tx.insert(new, &row(2)));
+    assert!(ok(tx.membership(new, index, &[Value::Int4(2)], second, true)));
+    ok(tx.update(rel, tid, &row(9)));
+    ok(db.inner.wal.flush_to(ok(db.inner.wal.end_lsn())));
+    for lost in [vec![new, index], vec![index], vec![new], vec![]] {
+        let copy = format!("{}-{}", dir, lost.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("-"));
+        duplicate(&dir, &copy);
+        for n in &lost { ok(fs::remove_file(format!("{}/base/{}", copy, n))); }
+        let other = open(&copy);
+        check(&other, rel, tid);
+        let mut tx = ok(other.begin());
+        assert!(!tx.has_relation(new) && !tx.has_relation(index));
+        // The lost numbers are not used again.
+        assert!(ok(tx.create_relation()) > index);
+        ok(tx.commit());
+    }
+    ok(tx.abort());
+    check(&db, rel, tid);
+}
+
+/// Copy a cluster's files as they are now.
+fn duplicate(from: &str, to: &str) {
+    ok(fs::create_dir_all(to));
+    for item in ok(fs::read_dir(from)) {
+        let item = ok(item);
+        let name = ok(item.file_name().into_string());
+        let (source, target) = (format!("{}/{}", from, name), format!("{}/{}", to, name));
+        if ok(item.file_type()).is_dir() { duplicate(&source, &target); }
+        else { ok(fs::copy(source, target)); }
+    }
+}
