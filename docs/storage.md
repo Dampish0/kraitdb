@@ -116,6 +116,8 @@ and [MaxHeapTupleSize](https://github.com/postgres/postgres/blob/REL_17_STABLE/s
 give 8192 minus the 8-byte-aligned sum of 24 and 4. We match its
 [54000 error](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/access/heap/hio.c#L491-L506)
 `row is too big: size N, maximum size 8160`, rounding N up to eight bytes.
+This is the limit of one tuple. A table row may be longer: the store splits it
+into [several tuples](store.md). Only the system heap's rows meet the limit.
 
 Both guard types pin exclusively. A mutable borrow marks a frame dirty.
 A guard owns the frame's box until drop. CLOCK skips empty frame slots

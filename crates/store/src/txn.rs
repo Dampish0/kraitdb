@@ -157,10 +157,42 @@ impl Txn {
 
     pub(crate) fn edit(&mut self, db: &Shared, s: &mut State, rel: u32, logical: u32, target: Option<Tid>, row: Option<&[u8]>)
         -> Result<Tid, SqlError> {
-        let mut previous = None;
         // A failed edit leaves these forgotten.
         let entries = if rel == SYSTEM { s.entries.take() } else { None };
-        let result = heap(s, rel)?.edit(target, row, &mut |tid, page, op| {
+        // A long row of a table is several tuples (crate::spill). The old
+        // parts go after the new row is in place.
+        let tid = if rel == SYSTEM {
+            self.edit_tuple(db, s, rel, target, row)?
+        } else {
+            let old = match target {
+                Some(tid) => crate::spill::parts(&*heap(s, rel)?, tid)?,
+                None => Vec::new(),
+            };
+            let tid = match row {
+                Some(row) => {
+                    let first = crate::spill::pack(row, |part| self.edit_tuple(db, s, rel, None, Some(part)))?;
+                    self.edit_tuple(db, s, rel, target, Some(&first))?
+                }
+                None => self.edit_tuple(db, s, rel, target, None)?,
+            };
+            for part in old { self.edit_tuple(db, s, rel, Some(part), None)?; }
+            tid
+        };
+        if let Some(mut entries) = entries {
+            entries.follow(target, tid, row)?;
+            s.entries = Some(entries);
+        }
+        if rel != SYSTEM && self.journal.limit != 0 {
+            self.journal.push(crate::Edit::Row(logical,target,row.map(|v| (tid,v.to_vec()))));
+        }
+        Ok(tid)
+    }
+
+    /// Change one tuple, logging how to undo it first.
+    fn edit_tuple(&mut self, db: &Shared, s: &mut State, rel: u32, target: Option<Tid>, tuple: Option<&[u8]>)
+        -> Result<Tid, SqlError> {
+        let mut previous = None;
+        let result = heap(s, rel)?.edit(target, tuple, &mut |tid, page, op| {
             if previous != Some(tid) {
                 let before = recovery::Before::capture(rel, tid, page)?;
                 let start = db.wal.end_lsn()?;
@@ -179,15 +211,7 @@ impl Txn {
             // A prefix can have reached WAL even though Heap published nothing.
             self.failed = true;
         }
-        let tid = result?.0;
-        if let Some(mut entries) = entries {
-            entries.follow(target, tid, row)?;
-            s.entries = Some(entries);
-        }
-        if rel != SYSTEM && self.journal.limit != 0 {
-            self.journal.push(crate::Edit::Row(logical,target,row.map(|v| (tid,v.to_vec()))));
-        }
-        Ok(tid)
+        Ok(result?.0)
     }
 
     /// The id that stamps rows this transaction writes.
@@ -211,8 +235,8 @@ impl Txn {
         let db = self.shared()?;
         let s = db.lock()?;
         match heap(&s, self.resolve(&s, rel)?)?.get(tid)? {
-            Some(bytes) => codec::stamp(&bytes),
-            None => Ok(codec::FROZEN_XID),
+            Some(bytes) if !crate::spill::is_part(&bytes) => codec::stamp(&bytes),
+            _ => Ok(codec::FROZEN_XID),
         }
     }
 
@@ -265,7 +289,7 @@ impl Txn {
         }
         let db = self.shared()?;
         let s = db.lock()?;
-        match heap(&s, self.resolve(&s, rel)?)?.get(tid)? {
+        match crate::spill::get(&*heap(&s, self.resolve(&s, rel)?)?, tid)? {
             Some(bytes) => Ok(Some(decode_row(&bytes)?)),
             None => Ok(None),
         }
@@ -291,7 +315,7 @@ impl Txn {
         let h = heap(&s, self.resolve(&s, rel)?)?;
         drop(s);
         let mut stopped = false;
-        let result = h.scan(|tid, bytes| {
+        let result = crate::spill::scan(&h, |tid, bytes| {
             if visit(tid, decode_row(bytes)?)? { return Ok(()); }
             stopped = true;
             Err(invalid())
@@ -459,7 +483,7 @@ impl Txn {
         let db = self.shared()?;
         let s = db.lock()?;
         let mut rows = Vec::new();
-        heap(&s, self.resolve(&s, rel)?)?.scan(|tid, bytes| {
+        crate::spill::scan(&*heap(&s, self.resolve(&s, rel)?)?, |tid, bytes| {
             check()?;
             rows.push((tid, decode_row(bytes)?));
             Ok(())

@@ -256,7 +256,7 @@ impl Image {
         let phys = |rel: &u32| state.names.phys(space,*rel).ok_or_else(corrupt);
         for (rel,pages) in &self.rows {
             let mut rows = pages.entries();
-            state.heaps.get(&phys(rel)?).ok_or_else(corrupt)?.scan(|tid,row| {
+            crate::spill::scan(&**state.heaps.get(&phys(rel)?).ok_or_else(corrupt)?, |tid,row| {
                 let (t,(_,bytes)) = rows.next().ok_or_else(corrupt)?;
                 if *t != tid || bytes.as_slice() != row { return Err(corrupt()); }
                 Ok(())
@@ -661,7 +661,7 @@ impl Txn {
                 })?;
             } else {
                 image.rows.insert(rel,Pages(Vec::new()));
-                h.scan(|tid,row| image.apply(&Edit::Row(rel,None,Some((tid,row.to_vec()))),limit))?;
+                crate::spill::scan(h, |tid,row| image.apply(&Edit::Row(rel,None,Some((tid,row.to_vec()))),limit))?;
             }
         }
         if budget.shadow { image.check(&s,space)?; }
