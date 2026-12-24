@@ -186,7 +186,7 @@ fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: O
                 _ => return Ok(()),
             };
             if let Some(c) = scope.columns.get(slot) {
-                if scope.dependent(slot, keys) || keys.iter().any(|k| k.kind == Kind::Column(slot)) {
+                if scope.dependent(slot, keys) || keys.iter().any(|k| k.kind.column_slot() == Some(slot)) {
                     return Ok(());
                 }
                 let message = if offset.is_some() {
@@ -406,9 +406,9 @@ impl Plan {
         if self.read_only().is_some() || self.targets.iter().any(|t| t.bound.can_call()) { return; }
         let map = |b: &Bound| -> Option<Bound> {
             match b.kind {
-                Kind::Column(i) => {
+                Kind::Column(i) | Kind::WireColumn(i,_) => {
                     let t = self.targets.get(i)?;
-                    if matches!(t.bound.kind,Kind::Column(_)) { Some(t.bound.clone()) } else { None }
+                    if t.bound.kind.column_slot().is_some() { Some(t.bound.clone()) } else { None }
                 }
                 Kind::Const(_) | Kind::Param(_) | Kind::NumericLiteral(_) => Some(b.clone()),
                 _ => None,
@@ -500,7 +500,7 @@ impl Plan {
         }
         if let Some((table,only)) = base {
             let plain = !self.sets.is_empty() || !self.windows.is_empty() || !self.srfs.is_empty() ||
-                self.targets.iter().all(|t| matches!(t.bound.kind,Kind::Column(_)));
+                self.targets.iter().all(|t| t.bound.kind.column_slot().is_some());
             if !plain { depth = explain::computed(lines,depth,table,&path); }
             explain::scan(engine, lines, depth, table, &path, self.filter.as_ref(), only);
         } else if self.inputs.is_empty() {
@@ -1166,7 +1166,7 @@ impl Engine {
                     let bound = binder.bind(expr)?;
                     let bound = if resolve_unknown && bound.ty == Type::Unknown { binder.coerce_implicit(bound, Type::Text)? } else { bound };
                     let origin = match bound.kind {
-                        Kind::Column(i) if !matches!(expr.kind,ExprKind::Cast { .. }) => namespace.columns.get(i).and_then(|c| c.origin),
+                        Kind::Column(i) | Kind::WireColumn(i,_) if !matches!(expr.kind,ExprKind::Cast { .. }) => namespace.columns.get(i).and_then(|c| c.origin),
                         _ => None,
                     };
                     let name = match (alias, &bound.kind) {
@@ -1216,7 +1216,7 @@ impl Engine {
                 e.hint = Some("Use an explicit ordering operator or modify the query.".to_string());
                 return Err(e);
             }
-            if set.is_some() && !matches!(bound.kind, Kind::Column(_)) {
+            if set.is_some() && bound.kind.column_slot().is_none() {
                 return Err(SqlError::at(codes::FEATURE_NOT_SUPPORTED,
                     String::from("invalid UNION/INTERSECT/EXCEPT ORDER BY clause"), leftmost(&item.expr)));
             }
@@ -1414,16 +1414,18 @@ impl Engine {
                 .filter_map(|arm| arm.targets.get_mut(i)).collect();
             let bounds: Vec<Bound> = column.iter().map(|t| t.bound.clone()).collect();
             let ty = bind::common_type(&bounds, name)?;
-            let (mut typmod, mut wire, mut pos, mut called) = (-1, None, 0, String::new());
+            let wire = arms_wire(&column);
+            let (mut typmod, mut pos, mut called) = (-1, 0, String::new());
             for (n,t) in column.iter_mut().enumerate() {
                 if n == 0 {
                     typmod = t.bound.typmod;
-                    wire = t.wire;
                     pos = t.bound.pos;
                     called = t.name.clone();
                 }
                 if t.bound.typmod != typmod || bounds.first().map_or(true, |b| b.ty != t.bound.ty) { typmod = -1; }
-                if t.wire != wire { wire = None; }
+                if let Some((id,array)) = wire.filter(|_| t.wire != wire).and_then(|w| builtin_domains::of_wire(w.0)) {
+                    if let Some(b) = binder.builtin_coerce(t.bound.clone(),id,array,false)? { t.bound = b; }
+                }
                 if t.bound.ty == Type::Unknown { t.bound = binder.coerce_implicit(t.bound.clone(), ty)?; }
             }
             if !(s.all && s.op == sql::SetOp::Union) { crate::geometry::equality(ty,pos)?; }
@@ -1712,6 +1714,23 @@ impl Engine {
         }
         Ok((plan,cols))
     }
+}
+
+/// The wire type of a column of a set operation, if its arms agree. A literal
+/// takes the type of the others; an integer beside an `oid` becomes one, as
+/// does a string after a `name`.
+fn arms_wire(arms: &[&mut Target]) -> Option<(u32,i16)> {
+    let wire = arms.iter().find_map(|t| t.wire)?;
+    let domain = builtin_domains::of_wire(wire.0);
+    let number = domain.map_or(false,|(id,array)| !array && builtin_domains::base(id,array) == Type::Int8);
+    let string = domain == Some((19,false))
+        && arms.iter().find(|t| t.bound.ty != Type::Unknown).map_or(false,|t| t.wire == Some(wire));
+    arms.iter().all(|t| t.wire == Some(wire) || t.wire.is_none() && match t.bound.ty {
+        Type::Unknown => domain.is_some(),
+        Type::Int2 | Type::Int4 | Type::Int8 => number,
+        Type::Text | Type::Varchar | Type::Bpchar => string,
+        _ => false,
+    }).then_some(wire)
 }
 
 /// The wire type of a column that is an `oid`, `name` or the like, which the

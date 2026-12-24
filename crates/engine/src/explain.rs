@@ -20,7 +20,7 @@ pub(super) fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) ->
             Ok(v) => child(&Bound::new(Kind::Const(v),b.ty,b.pos)),
             Err(_) => format!("${}", n),
         },
-        Kind::Column(i) => table.columns.get(*i).map(|c| c.name.clone()).unwrap_or_default(),
+        Kind::Column(i) | Kind::WireColumn(i,_) => table.columns.get(*i).map(|c| c.name.clone()).unwrap_or_default(),
         Kind::Const(Value::Text(s)) | Kind::Const(Value::Bpchar(s)) | Kind::Const(Value::Citext(s)) =>
             format!("'{}'::{}", s.replace('\'', "''"), b.ty.name()),
         Kind::Const(Value::Null) => "NULL".to_string(),
@@ -58,7 +58,13 @@ pub(super) fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) ->
                 CmpOp::Eq => "=", CmpOp::NotEq => "<>", CmpOp::Lt => "<",
                 CmpOp::Gt => ">", CmpOp::LtEq => "<=", CmpOp::GtEq => ">=",
             };
-            format!("({} {} {})", child(a), sign, child(c))
+            // A constant has the type of the column it is compared with.
+            let side = |x: &Bound, other: &Bound| match (&x.kind,other.wire()) {
+                (Kind::Const(v),Some(oid @ (19 | 26))) if !v.is_null() =>
+                    format!("'{}'::{}",display(v).replace('\'',"''"),if oid == 19 { "name" } else { "oid" }),
+                _ => child(x),
+            };
+            format!("({} {} {})", side(a,c), sign, side(c,a))
         }
         Kind::Like { operand, pattern, negated, case_insensitive, .. } => format!("({} {}~~{} {})", child(operand),
             if *negated { "!" } else { "" }, if *case_insensitive { "*" } else { "" }, child(pattern)),

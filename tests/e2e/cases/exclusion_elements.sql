@@ -45,3 +45,4 @@ alter table e2 drop constraint e2_expr_id_excl;
 insert into e2 values (1, 'q'), (1, 'q');
 select conname from pg_constraint where conrelid = 'e2'::regclass;
 drop schema w19orm_excl cascade;
+drop extension btree_gist;

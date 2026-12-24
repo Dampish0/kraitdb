@@ -69,7 +69,7 @@ pub(super) fn references(expr: &Bound) -> BTreeSet<usize> {
     let mut found = BTreeSet::new();
     let mut stack = vec![expr];
     while let Some(b) = stack.pop() {
-        if let Kind::Column(i) = b.kind { found.insert(i); }
+        if let Some(i) = b.kind.column_slot() { found.insert(i); }
         stack.extend(b.children());
     }
     found

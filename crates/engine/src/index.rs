@@ -468,9 +468,9 @@ impl Engine {
         for (n,&i) in keys.iter().chain(&extra.include).enumerate() {
             let name = match extra.expressions.get(&n) {
                 Some((e,_)) => match &e.kind {
-                    ExprKind::Function {name,..} if !name.starts_with('#') =>
+                    ExprKind::Function {name,..} if !name.starts_with('#') || name.starts_with(sql::lexer::PIN) =>
                         crate::json_sql::label(name).map_or_else(|| self.called_name(name),String::from),
-                    _ => match bind::column_name(e) { x if x == "?column?" => "expr".to_string(), x => x },
+                    _ => match bind::column_name(e) { x if x == "?column?" => "expr".to_string(), x => self.called_name(&x) },
                 },
                 None => table.columns.get(i).map(|c| c.name.clone()).unwrap_or_default(),
             };

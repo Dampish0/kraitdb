@@ -624,6 +624,43 @@ impl Engine {
         Ok(())
     }
 
+    /// The views that need the primary key `name` of `t`, because they show
+    /// columns that only it lets them leave out of GROUP BY.
+    pub(super) fn key_dependents(&mut self, t: &Table, name: &str, cascade: bool, result: &mut QueryResult) -> Result<(),SqlError> {
+        if !t.indexes.iter().any(|x| x.spec.name == name && x.owner == index::Owner::Primary) { return Ok(()); }
+        let readers: Vec<u32> = self.tables.values().filter(|x| x.view.as_ref().map_or(false,|v| v.dependencies.contains(&t.oid)))
+            .map(|x| x.oid).collect();
+        if readers.is_empty() { return Ok(()); }
+        // Plan each of them as if the table had no key.
+        let key = t.key();
+        let Some(old) = self.tables.get(&key).cloned() else { return Ok(()); };
+        let mut bare = old.clone();
+        bare.primary_key.clear();
+        self.tables.insert(key.clone(),bare);
+        let needs: Vec<u32> = readers.into_iter().filter(|&id| self.needs_key(id)).collect();
+        self.tables.insert(key,old);
+        let root = format!("constraint {} on table {}",name,self.reg_name(2205,t.oid));
+        let mut found = Cascade::default();
+        for id in needs {
+            let Some(view) = self.tables.of(id) else { continue; };
+            let label = format!("{} {}",view.kind(),view.name);
+            found.add_at(id,label.clone(),&root);
+            for (oid,label,parent) in self.view_dependents(id,label,None) {
+                found.add_at(oid,label,&parent);
+                if cascade { self.drop_view(oid)?; }
+            }
+            if cascade { self.drop_view(id)?; }
+        }
+        found.finish(cascade,Some(&root),result)
+    }
+
+    /// Whether a view now shows a column that its GROUP BY doesn't cover.
+    fn needs_key(&self, id: u32) -> bool {
+        let Some(v) = self.tables.of(id).and_then(|x| x.view.as_ref()) else { return false; };
+        let plan = || self.view_plan(&v.query(self)?,Some(self.view_principal(id,v)?),Some(&v.calls),None);
+        matches!(plan(),Err(e) if e.code == codes::GROUPING_ERROR)
+    }
+
     /// Remove one view's catalog entry and storage, if it's still there.
     pub(super) fn drop_view(&mut self, oid: u32) -> Result<(),SqlError> {
         let Some(key) = self.tables.of(oid).map(Table::key) else { return Ok(()); };
@@ -731,8 +768,8 @@ impl Engine {
             let input=self.trigger_table(*id)?;
             let who=self.view_principal(table.oid,v)?;
             let plan=self.view_plan(&s,Some(who),Some(&v.calls),Some(input))?.0;
-            keys=keys.iter().map(|&i|match plan.targets.get(i).map(|t|&t.bound.kind) {
-                Some(Kind::Column(n))=>Ok(*n),
+            keys=keys.iter().map(|&i|match plan.targets.get(i).and_then(|t|t.bound.kind.column_slot()) {
+                Some(n)=>Ok(n),
                 _=>Err(SqlError::new("42P10","there is no unique or exclusion constraint matching the ON CONFLICT specification".to_string())),
             }).collect::<Result<_,_>>()?;
             table=input;
@@ -769,7 +806,7 @@ impl Engine {
         if let Some((plan,base)) = self.updatable_plan(t.oid,v).filter(|_| depth > 0 && events != 28) {
             let (below,open) = self.updatable(base,triggers,depth.saturating_sub(1));
             columns = plan.targets.iter().enumerate()
-                .filter(|(_,t)| matches!(t.bound.kind,Kind::Column(n) if open.contains(&n))).map(|(i,_)| i).collect();
+                .filter(|(_,t)| t.bound.kind.column_slot().map_or(false,|n| open.contains(&n))).map(|(i,_)| i).collect();
             events |= below & if columns.is_empty() { 16 } else { 28 };
         }
         (events,if instead { all() } else { columns })
@@ -822,10 +859,7 @@ impl Engine {
                 _ => return Err(reject("Views that do not select from a single table or view are not automatically updatable.")),
             };
             if plan.system_columns() > 0 { return Err(reject("Views that refer to system columns are not updatable in rattleDB.")); }
-            let slot = |i: usize| match plan.targets.get(i).map(|t| &t.bound.kind) {
-                Some(Kind::Column(n)) => Some(*n),
-                _ => None,
-            };
+            let slot = |i: usize| plan.targets.get(i).and_then(|t| t.bound.kind.column_slot());
             for i in &mut mapping { *i = i.and_then(slot); }
             let visible=self.visibility(&table,&changed);
             for c in &mut changed {

@@ -72,11 +72,10 @@ pub fn terms(filter: Option<&Bound>) -> Vec<&Bound> {
 
 pub fn column(b: &Bound) -> Option<usize> {
     match &b.kind {
-        Kind::Column(i) => Some(*i),
         Kind::Cast { operand, truncate: None } if operand.ty == Type::Varchar && b.ty == Type::Text => {
-            if let Kind::Column(i) = operand.kind { Some(i) } else { None }
+            operand.kind.column_slot()
         }
-        _ => None,
+        kind => kind.column_slot(),
     }
 }
 
@@ -121,7 +120,7 @@ pub fn fold(engine: &Engine,b: &mut Bound) {
         Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
         Kind::Call(name,args) if methods::folds(name) => {
             for arg in args.iter_mut() {
-                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) && constant(arg) {
                     if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
                         arg.kind = if stable(arg) { Kind::Stable(Box::new(arg.clone()),v) } else { Kind::Const(v) };
                     }
@@ -130,7 +129,7 @@ pub fn fold(engine: &Engine,b: &mut Bound) {
         }
         Kind::Cmp(_,x,y) => {
             for arg in [x,y] {
-                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) && constant(arg) {
                     if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
                         arg.kind = if stable(arg) { Kind::Stable(arg.clone(),v) } else { Kind::Const(v) };
                     }

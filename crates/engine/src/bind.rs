@@ -141,6 +141,17 @@ impl PartialEq for Bound {
     }
 }
 
+impl Kind {
+    /// The slot of a plain column, whatever type clients see it as. Matching
+    /// `Column` alone leaves out every `oid`, `name` and `reg*` column.
+    pub fn column_slot(&self) -> Option<usize> {
+        match self {
+            Kind::Column(i) | Kind::WireColumn(i,_) => Some(*i),
+            _ => None,
+        }
+    }
+}
+
 impl Bound {
     /// Follow the actual columns read by a write through view projections.
     /// A correlated subquery can read any column of its outer input.
@@ -844,8 +855,8 @@ impl<'a> Binder<'a> {
                 }
                 let b = self.bind(operand)?;
                 if ty == Type::Text {
-                    if let Kind::Column(i) = &b.kind {
-                        let wire = self.scope.and_then(|s| s.columns.get(*i)).and_then(|c| c.origin)
+                    if let Some(i) = b.kind.column_slot() {
+                        let wire = self.scope.and_then(|s| s.columns.get(i)).and_then(|c| c.origin)
                             .and_then(|(id,n)| crate::system::wire(id,n));
                         if matches!(wire,Some((22|30,_))) {
                             return Ok(Bound::new(Kind::Call("vector_text".to_string(),vec![b]),ty,pos));
@@ -1252,7 +1263,10 @@ impl<'a> Binder<'a> {
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
         let b = if to == Type::Text { named(b) } else { b };
         let from = b.ty;
-        if to == Type::Text && b.wire().is_some() {
+        // `x::oid::int8`: the value stays, but is no `oid` any more.
+        let relabels = b.ty == to && b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0))
+            .map_or(false,crate::builtin_domains::is_wire);
+        if relabels || to == Type::Text && b.wire().is_some() {
             return Ok(Bound::new(Kind::Cast { operand: Box::new(b), truncate: None },to,pos));
         }
         // A `ROW(...)` of the wrong width is refused here, where PostgreSQL points.
@@ -1805,8 +1819,8 @@ impl<'a> Binder<'a> {
         let fixed = name.starts_with("#get") && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
         // The name type exposes zero-based byte subscripts (pg_dump).
         if name=="#geti" && bound.len()==2 {
-            if let Some(Kind::Column(i)) = bound.first().map(|b| &b.kind) {
-                let wire = self.scope.and_then(|s| s.columns.get(*i)).and_then(|c| c.origin)
+            if let Some(i) = bound.first().and_then(|b| b.kind.column_slot()) {
+                let wire = self.scope.and_then(|s| s.columns.get(i)).and_then(|c| c.origin)
                     .and_then(|(id,n)| crate::system::wire(id,n));
                 if matches!(wire,Some((19,_))) {
                     return Ok(Bound::new(Kind::Call("catalog_byte".to_string(),bound),Type::Text,pos));

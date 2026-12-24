@@ -306,6 +306,7 @@ impl Engine {
                     return Ok(result.with_notice("NOTICE",SqlError::new("00000",format!(
                         "constraint \"{}\" of relation \"{}\" does not exist, skipping",id.name,table.name))));
                 } else {
+                    self.key_dependents(&table,&id.name,*cascade,&mut result)?;
                     if *cascade { self.drop_referencing(&mut table,&id.name,&mut result)?; }
                     self.guard_index(table.schema,&id.name)?;
                     table.drop_constraint(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?, &id.name)?;

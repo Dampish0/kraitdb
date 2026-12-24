@@ -192,7 +192,7 @@ impl Scope {
     /// Whether `slot` belongs to a table whose whole primary key is grouped.
     pub fn dependent(&self, slot: usize, group: &[Bound]) -> bool {
         self.primary.iter().find(|(start, end, _)| *start <= slot && slot < *end).map_or(false, |(_, _, pk)| !pk.is_empty() &&
-            pk.iter().all(|i| group.iter().any(|b| b.kind == Kind::Column(*i))))
+            pk.iter().all(|i| group.iter().any(|b| b.kind.column_slot() == Some(*i))))
     }
 
     pub fn star(&self, table: &str, at: usize) -> Result<Vec<usize>, SqlError> {

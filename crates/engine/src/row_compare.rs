@@ -55,7 +55,7 @@ impl Binder<'_> {
         // plain ones go into slots first.
         let plain = |b: &Bound| match &b.kind {
             Kind::Column(_) | Kind::WireColumn(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_) | Kind::Stable(..) => true,
-            Kind::Cast { operand, .. } => matches!(operand.kind, Kind::Column(_) | Kind::Const(_) | Kind::Param(_)),
+            Kind::Cast { operand, .. } => matches!(operand.kind, Kind::Column(_) | Kind::WireColumn(..) | Kind::Const(_) | Kind::Param(_)),
             _ => false,
         };
         if matches!(symbol, "=" | "<>") || a.len() != b.len() || a.iter().chain(b).all(plain) {
@@ -181,8 +181,8 @@ impl Binder<'_> {
         for (i, b) in args.into_iter().enumerate() {
             let (from, pos) = (b.ty, b.pos);
             if i == 0 {
-                if let (Kind::Column(n), Some(scope)) = (&b.kind, self.scope) {
-                    target = scope.columns.get(*n).map_or_else(String::new, |c| c.name.clone());
+                if let (Some(n), Some(scope)) = (b.kind.column_slot(), self.scope) {
+                    target = scope.columns.get(n).map_or_else(String::new, |c| c.name.clone());
                 }
                 out.push(b);
             } else if set && i == last {

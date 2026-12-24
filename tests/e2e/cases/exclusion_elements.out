@@ -276,3 +276,8 @@ drop schema w19orm_excl cascade;
 --
 notice: NOTICE 00000 drop cascades to 3 other objects
 tag: DROP SCHEMA
+
+=== #45 (line 48)
+drop extension btree_gist;
+--
+tag: DROP EXTENSION

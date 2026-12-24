@@ -391,8 +391,8 @@ impl Binder<'_> {
             None if !collatable(bound.ty) => return Err(SqlError::new("42804",
                 format!("collations are not supported by type {}", engine.type_name(bound.ty)))),
             None => {
-                let origin = match (&bound.kind, self.scope) {
-                    (Kind::Column(i), Some(scope)) => scope.columns.get(*i).and_then(|s| s.origin),
+                let origin = match (bound.kind.column_slot(), self.scope) {
+                    (Some(i), Some(scope)) => scope.columns.get(i).and_then(|s| s.origin),
                     _ => None,
                 };
                 let column = origin.and_then(|(table, number)| engine.tables.of(table)?
