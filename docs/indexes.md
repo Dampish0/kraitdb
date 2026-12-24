@@ -48,7 +48,7 @@ stores it as catalog tag 247, so it survives restarts and crashes and is
 copied by `CREATE DATABASE ... TEMPLATE`. Without it, `pg_opclass` and
 `pg_opfamily` omit the classes and a GiST index on a scalar gives `42704`.
 `DROP EXTENSION btree_gist` refuses with `2BP01` while an index or exclusion
-constraint uses one of its classes (CASCADE over them gives `0A000`).
+constraint uses one of its classes; CASCADE drops those too.
 
 ## btree operator classes
 
