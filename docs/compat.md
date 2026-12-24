@@ -315,7 +315,7 @@ changed passes relative to w9-trunk.
 ## Full-text search
 
 [Full-text search](search.md#limits-and-differences) lists the differences:
-only the `simple` and `english` configurations (other languages raise
+only the `simple`, `english` and `french` configurations (other languages raise
 `42704`), `0A000` for `CREATE`/`ALTER`/`DROP TEXT SEARCH` and for GiST
 classes, no `ts_headline` over `json`/`jsonb`, no `json_to_tsvector` and no
 two-argument `ts_rewrite`. The `fts_*` e2e cases are recorded from PostgreSQL 17.11.

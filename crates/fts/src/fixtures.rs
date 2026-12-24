@@ -535,3 +535,495 @@ yieldingism:yielding yieldingogy:yieldingogi yieldingy:yieldingi you! your! your
 zeroes:zero zipal zipbli:zipbl zipicate:zipic zipogy:zipogi zstdalize:zstdaliz zstdancy:zstdanci zstdfulness:zstdful zstdible:zstdibl
 ",
 ];
+
+/// 4269 words with what `french_stem` makes of each, in the same notation.
+pub const FRENCH: [&str; 13] = [
+r"
+abandonner:abandon abeille:abeil abeilles:abeil abondance:abond absolument:absolu accélération:accéler acheter:achet acheté:achet achetons:acheton
+acheteuse:achet action actionnaire:actionnair activité:activ activités:activ actuellement:actuel administration:administr adorable:ador
+affaires:affair agaçant:agac agaçait:agac agréable:agréabl aiguë:aigu aïeul aïeux ailleurs:ailleur aimable:aimabl aimer:aim aimait:aim aimerions:aim
+ainsi:ains allemand allèrent ambiguïté:ambigu ambiguë:ambigu amitié:amiti amour amoureuse:amour amoureux:amour amoureusement:amour ancienne:ancien
+anciennement:ancien animaux:animal année:anné années:anné annonçait:annonc annuellement:annuel antiquaire:antiquair août appel appeler:appel
+appelle:appel appellent apparemment:apparent apprentissage:apprentissag archéologie:archéolog archéologique:archéolog ardemment argent
+artistique:artist assassinat assurément:assur atelier:ateli attentivement:attent attraction:attract audacieuse:audaci aujourd'hui autorité:autor
+autrefois avantageux:avantag avoir ayant! baïonnette:baïonnet balayer:balai balaie:balai balayeur bateau bateaux:bateau beauté:beaut beaucoup
+belle:bel belles:bel bienveillance:bienveil blanche:blanch blancheur bleue:bleu bleus boeuf bonheur bonne:bon bouquet bouteille:bouteil
+bouteilles:bouteil brièvement:briev bruyamment:brui bureaux:bureau cadeau cadeaux:cadeau campagne:campagn canoë:cano capacité:capac capitale:capital
+capricieuse:caprici caractéristique:caractérist célèbre:célebr célébration:célebr certainement:certain chaleureusement:chaleur chanceux
+changement:chang changements:chang chanter:chant chantaient:chant chanterais:chant chanteuse:chanteux château châteaux:château chercher:cherch cheval
+chevaux:cheval chimique:chimiqu chœur citoyen citoyenne:citoyen civilisation:civilis clarté:clart coïncidence:coïncident colère:coler
+collection:collect collègue:collègu combattant:combatt commencement:commenc commençaient:commenc communauté:communaut communautaire:communautair
+compagnie:compagn complètement:complet complication:compliqu compréhension:compréhens concevoir conclusion:conclus confiance:confianc
+confusément:confus connaissance:connaiss connaître:connaîtr conquérir:conquer conséquence:conséquent considérablement:consider constamment:const
+constitution:constitu continuellement:continuel contribution:contribu coopération:cooper coquille:coquill corriger:corrig couleur
+courageusement:courag courir:cour créatif création créatrice:créatric crier:cri crièrent:cri cruauté:cruaut cruelle:cruel cruellement:cruel
+cuisinière:cuisini culturel culture:cultur curieuse:curieux curieusement:curieux curiosité:curios décision:décis déclaration:déclar défensive:défens
+délicieux:délici demeurer:demeur démocratique:démocrat dépendance:dépend dernière:derni dernièrement:derni destruction:destruct deuxième:deuxiem
+développement:développ différemment:différent difficulté:difficult dignité:dignit direction:direct directrice:directric discussion:discuss
+distribution:distribu docteur document:docu domination:domin donner:don donneraient:don dormir:dorm dormirions:dorm douceur doucement:douc
+douleureux:douleur dynamique:dynam échéance:échéanc école:écol économie:économ économique:économ écrivain éducation:éduc égalité:égal élection:élect
+électricité:électr élégamment:éleg éléphant:éleph élève:élev émission:émiss empereur employer:emploi employé:emploi employée:emploi emploient
+ennuyer:ennui ennuyeux:ennui enregistrement:enregistr enseignement:enseign entièrement:entier environnement:environ épicière:épici
+épouvantable:épouvant équipe:équip erreur espagnole:espagnol espérance:esper essayer:essai essaie:essai établissement:établ établissements:établ
+éternellement:éternel étoile:étoil étonnamment:éton étrangère:étranger étudiante:étudi évidemment:évident évolution:évolu exactement:exact examen
+excellente:excellent exclusivement:exclus existence:existent expérience:expérient explication:expliqu expressif:express extraordinaire:extraordinair
+extrêmement:extrêm fabrique:fabriqu fabrication:fabriqu facilité:facil faiblesse:faibless famille:famill fatigué:fatigu faveur féminisme:fémin
+fenêtre:fenêtr fermière:fermi festival fièrement:fier figure:figur fille:fill finalement:final finir:fin finissaient:fin finissant:fin finissons:fin
+fleurissait:fleur folle:foll fondation:fondat fonction fonctionnement:fonction football formation:format fraîcheur française:français
+franchissement:franch français:franc fréquemment:fréquent frontière:fronti gagner:gagn garçon général généralement:général générosité:généros
+gentille:gentill géographie:géograph gouvernement:gouvern gouvernementaux:gouvernemental grandeur grandissait:grand gratuitement:gratuit guérison
+guerrière:guerri habileté:habilet habituellement:habituel haïr haïssait:haïss harmonieusement:harmoni héroïque:héro héroïsme:héro hésitation:hésit
+heureusement:heureux heureux histoire:histoir historique:histor honnêteté:honnêtet hôpitaux:hôpital horriblement:horribl humanité:human
+humoristique:humorist identité:ident illusion:illus imagination:imagin immédiatement:immédiat importance:import impossible:impossibl
+",
+r"
+impression:impress incroyablement:incroi indépendance:indépend indicateur:indiqu indicatif:indiqu indication:indiqu industrie:industr infinité:infin
+influence:influenc ingénieur inquiétude:inquiétud institution:institu instructif:instruct instruction:instruct intelligence:intelligent
+intensité:intens intéressant:intéress internationaux:international inutilement:inutil invasion:invas invisible:invisibl irrégulier:irréguli italien
+italienne:italien jalousie:jalous jardinier:jardini jeunesse:jeuness joie:joi jolie:jol joueur journaliste:journal journaux:journal joyeusement:joyeux
+jugement:jug justice:justic kiosque:kiosqu laïque:laïqu langage:langag largement:larg lecteur lectrice:lectric légèrement:léger légèreté:légèret
+lentement:lent liberté:libert librairie:librair limitation:limit littérature:littératur logique:logiqu longueur lumière:lumi lumineuse:lumin luxueux
+lycéen machine:machin magicien magnifique:magnif maïs:maï maïzena:maïzen majesté:majest majorité:major malheureusement:malheur management:manag
+manifestation:manifest marché:march mariage:mariag maternelle:maternel mathématiques:mathémat méchanceté:méchancet médicaux:médical meilleure:meilleur
+mélancolie:mélancol mélodieux:mélodi mémoire:mémoir merveilleuse:merveil messagère:messager météorologie:météorolog militaire:militair
+ministère:minister mobilité:mobil modernisme:modern modification:modif mondiaux:mondial montagneux:montagn morceaux:morceau mouillé:mouill
+mouvement:mouv moyenne:moyen musicale:musical musicienne:musicien mutuellement:mutuel mystérieux:mystéri mythologie:mytholog naissance:naissanc naïf
+naïve:naïv naïveté:naïvet narration:narrat national nationalité:national nationaux:national naturellement:naturel naturaliste:natural négatif:négat
+négation:négat négligemment:négligent nettoyage:nettoyag nettoyer:nettoi neuvième:neuviem niaiserie:niaiser niais:ni nièce:niec niveau
+noblesse:nobless nombreux nourriture:nourritur nouvelle:nouvel nouvellement:nouvel nuageux obéissance:obéiss objectif:object obligation:oblig
+observatrice:observ occasion:occas océan odieusement:odieux officielle:officiel opération:oper opposition:opposit optimisme:optim
+ordinairement:ordinair organisation:organis originalité:original ouvrière:ouvri païen païenne:païen paiement:pai paraître:paraîtr paresseux:paress
+parfaitement:parfait parisienne:parisien parlait:parl parlement:parl parler:parl participation:particip particulièrement:particuli partir:part
+passionnément:passion patience:patienc patiemment:patient paysage:paysag paysanne:paysann pêcheur pensif perfection:perfect périlleux:périll
+permission:permiss persévérance:perséver personnellement:personnel perte:pert pessimisme:pessim philosophie:philosoph photographique:photograph
+physique:physiqu pianiste:pianist pitié:piti placement:plac plaisanterie:plaisanter pleinement:plein poésie:poes poétique:poétiqu politique:polit
+polluant:pollu population:popul position:posit possession:possess possibilité:possibil pratiquement:pratiqu précaution:précaut précédemment:précédent
+préférence:préférent première:premi premièrement:premi préparatifs:prépar présence:présenc présidentielle:présidentiel pression prévision:prévis
+principaux:principal privilège:privileg probablement:probabl production:product profondeur progressivement:progress promesse:promess
+prononciation:prononci propriétaire:propriétair prospérité:prosper prudemment:prudent psychologie:psycholog publicité:publiqu puissamment:puiss
+punition:punit qualité:qualit quantité:quantit question quotidiennement:quotidien radioactivité:radioact raisonnablement:raison rapidité:rapid
+rarement:rar réalisation:réalis réaliste:réalist récemment:récent réception:récept réconciliation:réconcili rédactrice:rédactric réflexion
+refroidissement:refroid régulièrement:réguli relatif:relat religieuse:religi remarquablement:remarqu remerciement:remerci renaissance:renaiss
+réputation:réput résistance:résist résolution:résolu respectueusement:respectu responsabilité:respons restaurant:restaur réunion réussir:réuss
+réussissent:réuss révolution:révolu révolutionnaire:révolutionnair richesse:richess ridicule:ridicul rigoureux:rigour romantique:romant roseau
+royaume:royaum rythme:rythm sagesse:sagess saisissant:sais salutation:salut sauvagement:sauvag savamment:sav scientifique:scientif secrètement:secret
+sécurité:sécur sensibilité:sensibil sentiment:sent sérieusement:sérieux serveuse:serveux service:servic sévèrement:séver signification:signif
+silencieux:silenci simplicité:simpliqu sincèrement:sincer socialisme:social société:societ soigneusement:soigneux solennel solitude:solitud
+solution:solut sommeil sorcière:sorci souffrance:souffranc soupçonneux:soupçon soutien spécialement:spécial spontanément:spontan suffisamment:suffis
+suisse:suiss supérieurs:supérieur suspicion symbolique:symbol sympathie:sympath systématiquement:systémat tapageur tapis tapisserie:tapisser
+technologie:technolog technologique:technolog télévision:télévis température:températur temporaire:temporair terminaux:terminal terrible:terribl
+théâtral théologie:théolog tolérance:toler touristique:tourist tradition:tradit traditionnellement:traditionnel tragique:tragiqu traîneau
+",
+r"
+traînant:traîn tranquillement:tranquill travailleuse:travaill travaux:traval trentième:trentiem tristement:trist troisième:troisiem tromperie:tromper
+tyrannie:tyrann unanimement:unanim université:univers urgence:urgenc usuellement:usuel utilisation:utilis vaillamment:vaill validité:valid
+vaniteuse:vanit variation:variat végétaux:végétal vengeance:vengeanc vérification:vérif véritablement:vérit victorieux:victori vieillesse:vieilless
+vieille:vieil violemment:violent violence:violenc virtuosité:virtuos visibilité:visibil vision vitesse:vitess vivacité:vivac voisine:voisin
+volontairement:volontair voyage:voyag voyageur voyelle:voyel vraiment:vrai vulnérable:vulner yaourt yeux zoologie:zoolog qu'il l'eau jusqu'à seau loi
+lui! oui ou! y! yy ii uu bu é è ée ïe:ï aï oïe:oï ouïe:ouï guë:gu gu qu! que! quai queue:queu ion tion sion mission er ez ier ière:ier ment ement
+amment emment issement ation ité if ive aux! eaux:eau euse:eus ç oç reçu reçut plaça:plac plaçons:plaçon mangeais:mang mangeons:mangeon nageant:nag
+obligeant:oblig obligeante:oblig songeait:song partageons:partageon nièérui naïeillment miiquences:miiquenc colabilissaient:colabil éablâmes:éabl
+haïologativement:haïolog charativement:charat plannus niici:niic nichys:nichy conuit dégusion:dégus imériu payïisme:payïism êeillas:êeil
+abëatrice:abëatric yaeillasse:yaeil parologives:parolog réiceaux:réiceau nièeillateurs:nièeillateur quainaye:quainay quaiatelle:quaiatel
+challaux:challal naïëît exïusion:exïus glaiqui:glaiqu parreille:parreil ploleraient:plol quaigusion:quaigus abatîmes:abat loinelle:loinel
+voyleais:voyl glallissions:glall voyologabilité:voyolog plaablablement:plaablabl réicatrice:réicatric niuui haïyatrice:haïi exérlogie:exérlog
+naïablière:naïabli bouguications:bouguiqu nivais:niv joueusaient:joueus loittoi guérenne:guéren voyologuie:voyologui voyeusait:voyeus
+éissications:éissiqu ouiicicatifs:ouiic yayiu plaeillassions:plaeil colèratrice:coler couttant:coutt vouyirions:voui miicments:miicment êëer:êë
+suva:suv desicité:desiqu glaiver:glaiv ouiissâmes:ouiiss inguer:ingu parieuse:parieux miuie:miu ouiïeille:ouiïeil couicatrice:couiqu quaiça:quaic
+parlences:parlenc yaueait:yau créçç:creçç colquaient:colqu voulissions:voul réèrateurs:réèrateur niricité:niriqu niablissement:niabl ploëais:plo
+suérissions:suer parïicatrice:parïiqu tapiîtes:tapiît haïchi:haïch inabilions:inabil guéissement loiabilications:loiabil éus plaguiraient:plaguir
+inicâmes:inic glannaye:glannay guévés:guev aéettç niènnière:niènni channièrement:channi suyions:suyion guéération:guéérat jouttys:joutty
+imabilée:imabil chayais:chai aéllemment:aéllent jouhaux:jouhal payatirions:payat parchi:parch voynés:voyn déetteaux:déetteau exnment coniie:conii
+ouiyablement:ouii imiquîmes:imiqu souyas:soui paynnés:paynn desablives:desabl créicais:créic traèris:traer quaivîmes:quaiv bouicît:bouic
+partantes:part surirai:sur voyologée:voyolog loiuer:loiu exérif:exer plaiciraient:plaic plaeusy sounerai:soun plaëenne:plaëen payllasse:payll yaissiu
+déllives:délliv êologicatifs:êolog bouettiez:bouet couabilîtes:couabil souicité:souiqu voyerions:voi desérier:deséri yaçabilité:yaçabl
+voyleuse:voyleux yallivité:yalliv exableusement:exabl tapchment aérlogie:aérlog guéablaient:guéabl naïetta:naïet loitç coliaient:coli conramment:conr
+guéëez:guéë créçeux traeillez:traeil aéïoi voyeillative:voyeil parchir:parch niènnis:nienn réveux bouches:bouch ouinnier:ouinni
+plaissatrice:plaissatric quailassiez:quail desçativement:desçat yaeusîmes:yaeus naïueant:naïu coulés:coul déettance:déettanc ouiçîtes:ouic
+niyette:niyet ouiriez:ouir déquments:déqument rénny conys:cony tapnnas:tapnn plaielle:plaiel évution:évut souriez:sour payérit:payer
+loiabilantes:loiabil payologeant:payolog ineusi:ineus vouyerions:voui haïiceais:haïic desiceille:desiceil nièquités:nièquit aéèriraient:aéer
+êrivité:êriv réabilance:réabil loireuse:loireux traèrissaient:traer tapable:tapabl niyïs:niyï suyui miëasse:mi haïabiluie:haïabilui quaiisser:quaiiss
+réllable:réllabl inquâmes:inquâm imissassiez:imiss parité:parit souettière:souetti bouçamment:bouc plaateusement:plaateux colquîtes:colqu
+imguative:imguat êeilleuse:êeilleux aégulogie:aégulog miçeaux:miçeau voyabilîmes:voyabil desabla:desabl suablîtes:suabl aéablât:aéabl bouer:bou
+quaittât:quaitt créicution:créicut tapëences:tapëenc tapatirai:tapat haïeusités:haïeus payiviquement:payiv glaiez:glai tapquit:tapqu éïa:éï
+niquasse:niqu abllogie:abllog conttemment:conttent suettier:suetti tapnnuie:tapnnui guéivui couttonne:coutton couyiez:couyi vouquuie:vouquui guéérif
+exèrîmes:exer ouiuion abïativement:abïat haïtance:haït naïçicatrice:naïc trachâmes:trach crévui trattions:trattion yayativement:yayat aéguif
+vouérable:vouer jouatay niènit:nien suabilerions:suabil quaiiaient:quaii miïer:miï imyç loiiquation:loiiqu yaabler:yaabl soua:sou exéres:exer couif
+abguemment:abguent réeilleuse:réeilleux payeillïs:payeillï naïeusistes:naïeus joulions:joulion conèruie:conèrui tapologier:tapologi
+ploeuseille:ploeuseil loiiquâmes:loiiqu guérance:guéranc loieilliques:loieil sueusait:sueus inissistes:iniss haïveait:haïv trativité:trativ
+",
+r"
+naïablant:naïabl créirions:créirion êçeuse:êçeux glaiqusion chaettais:chaet suiceait:suic imuateurs:imuateur glatterai:glatt naïchièrement:naïchi
+dérivité:dériv plaeusirions:plaeus nièiions:nièiion parnés:parn niissasse:niiss exçier:exçi couhissant:couh nièa:niè équivité:équiv colchable:colchabl
+quaiyeait:quaii plaivs:plaiv glaatissaient:glaat réique:réiqu créateuse:créateux ineillaient:ineil imuicatrice:imuiqu déguments:dégu chaéré:chaer
+couatât:couat jouabilments:jouabilment quaiettments:quaiettment exateant:exat bouïative:bouïat quailicité:quailiqu couëes:couë guéquirions:guequ
+bouologamment:bouolog exicistes:exic loiérir:loier jouttîtes:joutt chaguatrice:chaguatric jouivicité:jouiv créçement:crec nièèrît:nièer
+ababilivement:ababil paynnir:paynn loilif ploérasse:ploer déablîtes:déabl déérir:déer traabilif:traabil haïnnus yaèristes:yaèrist abttiu
+érateurs:érateur glanie:glan nièérïs:nièérï exeillirai:exeil quaitable:quaitabl êhât mils:mil haïeusativement:haïeus déttion payrée:payr
+yaabilatrice:yaabil counicatifs:couniqu collion parnnas:parnn déïtions:déït créyaïe:créyaï nilateurs:nilateur yallité:yallit imèreille:imèreil
+conronne:conron coueusuie:coueusui haïatamment:haïat glaheille:glaheil chaatait:chaat créabiler:créabil inllée:inllé ouihissions:ouih desçsion
+bouttys:boutty quaiiement:quaii abatïs:abatï exlit exivativement:exiv abuissaient:abuiss loitsion loihments:loihment niiva:niiv jouvui
+tapiquirai:tapiqu voyèrit:voyer mireaux:mireau voytez:voyt loiricatrice:loiriqu guéettité:guéettit naïrences:naïrent niquités:niquit déèreuse:déèreux
+haïiraient:haïir plohtions:plohtion niui:niu naïèrissaient:naïer naïchiquement:naïch loieusicatifs:loieus souyivement:souyiv imyicatrice:imyiqu
+déïièrement:déïi imïai:imï guéèrassions:guéer plaicis:plaic desologance:desolog voyquait:voyqu quaiologions:quaiolog imettments:imettment
+yayatrice:yayatric naïabilif:naïabil nirlogie:nirlog éèrit quaiatay quaiologicatifs:quaiolog êicais:êic vouérablement:vouer haïatiquement:haïat
+ouiatateurs:ouiat yaëe:yaë miutions:miution guéïif ouitièrement:ouiti glaetter:glaet guénnative:guénnat payyions:payyion êatiques:êatiqu
+quaietteille:quaietteil naïlé:naïl iniicatifs:iniiqu ploaticatrice:ploatiqu quaiqument plaérés:plaer coliusion:colius haïçisme:haïc sulleraient:sull
+conabiler:conabil traiassiez:trai yahez:yah réniquement:réniqu abvlogie:abvlog traérç:traerç ouivasse:ouiv bouableraient:bouabl naïiqueuse:naïiqu
+yaçe:yaç ploués:plou éablît:éabl destui guéativement:guéativ ouiissaient:ouiiss parérèrent:parer partta:partt voueusi:voueus chaablière:chaabli
+suëassiez:su payeuserions:payeus êyîtes:êyît bouttemment:bouttent colrit:colr voyiquissement:voyiqu aéeusissant:aéeus loiyation:loiyat êvités:êvit
+couabilivité:couabil loièrassiez:loier naïçç nièeuselle:nièeusel bouriez:bour colchissions:colch pareillsion:pareills aéttable:aéttabl
+vouuisme:vouuism éhée:éhé suterions:sut glaèrs:glaer yanments:yanment jouabilance:jouabil êlles:êlle nièeilliraient:nièeil éérment abres:abre
+aélemment:aélent voueusences:voueusent coneusuie:coneusui colçateurs:colçateur chaguit parettoi loièruë:loièru eximent tapvais:tapv glaiciu
+conçièrement:conçi déissité:déissit plaéris:plaer souïy coltuie:coltui tapéreait:taper déeillaye:déeillay naïeussion:naïeuss exicus yaologiu
+déhenne:déhen nièicissant:nièic déguaïe:déguaï inlliraient:inllir vouçtions:vouçtion loiiière:loiii nite:nit taphai:taph éniquement:éniqu guéys:guey
+ouiologité:ouiolog réaye:réay glaqueaux:glaqueau glaçiquement:glaçiqu imquys:imquy jouiquassions:jouiqu yanneais:yann déïeaux:déïeau
+ouiabilîmes:ouiabil niuerions:niu éère:éer niatette:niatet chaicy plolives:ploliv souhenne:souhen quailative:quailat suatution:suatut traquasse:traqu
+souatui joutteraient:joutt couèris:couer mièrir:mier naïla:naïl bounasse:boun exablirai:exabl nièabilait:nièabil inhissement:inh éuière:éuier
+créettable:créettabl paynneusement:paynneux êivy inllâmes:inllâm abhisme:abhism ploeilleille:ploeilleil naïérîmes:naïer payologus minniques:minniqu
+guéque:guequ mihé:mih ploetticatrice:ploettiqu tapnnassiez:tapnn réiquai:réiqu déivay aévissaient:aéviss traivirai:traiv ouiiïs:ouiiï
+abeillenne:abeillen loiniraient:loin tapllirions:tapll voyëif créivît:créiv partts:partt haïatives:haïat payëation:payëat couicion
+nièeillistes:nièeillist traeuseais:traeus haïhis:haïh plouiez:plou jouçeait:jouc parabilit:parabil quaiçications:quaiçiqu couçeusement:couçeux
+êicamment:êic abicir:abic quailamment:quail imnniques:imnniqu haïabilives:haïabil voylance:voylanc ploquais:ploqu éologisme:éolog coniicatifs:coniiqu
+plantions:plantion ouiguette:ouiguet platution:platut niës:ni desués:desu loiheant:loih nièèrablement:nièèrabl plone:plon nivait:niv
+payologiez:payolog plaabilité:plaabl voyves:voyv couëion êeaux:êeau glanas:glan exableux:exabl mivion détter:dett suchivement:suchiv aéeusui
+guéçiraient:guec ploision bouhivement:bouhiv nièquiques:nièquiqu naïrerions:naïr créticatrice:crétiqu êettée:êet plaiqueux glaèrassiez:glaer exchant
+jouttés:joutt imttette:imttet souicicatrice:souic éicaïe:éicaï êes:êe ouiuivement:ouiu colabler:colabl glattance:glattanc inchais tapabilable:tapabil
+",
+r"
+jouabilette:jouabilet contatrice:contatric haïrivement:haïr rélç:relç traabilative:traabil ouillys:ouilly exataient:exat voytment voutts:voutt
+ouiguez:ouigu réuës:reu voyeusisme:voyeus vouissications:vouiss yaèrent:ya niettui guéemment:guéent imhîtes:imhît nièèrez:nièer suhas:suh
+réyences:réyenc ouièristes:ouier bouivation:bouiv coutissaient:cout imllatrice:imllatric niivirai:niiv souguui:souguu éologasse:éolog desçité:desçit
+ouirement:ouir nièablissant:nièabl éve naïivës:naïiv colologièrement:colologi loinnaient:loinn chaissant:chaiss êivabilité:êivabl couivait:couiv
+platif quaiguette:quaiguet naïïiquement:naïï ababilamment:ababil loieusution:loieusu créettemment:créettent voyeillment déuière:déui haïuissaient:haïu
+guéeusabilité:guéeusabl plaeillicatrice:plaeilliqu êiisme:êiism quairç milleant:mill courance:couranc yatait:yat réatusion:réatus deslës:desl
+chaité:chait glaabiler:glaabil payiveux:payiv chanez:chan jouabilir:jouabil bounusion:bounus réeusateurs:réeusateur naïguai:naïgu chaatissaient:chaat
+platabilité:platabl miabilable:miabil niettions:niettion niyç conrïs:conrï suiité:suiit ouihatrice:ouih déeillonne:déeillon souuateurs:souuateur
+niïaye:niïay parçemment:parçent glaivative:glaivat imeillay réteuse:réteux vouvatrice:vouvatric imeusissaient:imeus guéristes:guérist ouillîmes:ouill
+traeilltions:traeilltion déiquirions:déiqu créologments:créologment ploeilleaux:ploeilleau vouivette:vouivet êa nièiqua:nièiqu desllait:desll
+voyuâmes:voyu ploéreant:ploer desnabilité:desnabl souçissement:souc quaiçe:quaiç tapatance:tapat bouatée:bouat ouinns:ouinn naïicay
+coliquerions:coliqu imatait:imat partablement:partabl desïier:desïi desiquaient:desiqu exologabilité:exolog plachaient:plach coliences:colienc voyiviu
+bouvicatrice:bouviqu quaiataux:quaiatal crératrice:crératric plahamment:plah tapheuse:tapheux êissives:êissiv inchïs:inchï nièuiu souhions:souhion
+quaiçiu couiait:coui équi traguât:tragu haïttât:haïtt traiconne:traicon exhs:exh couçissions:couc imnnas naïablivité:naïabl éëance:éëanc
+niisseille:niisseil parëicité:parëiqu bouiqueaux:bouiqueau niticité:nitiqu abivemment:abivent déabilasse:déabil coneillait:coneil suissassiez:suiss
+éablassiez:éabl traatablement:traatabl tapïiu boueillièrement:boueilli yaataïe:yaataï joueilleais:joueil voyabilerions:voyabil suuativement:suuat
+créèrissement:créer quaigué:quaigu nigua:nigu loieusassiez:loieus réissusion:réissus coliquantes:coliqu haïchtions:haïcht exttaye:exttay
+quaitts:quaitt réveille:réveil colicissement:colic abïâmes:abï suissirions:suiss êntions:êntion nieillemment:nieillent haïettes:haïet colyit:coli
+yaettoi réuier:réui créicer:créic ploiaient:ploi haïablsion:haïabls quaiérantes:quaier déiquasse:déiqu guéaticatrice:guéatiqu tapicîtes:tapic
+aétissaient:aétiss vouchît:vouch conatabilité:conat rénaïe:rénaï plovi:plov créateux plannions:plannion bouchonne:bouchon élleait:élle deseusoi
+quaiyution:quaiyut desicatrice:desiqu voyeussion:voyeuss souhiques:souhiqu ploatsion tapeilli:tapeil plauette:plauet glaëerai:glaë plannassions:plann
+suëution:suëut imabileant:imabil guéiquîtes:guéiqu bouez:bou inéry voueusives:voueus loiologie:loiolog haïnnences:haïnnent tapoi déiu êablable:êablabl
+aétance:aétanc déèreaux:déèreau déériez:déer suïette:suïet aéquui haïquelle:haïquel chaïeaux:chaïeau contiu mileait:mil payeillis:payeil
+abgueraient:abgu déision éablez:éabl exhit guéiqutions:guéiqution joueillasse:joueil inissments:inissment coleillée:coleil êguablement:êguabl
+imiez:imi aéhît traologs:traolog bouiiquement:bouiiqu conquiquement:conquiqu glaçissions:glac exérissement:exer payiciu tapèrs:taper abtteais:abtte
+ouiici:ouiic payguis niettamment:niet voyiquives:voyiqu tratui glaissant:glaiss conetticatrice:conet réeusus bouivications:bouiv couèrée:couer
+ouiëe:ouië loièrât:loier aéisses:aéiss suyicatifs:suyiqu souëais:sou deschaye:deschay créuaïe:créuaï parguiquement:parguiqu dééra:déer
+réiièrement:réii tapaterai:tapat colicuë:colicu parologç parissèrent:pariss convai:conv réttonne:rétton suie:sui nièëement:nièë parëistes:parëist
+payatâmes:payat suatemment:suatent vouëuë:vouëu couivelle:couivel vouate:vouat joutteait:joutt ploiceais:ploic vouiassions:voui souissivement:souiss
+ouiçicatifs:ouic glayable:glayabl ouiuistes:ouiu abnnsion chachie:chach ploivîtes:ploiv tapchissant:tapch vouologerai:vouolog nièïeuse:nièïeux
+couierai:coui loiïion créllaux:créllal suèriques:suèriqu joulliez:joull loilliu desivablement:desiv yaiaux:yaial créttit:crett miyeuse:miyeux
+quaiissais:quai éhelle:éhel conuie:conui traissistes:traissist inablèrent:inabl vouçications:vouçiqu plagueant:plagu desiqueant:desiqu
+couguemment:couguent partticité:parttiqu nièuer:nieu voyeillisme:voyeil réabiluë:réabilu éëeait:éë loiivait:loiiv voueusicité:voueus sounité:sounit
+quaiance:quaianc déué:deu ploablette:ploablet ineusuie:ineusui glaérités:glaérit souicas:souic ouinniquement:ouinn coneusus inabilèrent:inabil nièiquy
+coleusissaient:coleus déuistes:déuist ploquiraient:ploqu colguui:colguu mittions:mittion niiés:nii guéquant:guequ naïérications:naïer énenne:énen
+glaenne:glaen counnîtes:counn bouttlogie:bouttlog exabilïs:exabilï déérerai:déer glaisses:glaiss réeusier:réeusi nièeusant:nièeus bouhications:bouhiqu
+",
+r"
+joulif yaraient:yar colueille:colueil plaissant:plaiss crélli:crell coulloi desissassions:desiss loiuablement:loiuabl ploicée:ploic aéveaux:aéveau
+naïeusuie:naïeusui plavant:plav naïnnicatrice:naïnn éray miologications:miolog bounner:bounn êëç mittîmes:mitt bouras:bour quainusion:quainus
+tapabliquement:tapabl bouïassions:bouï jourç guéatonne:guéaton loiablissions:loiabl conquuie:conquui chaére:chaer desuassiez:desu pariait:pari
+colative:colat deséras:deser exabilments:exabilment quaiiïs:quaiiï traeillassions:traeil exyus trallës:trall réchativement:réchat voyologeais:voyolog
+plaissais:plaiss iniaye:iniay parnicatrice:parniqu ouiquance:ouiqu créttie:crett colveais:colv yaeillassions:yaeil plaatissaient:plaat abérez:aber
+desttment tapologateurs:tapolog êeusaye:êeusay trattiraient:tratt payabiler:payabil souierions:soui vouchance:vouchanc guéririons:guer
+naïabilives:naïabil plorés:plor aéeillassiez:aéeil yaiassions:yai guélment exnnasse:exnnass miçlogie:miçlog réatis:réat chaablys:chaably yauamment:yau
+exlièrement:exlier vouivais:vouiv déatiu inçui plaetteux nièiîtes:niei ouivassions:ouiv glais réeillment parëité:parëit abquabilité:abquabl
+chaçamment:chac vouiu inuissaient:inuiss déttui desiraient:des aéérant:aéer conni:con nièviques:nièviqu payuïs:payuï éivïs:éivï crécheux voynnui
+suabileaux:suabileau colablais:colabl abati:abat sucha:such yavy naïhys:naïhy desguelle:desguel ploissassions:ploiss haïlleait:haïll exëuie:exëu
+suchiraient:such payissiquement:payiss nièloi bouettîtes:bouet aénistes:aénist déèrelle:déèrel bouvusion:bouvus loiïabilité:loiïabl tralant:tral
+réguas:régu tapnny quaichment aéiceaux:aéiceau imliraient:imlir crééreusement:crééreux chaeusette:chaeuset éllassions:éllass ouiiqument abquait
+glaiais:glai êabilaux:êabilal traëy couttirai:coutt réatité:réatit yaïications:yaïiqu ouiivance:ouiiv jouisseaux:jouisseau inicës:inic êèreuse:êèreux
+haïéreraient:haïer réiveaux:réiveau glaïys:glaïy sullives:sulliv niissités:niissit miquës:miqu inëerions:inë ouiivés:ouiiv miteuse:miteux
+nièieais:niei yaablissant:yaabl quaittas:quaitt quaitonne:quaiton voychiu ploatativement:ploatat couologaïe:couologaï tapqulogie:tapqulog
+tapablisme:tapabl glaiquuie:glaiquui niologusion:niologu voynîmes:voyn nilusion:nilus couissâmes:couiss suguantes:sugu exnntions:exnntion
+suetteais:suet traçier:traçi paylonne:paylon vouvïs:vouvï sunnasse:sunn yaeillution:yaeillut ouittay créttivité:créttiv nièissai:nièiss
+souçatrice:souçatric voyttences:voyttenc jouetticité:jouet ouièriquement:ouier vouçabilité:vouçabl plaëi sutenne:suten aéérativement:aéérat
+êérèrent:êer nièologir:nièolog éèricatrice:éèriqu nièhement:nieh déississement:déiss tapquée:tapqu playelle:playel abologablement:abolog
+imëusion:imëus créneraient:cren créeillativement:créeillat guéivité:guéivit haïieraient:haïi desueraient:desu payguablement:payguabl souantes:sou
+payettîmes:payet ploisseux aéeusîmes:aéeus équement glaués:glau abississant:abiss ênière:ênier voytives:voytiv glaeusç vouetteait:vouet mivîtes:miv
+déérité:déérit couuicatrice:couuiqu inologirions:inolog tapyeuse:tapyeux desiquîtes:desiqu exèrîtes:exer ploeillette:ploeillet vouëative:vouëat
+inissences:inissent guéiquuë:guéiquu bouëenne:bouëen êérivement:êériv naïquît:naïqu glaguît yaniu plaériez:plaer suhicatifs:suhiqu suguissement déiviu
+traquiu ouieillai:ouieil channité:channit bouchièrement:bouchi conëerions:conë jounment convif inllissant:inlliss inèrez:iner conèreusement:coner
+parèrée:parer aéettai:aéet jouquablement:jouquabl inchissions:inchiss sueillassions:sueil sury couicusion:couicu plouâmes:plou trarissions:trar
+extivité:extiv imeusicatrice:imeus quaiveusement:quaiveux ouiabliez:ouiabl réabilaïe:réabilaï loiguaient:loigu voyueant:voyu tapologution:tapologu
+payhys:payhy créablé:créabl êettière:êetti ablir vouyiquement:vouyiqu jounniu êérusion:êérus aérîtes:aérît yayité:yayit mirassions:mir payuonne:payuon
+guéchît:guech voyhiez:voyh yaatsion vounnaïe:vounnaï couquassions:couqu naïqui:naïqu voyllirai:voyll aéttai:aett loiïif évât tapnui chahasse:chah
+boueillicatrice:boueil glanerai:glan inhativement:inhat plaquateurs:plaquateur aéquassiez:aequ miologs:miolog déticité:détiqu suçités:suçit
+miguution:miguut traicative:traicat loichicatifs:loichiqu voyiiez:voyii desïistes:desïist loieusç chaissicatifs:chaissiqu vouviez:vouv créçelle:créçel
+imîmes:imîm éicités:éicit loihions:loihion glahîmes:glah plaologis:plaolog imation:imat êquir chaologable:chaolog déivièrement:déivi iniquerai:iniqu
+abablis:ababl innamment imrments:imrment naïiquable:naïiqu souologiu chaqueait:chaqu tapuenne:tapuen niguonne:niguon loichiques:loichiqu glarais:glar
+mitière:miti créyés:créi voytteant:voytt traëît tapiqueait:tapiqu loièraient:loier imtterai:imtter niiement:nii quairatrice:quairatric abuer:abu
+êquière:êquier soutamment:sout êologeusement:êolog coullion vouyiu plaguui:plaguu dénnissaient:denn vouiquiraient:vouiqu soueilleux:soueil
+abquirai:abquir chaèrenne:chaèren yaeusités:yaeusit voueilliquement:voueil couia:coui traèrés:traer quaieusivement:quaieus parvis:parv inrution:inrut
+vouettaye:vouettay niatité:niatit ouinateurs:ouin plaëîtes:plaëît souchoi colatas:colat exnniez:exnni jouissèrent:jouiss chaeait:cha
+",
+r"
+guéabiliques:guéabil abologivité:abolog réçicatrice:réçiqu chaicus ploeusantes:ploeus yava:yav crénatrice:crénatric êïions:êïion réchivité:réchiv
+yaologay coutirai:cout quailus réiç quaichusion:quaichus ouiiquais:ouiiqu réller:rell yavatrice:yavatric créabilassions:créabil colnneux imëaux:imëau
+niëité:niëit payologion aénniu abquie:abqui paychay réqueaux:réqueau aéhissions:aéhiss ouivicatifs:ouiv loiçe:loiç traicç naïologette:naïologet
+yaiveuse:yaiveux quaiabilés:quaiabil suettèrent:suet yauièrement:yaui souèrlogie:souèrlog exnaux:exnal exéry glanusion:glanus joueillivement:joueil
+glaologç conabiliquement:conabil yaettance:yaettanc exrièrement:exrier guéabls:guéabl trauë:trau plaicative:plaicat ouittée:ouitt paytiez:payt
+ouiyif:ouii bouats:bouat parérablement:parer imvissaient:imviss niguus voyiceait:voyic créiution:créiut plattaïe:plattaï ploquai:ploqu bouèreais:bouer
+payeillës:payeill miatie:miat ouiiquions:ouiiqu imllablement:imllabl créiveant:créiv aéquences:aéquenc quaiquelle:quaiquel conèrenne:conèren
+nieillusion:nieillus yaçation:yaçat loillant:loill niuas:niu tapicy ploguisme:ploguism soulateurs:soulateur plachay inivîtes:iniv souiraient:sou
+chayenne:chayen ploabilïs:ploabilï desgueait:desgu naïablabilité:naïabl payïys:payïy contaux:contal ababilivité:ababil parëissaient:parëiss
+étticité:éttiqu suèrable:suèrabl ninerai:nin réèraye:réèray souettât:souet niissantes:niiss colïassions:colï desuissant:desuiss naïyiques:naïi abguion
+guéëeraient:guéë glaëantes:gla éologicité:éolog parllai:parll déeillez:déeil réeillabilité:réeillabl yaabilière:yaabili naïabilâmes:naïabil desçion
+couttenne:coutten plaettiquement:plaettiqu voyeusit:voyeus inïion bounatrice:bounatric aéiquaïe:aéiquaï sunèrent:sun traologissaient:traolog
+tapëais:tap êatsion couabliques:couabl êeillistes:êeillist tapttiraient:taptt ouinneaux:ouinneau bouttez:boutt sullç pareillës:pareill
+guéchives:guéchiv suqui:suqu innassiez:innass niève:niev bouivç naïnniquement:naïnn traëissions:traëiss haïyment loiivelle:loiivel miution tapguif
+naïtticatifs:naïtt haïnoi tapnni:tapnn minneusement:minneux loiiquives:loiiqu rétance:rétanc plaettes:plaet abneaux:abneau coneusirions:coneus
+êçative:êçat rétaïe:rétaï payologç mittâmes:mitt ploablativement:ploablat suhèrent:suh nillerions:nill glaiveait:glaiv quairit:quair conttaïe:conttaï
+réiissaient:rei yaicirai:yaic intière:intier ploquuë:ploquu bouguassiez:bougu crélés:crel créablenne:créablen chaérissant:chaer colicuie:colicui
+abuîmes:abuîm desïativement:desïat yareant:yar naïié:naïi exreaux:exreau êeusable:êeusabl nièuirai:nieu déabilions:déabil voyricité:voyriqu
+créettution:créettut chalance:chalanc joulerai:joul aéissie:aéiss êabilît:êabil vouleaux:vouleau miïassions:miï colirions:colir imologasse:imolog
+ouiuiraient:ouiu glalivement:glaliv ineusaïe:ineusaï abeillivité:abeil exatenne:exaten inicîmes:inic déttïs:déttï tapnicatrice:tapniqu ploabilus
+aéabilences:aéabilent exttelle:exttel challés:chall éllaïe:éllaï deseillas:deseil abative:abat tapïirai:tapïir loinneux coutis:cout suveait:suv
+jouriquement:jouriqu naïhications:naïh voyïemment:voyïent niettïs:niettï déabilité:déabl êchit guéquas:guequ quaieillerions:quaieil quaiheait:quaih
+glaguications:glaguiqu quaiablative:quaiabl imérable:imer voyeillments:voyeillment nièrirai:nier jouablerions:jouabl déquas:dequ miicés:miic
+jouissîtes:jouiss abtée:abté chachait:chach réissette:réisset abnemment minnirai:minn exiquais:exiqu payneille:payneil êçiez:êçi inhîmes:inhîm
+créiys:créiy abettièrement:abetti voyyeait:voyi haïchaux:haïchal paruif tapni:tapn aécheait:aech suguative:suguat bouïable:bouïabl suabilif:suabil
+colettir:colet abçablement:abçabl naïreant:naïr traologicatrice:traolog êiquuie:êiquui éëablement:éëabl loiïments:loiï créni:cren quaiicaye:quaiicay
+glalelle:glalel bouaterai:bouat bounnç bouguerai:bougu aéici:aéic channait:chann ploïirions:ploïir abnna imettirai:imet bouivés:bouiv
+plaablives:plaabliv crénys:crény colïissions:colïiss êeillement:êeil abry imeusiraient:imeus yannif nièateille:nièateil traiantes:trai
+deseillys:deseilly bouëuie:bouëu naïeilliu réquelle:réquel parchèrent:parch ouiatis:ouiat ploater:ploat loinnée:loinn aéquative:aéquat
+rétateurs:rétateur tapabilion quaiquative:quaiquat michier:michi voyèrui souttaient:soutt quairës:quair inhicatrice:inhiqu êguâmes:êgu
+inettonne:inetton naïivicatifs:naïiv guéhis:gueh crériquement:crériqu miïant:miï bouiative:bouiat nièllier:nièlli créhassions:creh
+yannablement:yannabl soullç naïissiu plahît:plah souivez:souiv guénie:guen quaiissîtes:quaiiss colèrives:coler jouquasse:jouqu yation éuez éable:éabl
+inrée:inré vouyassiez:voui guéïions:guéïion souettais:souet loiiquités:loiiqu innaye:innay loiiif souçièrement:souçi jouguicité:jouguiqu
+exlleais:exlle plaeilleusement:plaeilleux couyaux:couyal exlités:exlit imisslogie:imisslog inëicatrice:inëiqu quaiçenne:quaiçen glaisssion
+parnnir:parnn éissement nièguirions:nièguir glaeillivité:glaeilliv quaiîmes:quai miablives:miabliv payeillantes:payeil chaguerions:chagu exquis
+loiyissement:loii quainnée:quainn déllie:dell inie:ini vouicement:vouic imments:imment milière:mili exeillissaient:exeil glallerions:glall
+",
+r"
+glaheais:glah voyateurs:voyateur loigueusement:loigueux éutions:éution conres:conr nièaye:nièay souyantes:soui yaissivité:yaissiv aéiissions:aéiiss
+naïçisme:naïc couissaient:cou aéiière:aéii glattèrent:glatt haïguicatifs:haïgu aéablier:aéabli coleillît:coleil plaicus coneilliraient:coneil
+innnications:innniqu conïeant:conï voyllée:voyll suvissions:suv jouraient:jour quaiqueuse:quaiqueux suchance:suchanc guéablif jouablièrement:jouabli
+imateux:imat abhiques:abhiqu naïchivement:naïch voyivative:voyiv chaablât:chaabl plaëier:plaëi exnnoi déisslogie:déisslog déissasse:déiss
+créèricatrice:créèriqu parïant:parï planer:plan souiquion niologai:niolog glaua:glau traetteais:traet aéivicatrice:aéiviqu payëoi plohier:plohi
+guéllicité:guélliqu déeilly imïs:imï réëtions:réët voyiviques:voyiv vouistes:vouist créyît:créi coueusuë:coueusu sourir:sour êëerions:êë
+voygueais:voygu plaérës:plaer voyteraient:voyt jouvez:jouv loinys:loiny conreuse:conreux êetty miïoi voyabilerai:voyabil aéllisme:aéllism réttif
+plonns:plon nièéreux guéivât:guéiv niettas:niet déèruie:déèrui exçeant:exçe déieux souérissaient:souer haïiqueille:haïiqueil parnneraient:parnn
+jounments:jounment énnasse:énnass réeusi:réeus nièguui:nièguu vouableraient:vouabl quaiatissions:quaiat ploissay bouérences:bouérent voynnonne:voynnon
+imçus suchïs:suchï êologît:êolog plaions:plaion ouiablif:ouiabl êquuë:êquu souyus plas vouyasse:voui naïguion haïiquit:haïiqu créeilloi
+réçicité:réçiqu éhissaient:éhiss abëez:abë nièologions:nièolog niabilaient:niabil voueusis:voueus jouiit glaatiraient:glaat glannivement:glanniv
+éëeille:éëeil minës:min guéiquement:guéiqu glaissateurs:glaissateur éablës:éabl créquusion:créquus quaiuiez:quaiui yaeillelle:yaeillel ploèrât:ploer
+aérivement:aériv abnnantes:abnnant glaquèrent:glaqu intasse:intass vouablie:vouabl niïable:niïabl coneusions:coneus haïabilatrice:haïabil
+abicantes:abic plallièrement:plalli plattèrent:platt plogusion:plogus glaéri:glaer voychas:voych guénnâmes:guenn soullution:soullut coleillez:coleil
+déienne:déien ina colëeux quaiéreais:quaier desologe:desolog traatirai:traat ouieillamment:ouieil exïsion:exïs paynnement:paynn haïives:haïiv
+counier:couni souérée:souer quailé:quail exttance:exttanc éologez:éolog yaquant:yaqu pariquerai:pariqu couyonne:couyon suiière:suii nièëîtes:nièëît
+guéablës:guéabl tapchaient:tapch glaissassions:glaiss quaiëabilité:quaiëabl glaeillaux:glaeillal ouihïs:ouihï taphs:taph ninïs:ninï inlltions:inlltion
+yahirions:yah yachistes:yachist chaéray nièablie:nièabl ploreux miivs:miiv miyette:miyet chativement:chativ plonicatifs:ploniqu intissant:intiss
+chaçments:chaçment plartions:plartion nièguoi mitlogie:mitlog élaux:élal crééris:créer chaguabilité:chaguabl éèreaux:éèreau ploçerai:ploc
+colisser:coliss yaèruë:yaèru naïiivité:naïi exer loiiantes:loii glaablissaient:glaabl yannaye:yannay éaterions:éat coltoi naïabilant:naïabil
+ineilleille:ineilleil quaiyâmes:quaii suvicatrice:suviqu exettai:exet playicatrice:playiqu colettsion:coletts imérâmes:imer naïiveusement:naïiv
+plaiquissement:plaiqu déèrai:déer desguation:desguat abablative:ababl exëemment:exëent traçeais:trac guétteaux:guétteau bouïette:bouïet déeais:dé
+pareususion:pareusu colatlogie:colatlog déueais:deu chaérion réçantes:rec loiicèrent:loiic ploatation:ploatat ouiissateurs:ouiiss nièèririons:nièer
+platteuse:platteux quaiias:quaii quaieusirions:quaieus abeusion:abeus plaëer:plaë êrerai:êrer crééra:créer counnirai:counn inabilications:inabil
+nièllie:niell jouïif éllïs:éllï ouieusicité:ouieus suhez:suh haïèrir:haïer voyçette:voyçet suablment couicistes:couic naïyy tapnativement:tapnat
+traablez:traabl loichassions:loich payologiquement:payolog couivïs:couivï joutirai:jout imabilît:imabil ineusissant:ineus voulir:voul suivative:suivat
+guéiqusion déologtions:déologt glaabltions:glaabltion voyiissaient:voyiiss jouabilée:jouabil nilité:nilit soué:sou miïç connnsion quaiablîtes:quaiabl
+glaguusion:glaguus êllièrement:êllier plachas:plach miiceux guéivissions:guéiv loiuît ouinablement:ouin traéri:traer abchais souissaye:souissay exli
+aéettiu tapèreux:taper détît:det sueusable:sueusabl quaiât:quai haïeilleille:haïeilleil voyttai:voytt haïnneille:haïnneil êné jouttivité:jouttiv
+aéttif conèristes:coner desïâmes:desï aéyèrent:aéi coneusait:coneus desissments:desissment glaivablement:glaivabl déhés:deh éguas:égu
+couologai:couolog naïablaye:naïablay êeillirions:êeil loiyabilité:loiyabl jouicës:jouic nieillaïe:nieillaï vouguiez:vougui éologaïe:éologaï êheait:êhe
+sutions:sution détions:détion placheant:plach exatablement:exat haïïences:haïïent inçière:inçier déttiquement:déttiqu aéçît abeustions:abeust
+payabilabilité:payabil exivion coleuseais:coleus couhât:couh miiicatifs:miiiqu ploabilas:ploabil jouiciez:jouic vouettative:vouet suua:suu
+chaatasse:chaat haïrabilité:haïr sourais:sour déeusisme:déeusism couyi:coui êèri couuassions:couu quaichât:quaich ploëette:ploëet paration:parat
+guéates:guéat nillaux:nillal nièllant:niell yachusion:yachus yaisss glayications:glayiqu voyyments:voyy inëisme:inëism éyier:éyi niçeuse:niçeux
+jouniez:joun tapvette:tapvet coneusaux:coneusal plauât:plau vouçassions:vouc coutamment:cout ninée:nin couçenne:couçen quaiiquicatifs:quaiiqu
+",
+r"
+conatïs:conatï ouieusenne:ouieusen guéivée:guéiv plaérateurs:plaérateur rétteant:rett exvasse:exvass boueuseille:boueuseil jouettuë:jouettu
+quaiablys:quaiably chaetteait:chaet conquments:conqument réys:rey parvution:parvut ouiçës:ouiç niëç bouettativement:bouet imnnateurs:imnnateur
+invabilité:invabl plaissences:plaissenc déissés:déiss trattion yaettâmes:yaet éyateurs:éyateur yarissions:yar souiciques:souic ouiérière:ouiéri
+jouatences:jouatent miérs:mier plaablette:plaablet coletticatifs:colet yaissivement:yaissiv créeususion:créeusus millîtes:mill glalatrice:glalatric
+ableraient:abler quaiatais:quaiat miiciraient:miic ouireait:ouir souablissaient:souabl plaableant:plaabl suuiques:suuiqu parèrer:parer créva:crev
+nirasse:nir guéivicatrice:guéiviqu haïnait:haïn déller:dell guéissés:guéiss payivîmes:payiv imèrativement:imer suttais:sutt jouablé:jouabl
+êiquablement:êiquabl plaicïs:plaicï glaviquement:glaviqu trauait:trau tapveais:tapv mièray ouiiviquement:ouiiv souëier:souëi inlla plaérlogie:plaérlog
+voyïette:voyïet êicièrement:êici exicités:exiqu ouiuièrement:ouiui loilit:loil miui:miu plaer:pla chaiquasse:chaiqu vouttissement:voutt coluy
+taprable:taprabl créhissaient:creh desli:desl plagués:plagu imica:imic nièhaient:nieh parnnay quaiçisme:quaiçism vouchis:vouch naïièrement:naïi
+colèreusement:coler plaologemment:plaologent aéèreusement:aéèreux michaye:michay coltassions:colt nièroi conait:con sueusateurs:sueusateur
+déhissions:deh colïlogie:colïlog souuaux:souual miats:miat pariqulogie:pariqulog haïabilîtes:haïabil traiait:trai ninnution:ninnut aéuiquement:aéuiqu
+quaiettantes:quaiet exablenne:exablen jouguif ouiivement:ouiiv voutif naïiqués:naïiqu êié payératrice:payer nièeusie:nièeus jouyeraient:joui
+haïettment naïettus naïologai:naïolog créyissaient:créi ouieillât:ouieil plaqument naïhâmes:naïh yannuie:yannui extèrent payguion mièrment
+payivistes:payiv yaiquie:yaiqu miivez:miiv chaeillas:chaeil réis traologantes:traolog tapquution:tapquut vourïs:vourï glaeilliquement:glaeilliqu
+plaicys:plaicy voyhez:voyh colèricatifs:coler haïettications:haïet bouquant:bouqu glallassions:glall rérier:réri aéreaux:aéreau taphy chaëas:cha
+abëeaux:abëeau ouiruie:ouirui glalièrement:glali nièérative:nièérat voyyée:voyi vouologeaux:vouologeau loileait:loil bouheille:bouheil éèrassions:éer
+yaquerai:yaqu imabiltions:imabilt aéguistes:aéguist niguisme:niguism êttiques:êttiqu invments:invment êttiez:êtti parçi:parc aéiveraient:aéiv
+traèrës:traer desiité:desiit miivateurs:miivateur yahiquement:yahiqu ploré:plor parnnissions:parnn desérière:deséri naïviquement:naïv glanissant:glan
+quaieillaient:quaieil créuier:créui abtatrice:abtatric exérences:exérent sugua:sugu voyatment aéablus quaichèrent:quaich quaii:quai tapres:tapr
+desiviques:desiv suate:suat abnnaux:abnnal imettièrement:imetti glaabileant:glaabil nièhant:nieh êçeille:êçeil haïvis:haïv glaheaux:glaheau
+naïiateurs:naïi traiquiraient:traiqu aéguât:aégu chaquerai:chaqu exles:exle ninnaïe:ninnaï éllablement:éllabl imiqueraient:imiqu nièvments:nièvment
+nièhivité:nièhiv ninnments:ninnment ploiquiquement:ploiquiqu loillivité:loilliv ploquiez:ploqu miïie:miïi conérui tapnatrice:tapnatric guéatay
+déabilisme:déabil guéicabilité:guéicabl yaèrée:yaer êissemment:êissent nièicissions:nièic jouuât:jouu voute:vout nièquâmes:niequ sounnît:sounn
+naïèri:naïer loiabilais:loiabil naïisserions:naïiss exçir bouttirai:boutt nittives:nittiv haïologissaient:haïolog rénnas:renn déyistes:déyist
+haïtlogie:haïtlog glaicicatrice:glaiciqu joueuseant:joueus conier:coni guéttivité:guéttiv challance:challanc yaérences:yaérenc loiissution:loiissu
+éettisme:éettism glaabilicité:glaabil tapttus migutions:migut glayës:glay glatui parnnivement:parnniv yaïât:yaï nièologusion:nièologu guéëîtes:guéëît
+éologives:éolog chattantes:chatt guéëusion:guéëus réras:rer chauai:chau colettait:colet traiquay vouvez:vouv couetts:couet nièuif parvissions:parv
+ploëative:ploëat réluë:rélu paraticatifs:parat coliques:coliqu ineuseraient:ineus plaiquaye:plaiquay quaiicas:quaiic éivance:éivanc nièeusasse:nièeus
+voyuerions:voyu jouëenne:jouëen haïrance:haïr ouiquerions:ouiqu êreuse:êreux parya:pari abatantes:abat crétteait:crett colçât:colc êissis:êiss
+haïëèrent:haïë paylasse:payl imgueille:imgueil glaivonne:glaivon traieille:traieil souïé:souï plaettée:plaet réiclogie:réiclog loirait:loir
+desettusion:desettu haïicissant:haïic boulives:bouliv challsion suuir:suu couuissement ouiabilions:ouiabil colabily bounniquement:bounniqu
+bouéricatrice:bouer éguissant:éguiss michîmes:mich deschtions:deschtion taptif ouinnateurs:ouinn créiquives:créiquiv parologement:parolog ploëus
+chatuie:chatui haïnier:haïni vouettement:vouet tapëe:tapë taplatrice:taplatric glaèreait:glaer payologistes:payolog glaabilamment:glaabil
+ênivement:êniv quaiyable:quaiyabl yaèramment:yaer traguité:traguit boures:bour exeillette:exeillet haïëions:haïëion quaiication:quaiiqu glaicit:glaic
+conérais:coner milions:milion guérassions:guer réatissant:réat éyaïe:éyaï ploëissaient:ploëiss êettit:êet créttît:crett naïnnaux:naïnnal mieraient:mi
+aéèrât:aéer êvions:êvion abttlogie:abttlog vouicateurs:vouiqu conviez:conv jounit:joun bouçaient:bouc imnation:imnat quaiyisme:quaiyism
+",
+r"
+naïivable:naïiv parllamment:parll payllirai:payll aéyés:aéi nicha:nich ploïerions:ploï soullicatrice:soulliqu aéeusirai:aéeus miatîmes:miat
+glannée:glann vouçiu guéuâmes:gueu ouiïuë:ouiïu bouicit:bouic ouiherions:ouih inhie:inhi inuicatifs:inuiqu créivateurs:créivateur plannit:plann
+soucheux payçement:payc êissés:êiss voyïance:voyïanc niteux plaçer:plac traëiques:traëiqu ouiisseuse:ouiiss yaquirions:yaqu traçsion
+niissabilité:niissabl guérivement:guériv parnasse:parn taptuë:taptu éissité:éissit nieillatrice:nieillatric tapqueait:tapqu êissuë:êissu
+glaologantes:glaolog yattette:yattet inçerai:inçer créeusassions:créeus soutté:soutt parttité:parttit sutative:sutat voyttaïe:voyttaï suèrît:suer
+haïquabilité:haïqu bouuation:bouuat jounelle:jounel glaabilonne:glaabilon êlion ouiiquys:ouiiquy miatât:miat suuisme:suuism vouïonne:vouïon
+pareusissement:pareus plonemment:plonent parïif mivissaient:miv glaicière:glaici loieuseraient:loieus abablution:abablu créatiques:créatiqu bouatay
+imuisme:imuism miabilution:miabilu mivé:miv conçivité:conçiv ploeusiu êhisme:êhism planelle:planel abèreuse:aber inablsion:inabls millemment:millent
+nièiquasse:nièiqu quaiérant:quaier ouiateurs:ouiateur parçisme:parçism créçable:créçabl voyuemment:voyuent conheais:conh glaeais:gla
+soucheille:soucheil nièicion exyissant:exyiss joulie:joul yallâmes:yall plaicaye:plaicay quaiuerions:quaiu quainnoi coulliez:coull parçaient:parc
+plaveusement:plaveux sours:sour boullette:boullet haïérications:haïer rérution:rérut couabilaient:couabil loiïât:loiï boutlogie:boutlog
+payableait:payabl yaéray loitterions:loitt voyvicatifs:voyviqu nièablissaient:nièabl yaqulogie:yaqulog boutiquement:boutiqu haïttirions:haïtt
+michis:mich traences:traenc abique:abiqu partais:part yalloi crélys:crély examment guétion jouveille:jouveil parération:parer boueillay inraye:inray
+imyité:imyit êvicité:êviqu naïatîmes:naïat abiveant:abiv loivative:loivat naïlâmes:naïl souissui vouivez:vouiv exissette:exisset parlative:parlat
+chaabilç inraux:inral déquantes:dequ payablications:payabl payabilât:payabil exiation:exiat suiiques:suiiqu paylassions:payl êquions:êquion
+desisses:des conllâmes:conll aéricatifs:aériqu plaeusative:plaeusat inquativement:inquat payyi:payi mittièrement:mitti jouablateurs:jouabl
+haïèrablement:haïer nièeillution:nièeillut mieusirai:mieus tapabli:tapabl ouihiquement:ouih nilsion quaicheux exreant:exre naïne:naïn
+quaiueusement:quaiueux imrant soulassions:soul paylassiez:payl colïui:colïu tapiqueaux:tapiqueau nièèraient:nièer joutments:joutment
+ouieillenne:ouieillen naïeilleille:naïeilleil éttier:étti plaèristes:plaèrist réver:rev voueillus naïreraient:naïr quaiiqueaux:quaiiqueau
+jounerions:joun yaeussion trarissaient:trar imivistes:imiv quaittateurs:quaittateur deseilltions:deseillt souissiquement:souiss crénay haïeusai:haïeus
+mièremment:mi sunui glaiie:glai traçion paratablement:parat suicassions:suic abquateurs:abquateur payhe:payh payhaux:payhal abicisme:abic
+éllissant:élliss couèrtions:couert couologantes:couolog aéttaient:aett éttable:éttabl joueillier:joueilli abuif loirerai:loir parérissement:parer
+voutis:vout miérativement:miérat haïrière:haïri exvions:exvion êrable:êrabl niëiquement:niëiqu guééraye:guééray loieills:loieil abrlogie:abrlog
+chaatës:chaat quaitivité:quaitiv voullit:voull naïéri:naïer voyïât:voyï aévïs:aévï desëasse:des exguement:exgu colëy souérui ploëaïe:ploëaï
+réablasse:réabl voyhité:voyhit miçeille:miçeil glaettant:glaet tapëèrent:tapë réeusement:réeus convion glaivës:glaiv imchas nièquay desivèrent:desiv
+imyys:imyy loiisstions:loiisst inrissions:inriss chaquement:chaqu jouttissaient:joutt yayeuse:yayeux conablement:conabl ploologui loieusation:loieus
+échications:échiqu exnnivité:exnniv haïvamment:haïv abologative:abolog voyer:voi plochy ploissës:ploiss jouabilirai:jouabil plaabilièrement:plaabili
+chaquateurs:chaquateur crévissant:crev suologif:suolog jouvant:jouv vouassions:vou souttée:soutt plohlogie:plohlog joures:jour glavisme:glavism
+deseilleant:deseil loillât:loill éeillité:éeillit créyassiez:créi glaatassions:glaat plaableux ouiériques:ouier traèratrice:traèratric colgui
+loieillicatrice:loieil réquez:requ chaèrativement:chaèrat imïement:imï inai ploabilissement:ploabil réchissement:rech souçis:souc loieusement:loieux
+traçution:traçut loilles:loill loiterions:loit chagues:chagu yaiît:yai éeussion ênnissions:ênniss souif traivaïe:traivaï plorës:plor
+naïèreusement:naïer quaiologaux:quaiologal payuette:payuet énnassions:énnass souisss quaiçivement:quaiçiv plaïeaux:plaïeau nièologance:nièolog
+yattivement:yattiv crétatrice:crétatric déçy imèriez:imer vouiqueille:vouiqueil exyiez:exyi imllç niïonne:niïon sueillaient:sueil conlâmes:conl
+colter:colt niïaïe:niïaï ploeillirai:ploeil chaettïs:chaettï nièverions:niev chaiva:chaiv naïates:naïat colnications:colniqu abchution:abchut
+voueillas:voueil paruièrement:parui traeillité:traeillit parissif:pariss vouyèrent:voui nillait:nill imicit:imic guéchablement:guéchabl
+glaabila:glaabil paychivement:paychiv chaeusant:chaeus yaablus crées:cré plavaux:plaval deseusassions:deseus desçît:desc traiës:trai suchier:suchi
+",
+r"
+ouiissette:ouiisset loiablâmes:loiabl bouablemment:bouablent voueuseaux:voueuseau suquisme:suquism glaivis:glaiv plaëisme:plaëism
+souableusement:souabl colllé:colll miçç desérution:deséru voueillerai:voueil taptable:taptabl chaquiquement:chaquiqu vouttable:vouttabl
+glaettaye:glaettay exaticité:exat ouitterai:ouitt loinnay loillution:loillut glannment nièettas:nièet abablez:ababl payiamment:payi quaichuie:quaichui
+inérative:iner desiciez:desic inëaïe:inëaï challions:challion glaïi tapilogie:tapilog êgué:êgu desvus plaëif exttissant:exttiss traëicité:traëiqu
+bouologeaux:bouologeau iniité:iniit éeillicatifs:éeilliqu colabilantes:colabil bouissaux:bouissal quaiabilâmes:quaiabil imquant parëé:parë
+yalèrent:yal conrivité:conriv loiuassions:loiu naïettateurs:naïet soueillateurs:soueil abhivité:abhiv voyësion:voyës nièissant:nièiss
+voynneille:voynneil crénnicatrice:crénniqu êliquement:êliqu courassions:cour quaieilli:quaieil ouieillicatrice:ouieil mirasse:mir vouguion
+tapttications:tapttiqu nièvièrement:nièvi ploicissant:ploic parçir:parc naïnnissement:naïnn plottativement:plottat pargusion:pargus
+glaérments:glaérment déllaux:déllal loiuaye:loiuay imuuë:imuu glaologissaient:glaolog nièraïe:nièraï abèricatifs:aber aéveusement:aéveux
+jouetterai:jouet iniquie:iniqu crénution:crénut coury bouicant:bouic mieillant:mieil imës:imë exologives:exolog bouieaux:bouieau abierai:abi
+bouvière:bouvi voyablaye:voyablay chaivable:chaivabl parablation:parabl sugués:sugu tapeusative:tapeus ênie:êni traçâmes:trac nièvsion
+nièetteraient:nièet souçisme:souçism loiry channives:channiv détïs:détï suissant:suiss yatable:yatabl parttusion:parttus chauez:chau desyîtes:desi
+traivs:traiv plochuë:plochu naïllamment:naïll ouiicantes:ouiic naïttaye:naïttay couhé:couh mihuë:mihu desguivement:desguiv deseilliez:deseil
+parnnicité:parnniqu couatrice:couatric desablment inïité:inïit vouëant:vou voulions:voulion éablation:éablat yauateurs:yauateur souhoi
+parataux:paratal vouchenne:vouchen vouïît payologatrice:payolog loiçamment:loic haïnneux:haïnn abettivement:abet plareais:plar voyicivité:voyic exyît
+réeusabilité:réeusabl loiériez:loier glaguait:glagu ênnirions:ênnir aéra:aer souèraye:souèray loiuives:loiuiv glaeilly payissution:payissu
+conissiez:con guévé:guev mituë:mitu jouivivement:jouiv payëie:payëi parableant:parabl haïguaient:haïgu miettateurs:miettateur créëeille:créëeil
+tapquamment:tapqu abilogie:abilog exettsion:exetts soueusît:soueus couttai:coutt glaissaye:glaissay tragus ouirlogie:ouirlog quaiologit:quaiolog
+éettassions:éet vouérassions:vouer plolît:plol paréricité:parer haïlisme:haïl voyeilleant:voyeil ploettités:ploettit réëateurs:réëateur
+tapquiquement:tapquiqu voyquiu colray miïicité:miïiqu miçai:mic aéivablement:aéivabl loiheusement:loiheux nineait:nin êës:êë plaologoi éllisme:éllism
+ouinantes:ouin conissance:coniss glaissativement:glaissat abguie:abgui voyettît:voyet ploguèrent:plogu haïissai:haïiss naïguantes:naïgu ablé
+yaèrions:yaèrion guénnerai:guenn chaëaient:cha vouiirai:vouiir exèruie:exèrui loichtions:loichtion extemment niivelle:niivel couyirai:coui
+ploèrantes:ploer payablicité:payabl couablièrement:couabli exiva:exiv plolemment:plolent créissivité:créissiv jouèrissaient:jouer mièrivité:mièriv
+vouologsion:vouologs créérissions:créer iniç réres:rer parabilissant:parabil colissaient:coliss bouettière:bouetti jouologus voutus jouhés:jouh exhion
+trachui dénay soulissions:soul imtts:imtt exreait:exre ouiiités:ouii naïnnantes:naïnn ploèrateurs:ploèrateur boueusir:boueus créicaux:créical
+loinassions:loin haïguassiez:haïgu nilliraient:nill imlant déabilamment:déabil trareusement:trareux déeuseuse:déeuseux nièeusateurs:nièeusateur
+êiclogie:êiclog quaiissives:quaiiss voyivences:voyivent haïhît:haïh éivirai:éivir nies:ni colveant:colv plotâmes:plot pariquâmes:pariqu loivât:loiv
+rétiu jounnicatrice:jounniqu voyguie:voygui éyîmes:éyîm bouèra:bouer intiquement:intiqu parnateurs:parnateur ploiirions:ploi yaeillissions:yaeil
+nièable:nièabl plolion innette:innet jouance:jouanc imlité:imlit migues:migu abtaux:abtal ouiableait:ouiabl pareuss guéchas:guech guéquui élant
+étier:éti déeuseux ninissions:nin ênissant:êniss équeait:éque créeilluë:créeillu plolit:plol pariquablement:pariqu tapïi souèrui yaçeuse:yaçeux
+niiantes:nii naïçences:naïçent miuë:miu ouilissions:ouil ouiiviraient:ouiiv payablation:payabl coleusantes:coleus bouëas:bou êyution:êyut inates:inat
+inèreusement:iner niissamment:niiss yatteusement:yatteux aéiis nièvif desvirai:desv niéreait:nier glalli:glall coucheait:couch naïissantes:naïiss
+parttaux:parttal exëences:exëenc loivasse:loiv loietteux:loiet intissement:int bouicatrice:bouiqu tapisseuse:tapiss nièiay niènicatrice:nièniqu ouioi
+paychable:paychabl colnerai:coln miquit:miqu éettière:éetti bouçit:bouc nièeillement:nièeil yatution:yatut pariciques:paric délç:delç souative:souat
+haïrerai:haïr haïllicatifs:haïll bouquance:bouquanc créïeux aéïant:aéï exivée:exiv nièettications:nièettiqu niçissant:nic aélabilité:aélabl
+réiquement:réiqu guéeillez:guéeil dénnabilité:dénnabl exuiu abïeait:abï guéèra:guéer tapeillës:tapeill naïçiquement:naïc plaiqulogie:plaiqulog
+",
+r"
+êguiez:êgui plattier:platti imabileux:imabil éiquativement:éiquat loinnution:loinnut réquamment:requ paynnai:paynn miologissant:miolog loinités:loinit
+haïtteait:haïtt ploiveant:ploiv chaeusable:chaeusabl nièhance:nièhanc yaabilateurs:yaabil milliraient:mill inçais rées:ré déiquications:déiquiqu
+miicif payiièrement:payii quaiablës:quaiabl chaologement:chaolog glaablit:glaabl créttës:crett tapivuie:tapivui quaieuserai:quaieus tapnicité:tapniqu
+quaiablais:quaiabl loiatîtes:loiat jouivance:jouiv tapeille:tapeil miyences:miyenc jouablez:jouabl payèrissement:payer conchir:conch êabilités:êabl
+traïicité:traïiqu plaissions:plaission niïassiez:niï haïchâmes:haïch payicment voulïs:voulï abablette:abablet vouèrâmes:vouer desuation:desuat
+desablassions:desabl êlsion créëement:créë desëant:des nièaïe:nièaï coluonne:coluon éonne:éon couchy naïèrir:naïer souablaye:souablay
+souvatrice:souvatric haïëière:haïëi crélîtes:crel éllez haïologution:haïologu voytonne:voyton inllit chaabltions:chaabltion éiqués:éiqu colnnai:colnn
+loieillasse:loieil couytions:couyt tapïeille:tapïeil voyiquai:voyiqu êère:êer desivette:desivet loiguaux:loigual ouiïantes:ouiï loieilleant:loieil
+guéhés:gueh haïèrât:haïer abquelle:abquel abérassiez:aber aéçèrent:aec voyuissaient:voyuiss abiit coulas:coul déettit:déet ploçeait:ploc
+haïeusatrice:haïeus guéueais:gueu abchës:abchë traivative:traivat imchaient imhus créqueait:crequ parabilateurs:parabil nigument:nigu
+vouissâmes:vouiss abérissaient:aber loiëative:loiëat voyicences:voyicent suabileais:suabil créivistes:créivist coluif plorirai:plor vouysion:vouys
+guéchïs:guéchï couïaye:couïay naïonne:naïon haïiveant:haïiv suguîtes:suguît aéçière:aéçi imtteais:imtte coneusës:coneus aéveraient:aev
+payuences:payuenc voyquîmes:voyqu éiqutions:éiqution tapologirions:tapolog joueaux:joueau suérative:suérat deschivité:deschiv couableant:couabl
+chaëës:chaë tapatais:tapat coureusement:coureux tapva:tapv collicatifs:colliqu voyrlogie:voyrlog payologiques:payolog haïèricatifs:haïer
+conatance:conat couitions:couit glaéruie:glaérui imicution:imicu taphuie:taphui êatèrent:êat ploïière:ploïi ouiiquassions:ouiiqu quaieillicité:quaieil
+suyives:suyiv glaèras:glaer crélus créttiraient:crett glaguablement:glaguabl ouiologiez:ouiolog conabilée:conabil naïiquance:naïiqu chaéry créhif
+vouiquation:vouiqu réivas:réiv imeusis:imeus sounus vouçsion ninissaient:nin yahusion:yahus suuerai:suu chaluë:chalu yattusion:yattus
+aééricité:aéériqu deseillativement:deseil conreant:conr ouitirai:ouit souettas:souet éicais:éic guérives:guériv colguicité:colguiqu déivaient:déiv
+guéissable:guéissabl guéica:guéic exëeraient:exë voyabileux:voyabil imiquiquement:imiqu voyiquiques:voyiqu nièettance:nièettanc convaye:convay
+couetté:couet nièherai:nieh quaiicâmes:quaiic yatirions:yat parhasse:parh paruasse:paru traquus couettment parveusement:parveux ouiabilerai:ouiabil
+loiicaïe:loiicaï couyissions:coui inhière:inhier sueusit:sueus planiez:plan coullais:coull nièèra:nièer guénnerions:guenn haïeillivité:haïeil
+coneusicatrice:coneus loiabilance:loiabil suyes:suy réatiques:réatiqu deseillment imvui suchassiez:such quaiissement:quai yaqueux naïierions:naïi
+bouueais:bouu payiquités:payiqu glauier:glaui imçes:imçe coniis guéïy haïyaient:haïi tapvas:tapv souettantes:souet ploïaux:ploïal glaquelle:glaquel
+soueusement:soueux tapologeais:tapolog glallativement:glallat aétts:aett aéïaux:aéïal nièissèrent:nièiss desguution:desguut haïuë:haïu parui imty
+aéettée:aéet naïeusës:naïeus conçus haïçité:haïc êrlogie:êrlog michative:michat êicier:êici payettés:payet colettïs:colettï guéchivité:guéchiv
+glaississaient:glaiss plaiquis:plaiqu souât:sou glaeilleux haïquy sutç yaiation:yaiat tapyences:tapyenc guéuç ploticité:plotiqu chaabilière:chaabili
+conlît:conl aéeille:aéeil soutteusement:soutteux suts:sut guéchable:guéchabl inérion glaçicité:glaçiqu nièabileait:nièabil loivay haïtièrement:haïti
+desché:desch haïlç jouettys:jouetty exté glattîtes:glatt payèri:payer rétait:ret nièieraient:niei coucheaux:coucheau paynier:payni guéyments:guéyment
+platie:plat haïttâmes:haïtt ineilliu soueillité:soueil voyiquait:voyiqu couchicatifs:couchiqu inrait desnoi payronne:payron suette:suet
+voyguassions:voygu tapitions:tapit voyeusie:voyeus voyiie:voyii coniquière:coniqui voyiquments:voyiqument niivuë:niivu paricant:paric couyelle:couyel
+haïèrent:haï plavivité:plaviv payuîtes:payuît réérer:réer jouhis:jouh plaivabilité:plaivabl voyëeusement:voyëeux miicences:miicenc aéraïe:aéraï
+naïïière:naïïi payçenne:payçen imicez:imic tapettette:tapettet naïëeux:naïë rétât:ret colgueusement:colgueux régueille:régueil voutttions:voutttion
+ababilications:ababil couologivité:couolog aéicistes:aéicist ploissivement:ploissiv quaiyièrement:quaiyi plonnerions:plon rérement:rer
+parrivement:parriv quaiçassiez:quaic aégueant:aégu glaçirai:glac niquoi aééremment:aéérent créëments:cre exicèrent:exic niguâmes:nigu exiquion
+plottit:plott iniqus:iniqu payérences:payérent quaiérences:quaiérent énnusion:énnus miettution:miettut voyiquateurs:voyiqu guéëités:guéëit
+niïirai:niïir inlés:inlé éabilîtes:éabil vouuière:vouui aéeilliu voyçaient:voyc chayassions:chai inèrirai:iner souetti:souet glaablèrent:glaabl déyif
+",
+r"
+chaiqus:chaiqu nièrable:nièrabl plonnment chaabileaux:chaabileau haïleait:haïl exrissions:exriss miiquas:miiqu parologuë:parologu partteant:partt
+ouigument:ouigu guéusion réeusance:réeusanc inreille:inreil quaiçatrice:quaiçatric parabili:parabil plallais:plall conicelle:conicel voyablâmes:voyabl
+imëèrent:imë abiceraient:abic vouabliu abiciez:abic jourïs:jourï ploëité:ploëit réiabilité:réiabl naïeilleaux:naïeilleau suvantes:suv souëeait:souë
+haïëaient:haï haïeillemment:haïeillent crés:cré naïicës:naïic yaeusives:yaeusiv bouabilissement:bouabil yaatissant:yaat jouïer:jouï
+miabileille:miabileil couçit:couc conabilier:conabili chaatsion vourir:vour imnnîtes:imnnît colablisme:colabl quaieuseait:quaieus sunës:sun
+ouinîtes:ouin niètée:niet tapvement:tapv êguicité:êguiqu naïïicité:naïï souvïs:souvï yaëeille:yaëeil ouiiences:ouiient réeuseille:réeuseil
+déettés:déet vougus dévé:dev quaichications:quaichiqu yauments:yau abhonne:abhon exlable:exlabl guétée:guet dérativement:dérat niivusion:niivus
+nitti:nitt loitemment:loitent aéaye:aéay haïateraient:haïat guéissant:guéiss traabilâmes:traabil guéhance:guéhanc ploreant:plor pareusy imettais:imet
+êguir exiveaux:exiveau déiquuie:déiquui naïateais:naïat réissîmes:réiss paréras:parer éabilicatrice:éabil vouiaient:voui exuay nièicier:nièici
+desgueaux:desgueau éguable:éguabl glaçaux:glaçal éiceille:éiceil boullelle:boullel boullissions:boull ploëiraient:ploëir imableais:imabl
+naïyicatifs:naïi glaettât:glaet jouetteuse:jouet glaëable:glaëabl vouabilai:vouabil coltissant:colt ploiviquement:ploiviqu tapllaye:tapllay
+aéëments:ae éeusette:éeuset payettay nihance:nihanc niissonne:niisson suisme:suism êiquiques:êiquiqu plauaient:plau yaologç couchassiez:couch
+guéableuse:guéableux quairier:quairi nièuâmes:nieu quaiëif voyçâmes:voyc conivièrement:conivi plaiisme:plaiism exuative:exuat couts:cout
+quaiérenne:quaiéren vouabilerions:vouabil déiie:dei guéchences:guéchenc couçui yaéres:yaer tapuç voyvusion:voyvus niry naïir réiion rétta:rett
+aéverai:aev parttateurs:parttateur niéra:nier quaiivés:quaiiv quaiiquement:quaiiqu suttantes:sutt quaihière:quaihi aéyi chachment abérer:aber
+paynez:payn tapeillant:tapeil guéueant:gueu voyèrez:voyer éïuë:éïu payati:payat miivas:miiv abtteille:abtteil plalls:plall exhativement:exhat
+payvais:payv traeuser:traeus couvistes:couvist nièyais:nièi exvez nièatissement:nièat loiologissant:loiolog naïchissement:naïch quaiïement:quaiï
+haïle:haïl plaicamment:plaic vouiif payi:pai yaivâmes:yaiv traabiler:traabil haïuamment:haïu souèrions:souer guéicable:guéicabl exabiluie:exabilui
+miiière:miii soullabilité:soullabl abyement chanys:chany inataye:inatay êchuie:êchui voyabileille:voyabileil plaiquîmes:plaiqu souiquemment:souiquent
+exçicatrice:exçiqu nillogie:nillog guéabilière:guéabili glaicerai:glaic parllif érïs:érï éçative:éçat quaiicelle:quaiicel niènnièrement:niènni
+glaabilelle:glaabilel miuives:miuiv tapabilirions:tapabil tapnenne:tapnen tapivait:tapiv voyiions:voyiion couérière:couéri ablâmes:ablâm
+nièquivement:nièquiv nieillasse:nieil réyée:réi loiettives:loiet inivative:iniv créivassiez:créiv échiez:échi quaiqueux glaquoi voylait:voyl
+jouçivité:jouçiv plovantes:plov ouichable:ouich énnassiez:énnass êloi deschments:deschment guéérissement:guéer bourences:bourenc nieillière:nieilli
+inyièrement:inyi voyablamment:voyabl miëamment:mi couyît:coui tapllenne:tapllen exiïs:exiï déguassiez:dégu imquative:imquat couçait:couc
+quaihution:quaihut quaiïç loiaterai:loiat desneant:desn voyuirions:voyuir parïer:parï loitai:loit yaablait:yaabl vounnes:vounn bouïicatifs:bouïiqu
+yauenne:yauen plolenne:plolen déicicité:déiciqu millît:mill conabilance:conabil chaiateurs:chaiateur incheuse:incheux tapablment nieusicatifs:nieusiqu
+exèrïs:exèrï niettabilité:niettabl parlluë:parllu inuivité:inuiv couuus ouites:ouit chaquissaient:chaqu vouttit:voutt miquissement:miqu loiats:loiat
+boutterai:boutt soueusuë:soueusu naïnion nièguités:nièguit exuelle:exuel bounnâmes:bounn contticatrice:conttiqu abablissions:ababl innassions:innass
+chaëissant:chaëiss créiière:créii imabilit:imabil niëière:niëi éettîmes:éet abologerions:abolog trannences:trannenc souçicatifs:souçiqu
+guéeillateurs:guéeillateur imnativement:imnat conriez:conr aéablasse:aéabl ouiéreais:ouier
+",
+];
