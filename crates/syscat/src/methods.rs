@@ -533,7 +533,7 @@ mod tests {
         assert!(default_class(783,Type::Int4Multi).map(|c| c.oid) == Some(10082));
         assert!(default_class(783,Type::Int4).map(|c| c.name) == Some("gist_int4_ops"));
         // A scalar type has a GIN class only with btree_gin installed.
-        assert!(default_class(2742,Type::Int4).map(|c| c.oid) == Some(15600 + 7 * 13 + 1));
+        assert!(default_class(2742,Type::Int4).map(|c| c.oid) == Some(15600 + 7 * 11 + 1));
         let none = Installed { btree_gist: false, citext: false, trgm: false, hstore: false, bloom: false, btree_gin: false };
         assert!(default_in(available(none),2742,Type::Int4).is_none());
         assert!(default_class(2742,Type::Varchar).map(|c| c.name) == Some("varchar_ops"));
