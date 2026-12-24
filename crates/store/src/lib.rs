@@ -135,10 +135,11 @@ impl Shared {
         File::open(format!("{}/base", self.dir)).and_then(|f| f.sync_all()).map_err(io)
     }
 
+    /// Remove a relation's file. Startup removes it again if a power loss
+    /// brings it back, so nothing waits for the disk here.
     fn unlink(&self, rel: u32) -> Result<(), SqlError> {
         self.pool.discard_relation(rel)?;
-        self.pool.files().drop_relation(rel)?;
-        self.sync_base()
+        self.pool.files().drop_relation(rel)
     }
 
     fn snapshot(&self, s: &mut State) -> Result<(u64, Kind), SqlError> {

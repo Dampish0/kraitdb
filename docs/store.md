@@ -84,9 +84,11 @@ Both use the same heap, redo and undo as user tables.
 
 Logical WAL payloads have three tag values.
 
-* 0 followed by u32 OID reserves an id, starting at 16384. Force this
-  xid-zero record before creating the file, then sync the base directory.
-  An aborted create consumes an id.
+* 0 followed by u32 OID reserves an id, starting at 16384. Append this
+  xid-zero record before creating the file. An aborted create consumes an
+  id. Nothing waits for the disk here: if the record is lost, so is every
+  later record of the relation. A transaction that created files syncs the
+  base directory once, before it appends Commit.
 * 1 followed by relation u32, block u32, slot u16 and old slot count u16
   records a vacant slot.
 * 2 has the same header followed by the former tuple bytes.
@@ -107,9 +109,10 @@ them. Page LSN checks make repeated recovery safe. Abort ends a completed
 undo chain. A partial rollback leaves the CLR chain for subsequent undo.
 
 Dropping only hides a heap and deletes the registry row until commit.
-Always force a drop commit before discarding frames and unlinking.
-Likewise force the inverse registry change before removing a rolled-back
-create. Startup skips redo for absent files, then checks that every live
+Always force a drop commit before discarding frames and unlinking. A
+rolled-back create needs no such wait, and removals never sync the
+directory: a power loss can bring a file back or lose one that no
+committed row registers. Startup skips redo for absent files, then checks that every live
 registration has a file and removes unregistered files. OIDs never alias
 those old WAL references.
 
